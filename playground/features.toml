@@ -191,6 +191,11 @@ title = "Immutable ordered Map"
 spec = "#5.2"
 
 [[feature]]
+id = "functions/first-class"
+title = "Functions are first-class values"
+spec = "#6.3"
+
+[[feature]]
 id = "control/loops"
 title = "break, continue, and `for` over keys"
 spec = "#8"

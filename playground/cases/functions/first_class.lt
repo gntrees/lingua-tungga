@@ -1,0 +1,35 @@
+package first_class {
+  fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    f(x)
+  }
+
+  export fn twice(x: Int) -> Int {
+    apply(fn(n: Int) => n * 2, x)
+  }
+
+  export fn compose_step() -> Int {
+    (fn(n: Int) => n + 1)(41)
+  }
+
+  fn parse_value(text: Str) -> Result<Int, Str> {
+    match text.parse_int() {
+      Some(value) => Ok(value)
+      None => Err("invalid int")
+    }
+  }
+
+  export fn parse_twice(text: Str) -> Result<Int, Str> {
+    let parse = fn(input: Str) => {
+      let value = parse_value(input)?
+      Ok(value + 1)
+    }
+    parse(text)
+  }
+
+  test "functions are values" {
+    expect.eq(twice(21), 42)
+    expect.eq(compose_step(), 42)
+    expect.eq(parse_twice("1"), Ok(2))
+    expect.eq(parse_twice("x"), Err("invalid int"))
+  }
+}

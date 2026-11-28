@@ -387,6 +387,11 @@ impl<'a> Emitter<'a> {
                 format!("lt.Map[{}, {}]", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("lt.Dict[{}]", self.type_ref(value)),
+            Ty::Fn(params, ret) => {
+                let rendered: Vec<String> =
+                    params.iter().map(|param| self.type_ref(param)).collect();
+                format!("func({}) {}", rendered.join(", "), self.type_ref(ret))
+            }
             Ty::Option(_) | Ty::Result(_, _) => "lt.Variant".to_string(),
             Ty::Named(name, args) => {
                 if self.is_enum(name.module, &name.name) {
@@ -1456,6 +1461,22 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
+            IrExpr::CallValue { callee, args, .. } => {
+                let callee_frag = self.expr(callee, level);
+                let mut prelude = callee_frag.prelude;
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|arg| {
+                        let frag = self.expr(arg, level);
+                        prelude.extend(frag.prelude);
+                        frag.code
+                    })
+                    .collect();
+                Frag {
+                    prelude,
+                    code: format!("{}({})", callee_frag.code, rendered.join(", ")),
+                }
+            }
             IrExpr::Lambda { params, ret, body } => {
                 let rendered: Vec<String> = params
                     .iter()
@@ -1722,6 +1743,12 @@ fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
             }
         }
         IrExpr::MapFrom { entries, .. } => collect_expr(entries, used),
+        IrExpr::CallValue { callee, args, .. } => {
+            collect_expr(callee, used);
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
         IrExpr::Json { args, .. } => {
             for arg in args {
                 collect_expr(arg, used);

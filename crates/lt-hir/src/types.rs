@@ -45,6 +45,8 @@ pub enum Ty {
     Set(Box<Ty>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
+    /// A function value: parameter types and a return type.
+    Fn(Vec<Ty>, Box<Ty>),
     /// Nominal class or enum type, with type arguments.
     Named(TypeName, Vec<Ty>),
     /// A type parameter, only valid inside a declaration.
@@ -76,6 +78,10 @@ impl Ty {
         Ty::Result(Box::new(ok), Box::new(err))
     }
 
+    pub fn function(params: Vec<Ty>, ret: Ty) -> Ty {
+        Ty::Fn(params, Box::new(ret))
+    }
+
     pub fn map(key: Ty, value: Ty) -> Ty {
         Ty::Map(Box::new(key), Box::new(value))
     }
@@ -103,6 +109,10 @@ impl fmt::Display for Ty {
             Ty::Dict(value) => write!(f, "Dict<{value}>"),
             Ty::Option(inner) => write!(f, "Option<{inner}>"),
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
+            Ty::Fn(params, ret) => {
+                let rendered: Vec<String> = params.iter().map(Ty::to_string).collect();
+                write!(f, "fn({}) -> {ret}", rendered.join(", "))
+            }
             Ty::Named(name, args) => {
                 if args.is_empty() {
                     write!(f, "{name}")
@@ -119,6 +129,21 @@ impl fmt::Display for Ty {
 }
 
 pub type Subst = HashMap<String, Ty>;
+
+/// Any function type inside `ty`, including `ty` itself.
+pub fn contains_function(ty: &Ty) -> bool {
+    match ty {
+        Ty::Fn(_, _) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_function(inner)
+        }
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_function(key) || contains_function(value)
+        }
+        Ty::Named(_, args) => args.iter().any(contains_function),
+        _ => false,
+    }
+}
 
 /// Types of every checked expression, keyed by module and byte span.
 #[derive(Debug, Default)]
@@ -169,6 +194,12 @@ pub fn mentions_any_generic(ty: &Ty, generics: &[String]) -> bool {
         }
         Ty::Map(key, value) | Ty::Result(key, value) => {
             mentions_any_generic(key, generics) || mentions_any_generic(value, generics)
+        }
+        Ty::Fn(params, ret) => {
+            params
+                .iter()
+                .any(|param| mentions_any_generic(param, generics))
+                || mentions_any_generic(ret, generics)
         }
         Ty::Named(_, args) => args.iter().any(|arg| mentions_any_generic(arg, generics)),
         _ => false,

@@ -157,6 +157,8 @@ pub struct Type {
     pub args: Vec<Type>,
     /// `T?` sugar for `Option<T>`.
     pub optional: bool,
+    /// Return type of `fn(A, B) -> R`; `None` for every other type.
+    pub ret: Option<Box<Type>>,
     pub span: Span,
 }
 
@@ -316,7 +318,7 @@ pub enum Expr {
     },
     Jsx(JsxElement),
     Lambda {
-        params: Vec<String>,
+        params: Vec<LambdaParam>,
         body: LambdaBody,
         span: Span,
     },
@@ -369,6 +371,14 @@ impl Expr {
             Expr::Jsx(el) => el.span,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LambdaParam {
+    pub name: String,
+    /// `fn(x: Int) => …`; inferred from the expected type when absent.
+    pub ty: Option<Type>,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -197,6 +197,21 @@ antar keduanya = compile error. Tidak ada structural typing.
 Identitas nominal adalah pasangan **(package, nama)**, bukan sekadar nama: `money.Price` dan
 `user.Price` adalah dua tipe berbeda.
 
+### 5.4b Fungsi sebagai nilai
+
+Tipe fungsi ditulis `fn(A, B) -> R`. Lambda `fn(x: Int) => x + 1` (atau `fn(x) => …` bila tipenya
+dapat diinferensi dari konteks) menghasilkan nilai bertipe fungsi, dan nilai itu bisa disimpan di
+`let`, parameter, hasil fungsi, atau binding package serta dipanggil seperti `f(x)`.
+
+Batasan yang menjaga `Eq`/`Ord` tetap total:
+
+- Fungsi **tidak boleh** disimpan di field struct, payload enum, atau di dalam
+  `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
+- Fungsi tidak bisa dibandingkan (`==`, `<`) maupun `to_string`-kan.
+- Lambda menangkap nilai, bukan referensi; menangkap `let mut` ditolak — kirim sebagai parameter.
+- Fungsi generik tidak bisa dipakai sebagai nilai; bungkus dalam lambda konkret.
+- `?` di dalam lambda mengembalikan dari lambda, dan tipe hasil lambda yang menentukan.
+
 ### 5.5 Generik
 
 - Hanya pada `struct`, `enum`, dan fungsi.

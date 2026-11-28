@@ -812,6 +812,34 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------- types
 
     fn parse_type(&mut self) -> Option<Type> {
+        // `fn(Int, Str) -> Bool`
+        if let Some(fn_token) = self.eat(&TokenKind::Fn) {
+            self.expect(TokenKind::LParen, "to start function parameters")?;
+            let mut params = Vec::new();
+            while !self.at(&TokenKind::RParen) {
+                if self.at_eof() {
+                    self.error_here("unexpected end of file in a function type");
+                    return None;
+                }
+                params.push(self.parse_type()?);
+                if self.eat(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RParen, "to close function parameters")?;
+            let ret = if self.eat(&TokenKind::Arrow).is_some() {
+                Some(Box::new(self.parse_type()?))
+            } else {
+                None
+            };
+            return Some(Type {
+                path: vec!["fn".to_string()],
+                args: params,
+                optional: false,
+                ret,
+                span: Span::new(fn_token.span.start, self.last_end),
+            });
+        }
         let (first, fspan) = self.expect_ident("as a type name")?;
         let mut path = vec![first];
         while self.eat(&TokenKind::Dot).is_some() {
@@ -839,6 +867,7 @@ impl<'a> Parser<'a> {
             path,
             args,
             optional,
+            ret: None,
             span: Span::new(fspan.start, self.last_end),
         })
     }
@@ -1013,11 +1042,16 @@ impl<'a> Parser<'a> {
         let start = self.expect(TokenKind::Fn, "to start a lambda")?;
         self.expect(TokenKind::LParen, "to start lambda parameters")?;
 
-        // Lambda parameters are bare names: their types are inferred.
+        // Types are optional; without them the expected type must supply them.
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
-            let (name, _) = self.expect_any_name("as lambda parameter")?;
-            params.push(name);
+            let (name, span) = self.expect_any_name("as lambda parameter")?;
+            let ty = if self.eat(&TokenKind::Colon).is_some() {
+                Some(self.parse_type()?)
+            } else {
+                None
+            };
+            params.push(LambdaParam { name, ty, span });
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }

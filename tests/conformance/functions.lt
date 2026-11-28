@@ -1,0 +1,44 @@
+package functions_case {
+  fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+    f(x)
+  }
+
+  export fn double_all(xs: List<Int>) -> List<Int> {
+    let twice = fn(n: Int) => n * 2
+    apply(twice, 3)
+    xs.map(fn(n) => n * 2)
+  }
+
+  fn parse_value(text: Str) -> Result<Int, Str> {
+    match text.parse_int() {
+      Some(value) => Ok(value)
+      None => Err("invalid int")
+    }
+  }
+
+  export fn parse_sum(a: Str, b: Str) -> Result<Int, Str> {
+    let one = fn(text: Str) => {
+      let value = parse_value(text)?
+      Ok(value)
+    }
+    match one(a) {
+      Err(message) => Err(message)
+      Ok(first) => match one(b) {
+        Err(message) => Err(message)
+        Ok(second) => Ok(first + second)
+      }
+    }
+  }
+
+  export fn composed() -> Int {
+    (fn(n: Int) => n + 1)(41)
+  }
+
+  test "function values" {
+    expect.eq(apply(fn(n) => n + 1, 1), 2)
+    expect.eq(double_all([1, 2]), [2, 4])
+    expect.eq(composed(), 42)
+    expect.eq(parse_sum("1", "2"), Ok(3))
+    expect.eq(parse_sum("x", "2"), Err("invalid int"))
+  }
+}

@@ -10,7 +10,9 @@ use crate::program::{
     builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ModuleId, Program, StructInfo,
     TestInfo, VariantInfo,
 };
-use crate::types::{mentions_any_generic, substitute, Subst, Ty, TypeName, TypeTable};
+use crate::types::{
+    contains_function, mentions_any_generic, substitute, Subst, Ty, TypeName, TypeTable,
+};
 
 pub fn check_program(mut program: Program) -> (Program, Vec<(ModuleId, Diagnostic)>, TypeTable) {
     let mut diagnostics = Vec::new();
@@ -18,6 +20,7 @@ pub fn check_program(mut program: Program) -> (Program, Vec<(ModuleId, Diagnosti
     collect_declarations(&mut program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics);
     check_imports(&program, &mut diagnostics);
+    check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types);
     check_bodies(&mut program, &mut diagnostics, &mut types);
     (program, diagnostics, types)
@@ -35,6 +38,51 @@ fn mentions_any_var(ty: &Ty) -> bool {
         }
         Ty::Named(_, args) => args.iter().any(mentions_any_var),
         _ => false,
+    }
+}
+
+/// Function types are values, not data: they cannot be stored in a struct, an
+/// enum payload, or a collection (which would break derived `Eq`/`Ord`).
+fn check_function_placements(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        for strukt in &module.structs {
+            for field in &strukt.fields {
+                if contains_function(&field.ty) {
+                    let loc = line_col_at(&module.source, field.span.start);
+                    diagnostics.push((
+                        module.id,
+                        Diagnostic::error(
+                            format!(
+                                "field `{}` cannot hold a function; keep it in a parameter or a local",
+                                field.name
+                            ),
+                            field.span,
+                            loc.line,
+                            loc.col,
+                        ),
+                    ));
+                }
+            }
+        }
+        for enumeration in &module.enums {
+            for variant in &enumeration.variants {
+                if variant.payload.iter().any(contains_function) {
+                    let loc = line_col_at(&module.source, variant.span.start);
+                    diagnostics.push((
+                        module.id,
+                        Diagnostic::error(
+                            format!(
+                                "variant `{}` cannot carry a function; keep it in a parameter or a local",
+                                variant.name
+                            ),
+                            variant.span,
+                            loc.line,
+                            loc.col,
+                        ),
+                    ));
+                }
+            }
+        }
     }
 }
 
@@ -450,6 +498,36 @@ fn resolve_type(
         );
         return Ty::Error;
     }
+    // `fn(A, B) -> R`
+    if ty.path == ["fn"] {
+        let params: Vec<Ty> = ty
+            .args
+            .iter()
+            .map(|arg| resolve_type(program, module_id, generics, arg, diagnostics))
+            .collect();
+        let ret = match &ty.ret {
+            Some(ret) => resolve_type(program, module_id, generics, ret, diagnostics),
+            None => Ty::Unit,
+        };
+        if params.iter().any(contains_function) || contains_function(&ret) {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function type cannot take or return another function type".to_string(),
+            );
+        }
+        if ty.optional {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "a function type cannot be optional; use a plain `fn(...) -> T`".to_string(),
+            );
+        }
+        return Ty::function(params, ret);
+    }
+
     let name = ty.path.last().cloned().unwrap_or_default();
     let qualifier = if ty.path.len() == 2 {
         Some(ty.path[0].as_str())
@@ -485,13 +563,32 @@ fn resolve_type(
             arity_error(expected, diagnostics);
             Ty::Error
         } else {
-            builtin_type(&name, &args)
+            if args.iter().any(contains_function) {
+                diag(
+                    diagnostics,
+                    source,
+                    ty.span,
+                    "a function cannot be stored inside a collection or `Option`/`Result`"
+                        .to_string(),
+                );
+                Ty::Error
+            } else {
+                builtin_type(&name, &args)
+            }
         }
     } else {
         match lookup_type(program, module_id, qualifier, &name) {
             Some((type_name, arity)) => {
                 if args.len() != arity {
                     arity_error(arity, diagnostics);
+                    Ty::Error
+                } else if args.iter().any(contains_function) {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "a nominal type cannot hold a function type argument".to_string(),
+                    );
                     Ty::Error
                 } else {
                     Ty::Named(type_name, args.clone())
@@ -903,6 +1000,8 @@ struct Checker<'a> {
     ret: Ty,
     in_test: bool,
     in_lambda: bool,
+    /// Index of the innermost lambda's parameter scope, when inside one.
+    lambda_floor: Option<usize>,
     loop_depth: u32,
     types: HashMap<(usize, usize), Ty>,
 }
@@ -921,6 +1020,7 @@ impl<'a> Checker<'a> {
             ret: Ty::Unit,
             in_test: false,
             in_lambda: false,
+            lambda_floor: None,
             loop_depth: 0,
             types: HashMap::new(),
         }
@@ -990,6 +1090,11 @@ impl<'a> Checker<'a> {
             | (Ty::Dict(a), Ty::Dict(b)) => self.unify(a, b),
             (Ty::Map(a1, a2), Ty::Map(b1, b2)) | (Ty::Result(a1, a2), Ty::Result(b1, b2)) => {
                 self.unify(a1, b1) && self.unify(a2, b2)
+            }
+            (Ty::Fn(a1, a2), Ty::Fn(b1, b2)) => {
+                a1.len() == b1.len()
+                    && a1.iter().zip(b1).all(|(x, y)| self.unify(x, y))
+                    && self.unify(a2, b2)
             }
             (Ty::Named(a1, a2), Ty::Named(b1, b2)) => {
                 a1 == b1 && a2.len() == b2.len() && a2.iter().zip(b2).all(|(x, y)| self.unify(x, y))
@@ -1436,10 +1541,42 @@ impl<'a> Checker<'a> {
                 None => Ty::option(self.fresh()),
             },
             ast::Expr::Ident { name, span } => match self.lookup_var(name) {
-                Some(info) => info.ty.clone(),
+                Some(info) => {
+                    let mutable = info.mutable;
+                    let ty = self.resolve_deep(&info.ty);
+                    if mutable {
+                        if let Some(floor) = self.lambda_floor {
+                            if self
+                                .var_scope_index(name)
+                                .is_some_and(|index| index < floor)
+                            {
+                                self.diag(
+                                    *span,
+                                    format!(
+                                        "a lambda cannot capture the mutable binding `{name}`; pass it as a parameter instead"
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                    ty
+                }
                 None => {
                     if let Some((_, binding)) = self.binding_ref(name) {
                         binding.ty.clone()
+                    } else if let Some((_, decl)) = self.fn_ref(name) {
+                        if !decl.generics.is_empty() {
+                            self.diag(
+                                *span,
+                                format!(
+                                    "`{name}` is generic; wrap it in a lambda to use it as a value"
+                                ),
+                            );
+                            Ty::Error
+                        } else {
+                            let params = decl.params.iter().map(|(_, ty, _)| ty.clone()).collect();
+                            Ty::function(params, decl.ret.clone())
+                        }
                     } else {
                         self.diag(*span, format!("unknown variable `{name}`"));
                         Ty::Error
@@ -1463,12 +1600,8 @@ impl<'a> Checker<'a> {
                 tag, exprs, span, ..
             } => self.check_tagged(tag, exprs, *span),
             ast::Expr::Jsx(element) => self.check_jsx(element),
-            ast::Expr::Lambda { span, .. } => {
-                self.diag(
-                    *span,
-                    "lambdas are only supported as arguments to builtin higher-order methods in v1",
-                );
-                Ty::Error
+            ast::Expr::Lambda { params, body, span } => {
+                self.check_closure(params, body, *span, expected)
             }
             ast::Expr::If {
                 cond,
@@ -1589,6 +1722,10 @@ impl<'a> Checker<'a> {
                 }
             }
             BinOp::Eq | BinOp::Ne => {
+                if contains_function(&left) || contains_function(&right) {
+                    self.diag(span, "functions cannot be compared".to_string());
+                    return Ty::Bool;
+                }
                 if !self.unify(&left, &right) {
                     self.diag(
                         span,
@@ -1602,6 +1739,10 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if contains_function(&left) || contains_function(&right) {
+                    self.diag(span, "functions cannot be ordered".to_string());
+                    return Ty::Bool;
+                }
                 let comparable = matches!(left, Ty::Int | Ty::Float | Ty::Str);
                 if !comparable || !self.unify(&left, &right) {
                     self.diag(
@@ -1690,20 +1831,18 @@ impl<'a> Checker<'a> {
     }
 
     fn check_try(&mut self, value: &ast::Expr, span: Span) -> Ty {
-        if self.in_lambda {
-            self.diag(
-                span,
-                "`?` cannot be used inside a lambda: it would return from the lambda, not the method"
-                    .to_string(),
-            );
-            return Ty::Error;
-        }
         let inner = self.check_expr(value, None);
         match self.resolve_deep(&inner) {
             Ty::Option(inner_ty) => {
                 let ret = self.resolve_deep(&self.ret.clone());
                 match ret {
                     Ty::Option(_) => *inner_ty,
+                    Ty::Var(id) => {
+                        // A lambda without an annotated return type: `?` fixes it.
+                        let fresh = self.fresh();
+                        self.vars.insert(id, Ty::option(fresh));
+                        *inner_ty
+                    }
                     _ => {
                         self.diag(
                             span,
@@ -1716,6 +1855,11 @@ impl<'a> Checker<'a> {
             Ty::Result(ok, err) => {
                 let ret = self.resolve_deep(&self.ret.clone());
                 match ret {
+                    Ty::Var(id) => {
+                        let ok_fresh = self.fresh();
+                        self.vars.insert(id, Ty::result(ok_fresh, (*err).clone()));
+                        *ok
+                    }
                     Ty::Result(_, ret_err) => {
                         self.expect(span, &ret_err, &err, " as the error type of this method");
                         *ok
@@ -2162,11 +2306,15 @@ impl<'a> Checker<'a> {
                     let decl = decl.clone();
                     return self.call_fn(module, &decl, args, span, name);
                 }
-                if self.lookup_var(name).is_some() || self.binding_ref(name).is_some() {
-                    self.diag(span, format!("`{name}` is a value, not a function"));
-                } else {
-                    self.diag(span, format!("unknown function or type `{name}`"));
+                if let Some(info) = self.lookup_var(name) {
+                    let ty = info.ty.clone();
+                    return self.call_value(&ty, args, span);
                 }
+                if let Some((_, binding)) = self.binding_ref(name) {
+                    let ty = binding.ty.clone();
+                    return self.call_value(&ty, args, span);
+                }
+                self.diag(span, format!("unknown function or type `{name}`"));
                 Ty::Error
             }
             ast::Expr::Field {
@@ -2367,10 +2515,40 @@ impl<'a> Checker<'a> {
                 self.call_method(&receiver_ty, name, args, span)
             }
             _ => {
-                self.diag(span, "this expression is not callable".to_string());
-                Ty::Error
+                // `(fn(x) => x)(1)` — the callee is any expression.
+                let callee_ty = self.check_expr(callee, None);
+                self.call_value(&callee_ty, args, span)
             }
         }
+    }
+
+    /// Apply a value of function type.
+    fn call_value(&mut self, callee_ty: &Ty, args: &ast::Args, span: Span) -> Ty {
+        let callee_ty = self.resolve_deep(callee_ty);
+        let Ty::Fn(params, ret) = callee_ty else {
+            let shown = self.display_ty(&callee_ty);
+            self.diag(span, format!("`{shown}` is not a function"));
+            return Ty::Error;
+        };
+        let Some(items) = self.positional(args, span, "this call") else {
+            return Ty::Error;
+        };
+        if items.len() != params.len() {
+            self.diag(
+                span,
+                format!(
+                    "this function expects {} argument(s), found {}",
+                    params.len(),
+                    items.len()
+                ),
+            );
+            return Ty::Error;
+        }
+        for (item, expected) in items.iter().zip(params.iter()) {
+            let ty = self.check_expr(item, Some(expected));
+            self.expect(item.span(), expected, &ty, " in this argument");
+        }
+        *ret
     }
 
     fn positional<'e>(
@@ -3600,6 +3778,80 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A lambda used as a value: parameter types come from annotations or from
+    /// the expected function type.
+    fn var_scope_index(&self, name: &str) -> Option<usize> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, scope)| scope.contains_key(name).then_some(index))
+    }
+
+    fn check_closure(
+        &mut self,
+        params: &[ast::LambdaParam],
+        body: &ast::LambdaBody,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        let expected_fn = expected
+            .map(|ty| self.resolve_deep(ty))
+            .and_then(|ty| match ty {
+                Ty::Fn(params, ret) => Some((params, *ret)),
+                _ => None,
+            });
+        let mut param_tys = Vec::new();
+        for (index, param) in params.iter().enumerate() {
+            let declared = match (&param.ty, &expected_fn) {
+                (Some(annotation), _) => resolve_type(
+                    self.program,
+                    self.module,
+                    &self.fn_generics,
+                    annotation,
+                    &mut self.diags,
+                ),
+                (None, Some((expected_params, _))) => {
+                    expected_params.get(index).cloned().unwrap_or(Ty::Error)
+                }
+                (None, None) => {
+                    self.diag(
+                        param.span,
+                        "cannot infer this lambda parameter; annotate it".to_string(),
+                    );
+                    Ty::Error
+                }
+            };
+            param_tys.push(declared);
+        }
+        let ret = match &expected_fn {
+            Some((_, ret)) => ret.clone(),
+            None => self.fresh(),
+        };
+
+        self.scopes.push(HashMap::new());
+        for (param, ty) in params.iter().zip(param_tys.iter()) {
+            self.declare(&param.name, ty.clone(), false, param.span);
+        }
+        let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
+        let previous_floor = self
+            .lambda_floor
+            .replace(self.scopes.len().saturating_sub(1));
+        let previous_in = self.in_lambda;
+        self.in_lambda = true;
+        let body_ty = match body {
+            ast::LambdaBody::Expr(expr) => self.check_expr(expr, Some(&ret)),
+            ast::LambdaBody::Block(block) => self.check_block(block, Some(&ret)),
+        };
+        self.in_lambda = previous_in;
+        self.lambda_floor = previous_floor;
+        self.ret = previous_ret;
+        self.scopes.pop();
+        self.expect(span, &ret, &body_ty, " as the lambda result");
+        let ret = self.resolve_deep(&ret);
+        Ty::function(param_tys, ret)
+    }
+
     fn check_lambda(&mut self, expr: &ast::Expr, params: &[Ty], context: &str) -> Option<Ty> {
         let ast::Expr::Lambda {
             params: names,
@@ -3625,8 +3877,8 @@ impl<'a> Checker<'a> {
             return None;
         }
         self.scopes.push(HashMap::new());
-        for (name, ty) in names.iter().zip(params.iter()) {
-            self.declare(name, ty.clone(), false, *span);
+        for (param, ty) in names.iter().zip(params.iter()) {
+            self.declare(&param.name, ty.clone(), false, param.span);
         }
         let previous = self.in_lambda;
         self.in_lambda = true;

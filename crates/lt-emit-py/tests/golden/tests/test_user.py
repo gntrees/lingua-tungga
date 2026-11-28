@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import lt_runtime as _lt
-from typing import Any
+from typing import Any, Callable
 import gen.user as m0
 
 def test_label_of_admin() -> None:

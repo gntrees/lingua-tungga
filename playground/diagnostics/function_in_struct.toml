@@ -1,0 +1,4 @@
+title = "Functions cannot be stored in a struct"
+feature = "diagnostics/strict"
+why = "Structs derive Eq/Ord, and a function value has neither."
+expect = "cannot hold a function"

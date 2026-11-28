@@ -778,7 +778,14 @@ impl Formatter {
                     LambdaBody::Expr(body) => self.expr_with_min(body, indent, 1),
                     LambdaBody::Block(body) => self.block(body, indent),
                 };
-                format!("fn({}) => {body_text}", params.join(", "))
+                let rendered: Vec<String> = params
+                    .iter()
+                    .map(|param| match &param.ty {
+                        Some(ty) => format!("{}: {}", param.name, type_text(ty)),
+                        None => param.name.clone(),
+                    })
+                    .collect();
+                format!("fn({}) => {body_text}", rendered.join(", "))
             }
             Expr::If {
                 cond,

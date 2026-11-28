@@ -36,6 +36,13 @@
 
 ### Added
 
+- **Fungsi kelas satu**: tipe `fn(A, B) -> R`, lambda sebagai nilai (`let f = fn(x: Int) => …`),
+  pemanggilan nilai fungsi `f(x)`, parameter lambda boleh dianotasi atau diinferensi dari
+  konteks, dan `?` di dalam lambda kembali dari lambda. Fungsi dilarang di field struct, payload
+  enum, dan di dalam koleksi/Option/Result supaya `Eq`/`Ord` tetap total; fungsi tidak bisa
+  dibandingkan; lambda tidak boleh menangkap `let mut`; fungsi generik tidak bisa jadi nilai.
+- Kasus playground `functions/first_class`, diagnostik `function_in_struct`, dan conformance
+  `functions.lt`.
 - **`Str` indexing**: `s[i]` mengembalikan `Option<Str>` berisi satu code point (O(n)).
 - **`for` atas `Set`** mengiterasi elemen dalam urutan `Ord`.
 - **Or-pattern** (`E.A(n) | E.B(n) => …`) dan **guard** (`Some(n) if n > 0 => …`). Setiap

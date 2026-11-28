@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-28T15:27:52Z",
+  "generated_at": "2026-11-28T23:14:08Z",
   "git": {
-    "commit": "39d30c1",
+    "commit": "61ad2b5",
     "dirty": true
   },
   "tools": {
@@ -14,24 +14,24 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 59,
-      "passed": 59,
-      "conformance": 66,
-      "conformance_passed": 66
+      "cases": 60,
+      "passed": 60,
+      "conformance": 67,
+      "conformance_passed": 67
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 59,
-      "passed": 59,
-      "conformance": 66,
-      "conformance_passed": 66
+      "cases": 60,
+      "passed": 60,
+      "conformance": 67,
+      "conformance_passed": 67
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 59,
-      "passed": 59,
-      "conformance": 66,
-      "conformance_passed": 66
+      "cases": 60,
+      "passed": 60,
+      "conformance": 67,
+      "conformance_passed": 67
     }
   },
   "cases": {
@@ -136,6 +136,11 @@
       "go": true
     },
     "functions/export_fn": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "functions/first_class": {
       "ts": true,
       "py": true,
       "go": true

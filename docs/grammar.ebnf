@@ -61,7 +61,8 @@ TestDecl       = "test" , StringLit , Block ;
 
 (* ---------- Tipe ---------- *)
 
-Type           = TypePath , [ Generics ] , [ "?" ] ;
+Type           = TypePath , [ Generics ] , [ "?" ]
+               | "fn" , "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* Maksimum 3 segmen: package.Type , package.Type.Variant , package.fn.
    Batas ini ditegakkan semantik, bukan sintaks. *)
@@ -104,7 +105,9 @@ Expr           = Lambda | OrExpr ;
 
 Lambda         = "fn" , "(" , [ LambdaParams ] , ")" , "=>" , ( Expr | Block ) ;
 
-LambdaParams   = Identifier , { "," , Identifier } ;   (* tipe parameter lambda diinferensi *)
+LambdaParams   = LambdaParam , { "," , LambdaParam } ;
+
+LambdaParam    = Identifier , [ ":" , Type ] ;   (* tipe boleh diinferensi dari konteks *)
 
 OrExpr         = AndExpr , { "||" , AndExpr } ;
 

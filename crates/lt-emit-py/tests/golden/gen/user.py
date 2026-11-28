@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import lt_runtime as _lt
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any, Callable, ClassVar
 
 @dataclass(frozen=True)
 class Role:

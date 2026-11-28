@@ -1,0 +1,5 @@
+package function_in_struct {
+  export struct Handler {
+    run: fn(Int) -> Int
+  }
+}

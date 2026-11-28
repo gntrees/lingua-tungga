@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-28T15:27:52Z",
+  "generated_at": "2026-11-28T23:14:08Z",
   "cases": {
     "bindings/export_let": {
       "ts": {
@@ -539,6 +539,35 @@
         "lines": [
           "Hello, Ada!",
           "42"
+        ]
+      }
+    },
+    "functions/first_class": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "42",
+          "Ok(2)",
+          "Err(invalid int)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "42",
+          "Ok(2)",
+          "Err(invalid int)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "42",
+          "Ok(2)",
+          "Err(invalid int)"
         ]
       }
     },

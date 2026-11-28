@@ -582,6 +582,32 @@ impl<'a> Lowerer<'a> {
                 ty: self.ty_of(expr),
             },
             ast::Expr::Call { callee, args, span } => self.call(callee, args, *span, expr),
+            ast::Expr::Lambda { params, body, .. } => {
+                let ty = self.ty_of(expr);
+                let (param_tys, ret) = match ty {
+                    Ty::Fn(params, ret) => (params, *ret),
+                    _ => (Vec::new(), Ty::Error),
+                };
+                self.scopes.push(HashMap::new());
+                let mut ir_params = Vec::new();
+                for (param, ty) in params.iter().zip(param_tys) {
+                    self.declare(&param.name, ty.clone());
+                    ir_params.push(IrParam {
+                        name: param.name.clone(),
+                        ty,
+                    });
+                }
+                let body = match body {
+                    LambdaBody::Expr(inner) => IrLambdaBody::Expr(Box::new(self.expr(inner))),
+                    LambdaBody::Block(block) => IrLambdaBody::Block(self.block(block)),
+                };
+                self.scopes.pop();
+                IrExpr::Lambda {
+                    params: ir_params,
+                    ret,
+                    body,
+                }
+            }
             ast::Expr::Field { base, name, .. } => {
                 // `pkg.Enum.Variant`
                 if let ast::Expr::Field {
@@ -661,10 +687,6 @@ impl<'a> Lowerer<'a> {
                 let ty = self.ty_of(expr);
                 self.jsx(element, ty)
             }
-            ast::Expr::Lambda { span, .. } => self.unsupported(
-                *span,
-                "this lambda is not in a position the v1 backend supports",
-            ),
             ast::Expr::If {
                 cond,
                 then_block,
@@ -820,6 +842,25 @@ impl<'a> Lowerer<'a> {
                 if let Some((module, decl)) = self.fn_ref(name) {
                     let fn_name = decl.name.clone();
                     return self.positional_call(args, span, module, &fn_name, ty);
+                }
+
+                // A local or package binding of function type. The callee's own
+                // span may not be in the type table, so consult the scope first.
+                let callee_ty = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name).cloned())
+                    .unwrap_or_else(|| self.ty_of(callee));
+                if matches!(callee_ty, Ty::Fn(_, _)) {
+                    let Some(items) = self.positional(args, span) else {
+                        return IrExpr::Var("undefined".to_string());
+                    };
+                    return IrExpr::CallValue {
+                        callee: Box::new(self.expr(callee)),
+                        args: items.iter().map(|item| self.expr(item)).collect(),
+                        ty,
+                    };
                 }
 
                 self.unsupported(span, format!("unsupported call of `{name}`"))
@@ -999,7 +1040,16 @@ impl<'a> Lowerer<'a> {
 
                 self.unsupported(span, format!("unsupported method call `{name}`"))
             }
-            _ => self.unsupported(span, "this expression is not callable"),
+            _ => {
+                let Some(items) = self.positional(args, span) else {
+                    return IrExpr::Var("undefined".to_string());
+                };
+                IrExpr::CallValue {
+                    callee: Box::new(self.expr(callee)),
+                    args: items.iter().map(|item| self.expr(item)).collect(),
+                    ty,
+                }
+            }
         }
     }
 
@@ -1019,10 +1069,10 @@ impl<'a> Lowerer<'a> {
 
         self.scopes.push(HashMap::new());
         let mut params = Vec::new();
-        for (name, ty) in names.iter().zip(param_types) {
-            self.declare(name, ty.clone());
+        for (param, ty) in names.iter().zip(param_types) {
+            self.declare(&param.name, ty.clone());
             params.push(IrParam {
-                name: name.clone(),
+                name: param.name.clone(),
                 ty,
             });
         }

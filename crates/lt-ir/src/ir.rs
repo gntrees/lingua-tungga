@@ -161,6 +161,12 @@ pub enum IrExpr {
         entries: Vec<(IrExpr, IrExpr)>,
         ty: Ty,
     },
+    /// Calling a value of function type.
+    CallValue {
+        callee: Box<IrExpr>,
+        args: Vec<IrExpr>,
+        ty: Ty,
+    },
     /// `map.from(List<Entry<K, V>>)` — one bulk build instead of n inserts.
     MapFrom {
         entries: Box<IrExpr>,

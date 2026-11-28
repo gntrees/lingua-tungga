@@ -232,7 +232,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         header.push_str("import builtins\n");
     }
     header.push_str("import lt_runtime as _lt\n");
-    header.push_str("from typing import Any\n");
+    header.push_str("from typing import Any, Callable\n");
     for id in &emitter.used {
         header.push_str(&format!(
             "import gen.{} as m{}\n",
@@ -294,7 +294,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     header.push_str("import sys\nfrom pathlib import Path\n\n");
     header.push_str("sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\n");
     header.push_str("import lt_runtime as _lt\n");
-    header.push_str("from typing import Any\n");
+    header.push_str("from typing import Any, Callable\n");
     for id in &emitter.used {
         header.push_str(&format!(
             "import gen.{} as m{}\n",
@@ -355,7 +355,7 @@ impl<'a> Emitter<'a> {
                 id
             ));
         }
-        out.push_str("from typing import Any");
+        out.push_str("from typing import Any, Callable");
         if body.contains(": ClassVar[") {
             out.push_str(", ClassVar");
         }
@@ -436,6 +436,15 @@ impl<'a> Emitter<'a> {
                 format!("_lt.LMap[{}, {}]", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("_lt.LDict[{}]", self.type_ref(value)),
+            Ty::Fn(params, ret) => {
+                let rendered: Vec<String> =
+                    params.iter().map(|param| self.type_ref(param)).collect();
+                format!(
+                    "Callable[[{}], {}]",
+                    rendered.join(", "),
+                    self.type_ref(ret)
+                )
+            }
             Ty::Option(inner) => format!("_lt.Opt[{}]", self.type_ref(inner)),
             Ty::Result(ok, err) => {
                 format!("_lt.Res[{}, {}]", self.type_ref(ok), self.type_ref(err))
@@ -1058,6 +1067,51 @@ impl<'a> Emitter<'a> {
                     code: format!("_lt.LList({tuple})"),
                 }
             }
+            IrExpr::Lambda { params, ret, body } => {
+                let name = self.temp("lambda");
+                let rendered: Vec<String> = params
+                    .iter()
+                    .map(|param| format!("{}: {}", member(&param.name), self.type_ref(&param.ty)))
+                    .collect();
+                let ret_ty = self.type_ref(ret);
+                let mut prelude = vec![format!(
+                    "{}def {name}({}) -> {ret_ty}:",
+                    indent(level),
+                    rendered.join(", ")
+                )];
+                let inner = match body {
+                    IrLambdaBody::Expr(expr) => {
+                        let frag = self.expr(expr, level + 1);
+                        prelude.extend(frag.prelude);
+                        vec![format!("{}return {}", indent(level + 1), frag.code)]
+                    }
+                    IrLambdaBody::Block(block) => self.block_lines(block, level + 1, &Tail::Return),
+                };
+                if inner.is_empty() {
+                    prelude.push(format!("{}pass", indent(level + 1)));
+                }
+                prelude.extend(inner);
+                Frag {
+                    prelude,
+                    code: name,
+                }
+            }
+            IrExpr::CallValue { callee, args, .. } => {
+                let callee_frag = self.expr(callee, level);
+                let mut prelude = callee_frag.prelude;
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|arg| {
+                        let frag = self.expr(arg, level);
+                        prelude.extend(frag.prelude);
+                        frag.code
+                    })
+                    .collect();
+                Frag {
+                    prelude,
+                    code: format!("{}({})", callee_frag.code, rendered.join(", ")),
+                }
+            }
             IrExpr::MapFrom {
                 entries, prelude, ..
             } => {
@@ -1395,50 +1449,6 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Lambda { params, body, .. } => {
-                let rendered: Vec<String> =
-                    params.iter().map(|param| member(&param.name)).collect();
-                match body {
-                    IrLambdaBody::Expr(inner) => {
-                        let frag = self.expr(inner, level);
-                        if frag.prelude.is_empty() {
-                            Frag {
-                                prelude: Vec::new(),
-                                code: format!("lambda {}: {}", rendered.join(", "), frag.code),
-                            }
-                        } else {
-                            self.lambda_function(params, &[IrStmt::Expr((**inner).clone())], level)
-                        }
-                    }
-                    IrLambdaBody::Block(block) => self.lambda_function(params, &block.stmts, level),
-                }
-            }
-        }
-    }
-
-    fn lambda_function(&mut self, params: &[IrParam], stmts: &[IrStmt], level: usize) -> Frag {
-        let name = self.temp("lambda");
-        let pad = indent(level);
-        let rendered: Vec<String> = params
-            .iter()
-            .map(|param| {
-                let ty = self.type_ref(&param.ty);
-                format!("{}: {}", member(&param.name), ty)
-            })
-            .collect();
-        let mut prelude = vec![format!("{pad}def {name}({}) -> Any:", rendered.join(", "))];
-        let block = IrBlock {
-            stmts: stmts.to_vec(),
-            ty: Ty::Unit,
-        };
-        let lines = self.block_lines(&block, level + 1, &Tail::Return);
-        if lines.is_empty() {
-            prelude.push(format!("{}pass", indent(level + 1)));
-        }
-        prelude.extend(lines);
-        Frag {
-            prelude,
-            code: name,
         }
     }
 

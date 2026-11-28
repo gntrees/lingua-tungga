@@ -1,0 +1,3 @@
+title = "Functions are values"
+feature = "functions/first-class"
+why = "Lambdas have a `fn(...) -> T` type, can be passed and called, and `?` returns from the lambda."

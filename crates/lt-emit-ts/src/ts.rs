@@ -354,6 +354,14 @@ impl<'a> Emitter<'a> {
                 format!("lt.LMap<{}, {}>", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("lt.LDict<{}>", self.type_ref(value)),
+            Ty::Fn(params, ret) => {
+                let rendered: Vec<String> = params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, param)| format!("_p{index}: {}", self.type_ref(param)))
+                    .collect();
+                format!("({}) => {}", rendered.join(", "), self.type_ref(ret))
+            }
             Ty::Result(ok, err) => {
                 format!("lt.Res<{}, {}>", self.type_ref(ok), self.type_ref(err))
             }
@@ -1019,6 +1027,59 @@ impl<'a> Emitter<'a> {
                     code: format!("new lt.LList<{element}>([{}])", rendered.join(", ")),
                 }
             }
+            IrExpr::Lambda { params, ret, body } => {
+                let rendered: Vec<String> = params
+                    .iter()
+                    .map(|param| format!("{}: {}", camel(&param.name), self.type_ref(&param.ty)))
+                    .collect();
+                let ret_ty = self.type_ref(ret);
+                let code = match body {
+                    IrLambdaBody::Expr(expr) => {
+                        let frag = self.expr(expr, level + 1);
+                        if frag.prelude.is_empty() {
+                            format!("({}): {ret_ty} => {}", rendered.join(", "), frag.code)
+                        } else {
+                            let mut lines = frag.prelude;
+                            lines.push(format!("return {};", frag.code));
+                            format!(
+                                "({}): {ret_ty} => {{\n{}\n{}}}",
+                                rendered.join(", "),
+                                lines.join("\n"),
+                                indent(level)
+                            )
+                        }
+                    }
+                    IrLambdaBody::Block(block) => {
+                        let lines = self.block_lines(block, level + 1, &Tail::Return);
+                        format!(
+                            "({}): {ret_ty} => {{\n{}\n{}}}",
+                            rendered.join(", "),
+                            lines.join("\n"),
+                            indent(level)
+                        )
+                    }
+                };
+                Frag {
+                    prelude: Vec::new(),
+                    code,
+                }
+            }
+            IrExpr::CallValue { callee, args, .. } => {
+                let callee_frag = self.expr(callee, level);
+                let mut prelude = callee_frag.prelude;
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|arg| {
+                        let frag = self.expr(arg, level);
+                        prelude.extend(frag.prelude);
+                        frag.code
+                    })
+                    .collect();
+                Frag {
+                    prelude,
+                    code: format!("({})({})", callee_frag.code, rendered.join(", ")),
+                }
+            }
             IrExpr::MapFrom {
                 entries,
                 key_ty,
@@ -1344,42 +1405,6 @@ impl<'a> Emitter<'a> {
                 };
                 Frag {
                     prelude: frag.prelude,
-                    code,
-                }
-            }
-            IrExpr::Lambda { params, body, .. } => {
-                let params: Vec<String> = params
-                    .iter()
-                    .map(|param| format!("{}: {}", camel(&param.name), self.type_ref(&param.ty)))
-                    .collect();
-                let code = match body {
-                    IrLambdaBody::Expr(expr) => {
-                        let frag = self.expr(expr, level);
-                        if frag.prelude.is_empty() {
-                            format!("({}) => {}", params.join(", "), frag.code)
-                        } else {
-                            let mut lines = frag.prelude;
-                            lines.push(format!("return {};", frag.code));
-                            format!(
-                                "({}) => {{\n{}\n{}}}",
-                                params.join(", "),
-                                lines.join("\n"),
-                                indent(level)
-                            )
-                        }
-                    }
-                    IrLambdaBody::Block(block) => {
-                        let lines = self.block_lines(block, level + 1, &Tail::Return);
-                        format!(
-                            "({}) => {{\n{}\n{}}}",
-                            params.join(", "),
-                            lines.join("\n"),
-                            indent(level)
-                        )
-                    }
-                };
-                Frag {
-                    prelude: Vec::new(),
                     code,
                 }
             }
