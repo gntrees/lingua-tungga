@@ -374,6 +374,10 @@ impl<'a> Emitter<'a> {
             .any(|decl| decl.name == name)
     }
 
+    fn prelude_id(&self) -> ModuleId {
+        program_prelude(self.program)
+    }
+
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64".to_string(),
@@ -1618,6 +1622,41 @@ impl<'a> Emitter<'a> {
             Builtin::ListAll => method("All"),
             Builtin::ListSort => format!("{recv}.Sort()"),
             Builtin::ListSortBy => format!("lt.SortBy({recv}, {})", args.join(", ")),
+            Builtin::ListEnumerate => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                let (_, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
+                let second = self.type_ref(&second);
+                format!(
+                    "lt.ListEnumerate({recv}, func(__i int64, __v {second}) m{prelude}.Pair[int64, {second}] {{ return m{prelude}.Pair[int64, {second}]{{First: __i, Second: __v}} }})"
+                )
+            }
+            Builtin::ListZip => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                let (first, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
+                let first = self.type_ref(&first);
+                let second = self.type_ref(&second);
+                format!(
+                    "lt.ListZip({recv}, {}, func(__a {first}, __b {second}) m{prelude}.Pair[{first}, {second}] {{ return m{prelude}.Pair[{first}, {second}]{{First: __a, Second: __b}} }})",
+                    args.join(", ")
+                )
+            }
+            Builtin::MapEntries | Builtin::DictEntries => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                let (first, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
+                let first = self.type_ref(&first);
+                let second = self.type_ref(&second);
+                let call = if matches!(kind, Builtin::MapEntries) {
+                    "lt.MapEntries"
+                } else {
+                    "lt.DictEntries"
+                };
+                format!(
+                    "{call}({recv}, func(__k {first}, __v {second}) m{prelude}.Pair[{first}, {second}] {{ return m{prelude}.Pair[{first}, {second}]{{First: __k, Second: __v}} }})"
+                )
+            }
             Builtin::ListReverse => format!("{recv}.Reverse()"),
             Builtin::ListConcat => method("Concat"),
             Builtin::ListContains => method("Contains"),
@@ -1919,4 +1958,24 @@ fn format_float(value: f64) -> String {
     } else {
         format!("{value:?}")
     }
+}
+
+fn pair_types(ty: &Ty) -> Option<(Ty, Ty)> {
+    let Ty::List(inner) = ty else { return None };
+    let Ty::Named(name, args) = inner.as_ref() else {
+        return None;
+    };
+    if name.name != "Pair" || args.len() != 2 {
+        return None;
+    }
+    Some((args[0].clone(), args[1].clone()))
+}
+
+fn program_prelude(program: &IrProgram) -> ModuleId {
+    program
+        .modules
+        .iter()
+        .find(|module| module.name == "value")
+        .map(|module| module.id)
+        .unwrap_or(0)
 }

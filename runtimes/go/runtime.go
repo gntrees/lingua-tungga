@@ -392,6 +392,46 @@ func (l List[T]) Sort() List[T] {
 	return NewList(sorted)
 }
 
+// MapEntries pairs every key with its value, in key order.
+func MapEntries[K any, V any, P any](m Map[K, V], pair func(K, V) P) List[P] {
+	out := make([]P, len(m.Entries))
+	for index, entry := range m.Entries {
+		out[index] = pair(entry.Key, entry.Value)
+	}
+	return NewList(out)
+}
+
+// DictEntries pairs every key with its value, in insertion order.
+func DictEntries[V any, P any](d Dict[V], pair func(string, V) P) List[P] {
+	out := make([]P, len(d.Entries))
+	for index, entry := range d.Entries {
+		out[index] = pair(entry.Key, entry.Value)
+	}
+	return NewList(out)
+}
+
+// ListEnumerate pairs each element with its index.
+func ListEnumerate[T any, P any](l List[T], pair func(int64, T) P) List[P] {
+	out := make([]P, len(l.Items))
+	for index, item := range l.Items {
+		out[index] = pair(int64(index), item)
+	}
+	return NewList(out)
+}
+
+// ListZip pairs elements positionally, stopping at the shorter list.
+func ListZip[A any, B any, P any](left List[A], right List[B], pair func(A, B) P) List[P] {
+	limit := len(left.Items)
+	if len(right.Items) < limit {
+		limit = len(right.Items)
+	}
+	out := make([]P, 0, limit)
+	for index := 0; index < limit; index++ {
+		out = append(out, pair(left.Items[index], right.Items[index]))
+	}
+	return NewList(out)
+}
+
 // SortBy orders the list by the key each element maps to. It is a free
 // function because Go methods cannot introduce their own type parameters.
 func SortBy[T any, K any](l List[T], key func(T) K) List[T] {

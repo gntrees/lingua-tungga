@@ -16,6 +16,7 @@ A = TypeVar("A")
 K = TypeVar("K")
 V = TypeVar("V")
 E = TypeVar("E")
+P = TypeVar("P")
 F = TypeVar("F")
 
 def _compare_items(left: tuple[Any, ...], right: tuple[Any, ...]) -> int:
@@ -302,6 +303,12 @@ class LList(Generic[T]):
     def sort(self) -> "LList[T]":
         return LList(tuple(sorted(self.items, key=cmp_to_key(cmp))))
 
+    def enumerate(self, make: Callable[[int, T], P]) -> "LList[P]":
+        return LList(tuple(make(index, item) for index, item in enumerate(self.items)))
+
+    def zip(self, other: "LList[U]", make: Callable[[T, U], P]) -> "LList[P]":
+        return LList(tuple(make(left, right) for left, right in zip(self.items, other.items)))
+
     def sort_by(self, key: Callable[[T], Any]) -> "LList[T]":
         def compare(left: T, right: T) -> int:
             return cmp(key(left), key(right))
@@ -440,6 +447,9 @@ class LMap(Generic[K, V]):
     def remove(self, key: K) -> "LMap[K, V]":
         return self._from(entry for entry in self.entries if not eq(entry[0], key))
 
+    def entries_pairs(self, make: Callable[[K, V], P]) -> "LList[P]":
+        return LList(tuple(make(key, value) for key, value in self.entries))
+
     def keys(self) -> LList[K]:
         return LList(tuple(entry[0] for entry in self.entries))
 
@@ -505,6 +515,9 @@ class LDict(Generic[V]):
 
     def remove(self, key: str) -> "LDict[V]":
         return LDict.of(entry for entry in self.entries if entry[0] != key)
+
+    def entries_pairs(self, make: Callable[[str, V], P]) -> "LList[P]":
+        return LList(tuple(make(key, value) for key, value in self.entries))
 
     def keys(self) -> LList[str]:
         return LList(tuple(entry[0] for entry in self.entries))

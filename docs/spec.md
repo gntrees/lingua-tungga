@@ -644,9 +644,9 @@ package. Semuanya tersedia tanpa `import`.
 |---|---|
 | Fungsi universal | `to_string() -> Str` untuk setiap nilai ber-`Display`; `to_string` milik user menang, termasuk di interpolasi |
 | `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_float` |
-| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Kunci)`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (khusus `List<Str>`) |
-| `map` | `empty()`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `contains_key` |
-| `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `contains_key(Str)`; dibangun dari literal `["k": v]` |
+| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Kunci)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (khusus `List<Str>`) |
+| `map` | `empty()`, `from(List<Entry>K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
+| `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; dibangun dari literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `map`, `map_err`, `and_then` |

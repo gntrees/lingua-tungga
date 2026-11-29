@@ -340,6 +340,10 @@ impl<'a> Emitter<'a> {
         module == self.module.id && !self.tests_mode
     }
 
+    fn prelude_id(&self) -> ModuleId {
+        program_prelude(self.program)
+    }
+
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "bigint".to_string(),
@@ -1494,6 +1498,31 @@ impl<'a> Emitter<'a> {
             Builtin::ListAll => call("all"),
             Builtin::ListSort => format!("{recv}.sort()"),
             Builtin::ListSortBy => format!("{recv}.sort_by({})", args.join(", ")),
+            Builtin::ListEnumerate => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!(
+                    "{recv}.enumerate((__i, __v) => new m{}.Pair({{ first: __i, second: __v }}))",
+                    prelude
+                )
+            }
+            Builtin::ListZip => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!(
+                    "{recv}.zip({}, (__a, __b) => new m{}.Pair({{ first: __a, second: __b }}))",
+                    args.join(", "),
+                    prelude
+                )
+            }
+            Builtin::MapEntries | Builtin::DictEntries => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!(
+                    "{recv}.entries_pairs((__k, __v) => new m{}.Pair({{ first: __k, second: __v }}))",
+                    prelude
+                )
+            }
             Builtin::ListReverse => format!("{recv}.reverse()"),
             Builtin::ListConcat => call("concat"),
             Builtin::ListContains => call("contains"),
@@ -1543,4 +1572,13 @@ fn format_float(value: f64) -> String {
     } else {
         format!("{value:?}")
     }
+}
+
+fn program_prelude(program: &IrProgram) -> ModuleId {
+    program
+        .modules
+        .iter()
+        .find(|module| module.name == "value")
+        .map(|module| module.id)
+        .unwrap_or(0)
 }

@@ -1,0 +1,32 @@
+package pairs {
+  export fn with_index(xs: List<Str>) -> List<Pair<Int, Str>> {
+    xs.enumerate()
+  }
+
+  export fn zip_names(keys: List<Str>, values: List<Int>) -> List<Pair<Str, Int>> {
+    keys.zip(values)
+  }
+
+  test "enumerate pairs each element with its index" {
+    let pairs = with_index(["a", "b"])
+    expect.eq(pairs.len(), 2)
+    expect.eq(pairs.get(0).map(fn(p) => p.first), Some(0))
+    expect.eq(pairs.get(1).map(fn(p) => p.second), Some("b"))
+  }
+
+  test "zip stops at the shorter list" {
+    let pairs = zip_names(["a", "b", "c"], [1, 2])
+    expect.eq(pairs.len(), 2)
+    expect.eq(pairs.get(1).map(fn(p) => p.second), Some(2))
+  }
+
+  test "entries keep the collection's order" {
+    let prices: Dict<Int> = ["b": 2, "a": 1]
+    let dict_pairs = prices.entries()
+    expect.eq(dict_pairs.map(fn(p) => p.first), ["b", "a"])
+
+    let base: Map<Str, Int> = map.empty()
+    let map_pairs = base.insert("z", 9).entries()
+    expect.eq(map_pairs.get(0).map(fn(p) => p.second), Some(9))
+  }
+}

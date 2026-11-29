@@ -302,6 +302,19 @@ export class LList<T> {
     return new LList([...this.items].sort(cmp));
   }
 
+  enumerate<P>(make: (index: bigint, value: T) => P): LList<P> {
+    return new LList(this.items.map((item, index) => make(BigInt(index), item)));
+  }
+
+  zip<U, P>(other: LList<U>, make: (left: T, right: U) => P): LList<P> {
+    const limit = Math.min(this.items.length, other.items.length);
+    const out: P[] = [];
+    for (let index = 0; index < limit; index += 1) {
+      out.push(make(this.items[index], other.items[index]));
+    }
+    return new LList(out);
+  }
+
   sort_by(key: (value: T) => unknown): LList<T> {
     return new LList([...this.items].sort((left, right) => cmp(key(left), key(right))));
   }
@@ -447,6 +460,10 @@ export class LMap<K, V> {
     return new LMap(this.entries.filter((entry) => !eq(entry[0], key)));
   }
 
+  entries_pairs<P>(make: (key: K, value: V) => P): LList<P> {
+    return new LList(this.entries.map(([key, value]) => make(key, value)));
+  }
+
   keys(): LList<K> {
     return new LList(this.entries.map((entry) => entry[0]));
   }
@@ -516,6 +533,10 @@ export class LDict<V> {
 
   remove(key: string): LDict<V> {
     return new LDict(this.entries.filter(([candidate]) => candidate !== key));
+  }
+
+  entries_pairs<P>(make: (key: string, value: V) => P): LList<P> {
+    return new LList(this.entries.map(([key, value]) => make(key, value)));
   }
 
   keys(): LList<string> {

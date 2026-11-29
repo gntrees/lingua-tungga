@@ -36,6 +36,10 @@
 
 ### Added
 
+- **`Pair<A, B>`** di prelude, plus `list.enumerate()`, `list.zip(ys)`, `map.entries()`, dan
+  `dict.entries()`. Runtime menerima konstruktor `Pair` dari modul prelude, jadi tidak ada
+  tipe tuple yang perlu ditambahkan.
+- Conformance `pairs.lt`.
 - **`list.sort_by(fn(x) => key)`** mengurutkan berdasarkan kunci bebas (kunci tidak boleh fungsi).
 - **`ord.cmp(a, b) -> Ordering`** membuka enum `Ordering` (`Less`, `Equal`, `Greater`) dari prelude
   untuk dipakai di `match`.

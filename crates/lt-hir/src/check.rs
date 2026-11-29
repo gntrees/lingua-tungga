@@ -617,6 +617,16 @@ fn resolve_type(
     }
 }
 
+fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
+    Ty::Named(
+        TypeName {
+            module: prelude,
+            name: "Pair".to_string(),
+        },
+        vec![first, second],
+    )
+}
+
 fn primitive_type(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
@@ -3394,7 +3404,7 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 };
                 let expected: Vec<Ty> = match name {
-                    "len" | "keys" | "values" => vec![],
+                    "len" | "keys" | "values" | "entries" => vec![],
                     "get" | "remove" | "contains_key" => vec![*key.clone()],
                     "insert" => vec![*key.clone(), *value.clone()],
                     _ => {
@@ -3423,6 +3433,12 @@ impl<'a> Checker<'a> {
                     "insert" | "remove" => Ty::map(*key.clone(), *value.clone()),
                     "keys" => Ty::list(*key.clone()),
                     "values" => Ty::list(*value.clone()),
+                    "entries" => {
+                        let Some(prelude) = self.program.prelude() else {
+                            return Ty::Error;
+                        };
+                        Ty::list(pair_ty(prelude, *key.clone(), *value.clone()))
+                    }
                     "contains_key" => Ty::Bool,
                     _ => Ty::Error,
                 }
@@ -3432,7 +3448,7 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 };
                 let expected: Vec<Ty> = match name {
-                    "len" | "keys" | "values" => vec![],
+                    "len" | "keys" | "values" | "entries" => vec![],
                     "get" | "remove" | "contains_key" => vec![Ty::Str],
                     "insert" => vec![Ty::Str, *value.clone()],
                     _ => {
@@ -3461,6 +3477,12 @@ impl<'a> Checker<'a> {
                     "insert" | "remove" => Ty::dict(*value.clone()),
                     "keys" => Ty::list(Ty::Str),
                     "values" => Ty::list(*value.clone()),
+                    "entries" => {
+                        let Some(prelude) = self.program.prelude() else {
+                            return Ty::Error;
+                        };
+                        Ty::list(pair_ty(prelude, Ty::Str, *value.clone()))
+                    }
                     "contains_key" => Ty::Bool,
                     _ => Ty::Error,
                 }
@@ -3747,6 +3769,38 @@ impl<'a> Checker<'a> {
             "sort" | "reverse" => {
                 self.require_arity(args, span, 0, name);
                 list_ty
+            }
+            "enumerate" => {
+                self.require_arity(args, span, 0, name);
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the `value` prelude is missing");
+                    return Ty::Error;
+                };
+                Ty::list(pair_ty(prelude, Ty::Int, element.clone()))
+            }
+            "zip" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`List.zip` expects 1 argument".to_string());
+                    return Ty::Error;
+                }
+                let other = self.check_expr(items[0], None);
+                let other = self.resolve_deep(&other);
+                let Ty::List(other_element) = other else {
+                    let shown = self.display_ty(&other);
+                    self.diag(
+                        items[0].span(),
+                        format!("`List.zip` needs a `List`, found `{shown}`"),
+                    );
+                    return Ty::Error;
+                };
+                let Some(prelude) = self.program.prelude() else {
+                    self.diag(span, "the `value` prelude is missing");
+                    return Ty::Error;
+                };
+                Ty::list(pair_ty(prelude, element.clone(), *other_element))
             }
             "sort_by" => {
                 let Some(items) = self.positional(args, span, name) else {

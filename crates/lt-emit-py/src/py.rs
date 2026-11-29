@@ -423,6 +423,20 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Python erases generic parameters on structs, so a bare `Pair` would make
+    /// mypy infer `Any` inside the lambda. Fall back to `Any` explicitly.
+    fn annotation(&mut self, ty: &Ty) -> String {
+        if bare_generic(ty) {
+            "Any".to_string()
+        } else {
+            self.type_ref(ty)
+        }
+    }
+
+    fn prelude_id(&self) -> ModuleId {
+        program_prelude(self.program)
+    }
+
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => self.primitive("int"),
@@ -1071,9 +1085,14 @@ impl<'a> Emitter<'a> {
                 let name = self.temp("lambda");
                 let rendered: Vec<String> = params
                     .iter()
-                    .map(|param| format!("{}: {}", member(&param.name), self.type_ref(&param.ty)))
+                    .map(|param| format!("{}: {}", member(&param.name), self.annotation(&param.ty)))
                     .collect();
-                let ret_ty = self.type_ref(ret);
+                let any_param = params.iter().any(|param| bare_generic(&param.ty));
+                let ret_ty = if any_param {
+                    "Any".to_string()
+                } else {
+                    self.annotation(ret)
+                };
                 let mut prelude = vec![format!(
                     "{}def {name}({}) -> {ret_ty}:",
                     indent(level),
@@ -1544,6 +1563,26 @@ impl<'a> Emitter<'a> {
             Builtin::ListAll => call("all"),
             Builtin::ListSort => format!("{recv}.sort()"),
             Builtin::ListSortBy => format!("{recv}.sort_by({})", args.join(", ")),
+            Builtin::ListEnumerate => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!("{recv}.enumerate(lambda __i, __v: m{prelude}.Pair(first=__i, second=__v))")
+            }
+            Builtin::ListZip => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!(
+                    "{recv}.zip({}, lambda __a, __b: m{prelude}.Pair(first=__a, second=__b))",
+                    args.join(", ")
+                )
+            }
+            Builtin::MapEntries | Builtin::DictEntries => {
+                let prelude = self.prelude_id();
+                self.use_module(prelude);
+                format!(
+                    "{recv}.entries_pairs(lambda __k, __v: m{prelude}.Pair(first=__k, second=__v))"
+                )
+            }
             Builtin::ListReverse => format!("{recv}.reverse()"),
             Builtin::ListConcat => call("concat"),
             Builtin::ListContains => call("contains"),
@@ -1602,5 +1641,26 @@ fn format_float(value: f64) -> String {
         format!("{value:.1}")
     } else {
         format!("{value:?}")
+    }
+}
+
+fn program_prelude(program: &IrProgram) -> ModuleId {
+    program
+        .modules
+        .iter()
+        .find(|module| module.name == "value")
+        .map(|module| module.id)
+        .unwrap_or(0)
+}
+
+fn bare_generic(ty: &Ty) -> bool {
+    match ty {
+        Ty::Named(_, args) => !args.is_empty(),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            bare_generic(inner)
+        }
+        Ty::Map(key, value) | Ty::Result(key, value) => bare_generic(key) || bare_generic(value),
+        Ty::Fn(params, ret) => params.iter().any(bare_generic) || bare_generic(ret),
+        _ => false,
     }
 }

@@ -89,6 +89,11 @@ package value {
     Greater
   }
 
+  export struct Pair<A, B> {
+    first: A
+    second: B
+  }
+
   export struct Entry<K, V> {
     key: K
     value: V
