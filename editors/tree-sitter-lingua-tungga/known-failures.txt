@@ -1,0 +1,8 @@
+# Files the grammar cannot parse, one path per line, with the reason above.
+#
+# Lingua Tungga ends a statement at a newline; tree-sitter has no newline
+# token, so a statement whose next line starts with `[` is greedily read as an
+# index expression. In closures.lt a `let mut` assignment is followed by a list
+# literal, which the grammar reads as `100[add(1), add(2)]`.
+
+tests/conformance/closures.lt

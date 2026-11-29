@@ -9,11 +9,21 @@ Everything here is built on two things that already exist in the compiler:
 The grammar lives in this workspace so the same corpus the conformance suite
 runs can be parsed by it (`scripts/grammar-drift.sh`).
 
-> **Status.** These packages were written in an environment with no editor
-> installed and no network access, so none of them has been launched. The
-> grammar and queries are the part that can be checked without an editor
-> (`scripts/grammar-drift.sh`); the extension manifests are conventional but
-> unverified. Each section below lists the command that verifies it.
+> **Status.** Verified on the development machine (VS Code 1.123, Zed 1.30):
+>
+> - Grammar generates with tree-sitter 0.27.2, `scripts/grammar-drift.sh`
+>   parses 114 files (1 documented exception) and every query compiles.
+> - The VS Code extension compiles (`tsc`), packages (`vsce`), activates on a
+>   `.lt` file, spawns `lt lsp --stdio`, and the TextMate grammar tokenizes
+>   `examples/words.lt` into 29 scopes when run through vscode-textmate.
+> - Zed's manifest and queries validate, but the extension was **not installed**
+>   into Zed here (that needs the UI); see its section.
+> - Neovim, Helix and Emacs were not launched at all; their files are
+>   conventional but unrun.
+>
+> `lt` must be on `PATH` for every editor below. Either
+> `cargo install --path crates/lt-cli` or export the built binary:
+> `export PATH="$PWD/target/release:$PATH"`.
 
 ## tree-sitter grammar
 
@@ -21,7 +31,6 @@ runs can be parsed by it (`scripts/grammar-drift.sh`).
 cd editors/tree-sitter-lingua-tungga
 npm install
 npx tree-sitter generate      # writes src/parser.c (not committed)
-npx tree-sitter test          # corpus tests, if any are added
 ```
 
 Drift check against the repository corpus (conformance, examples, playground,
@@ -30,6 +39,13 @@ bench):
 ```sh
 scripts/grammar-drift.sh      # parses every *.lt and fails on ERROR nodes
 ```
+
+The script uses a global `tree-sitter` if present, otherwise
+`editors/tree-sitter-lingua-tungga/node_modules/.bin/tree-sitter`, and skips
+with a message when neither exists (so CI without node still passes). Files
+that the grammar cannot parse yet are listed with their reason in
+`editors/tree-sitter-lingua-tungga/known-failures.txt`; that list must stay
+short and explained.
 
 Notes and known gaps:
 
@@ -43,6 +59,11 @@ Notes and known gaps:
 - Template strings (`\`a ${b}\``) and tagged templates (``tag`...` ``) have
   separate rules; interpolations are re-parsed by the same grammar through
   `injections.scm`.
+- **Newlines end statements.** The compiler stops a `return` value and a
+  statement at a line break; tree-sitter has no newline token, so
+  `x = 100` followed by a line starting with `[` parses as an index expression.
+  This is why `tests/conformance/closures.lt` is in `known-failures.txt`. A
+  proper fix needs an external scanner that makes newlines significant.
 - `playground/` contains deliberate syntax-error cases; the drift script parses
   them too, so a file that is *meant* to fail may need an allowlist.
 
@@ -60,8 +81,11 @@ formatter that runs `lt fmt` on a temporary copy of the buffer (so formatting
 does not require saving first). Settings: `linguaTungga.server.path`
 (default `lt`), `linguaTungga.trace.server`.
 
-Verify: open a `.lt` file from `examples/`, confirm colours, hover over a
-binding, `F12` on a struct/function name, and *Format Document*.
+Verified here: `npm run compile`, `npx vsce package`, and launching with
+`--extensionDevelopmentPath` activates the extension (`onLanguage:lingua-tungga`)
+and spawns `lt lsp --stdio`. Still worth a human check: open a `.lt` file from
+`examples/`, confirm colours, hover a binding, `F12` on a struct/function name,
+and *Format Document*.
 
 ## Zed
 

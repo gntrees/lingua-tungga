@@ -15,11 +15,7 @@ module.exports = grammar({
   extras: ($) => [/\s/, $.comment],
 
   conflicts: ($) => [
-    [$._expression, $.field_expression],
-    [$._expression, $.tagged_template],
-    [$.named_type, $.generic_type],
-    [$.dict_literal, $.list_literal],
-    [$.pattern, $.struct_pattern],
+    [$.return_statement],
   ],
 
   rules: {
@@ -137,10 +133,12 @@ module.exports = grammar({
 
     primitive_type: ($) => choice("Int", "Float", "Bool", "Str"),
 
-    named_type: ($) => prec(-1, $.identifier),
+    named_type: ($) => prec(-1, $.type_path),
+
+    type_path: ($) => seq($.identifier, repeat(seq(".", $.identifier))),
 
     generic_type: ($) =>
-      prec(1, seq(choice($.identifier, $.primitive_type), "<", commaSep1($._type), ">")),
+      prec(1, seq($.type_path, "<", commaSep1($._type), ">")),
 
     optional_type: ($) => prec(2, seq(choice($.named_type, $.generic_type), "?")),
 
@@ -257,9 +255,15 @@ module.exports = grammar({
     parenthesized: ($) => seq("(", $._expression, ")"),
 
     template: ($) =>
-      seq("`", repeat(choice($._template_text, $.interpolation)), "`"),
+      seq(
+        "`",
+        repeat(choice($._template_text, $._template_escape, $.interpolation)),
+        "`",
+      ),
 
-    _template_text: ($) => token(prec(-1, /[^`$]+/)),
+    _template_text: ($) => token(prec(-1, /[^`$\\]+/)),
+
+    _template_escape: ($) => token(prec(-1, seq("\\", /./))),
 
     interpolation: ($) => seq("${", $._expression, "}"),
 
@@ -289,19 +293,19 @@ module.exports = grammar({
 
     _binary: ($) =>
       choice(
-        ...binary("||", 1),
-        ...binary("&&", 2),
-        ...binary("==", 3),
-        ...binary("!=", 3),
-        ...binary("<", 4),
-        ...binary("<=", 4),
-        ...binary(">", 4),
-        ...binary(">=", 4),
-        ...binary("+", 5),
-        ...binary("-", 5),
-        ...binary("*", 6),
-        ...binary("/", 6),
-        ...binary("%", 6),
+        ...binary($, "||", 1),
+        ...binary($, "&&", 2),
+        ...binary($, "==", 3),
+        ...binary($, "!=", 3),
+        ...binary($, "<", 4),
+        ...binary($, "<=", 4),
+        ...binary($, ">", 4),
+        ...binary($, ">=", 4),
+        ...binary($, "+", 5),
+        ...binary($, "-", 5),
+        ...binary($, "*", 6),
+        ...binary($, "/", 6),
+        ...binary($, "%", 6),
       ),
 
     unary_expression: ($) =>
@@ -366,11 +370,17 @@ module.exports = grammar({
     jsx_element: ($) =>
       seq(
         "<",
-        $.identifier,
+        $.type_path,
         repeat($.jsx_attribute),
         choice(
           "/>",
-          seq(">", repeat(seq("{", $._expression, "}")), "</", $.identifier, ">"),
+          seq(
+            ">",
+            repeat(choice(seq("{", $._expression, "}"), $.jsx_element)),
+            "</",
+            $.type_path,
+            ">",
+          ),
         ),
       ),
 
@@ -387,7 +397,7 @@ function commaSep1(rule) {
   return seq(rule, repeat(seq(",", rule)), optional(","));
 }
 
-function binary(operator, precedence) {
+function binary($, operator, precedence) {
   return [
     prec.left(
       precedence,

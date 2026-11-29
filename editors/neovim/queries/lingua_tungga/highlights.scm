@@ -20,8 +20,8 @@
 
 (struct_declaration (identifier) @type)
 (enum_declaration (identifier) @type)
-(named_type (identifier) @type)
-(generic_type (identifier) @type)
+(named_type (type_path (identifier) @type))
+(generic_type (type_path (identifier) @type))
 (variant (identifier) @constructor)
 (variant_pattern (pattern_path (identifier) @constructor))
 (struct_pattern (pattern_path (identifier) @type))
@@ -54,9 +54,10 @@
   "match"
   "as"
   "from"
-  "break"
-  "continue"
 ] @keyword
+
+(break_statement) @keyword
+(continue_statement) @keyword
 
 ["->" "=>" "?"] @operator
 ["+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "&&" "||" "!" "|"] @operator

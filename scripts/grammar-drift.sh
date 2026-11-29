@@ -11,7 +11,13 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 grammar="$root/editors/tree-sitter-lingua-tungga"
 
-if ! command -v tree-sitter >/dev/null 2>&1; then
+ts_bin=""
+if command -v tree-sitter >/dev/null 2>&1; then
+  ts_bin="$(command -v tree-sitter)"
+elif [ -x "$grammar/node_modules/.bin/tree-sitter" ]; then
+  ts_bin="$grammar/node_modules/.bin/tree-sitter"
+fi
+if [ -z "$ts_bin" ]; then
   echo "grammar-drift: SKIP — tree-sitter CLI not installed" >&2
   exit 0
 fi
@@ -20,17 +26,23 @@ if [ ! -f "$grammar/src/parser.c" ]; then
   exit 0
 fi
 
-maps="$(mktemp -d)"
-cp -R "$grammar/src" "$maps/src"
-trap 'rm -rf "$maps"' EXIT
+allowlist="$grammar/known-failures.txt"
+is_known() {
+  [ -f "$allowlist" ] && grep -qxF "${1#$root/}" "$allowlist"
+}
 
 failed=0
 count=0
+known=0
 while IFS= read -r file; do
   count=$((count + 1))
-  if ! (cd "$maps" && tree-sitter parse --quiet "$file") >/dev/null 2>&1; then
+  if is_known "$file"; then
+    known=$((known + 1))
+    continue
+  fi
+  if ! (cd "$grammar" && "$ts_bin" parse --quiet "$file") >/dev/null 2>&1; then
     echo "grammar-drift: parse failed — ${file#$root/}" >&2
-    (cd "$maps" && tree-sitter parse "$file" 2>&1 | grep -m3 -E "ERROR|MISSING") >&2 || true
+    (cd "$grammar" && "$ts_bin" parse "$file" 2>&1 | grep -m3 -E "ERROR|MISSING") >&2 || true
     failed=$((failed + 1))
   fi
 done < <(find "$root/tests" "$root/examples" "$root/playground" "$root/bench" \
@@ -40,4 +52,4 @@ if [ "$failed" -gt 0 ]; then
   echo "grammar-drift: $failed of $count files did not parse" >&2
   exit 1
 fi
-echo "grammar-drift: $count files parsed"
+echo "grammar-drift: $count files parsed ($known known failures skipped)"

@@ -95,7 +95,7 @@ export function activate(context: vscode.ExtensionContext): void {
 
   context.subscriptions.push(
     vscode.languages.registerDocumentFormattingEditProvider(
-      { language: "lingua-tungga" },
+      { scheme: "file", language: "lingua-tungga" },
       {
         async provideDocumentFormattingEdits(document) {
           const formatted = await formatDocument(document);

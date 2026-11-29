@@ -13,8 +13,12 @@
 
 ### Note
 
-- Paket editor ditulis tanpa editor terpasang di mesin pengembangan, jadi belum dijalankan;
-  langkah verifikasi per editor ada di `editors/README.md`.
+- Grammar diuji di mesin pengembangan: `tree-sitter generate` berhasil,
+  `scripts/grammar-drift.sh` mem-parse 114 file (1 pengecualian terdokumentasi di
+  `known-failures.txt`), semua query ter-compile, dan grammar TextMate VS Code diuji lewat
+  vscode-textmate. Extension VS Code ter-compile, ter-package, aktif pada file `.lt`, dan
+  menjalankan `lt lsp --stdio`. Zed/Neovim/Helix/Emacs belum dijalankan; langkah verifikasinya
+  ada di `editors/README.md`.
 
 ## 0.5.3 — 2026-11-29
 

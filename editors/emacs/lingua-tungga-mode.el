@@ -61,9 +61,8 @@
      :language 'lingua-tungga
      :feature 'type
      '((primitive_type) @font-lock-builtin-face
-       (named_type (identifier) @font-lock-type-face
-                   (identifier) @font-lock-type-face)
-       (generic_type (identifier) @font-lock-type-face))
+       (named_type (type_path (identifier) @font-lock-type-face))
+       (generic_type (type_path (identifier) @font-lock-type-face)))
 
      :language 'lingua-tungga
      :feature 'constant
