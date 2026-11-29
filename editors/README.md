@@ -119,13 +119,30 @@ Two details that cost real time when wiring it by hand:
     -o grammars/lingua_tungga.wasm src/parser.c
   ```
 
-**Language server.** `lt lsp` does not start from `settings.json` alone: Zed
-only runs servers that an extension registers, and registering one requires a
-small Rust extension (`language_server_command` in `zed_extension_api`). The
-`lsp`+`languages.language_servers` recipe was tried here and left the server
-list empty (`Refreshing workspace configurations for servers {}`). Until that
-Rust extension exists, Zed gives highlighting, brackets and outline; use VS Code
-or Neovim for hover/definition.
+**Language server.** `src/lib.rs` is the Rust half: it answers
+`language_server_command` with `lt lsp` (resolved through `worktree.which`, so
+`PATH` must contain `lt`; an explicit `lsp.lingua-tungga.binary.path` in
+settings overrides it). Build it:
+
+```sh
+rustup target add wasm32-wasip2
+cd editors/zed && cargo build --release --target wasm32-wasip2
+cp target/wasm32-wasip2/release/lingua_tungga.wasm extension.wasm
+```
+
+`scripts/zed-extension-wasm.sh` does that. Then install the extension as a dev
+extension and choose `editors/zed`; Zed builds the grammar from the repository
+in `extension.toml` and loads `extension.wasm`.
+
+Status: the crate compiles and exports `language-server-command`, but the
+server was **not observed starting** here. Copying the extension into a
+throwaway `extensions/installed/` directory loads the language and grammar but
+not the Rust lib (no `lt lsp` process, and no error either), because only the
+UI's install path registers the lib. Use `zed: install dev extension` once to
+verify; if it fails, Zed's log (`zed: open log`) now names the reason.
+
+Without the server Zed still gives highlighting, brackets and outline. For
+hover/definition without extra setup, use VS Code.
 
 Verify: `zed <file>.lt` → the tab shows *Lingua Tungga*, `ctrl-shift-o` lists
 functions/structs, and the log (`zed: open log`) has no `failed to load language`.

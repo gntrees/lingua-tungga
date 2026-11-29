@@ -21,3 +21,11 @@ capabilities = []
 [grammars.lingua_tungga]
 repository = "https://github.com/gntrees/tree-sitter-lingua-tungga"
 rev = "main"
+
+[lib]
+kind = "Rust"
+version = "0.7.0"
+
+[language_servers.lingua-tungga]
+name = "Lingua Tungga LSP"
+languages = ["Lingua Tungga"]
