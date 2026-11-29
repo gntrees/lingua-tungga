@@ -1129,11 +1129,21 @@ impl<'a> Checker<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) {
-        let scope = self.scopes.last_mut().expect("a scope is always open");
-        if scope.contains_key(name) {
+        let duplicate = self
+            .scopes
+            .last()
+            .is_some_and(|scope| scope.contains_key(name));
+        if duplicate {
             self.diag(span, format!("`{name}` is already declared in this scope"));
             return;
         }
+        // Editors hover the declaration itself; expression spans cover uses.
+        if let Some(name_span) = self.name_span(span, name) {
+            let recorded = self.resolve_deep(&ty);
+            self.types
+                .insert((name_span.start, name_span.end), recorded);
+        }
+        let scope = self.scopes.last_mut().expect("a scope is always open");
         scope.insert(name.to_string(), VarInfo { ty, mutable });
     }
 
@@ -1335,13 +1345,6 @@ impl<'a> Checker<'a> {
                         }
                         None => self.check_expr(value, None),
                     };
-                    // Record the binding's name span so editors can hover the
-                    // declaration itself; expression spans cover uses.
-                    if let Some(name_span) = self.name_span(*span, name) {
-                        let recorded = self.resolve_deep(&declared);
-                        self.types
-                            .insert((name_span.start, name_span.end), recorded);
-                    }
                     self.declare(name, declared, *mutable, *span);
                     last = None;
                 }

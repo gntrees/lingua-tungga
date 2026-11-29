@@ -3,15 +3,36 @@
   "name": "Lingua Tungga",
   "scopeName": "source.lingua-tungga",
   "patterns": [
-    { "include": "#comments" },
-    { "include": "#imports" },
-    { "include": "#declarations" },
-    { "include": "#keywords" },
-    { "include": "#types" },
-    { "include": "#numbers" },
-    { "include": "#strings" },
-    { "include": "#functions" },
-    { "include": "#operators" }
+    {
+      "include": "#comments"
+    },
+    {
+      "include": "#imports"
+    },
+    {
+      "include": "#declarations"
+    },
+    {
+      "include": "#keywords"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#numbers"
+    },
+    {
+      "include": "#strings"
+    },
+    {
+      "include": "#functions"
+    },
+    {
+      "include": "#variables"
+    },
+    {
+      "include": "#operators"
+    }
   ],
   "repository": {
     "comments": {
@@ -20,14 +41,26 @@
           "name": "comment.block.lingua-tungga",
           "begin": "/\\*",
           "end": "\\*/",
-          "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.lingua-tungga" } },
-          "endCaptures": { "0": { "name": "punctuation.definition.comment.end.lingua-tungga" } }
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.begin.lingua-tungga"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.end.lingua-tungga"
+            }
+          }
         },
         {
           "name": "comment.line.double-slash.lingua-tungga",
           "begin": "//",
           "end": "$",
-          "beginCaptures": { "0": { "name": "punctuation.definition.comment.lingua-tungga" } }
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.comment.lingua-tungga"
+            }
+          }
         }
       ]
     },
@@ -37,12 +70,25 @@
           "begin": "\\b(import)\\b",
           "end": "(?=[\\n}]|$)",
           "name": "meta.import.lingua-tungga",
-          "beginCaptures": { "1": { "name": "keyword.control.import.lingua-tungga" } },
+          "beginCaptures": {
+            "1": {
+              "name": "keyword.control.import.lingua-tungga"
+            }
+          },
           "patterns": [
-            { "include": "#strings" },
-            { "include": "#types" },
-            { "include": "#keywords" },
-            { "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b", "name": "variable.other.import.lingua-tungga" }
+            {
+              "include": "#strings"
+            },
+            {
+              "include": "#types"
+            },
+            {
+              "include": "#keywords"
+            },
+            {
+              "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+              "name": "variable.other.import.lingua-tungga"
+            }
           ]
         }
       ]
@@ -52,57 +98,93 @@
         {
           "match": "\\b(export)\\s+(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "storage.modifier.export.lingua-tungga" },
-            "2": { "name": "storage.type.struct.lingua-tungga" },
-            "3": { "name": "entity.name.type.struct.lingua-tungga" }
+            "1": {
+              "name": "storage.modifier.export.lingua-tungga"
+            },
+            "2": {
+              "name": "storage.type.struct.lingua-tungga"
+            },
+            "3": {
+              "name": "entity.name.type.struct.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(export)\\s+(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "storage.modifier.export.lingua-tungga" },
-            "2": { "name": "storage.type.enum.lingua-tungga" },
-            "3": { "name": "entity.name.type.enum.lingua-tungga" }
+            "1": {
+              "name": "storage.modifier.export.lingua-tungga"
+            },
+            "2": {
+              "name": "storage.type.enum.lingua-tungga"
+            },
+            "3": {
+              "name": "entity.name.type.enum.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "storage.type.struct.lingua-tungga" },
-            "2": { "name": "entity.name.type.struct.lingua-tungga" }
+            "1": {
+              "name": "storage.type.struct.lingua-tungga"
+            },
+            "2": {
+              "name": "entity.name.type.struct.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "storage.type.enum.lingua-tungga" },
-            "2": { "name": "entity.name.type.enum.lingua-tungga" }
+            "1": {
+              "name": "storage.type.enum.lingua-tungga"
+            },
+            "2": {
+              "name": "entity.name.type.enum.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
           "captures": {
-            "1": { "name": "storage.type.function.lingua-tungga" },
-            "2": { "name": "entity.name.function.lingua-tungga" }
+            "1": {
+              "name": "storage.type.function.lingua-tungga"
+            },
+            "2": {
+              "name": "entity.name.function.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(test)\\s+(\"[^\"]*\")",
           "captures": {
-            "1": { "name": "storage.type.test.lingua-tungga" },
-            "2": { "name": "string.quoted.double.lingua-tungga" }
+            "1": {
+              "name": "storage.type.test.lingua-tungga"
+            },
+            "2": {
+              "name": "string.quoted.double.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(let)\\s+(mut)\\b",
           "captures": {
-            "1": { "name": "storage.type.let.lingua-tungga" },
-            "2": { "name": "storage.modifier.mut.lingua-tungga" }
+            "1": {
+              "name": "storage.type.let.lingua-tungga"
+            },
+            "2": {
+              "name": "storage.modifier.mut.lingua-tungga"
+            }
           }
         },
         {
           "match": "\\b(export)\\b",
-          "captures": { "1": { "name": "storage.modifier.export.lingua-tungga" } }
+          "captures": {
+            "1": {
+              "name": "storage.modifier.export.lingua-tungga"
+            }
+          }
         }
       ]
     },
@@ -159,22 +241,50 @@
           "name": "string.template.lingua-tungga",
           "begin": "`",
           "end": "`",
-          "beginCaptures": { "0": { "name": "punctuation.definition.string.template.begin.lingua-tungga" } },
-          "endCaptures": { "0": { "name": "punctuation.definition.string.template.end.lingua-tungga" } },
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.template.begin.lingua-tungga"
+            }
+          },
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.template.end.lingua-tungga"
+            }
+          },
           "patterns": [
             {
               "name": "meta.interpolation.lingua-tungga",
               "begin": "\\$\\{",
               "end": "\\}",
-              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.lingua-tungga" } },
-              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.lingua-tungga" } },
+              "beginCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.begin.lingua-tungga"
+                }
+              },
+              "endCaptures": {
+                "0": {
+                  "name": "punctuation.section.interpolation.end.lingua-tungga"
+                }
+              },
               "patterns": [
-                { "include": "#comments" },
-                { "include": "#strings" },
-                { "include": "#numbers" },
-                { "include": "#functions" },
-                { "include": "#keywords" },
-                { "include": "#types" }
+                {
+                  "include": "#comments"
+                },
+                {
+                  "include": "#strings"
+                },
+                {
+                  "include": "#numbers"
+                },
+                {
+                  "include": "#functions"
+                },
+                {
+                  "include": "#keywords"
+                },
+                {
+                  "include": "#types"
+                }
               ]
             }
           ]
@@ -186,8 +296,12 @@
         {
           "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
           "captures": {
-            "1": { "name": "punctuation.accessor.lingua-tungga" },
-            "2": { "name": "entity.name.function.member.lingua-tungga" }
+            "1": {
+              "name": "punctuation.accessor.lingua-tungga"
+            },
+            "2": {
+              "name": "entity.name.function.member.lingua-tungga"
+            }
           }
         },
         {
@@ -202,9 +316,37 @@
     },
     "operators": {
       "patterns": [
-        { "match": "=>|->|\\?|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>!=]", "name": "keyword.operator.lingua-tungga" },
-        { "match": "[{}()\\[\\]]", "name": "punctuation.section.lingua-tungga" },
-        { "match": "[,:.]", "name": "punctuation.separator.lingua-tungga" }
+        {
+          "match": "=>|->|\\?|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>!=]",
+          "name": "keyword.operator.lingua-tungga"
+        },
+        {
+          "match": "[{}()\\[\\]]",
+          "name": "punctuation.section.lingua-tungga"
+        },
+        {
+          "match": "[,:.]",
+          "name": "punctuation.separator.lingua-tungga"
+        }
+      ]
+    },
+    "variables": {
+      "patterns": [
+        {
+          "match": "(\\.)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "punctuation.accessor.lingua-tungga"
+            },
+            "2": {
+              "name": "variable.other.property.lingua-tungga"
+            }
+          }
+        },
+        {
+          "match": "\\b[A-Za-z_][A-Za-z0-9_]*\\b",
+          "name": "variable.other.lingua-tungga"
+        }
       ]
     }
   }

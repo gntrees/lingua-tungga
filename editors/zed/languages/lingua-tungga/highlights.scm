@@ -16,6 +16,9 @@
 (jsx_attribute (identifier) @property)
 
 (function_declaration (identifier) @function)
+(call_expression (identifier) @function)
+(call_expression (field_expression (identifier) @function))
+(field_expression (identifier) @property)
 (import_items (identifier) @variable.import)
 
 (struct_declaration (identifier) @type)
@@ -23,6 +26,7 @@
 (named_type (type_path (identifier) @type))
 (generic_type (type_path (identifier) @type))
 (variant (identifier) @constructor)
+(jsx_element (type_path (identifier) @type))
 (variant_pattern (pattern_path (identifier) @constructor))
 (struct_pattern (pattern_path (identifier) @type))
 (wildcard_pattern) @variable.builtin

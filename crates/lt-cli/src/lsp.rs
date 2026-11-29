@@ -47,11 +47,13 @@ pub fn run() -> i32 {
                 };
                 docs.insert(path.clone(), text.clone());
                 let output = analyse(&path, &text);
-                notify(
-                    &mut out,
-                    "textDocument/publishDiagnostics",
-                    json!({"uri": uri(&path), "diagnostics": diagnostics(&output)}),
-                );
+                for (target, items) in diagnostics(&path, &output, &docs) {
+                    notify(
+                        &mut out,
+                        "textDocument/publishDiagnostics",
+                        json!({"uri": target, "diagnostics": items}),
+                    );
+                }
                 last = Some((path, output));
             }
             "textDocument/hover" => {
@@ -185,20 +187,67 @@ fn analyse(path: &str, text: &str) -> CheckOutput {
     check_entries(&[PathBuf::from(path)], &mut loader)
 }
 
-fn diagnostics(output: &CheckOutput) -> Vec<Value> {
-    output
-        .diagnostics
-        .iter()
-        .map(|file| {
-            let diagnostic = &file.diagnostic;
+fn diagnostics(
+    opened: &str,
+    output: &CheckOutput,
+    docs: &HashMap<String, String>,
+) -> Vec<(String, Vec<Value>)> {
+    let mut grouped: HashMap<String, Vec<Value>> = HashMap::new();
+    // Always publish for the opened file, even when the list is empty, so that
+    // stale squiggles disappear after a fix.
+    grouped.insert(uri(opened), Vec::new());
+    for file in &output.diagnostics {
+        let path = file.path.display().to_string();
+        let source = docs.get(&path).map(String::as_str);
+        grouped
+            .entry(uri(&path))
+            .or_default()
+            .push(diagnostic_json(source, &file.diagnostic));
+    }
+    grouped.into_iter().collect()
+}
+
+fn diagnostic_json(source: Option<&str>, diagnostic: &lt_syntax::Diagnostic) -> Value {
+    let (start, end) = match source {
+        Some(text) => {
+            let start_at = line_col_at(text, diagnostic.span.start);
+            let end_at = line_col_at(text, diagnostic.span.end);
+            let (start_line, start_col) = (start_at.line, start_at.col);
+            let (end_line, end_col) = (end_at.line, end_at.col);
+            let start = json!({
+                "line": start_line.saturating_sub(1),
+                "character": start_col.saturating_sub(1)
+            });
+            let mut end = json!({
+                "line": end_line.saturating_sub(1),
+                "character": end_col.saturating_sub(1)
+            });
+            if end == start {
+                // A zero-width span would draw nothing; underline one column.
+                end = json!({
+                    "line": start_line.saturating_sub(1),
+                    "character": start_col
+                });
+            }
+            (start, end)
+        }
+        None => (
             json!({
-                "range": range(diagnostic.line, diagnostic.col),
-                "severity": 1,
-                "source": "lt",
-                "message": diagnostic.message
-            })
-        })
-        .collect()
+                "line": diagnostic.line.saturating_sub(1),
+                "character": diagnostic.col.saturating_sub(1)
+            }),
+            json!({
+                "line": diagnostic.line.saturating_sub(1),
+                "character": diagnostic.col
+            }),
+        ),
+    };
+    json!({
+        "range": {"start": start, "end": end},
+        "severity": 1,
+        "source": "lt",
+        "message": diagnostic.message
+    })
 }
 
 fn offset_at(text: &str, line: u32, character: u32) -> usize {

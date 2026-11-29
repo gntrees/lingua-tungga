@@ -4,6 +4,12 @@
 
 ### Added
 
+- **LSP lebih lengkap**: hover kini mengenali parameter, variabel `for`, binding `match`,
+  parameter lambda, dan hasil destructuring (bukan hanya ekspresi); diagnostik memakai rentang
+  `span` asli sehingga garis bawah tepat pada token, dan dipublikasikan per file.
+- **Highlighting**: query tree-sitter menangkap nama method, field, dan pemanggilan fungsi;
+  grammar TextMate VS Code mewarnai identifier biasa dan akses field (sebelumnya putih).
+
 - **Dukungan editor** di `editors/`: grammar tree-sitter
   (`editors/tree-sitter-lingua-tungga`) dengan query highlight/locals/injections/brackets,
   paket VS Code (TextMate + LSP client + `lt fmt` + snippet), Zed, Neovim, Helix, dan Emacs
