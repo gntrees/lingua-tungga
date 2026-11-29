@@ -19,10 +19,17 @@ fi
 (cd "$root/editors/zed" && cargo build --release --target wasm32-wasip2)
 
 echo "== snapshotting the grammar into $grammar_repo"
+if [ ! -f "$grammar_src/src/parser.c" ]; then
+  if [ ! -x "$grammar_src/node_modules/.bin/tree-sitter" ]; then
+    echo "zed-dev-extension: run (cd $grammar_src && npm install) first" >&2
+    exit 1
+  fi
+  (cd "$grammar_src" && node_modules/.bin/tree-sitter generate)
+fi
 rm -rf "$grammar_repo"
 mkdir -p "$grammar_repo"
 cp "$grammar_src/grammar.js" "$grammar_src/package.json" "$grammar_repo/"
-cp -R "$grammar_src/queries" "$grammar_repo/queries"
+cp -R "$grammar_src/queries" "$grammar_src/src" "$grammar_repo/"
 if [ -f "$grammar_src/package-lock.json" ]; then
   cp "$grammar_src/package-lock.json" "$grammar_repo/"
 fi
@@ -36,11 +43,14 @@ fi
 rev="$(git -C "$grammar_repo" rev-parse HEAD)"
 
 echo "== assembling $dest"
+# Zed compiles the Rust half itself for a dev extension, so the crate sources
+# must be here. The wasm is produced by Zed, not shipped.
 rm -rf "$dest"
 mkdir -p "$dest"
 cp -R "$root/editors/zed/languages" "$dest/languages"
+cp "$root/editors/zed/Cargo.toml" "$dest/Cargo.toml"
+cp -R "$root/editors/zed/src" "$dest/src"
 cp "$root/editors/zed/extension.toml" "$dest/extension.toml"
-cp "$root/editors/zed/target/wasm32-wasip2/release/lingua_tungga.wasm" "$dest/extension.wasm"
 python3 - "$dest/extension.toml" "$grammar_repo" "$rev" <<'PY'
 import re, sys
 path, repo, rev = sys.argv[1:4]

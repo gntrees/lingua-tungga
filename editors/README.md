@@ -130,10 +130,13 @@ cd editors/zed && cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/lingua_tungga.wasm extension.wasm
 ```
 
-`scripts/zed-dev-extension.sh` does all of it: builds the wasm, snapshots the
-grammar into a local git repo under `out/zed-grammar` (Zed clones grammars from
-a repository), points a copy of the extension at it, and writes
-`out/zed-extension`. Install that directory with `zed: install dev extension`.
+`scripts/zed-dev-extension.sh` does all of it: snapshots the grammar (including
+the generated `src/parser.c`) into a local git repo under `out/zed-grammar`,
+copies the crate sources and `languages/` into `out/zed-extension`, and points
+its `extension.toml` at that repo. Install `out/zed-extension` with
+`zed: install dev extension` — Zed then compiles both the Rust crate and the
+grammar itself, which is why the crate sources and `src/parser.c` must be in
+those directories.
 
 Do **not** copy the extension into
 `~/.local/share/zed/extensions/installed/` by hand: that loads the language and
