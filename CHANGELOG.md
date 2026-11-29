@@ -36,6 +36,9 @@
 
 ### Added
 
+- **Contoh nyata** `examples/words.lt`: laporan frekuensi kata memakai `Dict`, fungsi kelas
+  satu, `sort_by`, `Value`, dan `json`. Salinan conformance-nya (`words_case`) ikut dijalankan
+  di tiga target.
 - **Pola struct di `match`**: `Point { x, y }`, termasuk bersarang
   (`Tagged { point: Point { x, y } }`); `match` menerima scrutinee struct dan mewajibkan satu
   arm irrefutable. Conformance `struct_patterns.lt`.
