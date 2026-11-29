@@ -323,10 +323,22 @@ fn offset_at(text: &str, line: u32, character: u32) -> usize {
 }
 
 fn module_of(program: &Program, path: &str) -> Option<usize> {
-    program
+    let target = Path::new(path);
+    if let Some(index) = program
         .modules
         .iter()
-        .position(|module| module.path == Path::new(path))
+        .position(|module| module.path == target)
+    {
+        return Some(index);
+    }
+    // Windows canonicalization can disagree about `C:\` vs `\\?\C:\`, and
+    // the URI may use a different case than the loader stored.
+    let canonical = std::fs::canonicalize(target).ok()?;
+    program.modules.iter().position(|module| {
+        std::fs::canonicalize(&module.path)
+            .map(|candidate| candidate == canonical)
+            .unwrap_or(false)
+    })
 }
 
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
