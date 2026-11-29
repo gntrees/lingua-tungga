@@ -6,6 +6,10 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 use lt_hir::{check_entries, CheckOutput, Program, SourceLoader};
 use lt_syntax::ast;
@@ -13,15 +17,44 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Span};
 use serde_json::{json, Value};
 
+/// Serializes every frame written to stdout: the main loop and the debounce
+/// worker both publish, and a frame must never interleave with another.
+fn write_lock() -> &'static Mutex<()> {
+    static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+struct Job {
+    path: String,
+    docs: HashMap<String, String>,
+    generation: u32,
+}
+
+enum Message {
+    Job(Job),
+    Stop,
+}
+
+type Results = Arc<Mutex<HashMap<String, (u32, Arc<CheckOutput>)>>>;
+
 pub fn run() -> i32 {
     let stdin = std::io::stdin();
     let mut reader = BufReader::new(stdin.lock());
-    let stdout = std::io::stdout();
-    let mut out = stdout.lock();
+    // A `Stdout` handle (not a long-lived lock) so the debounce worker can
+    // write its diagnostics without deadlocking against the main loop.
+    let mut out = std::io::stdout();
     let mut docs: HashMap<String, String> = HashMap::new();
     let mut last: Option<(String, CheckOutput)> = None;
+    let mut generations: HashMap<String, u32> = HashMap::new();
+    let results: Results = Arc::new(Mutex::new(HashMap::new()));
+    let (sender, receiver) = mpsc::channel::<Message>();
+    let worker = {
+        let results = Arc::clone(&results);
+        thread::spawn(move || worker_loop(receiver, results))
+    };
 
     while let Some(message) = read_message(&mut reader) {
+        drain_results(&results, &generations, &mut last);
         let Ok(request) = serde_json::from_slice::<Value>(&message) else {
             continue;
         };
@@ -55,6 +88,19 @@ pub fn run() -> i32 {
                     continue;
                 };
                 docs.insert(path.clone(), text.clone());
+                let generation = {
+                    let entry = generations.entry(path.clone()).or_insert(0);
+                    *entry += 1;
+                    *entry
+                };
+                if method == "textDocument/didChange" {
+                    let _ = sender.send(Message::Job(Job {
+                        path: path.clone(),
+                        docs: docs.clone(),
+                        generation,
+                    }));
+                    continue;
+                }
                 let output = analyse(&path, &docs);
                 for (target, items) in diagnostics(&path, &output, &docs) {
                     notify(
@@ -179,6 +225,8 @@ pub fn run() -> i32 {
             }
         }
     }
+    let _ = sender.send(Message::Stop);
+    let _ = worker.join();
     0
 }
 
@@ -203,6 +251,7 @@ fn read_message(reader: &mut impl BufRead) -> Option<Vec<u8>> {
 }
 
 fn send(out: &mut impl Write, value: Value) {
+    let _guard = write_lock().lock().expect("stdout lock");
     let body = serde_json::to_string(&value).unwrap_or_default();
     let _ = write!(out, "Content-Length: {}\r\n\r\n{}", body.len(), body);
     let _ = out.flush();
@@ -835,4 +884,70 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
         }
     }
     found
+}
+
+fn worker_loop(receiver: Receiver<Message>, results: Results) {
+    let mut pending: HashMap<String, Job> = HashMap::new();
+    loop {
+        match receiver.recv() {
+            Ok(Message::Job(job)) => {
+                pending.insert(job.path.clone(), job);
+                thread::sleep(Duration::from_millis(150));
+                while let Ok(message) = receiver.try_recv() {
+                    match message {
+                        Message::Job(job) => {
+                            pending.insert(job.path.clone(), job);
+                        }
+                        Message::Stop => {
+                            for (_, job) in pending.drain() {
+                                publish(job, &results);
+                            }
+                            return;
+                        }
+                    }
+                }
+                for (_, job) in pending.drain() {
+                    publish(job, &results);
+                }
+            }
+            Ok(Message::Stop) | Err(_) => return,
+        }
+    }
+}
+
+fn publish(job: Job, results: &Results) {
+    let output = analyse(&job.path, &job.docs);
+    {
+        // `send` takes the frame lock and then writes, so the stdout handle
+        // itself must not be locked first (that would invert the order).
+        let mut out = std::io::stdout();
+        for (target, items) in diagnostics(&job.path, &output, &job.docs) {
+            notify(
+                &mut out,
+                "textDocument/publishDiagnostics",
+                json!({"uri": target, "diagnostics": items}),
+            );
+        }
+    }
+    if let Ok(mut map) = results.lock() {
+        map.insert(job.path, (job.generation, Arc::new(output)));
+    }
+}
+
+fn drain_results(
+    results: &Results,
+    generations: &HashMap<String, u32>,
+    last: &mut Option<(String, CheckOutput)>,
+) {
+    let Ok(mut map) = results.lock() else {
+        return;
+    };
+    for (path, (generation, output)) in map.drain() {
+        if generations.get(&path) != Some(&generation) {
+            continue;
+        }
+        if let Ok(output) = Arc::try_unwrap(output) {
+            *last = Some((path, output));
+        }
+    }
 }

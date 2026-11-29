@@ -285,3 +285,50 @@ fn completes_signs_and_references_within_a_file() {
         .iter()
         .any(|symbol| symbol["name"] == json!("run")));
 }
+
+#[test]
+fn debounces_rapid_changes_to_the_last_buffer() {
+    let dir = temp_dir("debounce");
+    let path = dir.join("main.lt");
+    let good = "package demo {\n  export fn f() -> Int { 1 }\n}\n";
+    let bad = "package demo {\n  export fn f() -> Int { \"nope\" }\n}\n";
+    std::fs::write(&path, good).unwrap();
+    let uri = file_uri(&path);
+    let responses = lsp(&[
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "processId": null, "rootUri": null, "capabilities": {}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": uri, "languageId": "lingua-tungga", "version": 1, "text": good}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 2},
+            "contentChanges": [{"text": bad}]
+        }}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": {"uri": uri, "version": 3},
+            "contentChanges": [{"text": good}]
+        }}),
+        json!({"jsonrpc": "2.0", "method": "exit"}),
+    ]);
+    let mut published: Vec<Vec<Value>> = responses
+        .iter()
+        .filter(|value| value.get("method") == Some(&json!("textDocument/publishDiagnostics")))
+        .map(|value| {
+            value["params"]["diagnostics"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect();
+    let last = published.pop().expect("a publish for the final text");
+    assert!(
+        last.is_empty(),
+        "the final text is valid, so the last publish must be clean; got {last:?}"
+    );
+    assert!(
+        published.iter().all(|items| items.is_empty()),
+        "the intermediate invalid text must be coalesced away"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
