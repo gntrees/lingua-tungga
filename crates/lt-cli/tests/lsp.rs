@@ -197,8 +197,7 @@ fn highlights_every_occurrence_of_a_binding() {
     assert_eq!(
         highlights.as_array().unwrap().len(),
         3,
-        "declaration and two uses; definition was {:?}",
-        response(&responses, 3)
+        "declaration and two uses"
     );
 }
 

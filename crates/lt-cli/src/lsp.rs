@@ -98,7 +98,7 @@ pub fn run() -> i32 {
                     (Some((path, output)), Some((line, character))) => {
                         let text = docs.get(path).cloned().unwrap_or_default();
                         let offset = offset_at(&text, line, character);
-                        highlights(output, path, offset)
+                        highlights(output, path, &text, offset)
                     }
                     _ => Vec::new(),
                 };
@@ -387,6 +387,7 @@ fn definition(
         }
     }
     let word = word_at(text, offset)?;
+    let _ = text;
     for module in &output.program.modules {
         let mut spans: Vec<(String, lt_syntax::Span)> = Vec::new();
         spans.extend(
@@ -423,8 +424,10 @@ fn definition(
     None
 }
 
-fn highlights(output: &CheckOutput, path: &str, offset: usize) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path) else {
+fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
+    let module_id = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text));
+    let Some(module_id) = module_id else {
         return Vec::new();
     };
     let module = &output.program.modules[module_id];
