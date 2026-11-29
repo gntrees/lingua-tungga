@@ -1,17 +1,23 @@
 # Zed extension for Lingua Tungga.
 #
-# The grammar *source* lives at `editors/tree-sitter-lingua-tungga` in the
-# compiler repository, but Zed clones grammars from a repository root. Either
-# publish that directory as its own repo (`gntrees/tree-sitter-lingua-tungga`)
-# or run `git subtree split --prefix editors/tree-sitter-lingua-tungga`.
+# The grammar source lives at `editors/tree-sitter-lingua-tungga` in the
+# compiler repository, but Zed clones grammars from a repository root. Publish
+# that directory as its own repo (`gntrees/tree-sitter-lingua-tungga`) or split
+# it with `git subtree split --prefix editors/tree-sitter-lingua-tungga`.
+# Until then, point `repository` at a local clone (see editors/README.md).
 id = "lingua-tungga"
 name = "Lingua Tungga"
 version = "0.1.0"
 schema_version = 1
 authors = ["gntrees"]
-description = "Lingua Tungga syntax highlighting and language server."
+description = "Lingua Tungga syntax highlighting. Pair with `lt lsp` for diagnostics, hover and go-to-definition."
 repository = "https://github.com/gntrees/lingua-tungga"
 
-[grammars.lingua-tungga]
+languages = ["languages/lingua-tungga"]
+themes = []
+icon_themes = []
+capabilities = []
+
+[grammars.lingua_tungga]
 repository = "https://github.com/gntrees/tree-sitter-lingua-tungga"
 rev = "main"

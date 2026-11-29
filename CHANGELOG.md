@@ -17,8 +17,11 @@
   `scripts/grammar-drift.sh` mem-parse 114 file (1 pengecualian terdokumentasi di
   `known-failures.txt`), semua query ter-compile, dan grammar TextMate VS Code diuji lewat
   vscode-textmate. Extension VS Code ter-compile, ter-package, aktif pada file `.lt`, dan
-  menjalankan `lt lsp --stdio`. Zed/Neovim/Helix/Emacs belum dijalankan; langkah verifikasinya
-  ada di `editors/README.md`.
+  menjalankan `lt lsp --stdio`. Zed 1.30 memuat bahasa dan grammar-nya (tanpa error query);
+  server LSP di Zed belum bisa karena butuh extension Rust. Neovim/Helix/Emacs belum
+  dijalankan; langkah verifikasinya ada di `editors/README.md`.
+- **`scripts/grammar-wasm.sh`** membangun grammar ke wasm untuk Zed/Helix, memakai wasi-sdk
+  yang diunduh tree-sitter (workaround `tree-sitter build --wasm` yang gagal di CLI 0.27).
 
 ## 0.5.3 — 2026-11-29
 

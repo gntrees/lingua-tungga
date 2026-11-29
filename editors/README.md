@@ -16,8 +16,9 @@ runs can be parsed by it (`scripts/grammar-drift.sh`).
 > - The VS Code extension compiles (`tsc`), packages (`vsce`), activates on a
 >   `.lt` file, spawns `lt lsp --stdio`, and the TextMate grammar tokenizes
 >   `examples/words.lt` into 29 scopes when run through vscode-textmate.
-> - Zed's manifest and queries validate, but the extension was **not installed**
->   into Zed here (that needs the UI); see its section.
+> - Zed 1.30 loads the language and instantiates the grammar in a throwaway
+>   data directory: `extensions updated. loading 2`, no query errors.
+>   Highlighting is therefore live; the language server is not (see below).
 > - Neovim, Helix and Emacs were not launched at all; their files are
 >   conventional but unrun.
 >
@@ -89,11 +90,7 @@ and *Format Document*.
 
 ## Zed
 
-```sh
-cp -R editors/zed ~/.config/zed/extensions/lingua-tungga   # or install as a dev extension
-```
-
-The grammar must be fetched from a repository root, so either publish
+Zed clones grammars from a repository root, so publish
 `editors/tree-sitter-lingua-tungga` as its own repo
 (`gntrees/tree-sitter-lingua-tungga`) or split it:
 
@@ -101,23 +98,37 @@ The grammar must be fetched from a repository root, so either publish
 git subtree split --prefix editors/tree-sitter-lingua-tungga -b ts-lingua-tungga
 ```
 
-Point `[grammars.lingua-tungga]` in `extension.toml` at that repo/rev. To attach
-the language server, add to `~/.config/zed/settings.json`:
+Point `[grammars.lingua_tungga]` in `extension.toml` at that repo and a commit
+SHA, then install it as a dev extension (`zed: install dev extension`) and
+choose the `editors/zed` directory.
 
-```json
-{
-  "lsp": {
-    "lingua-tungga-lsp": {
-      "binary": { "path": "lt", "arguments": ["lsp"] }
-    }
-  },
-  "languages": {
-    "Lingua Tungga": { "language_servers": ["lingua-tungga-lsp"] }
-  }
-}
-```
+Two details that cost real time when wiring it by hand:
 
-Verify: open a `.lt` file, check highlighting and brackets, then hover/definition.
+- The grammar key is `lingua_tungga`, **not** `lingua-tungga`. Zed looks up the
+  exported symbol `tree_sitter_<key>` in the compiled wasm, and dashes cannot
+  appear in a C symbol. `config.toml` must say `grammar = "lingua_tungga"` and
+  the wasm must be `grammars/lingua_tungga.wasm`.
+- `tree-sitter build --wasm` (CLI 0.27) fails with `Failed to run wasi-sdk
+  clang`. Build it directly instead:
+
+  ```sh
+  cd editors/tree-sitter-lingua-tungga && npx tree-sitter generate
+  ~/.cache/tree-sitter/wasi-sdk/bin/clang \
+    --target=wasm32-wasip1 -std=c11 -O2 -fPIC -fno-exceptions -I src \
+    -shared -nostartfiles -Wl,--no-entry -Wl,--export=tree_sitter_lingua_tungga \
+    -o grammars/lingua_tungga.wasm src/parser.c
+  ```
+
+**Language server.** `lt lsp` does not start from `settings.json` alone: Zed
+only runs servers that an extension registers, and registering one requires a
+small Rust extension (`language_server_command` in `zed_extension_api`). The
+`lsp`+`languages.language_servers` recipe was tried here and left the server
+list empty (`Refreshing workspace configurations for servers {}`). Until that
+Rust extension exists, Zed gives highlighting, brackets and outline; use VS Code
+or Neovim for hover/definition.
+
+Verify: `zed <file>.lt` → the tab shows *Lingua Tungga*, `ctrl-shift-o` lists
+functions/structs, and the log (`zed: open log`) has no `failed to load language`.
 
 ## Neovim
 

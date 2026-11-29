@@ -1,5 +1,5 @@
 name = "Lingua Tungga"
-grammar = "lingua-tungga"
+grammar = "lingua_tungga"
 path_suffixes = ["lt"]
 line_comments = ["// "]
 block_comment = ["/* ", " */"]
