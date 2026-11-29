@@ -427,16 +427,48 @@ fn highlights(output: &CheckOutput, path: &str, offset: usize) -> Vec<Value> {
     let Some(module_id) = module_of(&output.program, path) else {
         return Vec::new();
     };
-    let Some(decl) = output.refs.at(module_id, offset) else {
+    let module = &output.program.modules[module_id];
+    let mut spans = match output.refs.at(module_id, offset) {
+        Some(decl) => output.refs.occurrences(module_id, decl),
+        None => Vec::new(),
+    };
+    if spans.is_empty() {
+        // Fallback for positions the checker did not record (for example a
+        // parameter use inside a construct that is not type checked). Stay
+        // inside the enclosing function so same-named locals do not leak.
+        if let Some(word) = word_at(&module.source, offset) {
+            if let Some(function) = module
+                .functions
+                .iter()
+                .find(|function| function.span.start <= offset && offset <= function.span.end)
+            {
+                spans = word_spans(&module.source, function.span, &word);
+            }
+        }
+    }
+    spans
+        .into_iter()
+        .map(|span| json!({"range": span_range(&module.source, span), "kind": 1}))
+        .collect()
+}
+
+/// Byte spans of `word` inside `region`, on identifier boundaries.
+fn word_spans(source: &str, region: Span, word: &str) -> Vec<Span> {
+    let Some(text) = source.get(region.start..region.end) else {
         return Vec::new();
     };
-    let source = &output.program.modules[module_id].source;
-    output
-        .refs
-        .occurrences(module_id, decl)
-        .into_iter()
-        .map(|span| json!({"range": span_range(source, span), "kind": 1}))
-        .collect()
+    let mut spans = Vec::new();
+    let mut from = 0;
+    while let Some(index) = text[from..].find(word) {
+        let start = from + index;
+        let end = start + word.len();
+        let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
+        if boundary(text[..start].chars().next_back()) && boundary(text[end..].chars().next()) {
+            spans.push(Span::new(region.start + start, region.start + end));
+        }
+        from = end;
+    }
+    spans
 }
 
 fn formatting_edits(text: &str) -> Vec<Value> {
