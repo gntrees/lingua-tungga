@@ -8,6 +8,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 use lt_hir::{check_entries, CheckOutput, Program, SourceLoader};
+use lt_syntax::ast;
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Span};
 use serde_json::{json, Value};
@@ -40,7 +41,11 @@ pub fn run() -> i32 {
                     "definitionProvider": true,
                     "documentHighlightProvider": true,
                     "documentFormattingProvider": true,
-                    "documentSymbolProvider": true
+                    "documentSymbolProvider": true,
+                    "referencesProvider": true,
+                    "workspaceSymbolProvider": true,
+                    "completionProvider": {"triggerCharacters": [".", ":"]},
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]}
                 }}),
             ),
             "shutdown" => reply(&mut out, id, Value::Null),
@@ -92,6 +97,52 @@ pub fn run() -> i32 {
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
+            }
+            "textDocument/completion" => {
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        completions(output, path, &text, offset_at(&text, line, character))
+                    }
+                    _ => Vec::new(),
+                };
+                reply(
+                    &mut out,
+                    id,
+                    json!({"isIncomplete": false, "items": result}),
+                );
+            }
+            "textDocument/signatureHelp" => {
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        signature_help(output, path, &text, offset_at(&text, line, character))
+                    }
+                    _ => Value::Null,
+                };
+                reply(&mut out, id, result);
+            }
+            "textDocument/references" => {
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        references(output, path, &text, offset_at(&text, line, character))
+                    }
+                    _ => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
+            }
+            "workspace/symbol" => {
+                let query = request
+                    .get("params")
+                    .and_then(|params| params.get("query"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let result = match &last {
+                    Some((_, output)) => workspace_symbols(output, query),
+                    None => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
             }
             "textDocument/documentHighlight" => {
                 let result = match (&last, position(&request)) {
@@ -536,4 +587,252 @@ fn symbols(output: &CheckOutput, path: &str) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+fn declaration_at(
+    output: &CheckOutput,
+    path: &str,
+    text: &str,
+    offset: usize,
+) -> Option<(usize, Span)> {
+    let module_id = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
+    if let Some(found) = output.refs.at(module_id, offset) {
+        return Some(found);
+    }
+    let word = word_at(text, offset)?;
+    for (index, module) in output.program.modules.iter().enumerate() {
+        for (name, span) in module
+            .structs
+            .iter()
+            .map(|d| (&d.name, d.span))
+            .chain(module.enums.iter().map(|d| (&d.name, d.span)))
+            .chain(module.functions.iter().map(|d| (&d.name, d.span)))
+            .chain(module.bindings.iter().map(|d| (&d.name, d.span)))
+        {
+            if *name == word {
+                return Some((index, span));
+            }
+        }
+    }
+    None
+}
+
+fn item(label: &str, kind: u32, detail: Option<String>) -> Value {
+    let mut value = json!({"label": label, "kind": kind});
+    if let Some(detail) = detail {
+        value["detail"] = json!(detail);
+    }
+    value
+}
+
+fn member_prefix(text: &str, offset: usize) -> Option<(String, String)> {
+    let before = text.get(..offset)?.trim_end();
+    let owner = before.strip_suffix('.')?;
+    let start = owner
+        .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let name = owner[start..].to_string();
+    (!name.is_empty()).then_some((name, owner[..start].to_string()))
+}
+
+fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
+    let Some(module_id) = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text))
+    else {
+        return Vec::new();
+    };
+    let module = &output.program.modules[module_id];
+    let mut items = Vec::new();
+
+    // `Enum.` offers its variants and nothing else.
+    if let Some((owner, _)) = member_prefix(text, offset) {
+        if let Some(decl) = module.enums.iter().find(|decl| decl.name == owner) {
+            return decl
+                .variants
+                .iter()
+                .map(|variant| item(&variant.name, 20, None))
+                .collect();
+        }
+    }
+
+    for keyword in [
+        "let", "mut", "fn", "if", "else", "for", "in", "while", "match", "return", "break",
+        "continue", "struct", "enum", "import", "package", "export", "test", "true", "false",
+        "None", "Some", "Ok", "Err",
+    ] {
+        items.push(item(keyword, 14, None));
+    }
+    for function in &module.functions {
+        items.push(item(
+            &function.name,
+            3,
+            Some(format!("{} -> {}", signature_label(function), function.ret)),
+        ));
+    }
+    for strukt in &module.structs {
+        items.push(item(&strukt.name, 22, None));
+    }
+    for enumeration in &module.enums {
+        items.push(item(&enumeration.name, 13, None));
+    }
+    for binding in &module.bindings {
+        items.push(item(&binding.name, 6, Some(binding.ty.to_string())));
+    }
+
+    if let Some(function) = module
+        .functions
+        .iter()
+        .find(|function| function.span.start <= offset && offset <= function.span.end)
+    {
+        for (name, ty, _) in &function.params {
+            items.push(item(name, 6, Some(ty.to_string())));
+        }
+        if let ast::PackageItem::Fn(decl) = &module.ast.items[function.ast_index] {
+            for statement in &decl.body.stmts {
+                if statement.span().start >= offset {
+                    continue;
+                }
+                match statement {
+                    ast::Stmt::Let { name, .. } => items.push(item(name, 6, None)),
+                    ast::Stmt::For { var, .. } => items.push(item(var, 6, None)),
+                    _ => {}
+                }
+            }
+        }
+    }
+    items
+}
+
+fn signature_label(function: &lt_hir::FnInfo) -> String {
+    let params: Vec<String> = function
+        .params
+        .iter()
+        .map(|(name, ty, _)| format!("{name}: {ty}"))
+        .collect();
+    format!("fn {}({})", function.name, params.join(", "))
+}
+
+fn signature_help(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Value {
+    let Some((callee_start, open)) = enclosing_call(text, offset) else {
+        return Value::Null;
+    };
+    let Some((decl_module, decl_span)) = declaration_at(output, path, text, callee_start) else {
+        return Value::Null;
+    };
+    let Some(function) = output.program.modules[decl_module]
+        .functions
+        .iter()
+        .find(|function| function.span == decl_span)
+    else {
+        return Value::Null;
+    };
+    let mut active = 0u32;
+    let mut depth = 0i32;
+    for byte in text[open + 1..offset.min(text.len())].bytes() {
+        match byte {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b',' if depth == 0 => active += 1,
+            _ => {}
+        }
+    }
+    let parameters: Vec<Value> = function
+        .params
+        .iter()
+        .map(|(name, ty, _)| json!({"label": format!("{name}: {ty}")}))
+        .collect();
+    json!({
+        "signatures": [{
+            "label": format!("{} -> {}", signature_label(function), function.ret),
+            "parameters": parameters
+        }],
+        "activeParameter": active.min(function.params.len().saturating_sub(1) as u32)
+    })
+}
+
+/// Byte offsets of the callee name and the unmatched `(` around `offset`.
+fn enclosing_call(text: &str, offset: usize) -> Option<(usize, usize)> {
+    let bytes = text.as_bytes();
+    let mut depth = 0i32;
+    let mut index = offset.min(bytes.len());
+    let open = loop {
+        if index == 0 {
+            return None;
+        }
+        index -= 1;
+        match bytes[index] {
+            b')' | b']' | b'}' => depth += 1,
+            b'(' | b'[' | b'{' => {
+                if depth == 0 {
+                    if bytes[index] == b'(' {
+                        break index;
+                    }
+                    return None;
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+    };
+    let mut end = open;
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && (bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'_') {
+        start -= 1;
+    }
+    (start < end).then_some((start, open))
+}
+
+fn references(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
+    let Some(declaration) = declaration_at(output, path, text, offset) else {
+        return Vec::new();
+    };
+    output
+        .refs
+        .references(declaration)
+        .into_iter()
+        .map(|(module_id, span)| {
+            let module = &output.program.modules[module_id];
+            json!({
+                "uri": uri(&module.path.display().to_string()),
+                "range": span_range(&module.source, span)
+            })
+        })
+        .collect()
+}
+
+fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
+    let needle = query.to_lowercase();
+    let mut found = Vec::new();
+    for module in &output.program.modules {
+        let mut push = |name: &str, kind: u32, span: Span| {
+            if needle.is_empty() || name.to_lowercase().contains(&needle) {
+                found.push(json!({
+                    "name": name,
+                    "kind": kind,
+                    "location": {
+                        "uri": uri(&module.path.display().to_string()),
+                        "range": span_range(&module.source, span)
+                    }
+                }));
+            }
+        };
+        for strukt in &module.structs {
+            push(&strukt.name, 22, strukt.span);
+        }
+        for enumeration in &module.enums {
+            push(&enumeration.name, 13, enumeration.span);
+        }
+        for function in &module.functions {
+            push(&function.name, 3, function.span);
+        }
+        for binding in &module.bindings {
+            push(&binding.name, 6, binding.span);
+        }
+    }
+    found
 }

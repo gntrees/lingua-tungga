@@ -4,6 +4,11 @@
 
 ### Added
 
+- **LSP: completion, signature help, references, workspace symbol**: completion v1
+  (keyword, parameter/lokal, fungsi/struct/enum/binding modul, varian setelah `Enum.`),
+  signature help dari deklarasi yang di-resolve `Refs`, `textDocument/references` lintas file,
+  dan `workspace/symbol`. Diukur: `lt check` pada file 1.500 baris ≈ 220 ms (termasuk start
+  proses) — debounce masih belum dikerjakan.
 - **LSP: workspace & editor features**: import di resolve lewat loader overlay (buffer terbuka
   menang atas disk), `textDocument/formatting` memakai formatter in-process,
   `textDocument/documentSymbol`, `textDocument/documentHighlight`, dan definisi/highlight

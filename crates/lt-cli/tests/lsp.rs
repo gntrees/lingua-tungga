@@ -224,3 +224,64 @@ fn formats_through_the_server() {
     assert_eq!(edits.len(), 1);
     assert!(edits[0]["newText"].as_str().unwrap().contains("n: Int"));
 }
+
+#[test]
+fn completes_signs_and_references_within_a_file() {
+    let text = "package demo {\n  export fn add(a: Int, b: Int) -> Int { a + b }\n  export fn run(n: Int) -> Int {\n    let total = add(n, 1)\n    total + n\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let call_line = lines
+        .iter()
+        .position(|line| line.contains("add(n, 1)"))
+        .unwrap();
+    let call_col = lines[call_line].find("add").unwrap();
+    let comma_col = lines[call_line].find(',').unwrap();
+    let total_line = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with("total + n"))
+        .unwrap();
+
+    let responses = open_text("features", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/completion", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": total_line, "character": 4}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/signatureHelp", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": call_line, "character": comma_col + 1}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": call_line, "character": call_col + 1},
+                "context": {"includeDeclaration": true}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "workspace/symbol", "params": {"query": "run"}}),
+        ]
+    });
+
+    let labels: Vec<String> = response(&responses, 2)["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|item| item["label"].as_str().map(str::to_string))
+        .collect();
+    assert!(labels.contains(&"total".to_string()), "locals: {labels:?}");
+    assert!(labels.contains(&"add".to_string()), "functions: {labels:?}");
+
+    let signature = response(&responses, 3);
+    assert!(signature["signatures"][0]["label"]
+        .as_str()
+        .unwrap()
+        .contains("fn add"));
+    assert_eq!(signature["activeParameter"], json!(1));
+
+    let references = response(&responses, 4);
+    assert_eq!(references.as_array().unwrap().len(), 2);
+
+    let symbols = response(&responses, 5);
+    assert!(symbols
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|symbol| symbol["name"] == json!("run")));
+}

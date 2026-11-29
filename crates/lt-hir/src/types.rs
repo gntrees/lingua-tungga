@@ -267,6 +267,23 @@ impl Refs {
         spans
     }
 
+    /// Every module/span that refers to `declaration`, including the
+    /// declaration itself.
+    pub fn references(&self, declaration: (usize, Span)) -> Vec<(usize, Span)> {
+        let mut found: Vec<(usize, Span)> = self
+            .entries
+            .iter()
+            .filter(|(_, _, decl_module, decl)| {
+                *decl_module == declaration.0 && *decl == declaration.1
+            })
+            .map(|(module, from, _, _)| (*module, *from))
+            .collect();
+        found.push((declaration.0, declaration.1));
+        found.sort_by_key(|(module, span)| (*module, span.start));
+        found.dedup();
+        found
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (usize, Span, usize, Span)> + '_ {
         self.entries
             .iter()
