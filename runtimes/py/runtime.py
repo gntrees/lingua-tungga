@@ -302,6 +302,12 @@ class LList(Generic[T]):
     def sort(self) -> "LList[T]":
         return LList(tuple(sorted(self.items, key=cmp_to_key(cmp))))
 
+    def sort_by(self, key: Callable[[T], Any]) -> "LList[T]":
+        def compare(left: T, right: T) -> int:
+            return cmp(key(left), key(right))
+
+        return LList(tuple(sorted(self.items, key=cmp_to_key(compare))))
+
     def reverse(self) -> "LList[T]":
         return LList(tuple(reversed(self.items)))
 
@@ -805,6 +811,15 @@ def _json_pretty_at(value: Any, unit: str, depth: int) -> str:
 def json_pretty(value: Any, indent: int) -> str:
     """Indented JSON; `indent` is the number of spaces per level (0 is compact)."""
     return _json_pretty_at(value, " " * max(indent, 0), 0)
+
+
+def ordering(result: int, less: T, equal: T, greater: T) -> T:
+    """Turn a `cmp` result into the prelude's `Ordering` variants."""
+    if result < 0:
+        return less
+    if result > 0:
+        return greater
+    return equal
 
 
 # --- Test assertions --------------------------------------------------------

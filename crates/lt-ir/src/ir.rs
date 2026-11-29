@@ -161,6 +161,13 @@ pub enum IrExpr {
         entries: Vec<(IrExpr, IrExpr)>,
         ty: Ty,
     },
+    /// `ord.cmp(a, b)` — the comparison result as the prelude's `Ordering`.
+    OrdCmp {
+        left: Box<IrExpr>,
+        right: Box<IrExpr>,
+        prelude: ModuleId,
+        ty: Ty,
+    },
     /// Calling a value of function type.
     CallValue {
         callee: Box<IrExpr>,
@@ -367,6 +374,7 @@ pub enum Builtin {
     ListAny,
     ListAll,
     ListSort,
+    ListSortBy,
     ListReverse,
     ListConcat,
     ListContains,
@@ -438,6 +446,7 @@ impl Builtin {
             (Ty::List(_), "any") => ListAny,
             (Ty::List(_), "all") => ListAll,
             (Ty::List(_), "sort") => ListSort,
+            (Ty::List(_), "sort_by") => ListSortBy,
             (Ty::List(_), "reverse") => ListReverse,
             (Ty::List(_), "concat") => ListConcat,
             (Ty::List(_), "contains") => ListContains,
@@ -491,7 +500,7 @@ impl Builtin {
             _ => return None,
         };
         Some(match self {
-            ListMap | ListFilter | ListAny | ListAll => vec![inner],
+            ListMap | ListFilter | ListAny | ListAll | ListSortBy => vec![inner],
             ListFold => vec![first_arg_ty.cloned().unwrap_or(Ty::Error), inner],
             OptionMap | OptionAndThen => vec![ok],
             ResultMap | ResultAndThen => vec![ok],

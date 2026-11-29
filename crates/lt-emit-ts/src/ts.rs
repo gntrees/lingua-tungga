@@ -1064,6 +1064,25 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
+            IrExpr::OrdCmp {
+                left,
+                right,
+                prelude,
+                ..
+            } => {
+                self.use_module(*prelude);
+                let left_frag = self.expr(left, level);
+                let mut prelude_lines = left_frag.prelude;
+                let right_frag = self.expr(right, level);
+                prelude_lines.extend(right_frag.prelude);
+                Frag {
+                    prelude: prelude_lines,
+                    code: format!(
+                        "lt.ordering(lt.cmp({}, {}), m{}.Ordering)",
+                        left_frag.code, right_frag.code, prelude
+                    ),
+                }
+            }
             IrExpr::CallValue { callee, args, .. } => {
                 let callee_frag = self.expr(callee, level);
                 let mut prelude = callee_frag.prelude;
@@ -1474,6 +1493,7 @@ impl<'a> Emitter<'a> {
             Builtin::ListAny => call("any"),
             Builtin::ListAll => call("all"),
             Builtin::ListSort => format!("{recv}.sort()"),
+            Builtin::ListSortBy => format!("{recv}.sort_by({})", args.join(", ")),
             Builtin::ListReverse => format!("{recv}.reverse()"),
             Builtin::ListConcat => call("concat"),
             Builtin::ListContains => call("contains"),

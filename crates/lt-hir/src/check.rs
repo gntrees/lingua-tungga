@@ -2424,6 +2424,37 @@ impl<'a> Checker<'a> {
                             };
                         }
                         "math" => return self.call_math(name, args, span),
+                        "ord" => {
+                            if name != "cmp" {
+                                self.diag(span, format!("`ord` has no function `{name}`"));
+                                return Ty::Error;
+                            }
+                            let Some(items) = self.positional(args, span, name) else {
+                                return Ty::Error;
+                            };
+                            if items.len() != 2 {
+                                self.diag(span, "`ord.cmp` expects 2 arguments");
+                                return Ty::Error;
+                            }
+                            let Some(prelude) = self.program.prelude() else {
+                                self.diag(span, "the `value` prelude is missing");
+                                return Ty::Error;
+                            };
+                            let left = self.check_expr(items[0], None);
+                            let right = self.check_expr(items[1], Some(&left));
+                            self.expect(items[1].span(), &left, &right, " in `ord.cmp`");
+                            if contains_function(&left) {
+                                self.diag(span, "functions cannot be ordered".to_string());
+                                return Ty::Error;
+                            }
+                            return Ty::Named(
+                                TypeName {
+                                    module: prelude,
+                                    name: "Ordering".to_string(),
+                                },
+                                Vec::new(),
+                            );
+                        }
                         "expect" => return self.call_expect(name, args, span),
                         "json" => {
                             let Some(items) = self.positional(args, span, name) else {
@@ -3715,6 +3746,25 @@ impl<'a> Checker<'a> {
             }
             "sort" | "reverse" => {
                 self.require_arity(args, span, 0, name);
+                list_ty
+            }
+            "sort_by" => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(span, "`List.sort_by` expects 1 argument".to_string());
+                    return Ty::Error;
+                }
+                let Some(key_ty) = self.check_lambda(items[0], &[element], name) else {
+                    return Ty::Error;
+                };
+                if contains_function(&key_ty) {
+                    self.diag(
+                        items[0].span(),
+                        "`List.sort_by` needs an orderable key, not a function".to_string(),
+                    );
+                }
                 list_ty
             }
             "concat" => {

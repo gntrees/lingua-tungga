@@ -955,6 +955,21 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
+                    if owner == "ord" && name == "cmp" {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        let Some(prelude) = self.program.prelude() else {
+                            self.diag(span, "the `value` prelude is missing");
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        return IrExpr::OrdCmp {
+                            left: Box::new(self.expr(items[0])),
+                            right: Box::new(self.expr(items[1])),
+                            prelude,
+                            ty,
+                        };
+                    }
                     if owner == "json" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());

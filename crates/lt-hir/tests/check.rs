@@ -592,7 +592,7 @@ export fn peek(p: Point) -> Int {
 }
 
 #[test]
-fn ordering_is_not_a_surface_type_yet() {
-    let body = "export fn cmp(a: Int, b: Int) -> Ordering {\n  a\n}\n";
-    assert_has(&one("cmp", body), "cmp.lt", "unknown type `Ordering`");
+fn ordering_is_a_surface_type() {
+    let body = "export fn compare(a: Int, b: Int) -> Ordering {\n  ord.cmp(a, b)\n}\n";
+    assert_ok(&one("compare", body), "compare.lt");
 }

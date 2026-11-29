@@ -36,6 +36,10 @@
 
 ### Added
 
+- **`list.sort_by(fn(x) => key)`** mengurutkan berdasarkan kunci bebas (kunci tidak boleh fungsi).
+- **`ord.cmp(a, b) -> Ordering`** membuka enum `Ordering` (`Less`, `Equal`, `Greater`) dari prelude
+  untuk dipakai di `match`.
+- Conformance `sort_by.lt`.
 - **Fungsi kelas satu**: tipe `fn(A, B) -> R`, lambda sebagai nilai (`let f = fn(x: Int) => …`),
   pemanggilan nilai fungsi `f(x)`, parameter lambda boleh dianotasi atau diinferensi dari
   konteks, dan `?` di dalam lambda kembali dari lambda. Fungsi dilarang di field struct, payload

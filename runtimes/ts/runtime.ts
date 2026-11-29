@@ -302,6 +302,10 @@ export class LList<T> {
     return new LList([...this.items].sort(cmp));
   }
 
+  sort_by(key: (value: T) => unknown): LList<T> {
+    return new LList([...this.items].sort((left, right) => cmp(key(left), key(right))));
+  }
+
   reverse(): LList<T> {
     return new LList([...this.items].reverse());
   }
@@ -819,6 +823,16 @@ function jsonPrettyAt(value: unknown, unit: string, depth: number): string {
 export function jsonPretty(value: unknown, indent: bigint): string {
   const width = Number(indent);
   return jsonPrettyAt(value, " ".repeat(width > 0 ? width : 0), 0);
+}
+
+/// Turn a `cmp` result into the prelude's `Ordering` variants.
+export function ordering<T>(
+  result: number,
+  variants: { Less: T; Equal: T; Greater: T },
+): T {
+  if (result < 0) return variants.Less;
+  if (result > 0) return variants.Greater;
+  return variants.Equal;
 }
 
 // --- Test assertions -------------------------------------------------------

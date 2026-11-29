@@ -644,17 +644,18 @@ package. Semuanya tersedia tanpa `import`.
 |---|---|
 | Fungsi universal | `to_string() -> Str` untuk setiap nilai ber-`Display`; `to_string` milik user menang, termasuk di interpolasi |
 | `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_float` |
-| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (khusus `List<Str>`) |
+| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Kunci)`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (khusus `List<Str>`) |
 | `map` | `empty()`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `contains_key` |
 | `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `contains_key(Str)`; dibangun dari literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `pi` — semuanya `Float` |
+| `ord` | `cmp(A, A) -> Ordering` |
 | `json` | `parse(Str) -> Result<Value, Str>`, `stringify(Value) -> Str`, `pretty(Value, Int) -> Str` |
 | `Value` | enum bawaan dari prelude `value`: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
 | `expect` | `eq`, `not_equal`, `true`, `false` (hanya sah di dalam `test`) |
-| Enum bawaan | `Ordering` (`Less`, `Equal`, `Greater`) dan `Value` (lihat tabel di atas) |
+| Enum bawaan | `Ordering` (`Less`, `Equal`, `Greater`) dan `Value` (lihat tabel di atas) — keduanya dari prelude |
 
 `json.parse` menerima bilangan integral sebagai `Value.Int` dan sisanya `Value.Float`; objek
 menjadi `Value.Object(Dict<Value>)` sehingga urutan key dipertahankan; key duplikat terakhir

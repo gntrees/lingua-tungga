@@ -1461,6 +1461,25 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
+            IrExpr::OrdCmp {
+                left,
+                right,
+                prelude,
+                ..
+            } => {
+                self.use_module(*prelude);
+                let left_frag = self.expr(left, level);
+                let mut prelude_lines = left_frag.prelude;
+                let right_frag = self.expr(right, level);
+                prelude_lines.extend(right_frag.prelude);
+                Frag {
+                    prelude: prelude_lines,
+                    code: format!(
+                        "lt.OrderingOf(lt.Cmp({}, {}), m{}.OrderingLess, m{}.OrderingEqual, m{}.OrderingGreater)",
+                        left_frag.code, right_frag.code, prelude, prelude, prelude
+                    ),
+                }
+            }
             IrExpr::CallValue { callee, args, .. } => {
                 let callee_frag = self.expr(callee, level);
                 let mut prelude = callee_frag.prelude;
@@ -1598,6 +1617,7 @@ impl<'a> Emitter<'a> {
             Builtin::ListAny => method("Any"),
             Builtin::ListAll => method("All"),
             Builtin::ListSort => format!("{recv}.Sort()"),
+            Builtin::ListSortBy => format!("lt.SortBy({recv}, {})", args.join(", ")),
             Builtin::ListReverse => format!("{recv}.Reverse()"),
             Builtin::ListConcat => method("Concat"),
             Builtin::ListContains => method("Contains"),
@@ -1743,6 +1763,10 @@ fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
             }
         }
         IrExpr::MapFrom { entries, .. } => collect_expr(entries, used),
+        IrExpr::OrdCmp { left, right, .. } => {
+            collect_expr(left, used);
+            collect_expr(right, used);
+        }
         IrExpr::CallValue { callee, args, .. } => {
             collect_expr(callee, used);
             for arg in args {

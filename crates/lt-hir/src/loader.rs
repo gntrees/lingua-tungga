@@ -83,6 +83,12 @@ pub const PRELUDE_PATH: &str = "__prelude__.lt";
 
 pub const PRELUDE_SOURCE: &str = "\
 package value {
+  export enum Ordering {
+    Less
+    Equal
+    Greater
+  }
+
   export struct Entry<K, V> {
     key: K
     value: V

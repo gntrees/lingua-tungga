@@ -1,0 +1,30 @@
+package sort_by {
+  export struct Person {
+    name: Str
+    age: Int
+  }
+
+  export fn by_age(people: List<Person>) -> List<Person> {
+    people.sort_by(fn(person: Person) => person.age)
+  }
+
+  export fn order_of(a: Int, b: Int) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  test "sort_by sorts on the key" {
+    let people = [Person(name: "b", age: 30), Person(name: "a", age: 20)]
+    expect.eq(by_age(people).map(fn(p) => p.name), ["a", "b"])
+  }
+
+  test "ord.cmp returns Ordering" {
+    expect.eq(order_of(1, 2), Ordering.Less)
+    expect.eq(order_of(2, 2), Ordering.Equal)
+    expect.eq(order_of(3, 2), Ordering.Greater)
+    match order_of(1, 2) {
+      Ordering.Less => expect.true(true)
+      Ordering.Equal => expect.true(false)
+      Ordering.Greater => expect.true(false)
+    }
+  }
+}

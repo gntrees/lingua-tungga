@@ -392,6 +392,27 @@ func (l List[T]) Sort() List[T] {
 	return NewList(sorted)
 }
 
+// SortBy orders the list by the key each element maps to. It is a free
+// function because Go methods cannot introduce their own type parameters.
+func SortBy[T any, K any](l List[T], key func(T) K) List[T] {
+	sorted := append([]T{}, l.Items...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		return Cmp(key(sorted[i]), key(sorted[j])) < 0
+	})
+	return NewList(sorted)
+}
+
+// OrderingOf maps a Cmp result onto the prelude's Ordering variants.
+func OrderingOf(result int, less Variant, equal Variant, greater Variant) Variant {
+	if result < 0 {
+		return less
+	}
+	if result > 0 {
+		return greater
+	}
+	return equal
+}
+
 func (l List[T]) Reverse() List[T] {
 	reversed := make([]T, len(l.Items))
 	for index, item := range l.Items {
