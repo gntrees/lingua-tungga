@@ -57,6 +57,7 @@ cases), with generated TypeScript/Python/Go and, for each target, a runnable
 calling example plus the values it prints:
 
 ```sh
+lt lsp                 # LSP server over stdio for editors
 lt playground          # → out/playground/index.html, open it directly
 scripts/playground.sh  # verify 3 targets, record usage stdout + evidence, generate
 ```

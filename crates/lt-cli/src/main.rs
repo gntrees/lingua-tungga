@@ -4,6 +4,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::exit;
 
+mod lsp;
+
 use std::collections::HashMap;
 
 use lt_hir::{check_entries_with_remote, normalize, FsLoader};
@@ -36,6 +38,7 @@ fn run(args: &[String]) -> i32 {
         Some("update") => cmd_update(&args[1..]),
         Some("vendor") => cmd_vendor(&args[1..]),
         Some("playground") => cmd_playground(&args[1..]),
+        Some("lsp") => lsp::run(),
         Some(other) => {
             eprintln!("lt: unknown command `{other}`");
             usage();
@@ -58,6 +61,7 @@ usage:
   lt ir <entry>             lower to IR and dump it (debugging)
   lt update <entry>...      re-resolve URL imports and rewrite lt.lock
   lt vendor <entry>...      copy locked remote files into vendor/
+  lt lsp                    LSP server over stdio (diagnostics, hover, definition)
   lt playground             generate the static playground (out/playground)
 
 paths may be files or directories (searched recursively for *.lt)"

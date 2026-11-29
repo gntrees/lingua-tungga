@@ -11,6 +11,7 @@ name = "lt"
 path = "src/main.rs"
 
 [dependencies]
+serde_json = "1"
 lt-syntax = { path = "../lt-syntax" }
 lt-hir = { path = "../lt-hir" }
 lt-ir = { path = "../lt-ir" }

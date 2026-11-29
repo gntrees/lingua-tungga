@@ -102,6 +102,7 @@ dependencies = [
  "lt-pkg",
  "lt-playground",
  "lt-syntax",
+ "serde_json",
 ]
 
 [[package]]

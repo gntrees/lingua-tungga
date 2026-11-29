@@ -36,6 +36,9 @@
 
 ### Added
 
+- **`lt lsp`** — server LSP minimal di atas stdio: diagnostik (`didOpen`/`didChange` →
+  `publishDiagnostics`), hover tipe, dan goto definisi untuk deklarasi. Import belum di-resolve
+  (satu dokumen diperiksa pada satu waktu).
 - **Snapshot capture**: lambda kini boleh menangkap `let mut`; nilainya disalin saat lambda
   dibuat, jadi mutasi sesudahnya tidak terlihat di dalam lambda. Sebelumnya kasus ini ditolak.
 - Conformance `closures.lt`.

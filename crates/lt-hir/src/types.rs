@@ -160,6 +160,14 @@ impl TypeTable {
         self.entries.get(&(module, span.0, span.1))
     }
 
+    /// Every recorded expression type, for tooling that has to find the type at
+    /// a source offset.
+    pub fn iter(&self) -> impl Iterator<Item = (usize, lt_syntax::Span, &Ty)> {
+        self.entries
+            .iter()
+            .map(|((module, start, end), ty)| (*module, lt_syntax::Span::new(*start, *end), ty))
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }
