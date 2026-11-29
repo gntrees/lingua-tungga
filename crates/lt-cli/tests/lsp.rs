@@ -23,6 +23,12 @@ fn lsp(messages: &[Value]) -> Vec<Value> {
         }
     }
     let output = child.wait_with_output().expect("wait");
+    assert!(
+        output.status.success(),
+        "lt lsp failed: {}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
     let mut responses = Vec::new();
     let mut rest: &[u8] = &output.stdout;
     while let Some(index) = rest.windows(4).position(|window| window == b"\r\n\r\n") {
