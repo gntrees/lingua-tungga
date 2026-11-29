@@ -30,6 +30,9 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             scopes: Vec::new(),
             fn_generics: Vec::new(),
             temps: 0,
+            lambda_floors: Vec::new(),
+            captures: Vec::new(),
+            pending: Vec::new(),
         };
 
         let mut structs = Vec::new();
@@ -129,6 +132,12 @@ struct Lowerer<'a> {
     scopes: Vec<HashMap<String, Ty>>,
     fn_generics: Vec<String>,
     temps: usize,
+    /// Scope index of the innermost lambda's parameters, when inside one.
+    lambda_floors: Vec<usize>,
+    /// Captured name -> snapshot name, innermost lambda last.
+    captures: Vec<HashMap<String, String>>,
+    /// Statements that must run before the enclosing statement (snapshot lets).
+    pending: Vec<IrStmt>,
 }
 
 fn destructured_module(program: &Program, module: ModuleId, name: &str) -> Option<ModuleId> {
@@ -418,7 +427,14 @@ impl<'a> Lowerer<'a> {
         self.scopes.push(HashMap::new());
         let mut stmts = Vec::new();
         for stmt in &block.stmts {
-            stmts.extend(self.stmt_many(stmt));
+            let lowered = self.stmt_many(stmt);
+            if self.pending.is_empty() {
+                stmts.extend(lowered);
+            } else {
+                let mut hoisted = std::mem::take(&mut self.pending);
+                hoisted.extend(lowered);
+                stmts.extend(hoisted);
+            }
         }
         self.scopes.pop();
 
@@ -428,6 +444,52 @@ impl<'a> Lowerer<'a> {
         };
 
         IrBlock { stmts, ty }
+    }
+
+    /// Resolve a name used inside a lambda: locals stay, outer bindings are
+    /// snapshotted once and renamed to the snapshot.
+    fn capture_reference(&mut self, name: &str) -> String {
+        let Some(floor) = self.lambda_floors.last().copied() else {
+            return name.to_string();
+        };
+        let is_local = self
+            .scopes
+            .iter()
+            .enumerate()
+            .any(|(index, scope)| index >= floor && scope.contains_key(name));
+        if is_local {
+            return name.to_string();
+        }
+        for captures in self.captures.iter().rev() {
+            if let Some(snapshot) = captures.get(name) {
+                return snapshot.clone();
+            }
+        }
+        let Some(ty) = self
+            .scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).cloned())
+        else {
+            return name.to_string();
+        };
+        let source = self
+            .captures
+            .iter()
+            .rev()
+            .find_map(|captures| captures.get(name).cloned())
+            .unwrap_or_else(|| name.to_string());
+        let snapshot = self.temp("capture");
+        self.pending.push(IrStmt::Let {
+            name: snapshot.clone(),
+            ty,
+            mutable: false,
+            value: IrExpr::Var(source),
+        });
+        if let Some(captures) = self.captures.last_mut() {
+            captures.insert(name.to_string(), snapshot.clone());
+        }
+        snapshot
     }
 
     fn temp(&mut self, prefix: &str) -> String {
@@ -610,7 +672,8 @@ impl<'a> Lowerer<'a> {
             },
             ast::Expr::Ident { name, .. } => {
                 if self.scopes.iter().any(|scope| scope.contains_key(name)) {
-                    IrExpr::Var(name.clone())
+                    let resolved = self.capture_reference(name);
+                    IrExpr::Var(resolved)
                 } else if let Some((module, binding)) = self.binding_ref(name) {
                     IrExpr::BindingRef {
                         module,
@@ -657,6 +720,8 @@ impl<'a> Lowerer<'a> {
                     _ => (Vec::new(), Ty::Error),
                 };
                 self.scopes.push(HashMap::new());
+                self.lambda_floors.push(self.scopes.len() - 1);
+                self.captures.push(HashMap::new());
                 let mut ir_params = Vec::new();
                 for (param, ty) in params.iter().zip(param_tys) {
                     self.declare(&param.name, ty.clone());
@@ -669,6 +734,8 @@ impl<'a> Lowerer<'a> {
                     LambdaBody::Expr(inner) => IrLambdaBody::Expr(Box::new(self.expr(inner))),
                     LambdaBody::Block(block) => IrLambdaBody::Block(self.block(block)),
                 };
+                self.captures.pop();
+                self.lambda_floors.pop();
                 self.scopes.pop();
                 IrExpr::Lambda {
                     params: ir_params,
@@ -1186,10 +1253,9 @@ impl<'a> Lowerer<'a> {
                 MatchBody::Expr(expr) => {
                     let value = self.expr(expr);
                     let ty = self.ty_of(expr);
-                    IrBlock {
-                        stmts: vec![IrStmt::Expr(value)],
-                        ty,
-                    }
+                    let mut stmts = std::mem::take(&mut self.pending);
+                    stmts.push(IrStmt::Expr(value));
+                    IrBlock { stmts, ty }
                 }
                 MatchBody::Block(block) => self.block(block),
             };

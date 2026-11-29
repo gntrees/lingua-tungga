@@ -1,0 +1,32 @@
+package closures {
+  export fn snapshot() -> List<Int> {
+    let mut total = 1
+    let add = fn(x: Int) => x + total
+    total = 100
+    [add(1), add(2)]
+  }
+
+  export fn capture_immutable() -> Int {
+    let base = 10
+    let add = fn(x: Int) => x + base
+    add(5)
+  }
+
+  export fn nested() -> Int {
+    let outer = 2
+    let make = fn(x: Int) => {
+      let inner = fn(y: Int) => x + y + outer
+      inner(1)
+    }
+    make(3)
+  }
+
+  test "a mut binding is snapshotted when the lambda is created" {
+    expect.eq(snapshot(), [2, 3])
+  }
+
+  test "immutable captures and nesting" {
+    expect.eq(capture_immutable(), 15)
+    expect.eq(nested(), 6)
+  }
+}

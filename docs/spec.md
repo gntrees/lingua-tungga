@@ -208,7 +208,8 @@ Batasan yang menjaga `Eq`/`Ord` tetap total:
 - Fungsi **tidak boleh** disimpan di field struct, payload enum, atau di dalam
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
 - Fungsi tidak bisa dibandingkan (`==`, `<`) maupun `to_string`-kan.
-- Lambda menangkap nilai, bukan referensi; menangkap `let mut` ditolak — kirim sebagai parameter.
+- Lambda menangkap **nilai** pada saat lambda dibuat, termasuk `let mut`: perubahan setelahnya
+  tidak terlihat di dalam lambda, dan mutasi di dalam lambda tidak bocor keluar.
 - Fungsi generik tidak bisa dipakai sebagai nilai; bungkus dalam lambda konkret.
 - `?` di dalam lambda mengembalikan dari lambda, dan tipe hasil lambda yang menentukan.
 

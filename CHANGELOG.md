@@ -36,6 +36,9 @@
 
 ### Added
 
+- **Snapshot capture**: lambda kini boleh menangkap `let mut`; nilainya disalin saat lambda
+  dibuat, jadi mutasi sesudahnya tidak terlihat di dalam lambda. Sebelumnya kasus ini ditolak.
+- Conformance `closures.lt`.
 - **Destructuring `let`**: `let Point { x, y as py } = p` mengikat field struct; nilainya
   dievaluasi sekali. Pola struct di `match` belum didukung.
 - **`Pair<A, B>`** di prelude, plus `list.enumerate()`, `list.zip(ys)`, `map.entries()`, dan

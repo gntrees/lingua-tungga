@@ -1612,25 +1612,10 @@ impl<'a> Checker<'a> {
             },
             ast::Expr::Ident { name, span } => match self.lookup_var(name) {
                 Some(info) => {
-                    let mutable = info.mutable;
-                    let ty = self.resolve_deep(&info.ty);
-                    if mutable {
-                        if let Some(floor) = self.lambda_floor {
-                            if self
-                                .var_scope_index(name)
-                                .is_some_and(|index| index < floor)
-                            {
-                                self.diag(
-                                    *span,
-                                    format!(
-                                        "a lambda cannot capture the mutable binding `{name}`; pass it as a parameter instead"
-                                    ),
-                                );
-                            }
-                        }
-                    }
-                    ty
+                    // Captures are snapshotted at lambda creation by lowering.
+                    self.resolve_deep(&info.ty)
                 }
+
                 None => {
                     if let Some((_, binding)) = self.binding_ref(name) {
                         binding.ty.clone()
@@ -3944,14 +3929,6 @@ impl<'a> Checker<'a> {
 
     /// A lambda used as a value: parameter types come from annotations or from
     /// the expected function type.
-    fn var_scope_index(&self, name: &str) -> Option<usize> {
-        self.scopes
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, scope)| scope.contains_key(name).then_some(index))
-    }
-
     fn check_closure(
         &mut self,
         params: &[ast::LambdaParam],
