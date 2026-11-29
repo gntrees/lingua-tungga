@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::fmt;
 
+use lt_syntax::Span;
+
 /// Module id reserved for types the compiler knows without a source file.
 pub const BUILTIN: usize = usize::MAX;
 
@@ -211,5 +213,71 @@ pub fn mentions_any_generic(ty: &Ty, generics: &[String]) -> bool {
         }
         Ty::Named(_, args) => args.iter().any(|arg| mentions_any_generic(arg, generics)),
         _ => false,
+    }
+}
+
+/// Name occurrences resolved while checking: where the use is, and which
+/// declaration (module + span) it refers to. Editors use it for
+/// go-to-definition and for highlighting every occurrence of the same binding.
+#[derive(Debug, Default)]
+pub struct Refs {
+    entries: Vec<(usize, Span, usize, Span)>,
+}
+
+impl Refs {
+    pub fn insert(&mut self, module: usize, from: Span, declaration: (usize, Span)) {
+        self.entries
+            .push((module, from, declaration.0, declaration.1));
+    }
+
+    /// Smallest use span containing `offset`, and the declaration it resolves
+    /// to. Smallest wins so that `x` inside `x.field` resolves to `x`.
+    pub fn at(&self, module: usize, offset: usize) -> Option<(usize, Span)> {
+        let mut best: Option<(usize, usize, Span)> = None;
+        for (owner, from, decl_module, decl) in &self.entries {
+            if *owner != module || from.start > offset || offset > from.end {
+                continue;
+            }
+            let length = from.end - from.start;
+            if best
+                .as_ref()
+                .is_none_or(|(current, _, _)| length < *current)
+            {
+                best = Some((length, *decl_module, *decl));
+            }
+        }
+        best.map(|(_, module, decl)| (module, decl))
+    }
+
+    /// Every use span in `module` that resolves to `decl` in `decl_module`.
+    pub fn occurrences(&self, module: usize, declaration: (usize, Span)) -> Vec<Span> {
+        let mut spans: Vec<Span> = self
+            .entries
+            .iter()
+            .filter(|(owner, _, decl_module, decl)| {
+                *owner == module && *decl_module == declaration.0 && *decl == declaration.1
+            })
+            .map(|(_, from, _, _)| *from)
+            .collect();
+        if declaration.0 == module {
+            spans.push(declaration.1);
+        }
+        spans.sort_by_key(|span| span.start);
+        spans.dedup();
+        spans
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (usize, Span, usize, Span)> + '_ {
+        self.entries
+            .iter()
+            .map(|(module, from, decl_module, decl)| (*module, *from, *decl_module, *decl))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 }

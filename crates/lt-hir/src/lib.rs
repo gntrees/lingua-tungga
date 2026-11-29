@@ -21,7 +21,7 @@ pub use program::{
     builtin_enum, BindingInfo, DeclKind, EnumInfo, FieldInfo, FnInfo, ImportInfo, ImportItemInfo,
     Module, ModuleId, Program, StructInfo, TestInfo, VariantInfo,
 };
-pub use types::{Ty, TypeName, TypeTable};
+pub use types::{Refs, Ty, TypeName, TypeTable};
 
 /// A diagnostic together with the file it belongs to.
 #[derive(Debug, Clone)]
@@ -35,6 +35,9 @@ pub struct CheckOutput {
     pub program: Program,
     pub diagnostics: Vec<FileDiagnostic>,
     pub types: TypeTable,
+    /// Name uses and the declarations they resolve to, for go-to-definition
+    /// and document highlights.
+    pub refs: Refs,
 }
 
 /// Load `entries` plus their imports, then type check the whole graph.
@@ -60,10 +63,11 @@ pub fn check_entries_with_remote(
                 .map(|(path, diagnostic)| FileDiagnostic { path, diagnostic })
                 .collect(),
             types: TypeTable::default(),
+            refs: Refs::default(),
         };
     }
 
-    let (program, module_diagnostics, types) = check_program(loaded.program);
+    let (program, module_diagnostics, types, refs) = check_program(loaded.program);
 
     let mut diagnostics: Vec<FileDiagnostic> = loaded
         .diagnostics
@@ -84,6 +88,7 @@ pub fn check_entries_with_remote(
         program,
         diagnostics,
         types,
+        refs,
     }
 }
 

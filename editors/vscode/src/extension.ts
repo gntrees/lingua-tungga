@@ -1,7 +1,3 @@
-import * as cp from "child_process";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
 import * as vscode from "vscode";
 import {
   LanguageClient,
@@ -19,9 +15,8 @@ function serverCommand(): string {
 }
 
 function startClient(context: vscode.ExtensionContext): void {
-  const command = serverCommand();
   const serverOptions: ServerOptions = {
-    command,
+    command: serverCommand(),
     args: ["lsp"],
     transport: TransportKind.stdio,
   };
@@ -41,75 +36,14 @@ function startClient(context: vscode.ExtensionContext): void {
   context.subscriptions.push({ dispose: () => void client?.stop() });
 }
 
-async function formatDocument(document: vscode.TextDocument): Promise<string> {
-  if (document.isUntitled) {
-    throw new Error("save the file before formatting");
-  }
-  // `lt fmt` works on files, so the buffer is written to a temporary sibling.
-  const temp = path.join(
-    os.tmpdir(),
-    `lt-fmt-${process.pid}-${Date.now()}.lt`,
-  );
-  fs.writeFileSync(temp, document.getText(), "utf8");
-  try {
-    await new Promise<void>((resolve, reject) => {
-      cp.execFile(
-        serverCommand(),
-        ["fmt", temp],
-        { maxBuffer: 16 * 1024 * 1024 },
-        (error, _stdout, stderr) => {
-          if (error) {
-            reject(new Error(stderr.trim() || error.message));
-          } else {
-            resolve();
-          }
-        },
-      );
-    });
-    return fs.readFileSync(temp, "utf8");
-  } finally {
-    fs.rmSync(temp, { force: true });
-  }
-}
-
 export function activate(context: vscode.ExtensionContext): void {
   startClient(context);
 
+  // Formatting is served by `lt lsp` (textDocument/formatting); this command
+  // only makes it discoverable from the command palette.
   context.subscriptions.push(
-    vscode.commands.registerCommand(
-      "linguaTungga.formatDocument",
-      async () => {
-        const editor = vscode.window.activeTextEditor;
-        if (!editor || editor.document.languageId !== "lingua-tungga") {
-          return;
-        }
-        const formatted = await formatDocument(editor.document);
-        const fullRange = new vscode.Range(
-          editor.document.positionAt(0),
-          editor.document.positionAt(editor.document.getText().length),
-        );
-        await editor.edit((edit) => edit.replace(fullRange, formatted));
-      },
-    ),
-  );
-
-  context.subscriptions.push(
-    vscode.languages.registerDocumentFormattingEditProvider(
-      { scheme: "file", language: "lingua-tungga" },
-      {
-        async provideDocumentFormattingEdits(document) {
-          const formatted = await formatDocument(document);
-          return [
-            vscode.TextEdit.replace(
-              new vscode.Range(
-                document.positionAt(0),
-                document.positionAt(document.getText().length),
-              ),
-              formatted,
-            ),
-          ];
-        },
-      },
+    vscode.commands.registerCommand("linguaTungga.formatDocument", () =>
+      vscode.commands.executeCommand("editor.action.formatDocument"),
     ),
   );
 }

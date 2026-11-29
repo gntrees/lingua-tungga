@@ -11,19 +11,22 @@ use crate::program::{
     TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, mentions_any_generic, substitute, Subst, Ty, TypeName, TypeTable,
+    contains_function, mentions_any_generic, substitute, Refs, Subst, Ty, TypeName, TypeTable,
 };
 
-pub fn check_program(mut program: Program) -> (Program, Vec<(ModuleId, Diagnostic)>, TypeTable) {
+pub fn check_program(
+    mut program: Program,
+) -> (Program, Vec<(ModuleId, Diagnostic)>, TypeTable, Refs) {
     let mut diagnostics = Vec::new();
     let mut types = TypeTable::default();
+    let mut refs = Refs::default();
     collect_declarations(&mut program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics);
     check_imports(&program, &mut diagnostics);
     check_function_placements(&program, &mut diagnostics);
-    check_bindings(&mut program, &mut diagnostics, &mut types);
-    check_bodies(&mut program, &mut diagnostics, &mut types);
-    (program, diagnostics, types)
+    check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
+    check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
+    (program, diagnostics, types, refs)
 }
 
 /// Does this type still mention an inference variable?
@@ -891,6 +894,7 @@ fn check_bindings(
     program: &mut Program,
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     types: &mut TypeTable,
+    refs: &mut Refs,
 ) {
     for module_id in 0..program.modules.len() {
         let count = program.modules[module_id].bindings.len();
@@ -902,7 +906,7 @@ fn check_bindings(
             };
             let annotated = program.modules[module_id].bindings[index].ty.clone();
 
-            let (ty, local_diags, local_types) = {
+            let (ty, local_diags, local_types, local_refs) = {
                 let mut checker = Checker::new(program, module_id);
                 let value_ty = checker.check_expr(&decl.value, None);
                 if !matches!(annotated, Ty::Error) {
@@ -913,12 +917,15 @@ fn check_bindings(
                 } else {
                     annotated
                 };
-                (ty, checker.diags, checker.types)
+                (ty, checker.diags, checker.types, checker.refs)
             };
 
             program.modules[module_id].bindings[index].ty = ty;
             for ((start, end), ty) in local_types {
                 types.insert(module_id, (start, end), ty);
+            }
+            for (_, from, decl_module, decl) in local_refs.iter() {
+                refs.insert(module_id, from, (decl_module, decl));
             }
             diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
         }
@@ -929,6 +936,7 @@ fn check_bodies(
     program: &mut Program,
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     types: &mut TypeTable,
+    refs: &mut Refs,
 ) {
     for module_id in 0..program.modules.len() {
         let source = program.modules[module_id].source.clone();
@@ -941,7 +949,7 @@ fn check_bodies(
                 continue;
             };
             let decl = decl.clone();
-            let (local_diags, local_types) = {
+            let (local_diags, local_types, local_refs) = {
                 let mut checker = Checker::new(program, module_id);
                 checker.fn_generics = fn_info.generics.clone();
                 checker.ret = fn_info.ret.clone();
@@ -962,6 +970,9 @@ fn check_bodies(
             for ((start, end), ty) in local_types {
                 types.insert(module_id, (start, end), ty);
             }
+            for (_, from, decl_module, decl) in local_refs.iter() {
+                refs.insert(module_id, from, (decl_module, decl));
+            }
             diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
         }
 
@@ -973,7 +984,7 @@ fn check_bodies(
                 continue;
             };
             let decl = decl.clone();
-            let (local_diags, local_types) = {
+            let (local_diags, local_types, local_refs) = {
                 let mut checker = Checker::new(program, module_id);
                 checker.in_test = true;
                 checker.ret = Ty::Unit;
@@ -986,6 +997,9 @@ fn check_bodies(
             for ((start, end), ty) in local_types {
                 types.insert(module_id, (start, end), ty);
             }
+            for (_, from, decl_module, decl) in local_refs.iter() {
+                refs.insert(module_id, from, (decl_module, decl));
+            }
             diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
         }
 
@@ -996,6 +1010,7 @@ fn check_bodies(
 struct VarInfo {
     ty: Ty,
     mutable: bool,
+    span: Span,
 }
 
 struct Checker<'a> {
@@ -1014,6 +1029,7 @@ struct Checker<'a> {
     lambda_floor: Option<usize>,
     loop_depth: u32,
     types: HashMap<(usize, usize), Ty>,
+    refs: Refs,
 }
 
 impl<'a> Checker<'a> {
@@ -1033,6 +1049,7 @@ impl<'a> Checker<'a> {
             lambda_floor: None,
             loop_depth: 0,
             types: HashMap::new(),
+            refs: Refs::default(),
         }
     }
 
@@ -1138,13 +1155,19 @@ impl<'a> Checker<'a> {
             return;
         }
         // Editors hover the declaration itself; expression spans cover uses.
-        if let Some(name_span) = self.name_span(span, name) {
-            let recorded = self.resolve_deep(&ty);
-            self.types
-                .insert((name_span.start, name_span.end), recorded);
-        }
+        let name_span = self.name_span(span, name).unwrap_or(span);
+        let recorded = self.resolve_deep(&ty);
+        self.types
+            .insert((name_span.start, name_span.end), recorded);
         let scope = self.scopes.last_mut().expect("a scope is always open");
-        scope.insert(name.to_string(), VarInfo { ty, mutable });
+        scope.insert(
+            name.to_string(),
+            VarInfo {
+                ty,
+                mutable,
+                span: name_span,
+            },
+        );
     }
 
     /// Look up a struct visible from this module: local first, then a
@@ -1548,12 +1571,13 @@ impl<'a> Checker<'a> {
     /// inference settles it: `map.empty().insert(k, v)` records the empty map
     /// while its key and value are still variables. Resolve every recorded type
     /// with the final bindings so the IR never sees a stale `Var`.
-    fn finish(self) -> (Vec<Diagnostic>, HashMap<(usize, usize), Ty>) {
+    fn finish(self) -> (Vec<Diagnostic>, HashMap<(usize, usize), Ty>, Refs) {
         let Checker {
             mut diags,
             source,
             vars,
             types,
+            refs,
             ..
         } = self;
         fn resolve(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
@@ -1596,7 +1620,7 @@ impl<'a> Checker<'a> {
                 loc.col,
             ));
         }
-        (diags, resolved)
+        (diags, resolved, refs)
     }
 
     /// Find the first occurrence of `name` inside `span`, on a word boundary.
@@ -1638,16 +1662,20 @@ impl<'a> Checker<'a> {
                 }
                 None => Ty::option(self.fresh()),
             },
-            ast::Expr::Ident { name, span } => match self.lookup_var(name) {
+            ast::Expr::Ident { name, span } => match self.lookup_var(name).cloned() {
                 Some(info) => {
+                    self.refs
+                        .insert(self.module, *span, (self.module, info.span));
                     // Captures are snapshotted at lambda creation by lowering.
                     self.resolve_deep(&info.ty)
                 }
 
                 None => {
-                    if let Some((_, binding)) = self.binding_ref(name) {
+                    if let Some((module, binding)) = self.binding_ref(name) {
+                        self.refs.insert(self.module, *span, (module, binding.span));
                         binding.ty.clone()
-                    } else if let Some((_, decl)) = self.fn_ref(name) {
+                    } else if let Some((module, decl)) = self.fn_ref(name) {
+                        self.refs.insert(self.module, *span, (module, decl.span));
                         if !decl.generics.is_empty() {
                             self.diag(
                                 *span,
@@ -2397,7 +2425,10 @@ impl<'a> Checker<'a> {
 
     fn check_call(&mut self, callee: &ast::Expr, args: &ast::Args, span: Span) -> Ty {
         match callee {
-            ast::Expr::Ident { name, .. } => {
+            ast::Expr::Ident {
+                name,
+                span: name_span,
+            } => {
                 if let Some((decl, type_name)) = self.struct_ref(name) {
                     let decl = decl.clone();
                     return self.construct_struct(&decl, type_name, args, span);
@@ -2434,14 +2465,20 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
                 if let Some((module, decl)) = self.fn_ref(name) {
+                    self.refs
+                        .insert(self.module, *name_span, (module, decl.span));
                     let decl = decl.clone();
                     return self.call_fn(module, &decl, args, span, name);
                 }
-                if let Some(info) = self.lookup_var(name) {
-                    let ty = info.ty.clone();
+                if let Some(info) = self.lookup_var(name).cloned() {
+                    self.refs
+                        .insert(self.module, *name_span, (self.module, info.span));
+                    let ty = info.ty;
                     return self.call_value(&ty, args, span);
                 }
-                if let Some((_, binding)) = self.binding_ref(name) {
+                if let Some((module, binding)) = self.binding_ref(name) {
+                    self.refs
+                        .insert(self.module, *name_span, (module, binding.span));
                     let ty = binding.ty.clone();
                     return self.call_value(&ty, args, span);
                 }

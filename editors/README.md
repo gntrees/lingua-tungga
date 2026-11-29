@@ -77,10 +77,10 @@ npm run compile
 code --extensionDevelopmentPath="$PWD"   # or: npx vsce package
 ```
 
-Provides: TextMate highlighting, snippets, LSP client (`lt lsp`), and a
-formatter that runs `lt fmt` on a temporary copy of the buffer (so formatting
-does not require saving first). Settings: `linguaTungga.server.path`
-(default `lt`), `linguaTungga.trace.server`.
+Provides: TextMate highlighting, snippets, and the LSP client (`lt lsp`).
+Formatting comes from the server (`textDocument/formatting`), so format-on-save
+needs no external command. Settings: `linguaTungga.server.path` (default `lt`),
+`linguaTungga.trace.server`.
 
 Verified here: `npm run compile`, `npx vsce package`, and launching with
 `--extensionDevelopmentPath` activates the extension (`onLanguage:lingua-tungga`)

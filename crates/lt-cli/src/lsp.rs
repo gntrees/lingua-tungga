@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-use lt_hir::{check_entries, CheckOutput, MapLoader, Program};
+use lt_hir::{check_entries, CheckOutput, Program, SourceLoader};
 use lt_syntax::span::line_col_at;
+use lt_syntax::{format_file_with_comments, parse, tokenize_full, Span};
 use serde_json::{json, Value};
 
 pub fn run() -> i32 {
@@ -36,7 +37,10 @@ pub fn run() -> i32 {
                 json!({"capabilities": {
                     "textDocumentSync": 1,
                     "hoverProvider": true,
-                    "definitionProvider": true
+                    "definitionProvider": true,
+                    "documentHighlightProvider": true,
+                    "documentFormattingProvider": true,
+                    "documentSymbolProvider": true
                 }}),
             ),
             "shutdown" => reply(&mut out, id, Value::Null),
@@ -46,7 +50,7 @@ pub fn run() -> i32 {
                     continue;
                 };
                 docs.insert(path.clone(), text.clone());
-                let output = analyse(&path, &text);
+                let output = analyse(&path, &docs);
                 for (target, items) in diagnostics(&path, &output, &docs) {
                     notify(
                         &mut out,
@@ -88,6 +92,34 @@ pub fn run() -> i32 {
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
+            }
+            "textDocument/documentHighlight" => {
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        let offset = offset_at(&text, line, character);
+                        highlights(output, path, offset)
+                    }
+                    _ => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
+            }
+            "textDocument/formatting" => {
+                let result = match &last {
+                    Some((path, _)) => docs
+                        .get(path)
+                        .map(|text| formatting_edits(text))
+                        .unwrap_or_default(),
+                    None => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
+            }
+            "textDocument/documentSymbol" => {
+                let result = match &last {
+                    Some((path, output)) => symbols(output, path),
+                    None => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
             }
             _ => {
                 if id.is_some() {
@@ -181,10 +213,39 @@ fn range(line: u32, col: u32) -> Value {
     })
 }
 
-fn analyse(path: &str, text: &str) -> CheckOutput {
-    let mut loader = MapLoader::new();
-    loader.add(path, text);
+/// Loader used for every check: buffers the editor has open win over disk, and
+/// imports are read from the filesystem relative to the entry file.
+struct Overlay<'a> {
+    docs: &'a HashMap<String, String>,
+}
+
+impl SourceLoader for Overlay<'_> {
+    fn read(&mut self, path: &Path) -> Option<String> {
+        self.docs
+            .get(&path.display().to_string())
+            .cloned()
+            .or_else(|| std::fs::read_to_string(path).ok())
+    }
+}
+
+fn analyse(path: &str, docs: &HashMap<String, String>) -> CheckOutput {
+    let mut loader = Overlay { docs };
     check_entries(&[PathBuf::from(path)], &mut loader)
+}
+
+fn span_range(source: &str, span: Span) -> Value {
+    let start = line_col_at(source, span.start);
+    let end = line_col_at(source, span.end);
+    json!({
+        "start": {
+            "line": start.line.saturating_sub(1),
+            "character": start.col.saturating_sub(1)
+        },
+        "end": {
+            "line": end.line.saturating_sub(1),
+            "character": end.col.saturating_sub(1)
+        }
+    })
 }
 
 fn diagnostics(
@@ -302,10 +363,17 @@ fn is_word(byte: u8) -> bool {
 
 fn definition(
     output: &CheckOutput,
-    _path: &str,
+    path: &str,
     text: &str,
     offset: usize,
 ) -> Option<(String, u32, u32)> {
+    if let Some(module_id) = module_of(&output.program, path) {
+        if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
+            let module = &output.program.modules[decl_module];
+            let loc = line_col_at(&module.source, decl.start);
+            return Some((module.path.display().to_string(), loc.line, loc.col));
+        }
+    }
     let word = word_at(text, offset)?;
     for module in &output.program.modules {
         let mut spans: Vec<(String, lt_syntax::Span)> = Vec::new();
@@ -341,4 +409,84 @@ fn definition(
         }
     }
     None
+}
+
+fn highlights(output: &CheckOutput, path: &str, offset: usize) -> Vec<Value> {
+    let Some(module_id) = module_of(&output.program, path) else {
+        return Vec::new();
+    };
+    let Some(decl) = output.refs.at(module_id, offset) else {
+        return Vec::new();
+    };
+    let source = &output.program.modules[module_id].source;
+    output
+        .refs
+        .occurrences(module_id, decl)
+        .into_iter()
+        .map(|span| json!({"range": span_range(source, span), "kind": 1}))
+        .collect()
+}
+
+fn formatting_edits(text: &str) -> Vec<Value> {
+    let lexed = tokenize_full(text);
+    if !lexed.errors.is_empty() {
+        return Vec::new();
+    }
+    let parsed = parse(text);
+    if !parsed.diagnostics.is_empty() {
+        return Vec::new();
+    }
+    let Ok(formatted) = format_file_with_comments(&parsed.file, text, &lexed.comments) else {
+        return Vec::new();
+    };
+    if formatted == text {
+        return Vec::new();
+    }
+    let end = line_col_at(text, text.len());
+    vec![json!({
+        "range": {
+            "start": {"line": 0, "character": 0},
+            "end": {
+                "line": end.line.saturating_sub(1),
+                "character": end.col.saturating_sub(1)
+            }
+        },
+        "newText": formatted
+    })]
+}
+
+fn symbols(output: &CheckOutput, path: &str) -> Vec<Value> {
+    let Some(module_id) = module_of(&output.program, path) else {
+        return Vec::new();
+    };
+    let module = &output.program.modules[module_id];
+    let mut entries: Vec<(&str, String, u32, Span)> = Vec::new();
+    for strukt in &module.structs {
+        entries.push(("struct", strukt.name.clone(), 23, strukt.span));
+    }
+    for enumeration in &module.enums {
+        entries.push(("enum", enumeration.name.clone(), 10, enumeration.span));
+    }
+    for function in &module.functions {
+        entries.push(("function", function.name.clone(), 12, function.span));
+    }
+    for binding in &module.bindings {
+        entries.push(("variable", binding.name.clone(), 13, binding.span));
+    }
+    for test in &module.tests {
+        entries.push(("test", test.title.clone(), 12, test.span));
+    }
+    entries.sort_by_key(|(_, _, _, span)| span.start);
+    entries
+        .into_iter()
+        .map(|(_, name, kind, span)| {
+            let range = span_range(&module.source, span);
+            json!({
+                "name": name,
+                "kind": kind,
+                "range": range,
+                "selectionRange": range
+            })
+        })
+        .collect()
 }

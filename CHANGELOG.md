@@ -4,6 +4,12 @@
 
 ### Added
 
+- **LSP: workspace & editor features**: import di resolve lewat loader overlay (buffer terbuka
+  menang atas disk), `textDocument/formatting` memakai formatter in-process,
+  `textDocument/documentSymbol`, `textDocument/documentHighlight`, dan definisi/highlight
+  berbasis tabel referensi checker (bukan pencocokan nama), sehingga lintas file dan shadowing
+  benar. Harness integrasi `crates/lt-cli/tests/lsp.rs` menjalankan sesi JSON-RPC nyata di CI.
+
 - **LSP lebih lengkap**: hover kini mengenali parameter, variabel `for`, binding `match`,
   parameter lambda, dan hasil destructuring (bukan hanya ekspresi); diagnostik memakai rentang
   `span` asli sehingga garis bawah tepat pada token, dan dipublikasikan per file.
