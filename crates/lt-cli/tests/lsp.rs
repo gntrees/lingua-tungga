@@ -91,22 +91,32 @@ fn file_uri(path: &Path) -> String {
     format!("file://{}", path.display())
 }
 
+/// Write `text` to a real file and open it, so URIs and paths behave the same
+/// on every platform (a hard-coded `/tmp/...` is not a Windows path).
+fn open_text(name: &str, text: &str, extra: impl Fn(&str) -> Vec<Value>) -> Vec<Value> {
+    let dir = temp_dir(name);
+    let path = dir.join("main.lt");
+    std::fs::write(&path, text).unwrap();
+    let uri = file_uri(&path);
+    let responses = open(&uri, text, extra(&uri));
+    let _ = std::fs::remove_dir_all(&dir);
+    responses
+}
+
 #[test]
 fn initializes_and_hovers_a_binding() {
     let text = "package demo {\n  export fn count(text: Str) -> Int {\n    text.len()\n  }\n}\n";
-    let responses = open(
-        "file:///tmp/lt-hover.lt",
-        text,
+    let responses = open_text("hover", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
-                "textDocument": {"uri": "file:///tmp/lt-hover.lt"},
+                "textDocument": {"uri": uri},
                 "position": {"line": 2, "character": 6}
             }}),
             json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/documentSymbol", "params": {
-                "textDocument": {"uri": "file:///tmp/lt-hover.lt"}
+                "textDocument": {"uri": uri}
             }}),
-        ],
-    );
+        ]
+    });
     assert_eq!(
         responses[0]["result"]["capabilities"]["hoverProvider"],
         json!(true)
@@ -126,7 +136,7 @@ fn initializes_and_hovers_a_binding() {
 fn diagnostics_underline_the_offending_token() {
     let text =
         "package demo {\n  export fn f() -> Int {\n    let x: Int = \"nope\"\n    x\n  }\n}\n";
-    let responses = open("file:///tmp/lt-diag.lt", text, Vec::new());
+    let responses = open_text("diag", text, |_| Vec::new());
     let found = diagnostics(&responses);
     assert_eq!(found.len(), 1);
     let range = &found[0]["range"];
