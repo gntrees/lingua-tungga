@@ -1365,6 +1365,66 @@ impl<'a> Checker<'a> {
                     }
                     last = None;
                 }
+                ast::Stmt::LetDestructure {
+                    path,
+                    fields,
+                    value,
+                    span,
+                } => {
+                    let value_ty = self.check_expr(value, None);
+                    let value_ty = self.resolve_deep(&value_ty);
+                    match &value_ty {
+                        Ty::Named(type_name, args) => {
+                            let Some(decl) = self.program.struct_of(type_name) else {
+                                self.diag(*span, "destructuring needs a struct value".to_string());
+                                return Ty::Error;
+                            };
+                            let decl = decl.clone();
+                            let subst: Subst = decl
+                                .generics
+                                .iter()
+                                .cloned()
+                                .zip(args.iter().cloned())
+                                .collect();
+                            if path.len() > 1 {
+                                self.diag(
+                                    *span,
+                                    "destructuring paths are single names".to_string(),
+                                );
+                            }
+                            let mut seen = Vec::new();
+                            for (field, alias) in fields {
+                                let Some(declared) = decl.fields.iter().find(|f| f.name == *field)
+                                else {
+                                    self.diag(
+                                        *span,
+                                        format!("`{}` has no field `{field}`", type_name.name),
+                                    );
+                                    continue;
+                                };
+                                if seen.contains(field) {
+                                    self.diag(
+                                        *span,
+                                        format!("field `{field}` is destructured twice"),
+                                    );
+                                }
+                                seen.push(field.clone());
+                                let binding = alias.clone().unwrap_or_else(|| field.clone());
+                                let ty = substitute(&declared.ty, &subst);
+                                self.declare(&binding, ty, false, *span);
+                            }
+                        }
+                        Ty::Error => {}
+                        other => {
+                            let shown = self.display_ty(other);
+                            self.diag(
+                                *span,
+                                format!("destructuring needs a struct value, found `{shown}`"),
+                            );
+                        }
+                    }
+                    last = None;
+                }
                 ast::Stmt::Break { span } => {
                     if self.loop_depth == 0 {
                         self.diag(*span, "`break` is only valid inside a loop");

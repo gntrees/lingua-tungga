@@ -961,6 +961,36 @@ impl<'a> Parser<'a> {
         let start = self.bump().span.start;
         let mutable = self.eat(&TokenKind::Mut).is_some();
         let (name, _) = self.expect_soft_name("after `let`")?;
+        // `let Point { x, y } = p`
+        if !mutable && self.at(&TokenKind::LBrace) {
+            let mut path = vec![name];
+            while self.eat(&TokenKind::Dot).is_some() {
+                path.push(self.expect_ident("after `.` in a destructuring path")?.0);
+            }
+            self.bump();
+            let mut fields = Vec::new();
+            while !self.at(&TokenKind::RBrace) {
+                let (field, _) = self.expect_any_name("as a field to destructure")?;
+                let alias = if self.eat(&TokenKind::As).is_some() {
+                    Some(self.expect_soft_name("after `as`")?.0)
+                } else {
+                    None
+                };
+                fields.push((field, alias));
+                if self.eat(&TokenKind::Comma).is_none() {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace, "to close the destructuring list")?;
+            self.expect(TokenKind::Eq, "in a `let` binding")?;
+            let value = self.parse_expr()?;
+            return Some(Stmt::LetDestructure {
+                path,
+                fields,
+                value,
+                span: Span::new(start, self.last_end),
+            });
+        }
         let ty = if self.eat(&TokenKind::Colon).is_some() {
             Some(self.parse_type()?)
         } else {

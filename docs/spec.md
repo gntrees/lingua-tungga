@@ -353,8 +353,8 @@ test "formats with currency" {
 
 ## 7. Statement & Ekspresi
 
-**Statement:** `let`, assignment (hanya untuk `mut`), `return`, `if`, `for`, `while`, `break`,
-`continue`, ekspresi. Dua statement pada baris yang sama = compile error.
+**Statement:** `let`, `let` destructuring (`let Point { x, y as py } = p`), assignment (hanya
+untuk `mut`), `return`, `if`, `for`, `while`, `break`, `continue`, ekspresi. Dua statement pada baris yang sama = compile error.
 
 **Ekspresi:** literal, identifier, konstruksi struct, pemanggilan fungsi, pemanggilan receiver,
 akses field, path berkualifikasi, `[]` list literal, `[:]`/`["k": v]` dict literal, `match`,

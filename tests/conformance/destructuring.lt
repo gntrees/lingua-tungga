@@ -1,0 +1,27 @@
+package destructuring_case {
+  export struct Point {
+    x: Int
+    y: Int
+  }
+
+  export fn sum(p: Point) -> Int {
+    let Point { x, y } = p
+    x + y
+  }
+
+  export fn renamed(p: Point) -> Int {
+    let Point { x as horizontal, y } = p
+    horizontal - y
+  }
+
+  export fn from_call() -> Int {
+    let Point { x, y } = Point(x: 1, y: 2)
+    x + y
+  }
+
+  test "destructuring binds fields" {
+    expect.eq(sum(Point(x: 1, y: 2)), 3)
+    expect.eq(renamed(Point(x: 5, y: 2)), 3)
+    expect.eq(from_call(), 3)
+  }
+}

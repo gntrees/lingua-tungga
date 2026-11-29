@@ -183,6 +183,13 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
+    /// `let Point { x, y as other } = p`.
+    LetDestructure {
+        path: Vec<String>,
+        fields: Vec<(String, Option<String>)>,
+        value: Expr,
+        span: Span,
+    },
     Assign {
         name: String,
         value: Expr,
@@ -220,6 +227,7 @@ impl Stmt {
             | Stmt::Return { span, .. }
             | Stmt::Break { span }
             | Stmt::Continue { span }
+            | Stmt::LetDestructure { span, .. }
             | Stmt::For { span, .. }
             | Stmt::While { span, .. } => *span,
             Stmt::Expr(e) => e.span(),

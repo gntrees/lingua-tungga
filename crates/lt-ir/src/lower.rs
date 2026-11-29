@@ -29,6 +29,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             diags: Vec::new(),
             scopes: Vec::new(),
             fn_generics: Vec::new(),
+            temps: 0,
         };
 
         let mut structs = Vec::new();
@@ -127,6 +128,7 @@ struct Lowerer<'a> {
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Ty>>,
     fn_generics: Vec<String>,
+    temps: usize,
 }
 
 fn destructured_module(program: &Program, module: ModuleId, name: &str) -> Option<ModuleId> {
@@ -416,7 +418,7 @@ impl<'a> Lowerer<'a> {
         self.scopes.push(HashMap::new());
         let mut stmts = Vec::new();
         for stmt in &block.stmts {
-            stmts.push(self.stmt(stmt));
+            stmts.extend(self.stmt_many(stmt));
         }
         self.scopes.pop();
 
@@ -426,6 +428,68 @@ impl<'a> Lowerer<'a> {
         };
 
         IrBlock { stmts, ty }
+    }
+
+    fn temp(&mut self, prefix: &str) -> String {
+        self.temps += 1;
+        format!("__{prefix}{}", self.temps)
+    }
+
+    /// Statements that expand to several IR statements.
+    fn stmt_many(&mut self, stmt: &ast::Stmt) -> Vec<IrStmt> {
+        if let ast::Stmt::LetDestructure {
+            fields,
+            value,
+            span: _,
+            ..
+        } = stmt
+        {
+            let temp = self.temp("destructure");
+            let value_ty = self.ty_of(value);
+            let value_ir = self.expr(value);
+            let mut out = vec![IrStmt::Let {
+                name: temp.clone(),
+                ty: value_ty.clone(),
+                mutable: false,
+                value: value_ir,
+            }];
+            for (field, alias) in fields {
+                let binding = alias.clone().unwrap_or_else(|| field.clone());
+                let ty = self.field_type(&value_ty, field);
+                self.declare(&binding, ty.clone());
+                out.push(IrStmt::Let {
+                    name: binding,
+                    ty: ty.clone(),
+                    mutable: false,
+                    value: IrExpr::Field {
+                        base: Box::new(IrExpr::Var(temp.clone())),
+                        name: field.clone(),
+                        ty,
+                    },
+                });
+            }
+            return out;
+        }
+        vec![self.stmt(stmt)]
+    }
+
+    fn field_type(&self, ty: &Ty, field: &str) -> Ty {
+        let Ty::Named(type_name, args) = ty else {
+            return Ty::Error;
+        };
+        let Some(decl) = self.program.struct_of(type_name) else {
+            return Ty::Error;
+        };
+        let Some(declared) = decl.fields.iter().find(|candidate| candidate.name == field) else {
+            return Ty::Error;
+        };
+        let subst: HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        substitute(&declared.ty, &subst)
     }
 
     fn stmt(&mut self, stmt: &ast::Stmt) -> IrStmt {
@@ -507,6 +571,10 @@ impl<'a> Lowerer<'a> {
                     iter: iter_ir,
                     body: body_ir,
                 }
+            }
+            ast::Stmt::LetDestructure { span, .. } => {
+                self.diag(*span, "destructuring is lowered as several bindings");
+                IrStmt::Expr(IrExpr::Var("undefined".to_string()))
             }
             ast::Stmt::Break { .. } => IrStmt::Break,
             ast::Stmt::Continue { .. } => IrStmt::Continue,

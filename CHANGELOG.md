@@ -36,6 +36,8 @@
 
 ### Added
 
+- **Destructuring `let`**: `let Point { x, y as py } = p` mengikat field struct; nilainya
+  dievaluasi sekali. Pola struct di `match` belum didukung.
 - **`Pair<A, B>`** di prelude, plus `list.enumerate()`, `list.zip(ys)`, `map.entries()`, dan
   `dict.entries()`. Runtime menerima konstruktor `Pair` dari modul prelude, jadi tidak ada
   tipe tuple yang perlu ditambahkan.
