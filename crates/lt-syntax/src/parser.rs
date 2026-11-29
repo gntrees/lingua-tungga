@@ -1577,6 +1577,32 @@ impl<'a> Parser<'a> {
                     let (segment, _) = self.expect_member_name("after `.` in a pattern")?;
                     path.push(segment);
                 }
+                if self.at(&TokenKind::LBrace) {
+                    self.bump();
+                    let mut fields = Vec::new();
+                    while !self.at(&TokenKind::RBrace) {
+                        let (field, _) = self.expect_any_name("as a field pattern")?;
+                        let pattern = if self.eat(&TokenKind::Colon).is_some() {
+                            self.parse_pattern()?
+                        } else {
+                            Pattern::Variant {
+                                path: vec![field.clone()],
+                                args: Vec::new(),
+                                span: token.span,
+                            }
+                        };
+                        fields.push((field, pattern));
+                        if self.eat(&TokenKind::Comma).is_none() {
+                            break;
+                        }
+                    }
+                    self.expect(TokenKind::RBrace, "to close the field patterns")?;
+                    return Some(Pattern::Struct {
+                        path,
+                        fields,
+                        span: Span::new(token.span.start, self.last_end),
+                    });
+                }
                 let mut args = Vec::new();
                 if self.eat(&TokenKind::LParen).is_some() {
                     while !self.at(&TokenKind::RParen) {

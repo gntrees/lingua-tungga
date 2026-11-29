@@ -341,6 +341,10 @@ pub enum IrPattern {
         name: String,
         ty: Ty,
     },
+    Struct {
+        /// Field name, its type, and the pattern that must hold for it.
+        fields: Vec<(String, Ty, IrPattern)>,
+    },
     Variant {
         variant: String,
         /// Payload patterns, positionally. A `Binding` here binds one payload.

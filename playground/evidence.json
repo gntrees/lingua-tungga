@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-11-29T01:16:29Z",
+  "generated_at": "2026-11-29T01:35:34Z",
   "git": {
-    "commit": "3eecb43",
+    "commit": "80440b6",
     "dirty": true
   },
   "tools": {
@@ -16,22 +16,22 @@
       "suite": "vitest",
       "cases": 60,
       "passed": 60,
-      "conformance": 75,
-      "conformance_passed": 75
+      "conformance": 76,
+      "conformance_passed": 76
     },
     "py": {
       "suite": "pytest+mypy",
       "cases": 60,
       "passed": 60,
-      "conformance": 75,
-      "conformance_passed": 75
+      "conformance": 76,
+      "conformance_passed": 76
     },
     "go": {
       "suite": "go test+vet",
       "cases": 60,
       "passed": 60,
-      "conformance": 75,
-      "conformance_passed": 75
+      "conformance": 76,
+      "conformance_passed": 76
     }
   },
   "cases": {

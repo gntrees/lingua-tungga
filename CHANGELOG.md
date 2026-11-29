@@ -36,6 +36,9 @@
 
 ### Added
 
+- **Pola struct di `match`**: `Point { x, y }`, termasuk bersarang
+  (`Tagged { point: Point { x, y } }`); `match` menerima scrutinee struct dan mewajibkan satu
+  arm irrefutable. Conformance `struct_patterns.lt`.
 - **`lt lsp`** — server LSP minimal di atas stdio: diagnostik (`didOpen`/`didChange` →
   `publishDiagnostics`), hover tipe, dan goto definisi untuk deklarasi. Import belum di-resolve
   (satu dokumen diperiksa pada satu waktu).

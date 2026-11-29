@@ -371,8 +371,11 @@ dalamnya.
 
 **`match`** wajib exhaustive pada level varian teratas. Pola: `_`, `None`, `Variant`,
 `Variant(p, ...)` dengan `p` boleh pola lain — jadi `Ok(Value.Int(n))` dan `Some(Some(x))` sah.
-Alternatif boleh digabung dengan `|` (`E.A(n) | E.B(n)`) asalkan semuanya mengikat nama dan
-tipe yang sama. Guard ditulis `pat if cond => …`, dievaluasi setelah binding, dan arm berguard
+Pola struct juga boleh dipakai saat scrutinee adalah struct: `Point { x, y }` dan
+`Tagged { point: Point { x, y } }`; field yang ditulis tanpa `:` mengikat field dengan nama itu.
+Karena tidak ada pola literal, pola struct yang semua field-nya binding/wildcard bersifat
+irrefutable, dan `match` tetap butuh satu arm irrefutable. Alternatif boleh digabung dengan `|`
+(`E.A(n) | E.B(n)`) asalkan semuanya mengikat nama dan tipe yang sama. Guard ditulis `pat if cond => …`, dievaluasi setelah binding, dan arm berguard
 **tidak** dihitung sebagai penutup exhaustiveness. Tanpa destructuring struct, tanpa pola
 literal. Exhaustiveness pola bertingkat tidak diperiksa; arm yang tidak cocok jatuh ke arm
 berikutnya, dan bila tidak ada yang cocok runtime melaporkan `unreachable`.

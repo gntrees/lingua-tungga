@@ -1,0 +1,28 @@
+package struct_patterns {
+  export struct Point {
+    x: Int
+    y: Int
+  }
+
+  export struct Tagged {
+    label: Str
+    point: Point
+  }
+
+  export fn quadrant(p: Point) -> Str {
+    match p {
+      Point { x, y } => `mixed ${x} ${y}`
+    }
+  }
+
+  export fn label(t: Tagged) -> Str {
+    match t {
+      Tagged { label, point: Point { x, y } } => `${label}:${x},${y}`
+    }
+  }
+
+  test "struct patterns destructure and nest" {
+    expect.eq(quadrant(Point(x: 1, y: 2)), "mixed 1 2")
+    expect.eq(label(Tagged(label: "a", point: Point(x: 1, y: 2))), "a:1,2")
+  }
+}

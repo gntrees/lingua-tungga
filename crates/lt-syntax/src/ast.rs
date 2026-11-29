@@ -443,6 +443,12 @@ pub enum Pattern {
     Wildcard {
         span: Span,
     },
+    /// `Point { x, y }` — field patterns; bindings take the field's name.
+    Struct {
+        path: Vec<String>,
+        fields: Vec<(String, Pattern)>,
+        span: Span,
+    },
     /// `A | B` — every alternative must bind the same names.
     Or {
         patterns: Vec<Pattern>,
@@ -462,7 +468,9 @@ impl Pattern {
     pub fn span(&self) -> Span {
         match self {
             Pattern::Wildcard { span } | Pattern::NoneLit { span } => *span,
-            Pattern::Or { span, .. } | Pattern::Variant { span, .. } => *span,
+            Pattern::Or { span, .. }
+            | Pattern::Variant { span, .. }
+            | Pattern::Struct { span, .. } => *span,
         }
     }
 }

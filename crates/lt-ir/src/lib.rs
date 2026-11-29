@@ -213,6 +213,9 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
 fn pattern_mentions(pattern: &IrPattern, module: ModuleId) -> bool {
     match pattern {
         IrPattern::Binding { ty, .. } => type_mentions(ty, module),
+        IrPattern::Struct { fields } => fields
+            .iter()
+            .any(|(_, ty, pattern)| type_mentions(ty, module) || pattern_mentions(pattern, module)),
         IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_mentions(arg, module)),
         IrPattern::Wildcard => false,
     }

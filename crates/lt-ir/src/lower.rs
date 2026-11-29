@@ -1292,6 +1292,35 @@ impl<'a> Lowerer<'a> {
     ) -> IrPattern {
         match pattern {
             Pattern::Wildcard { .. } => IrPattern::Wildcard,
+            Pattern::Struct { fields, .. } => {
+                let Ty::Named(type_name, args) = scrutinee_ty else {
+                    return IrPattern::Wildcard;
+                };
+                let Some(decl) = self.program.struct_of(type_name) else {
+                    return IrPattern::Wildcard;
+                };
+                let decl = decl.clone();
+                let subst: HashMap<String, Ty> = decl
+                    .generics
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let lowered: Vec<(String, Ty, IrPattern)> = fields
+                    .iter()
+                    .filter_map(|(field, field_pattern)| {
+                        let declared = decl.fields.iter().find(|f| f.name == *field)?;
+                        let field_ty = substitute(&declared.ty, &subst);
+                        let variants = self.variants_of(&field_ty).unwrap_or_default();
+                        Some((
+                            field.clone(),
+                            field_ty.clone(),
+                            self.pattern(field_pattern, &field_ty, &variants),
+                        ))
+                    })
+                    .collect();
+                IrPattern::Struct { fields: lowered }
+            }
             // Or-patterns are expanded a level up, so seeing one here means a
             // nested alternative; treat it as the first option (the checker
             // already required identical bindings).
@@ -1317,6 +1346,10 @@ impl<'a> Lowerer<'a> {
                         .zip(payload.iter())
                         .map(|(arg, payload_ty)| match arg {
                             Pattern::Wildcard { .. } => IrPattern::Wildcard,
+                            Pattern::Struct { .. } => {
+                                let variants = self.variants_of(payload_ty).unwrap_or_default();
+                                self.pattern(arg, payload_ty, &variants)
+                            }
                             Pattern::Or { patterns, .. } => match patterns.as_slice() {
                                 [first, ..] => self.pattern(
                                     first,

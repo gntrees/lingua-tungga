@@ -123,9 +123,22 @@ fn arm_args(pattern: &IrPattern) -> &[IrPattern] {
     }
 }
 
+fn irrefutable(pattern: &IrPattern) -> bool {
+    match pattern {
+        IrPattern::Wildcard | IrPattern::Binding { .. } => true,
+        IrPattern::Struct { fields } => fields.iter().all(|(_, _, pattern)| irrefutable(pattern)),
+        IrPattern::Variant { .. } => false,
+    }
+}
+
 fn arm_depth(pattern: &IrPattern) -> usize {
     match pattern {
         IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0) + 1,
+        IrPattern::Struct { fields } => fields
+            .iter()
+            .map(|(_, _, pattern)| arm_depth(pattern))
+            .max()
+            .unwrap_or(0),
         _ => 0,
     }
 }
@@ -135,6 +148,10 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
     match pattern {
         IrPattern::Binding { name, ty } => vec![(name.clone(), ty.clone())],
         IrPattern::Variant { args, .. } => args.iter().flat_map(pattern_bindings).collect(),
+        IrPattern::Struct { fields } => fields
+            .iter()
+            .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
+            .collect(),
         IrPattern::Wildcard => Vec::new(),
     }
 }
@@ -907,6 +924,44 @@ impl<'a> Emitter<'a> {
                     }
                     lines.extend(inner);
                 }
+                IrPattern::Struct { fields } => {
+                    catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
+                    lines.push(format!("{pad}if not {done}:"));
+                    let mut scope = std::collections::HashMap::new();
+                    for (name, _) in pattern_bindings(&arm.pattern) {
+                        scope.insert(name.clone(), self.declare(&name));
+                    }
+                    let guard_level = level + 1;
+                    let body_level = guard_level + usize::from(arm.guard.is_some());
+                    self.aliases.push(scope.clone());
+                    let guard_frag = arm
+                        .guard
+                        .as_ref()
+                        .map(|guard| self.expr(guard, guard_level));
+                    let mut core = self.block_lines(&arm.body, body_level, tail);
+                    self.aliases.pop();
+                    if core.is_empty() {
+                        core.push(format!("{}pass", indent(body_level)));
+                    }
+                    core.push(format!("{}{} = True", indent(body_level), done));
+                    if let Some(frag) = guard_frag {
+                        let mut wrapped = frag.prelude;
+                        wrapped.push(format!("{}if {}:", indent(guard_level), frag.code));
+                        wrapped.extend(core);
+                        core = wrapped;
+                    }
+                    let mut inner = core;
+                    for (name, _, pattern) in fields.iter().rev() {
+                        inner = self.pattern_block(
+                            pattern,
+                            &format!("{binding}.{}", member(name)),
+                            level + 1,
+                            &scope,
+                            inner,
+                        );
+                    }
+                    lines.extend(inner);
+                }
                 IrPattern::Binding { name, ty } => {
                     catch_all = true;
                     let declared = self.type_ref(ty);
@@ -956,11 +1011,11 @@ impl<'a> Emitter<'a> {
                 "{}raise AssertionError(\"unreachable\")",
                 indent(level + 1)
             ));
-            if matches!(tail, Tail::Return) {
-                // Every arm returned, so this is unreachable; it is here only so
-                // the checker sees a terminating statement.
-                lines.push(format!("{pad}raise AssertionError(\"unreachable\")"));
-            }
+        }
+        if matches!(tail, Tail::Return) {
+            // Every arm returned, so this is unreachable; it is here only so the
+            // checker sees a terminating statement.
+            lines.push(format!("{pad}raise AssertionError(\"unreachable\")"));
         }
 
         lines
@@ -985,6 +1040,19 @@ impl<'a> Emitter<'a> {
                 let mut lines = vec![format!("{pad}{local}: {declared} = {value}")];
                 lines.extend(core);
                 lines
+            }
+            IrPattern::Struct { fields } => {
+                let mut inner = core;
+                for (name, _, pattern) in fields.iter().rev() {
+                    inner = self.pattern_block(
+                        pattern,
+                        &format!("{value}.{}", member(name)),
+                        level,
+                        scope,
+                        inner,
+                    );
+                }
+                inner
             }
             IrPattern::Variant { variant, args } => {
                 let mut lines = vec![format!("{pad}if {value}.tag == {}:", quote(variant))];

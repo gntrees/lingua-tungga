@@ -53,9 +53,22 @@ fn export_name(name: &str) -> String {
 }
 
 /// How many nested `if`s a pattern needs (the body sits that much deeper).
+fn irrefutable(pattern: &IrPattern) -> bool {
+    match pattern {
+        IrPattern::Wildcard | IrPattern::Binding { .. } => true,
+        IrPattern::Struct { fields } => fields.iter().all(|(_, _, pattern)| irrefutable(pattern)),
+        IrPattern::Variant { .. } => false,
+    }
+}
+
 fn pattern_depth(pattern: &IrPattern) -> usize {
     match pattern {
         IrPattern::Variant { args, .. } => args.iter().map(pattern_depth).max().unwrap_or(0) + 1,
+        IrPattern::Struct { fields } => fields
+            .iter()
+            .map(|(_, _, pattern)| pattern_depth(pattern))
+            .max()
+            .unwrap_or(0),
         _ => 0,
     }
 }
@@ -889,6 +902,38 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
                 }
+                IrPattern::Struct { fields } => {
+                    catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
+                    lines.push(format!("{pad}if !{done} {{"));
+                    let arm_vars = collect_used(&arm.body);
+                    let guard_level = level + 1;
+                    let body_level = guard_level + usize::from(arm.guard.is_some());
+                    let mut core = self.block_lines(&arm.body, body_level, tail);
+                    if !matches!(tail, Tail::Return) {
+                        core.push(format!("{}{done} = true", indent(body_level)));
+                    }
+                    if let Some(guard) = &arm.guard {
+                        let frag = self.expr(guard, guard_level);
+                        let mut wrapped = frag.prelude;
+                        wrapped.push(format!("{}if {} {{", indent(guard_level), frag.code));
+                        wrapped.extend(core);
+                        wrapped.push(format!("{}}}", indent(guard_level)));
+                        core = wrapped;
+                    }
+                    let mut inner = core;
+                    for (name, _, pattern) in fields.iter().rev() {
+                        inner = self.pattern_block_at(
+                            pattern,
+                            &format!("{binding}.{}", export_name(name)),
+                            level + 1,
+                            &arm_vars,
+                            inner,
+                            false,
+                        );
+                    }
+                    lines.extend(inner);
+                    lines.push(format!("{pad}}}"));
+                }
                 IrPattern::Binding { name, ty } => {
                     catch_all = true;
                     let cast = self.cast(ty, &binding);
@@ -943,9 +988,9 @@ impl<'a> Emitter<'a> {
             lines.push(format!("{pad}if !{done} {{"));
             lines.push(format!("{}panic(\"unreachable\")", indent(level + 1)));
             lines.push(format!("{pad}}}"));
-            if matches!(tail, Tail::Return) {
-                lines.push(format!("{pad}panic(\"unreachable\")"));
-            }
+        }
+        if matches!(tail, Tail::Return) {
+            lines.push(format!("{pad}panic(\"unreachable\")"));
         }
 
         lines
@@ -961,11 +1006,27 @@ impl<'a> Emitter<'a> {
         used: &HashSet<String>,
         core: Vec<String>,
     ) -> Vec<String> {
+        self.pattern_block_at(pattern, value, level, used, core, true)
+    }
+
+    fn pattern_block_at(
+        &mut self,
+        pattern: &IrPattern,
+        value: &str,
+        level: usize,
+        used: &HashSet<String>,
+        core: Vec<String>,
+        from_any: bool,
+    ) -> Vec<String> {
         let pad = indent(level);
         match pattern {
             IrPattern::Wildcard => core,
             IrPattern::Binding { name, ty } => {
-                let cast = self.cast(ty, value);
+                let cast = if from_any {
+                    self.cast(ty, value)
+                } else {
+                    value.to_string()
+                };
                 let local = local_name(name);
                 let mut lines = vec![format!("{pad}{local} := {cast}")];
                 if !used.contains(name) {
@@ -974,19 +1035,38 @@ impl<'a> Emitter<'a> {
                 lines.extend(core);
                 lines
             }
+            IrPattern::Struct { fields } => {
+                let mut inner = core;
+                for (name, _, pattern) in fields.iter().rev() {
+                    inner = self.pattern_block_at(
+                        pattern,
+                        &format!("{value}.{}", export_name(name)),
+                        level,
+                        used,
+                        inner,
+                        false,
+                    );
+                }
+                inner
+            }
             IrPattern::Variant { variant, args } => {
                 // A payload is stored as `any`, so a nested variant needs the cast
                 // before `.Tag`/`.Values` can be read.
-                let scrutinee = format!("{value}.(lt.Variant)");
+                let scrutinee = if from_any {
+                    format!("{value}.(lt.Variant)")
+                } else {
+                    value.to_string()
+                };
                 let mut lines = vec![format!("{pad}if {scrutinee}.Tag == {} {{", quote(variant))];
                 let mut inner = core;
                 for index in (0..args.len()).rev() {
-                    inner = self.pattern_block(
+                    inner = self.pattern_block_at(
                         &args[index],
                         &format!("{scrutinee}.Values[{index}]"),
                         level + 1,
                         used,
                         inner,
+                        true,
                     );
                 }
                 lines.extend(inner);

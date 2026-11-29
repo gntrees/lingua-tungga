@@ -842,6 +842,48 @@ impl<'a> Emitter<'a> {
         let binding = self.temp("match");
         let mut lines = scrutinee_frag.prelude;
         lines.push(format!("{pad}const {binding} = {};", scrutinee_frag.code));
+        // A struct scrutinee has no tag: arms are plain guards.
+        if !arms
+            .iter()
+            .any(|arm| matches!(arm.pattern, IrPattern::Variant { .. }))
+        {
+            let done = self.temp("matched");
+            lines.push(format!("{pad}let {done} = false;"));
+            let needs_break = !matches!(tail, Tail::Return);
+            for arm in arms {
+                let depth = pattern_depth(&arm.pattern);
+                let guard_level = level + 1 + usize::from(arm.guard.is_some());
+                let body_level = guard_level + depth;
+                let mut core = self.block_lines(&arm.body, body_level, tail);
+                if needs_break {
+                    core.push(format!("{}{done} = true;", indent(body_level)));
+                }
+                if let Some(guard) = &arm.guard {
+                    let frag = self.expr(guard, guard_level - 1);
+                    let mut wrapped = frag.prelude;
+                    wrapped.push(format!("{}if ({}) {{", indent(guard_level), frag.code));
+                    wrapped.extend(core);
+                    wrapped.push(format!("{}}}", indent(guard_level)));
+                    core = wrapped;
+                }
+                let mut inner = core;
+                // Struct/binding arms only; recurse from the outermost field.
+                inner = self.pattern_block(&arm.pattern, &binding, level + 1, inner);
+                lines.push(format!("{pad}if (!{done}) {{"));
+                lines.extend(inner);
+                lines.push(format!("{pad}}}"));
+            }
+            lines.push(format!("{pad}if (!{done}) {{"));
+            lines.push(format!(
+                "{}throw new Error(\"unreachable\");",
+                indent(level + 1)
+            ));
+            lines.push(format!("{pad}}}"));
+            if matches!(tail, Tail::Return) {
+                lines.push(format!("{pad}throw new Error(\"unreachable\");"));
+            }
+            return lines;
+        }
         lines.push(format!("{pad}switch ({binding}.tag) {{"));
 
         let needs_break = !matches!(tail, Tail::Return);
@@ -905,6 +947,7 @@ impl<'a> Emitter<'a> {
                     lines.extend(core);
                     lines.push(format!("{pad}  }}"));
                 }
+                IrPattern::Struct { .. } => {}
                 IrPattern::Wildcard => {
                     catch_all = true;
                     lines.push(format!("{pad}  default: {{"));
@@ -955,6 +998,18 @@ impl<'a> Emitter<'a> {
                 )];
                 lines.extend(core);
                 lines
+            }
+            IrPattern::Struct { fields } => {
+                let mut inner = core;
+                for (name, _, pattern) in fields.iter().rev() {
+                    inner = self.pattern_block(
+                        pattern,
+                        &format!("{value}.{}", camel(name)),
+                        level,
+                        inner,
+                    );
+                }
+                inner
             }
             IrPattern::Variant { variant, args } => {
                 let mut lines = vec![format!("{pad}if ({value}.tag === {}) {{", quote(variant))];

@@ -1106,6 +1106,20 @@ fn pattern_text(pattern: &Pattern) -> String {
     match pattern {
         Pattern::Wildcard { .. } => "_".to_string(),
         Pattern::NoneLit { .. } => "None".to_string(),
+        Pattern::Struct { path, fields, .. } => {
+            let rendered: Vec<String> = fields
+                .iter()
+                .map(|(field, pattern)| match pattern {
+                    Pattern::Variant { path, args, .. }
+                        if path.len() == 1 && path[0] == *field && args.is_empty() =>
+                    {
+                        field.clone()
+                    }
+                    other => format!("{field}: {}", pattern_text(other)),
+                })
+                .collect();
+            format!("{} {{ {} }}", path.join("."), rendered.join(", "))
+        }
         Pattern::Or { patterns, .. } => patterns
             .iter()
             .map(pattern_text)

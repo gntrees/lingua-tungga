@@ -1944,14 +1944,27 @@ impl<'a> Checker<'a> {
         let scrutinee_ty = self.check_expr(scrutinee, None);
         let scrutinee_ty = self.resolve_deep(&scrutinee_ty);
 
-        let Some(variants) = self.variants_of(&scrutinee_ty) else {
-            let shown = self.display_ty(&scrutinee_ty);
-            self.diag(
-                span,
-                format!("`match` needs an enum value, found `{shown}`"),
-            );
-            return Ty::Error;
-        };
+        let variants = self.variants_of(&scrutinee_ty);
+        if variants.is_none() {
+            // A struct can still be matched with field patterns; anything else
+            // has nothing to dispatch on.
+            let structural = matches!(scrutinee_ty, Ty::Named(..))
+                && arms.iter().all(|arm| {
+                    matches!(
+                        arm.pattern,
+                        Pattern::Struct { .. } | Pattern::Variant { .. } | Pattern::Wildcard { .. }
+                    )
+                });
+            if !structural {
+                let shown = self.display_ty(&scrutinee_ty);
+                self.diag(
+                    span,
+                    format!("`match` needs an enum value, found `{shown}`"),
+                );
+                return Ty::Error;
+            }
+        }
+        let variants = variants.unwrap_or_default();
 
         let mut covered: Vec<String> = Vec::new();
         let mut exhaustive = false;
@@ -2025,6 +2038,41 @@ impl<'a> Checker<'a> {
     ) -> bool {
         match pattern {
             Pattern::Wildcard { .. } => true,
+            Pattern::Struct { fields, span, .. } => {
+                let Ty::Named(type_name, args) = self.resolve_deep(ty) else {
+                    let shown = self.display_ty(ty);
+                    self.diag(
+                        *span,
+                        format!("a struct pattern needs a struct value, found `{shown}`"),
+                    );
+                    return false;
+                };
+                let Some(decl) = self.program.struct_of(&type_name).cloned() else {
+                    self.diag(*span, format!("`{}` is not a struct", type_name.name));
+                    return false;
+                };
+                let subst: Subst = decl
+                    .generics
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let mut irrefutable = true;
+                for (field, pattern) in fields {
+                    let Some(declared) = decl.fields.iter().find(|f| f.name == *field) else {
+                        self.diag(
+                            *span,
+                            format!("`{}` has no field `{field}`", type_name.name),
+                        );
+                        continue;
+                    };
+                    let field_ty = substitute(&declared.ty, &subst);
+                    if !self.bind_pattern(pattern, &field_ty, bindings, covered) {
+                        irrefutable = false;
+                    }
+                }
+                irrefutable
+            }
             Pattern::Or { patterns, span } => {
                 // Every alternative must bind the same names with the same types,
                 // because the arm's body is shared.
