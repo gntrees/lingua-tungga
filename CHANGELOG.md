@@ -36,6 +36,9 @@
 
 ### Added
 
+- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: beban `Map`/`Dict`/sortir/json
+  diukur di tiga target (best of 3), dengan catatan bahwa angka TS didominasi start
+  `vite-node`.
 - **Contoh nyata** `examples/words.lt`: laporan frekuensi kata memakai `Dict`, fungsi kelas
   satu, `sort_by`, `Value`, dan `json`. Salinan conformance-nya (`words_case`) ikut dijalankan
   di tiga target.

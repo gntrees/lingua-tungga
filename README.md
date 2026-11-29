@@ -59,6 +59,7 @@ calling example plus the values it prints:
 ```sh
 lt lsp                 # LSP server over stdio for editors
 lt playground          # → out/playground/index.html, open it directly
+scripts/bench.sh       # runtime benchmark across the three targets
 scripts/playground.sh  # verify 3 targets, record usage stdout + evidence, generate
 ```
 

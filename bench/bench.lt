@@ -1,0 +1,73 @@
+// Workload for scripts/bench.sh. It prints a checksum so the work cannot be
+// optimised away; the timing comes from the host, not from the program.
+package bench {
+  export fn fill(n: Int) -> Map<Int, Int> {
+    let mut pairs: List<Entry<Int, Int>> = []
+    let mut i = 0
+    while i < n {
+      pairs = pairs.push(Entry(key: i, value: i * 2))
+      i = i + 1
+    }
+    map.from(pairs)
+  }
+
+  export fn lookups(table: Map<Int, Int>, rounds: Int) -> Int {
+    let mut total = 0
+    let mut i = 0
+    let size = table.len()
+    while i < rounds {
+      match table.get(i % size) {
+        Some(value) => {
+          total = total + value
+        }
+        None => {}
+      }
+      i = i + 1
+    }
+    total
+  }
+
+  export fn dict_round_trip(n: Int) -> Int {
+    let mut counts: Dict<Int> = [:]
+    let mut i = 0
+    while i < n {
+      let key = `k${i % 100}`
+      let current = match counts.get(key) {
+        Some(value) => value
+        None => 0
+      }
+      counts = counts.insert(key, current + 1)
+      i = i + 1
+    }
+    counts.len()
+  }
+
+  export fn sort_and_json(n: Int) -> Int {
+    let mut xs: List<Int> = []
+    let mut i = 0
+    while i < n {
+      xs = xs.push((i * 7919) % 100003)
+      i = i + 1
+    }
+    let sorted = xs.sort()
+    let top = match sorted.get(sorted.len() - 1) {
+      Some(value) => value
+      None => 0
+    }
+    let mut fields: Dict<Value> = [:]
+    fields = fields.insert("top", Value.Int(top))
+    fields = fields.insert("size", Value.Int(sorted.len()))
+    match json.parse(json.stringify(Value.Object(fields))) {
+      Ok(_) => top
+      Err(_) => 0
+    }
+  }
+
+  test "benchmark checksum" {
+    let table = fill(1000)
+    expect.eq(table.len(), 1000)
+    expect.eq(lookups(table, 2000), 1999000)
+    expect.eq(dict_round_trip(1000), 100)
+    expect.true(sort_and_json(500) > 0)
+  }
+}
