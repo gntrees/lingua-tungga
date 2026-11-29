@@ -1,3 +1,7 @@
+# Standalone crate: keep it out of the compiler workspace so it builds
+# for wasm32-wasip2 with its own target directory.
+[workspace]
+
 [package]
 name = "lingua_tungga"
 version = "0.1.0"

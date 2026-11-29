@@ -23,8 +23,9 @@
 - **`scripts/grammar-wasm.sh`** membangun grammar ke wasm untuk Zed/Helix, memakai wasi-sdk
   yang diunduh tree-sitter (workaround `tree-sitter build --wasm` yang gagal di CLI 0.27).
 - **Extension Rust untuk Zed** (`editors/zed/src/lib.rs`): menjawab
-  `language_server_command` dengan `lt lsp`, plus `scripts/zed-extension-wasm.sh` untuk
-  membangunnya ke `wasm32-wasip2`. Crate-nya ter-compile; pemuatan lewat UI Zed belum
+  `language_server_command` dengan `lt lsp`. `scripts/zed-dev-extension.sh` membangun wasm,
+  membuat repo grammar lokal, dan menyiapkan `out/zed-extension` untuk dipasang lewat
+  `zed: install dev extension`. Crate-nya ter-compile; pemuatan lib lewat UI Zed belum
   diverifikasi (lihat `editors/README.md`).
 
 ## 0.5.3 — 2026-11-29
