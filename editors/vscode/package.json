@@ -1,0 +1,76 @@
+{
+  "name": "lingua-tungga",
+  "displayName": "Lingua Tungga",
+  "description": "Language support for Lingua Tungga: syntax highlighting, diagnostics, hover, go-to-definition and formatting through the lt binary.",
+  "version": "0.1.0",
+  "publisher": "gntrees",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gntrees/lingua-tungga"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": ["Programming Languages"],
+  "activationEvents": ["onLanguage:lingua-tungga"],
+  "main": "./out/extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "lingua-tungga",
+        "aliases": ["Lingua Tungga", "lingua-tungga"],
+        "extensions": [".lt"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lingua-tungga",
+        "scopeName": "source.lingua-tungga",
+        "path": "./syntaxes/lingua-tungga.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "lingua-tungga",
+        "path": "./snippets/lingua-tungga.json"
+      }
+    ],
+    "configuration": {
+      "title": "Lingua Tungga",
+      "properties": {
+        "linguaTungga.server.path": {
+          "type": "string",
+          "default": "lt",
+          "description": "Command used to start the language server (`lt lsp`) and to format (`lt fmt`)."
+        },
+        "linguaTungga.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Trace communication with the language server."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "linguaTungga.formatDocument",
+        "title": "Lingua Tungga: Format Document"
+      }
+    ]
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "package": "vsce package"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^9.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.0",
+    "@types/vscode": "^1.85.0",
+    "typescript": "^5.4.0"
+  }
+}

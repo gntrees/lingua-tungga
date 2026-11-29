@@ -1,0 +1,127 @@
+;;; lingua-tungga-mode.el --- Major mode for Lingua Tungga  -*- lexical-binding: t; -*-
+
+;; Copyright (C) 2026 gntrees
+;; SPDX-License-Identifier: MIT
+;; Version: 0.1.0
+;; Package-Requires: ((emacs "29.1"))
+;; Keywords: languages
+
+;;; Commentary:
+
+;; Tree-sitter major mode for Lingua Tungga, plus Eglot wiring for `lt lsp`.
+;;
+;; Install the grammar once:
+;;
+;;   (add-to-list 'treesit-language-source-alist
+;;                '(lingua-tungga "https://github.com/gntrees/tree-sitter-lingua-tungga"))
+;;   M-x treesit-install-language-grammar RET lingua-tungga RET
+;;
+;; Then require this file and open a .lt buffer.
+
+;;; Code:
+
+(defgroup lingua-tungga nil
+  "Support for the Lingua Tungga language."
+  :group 'languages)
+
+(defcustom lingua-tungga-server-command '("lt" "lsp")
+  "Command used to start the Lingua Tungga language server."
+  :type '(repeat string)
+  :group 'lingua-tungga)
+
+(defun lingua-tungga--treesit-available-p ()
+  "Return non-nil when a Lingua Tungga tree-sitter parser can be loaded."
+  (and (treesit-available-p)
+       (treesit-language-available-p 'lingua-tungga)))
+
+(defvar lingua-tungga--font-lock-rules
+  (when (treesit-available-p)
+    (treesit-font-lock-rules
+     :language 'lingua-tungga
+     :feature 'comment
+     '((comment) @font-lock-comment-face)
+
+     :language 'lingua-tungga
+     :feature 'keyword
+     '(["package" "import" "export" "struct" "enum" "fn" "test" "let" "mut"
+        "return" "if" "else" "for" "in" "while" "match" "as" "from"
+        "break" "continue"] @font-lock-keyword-face)
+
+     :language 'lingua-tungga
+     :feature 'definition
+     '((function_declaration (identifier) @font-lock-function-name-face)
+       (struct_declaration (identifier) @font-lock-type-face)
+       (enum_declaration (identifier) @font-lock-type-face)
+       (variant (identifier) @font-lock-constant-face)
+       (field (identifier) @font-lock-property-name-face)
+       (parameter (identifier) @font-lock-variable-name-face)
+       (let_statement (identifier) @font-lock-variable-name-face)
+       (for_statement (identifier) @font-lock-variable-name-face))
+
+     :language 'lingua-tungga
+     :feature 'type
+     '((primitive_type) @font-lock-builtin-face
+       (named_type (identifier) @font-lock-type-face
+                   (identifier) @font-lock-type-face)
+       (generic_type (identifier) @font-lock-type-face))
+
+     :language 'lingua-tungga
+     :feature 'constant
+     '((boolean) @font-lock-constant-face
+       (none) @font-lock-constant-face
+       (integer) @font-lock-number-face
+       (float) @font-lock-number-face)
+
+     :language 'lingua-tungga
+     :feature 'string
+     '((string) @font-lock-string-face
+       (interpolation "${" @font-lock-preprocessor-face))
+
+     :language 'lingua-tungga
+     :feature 'operator
+     '(["->" "=>" "?" "==" "!=" "<=" ">=" "&&" "||" "+" "-" "*" "/" "%"]
+       @font-lock-operator-face))))
+
+(defvar lingua-tungga--indent-rules
+  (when (treesit-available-p)
+    `((lingua-tungga
+       ((node-is "}") parent-bol 0)
+       ((node-is ")") parent-bol 0)
+       ((node-is "]") parent-bol 0)
+       ((parent-is "block") parent-bol lingua-tungga-indent-offset)
+       ((parent-is "struct_declaration") parent-bol lingua-tungga-indent-offset)
+       ((parent-is "enum_declaration") parent-bol lingua-tungga-indent-offset)))))
+
+(defcustom lingua-tungga-indent-offset 2
+  "Indentation step for Lingua Tungga."
+  :type 'integer
+  :group 'lingua-tungga)
+
+;;;###autoload
+(define-derived-mode lingua-tungga-mode prog-mode "Lingua Tungga"
+  "Major mode for editing Lingua Tungga source files."
+  :group 'lingua-tungga
+  (setq-local comment-start "// ")
+  (setq-local comment-end "")
+  (setq-local comment-start-skip "//+ *")
+  (setq-local treesit-font-lock-feature-list
+              '((comment keyword definition)
+                (type constant string)
+                (operator)))
+
+  (when (lingua-tungga--treesit-available-p)
+    (setq-local treesit-font-lock-settings lingua-tungga--font-lock-rules)
+    (setq-local treesit-simple-indent-rules lingua-tungga--indent-rules)
+    (treesit-parser-create 'lingua-tungga)
+    (treesit-major-mode-setup)))
+
+;;;###autoload
+(add-to-list 'auto-mode-alist '("\\.lt\\'" . lingua-tungga-mode))
+
+(with-eval-after-load 'eglot
+  (add-to-list 'eglot-server-programs
+               `(lingua-tungga-mode . ,lingua-tungga-server-command)))
+
+(provide 'lingua-tungga-mode)
+
+;;; lingua-tungga-mode.el ends here

@@ -1,0 +1,170 @@
+# Editor support
+
+Everything here is built on two things that already exist in the compiler:
+
+- `editors/tree-sitter-lingua-tungga` — the grammar and highlight queries.
+- `lt lsp` — diagnostics, hover and go-to-definition over stdio.
+- `lt fmt` — formatting.
+
+The grammar lives in this workspace so the same corpus the conformance suite
+runs can be parsed by it (`scripts/grammar-drift.sh`).
+
+> **Status.** These packages were written in an environment with no editor
+> installed and no network access, so none of them has been launched. The
+> grammar and queries are the part that can be checked without an editor
+> (`scripts/grammar-drift.sh`); the extension manifests are conventional but
+> unverified. Each section below lists the command that verifies it.
+
+## tree-sitter grammar
+
+```sh
+cd editors/tree-sitter-lingua-tungga
+npm install
+npx tree-sitter generate      # writes src/parser.c (not committed)
+npx tree-sitter test          # corpus tests, if any are added
+```
+
+Drift check against the repository corpus (conformance, examples, playground,
+bench):
+
+```sh
+scripts/grammar-drift.sh      # parses every *.lt and fails on ERROR nodes
+```
+
+Notes and known gaps:
+
+- Lingua Tungga has **contextual keywords**: `from`, `to`, `in` and `as` are
+  legal field/function/binding names (`tests/conformance/keywords.lt`). The
+  grammar therefore does not set `word: $ => $.identifier`; tree-sitter's
+  state-dependent lexer resolves the ambiguity. If a corpus file fails to parse,
+  that is the first thing to adjust.
+- JSX children are expression children in braces (`<Label value="x">{x}</Label>`),
+  not raw expressions.
+- Template strings (`\`a ${b}\``) and tagged templates (``tag`...` ``) have
+  separate rules; interpolations are re-parsed by the same grammar through
+  `injections.scm`.
+- `playground/` contains deliberate syntax-error cases; the drift script parses
+  them too, so a file that is *meant* to fail may need an allowlist.
+
+## VS Code
+
+```sh
+cd editors/vscode
+npm install
+npm run compile
+code --extensionDevelopmentPath="$PWD"   # or: npx vsce package
+```
+
+Provides: TextMate highlighting, snippets, LSP client (`lt lsp`), and a
+formatter that runs `lt fmt` on a temporary copy of the buffer (so formatting
+does not require saving first). Settings: `linguaTungga.server.path`
+(default `lt`), `linguaTungga.trace.server`.
+
+Verify: open a `.lt` file from `examples/`, confirm colours, hover over a
+binding, `F12` on a struct/function name, and *Format Document*.
+
+## Zed
+
+```sh
+cp -R editors/zed ~/.config/zed/extensions/lingua-tungga   # or install as a dev extension
+```
+
+The grammar must be fetched from a repository root, so either publish
+`editors/tree-sitter-lingua-tungga` as its own repo
+(`gntrees/tree-sitter-lingua-tungga`) or split it:
+
+```sh
+git subtree split --prefix editors/tree-sitter-lingua-tungga -b ts-lingua-tungga
+```
+
+Point `[grammars.lingua-tungga]` in `extension.toml` at that repo/rev. To attach
+the language server, add to `~/.config/zed/settings.json`:
+
+```json
+{
+  "lsp": {
+    "lingua-tungga-lsp": {
+      "binary": { "path": "lt", "arguments": ["lsp"] }
+    }
+  },
+  "languages": {
+    "Lingua Tungga": { "language_servers": ["lingua-tungga-lsp"] }
+  }
+}
+```
+
+Verify: open a `.lt` file, check highlighting and brackets, then hover/definition.
+
+## Neovim
+
+The plugin directory is a normal `runtimepath` entry:
+
+```lua
+-- lazy.nvim
+{ dir = "path/to/lingua-tungga/editors/neovim" }
+-- or, without a plugin manager
+vim.opt.runtimepath:append("path/to/lingua-tungga/editors/neovim")
+```
+
+It registers the `.lt` filetype, maps the tree-sitter language name, starts
+`lt lsp` (root markers: `lt.lock`, `vendor`, `.git`), and adds buffer-local `K`
+(hover), `gd` (definition) and `<leader>lf` (`lt fmt`).
+
+Highlighting needs a parser built from the grammar. With nvim-treesitter:
+
+```lua
+require("nvim-treesitter.parsers").lingua_tungga = {
+  install_info = {
+    url = "https://github.com/gntrees/tree-sitter-lingua-tungga",
+    files = { "src/parser.c" },
+  },
+}
+```
+
+Verify: `:set ft?` shows `lingua-tungga`, `:Inspect` shows treesitter captures,
+`:checkhealth vim.lsp` lists `lingua_tungga`, `K` on a binding shows its type.
+
+## Helix
+
+Append `editors/helix/languages.toml` to `~/.config/helix/languages.toml`,
+copy `editors/helix/runtime/queries/lingua-tungga` to
+`~/.config/helix/runtime/queries/lingua-tungga`, and build the grammar:
+
+```sh
+cd editors/tree-sitter-lingua-tungga && npm install && npx tree-sitter generate
+hx --grammar build editors/tree-sitter-lingua-tungga
+```
+
+Verify: `hx examples/words.lt`, then `:lsp-workspace-symbol`/hover (`space k`)
+and `gd`.
+
+## Emacs
+
+```elisp
+(add-to-list 'load-path "path/to/lingua-tungga/editors/emacs")
+(require 'lingua-tungga-mode)
+(add-hook 'lingua-tungga-mode-hook #'eglot-ensure)
+```
+
+Install the grammar once from Emacs 29+:
+
+```elisp
+(add-to-list 'treesit-language-source-alist
+             '(lingua-tungga "https://github.com/gntrees/tree-sitter-lingua-tungga"))
+M-x treesit-install-language-grammar RET lingua-tungga RET
+```
+
+`eglot-server-programs` is extended with `("lt" "lsp")` when Eglot loads.
+
+Verify: open a `.lt` file, `M-x treesit-explore-mode`, hover with `eldoc`,
+`M-x xref-find-definitions`.
+
+## What is missing
+
+- No completion, rename, references or document symbols in `lt lsp` yet, so no
+  editor can offer them.
+- The LSP checks one document at a time: imports are not resolved, so files with
+  imports report import diagnostics.
+- Grammar and queries are shared by copy, not by symlink, because not every
+  editor can follow links outside its runtime directory. Update
+  `editors/tree-sitter-lingua-tungga/queries` first, then copy.

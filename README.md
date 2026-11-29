@@ -93,6 +93,8 @@ Lingua Tungga tidak punya runtime sendiri, tidak punya UI, tidak punya `main`, d
 - [`PLAN.md`](PLAN.md) — keputusan proyek, arsitektur, milestone, risiko
 - [`docs/spec.md`](docs/spec.md) — spesifikasi bahasa v0.1
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — grammar formal
+- [`editors/README.md`](editors/README.md) — grammar tree-sitter + paket VS Code, Zed,
+  Neovim, Helix, Emacs
 
 ## Pengembangan
 

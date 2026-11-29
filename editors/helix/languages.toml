@@ -1,0 +1,17 @@
+# Append to ~/.config/helix/languages.toml. Helix needs the grammar compiled
+# locally: see editors/README.md for the `hx --grammar build` invocation.
+
+[[language]]
+name = "lingua-tungga"
+scope = "source.lingua-tungga"
+injection-regex = "^(lingua-tungga|lt)$"
+file-types = ["lt"]
+comment-token = "//"
+indent = { tab-width = 2, unit = "  " }
+grammar = "lingua-tungga"
+language-servers = ["lingua-tungga-lsp"]
+auto-format = false
+
+[language-server.lingua-tungga-lsp]
+command = "lt"
+args = ["lsp"]

@@ -1,5 +1,52 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Dukungan editor** di `editors/`: grammar tree-sitter
+  (`editors/tree-sitter-lingua-tungga`) dengan query highlight/locals/injections/brackets,
+  paket VS Code (TextMate + LSP client + `lt fmt` + snippet), Zed, Neovim, Helix, dan Emacs
+  (tree-sitter + Eglot). Semua memakai `lt lsp`/`lt fmt` yang sudah ada.
+- **`scripts/grammar-drift.sh`** mem-parse seluruh `*.lt` di repo dengan grammar dan gagal
+  bila ada node `ERROR`, supaya grammar tidak tertinggal dari sintaks compiler.
+
+### Note
+
+- Paket editor ditulis tanpa editor terpasang di mesin pengembangan, jadi belum dijalankan;
+  langkah verifikasi per editor ada di `editors/README.md`.
+
+## 0.5.3 — 2026-11-29
+
+### Added
+
+- **Pola struct di `match`**: `Point { x, y }` termasuk bersarang
+  (`Tagged { point: Point { x, y } }`); `match` menerima scrutinee struct dan mewajibkan satu
+  arm irrefutable. Conformance `struct_patterns.lt`.
+- **Contoh nyata** `examples/words.lt`: laporan frekuensi kata dengan `Dict`, fungsi kelas
+  satu, `sort_by`, `Value`, dan `json`; salinan conformance `words_case.lt`.
+- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: beban `Map`/`Dict`/sortir/json diukur
+  di tiga target (best of 3).
+
+## 0.5.2 — 2026-11-29
+
+### Added
+
+- **Snapshot capture**: lambda boleh menangkap `let mut`; nilainya disalin saat lambda
+  dibuat, sehingga mutasi sesudahnya tidak terlihat di dalam lambda.
+- **`lt lsp`**: server LSP minimal di atas stdio — diagnostik (`didOpen`/`didChange` →
+  `publishDiagnostics`), hover tipe, dan goto definisi deklarasi top-level. Import belum
+  di-resolve (satu dokumen diperiksa pada satu waktu).
+
+## 0.5.1 — 2026-11-29
+
+### Added
+
+- **`Pair` + koleksi**: `Pair<A, B>`, serta `List.enumerate()`, `List.zip()`,
+  `Map.entries()`, `Dict.entries()` yang mengembalikan `Pair`/`Entry`.
+- **Destructuring `let`**: `let Point { x, y as vertical } = p`.
+
+
 ## 0.5.0 — 2026-11-29
 
 ### Added

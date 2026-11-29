@@ -1,0 +1,77 @@
+{
+  "Package": {
+    "prefix": "package",
+    "body": ["package ${1:name} {", "\t$0", "}"],
+    "description": "A package header"
+  },
+  "Test": {
+    "prefix": "test",
+    "body": ["test \"${1:does something}\" {", "\t$0", "}"],
+    "description": "A test block"
+  },
+  "Function": {
+    "prefix": "fn",
+    "body": ["export fn ${1:name}(${2:x}: ${3:Int}) -> ${4:Int} {", "\t$0", "}"],
+    "description": "An exported function"
+  },
+  "Function type": {
+    "prefix": "fntype",
+    "body": ["fn(${1:Int}) -> ${2:Int}"],
+    "description": "A function type"
+  },
+  "Struct": {
+    "prefix": "struct",
+    "body": ["export struct ${1:Name} {", "\t${2:field}: ${3:Int}", "}"],
+    "description": "An exported struct"
+  },
+  "Enum": {
+    "prefix": "enum",
+    "body": ["export enum ${1:Name} {", "\t${2:Empty}", "\t${3:Value}(${4:Int})", "}"],
+    "description": "An exported enum"
+  },
+  "Match": {
+    "prefix": "match",
+    "body": ["match ${1:value} {", "\t${2:Some}(x) => ${3:x}", "\t${4:None} => $0", "}"],
+    "description": "A match expression"
+  },
+  "Match with guard": {
+    "prefix": "matchg",
+    "body": ["match ${1:value} {", "\t${2:Some}(x) if ${3:cond} => ${4:x}", "\t_ => ${0:fallback}", "}"],
+    "description": "A match with a guard and wildcard"
+  },
+  "For loop": {
+    "prefix": "for",
+    "body": ["for ${1:item} in ${2:items} {", "\t$0", "}"],
+    "description": "A for loop"
+  },
+  "While loop": {
+    "prefix": "while",
+    "body": ["while ${1:condition} {", "\t$0", "}"],
+    "description": "A while loop"
+  },
+  "Lambda": {
+    "prefix": "lambda",
+    "body": ["fn(${1:x}) => ${0:x}"],
+    "description": "A lambda"
+  },
+  "Let": {
+    "prefix": "let",
+    "body": ["let ${1:name} = ${2:value}"],
+    "description": "An immutable binding"
+  },
+  "Let mut": {
+    "prefix": "letmut",
+    "body": ["let mut ${1:name} = ${2:value}"],
+    "description": "A mutable binding"
+  },
+  "Import": {
+    "prefix": "import",
+    "body": ["import ${1:module} { ${2:Item} } \"${3:./path.lt}\""],
+    "description": "A named import"
+  },
+  "Expect eq": {
+    "prefix": "expect",
+    "body": ["expect.eq(${1:actual}, ${2:expected})"],
+    "description": "An equality assertion"
+  }
+}
