@@ -151,10 +151,15 @@ fn path_of(uri: &str) -> String {
 
 fn document(request: &Value) -> Option<(String, String)> {
     let params = request.get("params")?;
-    let uri = params.get("textDocument")?.get("uri")?.as_str()?;
-    let text = params
+    let text_document = params.get("textDocument")?;
+    let uri = text_document.get("uri")?.as_str()?;
+    // LSP puts the buffer in `textDocument.text` for didOpen and in
+    // `contentChanges` for didChange (full sync). `params.text` is only what
+    // older hand-rolled test clients sent.
+    let text = text_document
         .get("text")
         .and_then(Value::as_str)
+        .or_else(|| params.get("text").and_then(Value::as_str))
         .or_else(|| params.get("contentChanges")?.get(0)?.get("text")?.as_str())?;
     Some((path_of(uri), text.to_string()))
 }

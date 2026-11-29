@@ -1335,6 +1335,12 @@ impl<'a> Checker<'a> {
                         }
                         None => self.check_expr(value, None),
                     };
+                    // Record the binding's name span so editors can hover the
+                    // declaration itself; expression spans cover uses.
+                    if let Some(name_span) = self.name_span(*span, name) {
+                        let recorded = self.resolve_deep(&declared);
+                        self.types.insert((name_span.start, name_span.end), recorded);
+                    }
                     self.declare(name, declared, *mutable, *span);
                     last = None;
                 }
@@ -1587,6 +1593,24 @@ impl<'a> Checker<'a> {
             ));
         }
         (diags, resolved)
+    }
+
+    /// Find the first occurrence of `name` inside `span`, on a word boundary.
+    fn name_span(&self, span: Span, name: &str) -> Option<Span> {
+        let text = self.source.get(span.start..span.end)?;
+        let mut from = 0;
+        while let Some(index) = text[from..].find(name) {
+            let start = from + index;
+            let end = start + name.len();
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            if boundary(before) && boundary(after) {
+                return Some(Span::new(span.start + start, span.start + end));
+            }
+            from = end;
+        }
+        None
     }
 
     fn record_type(&mut self, expr: &ast::Expr, ty: &Ty) {
