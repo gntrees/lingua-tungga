@@ -1339,7 +1339,8 @@ impl<'a> Checker<'a> {
                     // declaration itself; expression spans cover uses.
                     if let Some(name_span) = self.name_span(*span, name) {
                         let recorded = self.resolve_deep(&declared);
-                        self.types.insert((name_span.start, name_span.end), recorded);
+                        self.types
+                            .insert((name_span.start, name_span.end), recorded);
                     }
                     self.declare(name, declared, *mutable, *span);
                     last = None;
