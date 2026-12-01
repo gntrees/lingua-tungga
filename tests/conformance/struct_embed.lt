@@ -1,0 +1,79 @@
+package struct_embed {
+  export struct ColumnInfo {
+    name: Str
+    sql_type: Str
+  }
+
+  export struct IntColumn {
+    name: Str
+    sql_type: Str
+  }
+
+  export struct StrColumn {
+    name: Str
+    sql_type: Str
+  }
+
+  export struct TableInfo {
+    name: Str
+    schema: Option<Str>
+    alias: Option<Str>
+    columns: List<ColumnInfo>
+  }
+
+  export struct UsersTable {
+    embed table_info: TableInfo
+    id: IntColumn
+    name: StrColumn
+    columns: StrColumn
+  }
+
+  export struct Select {
+    sql: Str
+  }
+
+  export fn select_all() -> Select {
+    Select(sql: "")
+  }
+
+  export fn from(s: Select, t: TableInfo) -> Select {
+    let names = t.columns.map(fn(c) => c.name).join(",")
+    Select(sql: `${s.sql}SELECT ${names} FROM ${t.name}`)
+  }
+
+  test "embedded metadata satisfies the base parameter" {
+    let users = UsersTable(
+      table_info: TableInfo(
+        name: "users",
+        schema: None,
+        alias: None,
+        columns: [ColumnInfo(name: "id", sql_type: "int"), ColumnInfo(name: "name", sql_type: "text")],
+      ),
+      id: IntColumn(name: "id", sql_type: "int"),
+      name: StrColumn(name: "name", sql_type: "text"),
+      columns: StrColumn(name: "columns", sql_type: "text"),
+    )
+    expect.eq(from(select_all(), users).sql, "SELECT id,name FROM users")
+    expect.eq(users.id.name, "id")
+    expect.eq(users.name.name, "name")
+    expect.eq(users.columns.name, "columns")
+    expect.eq(users.table_info.name, "users")
+  }
+
+  test "embedded field participates in equality, ordering and display" {
+    let a = UsersTable(
+      table_info: TableInfo(name: "a", schema: None, alias: None, columns: []),
+      id: IntColumn(name: "id", sql_type: "int"),
+      name: StrColumn(name: "name", sql_type: "text"),
+      columns: StrColumn(name: "columns", sql_type: "text"),
+    )
+    let b = UsersTable(
+      table_info: TableInfo(name: "a", schema: None, alias: None, columns: []),
+      id: IntColumn(name: "id", sql_type: "int"),
+      name: StrColumn(name: "name", sql_type: "text"),
+      columns: StrColumn(name: "columns", sql_type: "text"),
+    )
+    expect.eq(a, b)
+    expect.true(a.to_string().starts_with("UsersTable(table_info: TableInfo("))
+  }
+}

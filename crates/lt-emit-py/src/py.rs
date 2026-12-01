@@ -1304,7 +1304,12 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Field { base, name, .. } => {
+            IrExpr::Field { base, name, .. }
+            | IrExpr::Upcast {
+                value: base,
+                field: name,
+                ..
+            } => {
                 let frag = self.expr(base, level);
                 Frag {
                     prelude: frag.prelude,

@@ -491,6 +491,11 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
+        // Each variant is followed by a blank line, but the declaration itself
+        // should end with exactly one newline; `emit_module` adds the separator.
+        while out.ends_with("\n\n") {
+            out.pop();
+        }
         out
     }
 
@@ -506,12 +511,25 @@ impl<'a> Emitter<'a> {
         } else {
             format!("[{}]", class.generics.join(", "))
         };
+        // gofmt aligns consecutive struct fields. Generate the same column so
+        // `gofmt -l` stays empty for arbitrary field names.
+        let field_names: Vec<String> = class
+            .fields
+            .iter()
+            .map(|field| export_name(&field.name))
+            .collect();
+        let field_types: Vec<String> = class
+            .fields
+            .iter()
+            .map(|field| self.type_ref(&field.ty))
+            .collect();
+        let width = field_names.iter().map(String::len).max().unwrap_or(0);
+
         out.push_str(&format!("type {}{} struct {{\n", class.name, decl_generics));
-        for field in &class.fields {
+        for (name, ty) in field_names.iter().zip(&field_types) {
             out.push_str(&format!(
-                "\t{} {}\n",
-                export_name(&field.name),
-                self.type_ref(&field.ty)
+                "\t{name}{}{ty}\n",
+                " ".repeat(width - name.len() + 1)
             ));
         }
         out.push_str("}\n\n");
@@ -537,10 +555,16 @@ impl<'a> Emitter<'a> {
             out.push_str(&format!("\treturn {}{}{{}}\n", class.name, use_generics));
         } else {
             out.push_str(&format!("\treturn {}{}{{\n", class.name, use_generics));
+            let key_width = field_names
+                .iter()
+                .map(|name| name.len() + 1)
+                .max()
+                .unwrap_or(0);
             for field in &class.fields {
+                let name = export_name(&field.name);
                 out.push_str(&format!(
-                    "\t\t{}: {},\n",
-                    export_name(&field.name),
+                    "\t\t{name}:{}{},\n",
+                    " ".repeat(key_width - name.len() - 1 + 1),
                     local_name(&field.name)
                 ));
             }
@@ -1239,7 +1263,12 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Field { base, name, .. } => {
+            IrExpr::Field { base, name, .. }
+            | IrExpr::Upcast {
+                value: base,
+                field: name,
+                ..
+            } => {
                 let frag = self.expr(base, level);
                 Frag {
                     prelude: frag.prelude,
@@ -1897,7 +1926,7 @@ fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
                 collect_expr(arg, used);
             }
         }
-        IrExpr::Field { base, .. } => collect_expr(base, used),
+        IrExpr::Field { base, .. } | IrExpr::Upcast { value: base, .. } => collect_expr(base, used),
         IrExpr::StructNew { args, .. } => {
             for (_, value) in args {
                 collect_expr(value, used);

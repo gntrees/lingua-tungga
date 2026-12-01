@@ -1807,9 +1807,7 @@ impl<'a> Lowerer<'a> {
                             (self.jsx(nested, element_ty.clone()), element_ty.clone())
                         }
                         ast::JsxChild::Text(text) => (IrExpr::Str(text.clone()), Ty::Str),
-                        ast::JsxChild::Expr(expr) => {
-                            (self.expr(expr), self.ty_of(expr))
-                        }
+                        ast::JsxChild::Expr(expr) => (self.expr(expr), self.ty_of(expr)),
                     };
                     self.coerce(value, &actual, &element_ty)
                 })

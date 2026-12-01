@@ -20,7 +20,7 @@ lulus di `pytest`.
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
 | `enum` | `@dataclass(frozen=True)` dengan `tag`/`values`/`order`; varian adalah `Shape.circle(...)` (`@staticmethod`) dan `Shape.Point` (`ClassVar`); display lewat `to_display` |
-| `struct` | `@dataclass(frozen=True)`; field menjadi parameter konstruktor bernama, plus `lt_cmp` dan `to_display` |
+| `struct` | `@dataclass(frozen=True)`; field menjadi parameter konstruktor bernama, plus `lt_cmp` dan `to_display`; field `embed` tetap field biasa dan widening menjadi `users.table_info` |
 | fungsi package-level | `def name(...)` (export) / `def _name(...)` (private) |
 | binding package | `name = …` / `_name = …` |
 | `package` | satu modul: `gen/<package>.py` |

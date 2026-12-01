@@ -36,7 +36,9 @@ PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
 StructDecl     = [ "export" ] , "struct" , Identifier , [ Generics ] ,
                  "{" , { FieldDecl } , "}" ;
 
-FieldDecl      = Identifier , ":" , Type ;
+(* `embed` adalah marker kontekstual sebelum nama field. Field yang benar-benar
+   bernama `embed` ditulis `embed: Type` dan tidak dianggap marker. *)
+FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
 EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
                  "{" , { Variant } , "}" ;
@@ -212,6 +214,9 @@ Comment        = "//" , { any - newline } , newline
 
 (* Kata kunci v1 yang dihapus TETAP dicadangkan agar errornya jelas:
    class pub static self  *)
+
+(* `embed` bukan kata kunci penuh: ia hanya marker saat diikuti nama dan `:`
+   di dalam badan struct; `embed` tetap bisa menjadi nama field. *)
 
 (* Soft keyword (lihat spec §7). Posisi yang sudah pasti nama menerima kata
    kunci: setelah ".", dan sebelum ":" (field, label, parameter, atribut JSX).

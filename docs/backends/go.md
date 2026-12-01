@@ -19,7 +19,7 @@ lulus di `go test`.
 | `Set<T>` | `lt.Set[T]` |
 | `Option<T>` / `Result<T,E>` | `lt.Variant` (`Tag`, `Order`, `Type`, `Values`) |
 | `enum` | `lt.Variant` dengan `Type` = nama enum + konstruktor `EnumVariant(...)`; display struktural dari `Type`/`Tag`/`Values`, tanpa fungsi display per enum |
-| `struct` | `struct` dengan field exported + `NewUser(...)` |
+| `struct` | `struct` dengan field exported + `NewUser(...)`; field `embed` tetap field biasa, widening menjadi akses field (`users.TableInfo`) |
 | fungsi package-level | `func Name(...)` untuk `export`, `func name(...)` (camelCase) untuk private |
 | binding package | `var Name T = …` / `var name T = …` |
 | `package` | satu direktori package: `gen/<package>/<package>.go` |

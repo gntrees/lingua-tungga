@@ -20,7 +20,7 @@ Target pertama, dipakai untuk memvalidasi IR dan semantik. Status: **v2 — terv
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
 | `enum` | satu identifier: `export type Enum` + `export const Enum`, varian dipanggil `Enum.Variant(...)`; urutan & display varian ada di `Enum_variant` yang dipakai bersama |
-| `struct` | `class` dengan field `readonly`, konstruktor objek `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string` |
+| `struct` | `class` dengan field `readonly`, konstruktor objek `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; field `embed` tetap field biasa dan widening menjadi `users.tableInfo` |
 | fungsi package-level | `export function name(...)` |
 | fungsi private | `export function _name(...)` — tetap diekspor agar file test bisa memanggilnya, tetapi ditandai `_` sebagai internal |
 | binding package | `export const name: T = …` (private: `_name`) |

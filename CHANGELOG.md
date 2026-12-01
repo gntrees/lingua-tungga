@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`embed` field dan widening satu langkah**: struct dengan field `embed name: Base`
+  (paling banyak satu, tipenya harus struct) dapat dipakai di posisi yang mengharapkan `Base`.
+  Widening tidak transitif, tidak kovarian, dan tidak menambah field promotion: `users.name`
+  tetap field milik `users`, sedangkan metadata tetap di `users.table_info`. Di IR coercion
+  diturunkan menjadi akses field biasa (`users.tableInfo` / `users.table_info` / `users.TableInfo`)
+  sehingga TypeScript, Python, dan Go tetap statis, tanpa interface atau dispatch dinamis.
+  Konstruksi tetap named-arg dan `Eq`/`Ord`/`Display` mengikuti daftar field biasa. Desain:
+  [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
+
 ## 0.5.5 — 2026-12-02
 
 ### Added

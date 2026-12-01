@@ -11,7 +11,6 @@ func RoleMember(_0 int64) lt.Variant {
 	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Values: []any{_0}}
 }
 
-
 type User struct {
 	Name string
 	Role lt.Variant

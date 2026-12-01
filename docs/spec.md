@@ -197,6 +197,43 @@ antar keduanya = compile error. Tidak ada structural typing.
 Identitas nominal adalah pasangan **(package, nama)**, bukan sekadar nama: `money.Price` dan
 `user.Price` adalah dua tipe berbeda.
 
+#### 5.4a Widening lewat `embed`
+
+Satu-satunya pengecualian nominal adalah field yang ditandai `embed`:
+
+```lt
+export struct TableInfo {
+  name: Str
+  columns: List<ColumnInfo>
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  id: IntColumn
+  name: StrColumn
+}
+```
+
+- `UsersTable` dapat dipakai di posisi yang mengharapkan `TableInfo` — sebagai argumen fungsi,
+  nilai `return`, binding beranotasi, nilai field struct, atau elemen list/dict — karena field
+  `table_info` bertipe tepat `TableInfo`.
+- Relasi ini **satu langkah** dan hanya lewat field `embed`: `C` yang meng-embed `D` tidak
+  otomatis dapat dipakai sebagai tipe yang di-embed `D`. Tidak ada covariance untuk
+  `List`/`Map`/`Dict`/`Option`/`Result`.
+- Widening tidak berlaku untuk parameter generik yang masih berupa variabel inferensi; beri
+  parameter itu tipe konkret `Base` bila ingin menerima derived.
+- Field `embed` tetap field biasa: wajib diisi named-arg saat konstruksi, ikut serta dalam
+  `Eq`/`Ord`/`Display`, dan dibaca sebagai `users.table_info` — **bukan** field yang dipromosikan.
+  Jadi `users.name` selalu field milik `UsersTable`, bukan `TableInfo.name`.
+- Paling banyak satu field `embed` per struct, dan tipenya harus struct (bukan enum, primitif,
+  koleksi, atau parameter tipe). Siklus embed = compile error.
+- Nama field `embed` dipilih penulis seperti field biasa dan harus unik di struct itu. Karena
+  marker `embed` (bukan namanya) yang membawa relasi widening, generator dapat memilih nama
+  bebas yang tidak bertabrakan dengan kolom apa pun; kolom bernama `embed` tetap sah ditulis
+  `embed: Str`.
+
+
+
 ### 5.4b Fungsi sebagai nilai
 
 Tipe fungsi ditulis `fn(A, B) -> R`. Lambda `fn(x: Int) => x + 1` (atau `fn(x) => …` bila tipenya
@@ -273,6 +310,8 @@ export struct User {
 - Konstruksi **wajib named args**, semua field wajib diisi, urutan bebas:
   `User(name: "Ana", age: 30, address: None)`.
 - Tanpa constructor, tanpa inheritance, tanpa `override`, tanpa `abstract`.
+- Satu field boleh ditandai `embed` (lihat §5.4a). Itu bukan inheritance: field itu tetap
+  anggota biasa dan widening hanya satu langkah ke tipe field tersebut.
 - `struct` kosong sah (`export struct Unit {}`), berguna sebagai penanda.
 - Generik menempel di struct: `export struct Box<T> { value: T }`.
 
