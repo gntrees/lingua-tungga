@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.4 — 2026-12-02
 
 ### Added
 
@@ -8,7 +8,13 @@
   (keyword, parameter/lokal, fungsi/struct/enum/binding modul, varian setelah `Enum.`),
   signature help dari deklarasi yang di-resolve `Refs`, `textDocument/references` lintas file,
   dan `workspace/symbol`. Diukur: `lt check` pada file 1.500 baris ≈ 220 ms (termasuk start
-  proses) — debounce masih belum dikerjakan.
+  proses).
+- **LSP: diagnostik tidak lagi memblokir ketikan**: `didChange` menyerahkan pemeriksaan ke satu
+  worker thread dan langsung balik; worker menunggu 150 ms, menggabungkan semua job yang datang
+  (teks terakhir per path menang), lalu memeriksa dan memublikasikan. Frame diserialisasi mutex
+  supaya header `Content-Length` dan body tidak pernah berselang-seling, dan hasil hanya
+  dipakai bila generasi dokumennya cocok. `shutdown`/`exit` mengirim sinyal berhenti dan join.
+  `didOpen` tetap sinkron supaya hover benar sejak file dibuka.
 - **LSP: workspace & editor features**: import di resolve lewat loader overlay (buffer terbuka
   menang atas disk), `textDocument/formatting` memakai formatter in-process,
   `textDocument/documentSymbol`, `textDocument/documentHighlight`, dan definisi/highlight
@@ -30,6 +36,11 @@
 
 ### Note
 
+- **Status paket editor: belum terverifikasi penuh.** Yang terbukti hanya grammar tree-sitter
+  (generate + drift check + query ter-compile), ekstensi VS Code (ter-compile, ter-package,
+  aktif pada `.lt`, menjalankan `lt lsp`), dan pemuatan grammar di Zed 1.30. Lib Rust Zed belum
+  dimuat lewat UI, dan Neovim/Helix/Emacs belum pernah dijalankan. Rilis ini **tidak** mengklaim
+  dukungan resmi untuk editor tersebut; verifikasi dilacak sebagai issue.
 - Grammar diuji di mesin pengembangan: `tree-sitter generate` berhasil,
   `scripts/grammar-drift.sh` mem-parse 114 file (1 pengecualian terdokumentasi di
   `known-failures.txt`), semua query ter-compile, dan grammar TextMate VS Code diuji lewat

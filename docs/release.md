@@ -10,9 +10,9 @@ Rilis dibangun **lokal**, bukan di CI. Alasannya:
 ## Perintah
 
 ```sh
-./scripts/release.sh v0.5.3              # build target host + checksum
-./scripts/release.sh v0.5.3 --publish    # build + unggah lewat gh
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.5.3
+./scripts/release.sh v0.5.4              # build target host + checksum
+./scripts/release.sh v0.5.4 --publish    # build + unggah lewat gh
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.5.4
 ```
 
 Hasil di `dist/`:
