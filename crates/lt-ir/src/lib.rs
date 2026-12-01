@@ -197,6 +197,7 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
         IrExpr::Bin { lhs, rhs, .. } => expr_mentions(lhs, module) || expr_mentions(rhs, module),
         IrExpr::Un { value, .. } => expr_mentions(value, module),
         IrExpr::Field { base, .. } => expr_mentions(base, module),
+        IrExpr::Upcast { value, .. } => expr_mentions(value, module),
         IrExpr::EmptyCollection { ty } => type_mentions(ty, module),
         IrExpr::Lambda { params, ret, body } => {
             params.iter().any(|param| type_mentions(&param.ty, module))

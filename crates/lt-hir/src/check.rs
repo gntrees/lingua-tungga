@@ -22,6 +22,7 @@ pub fn check_program(
     let mut refs = Refs::default();
     collect_declarations(&mut program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics);
+    check_embed_cycles(&program, &mut diagnostics);
     check_imports(&program, &mut diagnostics);
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
@@ -341,8 +342,49 @@ fn resolve_struct(
         fields.push(FieldInfo {
             name: field.name.clone(),
             ty,
+            is_embed: field.is_embed,
             span: field.span,
         });
+    }
+
+    let embed_count = fields.iter().filter(|field| field.is_embed).count();
+    if embed_count > 1 {
+        diag(
+            diagnostics,
+            source,
+            decl.span,
+            format!(
+                "`{}` embeds {} fields; a struct can embed at most one field",
+                decl.name, embed_count
+            ),
+        );
+    }
+    if let Some(field) = fields.iter().find(|field| field.is_embed) {
+        match &field.ty {
+            Ty::Named(type_name, _) => {
+                if program.struct_of(type_name).is_none() {
+                    diag(
+                        diagnostics,
+                        source,
+                        field.span,
+                        format!(
+                            "embed field `{}` must have a struct type, not `{}`",
+                            field.name, field.ty
+                        ),
+                    );
+                }
+            }
+            Ty::Error => {}
+            other => diag(
+                diagnostics,
+                source,
+                field.span,
+                format!(
+                    "embed field `{}` must have a struct type, not `{other}`",
+                    field.name
+                ),
+            ),
+        }
     }
 
     StructInfo {
@@ -352,6 +394,52 @@ fn resolve_struct(
         fields,
         span: info.span,
         ast_index: info.ast_index,
+    }
+}
+
+/// An embed chain must terminate: `A embed b: B` and `B embed a: A` cannot be
+/// constructed and would make the generated host record infinitely large.
+fn check_embed_cycles(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        for strukt in &module.structs {
+            let mut seen: HashSet<TypeName> = HashSet::new();
+            let mut current = TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            };
+            loop {
+                if !seen.insert(current.clone()) {
+                    let field = program
+                        .struct_of(&current)
+                        .and_then(|decl| decl.embed_field());
+                    let span = field.map(|field| field.span).unwrap_or(strukt.span);
+                    let loc = line_col_at(&module.source, span.start);
+                    diagnostics.push((
+                        module.id,
+                        Diagnostic::error(
+                            format!(
+                                "embed cycle: `{}` is embedded inside itself through `{}`",
+                                strukt.name, current.name
+                            ),
+                            span,
+                            loc.line,
+                            loc.col,
+                        ),
+                    ));
+                    break;
+                }
+                let Some(decl) = program.struct_of(&current) else {
+                    break;
+                };
+                let Some(field) = decl.embed_field() else {
+                    break;
+                };
+                let Ty::Named(next, _) = &field.ty else {
+                    break;
+                };
+                current = next.clone();
+            }
+        }
     }
 }
 
@@ -1130,14 +1218,42 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A declared `embed` field allows exactly its instantiated field type:
+    /// `D` (with `embed f: B`) is assignable to `B`, and to nothing else. No
+    /// transitivity, no covariance, no structural inference.
+    fn embed_widening(&self, actual: &Ty, expected: &Ty) -> bool {
+        // Widening into an inferred type variable would require the lowering
+        // pass to reproduce inference before it can insert the projection.
+        // Keep that case out of the language: generic parameters do not widen.
+        if matches!(expected, Ty::Var(_)) {
+            return false;
+        }
+        let actual = self.resolve_deep(actual);
+        let expected = self.resolve_deep(expected);
+        match self.program.embed_target(&actual) {
+            Some((_, target)) => target == expected,
+            None => false,
+        }
+    }
+
     fn expect(&mut self, span: Span, expected: &Ty, actual: &Ty, context: &str) {
-        if !self.unify(expected, actual) {
+        if !self.unify(expected, actual) && !self.embed_widening(actual, expected) {
             let expected = self.display_ty(expected);
             let actual = self.display_ty(actual);
             self.diag(
                 span,
                 format!("expected `{expected}`{context}, found `{actual}`"),
             );
+        }
+    }
+
+    /// Strict equality for assertions, where widening would compare two host
+    /// values of different record types.
+    fn expect_same(&mut self, span: Span, left: &Ty, right: &Ty, context: &str) {
+        if !self.unify(left, right) {
+            let left = self.display_ty(left);
+            let right = self.display_ty(right);
+            self.diag(span, format!("expected `{left}`{context}, found `{right}`"));
         }
     }
 
@@ -3433,7 +3549,7 @@ impl<'a> Checker<'a> {
                 }
                 let left = self.check_expr(items[0], None);
                 let right = self.check_expr(items[1], Some(&left));
-                self.expect(items[1].span(), &left, &right, " in this assertion");
+                self.expect_same(items[1].span(), &left, &right, " in this assertion");
                 Ty::Unit
             }
             "true" | "false" => {

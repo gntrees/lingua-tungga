@@ -596,3 +596,210 @@ fn ordering_is_a_surface_type() {
     let body = "export fn compare(a: Int, b: Int) -> Ordering {\n  ord.cmp(a, b)\n}\n";
     assert_ok(&one("compare", body), "compare.lt");
 }
+
+#[test]
+fn embed_field_satisfies_the_base_parameter() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  id: IntColumn
+}
+
+export struct IntColumn {
+  name: Str
+}
+
+export fn use_table(t: TableInfo) -> Str {
+  t.name
+}
+
+export fn call_it(u: UsersTable) -> Str {
+  use_table(u)
+}
+"#;
+    assert_ok(&one("tables", body), "tables.lt");
+}
+
+#[test]
+fn unrelated_struct_does_not_satisfy_the_base_parameter() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct OtherTable {
+  embed table_info: String
+}
+
+export struct IntColumn {
+  name: Str
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  id: IntColumn
+}
+
+export fn use_table(t: TableInfo) -> Str {
+  t.name
+}
+
+export fn call_it(u: UsersTable) -> Str {
+  use_table(u)
+}
+
+export struct Unrelated {
+  name: Str
+}
+
+export fn bad(u: Unrelated) -> Str {
+  use_table(u)
+}
+"#;
+    let messages = run(&one("tables", body), "tables.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("expected `TableInfo`")),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn embed_does_not_promote_fields() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  id: Int
+}
+
+export fn table_name(u: UsersTable) -> Str {
+  u.name
+}
+"#;
+    assert_has(
+        &one("tables", body),
+        "tables.lt",
+        "`UsersTable` has no field `name`",
+    );
+}
+
+#[test]
+fn embed_field_name_must_be_unique() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  table_info: Str
+}
+"#;
+    assert_has(
+        &one("tables", body),
+        "tables.lt",
+        "duplicate field `table_info`",
+    );
+}
+
+#[test]
+fn a_column_can_still_be_named_embed() {
+    let body = r#"
+export struct Row {
+  embed: Str
+  id: Int
+}
+
+export fn value(r: Row) -> Str {
+  r.embed
+}
+"#;
+    assert_ok(&one("rows", body), "rows.lt");
+}
+
+#[test]
+fn embed_requires_a_struct_type() {
+    let body = r#"
+export struct UsersTable {
+  embed table_info: Str
+  id: Int
+}
+"#;
+    assert_has(
+        &one("tables", body),
+        "tables.lt",
+        "embed field `table_info` must have a struct type",
+    );
+}
+
+#[test]
+fn embed_is_not_transitive() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct UsersBase {
+  embed table_info: TableInfo
+  id: Int
+}
+
+export struct UsersTable {
+  embed users_base: UsersBase
+  name: Str
+}
+
+export fn use_table(t: TableInfo) -> Str {
+  t.name
+}
+
+export fn bad(u: UsersTable) -> Str {
+  use_table(u)
+}
+"#;
+    let messages = run(&one("tables", body), "tables.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("expected `TableInfo`")),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn embed_does_not_widen_into_an_inference_variable() {
+    let body = r#"
+export struct TableInfo {
+  name: Str
+}
+
+export struct UsersTable {
+  embed table_info: TableInfo
+  id: Int
+}
+
+export fn pair<T>(a: T, b: T) -> T {
+  a
+}
+
+export fn call_it(t: TableInfo, u: UsersTable) -> TableInfo {
+  pair(t, u)
+}
+"#;
+    let messages = run(&one("tables", body), "tables.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("expected `TableInfo`")),
+        "{messages:#?}"
+    );
+}

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use lt_syntax::ast;
 use lt_syntax::Span;
 
-use crate::types::{Ty, TypeName};
+use crate::types::{substitute, Ty, TypeName};
 
 pub type ModuleId = usize;
 
@@ -62,6 +62,8 @@ pub struct ImportItemInfo {
 pub struct FieldInfo {
     pub name: String,
     pub ty: Ty,
+    /// `embed name: Type`: the struct is assignable to `ty` at call sites.
+    pub is_embed: bool,
     pub span: Span,
 }
 
@@ -88,6 +90,13 @@ pub struct StructInfo {
     pub span: Span,
     /// Index into `Module::ast.items`.
     pub ast_index: usize,
+}
+
+impl StructInfo {
+    /// The single field marked `embed`, if any.
+    pub fn embed_field(&self) -> Option<&FieldInfo> {
+        self.fields.iter().find(|field| field.is_embed)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -200,6 +209,25 @@ impl Program {
             .bindings
             .iter()
             .find(|decl| decl.name == name)
+    }
+
+    /// The one-field widening introduced by `embed`: for a struct `D` with
+    /// `embed f: B`, return `(f, B)` when `D`'s instantiated embed type is
+    /// exactly the requested base. This is deliberately **not** transitive and
+    /// is never inferred from field shape.
+    pub fn embed_target(&self, actual: &Ty) -> Option<(&str, Ty)> {
+        let Ty::Named(name, args) = actual else {
+            return None;
+        };
+        let decl = self.struct_of(name)?;
+        let field = decl.embed_field()?;
+        let subst = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        Some((&field.name, substitute(&field.ty, &subst)))
     }
 
     /// Package with this name anywhere in the build, if any.

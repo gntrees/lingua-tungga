@@ -207,6 +207,13 @@ pub enum IrExpr {
         name: String,
         ty: Ty,
     },
+    /// Widen a struct to the type of its `embed` field. Emitters lower this to
+    /// a plain field access (`users.table_info`), never to a cast or check.
+    Upcast {
+        value: Box<IrExpr>,
+        field: String,
+        ty: Ty,
+    },
     StructNew {
         module: ModuleId,
         strukt: String,

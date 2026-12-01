@@ -29,6 +29,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             diags: Vec::new(),
             scopes: Vec::new(),
             fn_generics: Vec::new(),
+            ret_ty: Ty::Unit,
             temps: 0,
             lambda_floors: Vec::new(),
             captures: Vec::new(),
@@ -131,6 +132,7 @@ struct Lowerer<'a> {
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Ty>>,
     fn_generics: Vec<String>,
+    ret_ty: Ty,
     temps: usize,
     /// Scope index of the innermost lambda's parameters, when inside one.
     lambda_floors: Vec<usize>,
@@ -177,6 +179,144 @@ impl<'a> Lowerer<'a> {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), ty);
         }
+    }
+
+    /// Insert the embed projection when `actual` is exactly the declared base
+    /// of `actual`'s single embed field. The IR keeps this explicit so each
+    /// emitter renders a normal field access instead of guessing.
+    fn coerce(&self, value: IrExpr, actual: &Ty, expected: &Ty) -> IrExpr {
+        if actual == expected {
+            return value;
+        }
+        if let Some((field, target)) = self.program.embed_target(actual) {
+            if &target == expected {
+                return IrExpr::Upcast {
+                    value: Box::new(value),
+                    field: field.to_string(),
+                    ty: expected.clone(),
+                };
+            }
+        }
+        value
+    }
+
+    fn local_ty(&self, name: &str) -> Option<Ty> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).cloned())
+    }
+
+    /// Resolve the variable's annotated type from the type table. The checker
+    /// records it at the name occurrence, which is the first word match inside
+    /// the statement span.
+    fn declared_let_ty(&self, span: Span, name: &str) -> Option<Ty> {
+        let source = &self.program.modules[self.module].source;
+        let text = source.get(span.start..span.end)?;
+        let mut from = 0;
+        while let Some(index) = text[from..].find(name) {
+            let start = from + index;
+            let end = start + name.len();
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            let boundary = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric() && c != '_');
+            if boundary(before) && boundary(after) {
+                let found = Span::new(span.start + start, span.start + end);
+                if let Some(ty) = self.types.get(self.module, (found.start, found.end)) {
+                    return Some(ty.clone());
+                }
+            }
+            from = end;
+        }
+        None
+    }
+
+    fn coerce_tail(&self, mut block: IrBlock, actual: &Ty, expected: &Ty) -> IrBlock {
+        if let Some(IrStmt::Expr(expr)) = block.stmts.last_mut() {
+            let replacement = self.coerce(expr.clone(), actual, expected);
+            *expr = replacement;
+        }
+        block
+    }
+
+    fn lower_args(&mut self, items: &[&ast::Expr], params: &[(String, Ty, Span)]) -> Vec<IrExpr> {
+        items
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let value = self.expr(item);
+                let actual = self.ty_of(item);
+                match params.get(index) {
+                    Some((_, expected, _)) => self.coerce(value, &actual, expected),
+                    None => value,
+                }
+            })
+            .collect()
+    }
+
+    fn variant_args(&mut self, items: &[&ast::Expr], payload: &[Ty]) -> Vec<IrExpr> {
+        let span = items
+            .first()
+            .map(|item| item.span())
+            .unwrap_or_else(|| Span::new(0, 0));
+        let params: Vec<(String, Ty, Span)> = payload
+            .iter()
+            .enumerate()
+            .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+            .collect();
+        self.lower_args(items, &params)
+    }
+
+    /// Expected argument types for builtins whose checker calls `expect`.
+    /// Lambda slots are omitted: functions are never widened.
+    fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty) -> Vec<Option<Ty>> {
+        use Builtin::*;
+        let one = |ty: Ty| vec![Some(ty)];
+        match (kind, receiver) {
+            (ListLen, _) => Vec::new(),
+            (ListGet, _) => one(Ty::Int),
+            (ListPush, Ty::List(inner)) => one((**inner).clone()),
+            (ListConcat, Ty::List(inner)) => one(Ty::list((**inner).clone())),
+            (ListContains | ListIndexOf, Ty::List(inner)) => one((**inner).clone()),
+            (ListJoin, _) => one(Ty::Str),
+            (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
+            (SetUnion | SetIntersect | SetDifference, Ty::Set(inner)) => {
+                one(Ty::set((**inner).clone()))
+            }
+            (MapGet | MapRemove | MapContainsKey, Ty::Map(key, _)) => one((**key).clone()),
+            (MapInsert, Ty::Map(key, value)) => {
+                vec![Some((**key).clone()), Some((**value).clone())]
+            }
+            (DictGet | DictRemove | DictContainsKey, _) => one(Ty::Str),
+            (DictInsert, Ty::Dict(value)) => vec![Some(Ty::Str), Some((**value).clone())],
+            (OptionUnwrapOr, Ty::Option(inner)) => one((**inner).clone()),
+            (ResultUnwrapOr, Ty::Result(ok, _)) => one((**ok).clone()),
+            _ => Vec::new(),
+        }
+    }
+
+    fn enum_payload(&self, decl: &EnumInfo, variant: &str, ty: &Ty) -> Vec<Ty> {
+        let args = match ty {
+            Ty::Named(_, args) => args.clone(),
+            _ => Vec::new(),
+        };
+        let subst: HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        decl.variants
+            .iter()
+            .find(|candidate| candidate.name == variant)
+            .map(|found| {
+                found
+                    .payload
+                    .iter()
+                    .map(|payload| substitute(payload, &subst))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<&'a EnumInfo> {
@@ -362,6 +502,7 @@ impl<'a> Lowerer<'a> {
 
     fn lower_fn(&mut self, decl: &ast::FnDecl, info: &FnInfo) -> IrFn {
         self.fn_generics = decl.generics.clone();
+        self.ret_ty = info.ret.clone();
         self.scopes.clear();
         self.scopes.push(HashMap::new());
         let params: Vec<IrParam> = info
@@ -376,6 +517,15 @@ impl<'a> Lowerer<'a> {
             self.declare(&param.name, param.ty.clone());
         }
         let body = self.block(&decl.body);
+        let tail_actual = match decl.body.stmts.last() {
+            Some(ast::Stmt::Expr(expr)) => self.ty_of(expr),
+            _ => Ty::Unit,
+        };
+        let body = if matches!(info.ret, Ty::Unit) {
+            body
+        } else {
+            self.coerce_tail(body, &tail_actual, &info.ret)
+        };
         self.scopes.clear();
 
         let is_receiver = info.params.first().is_some_and(
@@ -396,6 +546,8 @@ impl<'a> Lowerer<'a> {
     fn lower_binding(&mut self, decl: &ast::BindingDecl, info: &BindingInfo) -> IrBinding {
         self.scopes.clear();
         let value = self.expr(&decl.value);
+        let actual = self.ty_of(&decl.value);
+        let value = self.coerce(value, &actual, &info.ty);
         self.scopes.clear();
         IrBinding {
             name: decl.name.clone(),
@@ -560,10 +712,15 @@ impl<'a> Lowerer<'a> {
                 mutable,
                 name,
                 value,
+                span,
                 ..
             } => {
                 let value_ir = self.expr(value);
-                let ty = self.ty_of(value);
+                let actual = self.ty_of(value);
+                let ty = self
+                    .declared_let_ty(*span, name)
+                    .unwrap_or_else(|| actual.clone());
+                let value_ir = self.coerce(value_ir, &actual, &ty);
                 self.declare(name, ty.clone());
                 IrStmt::Let {
                     name: name.clone(),
@@ -572,12 +729,25 @@ impl<'a> Lowerer<'a> {
                     value: value_ir,
                 }
             }
-            ast::Stmt::Assign { name, value, .. } => IrStmt::Assign {
-                name: name.clone(),
-                value: self.expr(value),
-            },
+            ast::Stmt::Assign { name, value, .. } => {
+                let value_ir = self.expr(value);
+                let actual = self.ty_of(value);
+                let value_ir = match self.local_ty(name) {
+                    Some(expected) => self.coerce(value_ir, &actual, &expected),
+                    None => value_ir,
+                };
+                IrStmt::Assign {
+                    name: name.clone(),
+                    value: value_ir,
+                }
+            }
             ast::Stmt::Return { value, .. } => {
-                IrStmt::Return(value.as_ref().map(|expr| self.expr(expr)))
+                let expected = self.ret_ty.clone();
+                IrStmt::Return(value.as_ref().map(|expr| {
+                    let value_ir = self.expr(expr);
+                    let actual = self.ty_of(expr);
+                    self.coerce(value_ir, &actual, &expected)
+                }))
             }
             ast::Stmt::For {
                 var, iter, body, ..
@@ -684,10 +854,25 @@ impl<'a> Lowerer<'a> {
                     IrExpr::Var(name.clone())
                 }
             }
-            ast::Expr::List { items, .. } => IrExpr::List {
-                items: items.iter().map(|item| self.expr(item)).collect(),
-                ty: self.ty_of(expr),
-            },
+            ast::Expr::List { items, .. } => {
+                let ty = self.ty_of(expr);
+                let element = match &ty {
+                    Ty::List(inner) => Some((**inner).clone()),
+                    _ => None,
+                };
+                let lowered = items
+                    .iter()
+                    .map(|item| {
+                        let value = self.expr(item);
+                        let actual = self.ty_of(item);
+                        match &element {
+                            Some(expected) => self.coerce(value, &actual, expected),
+                            None => value,
+                        }
+                    })
+                    .collect();
+                IrExpr::List { items: lowered, ty }
+            }
             ast::Expr::Index { base, index, .. } => {
                 let receiver_ty = self.ty_of(base);
                 let kind = match receiver_ty {
@@ -705,13 +890,29 @@ impl<'a> Lowerer<'a> {
                     ty: self.ty_of(expr),
                 }
             }
-            ast::Expr::Dict { entries, .. } => IrExpr::DictLit {
-                entries: entries
+            ast::Expr::Dict { entries, .. } => {
+                let ty = self.ty_of(expr);
+                let value_ty = match &ty {
+                    Ty::Dict(inner) => Some((**inner).clone()),
+                    _ => None,
+                };
+                let lowered = entries
                     .iter()
-                    .map(|(key, value)| (self.expr(key), self.expr(value)))
-                    .collect(),
-                ty: self.ty_of(expr),
-            },
+                    .map(|(key, value)| {
+                        let value_ir = self.expr(value);
+                        let actual = self.ty_of(value);
+                        let value_ir = match &value_ty {
+                            Some(expected) => self.coerce(value_ir, &actual, expected),
+                            None => value_ir,
+                        };
+                        (self.expr(key), value_ir)
+                    })
+                    .collect();
+                IrExpr::DictLit {
+                    entries: lowered,
+                    ty,
+                }
+            }
             ast::Expr::Call { callee, args, span } => self.call(callee, args, *span, expr),
             ast::Expr::Lambda { params, body, .. } => {
                 let ty = self.ty_of(expr);
@@ -885,7 +1086,11 @@ impl<'a> Lowerer<'a> {
                 let value = named
                     .iter()
                     .find(|arg| arg.name == field.name)
-                    .map(|arg| self.expr(&arg.value))
+                    .map(|arg| {
+                        let value = self.expr(&arg.value);
+                        let actual = self.ty_of(&arg.value);
+                        self.coerce(value, &actual, &field.ty)
+                    })
                     .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
                 (field.name.clone(), value)
             })
@@ -909,10 +1114,16 @@ impl<'a> Lowerer<'a> {
         let Some(items) = self.positional(args, span) else {
             return IrExpr::Var("undefined".to_string());
         };
+        let params = self
+            .program
+            .find_fn(module, name)
+            .map(|decl| decl.params.clone())
+            .unwrap_or_default();
+        let args = self.lower_args(&items, &params);
         IrExpr::FnCall {
             module,
             name: name.to_string(),
-            args: items.iter().map(|item| self.expr(item)).collect(),
+            args,
             ty,
         }
     }
@@ -966,10 +1177,19 @@ impl<'a> Lowerer<'a> {
                     } else {
                         VariantRef::Result
                     };
+                    let payload = match (&target, &ty) {
+                        (VariantRef::Option, Ty::Option(inner)) => vec![(**inner).clone()],
+                        (VariantRef::Result, Ty::Result(ok, _)) if name == "Ok" => {
+                            vec![(**ok).clone()]
+                        }
+                        (VariantRef::Result, Ty::Result(_, err)) => vec![(**err).clone()],
+                        _ => Vec::new(),
+                    };
+                    let args = self.variant_args(&items, &payload);
                     return IrExpr::NewVariant {
                         target,
                         variant: name.clone(),
-                        args: items.iter().map(|item| self.expr(item)).collect(),
+                        args,
                         ty,
                     };
                 }
@@ -991,9 +1211,18 @@ impl<'a> Lowerer<'a> {
                     let Some(items) = self.positional(args, span) else {
                         return IrExpr::Var("undefined".to_string());
                     };
+                    let params: Vec<(String, Ty, Span)> = match &callee_ty {
+                        Ty::Fn(params, _) => params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    let args = self.lower_args(&items, &params);
                     return IrExpr::CallValue {
                         callee: Box::new(self.expr(callee)),
-                        args: items.iter().map(|item| self.expr(item)).collect(),
+                        args,
                         ty,
                     };
                 }
@@ -1015,13 +1244,15 @@ impl<'a> Lowerer<'a> {
                                     let Some(items) = self.positional(args, span) else {
                                         return IrExpr::Var("undefined".to_string());
                                     };
+                                    let payload = self.enum_payload(decl, name, &ty);
+                                    let args = self.variant_args(&items, &payload);
                                     return IrExpr::NewVariant {
                                         target: VariantRef::Enum {
                                             module,
                                             name: decl.name.clone(),
                                         },
                                         variant: name.clone(),
-                                        args: items.iter().map(|item| self.expr(item)).collect(),
+                                        args,
                                         ty,
                                     };
                                 }
@@ -1041,13 +1272,15 @@ impl<'a> Lowerer<'a> {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
+                        let payload = self.enum_payload(&decl, name, &ty);
+                        let args = self.variant_args(&items, &payload);
                         return IrExpr::NewVariant {
                             target: VariantRef::Enum {
                                 module: type_name.module,
                                 name: decl.name.clone(),
                             },
                             variant: name.clone(),
-                            args: items.iter().map(|item| self.expr(item)).collect(),
+                            args,
                             ty,
                         };
                     }
@@ -1148,8 +1381,10 @@ impl<'a> Lowerer<'a> {
                         if is_receiver {
                             let module = type_name.module;
                             let fn_name = decl.name.clone();
+                            let params = decl.params.clone();
+                            let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
                             let mut lowered = vec![receiver];
-                            lowered.extend(items.iter().map(|item| self.expr(item)));
+                            lowered.extend(self.lower_args(&items, &params[1..]));
                             return IrExpr::FnCall {
                                 module,
                                 name: fn_name,
@@ -1163,13 +1398,22 @@ impl<'a> Lowerer<'a> {
                 if let Some(kind) = Builtin::from_method(&receiver_ty, name) {
                     let first_ty = items.first().map(|item| self.ty_of(item));
                     let lambda_params = kind.lambda_params(&receiver_ty, first_ty.as_ref());
+                    let expected = self.builtin_arg_types(kind, &receiver_ty);
                     let lowered: Vec<IrExpr> = items
                         .iter()
-                        .map(|item| match (&lambda_params, &item) {
-                            (Some(params), ast::Expr::Lambda { .. }) => {
-                                self.lambda(item, params.clone())
+                        .enumerate()
+                        .map(|(index, item)| {
+                            let value = match (&lambda_params, &item) {
+                                (Some(params), ast::Expr::Lambda { .. }) => {
+                                    self.lambda(item, params.clone())
+                                }
+                                _ => self.expr(item),
+                            };
+                            let actual = self.ty_of(item);
+                            match expected.get(index).and_then(|expected| expected.as_ref()) {
+                                Some(expected) => self.coerce(value, &actual, expected),
+                                None => value,
                             }
-                            _ => self.expr(item),
                         })
                         .collect();
                     return IrExpr::Builtin {
@@ -1194,9 +1438,18 @@ impl<'a> Lowerer<'a> {
                 let Some(items) = self.positional(args, span) else {
                     return IrExpr::Var("undefined".to_string());
                 };
+                let params: Vec<(String, Ty, Span)> = match self.ty_of(callee) {
+                    Ty::Fn(params, _) => params
+                        .iter()
+                        .enumerate()
+                        .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let args = self.lower_args(&items, &params);
                 IrExpr::CallValue {
                     callee: Box::new(self.expr(callee)),
-                    args: items.iter().map(|item| self.expr(item)).collect(),
+                    args,
                     ty,
                 }
             }
@@ -1227,10 +1480,39 @@ impl<'a> Lowerer<'a> {
             });
         }
 
-        let body = match body {
-            LambdaBody::Expr(inner) => IrLambdaBody::Expr(Box::new(self.expr(inner))),
-            LambdaBody::Block(block) => IrLambdaBody::Block(self.block(block)),
+        let expected_ret = match self.ty_of(expr) {
+            Ty::Fn(_, ret) => Some(*ret),
+            _ => None,
         };
+        let previous_ret_ty = self.ret_ty.clone();
+        if let Some(ret) = &expected_ret {
+            self.ret_ty = ret.clone();
+        }
+        let body = match body {
+            LambdaBody::Expr(inner) => {
+                let value = self.expr(inner);
+                let actual = self.ty_of(inner);
+                let value = match &expected_ret {
+                    Some(expected) => self.coerce(value, &actual, expected),
+                    None => value,
+                };
+                IrLambdaBody::Expr(Box::new(value))
+            }
+            LambdaBody::Block(block) => {
+                let actual = match block.stmts.last() {
+                    Some(ast::Stmt::Expr(inner)) => self.ty_of(inner),
+                    _ => Ty::Unit,
+                };
+                let lowered = self.block(block);
+                match &expected_ret {
+                    Some(expected) => {
+                        IrLambdaBody::Block(self.coerce_tail(lowered, &actual, expected))
+                    }
+                    None => IrLambdaBody::Block(lowered),
+                }
+            }
+        };
+        self.ret_ty = previous_ret_ty;
 
         self.scopes.pop();
         let ret = self.ty_of(expr);
@@ -1519,10 +1801,17 @@ impl<'a> Lowerer<'a> {
             let items: Vec<IrExpr> = element
                 .children
                 .iter()
-                .map(|child| match child {
-                    ast::JsxChild::Element(nested) => self.jsx(nested, element_ty.clone()),
-                    ast::JsxChild::Text(text) => IrExpr::Str(text.clone()),
-                    ast::JsxChild::Expr(expr) => self.expr(expr),
+                .map(|child| {
+                    let (value, actual) = match child {
+                        ast::JsxChild::Element(nested) => {
+                            (self.jsx(nested, element_ty.clone()), element_ty.clone())
+                        }
+                        ast::JsxChild::Text(text) => (IrExpr::Str(text.clone()), Ty::Str),
+                        ast::JsxChild::Expr(expr) => {
+                            (self.expr(expr), self.ty_of(expr))
+                        }
+                    };
+                    self.coerce(value, &actual, &element_ty)
                 })
                 .collect();
             provided.insert(
@@ -1538,12 +1827,17 @@ impl<'a> Lowerer<'a> {
             .fields
             .iter()
             .map(|field| {
-                (
-                    field.name.clone(),
-                    provided
-                        .remove(&field.name)
-                        .unwrap_or_else(|| IrExpr::Var("undefined".to_string())),
-                )
+                let value = provided
+                    .remove(&field.name)
+                    .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                let actual = match element.attrs.iter().find(|attr| attr.name == field.name) {
+                    Some(attr) => match &attr.value {
+                        ast::JsxAttrValue::Expr(expr) => self.ty_of(expr),
+                        ast::JsxAttrValue::Str(_) => Ty::Str,
+                    },
+                    None => field.ty.clone(),
+                };
+                (field.name.clone(), self.coerce(value, &actual, &field.ty))
             })
             .collect();
 
