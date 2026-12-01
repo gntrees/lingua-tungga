@@ -1,9 +1,12 @@
-//! Minimal LSP server over stdio: diagnostics, hover, go-to-definition.
+//! LSP server over stdio: diagnostics, hover, go-to-definition, references,
+//! completion, signature help, symbols, highlights, formatting, rename and
+//! import quick fixes.
 //!
-//! One document is checked at a time with an in-memory loader; imports are not
-//! resolved, so a file that imports another package reports those diagnostics.
+//! Imports are resolved through an overlay loader, so buffers the editor has
+//! open win over what is on disk. `didChange` is debounced on a worker thread;
+//! every other request reads the last completed check.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -78,7 +81,9 @@ pub fn run() -> i32 {
                     "referencesProvider": true,
                     "workspaceSymbolProvider": true,
                     "completionProvider": {"triggerCharacters": [".", ":"]},
-                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]}
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    "renameProvider": {"prepareProvider": true},
+                    "codeActionProvider": {"codeActionKinds": ["quickfix"]}
                 }}),
             ),
             "shutdown" => reply(&mut out, id, Value::Null),
@@ -218,6 +223,61 @@ pub fn run() -> i32 {
                 };
                 reply(&mut out, id, json!(result));
             }
+            "textDocument/prepareRename" => {
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        let offset = offset_at(&text, line, character);
+                        match rename_target(output, path, &text, offset) {
+                            Some(target) => json!({
+                                "range": span_range(&text, cursor_span(&text, offset)),
+                                "placeholder": target.name
+                            }),
+                            None => Value::Null,
+                        }
+                    }
+                    _ => Value::Null,
+                };
+                reply(&mut out, id, result);
+            }
+            "textDocument/rename" => {
+                let new_name = request
+                    .get("params")
+                    .and_then(|params| params.get("newName"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let result = match (&last, position(&request)) {
+                    (Some((path, output)), Some((line, character))) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        let offset = offset_at(&text, line, character);
+                        match rename_target(output, path, &text, offset) {
+                            Some(target) => match rename_edits(output, &target, new_name) {
+                                Ok(edit) => {
+                                    reply(&mut out, id, edit);
+                                    continue;
+                                }
+                                Err(message) => {
+                                    error(&mut out, id, -32602, &message);
+                                    continue;
+                                }
+                            },
+                            None => Value::Null,
+                        }
+                    }
+                    _ => Value::Null,
+                };
+                reply(&mut out, id, result);
+            }
+            "textDocument/codeAction" => {
+                let result = match (&last, position_of(&request)) {
+                    (Some((path, output)), Some(_)) => {
+                        let text = docs.get(path).cloned().unwrap_or_default();
+                        code_actions(output, path, &text, &request)
+                    }
+                    _ => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
+            }
             _ => {
                 if id.is_some() {
                     reply(&mut out, id, Value::Null);
@@ -271,6 +331,17 @@ fn notify(out: &mut impl Write, method: &str, params: Value) {
     );
 }
 
+fn error(out: &mut impl Write, id: Option<Value>, code: i64, message: &str) {
+    send(
+        out,
+        json!({
+            "jsonrpc": "2.0",
+            "id": id.unwrap_or(Value::Null),
+            "error": {"code": code, "message": message}
+        }),
+    );
+}
+
 fn uri(path: &str) -> String {
     if path.starts_with("file://") {
         path.to_string()
@@ -303,6 +374,18 @@ fn position(request: &Value) -> Option<(u32, u32)> {
     Some((
         position.get("line")?.as_u64()? as u32,
         position.get("character")?.as_u64()? as u32,
+    ))
+}
+
+/// `codeAction` carries a range instead of a position.
+fn position_of(request: &Value) -> Option<(u32, u32)> {
+    if let Some(position) = position(request) {
+        return Some(position);
+    }
+    let start = request.get("params")?.get("range")?.get("start")?;
+    Some((
+        start.get("line")?.as_u64()? as u32,
+        start.get("character")?.as_u64()? as u32,
     ))
 }
 
@@ -884,6 +967,429 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
         }
     }
     found
+}
+
+// ------------------------------------------------------------------ rename
+
+struct RenameTarget {
+    module: usize,
+    /// Declaration identity used by the checker's reference table.
+    decl: Span,
+    name: String,
+    /// The identifier itself, which is narrower than `decl` for package items.
+    name_span: Span,
+    is_type: bool,
+}
+
+fn word_span_at(text: &str, offset: usize) -> Option<(String, Span)> {
+    let bytes = text.as_bytes();
+    let mut start = offset.min(bytes.len());
+    while start > 0 && is_word(bytes[start - 1]) {
+        start -= 1;
+    }
+    let mut end = offset.min(bytes.len());
+    while end < bytes.len() && is_word(bytes[end]) {
+        end += 1;
+    }
+    (start < end).then(|| (text[start..end].to_string(), Span::new(start, end)))
+}
+
+fn cursor_span(text: &str, offset: usize) -> Span {
+    word_span_at(text, offset)
+        .map(|(_, span)| span)
+        .unwrap_or(Span::new(offset, offset))
+}
+
+fn is_identifier(text: &str) -> bool {
+    let mut chars = text.chars();
+    matches!(chars.next(), Some(first) if first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// `from`, `as` and `in` are soft keywords: the compiler accepts them as names,
+/// so rename must too.
+fn is_hard_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "package"
+            | "export"
+            | "struct"
+            | "pub"
+            | "class"
+            | "test"
+            | "enum"
+            | "fn"
+            | "static"
+            | "self"
+            | "let"
+            | "mut"
+            | "return"
+            | "break"
+            | "continue"
+            | "if"
+            | "else"
+            | "for"
+            | "while"
+            | "match"
+            | "import"
+            | "true"
+            | "false"
+            | "None"
+            | "_"
+    )
+}
+
+fn is_pascal_case(name: &str) -> bool {
+    matches!(name.chars().next(), Some(first) if first.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+fn is_snake_case(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Name and name span of a declaration span. Local bindings are stored as the
+/// identifier itself; package items store the whole item.
+fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(String, Span, bool)> {
+    let module = output.program.modules.get(module_id)?;
+    if let Some(text) = module.source.get(decl.start..decl.end) {
+        if is_identifier(text) {
+            return Some((text.to_string(), decl, false));
+        }
+    }
+    let mut found: Option<(String, bool)> = None;
+    if let Some(declaration) = module.structs.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), true));
+    } else if let Some(declaration) = module.enums.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), true));
+    } else if let Some(declaration) = module.functions.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), false));
+    } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), false));
+    }
+    let (name, is_type) = found?;
+    let name_span = word_spans(&module.source, decl, &name)
+        .into_iter()
+        .next()
+        .unwrap_or(decl);
+    Some((name, name_span, is_type))
+}
+
+fn rename_target(
+    output: &CheckOutput,
+    path: &str,
+    text: &str,
+    offset: usize,
+) -> Option<RenameTarget> {
+    let (word, cursor) = word_span_at(text, offset)?;
+    if is_hard_keyword(&word) {
+        return None;
+    }
+    let module_id = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
+
+    if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
+        let (name, name_span, is_type) = decl_name(output, decl_module, decl)?;
+        // A different word means this position is an import alias or a field,
+        // which refers to the declaration but is not the same name.
+        if name != word {
+            return None;
+        }
+        return Some(RenameTarget {
+            module: decl_module,
+            decl,
+            name,
+            name_span,
+            is_type,
+        });
+    }
+
+    let module = &output.program.modules[module_id];
+    let items = module
+        .structs
+        .iter()
+        .map(|item| (&item.name, item.span, true))
+        .chain(
+            module
+                .enums
+                .iter()
+                .map(|item| (&item.name, item.span, true)),
+        )
+        .chain(
+            module
+                .functions
+                .iter()
+                .map(|item| (&item.name, item.span, false)),
+        )
+        .chain(
+            module
+                .bindings
+                .iter()
+                .map(|item| (&item.name, item.span, false)),
+        );
+    for (name, decl, is_type) in items {
+        if name != &word {
+            continue;
+        }
+        let hit = word_spans(&module.source, decl, name)
+            .into_iter()
+            .find(|span| span.start <= cursor.start && cursor.end <= span.end);
+        if let Some(name_span) = hit {
+            return Some(RenameTarget {
+                module: module_id,
+                decl,
+                name: word,
+                name_span,
+                is_type,
+            });
+        }
+    }
+
+    // A local declaration the checker recorded as a use target.
+    for (_, _, decl_module, decl) in output.refs.iter() {
+        if decl_module == module_id && decl == cursor {
+            return Some(RenameTarget {
+                module: module_id,
+                decl: cursor,
+                name: word,
+                name_span: cursor,
+                is_type: false,
+            });
+        }
+    }
+    None
+}
+
+fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String> {
+    if !is_identifier(new_name) {
+        return Err(format!("`{new_name}` is not a valid identifier"));
+    }
+    if is_hard_keyword(new_name) {
+        return Err(format!(
+            "`{new_name}` is a keyword; rename it to `{new_name}_`"
+        ));
+    }
+    if target.is_type && !is_pascal_case(new_name) {
+        return Err(format!("type `{new_name}` must be `PascalCase`"));
+    }
+    if !target.is_type && !is_snake_case(new_name) {
+        return Err(format!("name `{new_name}` must be `snake_case`"));
+    }
+    Ok(())
+}
+
+fn rename_edits(
+    output: &CheckOutput,
+    target: &RenameTarget,
+    new_name: &str,
+) -> Result<Value, String> {
+    validate_new_name(target, new_name)?;
+    let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for (module_id, span) in output.refs.references((target.module, target.decl)) {
+        let module = &output.program.modules[module_id];
+        let replaced = if module_id == target.module && span == target.decl {
+            target.name_span
+        } else {
+            span
+        };
+        changes
+            .entry(uri(&module.path.display().to_string()))
+            .or_default()
+            .push(json!({
+                "range": span_range(&module.source, replaced),
+                "newText": new_name
+            }));
+    }
+    Ok(json!({ "changes": changes }))
+}
+
+// -------------------------------------------------------------- quick fixes
+
+/// `("Price", true)` for `unknown type \`Price\``.
+fn unknown_name(message: &str) -> Option<(String, bool)> {
+    let (rest, want_type) = if let Some(rest) = message.strip_prefix("unknown type `") {
+        (rest, true)
+    } else if let Some(rest) = message.strip_prefix("unknown function or type `") {
+        (rest, false)
+    } else if let Some(rest) = message.strip_prefix("unknown function `") {
+        (rest, false)
+    } else if let Some(rest) = message.strip_prefix("unknown variable `") {
+        (rest, false)
+    } else {
+        return None;
+    };
+    Some((rest.strip_suffix('`')?.to_string(), want_type))
+}
+
+fn find_export(
+    program: &Program,
+    current: usize,
+    name: &str,
+    want_type: bool,
+) -> Option<(usize, bool)> {
+    for (index, module) in program.modules.iter().enumerate() {
+        if index == current || module.origin.is_some() {
+            continue;
+        }
+        if module
+            .structs
+            .iter()
+            .any(|item| item.is_export && item.name == name)
+            || module
+                .enums
+                .iter()
+                .any(|item| item.is_export && item.name == name)
+        {
+            return Some((index, true));
+        }
+        if !want_type
+            && (module
+                .functions
+                .iter()
+                .any(|item| item.is_export && item.name == name)
+                || module
+                    .bindings
+                    .iter()
+                    .any(|item| item.is_export && item.name == name))
+        {
+            return Some((index, false));
+        }
+    }
+    None
+}
+
+fn insertion_edit(source: &str, offset: usize, text: &str) -> Value {
+    let location = line_col_at(source, offset);
+    let position = json!({
+        "line": location.line.saturating_sub(1),
+        "character": location.col.saturating_sub(1)
+    });
+    json!({
+        "range": {"start": position.clone(), "end": position},
+        "newText": text
+    })
+}
+
+fn relative_import_path(from_file: &Path, to_file: &Path) -> Option<String> {
+    let from = from_file.parent()?;
+    let from_parts: Vec<_> = from.components().collect();
+    let to_parts: Vec<_> = to_file.components().collect();
+    let mut shared = 0;
+    while shared < from_parts.len()
+        && shared < to_parts.len()
+        && from_parts[shared] == to_parts[shared]
+    {
+        shared += 1;
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); from_parts.len() - shared];
+    for component in &to_parts[shared..] {
+        parts.push(component.as_os_str().to_string_lossy().to_string());
+    }
+    Some(format!("./{}", parts.join("/")))
+}
+
+/// Add `name` to the import of `target`, creating a new import when needed.
+fn import_edit(module: &lt_hir::Module, target: &lt_hir::Module, name: &str) -> Option<Value> {
+    if let Some(existing) = module
+        .imports
+        .iter()
+        .find(|import| import.module == target.id)
+    {
+        let decl = module.source.get(existing.span.start..existing.span.end)?;
+        if let Some(close) = decl.rfind('}') {
+            let before = decl[..close].trim_end();
+            let insertion = if before.ends_with('{') {
+                name.to_string()
+            } else if before.ends_with(',') {
+                format!(" {name}")
+            } else {
+                format!(", {name}")
+            };
+            return Some(insertion_edit(
+                &module.source,
+                existing.span.start + close,
+                &insertion,
+            ));
+        }
+        // Qualifier import without destructuring: `import lib "./lib.lt"`.
+        let closing_quote = decl.rfind('"')?;
+        let opening_quote = decl[..closing_quote].rfind('"')?;
+        let before = decl[..opening_quote].trim_end();
+        return Some(insertion_edit(
+            &module.source,
+            existing.span.start + before.len(),
+            &format!(" {{ {name} }} "),
+        ));
+    }
+
+    let path = relative_import_path(&module.path, &target.path)?;
+    let line = format!("import {} {{ {name} }} \"{path}\"", target.name);
+    if module.imports.is_empty() {
+        return Some(insertion_edit(&module.source, 0, &format!("{line}\n\n")));
+    }
+    let last = module
+        .imports
+        .iter()
+        .map(|import| import.span.end)
+        .max()
+        .unwrap_or(0);
+    let newline = module.source[last..]
+        .find('\n')
+        .map(|index| last + index)
+        .unwrap_or(last);
+    Some(insertion_edit(
+        &module.source,
+        newline,
+        &format!("\n{line}"),
+    ))
+}
+
+fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -> Vec<Value> {
+    let Some(module_id) = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text))
+    else {
+        return Vec::new();
+    };
+    let module = &output.program.modules[module_id];
+    let diagnostics = request
+        .get("params")
+        .and_then(|params| params.get("context"))
+        .and_then(|context| context.get("diagnostics"))
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut actions = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for diagnostic in diagnostics {
+        let Some(message) = diagnostic.get("message").and_then(Value::as_str) else {
+            continue;
+        };
+        let Some((name, want_type)) = unknown_name(message) else {
+            continue;
+        };
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        let Some((target_id, _)) = find_export(&output.program, module_id, &name, want_type) else {
+            continue;
+        };
+        let target = &output.program.modules[target_id];
+        let Some(edit) = import_edit(module, target, &name) else {
+            continue;
+        };
+        actions.push(json!({
+            "title": format!("Import `{name}` from `{}`", target.name),
+            "kind": "quickfix",
+            "diagnostics": [diagnostic],
+            "edit": {"changes": { uri(&module.path.display().to_string()): [edit] }}
+        }));
+    }
+    actions
 }
 
 fn worker_loop(receiver: Receiver<Message>, results: Results) {

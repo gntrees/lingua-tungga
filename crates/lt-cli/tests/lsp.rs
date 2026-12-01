@@ -73,6 +73,13 @@ fn response(responses: &[Value], id: u64) -> &Value {
         .expect("response for id")
 }
 
+fn raw_response(responses: &[Value], id: u64) -> &Value {
+    responses
+        .iter()
+        .find(|value| value.get("id") == Some(&json!(id)))
+        .expect("response for id")
+}
+
 fn diagnostics(responses: &[Value]) -> Vec<Value> {
     responses
         .iter()
@@ -329,6 +336,209 @@ fn debounces_rapid_changes_to_the_last_buffer() {
     assert!(
         published.iter().all(|items| items.is_empty()),
         "the intermediate invalid text must be coalesced away"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn renames_a_function_in_every_file_that_uses_it() {
+    let dir = temp_dir("rename");
+    let lib = dir.join("lib.lt");
+    let main = dir.join("main.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let text = "import lib { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let call_line = text
+        .lines()
+        .position(|line| line.contains("double(n)"))
+        .unwrap();
+    let call_col = text.lines().nth(call_line).unwrap().find("double").unwrap();
+
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/prepareRename", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "position": {"line": call_line, "character": call_col + 1}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "position": {"line": call_line, "character": call_col + 1},
+                "newName": "twice"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "position": {"line": call_line, "character": call_col + 1},
+                "newName": "Twice"
+            }}),
+        ],
+    );
+
+    let prepare = response(&responses, 2);
+    assert_eq!(prepare["placeholder"], json!("double"));
+    assert_eq!(prepare["range"]["start"]["character"], json!(call_col));
+
+    let changes = &response(&responses, 3)["changes"];
+    let lib_edits = changes[&file_uri(&lib)].as_array().unwrap();
+    let main_edits = changes[&file_uri(&main)].as_array().unwrap();
+    assert_eq!(lib_edits.len(), 1, "the declaration: {changes}");
+    assert_eq!(main_edits.len(), 2, "both calls: {changes}");
+    assert!(lib_edits
+        .iter()
+        .chain(main_edits)
+        .all(|edit| edit["newText"] == json!("twice")));
+
+    let rejected = raw_response(&responses, 4);
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("snake_case"),
+        "a function name must stay snake_case: {rejected}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rename_stops_at_a_shadowing_lambda_parameter() {
+    let text = "package demo {\n  export fn outer(n: Int) -> Int {\n    let bump = fn(n: Int) => n + 1\n    bump(n)\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let lambda_line = lines
+        .iter()
+        .position(|line| line.contains("let bump"))
+        .unwrap();
+    let lambda_param = lines[lambda_line].find("(n: Int)").unwrap() + 1;
+
+    let responses = open(
+        "file:///tmp/lt-rename-shadow.lt",
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": "file:///tmp/lt-rename-shadow.lt"},
+                "position": {"line": lambda_line, "character": lambda_param + 1},
+                "newName": "value"
+            }}),
+        ],
+    );
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes["file:///tmp/lt-rename-shadow.lt"]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits.len(), 2, "the parameter and its body use: {changes}");
+    let lines_touched: Vec<u64> = edits
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(
+        !lines_touched.contains(&3),
+        "the outer `n` passed to bump must not be renamed: {changes}"
+    );
+}
+
+#[test]
+fn offers_a_quick_fix_that_adds_a_missing_import() {
+    let dir = temp_dir("quickfix");
+    let c = dir.join("c.lt");
+    let b = dir.join("b.lt");
+    let a = dir.join("a.lt");
+    std::fs::write(
+        &c,
+        "package c {\n  export struct Thing {\n    size: Int\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &b,
+        "import c { Thing } \"./c.lt\"\n\npackage b {\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
+    )
+    .unwrap();
+    let text =
+        "import b { make } \"./b.lt\"\n\npackage a {\n  export fn run() -> Thing { make() }\n}\n";
+    std::fs::write(&a, text).unwrap();
+
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 3, "character": 21},
+            "end": {"line": 3, "character": 26}
+        },
+        "message": "unknown type `Thing`",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&a),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&a)},
+                "range": {"start": {"line": 3, "character": 21}, "end": {"line": 3, "character": 26}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "one import fix: {actions:?}");
+    assert_eq!(actions[0]["title"], json!("Import `Thing` from `c`"));
+    assert_eq!(actions[0]["kind"], json!("quickfix"));
+    let edits = actions[0]["edit"]["changes"][&file_uri(&a)]
+        .as_array()
+        .unwrap();
+    let inserted = edits[0]["newText"].as_str().unwrap();
+    assert!(
+        inserted.contains("import c { Thing } \"./c.lt\""),
+        "the fix points at the file that exports it: {inserted}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
+    let dir = temp_dir("quickfix-existing");
+    let lib = dir.join("lib.lt");
+    let main = dir.join("main.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+    )
+    .unwrap();
+    let text = "import lib { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
+    std::fs::write(&main, text).unwrap();
+
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 3, "character": 38},
+            "end": {"line": 3, "character": 44}
+        },
+        "message": "unknown function or type `triple`",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 3, "character": 38}, "end": {"line": 3, "character": 44}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+
+    let actions = response(&responses, 2);
+    assert_eq!(actions.as_array().unwrap().len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits.len(), 1, "one edit inside the existing import");
+    let inserted = edits[0]["newText"].as_str().unwrap();
+    assert!(
+        inserted.contains("triple") && !inserted.contains("import"),
+        "the item is added to the braces, not a second import: {inserted}"
     );
     let _ = std::fs::remove_dir_all(&dir);
 }

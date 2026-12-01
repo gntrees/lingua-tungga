@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **LSP: rename dan quick fix import**: `textDocument/rename` (plus `prepareRename`) mengganti
+  nama deklarasi di seluruh berkas yang memakainya lewat tabel referensi checker — lintas file,
+  aman terhadap shadowing, dan menolak kata kunci serta nama yang melanggar aturan
+  `PascalCase`/`snake_case` dengan pesan galat. `textDocument/codeAction` menawarkan
+  **"Import `X` from `pkg`"** untuk diagnostik `unknown type`, `unknown function`, dan
+  `unknown variable` yang namanya di-`export` modul lain di graf; bila berkas sudah mengimpor
+  modul itu, nama ditambahkan ke daftar di dalam kurung alih-alih menulis baris import kedua
+  (yang akan jadi compile error).
+
 ## 0.5.4 — 2026-12-02
 
 ### Added
