@@ -414,21 +414,21 @@ fn rename_stops_at_a_shadowing_lambda_parameter() {
         .unwrap();
     let lambda_param = lines[lambda_line].find("(n: Int)").unwrap() + 1;
 
-    let responses = open(
-        "file:///tmp/lt-rename-shadow.lt",
-        text,
+    let responses = open_text("rename-shadow", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
-                "textDocument": {"uri": "file:///tmp/lt-rename-shadow.lt"},
+                "textDocument": {"uri": uri},
                 "position": {"line": lambda_line, "character": lambda_param + 1},
                 "newName": "value"
             }}),
-        ],
-    );
+        ]
+    });
     let changes = &response(&responses, 2)["changes"];
-    let edits = changes["file:///tmp/lt-rename-shadow.lt"]
-        .as_array()
-        .unwrap();
+    let edits = changes
+        .as_object()
+        .and_then(|object| object.values().next())
+        .and_then(Value::as_array)
+        .expect("one file with edits");
     assert_eq!(edits.len(), 2, "the parameter and its body use: {changes}");
     let lines_touched: Vec<u64> = edits
         .iter()
