@@ -94,6 +94,9 @@ pub struct StructDecl {
 pub struct Field {
     pub name: String,
     pub ty: Type,
+    /// `embed name: Type`: the outer struct is assignable where `Type` is
+    /// expected. The field still behaves like a normal field everywhere else.
+    pub is_embed: bool,
     pub span: Span,
 }
 

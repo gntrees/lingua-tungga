@@ -827,3 +827,16 @@ package a {
     assert_eq!(stmts.len(), 1, "a chain across newlines is one statement");
     assert!(matches!(&stmts[0], Stmt::Expr(Expr::Call { .. })));
 }
+
+#[test]
+fn embed_marker_is_distinct_from_a_field_named_embed() {
+    let file = parse_ok(
+        "package a {\n  struct Row {\n    embed table_info: TableInfo\n    embed: Str\n  }\n}\n",
+    );
+    let decl = first_struct(&file);
+    assert_eq!(decl.fields.len(), 2);
+    assert_eq!(decl.fields[0].name, "table_info");
+    assert!(decl.fields[0].is_embed);
+    assert_eq!(decl.fields[1].name, "embed");
+    assert!(!decl.fields[1].is_embed);
+}

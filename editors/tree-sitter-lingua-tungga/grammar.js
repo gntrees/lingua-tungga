@@ -76,7 +76,9 @@ module.exports = grammar({
         "}",
       ),
 
-    field: ($) => seq($.identifier, ":", $._type),
+    // `embed` is only a marker when another field name follows it; a field
+    // literally named `embed` is written `embed: Type`.
+    field: ($) => seq(optional("embed"), $.identifier, ":", $._type),
 
     generics: ($) => seq("<", commaSep1($.identifier), ">"),
 

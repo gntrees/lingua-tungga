@@ -581,6 +581,9 @@ impl Formatter {
         for field in &decl.fields {
             self.comments(&mut body, field.span.start, inner);
             body.push_str(&pad(inner));
+            if field.is_embed {
+                body.push_str("embed ");
+            }
             body.push_str(&format!("{}: {}", field.name, type_text(&field.ty)));
             body.push('\n');
         }

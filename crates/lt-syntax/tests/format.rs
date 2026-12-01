@@ -425,3 +425,18 @@ package b {
 ";
     assert_eq!(fmt(src), expected);
 }
+
+#[test]
+fn formats_embed_marker_and_preserves_a_field_named_embed() {
+    let src = "package a {\n  struct Row {\n embed table_info:TableInfo\nembed : Str\n }\n}\n";
+    let expected = "\
+package a {
+  struct Row {
+    embed table_info: TableInfo
+    embed: Str
+  }
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}

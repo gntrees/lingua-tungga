@@ -587,10 +587,17 @@ impl<'a> Parser<'a> {
             }
 
             let before = self.pos;
-            if is_name_token(&self.peek().kind)
+            let embed = self.at_embed_marker();
+            if embed {
+                let field_start = self.bump().span.start;
+                if let Some(field) = self.parse_field(field_start, true) {
+                    fields.push(field);
+                }
+            } else if is_name_token(&self.peek().kind)
                 && same_kind(&self.peek_at(1).kind, &TokenKind::Colon)
             {
-                if let Some(field) = self.parse_field() {
+                let field_start = self.peek().span.start;
+                if let Some(field) = self.parse_field(field_start, false) {
                     fields.push(field);
                 }
             } else if self.at(&TokenKind::Fn) || self.at(&TokenKind::Export) {
@@ -614,14 +621,23 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_field(&mut self) -> Option<Field> {
+    /// `embed name: Type` is a marker; a field literally named `embed` is
+    /// written `embed: Type` and therefore does not match this lookahead.
+    fn at_embed_marker(&self) -> bool {
+        self.peek().span.text(self.src) == "embed"
+            && is_name_token(&self.peek_at(1).kind)
+            && same_kind(&self.peek_at(2).kind, &TokenKind::Colon)
+    }
+
+    fn parse_field(&mut self, start: usize, is_embed: bool) -> Option<Field> {
         let (name, nspan) = self.expect_any_name("as field name")?;
         self.expect(TokenKind::Colon, "after field name")?;
         let ty = self.parse_type()?;
         Some(Field {
             name,
             ty,
-            span: Span::new(nspan.start, self.last_end),
+            is_embed,
+            span: Span::new(start.min(nspan.start), self.last_end),
         })
     }
 
