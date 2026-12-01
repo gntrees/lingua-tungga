@@ -1,8 +1,10 @@
 # Lingua Tungga — Rencana Proyek
 
 > **Historis.** Dokumen ini merekam rencana sebelum v2. Sintaks dan tabel di dalamnya
-> (termasuk `import … from`, `Map.empty()`, dan pembagian tipe) sudah tidak berlaku; lihat
-> [`docs/spec.md`](docs/spec.md) untuk keadaan sekarang.
+> (termasuk `Map.empty()` dan pembagian tipe) sudah tidak berlaku; lihat
+> [`docs/spec.md`](docs/spec.md) untuk keadaan sekarang. Contoh sintaks (§3) dan
+> daftar keputusan mikro (§11) diselaraskan dengan v2 pada 2026-12-02; riwayat
+> milestone (§9) tetap arsip dan tidak menggambarkan status sekarang.
 
 > Dokumen ini adalah hasil sesi desain yang dikunci per keputusan. Semua keputusan di bawah sudah disetujui; yang belum dikunci dicantumkan eksplisit di bagian **Keputusan Mikro yang Belum Dikunci**, supaya tidak ada asumsi yang tersembunyi.
 
@@ -102,7 +104,7 @@ sumbu itu.
 
 | # | Keputusan |
 |---|---|
-| 25 | Import URL langsung, tanpa config: `import money { Price } from "https://raw.githubusercontent.com/..."`. |
+| 25 | Import URL langsung, tanpa config: `import money { Price } "https://raw.githubusercontent.com/..."`. |
 | 26 | Resolusi pertama menulis **commit SHA + checksum** ke `lt.lock`; build berikutnya nol network. |
 | 27 | `lt.lock` **wajib di-commit**. `lt update` untuk refresh. |
 | 28 | Dep di dalam file remote di-resolve relatif ke URL asalnya, dikunci rekursif. |
@@ -153,7 +155,7 @@ sumbu itu.
 // src/models/user.lt
 package models
 
-import common { Address } from "./common.lt"
+import common { Address } "./common.lt"
 
 export enum Role {
   Admin
@@ -240,8 +242,8 @@ export fn find(id: Int) -> Query {
 // src/view.lt  (JSX = literal struct bertipe)
 package view
 
-import html { Element } from "./element.lt"
-import models { User } from "../models/user.lt"
+import html { Element } "./element.lt"
+import models { User } "../models/user.lt"
 
 export fn render(u: User) -> Element {
   <Element tag="div" class_name="user">
@@ -348,10 +350,10 @@ Sumber runtime ada di `runtimes/{ts,py,go}/` di repo dan di-embed ke binary `lt`
 ### 7.1 Deklarasi
 
 ```lt
-import money { Price, format } from "./wallet/money.lt"
-import money from "./wallet/money.lt"                    // qualifier: money.Price
-import money as cash { Price as P } from "./wallet/money.lt"
-import post from "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
+import money { Price, format } "./wallet/money.lt"
+import money "./wallet/money.lt"                         // qualifier: money.Price
+import money as cash { Price as P } "./wallet/money.lt"
+import post "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
 ```
 
 Tidak ada `lt.toml` yang wajib untuk konsumen. Package **publisher** boleh punya `lt.toml`
@@ -515,7 +517,7 @@ Diputuskan sebelum M1; detail lengkap di [`docs/spec.md`](docs/spec.md) dan [`do
 
 | # | Keputusan |
 |---|---|
-| 1 | `match` ada, wajib exhaustive. Pola: `_`, `None`, `Variant`, `Variant(p, …)`. Tanpa guard, tanpa destructuring struct. |
+| 1 | `match` ada, wajib exhaustive. Pola: `_`, literal, `None`, `Variant`, `Variant(p, …)`, struct `Point { x, y }` (boleh bersarang), or-pattern `A | B`, dan guard `pat if cond`. |
 | 2 | Lambda `fn(x) => expr`; bentuk blok `fn(x) => { … }`. Bukan `\|x\| …`. |
 | 3 | JSX: nama tag = struct; atribut = named arg; children hanya sah jika struct punya field `children`; self-closing = tanpa children; atribut bernama kata kunci dilarang; tag huruf kecil = error. |
 | 4 | `?` hanya menyilang tipe yang sama: `Option` di fungsi `Option`, `Result` di fungsi `Result`. Tidak boleh campur. |

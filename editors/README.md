@@ -3,7 +3,9 @@
 Everything here is built on two things that already exist in the compiler:
 
 - `editors/tree-sitter-lingua-tungga` — the grammar and highlight queries.
-- `lt lsp` — diagnostics, hover and go-to-definition over stdio.
+- `lt lsp` — diagnostics, hover, go-to-definition, references, completion,
+  signature help, document/workspace symbols, highlights, formatting, rename and
+  import quick fixes over stdio.
 - `lt fmt` — formatting.
 
 The grammar lives in this workspace so the same corpus the conformance suite
@@ -77,9 +79,11 @@ npm run compile
 code --extensionDevelopmentPath="$PWD"   # or: npx vsce package
 ```
 
-Provides: TextMate highlighting, snippets, and the LSP client (`lt lsp`).
-Formatting comes from the server (`textDocument/formatting`), so format-on-save
-needs no external command. Settings: `linguaTungga.server.path` (default `lt`),
+Provides: TextMate highlighting, snippets, and the LSP client (`lt lsp`), so
+completion, hover, go-to-definition, references, rename, import quick fixes and
+symbols come from the server. Formatting comes from the server
+(`textDocument/formatting`), so format-on-save needs no external command.
+Settings: `linguaTungga.server.path` (default `lt`),
 `linguaTungga.trace.server`.
 
 Verified here: `npm run compile`, `npx vsce package`, and launching with
@@ -221,10 +225,19 @@ Verify: open a `.lt` file, `M-x treesit-explore-mode`, hover with `eldoc`,
 
 ## What is missing
 
-- No completion, rename, references or document symbols in `lt lsp` yet, so no
-  editor can offer them.
-- The LSP checks one document at a time: imports are not resolved, so files with
-  imports report import diagnostics.
+- **No editor besides VS Code has been launched.** Neovim, Helix and Emacs have
+  files and instructions here, but nobody has run them; treat their "Verify"
+  lines as a checklist, not as a claim.
+- `lt lsp` analyses the graph reachable from the file the editor opened. A file
+  that nothing imports, and that imports nothing, is checked on its own, so a
+  name living in a module outside that graph has no quick fix to offer.
+- Rename covers functions, structs, enums, bindings and locals. Struct fields,
+  enum variants and import aliases are deliberately rejected instead of being
+  renamed partially.
+- No `semanticTokens`, `inlayHint`, `documentLink` (URL imports are not
+  clickable) or workspace-wide diagnostics yet.
+- Sync is full-text on every change, debounced by 150 ms on a worker thread; no
+  incremental `contentChanges` ranges.
 - Grammar and queries are shared by copy, not by symlink, because not every
   editor can follow links outside its runtime directory. Update
   `editors/tree-sitter-lingua-tungga/queries` first, then copy.
