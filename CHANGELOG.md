@@ -7,6 +7,10 @@
 - **Tipe lokal menang atas prelude**: `enum Value` atau `struct Pair` di package sendiri sekarang
   dipakai untuk konstruksi dan pola, bukan tertutup oleh tipe bawaan bernama sama. Resolusi
   mengikuti urutan yang sama dengan anotasi tipe: lokal, import destructuring, lalu prelude.
+- **Enum lokal bernama `Ordering` memakai variannya sendiri**: `match` atas enum lokal tidak lagi
+  diberi varian `Less`/`Equal`/`Greater` hanya karena namanya `Ordering`. `ord.cmp` tetap
+  mengembalikan `Ordering` prelude, dan checker serta lowerer kini mencocokkan varian dari tipe
+  yang sebenarnya, bukan dari namanya saja.
 - **Blok yang berakhir dengan `return` tidak lagi bertipe `Unit`**: `fn f(x: Int) -> Int { return x }`
   serta cabang `if`/`match` yang semuanya `return` sekarang lolos, sementara fungsi yang masih
   bisa jatuh ke akhir blok tetap ditolak.

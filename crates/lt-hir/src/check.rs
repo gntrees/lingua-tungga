@@ -1843,13 +1843,17 @@ impl<'a> Checker<'a> {
                 ("Err".to_string(), vec![(**err).clone()]),
             ]),
             Ty::Named(name, args) => {
-                if let Some(variants) = builtin_enum(&name.name) {
-                    return Some(
-                        variants
-                            .iter()
-                            .map(|(variant, arity)| (variant.to_string(), vec![Ty::Error; *arity]))
-                            .collect(),
-                    );
+                if name.is_builtin() {
+                    if let Some(variants) = builtin_enum(&name.name) {
+                        return Some(
+                            variants
+                                .iter()
+                                .map(|(variant, arity)| {
+                                    (variant.to_string(), vec![Ty::Error; *arity])
+                                })
+                                .collect(),
+                        );
+                    }
                 }
                 let decl = self.program.enum_of(name)?;
                 let subst: Subst = decl
