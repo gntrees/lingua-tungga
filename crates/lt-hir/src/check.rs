@@ -978,99 +978,338 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
 
 /// Resolve package-level bindings. Annotated bindings are checked against their
 /// annotation; unannotated ones are inferred in declaration order.
+/// Names an expression reads that are not shadowed by a local.
+///
+/// Used only to order package bindings before they are checked: an initializer
+/// that reads another binding must run after it, because a forward reference is
+/// otherwise an untyped binding (spec §6.5 allows the reference, not an
+/// unknown type).
+struct IdentScan {
+    found: HashSet<String>,
+    scopes: Vec<HashSet<String>>,
+}
+
+impl IdentScan {
+    fn new() -> Self {
+        Self {
+            found: HashSet::new(),
+            scopes: Vec::new(),
+        }
+    }
+
+    fn is_bound(&self, name: &str) -> bool {
+        self.scopes.iter().rev().any(|scope| scope.contains(name))
+    }
+
+    fn read(&mut self, name: &str) {
+        if !self.is_bound(name) {
+            self.found.insert(name.to_string());
+        }
+    }
+
+    fn declare(&mut self, name: &str) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string());
+        }
+    }
+
+    fn push(&mut self, names: Vec<String>) {
+        self.scopes.push(names.into_iter().collect());
+    }
+
+    fn pop(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn block(&mut self, block: &ast::Block) {
+        self.push(Vec::new());
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        self.pop();
+    }
+
+    fn stmt(&mut self, stmt: &ast::Stmt) {
+        match stmt {
+            ast::Stmt::Let { name, value, .. } => {
+                self.expr(value);
+                self.declare(name);
+            }
+            ast::Stmt::LetDestructure { fields, value, .. } => {
+                self.expr(value);
+                for (_, alias) in fields {
+                    self.declare(alias.as_deref().unwrap_or(""));
+                }
+            }
+            ast::Stmt::Assign { value, .. } => self.expr(value),
+            ast::Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            ast::Stmt::Break { .. } | ast::Stmt::Continue { .. } => {}
+            ast::Stmt::For {
+                var, iter, body, ..
+            } => {
+                self.expr(iter);
+                self.push(Vec::new());
+                self.declare(var);
+                self.block(body);
+                self.pop();
+            }
+            ast::Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            ast::Stmt::Expr(expr) => self.expr(expr),
+        }
+    }
+
+    fn pattern(&mut self, pattern: &ast::Pattern, names: &mut Vec<String>) {
+        match pattern {
+            ast::Pattern::Wildcard { .. } | ast::Pattern::NoneLit { .. } => {}
+            ast::Pattern::Or { patterns, .. } => {
+                for pattern in patterns {
+                    self.pattern(pattern, names);
+                }
+            }
+            ast::Pattern::Struct { fields, .. } => {
+                for (field, pattern) in fields {
+                    names.push(field.clone());
+                    self.pattern(pattern, names);
+                }
+            }
+            ast::Pattern::Variant { args, .. } => {
+                for pattern in args {
+                    if let ast::Pattern::Variant { path, args, .. } = pattern {
+                        if path.len() == 1 && args.is_empty() {
+                            names.push(path[0].clone());
+                            continue;
+                        }
+                    }
+                    self.pattern(pattern, names);
+                }
+            }
+        }
+    }
+
+    fn expr(&mut self, expr: &ast::Expr) {
+        match expr {
+            ast::Expr::Ident { name, .. } => self.read(name),
+            ast::Expr::List { items, .. } => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            ast::Expr::Dict { entries, .. } => {
+                for (key, value) in entries {
+                    self.expr(key);
+                    self.expr(value);
+                }
+            }
+            ast::Expr::Index { base, index, .. } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            ast::Expr::Call { callee, args, .. } => {
+                self.expr(callee);
+                match args {
+                    ast::Args::Empty => {}
+                    ast::Args::Positional(items) => {
+                        for item in items {
+                            self.expr(item);
+                        }
+                    }
+                    ast::Args::Named(items) => {
+                        for item in items {
+                            self.expr(&item.value);
+                        }
+                    }
+                }
+            }
+            ast::Expr::Field { base, .. } => self.expr(base),
+            ast::Expr::Try { value, .. } => self.expr(value),
+            ast::Expr::Template { exprs, .. } => {
+                for value in exprs {
+                    self.expr(value);
+                }
+            }
+            ast::Expr::TaggedTemplate { tag, exprs, .. } => {
+                self.expr(tag);
+                for value in exprs {
+                    self.expr(value);
+                }
+            }
+            ast::Expr::Jsx(element) => self.jsx(element),
+            ast::Expr::Lambda { params, body, .. } => {
+                self.push(params.iter().map(|param| param.name.clone()).collect());
+                match body {
+                    ast::LambdaBody::Expr(expr) => self.expr(expr),
+                    ast::LambdaBody::Block(block) => self.block(block),
+                }
+                self.pop();
+            }
+            ast::Expr::If {
+                cond,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                match else_branch {
+                    Some(ast::ElseBranch::If(expr)) => self.expr(expr),
+                    Some(ast::ElseBranch::Block(block)) => self.block(block),
+                    None => {}
+                }
+            }
+            ast::Expr::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr(scrutinee);
+                for arm in arms {
+                    let mut names = Vec::new();
+                    self.pattern(&arm.pattern, &mut names);
+                    self.push(names);
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    match &arm.body {
+                        ast::MatchBody::Expr(expr) => self.expr(expr),
+                        ast::MatchBody::Block(block) => self.block(block),
+                    }
+                    self.pop();
+                }
+            }
+            ast::Expr::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            ast::Expr::Unary { value, .. } => self.expr(value),
+            ast::Expr::Int { .. }
+            | ast::Expr::Float { .. }
+            | ast::Expr::Str { .. }
+            | ast::Expr::Bool { .. }
+            | ast::Expr::NoneLit { .. } => {}
+        }
+    }
+
+    fn jsx(&mut self, element: &ast::JsxElement) {
+        for attr in &element.attrs {
+            if let ast::JsxAttrValue::Expr(expr) = &attr.value {
+                self.expr(expr);
+            }
+        }
+        for child in &element.children {
+            match child {
+                ast::JsxChild::Element(element) => self.jsx(element),
+                ast::JsxChild::Text(_) => {}
+                ast::JsxChild::Expr(expr) => self.expr(expr),
+            }
+        }
+    }
+}
+
 fn check_bindings(
     program: &mut Program,
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     types: &mut TypeTable,
     refs: &mut Refs,
 ) {
-    for module_id in 0..program.modules.len() {
-        let count = program.modules[module_id].bindings.len();
-        if count == 0 {
+    // Every binding in the program, keyed by (module, index).
+    let mut nodes: Vec<(ModuleId, usize)> = Vec::new();
+    for (module, info) in program.modules.iter().enumerate() {
+        for index in 0..info.bindings.len() {
+            nodes.push((module, index));
+        }
+    }
+    if nodes.is_empty() {
+        return;
+    }
+
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()]; // node -> nodes it reads
+    let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()]; // node -> nodes reading it
+    for (slot, &(module, index)) in nodes.iter().enumerate() {
+        let ast_index = program.modules[module].bindings[index].ast_index;
+        let ast::PackageItem::Binding(decl) = &program.modules[module].ast.items[ast_index] else {
             continue;
-        }
-        let source = program.modules[module_id].source.clone();
-
-        // One variable space for the whole module, so a binding may refer to one
-        // declared later (spec §6.5): the reference sees a variable that the
-        // other binding's initializer fills in. An annotated binding starts at
-        // its annotation; the rest start unbound.
-        let mut vars: HashMap<u32, Ty> = HashMap::new();
-        let mut next_var: u32 = 0;
-        let mut provisional: Vec<Ty> = Vec::with_capacity(count);
-        for index in 0..count {
-            let annotated = program.modules[module_id].bindings[index].ty.clone();
-            if matches!(annotated, Ty::Error) {
-                provisional.push(Ty::Var(next_var));
-                next_var += 1;
-            } else {
-                provisional.push(annotated);
-            }
-        }
-        // Publish the provisional type before checking anything: a reference to
-        // a binding declared later must see its variable, not `Error`.
-        for (binding, ty) in program.modules[module_id]
-            .bindings
-            .iter_mut()
-            .zip(provisional.iter())
-        {
-            binding.ty = ty.clone();
-        }
-
-        let mut local_diags: Vec<Diagnostic> = Vec::new();
-        let mut local_types: HashMap<(usize, usize), Ty> = HashMap::new();
-        let mut local_refs = Refs::default();
-
-        for (index, declared) in provisional.iter().enumerate() {
-            let ast_index = program.modules[module_id].bindings[index].ast_index;
-            let decl = match &program.modules[module_id].ast.items[ast_index] {
-                ast::PackageItem::Binding(decl) => decl.clone(),
-                _ => continue,
+        };
+        let mut scan = IdentScan::new();
+        scan.expr(&decl.value);
+        let checker = Checker::new(program, module);
+        for name in scan.found {
+            let Some((dep_module, info)) = checker.binding_ref(&name) else {
+                continue;
             };
-            let declared = declared.clone();
+            let Some(dep_slot) = nodes.iter().position(|&(m, i)| {
+                m == dep_module && program.modules[m].bindings[i].ast_index == info.ast_index
+            }) else {
+                continue;
+            };
+            if dep_slot == slot || deps[slot].contains(&dep_slot) {
+                continue;
+            }
+            deps[slot].push(dep_slot);
+            dependents[dep_slot].push(slot);
+        }
+    }
 
+    // Check a binding only after everything it reads.
+    let mut order: Vec<usize> = Vec::new();
+    let mut remaining: Vec<usize> = deps.iter().map(|deps| deps.len()).collect();
+    let mut queue: Vec<usize> = (0..nodes.len()).filter(|&i| remaining[i] == 0).collect();
+    while let Some(slot) = queue.pop() {
+        order.push(slot);
+        for &next in &dependents[slot] {
+            remaining[next] -= 1;
+            if remaining[next] == 0 {
+                queue.push(next);
+            }
+        }
+    }
+    // Anything left is part of a cycle; report it and check in source order.
+    let mut stuck: Vec<usize> = (0..nodes.len()).filter(|i| !order.contains(i)).collect();
+    stuck.sort_unstable();
+    for &slot in &stuck {
+        let (module, index) = nodes[slot];
+        let span = program.modules[module].bindings[index].span;
+        let loc = line_col_at(&program.modules[module].source, span.start);
+        diagnostics.push((
+            module,
+            Diagnostic::error(
+                "this binding is part of an initialization cycle".to_string(),
+                span,
+                loc.line,
+                loc.col,
+            ),
+        ));
+    }
+    order.extend(stuck);
+
+    for slot in order {
+        let (module_id, index) = nodes[slot];
+        let ast_index = program.modules[module_id].bindings[index].ast_index;
+        let decl = match &program.modules[module_id].ast.items[ast_index] {
+            ast::PackageItem::Binding(decl) => decl.clone(),
+            _ => continue,
+        };
+        let annotated = program.modules[module_id].bindings[index].ty.clone();
+
+        let (ty, local_diags, local_types, local_refs) = {
             let mut checker = Checker::new(program, module_id);
-            checker.vars = std::mem::take(&mut vars);
-            checker.next_var = next_var;
             let value_ty = checker.check_expr(&decl.value, None);
-            checker.expect(decl.value.span(), &declared, &value_ty, " in this binding");
-            vars = std::mem::take(&mut checker.vars);
-            next_var = checker.next_var;
-
-            local_diags.extend(checker.diags);
-            local_types.extend(checker.types);
-            for (_, from, decl_module, decl) in checker.refs.iter() {
-                local_refs.insert(module_id, from, (decl_module, decl));
+            if !matches!(annotated, Ty::Error) {
+                checker.expect(decl.value.span(), &annotated, &value_ty, " in this binding");
             }
-        }
+            let ty = if matches!(annotated, Ty::Error) {
+                checker.resolve_deep(&value_ty)
+            } else {
+                annotated
+            };
+            (ty, checker.diags, checker.types, checker.refs)
+        };
 
-        // Resolve once, with every binding checked: an initializer may record a
-        // variable that a later binding binds.
-        let binding_tys: Vec<Ty> = provisional
-            .iter()
-            .map(|ty| resolve_vars(&vars, ty))
-            .collect();
-        for (index, ty) in binding_tys.into_iter().enumerate() {
-            if mentions_any_var(&ty) {
-                let span = program.modules[module_id].bindings[index].span;
-                let loc = line_col_at(&source, span.start);
-                local_diags.push(Diagnostic::error(
-                    "cannot infer this type; annotate the binding".to_string(),
-                    span,
-                    loc.line,
-                    loc.col,
-                ));
-            }
-            program.modules[module_id].bindings[index].ty = ty;
-        }
-
-        let mut merged = Checker::new(program, module_id);
-        merged.diags = local_diags;
-        merged.types = local_types;
-        merged.refs = local_refs;
-        merged.vars = vars;
-        merged.next_var = next_var;
-        let (local_diags, local_types, local_refs) = merged.finish();
+        program.modules[module_id].bindings[index].ty = ty;
         for ((start, end), ty) in local_types {
             types.insert(module_id, (start, end), ty);
         }
@@ -2025,15 +2264,8 @@ impl<'a> Checker<'a> {
     fn check_binary(&mut self, op: BinOp, lhs: &ast::Expr, rhs: &ast::Expr, span: Span) -> Ty {
         let left = self.check_expr(lhs, None);
         let right = self.check_expr(rhs, None);
-        let mut left = self.resolve_deep(&left);
-        let mut right = self.resolve_deep(&right);
-        // A binding declared later is still an unbound variable here, so let the
-        // other side decide its type instead of reporting `?` to the user.
-        if matches!(left, Ty::Var(_)) || matches!(right, Ty::Var(_)) {
-            let _ = self.unify(&left, &right);
-            left = self.resolve_deep(&left);
-            right = self.resolve_deep(&right);
-        }
+        let left = self.resolve_deep(&left);
+        let right = self.resolve_deep(&right);
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 match (&left, &right) {

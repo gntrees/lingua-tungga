@@ -4,9 +4,9 @@
 
 ### Fixed
 
-- **Binding boleh dipakai sebelum dideklarasikan**: semua binding satu package kini berbagi satu ruang
-  tipe, jadi `export fn read() -> Int { total }` dengan `let total = base + 1` di bawahnya diketik
-  dengan benar, bukan `Error` yang menyatu dengan tipe apa pun.
+- **Binding boleh dipakai sebelum dideklarasikan**: binding diperiksa menurut urutan dependensi, jadi
+  `export fn read() -> Int { total }` dengan `let total = base + 1` di bawahnya diketik dengan benar,
+  bukan `Error` yang menyatu dengan tipe apa pun. Siklus inisialisasi kini dilaporkan sebagai error.
 - **Generik `Dict` dan `fn` kini diinstansiasi**: `struct Box<T> { items: Dict<T> }` dan parameter
   `fn(T) -> T` memakai tipe konkret, sehingga `apply(fn(v: Int) => v + 1, 1)` lolos dan emitter Go
   tidak lagi mencetak `func(v T) T` di fungsi non-generik.

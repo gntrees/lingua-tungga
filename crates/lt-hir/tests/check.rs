@@ -1087,6 +1087,46 @@ export fn call_inferred() -> Int {
 }
 
 #[test]
+fn two_forward_referenced_bindings_may_meet() {
+    let body = r#"
+export fn get() -> Int {
+  total
+}
+
+let total = a + b
+let a = 1
+let b = 2
+"#;
+    assert_ok(&one("order", body), "order.lt");
+}
+
+#[test]
+fn a_forward_referenced_binding_may_be_a_receiver() {
+    let body = r#"
+export struct Vec2 {
+  x: Int
+  y: Int
+}
+
+export fn get_x() -> Int {
+  p.x
+}
+
+let p = Vec2(x: 1, y: 2)
+"#;
+    assert_ok(&one("order", body), "order.lt");
+}
+
+#[test]
+fn a_binding_cycle_is_reported() {
+    let body = r#"
+let a: Int = b + 1
+let b: Int = a + 1
+"#;
+    assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
+}
+
+#[test]
 fn a_binding_may_be_used_before_it_is_declared() {
     let body = r#"
 export fn read() -> Int {
