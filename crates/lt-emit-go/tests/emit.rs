@@ -341,5 +341,32 @@ export fn pick(c: Color) -> Int {
         !module.contains(".(lt.Variant)"),
         "a catch-all arm must not assert a non-interface value: {module}"
     );
-    assert!(module.contains("other := __match1"), "{module}");
+    assert!(module.contains("other := __match"), "{module}");
+}
+
+#[test]
+fn a_named_catch_all_arm_over_a_struct_binds_the_value_directly() {
+    let body = r#"
+package a {
+
+export struct Point {
+  x: Int
+}
+
+export fn pick(p: Point) -> Int {
+  match p {
+    Point { x } => x
+    other => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("other := __match"), "{module}");
+    assert!(
+        !module.contains("__match1.(Point)"),
+        "a struct scrutinee is already typed: {module}"
+    );
 }

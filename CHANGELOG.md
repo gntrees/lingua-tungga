@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **`match` dengan payload wildcard tidak lagi dianggap eksklusif**: `match o { Some(_) => 1 }`
+  atas `Option<Int>` sekarang ditolak dengan `missing None`, bukan diterima lalu panic saat
+  runtime. Arm catch-all bernama (`other => …`) juga tidak lagi menghasilkan type assertion Go
+  pada nilai non-interface.
+
 ## 0.6.1 — 2026-12-02
 
 ### Added
