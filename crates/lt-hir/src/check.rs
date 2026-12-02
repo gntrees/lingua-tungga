@@ -1781,6 +1781,9 @@ impl<'a> Checker<'a> {
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),
+                // An unbound result variable (a `return None` in a lambda) has
+                // nothing to disagree with yet: bind it to `Option<_>`.
+                Some(Ty::Var(_)) => Ty::option(self.fresh()),
                 Some(other) => {
                     let other = other.to_string();
                     self.diag(expr.span(), format!("expected `{other}`, found `None`"));
@@ -4327,18 +4330,27 @@ impl<'a> Checker<'a> {
         // enclosing function and either passed wrongly or named the wrong type.
         let ret = self.fresh();
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
-        let previous_floor = self
-            .lambda_floor
-            .replace(self.scopes.len().saturating_sub(1));
         let body_ty = match body {
             LambdaBody::Expr(expr) => self.check_expr(expr, None),
             LambdaBody::Block(block) => self.check_block(block, None),
         };
         self.ret = previous_ret;
-        self.lambda_floor = previous_floor;
         self.in_lambda = previous;
-        self.expect(*span, &ret, &body_ty, " as the lambda result");
-        let result = self.resolve_deep(&ret);
+        // Record the body type when it does not unify: recording the unbound
+        // result variable would let `finish` report "cannot infer this type" on
+        // top of the real error.
+        let result = if self.unify(&ret, &body_ty) {
+            self.resolve_deep(&ret)
+        } else {
+            let resolved = self.resolve_deep(&body_ty);
+            let expected = self.display_ty(&self.resolve_deep(&ret));
+            let actual = self.display_ty(&resolved);
+            self.diag(
+                *span,
+                format!("expected `{expected}` as the lambda result, found `{actual}`"),
+            );
+            resolved
+        };
         self.record_type(expr, &result);
         self.scopes.pop();
         Some(result)

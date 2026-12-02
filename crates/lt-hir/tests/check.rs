@@ -1028,11 +1028,20 @@ export fn g(xs: List<Option<Int>>) -> Option<List<Int>> {
   Some(xs.map(fn(x) => x?))
 }
 "#;
-    let messages = run(&one("opt", body), "opt.lt");
-    assert!(
-        messages
-            .iter()
-            .any(|m| m.contains("lambda result") || m.contains("needs the enclosing")),
-        "`?` inside a builtin lambda must not be checked against the enclosing function: {messages:#?}"
-    );
+    assert_has(&one("opt", body), "opt.lt", "as the lambda result");
+}
+
+#[test]
+fn return_inside_a_builtin_lambda_binds_its_own_result() {
+    let body = r#"
+export fn g(o: Option<Int>) -> Option<Int> {
+  o.and_then(fn(x) => {
+    if x < 0 {
+      return None
+    }
+    Some(x + 1)
+  })
+}
+"#;
+    assert_ok(&one("opt", body), "opt.lt");
 }
