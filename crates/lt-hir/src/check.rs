@@ -3226,6 +3226,11 @@ impl<'a> Checker<'a> {
             .collect();
         let (_, param_ty, _) = decl.params.first()?;
         let head = self.resolve_deep(&substitute(param_ty, &subst));
+        // A declaration whose first parameter failed to resolve is already
+        // reported once; do not add a second "has no function" error on top.
+        if head.is_error() {
+            return Some(subst);
+        }
         match &head {
             Ty::Named(name, _) if name == type_name => {}
             _ => return None,
