@@ -2088,7 +2088,7 @@ impl<'a> Checker<'a> {
                         *ok
                     }
                     Ty::Result(_, ret_err) => {
-                        self.expect(span, &ret_err, &err, " as the error type of this method");
+                        self.expect_same(span, &ret_err, &err, " as the error type of this method");
                         *ok
                     }
                     _ => {

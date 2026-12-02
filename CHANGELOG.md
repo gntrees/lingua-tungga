@@ -13,7 +13,8 @@
   Konstruksi tetap named-arg dan `Eq`/`Ord`/`Display` mengikuti daftar field biasa.
   Widening hanya berlaku di posisi yang lowering-nya memproyeksikan field: argumen fungsi,
   binding beranotasi, `return`, nilai field struct, dan elemen list/dict. Di posisi lain
-  (cabang `if`/`match`, kunci index, `ord.cmp`, nilai tagged template, hasil `fold`) tetap
+  (cabang `if`/`match`, kunci index, `ord.cmp`, nilai tagged template, hasil `fold`, dan tipe
+  error pada `?`) tetap
   compile error, karena di sana proyeksi tidak bisa disisipkan dan kode host akan salah tipe.
   Desain: [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
 

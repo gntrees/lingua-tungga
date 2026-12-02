@@ -882,3 +882,30 @@ export struct B {
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "embed cycle");
 }
+
+#[test]
+fn embed_does_not_widen_into_the_error_type_of_try() {
+    let body = r#"
+export struct Base {
+  label: Str
+}
+
+export struct Derived {
+  embed base: Base
+  count: Int
+}
+
+export fn inner() -> Result<Int, Derived> {
+  Err(Derived(base: Base(label: "x"), count: 1))
+}
+
+export fn outer() -> Result<Int, Base> {
+  inner()?
+}
+"#;
+    assert_has(
+        &one("try_embed", body),
+        "try_embed.lt",
+        "as the error type of this method",
+    );
+}
