@@ -3994,15 +3994,33 @@ impl<'a> Checker<'a> {
         }
 
         let children_field = class.fields.iter().find(|field| field.name == "children");
+        let children_element_ty = children_field.map(|field| {
+            let field_ty = substitute(&field.ty, &subst);
+            match self.resolve_deep(&field_ty) {
+                Ty::List(inner) => *inner,
+                Ty::Error => Ty::Error,
+                other => {
+                    let shown = other.to_string();
+                    self.diag(
+                        element.span,
+                        format!(
+                            "`children` of `{}` must be a `List<...>`, found `{shown}`",
+                            class.name
+                        ),
+                    );
+                    Ty::Error
+                }
+            }
+        });
 
         if element.children.is_empty() {
             // `children` is part of the constructor, so it must be supplied even
-            // when empty; the empty list satisfies it without further checks.
+            // when empty; an empty list only satisfies an actual `List` field.
             if children_field.is_some() {
                 provided.push("children".to_string());
             }
         } else {
-            let Some(field) = children_field else {
+            let Some(_field) = children_field else {
                 self.diag(
                     element.span,
                     format!(
@@ -4012,22 +4030,7 @@ impl<'a> Checker<'a> {
                 );
                 return Ty::Error;
             };
-            let field_ty = substitute(&field.ty, &subst);
-            let element_ty = match self.resolve_deep(&field_ty) {
-                Ty::List(inner) => *inner,
-                Ty::Error => Ty::Error,
-                other => {
-                    let shown = other.to_string();
-                    self.diag(
-                        field.span,
-                        format!(
-                            "`children` of `{}` must be a `List<...>`, found `{shown}`",
-                            class.name
-                        ),
-                    );
-                    Ty::Error
-                }
-            };
+            let element_ty = children_element_ty.unwrap_or(Ty::Error);
             for child in &element.children {
                 match child {
                     ast::JsxChild::Element(nested) => {

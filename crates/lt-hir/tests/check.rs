@@ -510,6 +510,40 @@ export fn render() -> Int {
 }
 
 #[test]
+fn jsx_empty_children_must_still_be_a_list() {
+    let body = r#"
+export struct Label {
+  text: Str
+  children: Str
+}
+
+export fn render() -> Label {
+  <Label text="hello" />
+}
+"#;
+    assert_has(
+        &one("view", body),
+        "view.lt",
+        "`children` of `Label` must be a `List<...>`, found `Str`",
+    );
+}
+
+#[test]
+fn jsx_empty_children_accepts_a_list() {
+    let body = r#"
+export struct Label {
+  text: Str
+  children: List<Str>
+}
+
+export fn render() -> Label {
+  <Label text="hello" />
+}
+"#;
+    assert_ok(&one("view", body), "view.lt");
+}
+
+#[test]
 fn assigning_to_a_non_mut_local_is_reported() {
     let body = r#"
 export fn f() -> Int {
