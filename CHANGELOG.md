@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **JSX `children` harus `List` bahkan saat kosong**: `<Label />` dengan `children: Str` tidak lagi
+  lolos lalu menghasilkan `NewLabel("hello", lt.NewList([]any{}))` ke field string. Tipe field
+  `children` sekarang diperiksa terlepas dari ada atau tidaknya child.
 - **Binding fungsi yang diekspor bisa dipanggil lewat kualifikasi package**: `lib.bump(1)` tidak
   lagi ditolak dengan ``package `lib` has no `bump` ``; checker dan lowerer sekarang mengenali
   binding bertipe `fn(…)` sebagai anggota package yang bisa dipanggil, sama seperti binding lokal.
