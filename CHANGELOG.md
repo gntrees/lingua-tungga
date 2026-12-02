@@ -7,6 +7,9 @@
 - **Tipe lokal menang atas prelude**: `enum Value` atau `struct Pair` di package sendiri sekarang
   dipakai untuk konstruksi dan pola, bukan tertutup oleh tipe bawaan bernama sama. Resolusi
   mengikuti urutan yang sama dengan anotasi tipe: lokal, import destructuring, lalu prelude.
+- **Blok yang berakhir dengan `return` tidak lagi bertipe `Unit`**: `fn f(x: Int) -> Int { return x }`
+  serta cabang `if`/`match` yang semuanya `return` sekarang lolos, sementara fungsi yang masih
+  bisa jatuh ke akhir blok tetap ditolak.
 - **Fungsi bernama sebagai nilai memakai namanya sendiri**: `apply(inc, 1)` tidak lagi menghasilkan
   `Apply(inc, …)` di Go, dan di Python/TypeScript referensi lintas package tidak lagi kehilangan
   prefiks modul maupun prefiks `_` untuk fungsi non-ekspor. Reference fungsi kini punya node IR

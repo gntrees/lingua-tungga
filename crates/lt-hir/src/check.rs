@@ -1502,6 +1502,43 @@ fn resolve_vars(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
     }
 }
 
+/// Does this block always leave without producing a value? A tail `return`,
+/// `break`, or `continue` does, and so does a tail `if`/`match` whose every
+/// branch leaves. A block that diverges is assignable to any expected type.
+fn block_diverges(block: &ast::Block) -> bool {
+    match block.stmts.last() {
+        Some(ast::Stmt::Return { .. } | ast::Stmt::Break { .. } | ast::Stmt::Continue { .. }) => {
+            true
+        }
+        Some(ast::Stmt::Expr(expr)) => expr_diverges(expr),
+        _ => false,
+    }
+}
+
+fn expr_diverges(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::If {
+            then_block,
+            else_branch: Some(else_branch),
+            ..
+        } => {
+            block_diverges(then_block)
+                && match else_branch {
+                    ast::ElseBranch::Block(block) => block_diverges(block),
+                    ast::ElseBranch::If(nested) => expr_diverges(nested),
+                }
+        }
+        ast::Expr::Match { arms, .. } => {
+            !arms.is_empty()
+                && arms.iter().all(|arm| match &arm.body {
+                    MatchBody::Expr(expr) => expr_diverges(expr),
+                    MatchBody::Block(block) => block_diverges(block),
+                })
+        }
+        _ => false,
+    }
+}
+
 impl<'a> Checker<'a> {
     fn new(program: &'a Program, module: ModuleId) -> Self {
         Self {
@@ -2054,6 +2091,9 @@ impl<'a> Checker<'a> {
         }
 
         self.scopes.pop();
+        if block_diverges(block) {
+            return expected_last.cloned().unwrap_or(Ty::Unit);
+        }
         last.unwrap_or(Ty::Unit)
     }
 
@@ -2225,12 +2265,12 @@ impl<'a> Checker<'a> {
                 then_block,
                 else_branch,
                 span,
-            } => self.check_if(cond, then_block, else_branch.as_ref(), *span),
+            } => self.check_if(cond, then_block, else_branch.as_ref(), *span, expected),
             ast::Expr::Match {
                 scrutinee,
                 arms,
                 span,
-            } => self.check_match(scrutinee, arms, *span),
+            } => self.check_match(scrutinee, arms, *span, expected),
             ast::Expr::Binary { op, lhs, rhs, span } => self.check_binary(*op, lhs, rhs, *span),
             ast::Expr::Unary { op, value, span } => self.check_unary(*op, value, *span),
         }
@@ -2418,13 +2458,19 @@ impl<'a> Checker<'a> {
         then_block: &ast::Block,
         else_branch: Option<&ast::ElseBranch>,
         span: Span,
+        expected: Option<&Ty>,
     ) -> Ty {
         let cond_ty = self.check_expr(cond, Some(&Ty::Bool));
         self.expect(cond.span(), &Ty::Bool, &cond_ty, " in an `if` condition");
-        let then_ty = self.check_block(then_block, None);
+        let then_diverges = block_diverges(then_block);
+        let then_ty = self.check_block(then_block, if then_diverges { expected } else { None });
 
         match else_branch {
             None => {
+                if then_diverges {
+                    // The branch leaves, but the condition may still be false.
+                    return Ty::Unit;
+                }
                 if !self.unify(&then_ty, &Ty::Unit) {
                     let then_ty = self.display_ty(&then_ty);
                     self.diag(
@@ -2435,13 +2481,49 @@ impl<'a> Checker<'a> {
                 Ty::Unit
             }
             Some(ast::ElseBranch::Block(block)) => {
-                let else_ty = self.check_block(block, None);
-                self.expect_same(block.span, &then_ty, &else_ty, " in this `else` branch");
-                then_ty
+                let else_diverges = block_diverges(block);
+                let else_ty = self.check_block(block, if else_diverges { expected } else { None });
+                self.combine_branches(
+                    block.span,
+                    then_ty,
+                    then_diverges,
+                    else_ty,
+                    else_diverges,
+                    expected,
+                )
             }
             Some(ast::ElseBranch::If(nested)) => {
-                let else_ty = self.check_expr(nested, None);
-                self.expect_same(nested.span(), &then_ty, &else_ty, " in this `else` branch");
+                let else_diverges = expr_diverges(nested);
+                let else_ty = self.check_expr(nested, if else_diverges { expected } else { None });
+                self.combine_branches(
+                    nested.span(),
+                    then_ty,
+                    then_diverges,
+                    else_ty,
+                    else_diverges,
+                    expected,
+                )
+            }
+        }
+    }
+
+    /// Type an `if`/`else` from its branches. A branch that never produces a
+    /// value (it ends in `return`) does not constrain the result.
+    fn combine_branches(
+        &mut self,
+        span: Span,
+        then_ty: Ty,
+        then_diverges: bool,
+        else_ty: Ty,
+        else_diverges: bool,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        match (then_diverges, else_diverges) {
+            (true, true) => expected.cloned().unwrap_or(Ty::Unit),
+            (true, false) => else_ty,
+            (false, true) => then_ty,
+            (false, false) => {
+                self.expect_same(span, &then_ty, &else_ty, " in this `else` branch");
                 then_ty
             }
         }
@@ -2502,7 +2584,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_match(&mut self, scrutinee: &ast::Expr, arms: &[ast::MatchArm], span: Span) -> Ty {
+    fn check_match(
+        &mut self,
+        scrutinee: &ast::Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let scrutinee_ty = self.check_expr(scrutinee, None);
         let scrutinee_ty = self.resolve_deep(&scrutinee_ty);
 
@@ -2553,12 +2641,23 @@ impl<'a> Checker<'a> {
                 let guard_ty = self.check_expr(guard, Some(&Ty::Bool));
                 self.expect(guard.span(), &Ty::Bool, &guard_ty, " in a match guard");
             }
+            let body_diverges = match &arm.body {
+                MatchBody::Expr(expr) => expr_diverges(expr),
+                MatchBody::Block(block) => block_diverges(block),
+            };
             let body_ty = match &arm.body {
-                MatchBody::Expr(expr) => self.check_expr(expr, None),
-                MatchBody::Block(block) => self.check_block(block, None),
+                MatchBody::Expr(expr) => {
+                    self.check_expr(expr, if body_diverges { expected } else { None })
+                }
+                MatchBody::Block(block) => {
+                    self.check_block(block, if body_diverges { expected } else { None })
+                }
             };
             self.scopes.pop();
 
+            if body_diverges {
+                continue;
+            }
             match &result {
                 None => result = Some(body_ty),
                 Some(existing) => {
@@ -2587,7 +2686,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        result.unwrap_or(Ty::Unit)
+        result.unwrap_or_else(|| expected.cloned().unwrap_or(Ty::Unit))
     }
 
     /// Bind a pattern, returning true when it is a catch-all.
