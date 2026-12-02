@@ -1209,3 +1209,24 @@ let dependent: Int = a + 10
         "depends on an initialization cycle",
     );
 }
+
+#[test]
+fn a_shorthand_struct_pattern_field_is_a_local() {
+    let body = r#"
+export struct Point {
+  x: Int
+  y: Int
+}
+
+let x: Int = total + 1
+let p = Point(x: 1, y: 2)
+let total = match p {
+  Point { x } => x + 1
+}
+
+export fn get() -> Int {
+  total
+}
+"#;
+    assert_ok(&one("pattern", body), "pattern.lt");
+}

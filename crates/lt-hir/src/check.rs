@@ -1080,9 +1080,17 @@ impl IdentScan {
             ast::Pattern::Struct { fields, .. } => {
                 // Only what the inner pattern binds. The field name on the left
                 // of `x: y` is not a binding, so it must not shadow a package
-                // binding the initializer still reads.
+                // binding the initializer still reads. A shorthand `x` is
+                // parsed as a bare variant pattern and does bind `x`.
                 for (_, pattern) in fields {
-                    self.pattern(pattern, names);
+                    match pattern {
+                        ast::Pattern::Variant { path, args, .. }
+                            if path.len() == 1 && args.is_empty() =>
+                        {
+                            names.push(path[0].clone());
+                        }
+                        _ => self.pattern(pattern, names),
+                    }
                 }
             }
             ast::Pattern::Variant { args, .. } => {
