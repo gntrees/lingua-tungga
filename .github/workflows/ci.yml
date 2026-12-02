@@ -4,18 +4,14 @@ name: ci
 #   - playground: .github/workflows/nightly.yml
 #   - macOS/Windows and the full target matrix: pushes to main only
 #   - everything at once, locally: ./scripts/check.sh --full
+#
+# There is deliberately no `paths-ignore`: a documentation-only PR still runs
+# the jobs, because `main` requires checks to merge. With a path filter, a docs
+# PR triggers nothing and the required checks stay "Expected" forever.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "dist/**"
   pull_request:
-    paths-ignore:
-      - "**/*.md"
-      - "docs/**"
-      - "dist/**"
 
 env:
   CARGO_TERM_COLOR: always
