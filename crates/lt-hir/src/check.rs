@@ -3621,6 +3621,18 @@ impl<'a> Checker<'a> {
             return self.call_fn(module, &decl, args, span, &format!("{package}.{name}"));
         }
 
+        if let Some(binding) = self.program.find_binding(module, name) {
+            let (exported, ty) = (binding.is_export, binding.ty.clone());
+            if !exported {
+                self.diag(
+                    span,
+                    format!("`{name}` is private to package `{package}`; add `export`"),
+                );
+                return Ty::Error;
+            }
+            return self.call_value(&ty, args, span);
+        }
+
         if let Some(decl) = self.program.find_struct(module, name) {
             let (exported, decl) = (decl.is_export, decl.clone());
             if !exported {
