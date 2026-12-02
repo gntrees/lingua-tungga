@@ -986,37 +986,98 @@ fn check_bindings(
 ) {
     for module_id in 0..program.modules.len() {
         let count = program.modules[module_id].bindings.len();
+        if count == 0 {
+            continue;
+        }
+        let source = program.modules[module_id].source.clone();
+
+        // One variable space for the whole module, so a binding may refer to one
+        // declared later (spec §6.5): the reference sees a variable that the
+        // other binding's initializer fills in. An annotated binding starts at
+        // its annotation; the rest start unbound.
+        let mut vars: HashMap<u32, Ty> = HashMap::new();
+        let mut next_var: u32 = 0;
+        let mut provisional: Vec<Ty> = Vec::with_capacity(count);
         for index in 0..count {
+            let annotated = program.modules[module_id].bindings[index].ty.clone();
+            if matches!(annotated, Ty::Error) {
+                provisional.push(Ty::Var(next_var));
+                next_var += 1;
+            } else {
+                provisional.push(annotated);
+            }
+        }
+        // Publish the provisional type before checking anything: a reference to
+        // a binding declared later must see its variable, not `Error`.
+        for (binding, ty) in program.modules[module_id]
+            .bindings
+            .iter_mut()
+            .zip(provisional.iter())
+        {
+            binding.ty = ty.clone();
+        }
+
+        let mut local_diags: Vec<Diagnostic> = Vec::new();
+        let mut local_types: HashMap<(usize, usize), Ty> = HashMap::new();
+        let mut local_refs = Refs::default();
+
+        for (index, declared) in provisional.iter().enumerate() {
             let ast_index = program.modules[module_id].bindings[index].ast_index;
             let decl = match &program.modules[module_id].ast.items[ast_index] {
                 ast::PackageItem::Binding(decl) => decl.clone(),
                 _ => continue,
             };
-            let annotated = program.modules[module_id].bindings[index].ty.clone();
+            let declared = declared.clone();
 
-            let (ty, local_diags, local_types, local_refs) = {
-                let mut checker = Checker::new(program, module_id);
-                let value_ty = checker.check_expr(&decl.value, None);
-                if !matches!(annotated, Ty::Error) {
-                    checker.expect(decl.value.span(), &annotated, &value_ty, " in this binding");
-                }
-                let ty = if matches!(annotated, Ty::Error) {
-                    checker.resolve_deep(&value_ty)
-                } else {
-                    annotated
-                };
-                (ty, checker.diags, checker.types, checker.refs)
-            };
+            let mut checker = Checker::new(program, module_id);
+            checker.vars = std::mem::take(&mut vars);
+            checker.next_var = next_var;
+            let value_ty = checker.check_expr(&decl.value, None);
+            checker.expect(decl.value.span(), &declared, &value_ty, " in this binding");
+            vars = std::mem::take(&mut checker.vars);
+            next_var = checker.next_var;
 
-            program.modules[module_id].bindings[index].ty = ty;
-            for ((start, end), ty) in local_types {
-                types.insert(module_id, (start, end), ty);
+            local_diags.extend(checker.diags);
+            local_types.extend(checker.types);
+            for (_, from, decl_module, decl) in checker.refs.iter() {
+                local_refs.insert(module_id, from, (decl_module, decl));
             }
-            for (_, from, decl_module, decl) in local_refs.iter() {
-                refs.insert(module_id, from, (decl_module, decl));
-            }
-            diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
         }
+
+        // Resolve once, with every binding checked: an initializer may record a
+        // variable that a later binding binds.
+        let binding_tys: Vec<Ty> = provisional
+            .iter()
+            .map(|ty| resolve_vars(&vars, ty))
+            .collect();
+        for (index, ty) in binding_tys.into_iter().enumerate() {
+            if mentions_any_var(&ty) {
+                let span = program.modules[module_id].bindings[index].span;
+                let loc = line_col_at(&source, span.start);
+                local_diags.push(Diagnostic::error(
+                    "cannot infer this type; annotate the binding".to_string(),
+                    span,
+                    loc.line,
+                    loc.col,
+                ));
+            }
+            program.modules[module_id].bindings[index].ty = ty;
+        }
+
+        let mut merged = Checker::new(program, module_id);
+        merged.diags = local_diags;
+        merged.types = local_types;
+        merged.refs = local_refs;
+        merged.vars = vars;
+        merged.next_var = next_var;
+        let (local_diags, local_types, local_refs) = merged.finish();
+        for ((start, end), ty) in local_types {
+            types.insert(module_id, (start, end), ty);
+        }
+        for (_, from, decl_module, decl) in local_refs.iter() {
+            refs.insert(module_id, from, (decl_module, decl));
+        }
+        diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
     }
 }
 
@@ -1118,6 +1179,33 @@ struct Checker<'a> {
     loop_depth: u32,
     types: HashMap<(usize, usize), Ty>,
     refs: Refs,
+}
+
+fn resolve_vars(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
+    match ty {
+        Ty::Var(id) => match vars.get(id) {
+            Some(bound) => resolve_vars(vars, bound),
+            None => ty.clone(),
+        },
+        Ty::List(inner) => Ty::list(resolve_vars(vars, inner)),
+        Ty::Set(inner) => Ty::set(resolve_vars(vars, inner)),
+        Ty::Option(inner) => Ty::option(resolve_vars(vars, inner)),
+        Ty::Dict(value) => Ty::dict(resolve_vars(vars, value)),
+        Ty::Map(key, value) => Ty::map(resolve_vars(vars, key), resolve_vars(vars, value)),
+        Ty::Result(ok, err) => Ty::result(resolve_vars(vars, ok), resolve_vars(vars, err)),
+        Ty::Fn(params, ret) => Ty::function(
+            params
+                .iter()
+                .map(|param| resolve_vars(vars, param))
+                .collect(),
+            resolve_vars(vars, ret),
+        ),
+        Ty::Named(name, args) => Ty::Named(
+            name.clone(),
+            args.iter().map(|arg| resolve_vars(vars, arg)).collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 impl<'a> Checker<'a> {
@@ -1703,32 +1791,9 @@ impl<'a> Checker<'a> {
             refs,
             ..
         } = self;
-        fn resolve(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
-            match ty {
-                Ty::Var(id) => match vars.get(id) {
-                    Some(bound) => resolve(vars, bound),
-                    None => ty.clone(),
-                },
-                Ty::List(inner) => Ty::list(resolve(vars, inner)),
-                Ty::Set(inner) => Ty::set(resolve(vars, inner)),
-                Ty::Option(inner) => Ty::option(resolve(vars, inner)),
-                Ty::Dict(value) => Ty::dict(resolve(vars, value)),
-                Ty::Map(key, value) => Ty::map(resolve(vars, key), resolve(vars, value)),
-                Ty::Result(ok, err) => Ty::result(resolve(vars, ok), resolve(vars, err)),
-                Ty::Fn(params, ret) => Ty::function(
-                    params.iter().map(|param| resolve(vars, param)).collect(),
-                    resolve(vars, ret),
-                ),
-                Ty::Named(name, args) => Ty::Named(
-                    name.clone(),
-                    args.iter().map(|arg| resolve(vars, arg)).collect(),
-                ),
-                other => other.clone(),
-            }
-        }
         let resolved: HashMap<(usize, usize), Ty> = types
             .into_iter()
-            .map(|(span, ty)| (span, resolve(&vars, &ty)))
+            .map(|(span, ty)| (span, resolve_vars(&vars, &ty)))
             .collect();
         // A variable that never got bound means inference ran out of clues
         // (`let m = map.empty()`); say so here instead of emitting an
@@ -1960,8 +2025,15 @@ impl<'a> Checker<'a> {
     fn check_binary(&mut self, op: BinOp, lhs: &ast::Expr, rhs: &ast::Expr, span: Span) -> Ty {
         let left = self.check_expr(lhs, None);
         let right = self.check_expr(rhs, None);
-        let left = self.resolve_deep(&left);
-        let right = self.resolve_deep(&right);
+        let mut left = self.resolve_deep(&left);
+        let mut right = self.resolve_deep(&right);
+        // A binding declared later is still an unbound variable here, so let the
+        // other side decide its type instead of reporting `?` to the user.
+        if matches!(left, Ty::Var(_)) || matches!(right, Ty::Var(_)) {
+            let _ = self.unify(&left, &right);
+            left = self.resolve_deep(&left);
+            right = self.resolve_deep(&right);
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 match (&left, &right) {

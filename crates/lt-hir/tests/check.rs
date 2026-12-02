@@ -1085,3 +1085,28 @@ export fn call_inferred() -> Int {
 "#;
     assert_ok(&one("apply", body), "apply.lt");
 }
+
+#[test]
+fn a_binding_may_be_used_before_it_is_declared() {
+    let body = r#"
+export fn read() -> Int {
+  total
+}
+
+let total = base + 1
+let base = 10
+"#;
+    let files = one("order", body);
+    let mut loader = MapLoader::new();
+    for (path, source) in &files {
+        loader.add(path, source);
+    }
+    let out = check_entries(&[PathBuf::from("order.lt")], &mut loader);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let types: Vec<String> = out.program.modules[0]
+        .bindings
+        .iter()
+        .map(|binding| binding.ty.to_string())
+        .collect();
+    assert_eq!(types, ["Int", "Int"], "both bindings must be fully typed");
+}
