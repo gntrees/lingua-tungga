@@ -1716,6 +1716,17 @@ impl<'a> Checker<'a> {
         );
     }
 
+    /// Declare a local introduced in a body (`let`, a pattern, a `for`, or a
+    /// lambda parameter). Function parameters are named-checked when their
+    /// declaration is resolved.
+    fn declare_local(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) {
+        if !is_snake_case(name) {
+            let name_span = self.name_span(span, name).unwrap_or(span);
+            self.diag(name_span, format!("variable `{name}` must be `snake_case`"));
+        }
+        self.declare(name, ty, mutable, span);
+    }
+
     /// Look up a struct visible from this module: local first, then a
     /// destructured import, then the prelude. A `package.Type` qualifier is
     /// handled by the caller.
@@ -1918,7 +1929,7 @@ impl<'a> Checker<'a> {
                         }
                         None => self.check_expr(value, None),
                     };
-                    self.declare(name, declared, *mutable, *span);
+                    self.declare_local(name, declared, *mutable, *span);
                     last = None;
                 }
                 ast::Stmt::Assign { name, value, span } => {
@@ -1994,7 +2005,7 @@ impl<'a> Checker<'a> {
                                 seen.push(field.clone());
                                 let binding = alias.clone().unwrap_or_else(|| field.clone());
                                 let ty = substitute(&declared.ty, &subst);
-                                self.declare(&binding, ty, false, *span);
+                                self.declare_local(&binding, ty, false, *span);
                             }
                         }
                         Ty::Error => {}
@@ -2061,7 +2072,7 @@ impl<'a> Checker<'a> {
                     };
                     if let Some(element) = element {
                         self.scopes.push(HashMap::new());
-                        self.declare(var, element, false, *span);
+                        self.declare_local(var, element, false, *span);
                         self.loop_depth += 1;
                         let body_ty = self.check_block(body, None);
                         self.loop_depth -= 1;
@@ -2643,7 +2654,7 @@ impl<'a> Checker<'a> {
 
             self.scopes.push(HashMap::new());
             for (name, ty) in bindings {
-                self.declare(&name, ty, false, arm.pattern.span());
+                self.declare_local(&name, ty, false, arm.pattern.span());
             }
             if let Some(guard) = &arm.guard {
                 let guard_ty = self.check_expr(guard, Some(&Ty::Bool));
@@ -4804,7 +4815,7 @@ impl<'a> Checker<'a> {
 
         self.scopes.push(HashMap::new());
         for (param, ty) in params.iter().zip(param_tys.iter()) {
-            self.declare(&param.name, ty.clone(), false, param.span);
+            self.declare_local(&param.name, ty.clone(), false, param.span);
         }
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
         let previous_floor = self
@@ -4851,7 +4862,7 @@ impl<'a> Checker<'a> {
         }
         self.scopes.push(HashMap::new());
         for (param, ty) in names.iter().zip(params.iter()) {
-            self.declare(&param.name, ty.clone(), false, param.span);
+            self.declare_local(&param.name, ty.clone(), false, param.span);
         }
         let previous = self.in_lambda;
         self.in_lambda = true;

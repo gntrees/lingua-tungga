@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Nama lokal dicek `snake_case`**: `let Bad_Name = 2` tidak lagi lolos. Variabel `for`, parameter
+  lambda, binding `match`, dan hasil destructuring kini memakai aturan yang sama dengan fungsi,
+  binding package, field, dan parameter biasa.
 - **LSP references dari deklarasi lokal**: deklarasi lokal kini dicatat sebagai referensi ke dirinya
   sendiri, jadi `let total` yang tidak pernah dibaca tetap dikenali dan `textDocument/references`
   tidak salah menunjuk binding top-level bernama sama.
