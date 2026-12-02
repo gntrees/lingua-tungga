@@ -116,13 +116,6 @@ fn quote(value: &str) -> String {
 }
 
 /// Nested `if` levels a pattern needs (the body sits that much deeper).
-fn arm_args(pattern: &IrPattern) -> &[IrPattern] {
-    match pattern {
-        IrPattern::Variant { args, .. } => args,
-        _ => &[],
-    }
-}
-
 fn irrefutable(pattern: &IrPattern) -> bool {
     match pattern {
         IrPattern::Wildcard | IrPattern::Binding { .. } => true,
@@ -880,11 +873,12 @@ impl<'a> Emitter<'a> {
 
         let mut catch_all = false;
         for arm in arms {
-            let depth = arm_args(&arm.pattern)
-                .iter()
-                .map(arm_depth)
-                .max()
-                .unwrap_or(0);
+            // Variant arms add one `if` per payload level that `args` does not
+            // count; a struct arm's depth is already the nesting inside it.
+            let depth = match &arm.pattern {
+                IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0),
+                other => arm_depth(other),
+            };
             let guard_level = level + 1 + depth;
             let body_level = guard_level + usize::from(arm.guard.is_some());
             match &arm.pattern {
@@ -933,7 +927,9 @@ impl<'a> Emitter<'a> {
                     for (name, _) in pattern_bindings(&arm.pattern) {
                         scope.insert(name.clone(), self.declare(&name));
                     }
-                    let guard_level = level + 1;
+                    // A field pattern can nest a variant, which adds an `if`
+                    // level; the body must sit inside all of them.
+                    let guard_level = level + 1 + depth;
                     let body_level = guard_level + usize::from(arm.guard.is_some());
                     self.aliases.push(scope.clone());
                     let guard_frag = arm

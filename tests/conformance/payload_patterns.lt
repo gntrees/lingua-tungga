@@ -16,6 +16,22 @@ package payload_patterns {
     Green
   }
 
+  export enum Kind {
+    K1
+    K2
+  }
+
+  export struct Holder {
+    kind: Kind
+  }
+
+  export fn kind_of(h: Holder) -> Int {
+    match h {
+      Holder { kind: Kind.K1 } => 1
+      Holder { kind: Kind.K2 } => 2
+    }
+  }
+
   export fn hue(c: Color) -> Int {
     match c {
       Red => 1
@@ -28,6 +44,23 @@ package payload_patterns {
       At(Point { x }) => x
       Nowhere => 0
     }
+  }
+
+  export fn wildcard(c: Color) -> Int {
+    match c {
+      Red => 1
+      _ => 2
+    }
+  }
+
+  test "wildcard arm" {
+    expect.eq(wildcard(Color.Red), 1)
+    expect.eq(wildcard(Color.Green), 2)
+  }
+
+  test "nested variant in a struct field" {
+    expect.eq(kind_of(Holder(kind: Kind.K1)), 1)
+    expect.eq(kind_of(Holder(kind: Kind.K2)), 2)
   }
 
   test "named catch-all" {

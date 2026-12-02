@@ -1064,7 +1064,7 @@ impl<'a> Emitter<'a> {
                 // A payload is stored as `any`, so a struct inside one needs the
                 // cast before its fields can be read.
                 let base = if from_any {
-                    format!("{value}.({})", self.type_ref(ty))
+                    self.cast(ty, value)
                 } else {
                     value.to_string()
                 };
