@@ -3598,8 +3598,8 @@ impl<'a> Checker<'a> {
         self.resolve_deep(&substitute(&decl.ret, &subst))
     }
 
-    /// `package.name(...)`: a function call, or struct construction when the
-    /// member is a type.
+    /// `package.name(...)`: a function call, a call through an exported binding
+    /// of function type, or struct construction when the member is a type.
     fn call_package_member(
         &mut self,
         module: ModuleId,
@@ -3619,6 +3619,18 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
             return self.call_fn(module, &decl, args, span, &format!("{package}.{name}"));
+        }
+
+        if let Some(binding) = self.program.find_binding(module, name) {
+            let (exported, ty) = (binding.is_export, binding.ty.clone());
+            if !exported {
+                self.diag(
+                    span,
+                    format!("`{name}` is private to package `{package}`; add `export`"),
+                );
+                return Ty::Error;
+            }
+            return self.call_value(&ty, args, span);
         }
 
         if let Some(decl) = self.program.find_struct(module, name) {

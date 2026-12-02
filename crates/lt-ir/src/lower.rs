@@ -1157,6 +1157,30 @@ impl<'a> Lowerer<'a> {
             let fn_name = decl.name.clone();
             return self.positional_call(args, span, module, &fn_name, ty);
         }
+        if let Some(binding) = program.find_binding(module, name) {
+            let binding = binding.clone();
+            let Some(items) = self.positional(args, span) else {
+                return IrExpr::Var("undefined".to_string());
+            };
+            let params: Vec<(String, Ty, Span)> = match &binding.ty {
+                Ty::Fn(params, _) => params
+                    .iter()
+                    .enumerate()
+                    .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let args = self.lower_args(&items, &params);
+            return IrExpr::CallValue {
+                callee: Box::new(IrExpr::BindingRef {
+                    module,
+                    name: binding.name.clone(),
+                    ty: binding.ty.clone(),
+                }),
+                args,
+                ty,
+            };
+        }
         if let Some(decl) = program.find_struct(module, name) {
             let decl = decl.clone();
             let type_name = TypeName {

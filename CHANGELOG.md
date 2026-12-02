@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Binding fungsi yang diekspor bisa dipanggil lewat kualifikasi package**: `lib.bump(1)` tidak
+  lagi ditolak dengan ``package `lib` has no `bump` ``; checker dan lowerer sekarang mengenali
+  binding bertipe `fn(…)` sebagai anggota package yang bisa dipanggil, sama seperti binding lokal.
 - **Tipe lokal menang atas prelude**: `enum Value` atau `struct Pair` di package sendiri sekarang
   dipakai untuk konstruksi dan pola, bukan tertutup oleh tipe bawaan bernama sama. Resolusi
   mengikuti urutan yang sama dengan anotasi tipe: lokal, import destructuring, lalu prelude.

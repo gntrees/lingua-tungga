@@ -1258,6 +1258,50 @@ export fn compare(a: Int, b: Int) -> Int {
 }
 
 #[test]
+fn a_package_binding_of_function_type_can_be_called() {
+    let files = [
+        (
+            "lib.lt",
+            pkg(
+                "s12lib",
+                "export fn inc(v: Int) -> Int {\n  v + 1\n}\n\nexport let bump: fn(Int) -> Int = inc",
+            ),
+        ),
+        (
+            "app.lt",
+            file(
+                "import s12lib \"./lib.lt\"",
+                "app",
+                "export fn run() -> Int {\n  s12lib.bump(1)\n}",
+            ),
+        ),
+    ];
+    assert_ok(&files, "app.lt");
+}
+
+#[test]
+fn a_private_package_binding_cannot_be_called_by_qualifier() {
+    let files = [
+        (
+            "lib.lt",
+            pkg(
+                "s12lib",
+                "fn inc(v: Int) -> Int {\n  v + 1\n}\n\nlet bump: fn(Int) -> Int = inc",
+            ),
+        ),
+        (
+            "app.lt",
+            file(
+                "import s12lib \"./lib.lt\"",
+                "app",
+                "export fn run() -> Int {\n  s12lib.bump(1)\n}",
+            ),
+        ),
+    ];
+    assert_has(&files, "app.lt", "private to package `s12lib`");
+}
+
+#[test]
 fn a_local_enum_shadows_the_prelude() {
     let body = r#"
 export enum Value {

@@ -490,3 +490,37 @@ export fn compare(a: Int, b: Int) -> Int {
     assert!(module.contains("__match1.Tag == \"Low\""), "{module}");
     assert!(module.contains("m1.OrderingLess"), "{module}");
 }
+
+#[test]
+fn a_package_binding_of_function_type_is_called_through_its_module() {
+    let lib = r#"
+package s12lib {
+
+export fn inc(v: Int) -> Int {
+  v + 1
+}
+
+export let bump: fn(Int) -> Int = inc
+
+}
+"#;
+    let app = r#"
+import s12lib "./lib.lt"
+
+package app {
+
+export fn run() -> Int {
+  s12lib.bump(1)
+}
+
+}
+"#;
+    let files = emit(&[("lib.lt", lib), ("app.lt", app)], "app.lt", false);
+    let module = find(&files, "gen/app/app.go");
+    assert!(module.contains("m1.Bump(int64(1))"), "{module}");
+    let library = find(&files, "gen/s12lib/s12lib.go");
+    assert!(
+        library.contains("var Bump func(int64) int64 = Inc"),
+        "{library}"
+    );
+}
