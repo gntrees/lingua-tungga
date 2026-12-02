@@ -10,10 +10,18 @@ Rilis dibangun **lokal**, bukan di CI. Alasannya:
 ## Perintah
 
 ```sh
-./scripts/release.sh v0.6.1              # build target host + checksum
-./scripts/release.sh v0.6.1 --publish    # build + unggah lewat gh
+./scripts/release.sh v0.6.1              # bump, gate, commit, tag, build
+./scripts/release.sh v0.6.1 --dry-run    # cetak rencana, tidak menyentuh apa pun
+./scripts/release.sh v0.6.1 --publish    # + push main/tag dan unggah lewat gh
+./scripts/release.sh v0.6.1 --quick      # gate tanpa --full (lebih cepat)
 LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.6.1
 ```
+
+Rilis butuh section `## Unreleased` di `CHANGELOG.md`; skrip yang memindahkannya menjadi
+`## X.Y.Z — tanggal`, menaikkan versi di `Cargo.toml`, memperbarui contoh perintah di
+`README.md` dan `docs/release.md`, menjalankan gate lokal, lalu commit dan membuat tag
+annotated. `--no-bump` membangun pohon apa adanya, dan `--skip-checks` hanya untuk build
+ulang artefak yang sudah lolos gate.
 
 Hasil di `dist/`:
 

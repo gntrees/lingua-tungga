@@ -224,7 +224,9 @@ if [ "$publish" -eq 1 ]; then
     echo
     awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md
     echo
-    echo "Verifikasi: \`./scripts/check.sh\` hijau di mesin rilis; CI \`main\` hijau di ubuntu, macOS, dan Windows."
+    echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance tiga target, playground)."
+    echo
+    echo "CI \`main\` berjalan untuk commit ini; statusnya di tab Actions repo, bukan diklaim di sini."
     echo
     echo "Artefak: binary \`lt\` untuk \`$target\` + checksum SHA-256."
   } > "$notes"
