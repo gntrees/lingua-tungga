@@ -1270,3 +1270,52 @@ export fn first(p: Pair) -> Int {
 "#;
     assert_ok(&one("local", body), "local.lt");
 }
+
+#[test]
+fn a_block_ending_in_return_has_the_function_result_type() {
+    let body = r#"
+export fn f(x: Int) -> Int {
+  return x
+}
+"#;
+    assert_ok(&one("early", body), "early.lt");
+}
+
+#[test]
+fn both_returning_if_branches_have_the_function_result_type() {
+    let body = r#"
+export fn sign(x: Int) -> Int {
+  if x < 0 {
+    return -1
+  } else {
+    return 1
+  }
+}
+"#;
+    assert_ok(&one("early", body), "early.lt");
+}
+
+#[test]
+fn a_returning_match_arm_does_not_constrain_the_other_arm() {
+    let body = r#"
+export fn pick(o: Option<Int>) -> Int {
+  match o {
+    Some(_) => { return 99 }
+    None => 0
+  }
+}
+"#;
+    assert_ok(&one("early", body), "early.lt");
+}
+
+#[test]
+fn an_if_without_else_still_must_produce_the_function_result() {
+    let body = r#"
+export fn f(x: Int) -> Int {
+  if x > 0 {
+    return 1
+  }
+}
+"#;
+    assert_has(&one("early", body), "early.lt", "as the function result");
+}
