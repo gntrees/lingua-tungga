@@ -10,18 +10,32 @@ Rilis dibangun **lokal**, bukan di CI. Alasannya:
 ## Perintah
 
 ```sh
-./scripts/release.sh v0.6.1              # bump, gate, commit, tag, build
-./scripts/release.sh v0.6.1 --dry-run    # cetak rencana, tidak menyentuh apa pun
-./scripts/release.sh v0.6.1 --publish    # + push main/tag dan unggah lewat gh
-./scripts/release.sh v0.6.1 --quick      # gate tanpa --full (lebih cepat)
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.6.1
+./scripts/release.sh v0.7.0              # bump di branch, buka PR
+./scripts/release.sh v0.7.0 --dry-run    # cetak rencana, tidak menyentuh apa pun
+./scripts/release.sh v0.7.0 --finish     # setelah PR merge: tag, build, unggah
+./scripts/release.sh v0.7.0 --finish --no-bump   # bangun ulang artefak untuk tag
+./scripts/release.sh v0.7.0 --quick      # fase satu, gate tanpa --full
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish
 ```
 
-Rilis butuh section `## Unreleased` di `CHANGELOG.md`; skrip yang memindahkannya menjadi
-`## X.Y.Z — tanggal`, menaikkan versi di `Cargo.toml`, memperbarui contoh perintah di
-`README.md` dan `docs/release.md`, menjalankan gate lokal, lalu commit dan membuat tag
-annotated. `--no-bump` membangun pohon apa adanya, dan `--skip-checks` hanya untuk build
-ulang artefak yang sudah lolos gate.
+## Dua fase
+
+`main` menerima perubahan hanya lewat PR, jadi bump versi tidak bisa jadi push
+langsung. Rilis dibagi dua:
+
+1. **Fase satu** (tanpa flag) — dijalankan di `main` yang bersih dan sama dengan
+   `origin/main`. Skrip memindahkan `## Unreleased` di `CHANGELOG.md` menjadi
+   `## X.Y.Z — tanggal`, menaikkan versi di `Cargo.toml`, memperbarui contoh
+   perintah di `README.md` dan `docs/release.md`, menjalankan gate lokal,
+   commit di branch `chore/release-vX.Y.Z`, lalu membuka PR.
+2. **Fase dua** (`--finish`) — dijalankan di `main` setelah PR itu merge. Skrip
+   memastikan `Cargo.toml` sudah `X.Y.Z`, membuat tag annotated di commit merge,
+   membangun artefak, push tag, lalu membuat atau memperbarui GitHub release.
+
+`--no-bump` hanya berlaku di fase dua: ia melewati pengecekan versi dan membuat
+ulang artefak untuk tag yang sudah ada. `--skip-checks` juga hanya untuk build
+ulang; fase satu selalu menjalankan gate kecuali `--dry-run`.
+`--publish` masih diterima sebagai alias lama untuk `--finish`.
 
 Hasil di `dist/`:
 

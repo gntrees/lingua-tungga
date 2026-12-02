@@ -1,25 +1,26 @@
 #!/usr/bin/env bash
-# Build and (optionally) publish a release from the machine you are on.
+# Build and publish a release from the machine you are on, in two phases.
 #
-#   ./scripts/release.sh v0.6.1                  # bump, check, commit, tag, build
-#   ./scripts/release.sh v0.6.1 --dry-run        # show the edits, touch nothing
-#   ./scripts/release.sh v0.6.1 --publish        # + push and upload with gh
-#   ./scripts/release.sh v0.6.1 --quick          # run check.sh without --full
-#   ./scripts/release.sh v0.6.1 --no-bump        # build the current tree as-is
-#   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.6.1
+#   ./scripts/release.sh v0.7.0             # bump on a branch and open the PR
+#   ./scripts/release.sh v0.7.0 --dry-run   # show the edits, touch nothing
+#   ./scripts/release.sh v0.7.0 --finish    # after the PR merges: tag, build, upload
+#   ./scripts/release.sh v0.7.0 --quick     # phase one, gate without --full
+#   ./scripts/release.sh v0.7.0 --finish --no-bump   # rebuild artifacts for a tag
+#   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish
 #
-# The bump updates Cargo.toml, CHANGELOG.md, README.md and docs/release.md,
-# moves `## Unreleased` to `## X.Y.Z — <date>`, runs the local gate, commits,
-# and creates an annotated tag. Builds are local; cross-compiling is not
-# attempted, so build only the targets whose toolchain you actually have.
+# `main` is protected, so the bump cannot land as a direct push. Phase one edits
+# Cargo.toml, CHANGELOG.md, README.md and docs/release.md, moves `## Unreleased`
+# to `## X.Y.Z — <date>`, runs the local gate, commits on `chore/release-vX.Y.Z`
+# and opens the PR. Phase two runs on `main` after that PR merges: it creates the
+# annotated tag and uploads the artifact. Builds are local; cross-compiling is
+# not attempted, so build only the targets whose toolchain you actually have.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
 version=""
-publish=0
-push=0
+finish=0
 dry_run=0
 quick=0
 bump=1
@@ -29,8 +30,8 @@ target="${LT_TARGET:-}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --publish) publish=1; push=1 ;;
-    --push) push=1 ;;
+    --finish) finish=1 ;;
+    --publish) finish=1 ;; # kept so older notes keep working
     --dry-run) dry_run=1 ;;
     --quick) quick=1 ;;
     --no-bump) bump=0 ;;
@@ -38,7 +39,7 @@ while [ $# -gt 0 ]; do
     --allow-dirty) allow_dirty=1 ;;
     --target) shift; target="${1:-}" ;;
     -h|--help)
-      sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*) echo "release: unknown flag $1" >&2; exit 2 ;;
@@ -48,20 +49,17 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$version" ]; then
-  version="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-  if [ -z "$version" ]; then
-    echo "release: pass a version, e.g. ./scripts/release.sh v0.6.1" >&2
-    exit 2
-  fi
-  echo "release: no version given, using $version"
+  echo "release: pass a version, e.g. ./scripts/release.sh v0.7.0" >&2
+  exit 2
 fi
 
 version="${version#v}"
 if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-  echo "release: `$version` is not X.Y.Z" >&2
+  echo "release: \`$version\` is not X.Y.Z" >&2
   exit 2
 fi
 tag="v$version"
+branch="chore/release-$tag"
 
 if [ -z "$target" ]; then
   target="$(rustc -vV | sed -n 's/^host: //p')"
@@ -72,8 +70,15 @@ if [ -n "$(git status --porcelain)" ] && [ "$allow_dirty" -eq 0 ] && [ "$dry_run
   exit 1
 fi
 
-if [ "$bump" -eq 1 ] && ! grep -qx '## Unreleased' CHANGELOG.md; then
-  echo "release: CHANGELOG.md has no \`## Unreleased\` section to turn into $version" >&2
+current_branch="$(git rev-parse --abbrev-ref HEAD)"
+if [ "$current_branch" != "main" ] && [ "$dry_run" -eq 0 ]; then
+  echo "release: run this on main, not on $current_branch" >&2
+  exit 1
+fi
+
+git fetch -q origin || true
+if [ "$dry_run" -eq 0 ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+  echo "release: main is not at origin/main; pull or reset before releasing" >&2
   exit 1
 fi
 
@@ -123,10 +128,148 @@ for name in ("README.md", "docs/release.md"):
 PY
 }
 
-if [ "$bump" -eq 1 ]; then
-  echo "==> bumping to $version"
-  edit_version
+# Release notes for this version, taken from CHANGELOG.md.
+release_notes() {
+  awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md
+}
+
+build_artifact() {
+  echo "==> building lt $version for $target"
+  cargo build --release --bin lt --target "$target"
+
+  bin="target/$target/release/lt"
+  if [ -f "$bin.exe" ]; then
+    bin="$bin.exe"
+  fi
+  if [ ! -f "$bin" ]; then
+    echo "release: $bin not found" >&2
+    exit 1
+  fi
+
+  dist="$root/dist"
+  name="lt-$target"
+  stage="$dist/$name"
+  rm -rf "$stage"
+  mkdir -p "$stage"
+  cp "$bin" "$stage/"
+  [ -f README.md ] && cp README.md "$stage/"
+  [ -f LICENSE ] && cp LICENSE "$stage/"
+
+  case "$target" in
+    *windows*)
+      archive="$dist/$name.zip"
+      rm -f "$archive"
+      python3 - "$stage" "$archive" <<'PY'
+import os, sys, zipfile
+stage, archive = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+    for entry in sorted(os.listdir(stage)):
+        zf.write(os.path.join(stage, entry), os.path.join(os.path.basename(stage), entry))
+PY
+      ;;
+    *)
+      archive="$dist/$name.tar.gz"
+      tar -C "$dist" -czf "$archive" "$name"
+      ;;
+  esac
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dist" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+  else
+    (cd "$dist" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+  fi
+
+  echo "==> wrote $archive"
+  echo "    $(cat "$archive.sha256")"
+}
+
+if [ "$finish" -eq 1 ]; then
+  # ---------------------------------------------------------------- phase two
+  if [ "$bump" -eq 1 ]; then
+    have="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+    if [ "$have" != "$version" ]; then
+      echo "release: Cargo.toml is $have, not $version; merge the release PR first" >&2
+      exit 1
+    fi
+  fi
+
+  tag_exists=0
+  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+    tag_exists=1
+    if [ "$bump" -eq 1 ]; then
+      echo "release: tag $tag already exists; pass --no-bump to rebuild its artifacts" >&2
+      exit 1
+    fi
+  fi
+
+  if [ "$dry_run" -eq 1 ]; then
+    if [ "$tag_exists" -eq 1 ]; then
+      echo "dry run: would rebuild $target for the existing tag $tag, push it and upload"
+    else
+      echo "dry run: would tag $tag at HEAD, build $target, push the tag and upload"
+    fi
+    exit 0
+  fi
+
+  if [ "$tag_exists" -eq 0 ]; then
+    git tag -a "$tag" -m "v$version"
+    echo "==> tagged $tag at $(git rev-parse --short HEAD)"
+  fi
+
+  build_artifact
+
+  echo "==> pushing $tag"
+  git push origin "$tag"
+
+  if command -v gh >/dev/null 2>&1; then
+    notes="$(mktemp)"
+    {
+      echo "# Lingua Tungga $version"
+      echo
+      release_notes
+      echo
+      echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance tiga target, playground)."
+      echo
+      echo "CI \`main\` berjalan untuk commit ini; statusnya di tab Actions repo, bukan diklaim di sini."
+      echo
+      echo "Artefak: binary \`lt\` untuk \`$target\` + checksum SHA-256."
+    } > "$notes"
+    if gh release view "$tag" >/dev/null 2>&1; then
+      gh release upload "$tag" "$archive" "$archive.sha256" --clobber
+      gh release edit "$tag" --notes-file "$notes"
+    else
+      gh release create "$tag" "$archive" "$archive.sha256" \
+        --title "Lingua Tungga $version" \
+        --notes-file "$notes"
+    fi
+    rm -f "$notes"
+    echo "==> published $tag"
+  else
+    echo
+    echo "gh is not installed; upload by hand with:"
+    echo "  gh release create $tag dist/lt-$target.tar.gz dist/lt-$target.tar.gz.sha256"
+  fi
+  exit 0
 fi
+
+# ------------------------------------------------------------------ phase one
+if [ "$bump" -eq 0 ]; then
+  echo "release: --no-bump only makes sense with --finish" >&2
+  exit 2
+fi
+
+if ! grep -qx '## Unreleased' CHANGELOG.md; then
+  echo "release: CHANGELOG.md has no \`## Unreleased\` section to turn into $version" >&2
+  exit 1
+fi
+
+if git rev-parse -q --verify "refs/heads/$branch" >/dev/null; then
+  echo "release: branch $branch already exists; delete it first" >&2
+  exit 1
+fi
+
+echo "==> bumping to $version on $branch"
+edit_version
 
 if [ "$checks" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
   echo "==> local gate"
@@ -137,113 +280,43 @@ if [ "$checks" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
   fi
 fi
 
-if [ "$bump" -eq 1 ] && [ "$dry_run" -eq 0 ]; then
-  echo "==> committing and tagging $tag"
-  git add Cargo.toml Cargo.lock CHANGELOG.md README.md docs/release.md
-  for generated in playground/evidence.json playground/usage.json; do
-    [ -f "$generated" ] && git add "$generated"
-  done
-  if ! git diff --cached --quiet; then
-    git commit -q -m "release: $version"
-  fi
-  if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
-    echo "release: tag $tag already exists; delete it first" >&2
-    exit 1
-  fi
-  git tag -a "$tag" -m "v$version"
-fi
-
 if [ "$dry_run" -eq 1 ]; then
   echo
-  echo "dry run: no file, commit, tag, or build was touched"
+  echo "dry run: would create $branch, commit the bump and open the PR"
   exit 0
 fi
 
-echo "==> building lt $version for $target"
-cargo build --release --bin lt --target "$target"
-
-bin="target/$target/release/lt"
-if [ -f "$bin.exe" ]; then
-  bin="$bin.exe"
-fi
-if [ ! -f "$bin" ]; then
-  echo "release: $bin not found" >&2
+git switch -q -c "$branch"
+git add Cargo.toml Cargo.lock CHANGELOG.md README.md docs/release.md
+for generated in playground/evidence.json playground/usage.json; do
+  [ -f "$generated" ] && git add "$generated"
+done
+if git diff --cached --quiet; then
+  echo "release: the bump produced no changes" >&2
   exit 1
 fi
+git commit -q -m "release: $version"
 
-dist="$root/dist"
-name="lt-$target"
-stage="$dist/$name"
-rm -rf "$stage"
-mkdir -p "$stage"
-cp "$bin" "$stage/"
-[ -f README.md ] && cp README.md "$stage/"
-[ -f LICENSE ] && cp LICENSE "$stage/"
+echo "==> pushing $branch"
+git push -q -u origin "$branch"
 
-case "$target" in
-  *windows*)
-    archive="$dist/$name.zip"
-    rm -f "$archive"
-    python3 - "$stage" "$archive" <<'PY'
-import os, sys, zipfile
-stage, archive = sys.argv[1], sys.argv[2]
-with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-    for entry in sorted(os.listdir(stage)):
-        zf.write(os.path.join(stage, entry), os.path.join(os.path.basename(stage), entry))
-PY
-    ;;
-  *)
-    archive="$dist/$name.tar.gz"
-    tar -C "$dist" -czf "$archive" "$name"
-    ;;
-esac
-
-if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$dist" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
-else
-  (cd "$dist" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
-fi
-
-echo "==> wrote $archive"
-echo "    $(cat "$archive.sha256")"
-
-if [ "$push" -eq 1 ]; then
-  echo "==> pushing main and $tag"
-  git push origin HEAD
-  git push origin "$tag"
-fi
-
-if [ "$publish" -eq 1 ]; then
-  if ! command -v gh >/dev/null 2>&1; then
-    echo "release: --publish needs the GitHub CLI (gh)" >&2
-    exit 1
-  fi
-  notes="$(mktemp)"
+if command -v gh >/dev/null 2>&1; then
+  body="$(mktemp)"
   {
-    echo "# Lingua Tungga $version"
+    echo "Bumps the workspace to $version and moves \`## Unreleased\` in \`CHANGELOG.md\`"
+    echo "to \`## $version — $(date +%F)\`. The local gate passed before this commit."
     echo
-    awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md
+    echo "After this merges, run \`./scripts/release.sh $tag --finish\` on \`main\` to"
+    echo "tag the merge commit, build the artifact and upload the release."
     echo
-    echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance tiga target, playground)."
-    echo
-    echo "CI \`main\` berjalan untuk commit ini; statusnya di tab Actions repo, bukan diklaim di sini."
-    echo
-    echo "Artefak: binary \`lt\` untuk \`$target\` + checksum SHA-256."
-  } > "$notes"
-  if gh release view "$tag" >/dev/null 2>&1; then
-    gh release upload "$tag" "$archive" "$archive.sha256" --clobber
-    gh release edit "$tag" --notes-file "$notes"
-  else
-    gh release create "$tag" "$archive" "$archive.sha256" \
-      --title "Lingua Tungga $version" \
-      --notes-file "$notes"
-  fi
-  rm -f "$notes"
-  echo "==> published $tag"
+    echo "Created with DeepSeek V4.1 Flash in OpenCode."
+  } > "$body"
+  gh pr create --base main --head "$branch" --title "release: $version" --body-file "$body"
+  rm -f "$body"
+  echo
+  echo "==> next: merge the PR, then ./scripts/release.sh $tag --finish"
 else
   echo
-  echo "push with:"
-  echo "  git push origin HEAD && git push origin $tag"
-  echo "then upload with:"
-  echo "  gh release create $tag dist/lt-$target.tar.gz dist/lt-$target.tar.gz.sha256"
+  echo "gh is not installed; open the PR by hand, then run:"
+  echo "  ./scripts/release.sh $tag --finish"
 fi
