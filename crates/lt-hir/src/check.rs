@@ -45,6 +45,22 @@ fn mentions_any_var(ty: &Ty) -> bool {
     }
 }
 
+/// Does this type contain the poison value anywhere?
+fn contains_error(ty: &Ty) -> bool {
+    match ty {
+        Ty::Error => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_error(inner)
+        }
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_error(key) || contains_error(value)
+        }
+        Ty::Fn(params, ret) => params.iter().any(contains_error) || contains_error(ret),
+        Ty::Named(_, args) => args.iter().any(contains_error),
+        _ => false,
+    }
+}
+
 /// Function types are values, not data: they cannot be stored in a struct, an
 /// enum payload, or a collection (which would break derived `Eq`/`Ord`).
 fn check_function_placements(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
@@ -1683,6 +1699,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A collection, `Option`, `Result`, or nominal type that directly holds a
+    /// function. Inferred types must obey the same rule as annotations; nested
+    /// containers are left to the inner expression that introduced the function.
+    fn container_holds_function(&self, ty: &Ty) -> bool {
+        let direct = |ty: &Ty| matches!(ty, Ty::Fn(_, _));
+        match ty {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => direct(inner),
+            Ty::Map(key, value) | Ty::Result(key, value) => direct(key) || direct(value),
+            Ty::Named(_, args) => args.iter().any(direct),
+            _ => false,
+        }
+    }
+
     fn lookup_var(&self, name: &str) -> Option<&VarInfo> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
@@ -2129,6 +2158,25 @@ impl<'a> Checker<'a> {
         if let Some(expected) = expected {
             let expected = expected.clone();
             let _ = self.unify(&expected, &ty);
+        }
+        let expected_is_error = expected.is_some_and(|ty| contains_error(&self.resolve_deep(ty)));
+        let resolved = self.resolve_deep(&ty);
+        // Only report where a container is introduced. Reads, `if`, and
+        // `match` reuse a type the inner expression already reported.
+        let introduces_container = matches!(
+            expr,
+            ast::Expr::List { .. }
+                | ast::Expr::Dict { .. }
+                | ast::Expr::Call { .. }
+                | ast::Expr::Jsx(_)
+        );
+        if introduces_container && !expected_is_error && self.container_holds_function(&resolved) {
+            let message = if matches!(&resolved, Ty::Named(..)) {
+                "a nominal type cannot hold a function type argument"
+            } else {
+                "a function cannot be stored inside a collection or `Option`/`Result`"
+            };
+            self.diag(expr.span(), message.to_string());
         }
         self.record_type(expr, &ty);
         ty

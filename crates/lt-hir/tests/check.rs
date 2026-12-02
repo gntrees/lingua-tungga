@@ -231,6 +231,97 @@ export fn f() -> Int {
 }
 
 #[test]
+fn an_inferred_option_cannot_hold_a_function() {
+    let body = r#"
+export fn f() -> Int {
+  let g = Some(fn(x: Int) => x + 1)
+  1
+}
+"#;
+    assert_has(
+        &one("functions", body),
+        "functions.lt",
+        "a function cannot be stored inside a collection or `Option`/`Result`",
+    );
+}
+
+#[test]
+fn an_inferred_list_cannot_hold_a_function() {
+    let body = r#"
+export fn f() -> Int {
+  let gs = [fn(x: Int) => x + 1]
+  1
+}
+"#;
+    assert_has(
+        &one("functions", body),
+        "functions.lt",
+        "a function cannot be stored inside a collection or `Option`/`Result`",
+    );
+}
+
+#[test]
+fn an_annotated_function_container_reports_once() {
+    let body = r#"
+export fn f() -> Int {
+  let g: Option<fn(Int) -> Int> = Some(fn(x: Int) => x + 1)
+  1
+}
+"#;
+    let messages = run(&one("functions", body), "functions.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0]
+            .contains("a function cannot be stored inside a collection or `Option`/`Result`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
+fn reading_a_function_container_does_not_report_again() {
+    let body = r#"
+export fn f() -> Int {
+  let gs = [fn(x: Int) => x + 1]
+  let first = gs[0]
+  1
+}
+"#;
+    let messages = run(&one("functions", body), "functions.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+}
+
+#[test]
+fn an_inferred_nominal_cannot_hold_a_function() {
+    let body = r#"
+export fn f() -> Int {
+  let p = Pair(first: fn(x: Int) => x + 1, second: 1)
+  1
+}
+"#;
+    assert_has(
+        &one("functions", body),
+        "functions.lt",
+        "a nominal type cannot hold a function type argument",
+    );
+}
+
+#[test]
+fn an_unknown_annotated_container_reports_only_the_unknown_type() {
+    let body = r#"
+export fn f() -> Int {
+  let h: Option<Missing> = Some(fn(x: Int) => x + 1)
+  1
+}
+"#;
+    let messages = run(&one("functions", body), "functions.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0].contains("unknown type `Missing`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
 fn lambda_parameters_are_snake_case() {
     let body = r#"
 export fn f(xs: List<Int>) -> Int {
