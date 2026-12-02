@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- **Pesan error `for` menyebut `Set`**: `for` memang menerima `List`, `Set`, `Map`, dan `Dict`;
+  pesan error sekarang mencantumkan `Set` juga, bukan hanya `List`, `Map`, dan `Dict`.
 - **Nama lokal dicek `snake_case`**: `let Bad_Name = 2` tidak lagi lolos. Variabel `for`, parameter
   lambda, binding `match`, dan hasil destructuring kini memakai aturan yang sama dengan fungsi,
   binding package, field, dan parameter biasa.

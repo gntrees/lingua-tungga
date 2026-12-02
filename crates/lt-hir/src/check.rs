@@ -2054,7 +2054,8 @@ impl<'a> Checker<'a> {
                     span,
                 } => {
                     let iter_ty = self.check_expr(iter, None);
-                    // `for` walks a List's elements, a Map's keys, or a Dict's keys.
+                    // `for` walks a List's elements, a Set's elements, a Map's keys,
+                    // or a Dict's keys.
                     let element = match self.resolve_deep(&iter_ty) {
                         Ty::List(inner) => Some(*inner),
                         Ty::Map(key, _) => Some(*key),
@@ -2065,7 +2066,9 @@ impl<'a> Checker<'a> {
                             let other = self.display_ty(&other);
                             self.diag(
                                 iter.span(),
-                                format!("`for` needs a `List`, `Map`, or `Dict`, found `{other}`"),
+                                format!(
+                                    "`for` needs a `List`, `Set`, `Map`, or `Dict`, found `{other}`"
+                                ),
                             );
                             None
                         }

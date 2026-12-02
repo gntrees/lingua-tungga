@@ -215,6 +215,22 @@ export fn f() -> Int {
 }
 
 #[test]
+fn for_error_text_names_set() {
+    let body = r#"
+export fn f() -> Int {
+  for x in 1 {
+  }
+  0
+}
+"#;
+    assert_has(
+        &one("loops", body),
+        "loops.lt",
+        "`for` needs a `List`, `Set`, `Map`, or `Dict`",
+    );
+}
+
+#[test]
 fn lambda_parameters_are_snake_case() {
     let body = r#"
 export fn f(xs: List<Int>) -> Int {
