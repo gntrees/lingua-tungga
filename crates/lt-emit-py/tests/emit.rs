@@ -277,3 +277,30 @@ fn f(x: Int) -> Str {
     let module = find(&files, "gen/a.py");
     assert!(module.contains("return _lt.disp(x)"), "{module}");
 }
+
+#[test]
+fn a_named_catch_all_arm_keeps_the_body_at_the_binding_level() {
+    let body = r#"
+package a {
+
+export enum Color {
+  Red
+  Green
+}
+
+export fn pick(c: Color) -> Int {
+  match c {
+    Red => 1
+    other => 2
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("\n        return 2"),
+        "the arm body must sit at the binding's level: {module}"
+    );
+}

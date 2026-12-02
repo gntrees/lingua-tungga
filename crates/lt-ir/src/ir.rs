@@ -349,6 +349,9 @@ pub enum IrPattern {
         ty: Ty,
     },
     Struct {
+        /// The struct being destructured. A payload is stored as `any`, so the
+        /// emitters need it to cast before reading a field.
+        ty: Ty,
         /// Field name, its type, and the pattern that must hold for it.
         fields: Vec<(String, Ty, IrPattern)>,
     },

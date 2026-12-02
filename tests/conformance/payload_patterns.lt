@@ -1,0 +1,111 @@
+// Pattern shapes the emitters used to break on: a named catch-all arm and a
+// struct payload read from an enum variant.
+package payload_patterns {
+  export struct Point {
+    x: Int
+    y: Int
+  }
+
+  export enum Shape {
+    At(Point)
+    Nowhere
+  }
+
+  export enum Color {
+    Red
+    Green
+  }
+
+  export enum Kind {
+    K1
+    K2
+  }
+
+  export struct Holder {
+    kind: Kind
+  }
+
+  export struct HolderWithCount {
+    kind: Kind
+    n: Int
+  }
+
+  export struct Flags {
+    left: Kind
+    right: Kind
+  }
+
+  export fn counted(h: HolderWithCount) -> Int {
+    match h {
+      HolderWithCount { kind: Kind.K1, n } => n
+      HolderWithCount { kind: Kind.K2, n } => n + 10
+    }
+  }
+
+  export fn flags_of(f: Flags) -> Int {
+    match f {
+      Flags { left: Kind.K1, right: Kind.K2 } => 1
+      Flags { left: Kind.K2, right: Kind.K1 } => 2
+      _ => 0
+    }
+  }
+
+  export fn kind_of(h: Holder) -> Int {
+    match h {
+      Holder { kind: Kind.K1 } => 1
+      Holder { kind: Kind.K2 } => 2
+    }
+  }
+
+  export fn hue(c: Color) -> Int {
+    match c {
+      Red => 1
+      other => 2
+    }
+  }
+
+  export fn point_x(s: Shape) -> Int {
+    match s {
+      At(Point { x }) => x
+      Nowhere => 0
+    }
+  }
+
+  export fn wildcard(c: Color) -> Int {
+    match c {
+      Red => 1
+      _ => 2
+    }
+  }
+
+  test "wildcard arm" {
+    expect.eq(wildcard(Color.Red), 1)
+    expect.eq(wildcard(Color.Green), 2)
+  }
+
+  test "nested variant in a struct field" {
+    expect.eq(kind_of(Holder(kind: Kind.K1)), 1)
+    expect.eq(kind_of(Holder(kind: Kind.K2)), 2)
+  }
+
+  test "nested variant beside another field" {
+    expect.eq(counted(HolderWithCount(kind: Kind.K1, n: 3)), 3)
+    expect.eq(counted(HolderWithCount(kind: Kind.K2, n: 3)), 13)
+  }
+
+  test "two nested variant fields" {
+    expect.eq(flags_of(Flags(left: Kind.K1, right: Kind.K2)), 1)
+    expect.eq(flags_of(Flags(left: Kind.K2, right: Kind.K1)), 2)
+    expect.eq(flags_of(Flags(left: Kind.K1, right: Kind.K1)), 0)
+  }
+
+  test "named catch-all" {
+    expect.eq(hue(Color.Red), 1)
+    expect.eq(hue(Color.Green), 2)
+  }
+
+  test "struct payload" {
+    expect.eq(point_x(Shape.At(Point(x: 4, y: 5))), 4)
+    expect.eq(point_x(Shape.Nowhere), 0)
+  }
+}

@@ -56,7 +56,9 @@ fn export_name(name: &str) -> String {
 fn irrefutable(pattern: &IrPattern) -> bool {
     match pattern {
         IrPattern::Wildcard | IrPattern::Binding { .. } => true,
-        IrPattern::Struct { fields } => fields.iter().all(|(_, _, pattern)| irrefutable(pattern)),
+        IrPattern::Struct { fields, .. } => {
+            fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
+        }
         IrPattern::Variant { .. } => false,
     }
 }
@@ -64,7 +66,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
 fn pattern_depth(pattern: &IrPattern) -> usize {
     match pattern {
         IrPattern::Variant { args, .. } => args.iter().map(pattern_depth).max().unwrap_or(0) + 1,
-        IrPattern::Struct { fields } => fields
+        IrPattern::Struct { fields, .. } => fields
             .iter()
             .map(|(_, _, pattern)| pattern_depth(pattern))
             .max()
@@ -926,7 +928,7 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
                 }
-                IrPattern::Struct { fields } => {
+                IrPattern::Struct { fields, .. } => {
                     catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
                     lines.push(format!("{pad}if !{done} {{"));
                     let arm_vars = collect_used(&arm.body);
@@ -1058,12 +1060,19 @@ impl<'a> Emitter<'a> {
                 lines.extend(core);
                 lines
             }
-            IrPattern::Struct { fields } => {
+            IrPattern::Struct { ty, fields } => {
+                // A payload is stored as `any`, so a struct inside one needs the
+                // cast before its fields can be read.
+                let base = if from_any {
+                    self.cast(ty, value)
+                } else {
+                    value.to_string()
+                };
                 let mut inner = core;
                 for (name, _, pattern) in fields.iter().rev() {
                     inner = self.pattern_block_at(
                         pattern,
-                        &format!("{value}.{}", export_name(name)),
+                        &format!("{base}.{}", export_name(name)),
                         level,
                         used,
                         inner,

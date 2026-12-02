@@ -116,29 +116,26 @@ fn quote(value: &str) -> String {
 }
 
 /// Nested `if` levels a pattern needs (the body sits that much deeper).
-fn arm_args(pattern: &IrPattern) -> &[IrPattern] {
-    match pattern {
-        IrPattern::Variant { args, .. } => args,
-        _ => &[],
-    }
-}
-
 fn irrefutable(pattern: &IrPattern) -> bool {
     match pattern {
         IrPattern::Wildcard | IrPattern::Binding { .. } => true,
-        IrPattern::Struct { fields } => fields.iter().all(|(_, _, pattern)| irrefutable(pattern)),
+        IrPattern::Struct { fields, .. } => {
+            fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
+        }
         IrPattern::Variant { .. } => false,
     }
 }
 
-fn arm_depth(pattern: &IrPattern) -> usize {
+/// How many indent levels a pattern's blocks add. Blocks chain, so this is a
+/// sum, not a max: `Holder { kind: Kind.K1, n }` nests one `if` for `kind` and
+/// then binds `n` inside it.
+fn pattern_depth(pattern: &IrPattern) -> usize {
     match pattern {
-        IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0) + 1,
-        IrPattern::Struct { fields } => fields
+        IrPattern::Variant { args, .. } => 1 + args.iter().map(pattern_depth).sum::<usize>(),
+        IrPattern::Struct { fields, .. } => fields
             .iter()
-            .map(|(_, _, pattern)| arm_depth(pattern))
-            .max()
-            .unwrap_or(0),
+            .map(|(_, _, pattern)| pattern_depth(pattern))
+            .sum(),
         _ => 0,
     }
 }
@@ -148,7 +145,7 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
     match pattern {
         IrPattern::Binding { name, ty } => vec![(name.clone(), ty.clone())],
         IrPattern::Variant { args, .. } => args.iter().flat_map(pattern_bindings).collect(),
-        IrPattern::Struct { fields } => fields
+        IrPattern::Struct { fields, .. } => fields
             .iter()
             .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
             .collect(),
@@ -878,11 +875,12 @@ impl<'a> Emitter<'a> {
 
         let mut catch_all = false;
         for arm in arms {
-            let depth = arm_args(&arm.pattern)
-                .iter()
-                .map(arm_depth)
-                .max()
-                .unwrap_or(0);
+            // Variant arms add one `if` per payload level that `args` does not
+            // count; a struct arm's depth is already the nesting inside it.
+            let depth = match &arm.pattern {
+                IrPattern::Variant { args, .. } => args.iter().map(pattern_depth).sum::<usize>(),
+                other => pattern_depth(other),
+            };
             let guard_level = level + 1 + depth;
             let body_level = guard_level + usize::from(arm.guard.is_some());
             match &arm.pattern {
@@ -913,25 +911,33 @@ impl<'a> Emitter<'a> {
                         core = wrapped;
                     }
                     let mut inner = core;
+                    // A pattern nests inside the ones written before it, so a
+                    // later argument sits deeper by the depth of everything to
+                    // its left.
+                    let depths: Vec<usize> = args.iter().map(pattern_depth).collect();
+                    let mut before: usize = depths.iter().sum();
                     for index in (0..args.len()).rev() {
+                        before -= depths[index];
                         inner = self.pattern_block(
                             &args[index],
                             &format!("{binding}.values[{index}]"),
-                            level + 1,
+                            level + 1 + before,
                             &scope,
                             inner,
                         );
                     }
                     lines.extend(inner);
                 }
-                IrPattern::Struct { fields } => {
+                IrPattern::Struct { fields, .. } => {
                     catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
                     lines.push(format!("{pad}if not {done}:"));
                     let mut scope = std::collections::HashMap::new();
                     for (name, _) in pattern_bindings(&arm.pattern) {
                         scope.insert(name.clone(), self.declare(&name));
                     }
-                    let guard_level = level + 1;
+                    // A field pattern can nest a variant, which adds an `if`
+                    // level; the body must sit inside all of them.
+                    let guard_level = level + 1 + depth;
                     let body_level = guard_level + usize::from(arm.guard.is_some());
                     self.aliases.push(scope.clone());
                     let guard_frag = arm
@@ -951,11 +957,17 @@ impl<'a> Emitter<'a> {
                         core = wrapped;
                     }
                     let mut inner = core;
-                    for (name, _, pattern) in fields.iter().rev() {
+                    let depths: Vec<usize> = fields
+                        .iter()
+                        .map(|(_, _, pattern)| pattern_depth(pattern))
+                        .collect();
+                    let mut before: usize = depths.iter().sum();
+                    for (index, (name, _, pattern)) in fields.iter().enumerate().rev() {
+                        before -= depths[index];
                         inner = self.pattern_block(
                             pattern,
                             &format!("{binding}.{}", member(name)),
-                            level + 1,
+                            level + 1 + before,
                             &scope,
                             inner,
                         );
@@ -973,33 +985,33 @@ impl<'a> Emitter<'a> {
                     if let Some(guard) = &arm.guard {
                         lines.push(bind);
                         self.aliases.push(scope);
-                        let frag = self.expr(guard, level + 2);
-                        let body = self.block_lines(&arm.body, level + 3, tail);
+                        let frag = self.expr(guard, level + 1);
+                        let body = self.block_lines(&arm.body, level + 2, tail);
                         self.aliases.pop();
                         lines.extend(frag.prelude);
-                        lines.push(format!("{}if {}:", indent(level + 2), frag.code));
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
                         lines.extend(body);
-                        lines.push(format!("{}{} = True", indent(level + 3), done));
+                        lines.push(format!("{}{} = True", indent(level + 2), done));
                     } else {
                         lines.push(bind);
                         self.aliases.push(scope);
-                        lines.extend(self.block_lines(&arm.body, level + 2, tail));
+                        lines.extend(self.block_lines(&arm.body, level + 1, tail));
                         self.aliases.pop();
-                        lines.push(format!("{}{} = True", indent(level + 2), done));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
                     }
                 }
                 IrPattern::Wildcard => {
                     catch_all = true;
                     lines.push(format!("{pad}if not {done}:"));
                     if let Some(guard) = &arm.guard {
-                        let frag = self.expr(guard, level + 2);
+                        let frag = self.expr(guard, level + 1);
                         lines.extend(frag.prelude);
-                        lines.push(format!("{}if {}:", indent(level + 2), frag.code));
-                        lines.extend(self.indented_block(&arm.body, level + 3, tail));
-                        lines.push(format!("{}{} = True", indent(level + 3), done));
-                    } else {
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
                         lines.extend(self.indented_block(&arm.body, level + 2, tail));
                         lines.push(format!("{}{} = True", indent(level + 2), done));
+                    } else {
+                        lines.extend(self.indented_block(&arm.body, level + 1, tail));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
                     }
                 }
             }
@@ -1041,13 +1053,19 @@ impl<'a> Emitter<'a> {
                 lines.extend(core);
                 lines
             }
-            IrPattern::Struct { fields } => {
+            IrPattern::Struct { fields, .. } => {
+                let depths: Vec<usize> = fields
+                    .iter()
+                    .map(|(_, _, pattern)| pattern_depth(pattern))
+                    .collect();
                 let mut inner = core;
-                for (name, _, pattern) in fields.iter().rev() {
+                let mut before: usize = depths.iter().sum();
+                for (index, (name, _, pattern)) in fields.iter().enumerate().rev() {
+                    before -= depths[index];
                     inner = self.pattern_block(
                         pattern,
                         &format!("{value}.{}", member(name)),
-                        level,
+                        level + before,
                         scope,
                         inner,
                     );
@@ -1056,12 +1074,15 @@ impl<'a> Emitter<'a> {
             }
             IrPattern::Variant { variant, args } => {
                 let mut lines = vec![format!("{pad}if {value}.tag == {}:", quote(variant))];
+                let depths: Vec<usize> = args.iter().map(pattern_depth).collect();
                 let mut inner = core;
+                let mut before: usize = depths.iter().sum();
                 for index in (0..args.len()).rev() {
+                    before -= depths[index];
                     inner = self.pattern_block(
                         &args[index],
                         &format!("{value}.values[{index}]"),
-                        level + 1,
+                        level + 1 + before,
                         scope,
                         inner,
                     );

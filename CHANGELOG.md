@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Pola `match` yang diemisi ke Python dan Go**: arm catch-all bernama tidak lagi menghasilkan
+  indentasi Python yang salah, dan pola struct di dalam payload enum tidak lagi membaca field langsung
+  dari `any` di Go.
 - **Binding boleh dipakai sebelum dideklarasikan**: binding diperiksa menurut urutan dependensi, jadi
   `export fn read() -> Int { total }` dengan `let total = base + 1` di bawahnya diketik dengan benar,
   bukan `Error` yang menyatu dengan tipe apa pun. Siklus inisialisasi kini dilaporkan sebagai error.
