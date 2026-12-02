@@ -200,6 +200,64 @@ fn value_names_are_snake_case() {
 }
 
 #[test]
+fn local_names_are_snake_case() {
+    let body = r#"
+export fn f() -> Int {
+  let Bad_Name = 2
+  Bad_Name
+}
+"#;
+    assert_has(
+        &one("locals", body),
+        "locals.lt",
+        "variable `Bad_Name` must be `snake_case`",
+    );
+}
+
+#[test]
+fn lambda_parameters_are_snake_case() {
+    let body = r#"
+export fn f(xs: List<Int>) -> Int {
+  xs.map(fn(Bad_Name) => Bad_Name).len()
+}
+"#;
+    assert_has(
+        &one("locals", body),
+        "locals.lt",
+        "variable `Bad_Name` must be `snake_case`",
+    );
+}
+
+#[test]
+fn every_local_binding_route_checks_snake_case() {
+    let body = r#"
+export struct Point {
+  x: Int
+}
+
+export fn f(xs: List<Int>, o: Option<Int>, p: Point) -> Int {
+  let g = fn(Bad_Cb: Int) => Bad_Cb
+  let Point { x as Bad_Alias } = p
+  for Bad_For in xs {
+    let unused = Bad_For
+  }
+  match o {
+    Some(Bad_Match) => Bad_Match
+    None => 0
+  }
+}
+"#;
+    let messages = run(&one("locals", body), "locals.lt");
+    for name in ["Bad_Cb", "Bad_Alias", "Bad_For", "Bad_Match"] {
+        let expected = format!("variable `{name}` must be `snake_case`");
+        assert!(
+            messages.iter().any(|message| message.contains(&expected)),
+            "missing `{expected}` in {messages:#?}"
+        );
+    }
+}
+
+#[test]
 fn destructured_import_requires_export() {
     let files = [
         ("models.lt", pkg("models", "struct User {\n  name: Str\n}")),
