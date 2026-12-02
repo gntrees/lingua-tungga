@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Lambda di method bawaan punya tipe hasil sendiri**: `?` di dalam `xs.map(fn(x) => …)` tidak lagi
+  diperiksa terhadap tipe hasil fungsi yang membungkusnya, sehingga program yang dulu lolos lalu
+  menghasilkan Go tidak valid kini ditolak di checker.
 - **Fungsi ber-receiver hanya cocok bila tipe receiver-nya cocok**: `Box<Str>.show()` tidak lagi
   memanggil `fn show(b: Box<Int>)`, dan generik receiver diikat lewat unifikasi parameter pertama
   (`fn swap<X, Y>(p: Couple<Y, X>)`), bukan zip posisional.

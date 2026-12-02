@@ -1020,3 +1020,28 @@ export fn f(p: Duo<Int, Int>) -> Int {
 "#;
     assert_ok(&one("duo", body), "duo.lt");
 }
+
+#[test]
+fn a_builtin_lambda_has_its_own_result_type() {
+    let body = r#"
+export fn g(xs: List<Option<Int>>) -> Option<List<Int>> {
+  Some(xs.map(fn(x) => x?))
+}
+"#;
+    assert_has(&one("opt", body), "opt.lt", "as the lambda result");
+}
+
+#[test]
+fn return_inside_a_builtin_lambda_binds_its_own_result() {
+    let body = r#"
+export fn g(o: Option<Int>) -> Option<Int> {
+  o.and_then(fn(x) => {
+    if x < 0 {
+      return None
+    }
+    Some(x + 1)
+  })
+}
+"#;
+    assert_ok(&one("opt", body), "opt.lt");
+}

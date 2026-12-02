@@ -1781,6 +1781,16 @@ impl<'a> Checker<'a> {
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),
+                // `return None` inside a lambda is checked against the lambda's
+                // own, still unbound result variable; bind it to `Option<_>`.
+                // Any other unbound variable is a generic argument waiting for
+                // an annotation, and guessing here turns one error into several.
+                Some(Ty::Var(id))
+                    if self.in_lambda
+                        && matches!(self.resolve_deep(&self.ret), Ty::Var(ret) if ret == id) =>
+                {
+                    Ty::option(self.fresh())
+                }
                 Some(other) => {
                     let other = other.to_string();
                     self.diag(expr.span(), format!("expected `{other}`, found `None`"));
@@ -4322,11 +4332,32 @@ impl<'a> Checker<'a> {
         }
         let previous = self.in_lambda;
         self.in_lambda = true;
-        let result = match body {
+        // A builtin lambda has its own result type. Without this swap, `?` and
+        // `return` inside `xs.map(fn(x) => …)` were checked against the
+        // enclosing function and either passed wrongly or named the wrong type.
+        let ret = self.fresh();
+        let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
+        let body_ty = match body {
             LambdaBody::Expr(expr) => self.check_expr(expr, None),
             LambdaBody::Block(block) => self.check_block(block, None),
         };
+        self.ret = previous_ret;
         self.in_lambda = previous;
+        // Record the body type when it does not unify: recording the unbound
+        // result variable would let `finish` report "cannot infer this type" on
+        // top of the real error.
+        let result = if self.unify(&ret, &body_ty) {
+            self.resolve_deep(&ret)
+        } else {
+            let resolved = self.resolve_deep(&body_ty);
+            let expected = self.display_ty(&self.resolve_deep(&ret));
+            let actual = self.display_ty(&resolved);
+            self.diag(
+                *span,
+                format!("expected `{expected}` as the lambda result, found `{actual}`"),
+            );
+            resolved
+        };
         self.record_type(expr, &result);
         self.scopes.pop();
         Some(result)
