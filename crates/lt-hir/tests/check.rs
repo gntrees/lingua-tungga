@@ -983,3 +983,40 @@ export fn swapped(p: Couple<Int, Str>) -> Couple<Str, Int> {
 "#;
     assert_ok(&one("pair", body), "pair.lt");
 }
+
+#[test]
+fn a_plain_generic_function_is_not_a_receiver() {
+    let body = r#"
+export struct Point {
+  x: Int
+}
+
+export fn wrap<T>(v: T) -> List<T> {
+  [v]
+}
+
+export fn f(p: Point) -> List<Point> {
+  p.wrap()
+}
+"#;
+    assert_has(&one("point", body), "point.lt", "has no function `wrap`");
+}
+
+#[test]
+fn a_receiver_generic_may_be_inferred_from_a_later_argument() {
+    let body = r#"
+export struct Duo<A, B> {
+  first: A
+  second: B
+}
+
+export fn with_value<X, Y>(p: Duo<X, X>, other: Y) -> Y {
+  other
+}
+
+export fn f(p: Duo<Int, Int>) -> Int {
+  p.with_value(5)
+}
+"#;
+    assert_ok(&one("duo", body), "duo.lt");
+}
