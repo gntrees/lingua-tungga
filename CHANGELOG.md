@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **LSP memilih package yang benar dalam satu berkas**: hover, definition, highlight, completion, dan
+  rename sekarang memakai blok `package` yang memuat kursor, bukan modul pertama dengan path yang
+  sama. Package kedua dan seterusnya di satu berkas tidak lagi kehilangan fitur posisi.
 - **JSX `children` harus `List` bahkan saat kosong**: `<Label />` dengan `children: Str` tidak lagi
   lolos lalu menghasilkan `NewLabel("hello", lt.NewList([]any{}))` ke field string. Tipe field
   `children` sekarang diperiksa terlepas dari ada atau tidaknya child.

@@ -146,6 +146,101 @@ fn initializes_and_hovers_a_binding() {
 }
 
 #[test]
+fn position_features_work_in_the_second_package_of_a_file() {
+    let text = "package one {\n  export fn first(n: Int) -> Int { n + 2 }\n}\n\npackage two {\n  export fn second(n: Int) -> Int {\n    n + 1\n  }\n}\n";
+    let use_line = text
+        .lines()
+        .position(|line| line.contains("n + 1"))
+        .unwrap();
+    let use_col = text.lines().nth(use_line).unwrap().find('n').unwrap();
+    let param_line = text
+        .lines()
+        .position(|line| line.contains("fn second"))
+        .unwrap();
+    let param_col = text.lines().nth(param_line).unwrap().find("(n:").unwrap() + 1;
+    let mut expected = vec![
+        (param_line as u64, param_col as u64),
+        (use_line as u64, use_col as u64),
+    ];
+    expected.sort();
+
+    let responses = open_text("multi-package", text, |uri| {
+        let position = json!({"line": use_line, "character": use_col});
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/prepareRename", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri}, "position": position, "newName": "value"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 6, "method": "textDocument/documentHighlight", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 7, "method": "textDocument/completion", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+        ]
+    });
+
+    assert!(diagnostics(&responses).is_empty());
+    assert_eq!(response(&responses, 2)["contents"]["value"], json!("Int"));
+    let definition = response(&responses, 3);
+    assert_eq!(definition["range"]["start"]["line"], json!(param_line));
+    assert_eq!(definition["range"]["start"]["character"], json!(param_col));
+    assert_eq!(response(&responses, 4)["placeholder"], json!("n"));
+
+    let highlights = response(&responses, 6).as_array().unwrap();
+    let mut starts: Vec<(u64, u64)> = highlights
+        .iter()
+        .map(|highlight| {
+            (
+                highlight["range"]["start"]["line"].as_u64().unwrap(),
+                highlight["range"]["start"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    starts.sort();
+    assert_eq!(
+        starts, expected,
+        "only the parameter in package two: {highlights:?}"
+    );
+
+    let completions = response(&responses, 7)["items"].as_array().unwrap();
+    assert!(
+        completions
+            .iter()
+            .any(|item| item["label"] == json!("second")),
+        "completion must see the second package: {completions:?}"
+    );
+
+    let changes = &response(&responses, 5)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|changes| changes.values().next())
+        .and_then(Value::as_array)
+        .expect("rename edits");
+    assert_eq!(edits.len(), 2, "the parameter and its use: {changes}");
+    assert!(edits.iter().all(|edit| edit["newText"] == json!("value")));
+    let mut starts: Vec<(u64, u64)> = edits
+        .iter()
+        .map(|edit| {
+            (
+                edit["range"]["start"]["line"].as_u64().unwrap(),
+                edit["range"]["start"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    starts.sort();
+    assert_eq!(starts, expected, "no rename in package one: {changes}");
+}
+
+#[test]
 fn diagnostics_underline_the_offending_token() {
     let text =
         "package demo {\n  export fn f() -> Int {\n    let x: Int = \"nope\"\n    x\n  }\n}\n";
