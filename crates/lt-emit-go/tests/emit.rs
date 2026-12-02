@@ -74,6 +74,7 @@ export fn label(u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
+    Role.Guest => "guest"
   }
 }
 
@@ -313,4 +314,32 @@ fn generic_enum_constructors_declare_type_parameters() {
         module.contains("var MaybeBoxEmpty = lt.Variant{Tag: \"Empty\""),
         "{module}"
     );
+}
+
+#[test]
+fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
+    let body = r#"
+package a {
+
+export enum Color {
+  Red
+  Green
+}
+
+export fn pick(c: Color) -> Int {
+  match c {
+    Red => 1
+    other => 2
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        !module.contains(".(lt.Variant)"),
+        "a catch-all arm must not assert a non-interface value: {module}"
+    );
+    assert!(module.contains("other := __match1"), "{module}");
 }
