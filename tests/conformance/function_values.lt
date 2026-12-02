@@ -1,4 +1,6 @@
 // A named function used as a value, not called at the reference site.
+import function_values_extra { bump } "./function_values_extra.lt"
+
 package function_values {
   export fn apply<T>(f: fn(T) -> T, x: T) -> T {
     f(x)
@@ -11,4 +13,9 @@ package function_values {
   test "named function as an argument" {
     expect.eq(apply(inc, 1), 2)
   }
+
+  test "imported function as an argument" {
+    expect.eq(apply(bump, 1), 3)
+  }
+
 }
