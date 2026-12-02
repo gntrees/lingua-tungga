@@ -518,4 +518,9 @@ export fn run() -> Int {
     let files = emit(&[("lib.lt", lib), ("app.lt", app)], "app.lt", false);
     let module = find(&files, "gen/app/app.go");
     assert!(module.contains("m1.Bump(int64(1))"), "{module}");
+    let library = find(&files, "gen/s12lib/s12lib.go");
+    assert!(
+        library.contains("var Bump func(int64) int64 = Inc"),
+        "{library}"
+    );
 }

@@ -3598,8 +3598,8 @@ impl<'a> Checker<'a> {
         self.resolve_deep(&substitute(&decl.ret, &subst))
     }
 
-    /// `package.name(...)`: a function call, or struct construction when the
-    /// member is a type.
+    /// `package.name(...)`: a function call, a call through an exported binding
+    /// of function type, or struct construction when the member is a type.
     fn call_package_member(
         &mut self,
         module: ModuleId,
