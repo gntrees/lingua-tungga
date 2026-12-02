@@ -207,6 +207,7 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
                     IrLambdaBody::Block(block) => block_mentions(block, module),
                 }
         }
+        IrExpr::FnRef { module: target, .. } => *target == module,
         _ => false,
     }
 }

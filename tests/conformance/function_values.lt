@@ -1,0 +1,53 @@
+// A named function used as a value, not called at the reference site.
+import function_values_extra { bump } "./function_values_extra.lt"
+
+package function_values {
+  export enum Flag {
+    On(Str)
+    Off
+  }
+
+  export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+    f(x)
+  }
+
+  export fn inc(v: Int) -> Int {
+    v + 1
+  }
+
+  fn hidden(v: Int) -> Int {
+    v + 5
+  }
+
+  export fn label(v: Int) -> Str {
+    `fn ${v}`
+  }
+
+  export fn guarded(t: Flag) -> Str {
+    match t {
+      Flag.On(label) if label == "x" => label
+      Flag.On(other) => other
+      Flag.Off => "off"
+    }
+  }
+
+  test "named function as an argument" {
+    expect.eq(apply(inc, 1), 2)
+  }
+
+  test "non-exported function as a value" {
+    let g = hidden
+    expect.eq(g(1), 6)
+  }
+
+  test "an arm binding shadows a function in a guard" {
+    expect.eq(guarded(Flag.On("x")), "x")
+    expect.eq(guarded(Flag.On("y")), "y")
+    expect.eq(guarded(Flag.Off), "off")
+  }
+
+  test "imported function as an argument" {
+    expect.eq(apply(bump, 1), 3)
+  }
+
+}

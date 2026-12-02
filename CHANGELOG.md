@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **Fungsi bernama sebagai nilai memakai namanya sendiri**: `apply(inc, 1)` tidak lagi menghasilkan
+  `Apply(inc, …)` di Go, dan di Python/TypeScript referensi lintas package tidak lagi kehilangan
+  prefiks modul maupun prefiks `_` untuk fungsi non-ekspor. Reference fungsi kini punya node IR
+  sendiri sehingga setiap target memakai aturan penamaan yang sama dengan pemanggilan biasa.
 - **Pola `match` yang diemisi ke Python dan Go**: arm catch-all bernama tidak lagi menghasilkan
   indentasi Python yang salah, dan pola struct di dalam payload enum tidak lagi membaca field langsung
   dari `any` di Go.

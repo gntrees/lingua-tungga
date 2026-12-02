@@ -1,6 +1,6 @@
 //! Lowering: type-checked AST -> target-neutral IR.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, types::substitute, BindingInfo, EnumInfo, FnInfo, ModuleId, Program, StructInfo,
@@ -34,6 +34,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             lambda_floors: Vec::new(),
             captures: Vec::new(),
             pending: Vec::new(),
+            bound_names: Vec::new(),
         };
 
         let mut structs = Vec::new();
@@ -140,6 +141,9 @@ struct Lowerer<'a> {
     captures: Vec<HashMap<String, String>>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
+    /// Match-arm binding names currently in scope. A binding shadows a package
+    /// function with the same name; it is not a function value.
+    bound_names: Vec<HashSet<String>>,
 }
 
 fn destructured_module(program: &Program, module: ModuleId, name: &str) -> Option<ModuleId> {
@@ -844,11 +848,19 @@ impl<'a> Lowerer<'a> {
                 if self.scopes.iter().any(|scope| scope.contains_key(name)) {
                     let resolved = self.capture_reference(name);
                     IrExpr::Var(resolved)
+                } else if self.bound_names.iter().any(|names| names.contains(name)) {
+                    IrExpr::Var(name.clone())
                 } else if let Some((module, binding)) = self.binding_ref(name) {
                     IrExpr::BindingRef {
                         module,
                         name: binding.name.clone(),
                         ty: binding.ty.clone(),
+                    }
+                } else if let Some((module, decl)) = self.fn_ref(name) {
+                    IrExpr::FnRef {
+                        module,
+                        name: decl.name.clone(),
+                        ty: self.ty_of(expr),
                     }
                 } else {
                     IrExpr::Var(name.clone())
@@ -1531,6 +1543,11 @@ impl<'a> Lowerer<'a> {
 
         let mut lowered = Vec::new();
         for arm in arms {
+            // The arm's names shadow package functions while the body and guard
+            // are lowered: `match t { Tagged { label, .. } => `${label}` }`
+            // interpolates the binding, not a function `label`.
+            let names: HashSet<String> = ast_pattern_names(&arm.pattern).into_iter().collect();
+            self.bound_names.push(names);
             let body = match &arm.body {
                 MatchBody::Expr(expr) => {
                     let value = self.expr(expr);
@@ -1542,6 +1559,7 @@ impl<'a> Lowerer<'a> {
                 MatchBody::Block(block) => self.block(block),
             };
             let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
+            self.bound_names.pop();
             // An or-pattern is expanded into one arm per alternative, sharing the
             // body: the checker already proved every alternative binds the same
             // names with the same types.
@@ -1847,6 +1865,25 @@ impl<'a> Lowerer<'a> {
             strukt: class.name.clone(),
             args,
             ty,
+        }
+    }
+}
+
+/// Every name an arm pattern binds, as written in the source.
+fn ast_pattern_names(pattern: &Pattern) -> Vec<String> {
+    match pattern {
+        Pattern::Wildcard { .. } | Pattern::NoneLit { .. } => Vec::new(),
+        Pattern::Or { patterns, .. } => patterns.iter().flat_map(ast_pattern_names).collect(),
+        Pattern::Struct { fields, .. } => fields
+            .iter()
+            .flat_map(|(_, pattern)| ast_pattern_names(pattern))
+            .collect(),
+        Pattern::Variant { path, args, .. } => {
+            if path.len() == 1 && args.is_empty() {
+                vec![path[0].clone()]
+            } else {
+                args.iter().flat_map(ast_pattern_names).collect()
+            }
         }
     }
 }
