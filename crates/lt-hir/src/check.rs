@@ -1701,6 +1701,10 @@ impl<'a> Checker<'a> {
         let recorded = self.resolve_deep(&ty);
         self.types
             .insert((name_span.start, name_span.end), recorded);
+        // A declaration is also a reference to itself, so tooling can resolve
+        // it even when the local is never read.
+        self.refs
+            .insert(self.module, name_span, (self.module, name_span));
         let scope = self.scopes.last_mut().expect("a scope is always open");
         scope.insert(
             name.to_string(),
