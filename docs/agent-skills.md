@@ -56,6 +56,20 @@ Aturannya:
 
 Kalau nanti repo beralih ke PR, tiga yang terakhir itu layak ditinjau ulang.
 
+## Thread paralel
+
+Repo ini pernah dikerjakan beberapa sesi/thread sekaligus. Aturannya:
+
+- Sebelum commit, jalankan `git status --short` dan `git log --oneline -5`.
+  Commit hanya berkas yang **Anda** buat atau ubah di sesi ini.
+- Perubahan di working tree yang bukan milik Anda: jangan di-commit, jangan
+  di-stash, jangan di-discard. Laporkan dan biarkan pemiliknya menangani.
+- Jangan `push --force` ke `main`. Rebase hanya di branch sendiri, dengan
+  `--force-with-lease` terhadap head yang Anda amati.
+- Kalau muncul tag atau rilis yang tidak Anda buat, periksa
+  `git ls-remote --tags origin` dan `gh release view <tag>` sebelum
+  mempublikasikan apa pun — tag lokal belum tentu sudah di-push.
+
 ## Perawatan
 
 - Sumber asli: <https://github.com/t3dotgg/tstack/tree/main/skills>
