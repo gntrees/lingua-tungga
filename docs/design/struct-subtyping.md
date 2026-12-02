@@ -81,9 +81,12 @@ other field. Duplicate names in one struct are already a compile error, so:
   without colliding with metadata, because metadata lives at
   `users.table_info.columns` and the own field at `users.columns`;
 - if a database column is literally `table_info`, the generator must pick a
-  different embed field name (for example `table_info_`, `_table_info`, or
-  `metadata`). It has the complete column set, and there are infinitely many
-  valid snake_case names, so a fresh name always exists;
+  different embed field name. Pick a word that differs after the host naming
+  rules, not a variation of the same word: `table_info_` and `_table_info` both
+  export as `tableInfo`/`TableInfo`, so either would collide with a literal
+  column on the host side. `metadata` or `table_meta` are safe. It has the
+  complete column set, and there are infinitely many valid snake_case names, so
+  a fresh name always exists;
 - a field literally named `embed` is still legal: `embed: Str` is a field,
   while `embed x: T` is the marker. The parser distinguishes them by lookahead.
 

@@ -803,3 +803,82 @@ export fn call_it(t: TableInfo, u: UsersTable) -> TableInfo {
         "{messages:#?}"
     );
 }
+
+#[test]
+fn embed_does_not_widen_between_if_branches() {
+    let body = r#"
+export struct Base {
+  label: Str
+}
+
+export struct Derived {
+  embed base: Base
+  count: Int
+}
+
+export fn pick(flag: Bool) -> Base {
+  if flag { Base(label: "a") } else { Derived(base: Base(label: "b"), count: 1) }
+}
+"#;
+    assert_has(&one("pick", body), "pick.lt", "in this `else` branch");
+}
+
+#[test]
+fn embed_does_not_widen_between_match_arms() {
+    let body = r#"
+export struct Base {
+  label: Str
+}
+
+export struct Derived {
+  embed base: Base
+  count: Int
+}
+
+export enum Flag {
+  On
+  Off
+}
+
+export fn pick(flag: Flag) -> Base {
+  match flag {
+    Flag.On => Base(label: "a")
+    Flag.Off => Derived(base: Base(label: "b"), count: 1)
+  }
+}
+"#;
+    assert_has(&one("pick", body), "pick.lt", "in this match arm");
+}
+
+#[test]
+fn embed_allows_at_most_one_field() {
+    let body = r#"
+export struct Base {
+  label: Str
+}
+
+export struct Derived {
+  embed first: Base
+  embed second: Base
+}
+"#;
+    assert_has(
+        &one("tables", body),
+        "tables.lt",
+        "a struct can embed at most one field",
+    );
+}
+
+#[test]
+fn embed_cycles_are_an_error() {
+    let body = r#"
+export struct A {
+  embed b: B
+}
+
+export struct B {
+  embed a: A
+}
+"#;
+    assert_has(&one("cycle", body), "cycle.lt", "embed cycle");
+}

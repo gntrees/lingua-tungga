@@ -1922,7 +1922,7 @@ impl<'a> Checker<'a> {
             }
         };
         let index_ty = self.check_expr(index, Some(&expected));
-        self.expect(index.span(), &expected, &index_ty, " as an index");
+        self.expect_same(index.span(), &expected, &index_ty, " as an index");
         Ty::option(element)
     }
 
@@ -2046,12 +2046,12 @@ impl<'a> Checker<'a> {
             }
             Some(ast::ElseBranch::Block(block)) => {
                 let else_ty = self.check_block(block, None);
-                self.expect(block.span, &then_ty, &else_ty, " in this `else` branch");
+                self.expect_same(block.span, &then_ty, &else_ty, " in this `else` branch");
                 then_ty
             }
             Some(ast::ElseBranch::If(nested)) => {
                 let else_ty = self.check_expr(nested, None);
-                self.expect(nested.span(), &then_ty, &else_ty, " in this `else` branch");
+                self.expect_same(nested.span(), &then_ty, &else_ty, " in this `else` branch");
                 then_ty
             }
         }
@@ -2173,7 +2173,7 @@ impl<'a> Checker<'a> {
                 None => result = Some(body_ty),
                 Some(existing) => {
                     let existing = existing.clone();
-                    self.expect(
+                    self.expect_same(
                         arm.pattern.span(),
                         &existing,
                         &body_ty,
@@ -2726,7 +2726,7 @@ impl<'a> Checker<'a> {
                             };
                             let left = self.check_expr(items[0], None);
                             let right = self.check_expr(items[1], Some(&left));
-                            self.expect(items[1].span(), &left, &right, " in `ord.cmp`");
+                            self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
                             if contains_function(&left) {
                                 self.diag(span, "functions cannot be ordered".to_string());
                                 return Ty::Error;
@@ -3337,7 +3337,7 @@ impl<'a> Checker<'a> {
         self.require_value(span, &element);
         for inner in exprs {
             let actual = self.check_expr(inner, Some(&element));
-            self.expect(
+            self.expect_same(
                 inner.span(),
                 &element,
                 &actual,
@@ -4013,7 +4013,7 @@ impl<'a> Checker<'a> {
                 else {
                     return Ty::Error;
                 };
-                self.expect(
+                self.expect_same(
                     items[1].span(),
                     &accumulator,
                     &result,

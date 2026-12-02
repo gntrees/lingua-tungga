@@ -10,8 +10,12 @@
   tetap field milik `users`, sedangkan metadata tetap di `users.table_info`. Di IR coercion
   diturunkan menjadi akses field biasa (`users.tableInfo` / `users.table_info` / `users.TableInfo`)
   sehingga TypeScript, Python, dan Go tetap statis, tanpa interface atau dispatch dinamis.
-  Konstruksi tetap named-arg dan `Eq`/`Ord`/`Display` mengikuti daftar field biasa. Desain:
-  [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
+  Konstruksi tetap named-arg dan `Eq`/`Ord`/`Display` mengikuti daftar field biasa.
+  Widening hanya berlaku di posisi yang lowering-nya memproyeksikan field: argumen fungsi,
+  binding beranotasi, `return`, nilai field struct, dan elemen list/dict. Di posisi lain
+  (cabang `if`/`match`, kunci index, `ord.cmp`, nilai tagged template, hasil `fold`) tetap
+  compile error, karena di sana proyeksi tidak bisa disisipkan dan kode host akan salah tipe.
+  Desain: [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
 
 ## 0.5.5 — 2026-12-02
 

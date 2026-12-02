@@ -41,6 +41,10 @@ package struct_embed {
     Select(sql: `${s.sql}SELECT ${names} FROM ${t.name}`)
   }
 
+  export fn as_table(u: UsersTable) -> TableInfo {
+    u
+  }
+
   test "embedded metadata satisfies the base parameter" {
     let users = UsersTable(
       table_info: TableInfo(
@@ -75,5 +79,19 @@ package struct_embed {
     )
     expect.eq(a, b)
     expect.true(a.to_string().starts_with("UsersTable(table_info: TableInfo("))
+  }
+
+  test "annotated bindings, returns and list elements widen and keep base fields readable" {
+    let users = UsersTable(
+      table_info: TableInfo(name: "users", schema: None, alias: None, columns: []),
+      id: IntColumn(name: "id", sql_type: "int"),
+      name: StrColumn(name: "name", sql_type: "text"),
+      columns: StrColumn(name: "columns", sql_type: "text"),
+    )
+    let info: TableInfo = users
+    let all: List<TableInfo> = [users]
+    expect.eq(info.name, "users")
+    expect.eq(all[0], Some(users.table_info))
+    expect.eq(as_table(users).name, "users")
   }
 }
