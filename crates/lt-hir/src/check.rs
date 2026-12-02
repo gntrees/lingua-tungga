@@ -1218,6 +1218,49 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Bind the generics of `pattern` to the types in `actual`.
+    ///
+    /// A receiver function is found by name, so its first parameter has to be
+    /// unified before the call: `fn swap<X, Y>(p: Pair<Y, X>)` on
+    /// `Pair<Int, Str>` means `Y = Int`, `X = Str`, not a positional zip.
+    fn match_generics(&mut self, pattern: &Ty, actual: &Ty, subst: &mut Subst) -> bool {
+        let pattern = self.resolve_deep(pattern);
+        let actual = self.resolve_deep(actual);
+        match (&pattern, &actual) {
+            (Ty::Generic(name), _) => match subst.get(name) {
+                Some(bound) => self.unify(bound, &actual),
+                None => {
+                    subst.insert(name.clone(), actual.clone());
+                    true
+                }
+            },
+            (Ty::List(a), Ty::List(b))
+            | (Ty::Set(a), Ty::Set(b))
+            | (Ty::Option(a), Ty::Option(b))
+            | (Ty::Dict(a), Ty::Dict(b)) => self.match_generics(a, b, subst),
+            (Ty::Map(a1, a2), Ty::Map(b1, b2)) | (Ty::Result(a1, a2), Ty::Result(b1, b2)) => {
+                self.match_generics(a1, b1, subst) && self.match_generics(a2, b2, subst)
+            }
+            (Ty::Fn(p1, r1), Ty::Fn(p2, r2)) => {
+                p1.len() == p2.len()
+                    && p1
+                        .iter()
+                        .zip(p2)
+                        .all(|(x, y)| self.match_generics(x, y, subst))
+                    && self.match_generics(r1, r2, subst)
+            }
+            (Ty::Named(n1, a1), Ty::Named(n2, a2)) => {
+                n1 == n2
+                    && a1.len() == a2.len()
+                    && a1
+                        .iter()
+                        .zip(a2)
+                        .all(|(x, y)| self.match_generics(x, y, subst))
+            }
+            _ => self.unify(&pattern, &actual),
+        }
+    }
+
     /// A declared `embed` field allows exactly its instantiated field type:
     /// `D` (with `embed f: B`) is assignable to `B`, and to nothing else. No
     /// transitivity, no covariance, no structural inference.
@@ -3172,7 +3215,7 @@ impl<'a> Checker<'a> {
         &mut self,
         decl: &FnInfo,
         receiver: &Ty,
-        type_args: &[Ty],
+        subst: &Subst,
         args: &ast::Args,
         span: Span,
     ) -> Ty {
@@ -3192,15 +3235,8 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
 
-        let subst: Subst = decl
-            .generics
-            .iter()
-            .cloned()
-            .zip(type_args.iter().cloned())
-            .collect();
-
         for (item, (param_name, param_ty, _)) in items.iter().zip(decl.params.iter().skip(1)) {
-            let expected = substitute(param_ty, &subst);
+            let expected = substitute(param_ty, subst);
             let actual = self.check_expr(item, Some(&expected));
             self.expect(
                 item.span(),
@@ -3211,7 +3247,7 @@ impl<'a> Checker<'a> {
         }
 
         let _ = receiver;
-        self.resolve_deep(&substitute(&decl.ret, &subst))
+        self.resolve_deep(&substitute(&decl.ret, subst))
     }
 
     fn call_method(&mut self, receiver: &Ty, name: &str, args: &ast::Args, span: Span) -> Ty {
@@ -3219,22 +3255,24 @@ impl<'a> Checker<'a> {
 
         // Receiver function declared in the package that owns the type. Like a
         // plain call, it is only visible outside its package when exported.
-        let receiver_fn = match &receiver_ty {
-            Ty::Named(type_name, _) => self
-                .program
-                .find_fn(type_name.module, name)
-                .filter(|decl| {
-                    (decl.is_export || type_name.module == self.module)
-                        && decl.params.first().is_some_and(|(_, ty, _)| match ty {
-                            Ty::Named(first, _) => {
-                                first.module == type_name.module && first.name == type_name.name
-                            }
-                            _ => false,
-                        })
-                })
-                .cloned(),
-            _ => None,
-        };
+        // The receiver must unify with the first parameter, generics included:
+        // matching the name alone lets `Box<Str>` call `fn show(b: Box<Int>)`.
+        let mut receiver_fn: Option<(FnInfo, Subst)> = None;
+        if let Ty::Named(type_name, _) = &receiver_ty {
+            if let Some(decl) = self.program.find_fn(type_name.module, name) {
+                let decl = decl.clone();
+                let visible = decl.is_export || type_name.module == self.module;
+                if visible {
+                    if let Some((_, param_ty, _)) = decl.params.first() {
+                        let first = self.resolve_deep(param_ty);
+                        let mut subst = Subst::new();
+                        if self.match_generics(&first, &receiver_ty, &mut subst) {
+                            receiver_fn = Some((decl, subst));
+                        }
+                    }
+                }
+            }
+        }
 
         if receiver_fn.is_none() {
             if let Ty::Named(type_name, _) = &receiver_ty {
@@ -3274,12 +3312,8 @@ impl<'a> Checker<'a> {
             return Ty::Str;
         }
 
-        if let Some(decl) = receiver_fn {
-            let type_args = match &receiver_ty {
-                Ty::Named(_, args) => args.clone(),
-                _ => Vec::new(),
-            };
-            return self.call_receiver_fn(&decl, &receiver_ty, &type_args, args, span);
+        if let Some((decl, subst)) = receiver_fn {
+            return self.call_receiver_fn(&decl, &receiver_ty, &subst, args, span);
         }
 
         if let Ty::Named(type_name, _) = &receiver_ty {

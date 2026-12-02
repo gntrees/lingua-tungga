@@ -946,3 +946,40 @@ export fn f(o: Option<Int>) -> Int {
 "#;
     assert_ok(&one("opt", body), "opt.lt");
 }
+
+#[test]
+fn a_receiver_must_match_the_receiver_type() {
+    let body = r#"
+export struct Box<T> {
+  v: T
+}
+
+export fn show(b: Box<Int>) -> Str {
+  "int"
+}
+
+export fn g(b: Box<Str>) -> Str {
+  b.show()
+}
+"#;
+    assert_has(&one("box", body), "box.lt", "has no function `show`");
+}
+
+#[test]
+fn receiver_generics_follow_the_parameter_order() {
+    let body = r#"
+export struct Couple<A, B> {
+  first: A
+  second: B
+}
+
+export fn swap<X, Y>(p: Couple<Y, X>) -> Couple<X, Y> {
+  Couple(first: p.second, second: p.first)
+}
+
+export fn swapped(p: Couple<Int, Str>) -> Couple<Str, Int> {
+  p.swap()
+}
+"#;
+    assert_ok(&one("pair", body), "pair.lt");
+}
