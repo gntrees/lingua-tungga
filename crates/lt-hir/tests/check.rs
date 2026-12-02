@@ -1230,3 +1230,43 @@ export fn get() -> Int {
 "#;
     assert_ok(&one("pattern", body), "pattern.lt");
 }
+
+#[test]
+fn a_local_enum_shadows_the_prelude() {
+    let body = r#"
+export enum Value {
+  Num(Int)
+  Text(Str)
+}
+
+export fn make() -> Value {
+  Value.Num(1)
+}
+
+export fn number(v: Value) -> Int {
+  match v {
+    Value.Num(n) => n
+    Value.Text(_) => 0
+  }
+}
+"#;
+    assert_ok(&one("local", body), "local.lt");
+}
+
+#[test]
+fn a_local_struct_shadows_the_prelude() {
+    let body = r#"
+export struct Pair {
+  first: Int
+}
+
+export fn make() -> Pair {
+  Pair(first: 1)
+}
+
+export fn first(p: Pair) -> Int {
+  p.first
+}
+"#;
+    assert_ok(&one("local", body), "local.lt");
+}

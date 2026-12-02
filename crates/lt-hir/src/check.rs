@@ -1676,22 +1676,9 @@ impl<'a> Checker<'a> {
     }
 
     /// Look up a struct visible from this module: local first, then a
-    /// destructured import, then a `package.Type` qualifier is handled by the
-    /// caller.
+    /// destructured import, then the prelude. A `package.Type` qualifier is
+    /// handled by the caller.
     fn struct_ref(&self, name: &str) -> Option<(&'a StructInfo, TypeName)> {
-        if let Some(module) = self.program.prelude() {
-            if let Some(decl) = self.program.find_struct(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
-            }
-        }
         let program = self.program;
         if let Some(decl) = program.find_struct(self.module, name) {
             return Some((
@@ -1715,12 +1702,34 @@ impl<'a> Checker<'a> {
                 }
             }
         }
+        if let Some(module) = program.prelude() {
+            if let Some(decl) = program.find_struct(module, name) {
+                if decl.is_export {
+                    return Some((
+                        decl,
+                        TypeName {
+                            module,
+                            name: name.to_string(),
+                        },
+                    ));
+                }
+            }
+        }
         None
     }
 
     fn enum_ref(&self, name: &str) -> Option<(&'a EnumInfo, TypeName)> {
         let program = self.program;
-        if let Some(module) = program.prelude() {
+        if let Some(decl) = program.find_enum(self.module, name) {
+            return Some((
+                decl,
+                TypeName {
+                    module: self.module,
+                    name: name.to_string(),
+                },
+            ));
+        }
+        if let Some(module) = destructured_module(program, self.module, name) {
             if let Some(decl) = program.find_enum(module, name) {
                 if decl.is_export {
                     return Some((
@@ -1733,16 +1742,7 @@ impl<'a> Checker<'a> {
                 }
             }
         }
-        if let Some(decl) = program.find_enum(self.module, name) {
-            return Some((
-                decl,
-                TypeName {
-                    module: self.module,
-                    name: name.to_string(),
-                },
-            ));
-        }
-        if let Some(module) = destructured_module(program, self.module, name) {
+        if let Some(module) = program.prelude() {
             if let Some(decl) = program.find_enum(module, name) {
                 if decl.is_export {
                     return Some((
