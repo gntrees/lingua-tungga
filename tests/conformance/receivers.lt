@@ -1,0 +1,30 @@
+// Receiver functions: sugar, generics bound from the receiver, and generics
+// bound from a later argument.
+package receivers {
+  export struct Couple<A, B> {
+    first: A
+    second: B
+  }
+
+  export fn swap<X, Y>(p: Couple<Y, X>) -> Couple<X, Y> {
+    Couple(first: p.second, second: p.first)
+  }
+
+  export fn with_value<X, Y>(p: Couple<X, X>, other: Y) -> Y {
+    other
+  }
+
+  export fn label(p: Couple<Int, Str>) -> Str {
+    let flipped = p.swap()
+    `flipped ${flipped.first} ${flipped.second}`
+  }
+
+  test "generics follow the receiver" {
+    expect.eq(label(Couple(first: 1, second: "a")), "flipped a 1")
+  }
+
+  test "a later argument binds the rest" {
+    let p = Couple(first: 1, second: 2)
+    expect.eq(p.with_value(7), 7)
+  }
+}

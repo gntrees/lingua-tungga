@@ -946,3 +946,77 @@ export fn f(o: Option<Int>) -> Int {
 "#;
     assert_ok(&one("opt", body), "opt.lt");
 }
+
+#[test]
+fn a_receiver_must_match_the_receiver_type() {
+    let body = r#"
+export struct Box<T> {
+  v: T
+}
+
+export fn show(b: Box<Int>) -> Str {
+  "int"
+}
+
+export fn g(b: Box<Str>) -> Str {
+  b.show()
+}
+"#;
+    assert_has(&one("box", body), "box.lt", "has no function `show`");
+}
+
+#[test]
+fn receiver_generics_follow_the_parameter_order() {
+    let body = r#"
+export struct Couple<A, B> {
+  first: A
+  second: B
+}
+
+export fn swap<X, Y>(p: Couple<Y, X>) -> Couple<X, Y> {
+  Couple(first: p.second, second: p.first)
+}
+
+export fn swapped(p: Couple<Int, Str>) -> Couple<Str, Int> {
+  p.swap()
+}
+"#;
+    assert_ok(&one("pair", body), "pair.lt");
+}
+
+#[test]
+fn a_plain_generic_function_is_not_a_receiver() {
+    let body = r#"
+export struct Point {
+  x: Int
+}
+
+export fn wrap<T>(v: T) -> List<T> {
+  [v]
+}
+
+export fn f(p: Point) -> List<Point> {
+  p.wrap()
+}
+"#;
+    assert_has(&one("point", body), "point.lt", "has no function `wrap`");
+}
+
+#[test]
+fn a_receiver_generic_may_be_inferred_from_a_later_argument() {
+    let body = r#"
+export struct Duo<A, B> {
+  first: A
+  second: B
+}
+
+export fn with_value<X, Y>(p: Duo<X, X>, other: Y) -> Y {
+  other
+}
+
+export fn f(p: Duo<Int, Int>) -> Int {
+  p.with_value(5)
+}
+"#;
+    assert_ok(&one("duo", body), "duo.lt");
+}

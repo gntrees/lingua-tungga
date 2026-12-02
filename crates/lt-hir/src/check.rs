@@ -3171,8 +3171,7 @@ impl<'a> Checker<'a> {
     fn call_receiver_fn(
         &mut self,
         decl: &FnInfo,
-        receiver: &Ty,
-        type_args: &[Ty],
+        subst: &Subst,
         args: &ast::Args,
         span: Span,
     ) -> Ty {
@@ -3192,15 +3191,8 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
 
-        let subst: Subst = decl
-            .generics
-            .iter()
-            .cloned()
-            .zip(type_args.iter().cloned())
-            .collect();
-
         for (item, (param_name, param_ty, _)) in items.iter().zip(decl.params.iter().skip(1)) {
-            let expected = substitute(param_ty, &subst);
+            let expected = substitute(param_ty, subst);
             let actual = self.check_expr(item, Some(&expected));
             self.expect(
                 item.span(),
@@ -3210,8 +3202,40 @@ impl<'a> Checker<'a> {
             );
         }
 
-        let _ = receiver;
-        self.resolve_deep(&substitute(&decl.ret, &subst))
+        self.resolve_deep(&substitute(&decl.ret, subst))
+    }
+
+    /// The substitution that makes `decl` a receiver function for `receiver`.
+    ///
+    /// The first parameter has to name the receiver's type, and its generics are
+    /// instantiated fresh before unifying, so `fn show(b: Box<Int>)` does not
+    /// answer `Box<Str>.show()` while `fn swap<X, Y>(p: Couple<Y, X>)` still
+    /// binds `X` and `Y` from the receiver. Generics that only appear later are
+    /// left fresh for the argument check to bind.
+    fn receiver_subst(
+        &mut self,
+        decl: &FnInfo,
+        receiver: &Ty,
+        type_name: &TypeName,
+    ) -> Option<Subst> {
+        let subst: Subst = decl
+            .generics
+            .iter()
+            .cloned()
+            .map(|generic| (generic, self.fresh()))
+            .collect();
+        let (_, param_ty, _) = decl.params.first()?;
+        let head = self.resolve_deep(&substitute(param_ty, &subst));
+        // A declaration whose first parameter failed to resolve is already
+        // reported once; do not add a second "has no function" error on top.
+        if head.is_error() {
+            return Some(subst);
+        }
+        match &head {
+            Ty::Named(name, _) if name == type_name => {}
+            _ => return None,
+        }
+        self.unify(&head, receiver).then_some(subst)
     }
 
     fn call_method(&mut self, receiver: &Ty, name: &str, args: &ast::Args, span: Span) -> Ty {
@@ -3219,29 +3243,36 @@ impl<'a> Checker<'a> {
 
         // Receiver function declared in the package that owns the type. Like a
         // plain call, it is only visible outside its package when exported.
-        let receiver_fn = match &receiver_ty {
-            Ty::Named(type_name, _) => self
-                .program
-                .find_fn(type_name.module, name)
-                .filter(|decl| {
-                    (decl.is_export || type_name.module == self.module)
-                        && decl.params.first().is_some_and(|(_, ty, _)| match ty {
-                            Ty::Named(first, _) => {
-                                first.module == type_name.module && first.name == type_name.name
-                            }
-                            _ => false,
-                        })
-                })
-                .cloned(),
-            _ => None,
-        };
+        // The receiver must unify with the first parameter, generics included:
+        // matching the name alone lets `Box<Str>` call `fn show(b: Box<Int>)`.
+        let mut receiver_fn: Option<(FnInfo, Subst)> = None;
+        if let Ty::Named(type_name, _) = &receiver_ty {
+            if let Some(decl) = self.program.find_fn(type_name.module, name) {
+                let decl = decl.clone();
+                let visible = decl.is_export || type_name.module == self.module;
+                if visible {
+                    if let Some(subst) = self.receiver_subst(&decl, &receiver_ty, type_name) {
+                        receiver_fn = Some((decl, subst));
+                    }
+                }
+            }
+        }
 
         if receiver_fn.is_none() {
             if let Ty::Named(type_name, _) = &receiver_ty {
-                let hidden = self
-                    .program
-                    .find_fn(type_name.module, name)
-                    .filter(|decl| !decl.is_export && type_name.module != self.module);
+                let hidden = self.program.find_fn(type_name.module, name).cloned();
+                let hidden =
+                    hidden.filter(|decl| !decl.is_export && type_name.module != self.module);
+                let hidden = match hidden {
+                    Some(decl)
+                        if self
+                            .receiver_subst(&decl, &receiver_ty, type_name)
+                            .is_some() =>
+                    {
+                        Some(decl)
+                    }
+                    _ => None,
+                };
                 if let Some(decl) = hidden {
                     let package = self.program.modules[type_name.module].name.clone();
                     self.diag(
@@ -3274,12 +3305,8 @@ impl<'a> Checker<'a> {
             return Ty::Str;
         }
 
-        if let Some(decl) = receiver_fn {
-            let type_args = match &receiver_ty {
-                Ty::Named(_, args) => args.clone(),
-                _ => Vec::new(),
-            };
-            return self.call_receiver_fn(&decl, &receiver_ty, &type_args, args, span);
+        if let Some((decl, subst)) = receiver_fn {
+            return self.call_receiver_fn(&decl, &subst, args, span);
         }
 
         if let Ty::Named(type_name, _) = &receiver_ty {

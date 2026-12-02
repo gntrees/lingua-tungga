@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Fungsi ber-receiver hanya cocok bila tipe receiver-nya cocok**: `Box<Str>.show()` tidak lagi
+  memanggil `fn show(b: Box<Int>)`, dan generik receiver diikat lewat unifikasi parameter pertama
+  (`fn swap<X, Y>(p: Couple<Y, X>)`), bukan zip posisional.
 - **`match` dengan payload wildcard tidak lagi dianggap eksklusif**: `match o { Some(_) => 1 }`
   atas `Option<Int>` sekarang ditolak dengan `missing None`, bukan diterima lalu panic saat
   runtime. Arm catch-all bernama (`other => …`) juga tidak lagi menghasilkan type assertion Go
