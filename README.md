@@ -15,8 +15,8 @@ export fn format(p: Price) -> Str {
 }
 ```
 
-Rilis dibangun lokal (`./scripts/release.sh v0.6.1 --publish`) — lihat
-[docs/release.md](docs/release.md).
+Rilis dibangun lokal, lewat PR dua fase (`./scripts/release.sh v0.7.0` lalu
+`--finish` setelah merge) — lihat [docs/release.md](docs/release.md).
 
 Pasang compiler (tanpa Rust, binary rilis + verifikasi checksum):
 
@@ -105,7 +105,7 @@ Lingua Tungga tidak punya runtime sendiri, tidak punya UI, tidak punya `main`, d
 ```sh
 ./scripts/check.sh          # fmt + clippy + test (yang dijalankan CI tiap push)
 ./scripts/check.sh --full   # + conformance tiga target + playground
-./scripts/release.sh v0.6.1 # build rilis lokal (lihat docs/release.md)
+./scripts/release.sh v0.6.1 # bump + buka PR rilis (lihat docs/release.md)
 ```
 
 Pembagian beban: CI per-push hanya ubuntu + target TypeScript; matriks penuh
