@@ -909,3 +909,40 @@ export fn outer() -> Result<Int, Base> {
         "as the error type of this method",
     );
 }
+
+#[test]
+fn payload_wildcard_does_not_close_a_match() {
+    let body = r#"
+export fn f(o: Option<Int>) -> Int {
+  match o {
+    Some(_) => 1
+  }
+}
+"#;
+    assert_has(&one("opt", body), "opt.lt", "not exhaustive");
+}
+
+#[test]
+fn nested_payload_pattern_does_not_close_a_match() {
+    let body = r#"
+export fn f(o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(None) => 1
+  }
+}
+"#;
+    assert_has(&one("nested", body), "nested.lt", "not exhaustive");
+}
+
+#[test]
+fn payload_wildcard_still_covers_its_variant() {
+    let body = r#"
+export fn f(o: Option<Int>) -> Int {
+  match o {
+    Some(_) => 1
+    None => 0
+  }
+}
+"#;
+    assert_ok(&one("opt", body), "opt.lt");
+}

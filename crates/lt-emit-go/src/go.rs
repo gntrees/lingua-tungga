@@ -958,13 +958,12 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
                 }
-                IrPattern::Binding { name, ty } => {
+                IrPattern::Binding { name, .. } => {
                     catch_all = true;
-                    let cast = self.cast(ty, &binding);
                     lines.push(format!("{pad}if !{done} {{"));
                     let local = local_name(name);
                     let arm_vars = collect_used(&arm.body);
-                    lines.push(format!("{}{} := {}", indent(level + 1), local, cast));
+                    lines.push(format!("{}{} := {}", indent(level + 1), local, binding));
                     if !arm_vars.contains(name) {
                         lines.push(format!("{}_ = {}", indent(level + 1), local));
                     }

@@ -78,6 +78,7 @@ export fn label(u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
+    Role.Guest => "guest"
   }
 }
 

@@ -2329,13 +2329,15 @@ impl<'a> Checker<'a> {
                             ),
                         );
                     }
-                    let mut wildcard = false;
+                    // A payload is matched on its own: a wildcard there says the
+                    // arm accepts any payload of this variant, not that the arm
+                    // covers the other variants. Its own coverage list is
+                    // therefore discarded, and the arm never closes the match.
+                    let mut payload_covered: Vec<String> = Vec::new();
                     for (pattern, payload_ty) in args.iter().zip(payload.iter()) {
-                        if self.bind_pattern(pattern, payload_ty, bindings, covered) {
-                            wildcard = true;
-                        }
+                        self.bind_pattern(pattern, payload_ty, bindings, &mut payload_covered);
                     }
-                    wildcard
+                    false
                 } else if path.len() == 1 && args.is_empty() {
                     // A bare name inside a pattern binds the matched value.
                     bindings.push((name, ty.clone()));

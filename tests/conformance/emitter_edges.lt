@@ -57,6 +57,7 @@ package emitter_edges {
   fn unused_binding(shape: Shape) -> Str {
     match shape {
       Shape.Circle(_) => "circle"
+      Shape.Square(_) => "square"
       Shape.Named(label, _) => label
     }
   }
