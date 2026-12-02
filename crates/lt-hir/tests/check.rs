@@ -1150,3 +1150,62 @@ let base = 10
         .collect();
     assert_eq!(types, ["Int", "Int"], "both bindings must be fully typed");
 }
+
+#[test]
+fn a_struct_pattern_field_name_does_not_shadow_a_binding() {
+    let body = r#"
+export struct Point {
+  x: Int
+  y: Int
+}
+
+let x = 10
+let p = Point(x: 1, y: 2)
+let total = match p {
+  Point { x: y } => x + y
+}
+
+export fn get() -> Int {
+  total
+}
+"#;
+    let files = one("pattern", body);
+    let mut loader = MapLoader::new();
+    for (path, source) in &files {
+        loader.add(path, source);
+    }
+    let out = check_entries(&[PathBuf::from("pattern.lt")], &mut loader);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let total = out.program.modules[0]
+        .bindings
+        .iter()
+        .find(|binding| binding.name == "total")
+        .expect("total binding");
+    assert_eq!(total.ty.to_string(), "Int");
+}
+
+#[test]
+fn a_self_referential_binding_is_a_cycle() {
+    let body = r#"
+let a = a + 1
+
+export fn get() -> Int {
+  a
+}
+"#;
+    assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
+}
+
+#[test]
+fn a_binding_downstream_of_a_cycle_says_so() {
+    let body = r#"
+let a: Int = b + 1
+let b: Int = a + 1
+let dependent: Int = a + 10
+"#;
+    assert_has(
+        &one("cycle", body),
+        "cycle.lt",
+        "depends on an initialization cycle",
+    );
+}

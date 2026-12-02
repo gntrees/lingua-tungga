@@ -986,6 +986,9 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
 /// unknown type).
 struct IdentScan {
     found: HashSet<String>,
+    /// `(qualifier, member)` for `pkg.member`, so a package-qualified binding
+    /// still counts as a dependency.
+    qualified: Vec<(String, String)>,
     scopes: Vec<HashSet<String>>,
 }
 
@@ -993,6 +996,7 @@ impl IdentScan {
     fn new() -> Self {
         Self {
             found: HashSet::new(),
+            qualified: Vec::new(),
             scopes: Vec::new(),
         }
     }
@@ -1037,8 +1041,8 @@ impl IdentScan {
             }
             ast::Stmt::LetDestructure { fields, value, .. } => {
                 self.expr(value);
-                for (_, alias) in fields {
-                    self.declare(alias.as_deref().unwrap_or(""));
+                for (field, alias) in fields {
+                    self.declare(alias.as_deref().unwrap_or(field));
                 }
             }
             ast::Stmt::Assign { value, .. } => self.expr(value),
@@ -1074,8 +1078,10 @@ impl IdentScan {
                 }
             }
             ast::Pattern::Struct { fields, .. } => {
-                for (field, pattern) in fields {
-                    names.push(field.clone());
+                // Only what the inner pattern binds. The field name on the left
+                // of `x: y` is not a binding, so it must not shadow a package
+                // binding the initializer still reads.
+                for (_, pattern) in fields {
                     self.pattern(pattern, names);
                 }
             }
@@ -1127,7 +1133,15 @@ impl IdentScan {
                     }
                 }
             }
-            ast::Expr::Field { base, .. } => self.expr(base),
+            ast::Expr::Field { base, name, .. } => {
+                if let ast::Expr::Ident {
+                    name: qualifier, ..
+                } = base.as_ref()
+                {
+                    self.qualified.push((qualifier.clone(), name.clone()));
+                }
+                self.expr(base);
+            }
             ast::Expr::Try { value, .. } => self.expr(value),
             ast::Expr::Template { exprs, .. } => {
                 for value in exprs {
@@ -1246,7 +1260,26 @@ fn check_bindings(
             }) else {
                 continue;
             };
-            if dep_slot == slot || deps[slot].contains(&dep_slot) {
+            if deps[slot].contains(&dep_slot) {
+                continue;
+            }
+            // A self-edge is a cycle, not a no-op: `let a = a + 1`.
+            deps[slot].push(dep_slot);
+            dependents[dep_slot].push(slot);
+        }
+        for (qualifier, member) in scan.qualified {
+            let Some(dep_module) = checker.package_ref(&qualifier) else {
+                continue;
+            };
+            let Some(info) = program.find_binding(dep_module, &member) else {
+                continue;
+            };
+            let Some(dep_slot) = nodes.iter().position(|&(m, i)| {
+                m == dep_module && program.modules[m].bindings[i].ast_index == info.ast_index
+            }) else {
+                continue;
+            };
+            if deps[slot].contains(&dep_slot) {
                 continue;
             }
             deps[slot].push(dep_slot);
@@ -1257,31 +1290,45 @@ fn check_bindings(
     // Check a binding only after everything it reads.
     let mut order: Vec<usize> = Vec::new();
     let mut remaining: Vec<usize> = deps.iter().map(|deps| deps.len()).collect();
-    let mut queue: Vec<usize> = (0..nodes.len()).filter(|&i| remaining[i] == 0).collect();
-    while let Some(slot) = queue.pop() {
+    let mut queue: std::collections::VecDeque<usize> =
+        (0..nodes.len()).filter(|&i| remaining[i] == 0).collect();
+    while let Some(slot) = queue.pop_front() {
         order.push(slot);
         for &next in &dependents[slot] {
             remaining[next] -= 1;
             if remaining[next] == 0 {
-                queue.push(next);
+                queue.push_back(next);
             }
         }
     }
     // Anything left is part of a cycle; report it and check in source order.
     let mut stuck: Vec<usize> = (0..nodes.len()).filter(|i| !order.contains(i)).collect();
     stuck.sort_unstable();
+    fn reaches(deps: &[Vec<usize>], from: usize, target: usize) -> bool {
+        let mut stack = deps[from].clone();
+        let mut seen: HashSet<usize> = HashSet::new();
+        while let Some(next) = stack.pop() {
+            if next == target {
+                return true;
+            }
+            if seen.insert(next) {
+                stack.extend(deps[next].iter().copied());
+            }
+        }
+        false
+    }
     for &slot in &stuck {
         let (module, index) = nodes[slot];
         let span = program.modules[module].bindings[index].span;
         let loc = line_col_at(&program.modules[module].source, span.start);
+        let message = if reaches(&deps, slot, slot) {
+            "this binding is part of an initialization cycle"
+        } else {
+            "this binding depends on an initialization cycle"
+        };
         diagnostics.push((
             module,
-            Diagnostic::error(
-                "this binding is part of an initialization cycle".to_string(),
-                span,
-                loc.line,
-                loc.col,
-            ),
+            Diagnostic::error(message.to_string(), span, loc.line, loc.col),
         ));
     }
     order.extend(stuck);
