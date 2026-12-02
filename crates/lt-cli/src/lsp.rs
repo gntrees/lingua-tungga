@@ -513,27 +513,58 @@ fn offset_at(text: &str, line: u32, character: u32) -> usize {
     text.len()
 }
 
-fn module_of(program: &Program, path: &str) -> Option<usize> {
+/// Every module declared in `path`, in load order.
+fn modules_at_path(program: &Program, path: &str) -> Vec<usize> {
     let target = Path::new(path);
-    if let Some(index) = program
+    let exact: Vec<usize> = program
         .modules
         .iter()
-        .position(|module| module.path == target)
-    {
-        return Some(index);
+        .enumerate()
+        .filter(|(_, module)| module.path == target)
+        .map(|(index, _)| index)
+        .collect();
+    if !exact.is_empty() {
+        return exact;
     }
     // Windows canonicalization can disagree about `C:\` vs `\\?\C:\`, and
     // the URI may use a different case than the loader stored.
-    let canonical = std::fs::canonicalize(target).ok()?;
-    program.modules.iter().position(|module| {
-        std::fs::canonicalize(&module.path)
-            .map(|candidate| candidate == canonical)
-            .unwrap_or(false)
-    })
+    let Ok(canonical) = std::fs::canonicalize(target) else {
+        return Vec::new();
+    };
+    program
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, module)| {
+            std::fs::canonicalize(&module.path)
+                .map(|candidate| candidate == canonical)
+                .unwrap_or(false)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn module_of(program: &Program, path: &str) -> Option<usize> {
+    modules_at_path(program, path).into_iter().next()
+}
+
+/// Module whose package block contains `offset`. A file may declare several
+/// packages, so the first module with a matching path is not enough for
+/// position-based requests.
+fn module_at(program: &Program, path: &str, offset: usize) -> Option<usize> {
+    let modules = modules_at_path(program, path);
+    modules
+        .iter()
+        .copied()
+        .find(|&index| {
+            let span = program.modules[index].ast.span;
+            span.start <= offset && offset <= span.end
+        })
+        .or_else(|| modules.first().copied())
 }
 
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
-    let module = module_of(&output.program, path)?;
+    let module = module_at(&output.program, path, offset)?;
     let mut best: Option<(usize, String)> = None;
     for (owner, span, ty) in output.types.iter() {
         if owner != module || span.start > offset || offset > span.end {
@@ -570,7 +601,7 @@ fn definition(
     text: &str,
     offset: usize,
 ) -> Option<(String, u32, u32)> {
-    if let Some(module_id) = module_of(&output.program, path) {
+    if let Some(module_id) = module_at(&output.program, path, offset) {
         if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
             let module = &output.program.modules[decl_module];
             let loc = line_col_at(&module.source, decl.start);
@@ -616,7 +647,7 @@ fn definition(
 }
 
 fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text));
     let Some(module_id) = module_id else {
         return Vec::new();
@@ -735,7 +766,7 @@ fn declaration_at(
     text: &str,
     offset: usize,
 ) -> Option<(usize, Span)> {
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
     if let Some(found) = output.refs.at(module_id, offset) {
         return Some(found);
@@ -778,7 +809,7 @@ fn member_prefix(text: &str, offset: usize) -> Option<(String, String)> {
 }
 
 fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path)
+    let Some(module_id) = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))
     else {
         return Vec::new();
@@ -1119,7 +1150,7 @@ fn rename_target(
     if is_hard_keyword(&word) {
         return None;
     }
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
 
     if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
