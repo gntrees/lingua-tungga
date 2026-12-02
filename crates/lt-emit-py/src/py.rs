@@ -126,14 +126,16 @@ fn irrefutable(pattern: &IrPattern) -> bool {
     }
 }
 
-fn arm_depth(pattern: &IrPattern) -> usize {
+/// How many indent levels a pattern's blocks add. Blocks chain, so this is a
+/// sum, not a max: `Holder { kind: Kind.K1, n }` nests one `if` for `kind` and
+/// then binds `n` inside it.
+fn pattern_depth(pattern: &IrPattern) -> usize {
     match pattern {
-        IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0) + 1,
+        IrPattern::Variant { args, .. } => 1 + args.iter().map(pattern_depth).sum::<usize>(),
         IrPattern::Struct { fields, .. } => fields
             .iter()
-            .map(|(_, _, pattern)| arm_depth(pattern))
-            .max()
-            .unwrap_or(0),
+            .map(|(_, _, pattern)| pattern_depth(pattern))
+            .sum(),
         _ => 0,
     }
 }
@@ -876,8 +878,8 @@ impl<'a> Emitter<'a> {
             // Variant arms add one `if` per payload level that `args` does not
             // count; a struct arm's depth is already the nesting inside it.
             let depth = match &arm.pattern {
-                IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0),
-                other => arm_depth(other),
+                IrPattern::Variant { args, .. } => args.iter().map(pattern_depth).sum::<usize>(),
+                other => pattern_depth(other),
             };
             let guard_level = level + 1 + depth;
             let body_level = guard_level + usize::from(arm.guard.is_some());
@@ -909,11 +911,17 @@ impl<'a> Emitter<'a> {
                         core = wrapped;
                     }
                     let mut inner = core;
+                    // A pattern nests inside the ones written before it, so a
+                    // later argument sits deeper by the depth of everything to
+                    // its left.
+                    let depths: Vec<usize> = args.iter().map(pattern_depth).collect();
+                    let mut before: usize = depths.iter().sum();
                     for index in (0..args.len()).rev() {
+                        before -= depths[index];
                         inner = self.pattern_block(
                             &args[index],
                             &format!("{binding}.values[{index}]"),
-                            level + 1,
+                            level + 1 + before,
                             &scope,
                             inner,
                         );
@@ -949,11 +957,17 @@ impl<'a> Emitter<'a> {
                         core = wrapped;
                     }
                     let mut inner = core;
-                    for (name, _, pattern) in fields.iter().rev() {
+                    let depths: Vec<usize> = fields
+                        .iter()
+                        .map(|(_, _, pattern)| pattern_depth(pattern))
+                        .collect();
+                    let mut before: usize = depths.iter().sum();
+                    for (index, (name, _, pattern)) in fields.iter().enumerate().rev() {
+                        before -= depths[index];
                         inner = self.pattern_block(
                             pattern,
                             &format!("{binding}.{}", member(name)),
-                            level + 1,
+                            level + 1 + before,
                             &scope,
                             inner,
                         );
@@ -1040,12 +1054,18 @@ impl<'a> Emitter<'a> {
                 lines
             }
             IrPattern::Struct { fields, .. } => {
+                let depths: Vec<usize> = fields
+                    .iter()
+                    .map(|(_, _, pattern)| pattern_depth(pattern))
+                    .collect();
                 let mut inner = core;
-                for (name, _, pattern) in fields.iter().rev() {
+                let mut before: usize = depths.iter().sum();
+                for (index, (name, _, pattern)) in fields.iter().enumerate().rev() {
+                    before -= depths[index];
                     inner = self.pattern_block(
                         pattern,
                         &format!("{value}.{}", member(name)),
-                        level,
+                        level + before,
                         scope,
                         inner,
                     );
@@ -1054,12 +1074,15 @@ impl<'a> Emitter<'a> {
             }
             IrPattern::Variant { variant, args } => {
                 let mut lines = vec![format!("{pad}if {value}.tag == {}:", quote(variant))];
+                let depths: Vec<usize> = args.iter().map(pattern_depth).collect();
                 let mut inner = core;
+                let mut before: usize = depths.iter().sum();
                 for index in (0..args.len()).rev() {
+                    before -= depths[index];
                     inner = self.pattern_block(
                         &args[index],
                         &format!("{value}.values[{index}]"),
-                        level + 1,
+                        level + 1 + before,
                         scope,
                         inner,
                     );
