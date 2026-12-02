@@ -393,3 +393,35 @@ export fn main() -> Int {
         "the lambda must be monomorphised: {module}"
     );
 }
+
+#[test]
+fn a_struct_payload_is_cast_before_its_fields_are_read() {
+    let body = r#"
+package a {
+
+export struct Point {
+  x: Int
+  y: Int
+}
+
+export enum Maybe {
+  At(Point)
+  Nowhere
+}
+
+export fn f(m: Maybe) -> Int {
+  match m {
+    At(Point { x }) => x
+    Nowhere => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains(".(Point).X"),
+        "a struct payload needs the cast before the field: {module}"
+    );
+}

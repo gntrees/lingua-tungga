@@ -1601,7 +1601,10 @@ impl<'a> Lowerer<'a> {
                         ))
                     })
                     .collect();
-                IrPattern::Struct { fields: lowered }
+                IrPattern::Struct {
+                    ty: scrutinee_ty.clone(),
+                    fields: lowered,
+                }
             }
             // Or-patterns are expanded a level up, so seeing one here means a
             // nested alternative; treat it as the first option (the checker

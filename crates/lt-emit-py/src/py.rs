@@ -126,7 +126,9 @@ fn arm_args(pattern: &IrPattern) -> &[IrPattern] {
 fn irrefutable(pattern: &IrPattern) -> bool {
     match pattern {
         IrPattern::Wildcard | IrPattern::Binding { .. } => true,
-        IrPattern::Struct { fields } => fields.iter().all(|(_, _, pattern)| irrefutable(pattern)),
+        IrPattern::Struct { fields, .. } => {
+            fields.iter().all(|(_, _, pattern)| irrefutable(pattern))
+        }
         IrPattern::Variant { .. } => false,
     }
 }
@@ -134,7 +136,7 @@ fn irrefutable(pattern: &IrPattern) -> bool {
 fn arm_depth(pattern: &IrPattern) -> usize {
     match pattern {
         IrPattern::Variant { args, .. } => args.iter().map(arm_depth).max().unwrap_or(0) + 1,
-        IrPattern::Struct { fields } => fields
+        IrPattern::Struct { fields, .. } => fields
             .iter()
             .map(|(_, _, pattern)| arm_depth(pattern))
             .max()
@@ -148,7 +150,7 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
     match pattern {
         IrPattern::Binding { name, ty } => vec![(name.clone(), ty.clone())],
         IrPattern::Variant { args, .. } => args.iter().flat_map(pattern_bindings).collect(),
-        IrPattern::Struct { fields } => fields
+        IrPattern::Struct { fields, .. } => fields
             .iter()
             .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
             .collect(),
@@ -924,7 +926,7 @@ impl<'a> Emitter<'a> {
                     }
                     lines.extend(inner);
                 }
-                IrPattern::Struct { fields } => {
+                IrPattern::Struct { fields, .. } => {
                     catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
                     lines.push(format!("{pad}if not {done}:"));
                     let mut scope = std::collections::HashMap::new();
@@ -973,33 +975,33 @@ impl<'a> Emitter<'a> {
                     if let Some(guard) = &arm.guard {
                         lines.push(bind);
                         self.aliases.push(scope);
-                        let frag = self.expr(guard, level + 2);
-                        let body = self.block_lines(&arm.body, level + 3, tail);
+                        let frag = self.expr(guard, level + 1);
+                        let body = self.block_lines(&arm.body, level + 2, tail);
                         self.aliases.pop();
                         lines.extend(frag.prelude);
-                        lines.push(format!("{}if {}:", indent(level + 2), frag.code));
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
                         lines.extend(body);
-                        lines.push(format!("{}{} = True", indent(level + 3), done));
+                        lines.push(format!("{}{} = True", indent(level + 2), done));
                     } else {
                         lines.push(bind);
                         self.aliases.push(scope);
-                        lines.extend(self.block_lines(&arm.body, level + 2, tail));
+                        lines.extend(self.block_lines(&arm.body, level + 1, tail));
                         self.aliases.pop();
-                        lines.push(format!("{}{} = True", indent(level + 2), done));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
                     }
                 }
                 IrPattern::Wildcard => {
                     catch_all = true;
                     lines.push(format!("{pad}if not {done}:"));
                     if let Some(guard) = &arm.guard {
-                        let frag = self.expr(guard, level + 2);
+                        let frag = self.expr(guard, level + 1);
                         lines.extend(frag.prelude);
-                        lines.push(format!("{}if {}:", indent(level + 2), frag.code));
-                        lines.extend(self.indented_block(&arm.body, level + 3, tail));
-                        lines.push(format!("{}{} = True", indent(level + 3), done));
-                    } else {
+                        lines.push(format!("{}if {}:", indent(level + 1), frag.code));
                         lines.extend(self.indented_block(&arm.body, level + 2, tail));
                         lines.push(format!("{}{} = True", indent(level + 2), done));
+                    } else {
+                        lines.extend(self.indented_block(&arm.body, level + 1, tail));
+                        lines.push(format!("{}{} = True", indent(level + 1), done));
                     }
                 }
             }
@@ -1041,7 +1043,7 @@ impl<'a> Emitter<'a> {
                 lines.extend(core);
                 lines
             }
-            IrPattern::Struct { fields } => {
+            IrPattern::Struct { fields, .. } => {
                 let mut inner = core;
                 for (name, _, pattern) in fields.iter().rev() {
                     inner = self.pattern_block(

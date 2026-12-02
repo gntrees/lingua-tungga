@@ -999,7 +999,7 @@ impl<'a> Emitter<'a> {
                 lines.extend(core);
                 lines
             }
-            IrPattern::Struct { fields } => {
+            IrPattern::Struct { fields, .. } => {
                 let mut inner = core;
                 for (name, _, pattern) in fields.iter().rev() {
                     inner = self.pattern_block(

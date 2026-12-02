@@ -1,0 +1,42 @@
+// Pattern shapes the emitters used to break on: a named catch-all arm and a
+// struct payload read from an enum variant.
+package payload_patterns {
+  export struct Point {
+    x: Int
+    y: Int
+  }
+
+  export enum Shape {
+    At(Point)
+    Nowhere
+  }
+
+  export enum Color {
+    Red
+    Green
+  }
+
+  export fn hue(c: Color) -> Int {
+    match c {
+      Red => 1
+      other => 2
+    }
+  }
+
+  export fn point_x(s: Shape) -> Int {
+    match s {
+      At(Point { x }) => x
+      Nowhere => 0
+    }
+  }
+
+  test "named catch-all" {
+    expect.eq(hue(Color.Red), 1)
+    expect.eq(hue(Color.Green), 2)
+  }
+
+  test "struct payload" {
+    expect.eq(point_x(Shape.At(Point(x: 4, y: 5))), 4)
+    expect.eq(point_x(Shape.Nowhere), 0)
+  }
+}
