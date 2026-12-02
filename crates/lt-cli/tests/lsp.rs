@@ -542,3 +542,124 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn renames_a_struct_field_without_touching_another_struct() {
+    let text = "package demo {\n  export struct Point {\n    x: Int\n    y: Int\n  }\n\n  export struct Size {\n    x: Int\n  }\n\n  export fn sum(p: Point, q: Point) -> Int {\n    p.x + q.x\n  }\n\n  export fn width(s: Size) -> Int {\n    s.x\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let use_line = lines
+        .iter()
+        .position(|line| line.contains("p.x + q.x"))
+        .unwrap();
+    let use_col = lines[use_line].find("p.x").unwrap() + 2;
+
+    let responses = open_text("rename-field", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": use_line, "character": use_col},
+                "newName": "horizontal"
+            }}),
+        ]
+    });
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|o| o.values().next())
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(edits.len(), 3, "declaration and two Point uses: {changes}");
+    let lines_touched: Vec<u64> = edits
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(
+        !lines_touched.contains(&7),
+        "the Size field must not be renamed: {changes}"
+    );
+}
+
+#[test]
+fn renames_an_enum_variant_in_values_and_patterns() {
+    let text = "package demo {\n  export enum Shape {\n    Point\n    Circle(Float)\n  }\n\n  export fn make() -> Shape {\n    Shape.Point\n  }\n\n  export fn area(s: Shape) -> Float {\n    match s {\n      Shape.Point => 0.0\n      Shape.Circle(r) => r\n    }\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let value_line = lines
+        .iter()
+        .position(|line| line.trim() == "Shape.Point")
+        .unwrap();
+    let value_col = lines[value_line].find("Point").unwrap() + 1;
+
+    let responses = open_text("rename-variant", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": value_line, "character": value_col},
+                "newName": "Origin"
+            }}),
+        ]
+    });
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|o| o.values().next())
+        .and_then(Value::as_array)
+        .unwrap();
+    assert_eq!(
+        edits.len(),
+        3,
+        "declaration, constructor and pattern: {changes}"
+    );
+}
+
+#[test]
+fn renames_an_import_alias_and_its_qualifier_uses() {
+    let dir = temp_dir("rename-alias");
+    let lib = dir.join("lib.lt");
+    let main = dir.join("main.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let text = "import lib as l { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
+
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "position": {"line": 3, "character": use_col},
+                "newName": "lib2"
+            }}),
+        ],
+    );
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes[&file_uri(&main)].as_array().unwrap();
+    assert_eq!(
+        edits.len(),
+        2,
+        "alias declaration and qualifier use: {changes}"
+    );
+    assert!(edits.iter().all(|edit| edit["newText"] == json!("lib2")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn declares_document_links_and_stays_quiet_without_urls() {
+    let text = "package demo {\n  export fn f() -> Int { 1 }\n}\n";
+    let responses = open_text("links", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentLink", "params": {
+                "textDocument": {"uri": uri}
+            }}),
+        ]
+    });
+    assert_eq!(
+        responses[0]["result"]["capabilities"]["documentLinkProvider"],
+        json!({})
+    );
+    assert_eq!(response(&responses, 2), &json!([]));
+}

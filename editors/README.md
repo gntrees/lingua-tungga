@@ -11,17 +11,21 @@ Everything here is built on two things that already exist in the compiler:
 The grammar lives in this workspace so the same corpus the conformance suite
 runs can be parsed by it (`scripts/grammar-drift.sh`).
 
-> **Status.** Verified on the development machine (VS Code 1.123, Zed 1.30):
+> **Status.** Verified on the development machine (VS Code 1.123, Zed 1.30,
+> Neovim 0.12.7 headless):
 >
 > - Grammar generates with tree-sitter 0.27.2, `scripts/grammar-drift.sh`
 >   parses 114 files (1 documented exception) and every query compiles.
 > - The VS Code extension compiles (`tsc`), packages (`vsce`), activates on a
 >   `.lt` file, spawns `lt lsp --stdio`, and the TextMate grammar tokenizes
 >   `examples/words.lt` into 29 scopes when run through vscode-textmate.
+> - Neovim 0.12.7 sets `filetype=lingua-tungga`, starts `lt lsp` once per
+>   project, and answers `prepareRename` (verified headless; highlighting needs
+>   a parser that was not built in that run).
 > - Zed 1.30 loads the language and instantiates the grammar in a throwaway
 >   data directory: `extensions updated. loading 2`, no query errors.
 >   Highlighting is therefore live; the language server is not (see below).
-> - Neovim, Helix and Emacs were not launched at all; their files are
+> - Helix and Emacs were not launched at all; their files are
 >   conventional but unrun.
 >
 > `lt` must be on `PATH` for every editor below. Either
@@ -174,6 +178,23 @@ It registers the `.lt` filetype, maps the tree-sitter language name, starts
 `lt lsp` (root markers: `lt.lock`, `vendor`, `.git`), and adds buffer-local `K`
 (hover), `gd` (definition) and `<leader>lf` (`lt fmt`).
 
+The ftplugin file is `ftplugin/lingua-tungga.lua`, matching the **filetype**.
+It used to be `lingua_tungga.lua`, which Neovim never loads for a dashed
+filetype, so the server silently never started.
+
+Headless check (no parser needed, proves the LSP half):
+
+```sh
+nvim --headless -u NONE \
+  -c 'set rtp+=path/to/lingua-tungga/editors/neovim' \
+  -c 'edit main.lt' \
+  -c 'lua vim.wait(15000, function() return #vim.lsp.get_clients({bufnr=0}) > 0 end, 100)' \
+  -c 'lua print(vim.bo.filetype, #vim.lsp.get_clients({bufnr=0}))' \
+  -c 'qa!'
+```
+
+`lingua-tungga 1` means the filetype was detected and the client attached.
+
 Highlighting needs a parser built from the grammar. With nvim-treesitter:
 
 ```lua
@@ -225,9 +246,9 @@ Verify: open a `.lt` file, `M-x treesit-explore-mode`, hover with `eldoc`,
 
 ## What is missing
 
-- **No editor besides VS Code has been launched.** Neovim, Helix and Emacs have
-  files and instructions here, but nobody has run them; treat their "Verify"
-  lines as a checklist, not as a claim.
+- **Helix and Emacs have never been launched.** Their files and instructions
+  exist here, but treat their "Verify" lines as a checklist, not as a claim.
+  Neovim and VS Code have been run; see the status box above.
 - `lt lsp` analyses the graph reachable from the file the editor opened. A file
   that nothing imports, and that imports nothing, is checked on its own, so a
   name living in a module outside that graph has no quick fix to offer.

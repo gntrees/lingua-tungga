@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **LSP: rename field, varian enum, dan alias import**: tabel referensi checker kini mencatat
+  akses field (`p.x`) serta pemakaian varian di nilai dan pola `match`, sehingga `rename` ikut
+  memperbarui deklarasi dan semua pemakaiannya — termasuk nama field yang sama di struct lain
+  yang tidak boleh tersentuh. Alias import (`import lib as l`) diganti secara lokal di berkas itu
+  beserta semua kualifier `l.`.
+- **LSP: `textDocument/documentLink`** membuat import `https://` bisa diklik di editor yang
+  mendukungnya.
+- **`scripts/release.sh` mengurus versi**: menaikkan `Cargo.toml`, memindahkan `## Unreleased`
+  menjadi `## X.Y.Z — tanggal`, memperbarui contoh perintah di `README.md` dan
+  `docs/release.md`, menjalankan gate, lalu commit dan membuat tag annotated. `--dry-run`
+  mencetak rencana tanpa menyentuh berkas; `--publish` sekarang juga push `main` dan tag.
+
+### Fixed
+
+- **Neovim tidak pernah memuat LSP-nya**: berkas ftplugin bernama `lingua_tungga.lua`, sedangkan
+  filetype-nya `lingua-tungga`, jadi Neovim tidak menemukannya dan `lt lsp` tidak pernah start.
+  Nama berkas disesuaikan dan diverifikasi headless dengan Neovim 0.12.7 (filetype terdeteksi,
+  klien terpasang, `prepareRename` menjawab).
+
 ## 0.6.0 — 2026-12-02
 
 ### Added

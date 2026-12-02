@@ -1757,6 +1757,16 @@ impl<'a> Checker<'a> {
         None
     }
 
+    /// Span of `name` as written in `span`: the last path segment before any
+    /// argument list, so references point at the token rather than the whole
+    /// expression (`Shape.Circle(1)` -> `Circle`).
+    fn name_token(&self, span: Span, name: &str) -> Span {
+        let text = self.source.get(span.start..span.end).unwrap_or_default();
+        let head = text.split('(').next().unwrap_or(text);
+        let start = head.rfind(name).unwrap_or(0);
+        Span::new(span.start + start, span.start + start + name.len())
+    }
+
     fn record_type(&mut self, expr: &ast::Expr, ty: &Ty) {
         let span = expr.span();
         let resolved = self.resolve_deep(ty);
@@ -2292,6 +2302,22 @@ impl<'a> Checker<'a> {
                     .and_then(|variants| variants.iter().find(|(variant, _)| *variant == name));
 
                 if let Some((_, payload)) = found {
+                    let resolved = self.resolve_deep(ty);
+                    let target = match &resolved {
+                        Ty::Named(type_name, _) => {
+                            self.program.enum_of(type_name).and_then(|decl| {
+                                decl.variants
+                                    .iter()
+                                    .find(|variant| variant.name == name)
+                                    .map(|variant| (type_name.module, variant.span))
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(target) = target {
+                        self.refs
+                            .insert(self.module, self.name_token(*span, &name), target);
+                    }
                     covered.push(name.clone());
                     if payload.len() != args.len() {
                         self.diag(
@@ -2442,6 +2468,11 @@ impl<'a> Checker<'a> {
                         .zip(args.iter().cloned())
                         .collect();
                     if let Some(field) = decl.fields.iter().find(|field| field.name == name) {
+                        // `p.field`: remember the field token so rename can reach
+                        // the declaration and every use, not just this access.
+                        let name_span = self.name_token(span, name);
+                        self.refs
+                            .insert(self.module, name_span, (type_name.module, field.span));
                         return self.resolve_deep(&substitute(&field.ty, &subst));
                     }
                     self.diag(span, format!("`{}` has no field `{name}`", decl.name));
@@ -2523,6 +2554,11 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         };
+        self.refs.insert(
+            self.module,
+            self.name_token(span, variant_name),
+            (type_name.module, variant.span),
+        );
         if !variant.payload.is_empty() {
             self.diag(
                 span,
@@ -2995,13 +3031,18 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         };
 
+        self.refs.insert(
+            self.module,
+            self.name_token(span, variant_name),
+            (type_name.module, variant.span),
+        );
+
         let subst: Subst = decl
             .generics
             .iter()
             .cloned()
             .map(|generic| (generic, self.fresh()))
             .collect();
-
         let Some(items) = self.positional(args, span, variant_name) else {
             return Ty::Error;
         };

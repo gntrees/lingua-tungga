@@ -83,7 +83,8 @@ pub fn run() -> i32 {
                     "completionProvider": {"triggerCharacters": [".", ":"]},
                     "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                     "renameProvider": {"prepareProvider": true},
-                    "codeActionProvider": {"codeActionKinds": ["quickfix"]}
+                    "codeActionProvider": {"codeActionKinds": ["quickfix"]},
+                    "documentLinkProvider": {}
                 }}),
             ),
             "shutdown" => reply(&mut out, id, Value::Null),
@@ -267,6 +268,13 @@ pub fn run() -> i32 {
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
+            }
+            "textDocument/documentLink" => {
+                let result = match &last {
+                    Some((path, output)) => document_links(output, path),
+                    None => Vec::new(),
+                };
+                reply(&mut out, id, json!(result));
             }
             "textDocument/codeAction" => {
                 let result = match (&last, position_of(&request)) {
@@ -979,6 +987,9 @@ struct RenameTarget {
     /// The identifier itself, which is narrower than `decl` for package items.
     name_span: Span,
     is_type: bool,
+    /// Set when the rename is driven by spans instead of the reference table
+    /// (import aliases, whose qualifier uses the checker does not record).
+    explicit: Option<Vec<Span>>,
 }
 
 fn word_span_at(text: &str, offset: usize) -> Option<(String, Span)> {
@@ -1057,11 +1068,6 @@ fn is_snake_case(name: &str) -> bool {
 /// identifier itself; package items store the whole item.
 fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(String, Span, bool)> {
     let module = output.program.modules.get(module_id)?;
-    if let Some(text) = module.source.get(decl.start..decl.end) {
-        if is_identifier(text) {
-            return Some((text.to_string(), decl, false));
-        }
-    }
     let mut found: Option<(String, bool)> = None;
     if let Some(declaration) = module.structs.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), true));
@@ -1071,6 +1077,29 @@ fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(Stri
         found = Some((declaration.name.clone(), false));
     } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), false));
+    } else {
+        for strukt in &module.structs {
+            if let Some(field) = strukt.fields.iter().find(|item| item.span == decl) {
+                found = Some((field.name.clone(), false));
+                break;
+            }
+        }
+        if found.is_none() {
+            for enumeration in &module.enums {
+                if let Some(variant) = enumeration.variants.iter().find(|item| item.span == decl) {
+                    found = Some((variant.name.clone(), true));
+                    break;
+                }
+            }
+        }
+    }
+    if found.is_none() {
+        // A local binding is stored as the identifier span itself.
+        if let Some(text) = module.source.get(decl.start..decl.end) {
+            if is_identifier(text) {
+                found = Some((text.to_string(), false));
+            }
+        }
     }
     let (name, is_type) = found?;
     let name_span = word_spans(&module.source, decl, &name)
@@ -1093,6 +1122,10 @@ fn rename_target(
     let module_id = module_of(&output.program, path)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
 
+    if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
+        return Some(target);
+    }
+
     if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
         let (name, name_span, is_type) = decl_name(output, decl_module, decl)?;
         // A different word means this position is an import alias or a field,
@@ -1106,6 +1139,7 @@ fn rename_target(
             name,
             name_span,
             is_type,
+            explicit: None,
         });
     }
 
@@ -1146,7 +1180,48 @@ fn rename_target(
                 name: word,
                 name_span,
                 is_type,
+                explicit: None,
             });
+        }
+    }
+
+    for strukt in &module.structs {
+        for field in &strukt.fields {
+            let hit = word_spans(&module.source, field.span, &field.name)
+                .into_iter()
+                .find(|span| span.start <= cursor.start && cursor.end <= span.end);
+            if let Some(name_span) = hit {
+                return Some(RenameTarget {
+                    module: module_id,
+                    decl: field.span,
+                    name: field.name.clone(),
+                    name_span,
+                    is_type: false,
+                    explicit: None,
+                });
+            }
+        }
+    }
+    for enumeration in &module.enums {
+        for variant in &enumeration.variants {
+            let hit = word_spans(&module.source, enumeration.span, &variant.name)
+                .into_iter()
+                .find(|span| {
+                    span.start <= cursor.start
+                        && cursor.end <= span.end
+                        && span.start >= variant.span.start
+                        && span.end <= variant.span.end
+                });
+            if let Some(name_span) = hit {
+                return Some(RenameTarget {
+                    module: module_id,
+                    decl: variant.span,
+                    name: variant.name.clone(),
+                    name_span,
+                    is_type: true,
+                    explicit: None,
+                });
+            }
         }
     }
 
@@ -1159,10 +1234,111 @@ fn rename_target(
                 name: word,
                 name_span: cursor,
                 is_type: false,
+                explicit: None,
             });
         }
     }
     None
+}
+
+/// `import lib as l …`: renaming `l` is file-local, and the checker does not
+/// record qualifier uses, so collect them from the source instead.
+fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Option<RenameTarget> {
+    for import in &module.imports {
+        if import.binding == import.package {
+            continue;
+        }
+        let decl = module.source.get(import.span.start..import.span.end)?;
+        let Some(as_index) = decl.find(" as ") else {
+            continue;
+        };
+        let binding_at = decl[as_index + 4..]
+            .find(&import.binding)
+            .map(|index| as_index + 4 + index)?;
+        let alias_span = Span::new(
+            import.span.start + binding_at,
+            import.span.start + binding_at + import.binding.len(),
+        );
+        let on_alias = alias_span.start <= cursor.start && cursor.end <= alias_span.end;
+        if !on_alias && word != import.binding {
+            continue;
+        }
+        let mut spans = vec![alias_span];
+        let bytes = module.source.as_bytes();
+        let name = import.binding.as_bytes();
+        let mut from = 0;
+        while let Some(index) = module.source[from..].find(&import.binding) {
+            let start = from + index;
+            let end = start + import.binding.len();
+            let before = module.source[..start].chars().next_back();
+            let after = module.source[end..].chars().next();
+            let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+            let mut next = end;
+            while next < bytes.len() && bytes[next] == b' ' {
+                next += 1;
+            }
+            if start != alias_span.start
+                && boundary(before)
+                && boundary(after)
+                && module.source[next..].starts_with('.')
+            {
+                spans.push(Span::new(start, end));
+            }
+            from = end;
+            if name.is_empty() {
+                break;
+            }
+        }
+        spans.sort_by_key(|span| span.start);
+        spans.dedup();
+        return Some(RenameTarget {
+            module: module.id,
+            decl: alias_span,
+            name: import.binding.clone(),
+            name_span: alias_span,
+            is_type: false,
+            explicit: Some(spans),
+        });
+    }
+    None
+}
+
+/// `textDocument/documentLink`: URL imports become clickable.
+fn document_links(output: &CheckOutput, path: &str) -> Vec<Value> {
+    let Some(module_id) = module_of(&output.program, path)
+        .or_else(|| output.program.modules.iter().position(|m| m.source == path))
+    else {
+        return Vec::new();
+    };
+    let module = &output.program.modules[module_id];
+    let mut links = Vec::new();
+    for import in &module.imports {
+        let Some(decl) = module.source.get(import.span.start..import.span.end) else {
+            continue;
+        };
+        let Some(url) = decl.rfind('"').and_then(|close| {
+            let open = decl[..close].rfind('"')?;
+            let value = &decl[open + 1..close];
+            value
+                .starts_with("http://")
+                .then_some((open + 1, close, value))
+                .or_else(|| {
+                    value
+                        .starts_with("https://")
+                        .then_some((open + 1, close, value))
+                })
+        }) else {
+            continue;
+        };
+        links.push(json!({
+            "range": span_range(
+                &module.source,
+                Span::new(import.span.start + url.0, import.span.start + url.1)
+            ),
+            "target": url.2
+        }));
+    }
+    links
 }
 
 fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String> {
@@ -1190,6 +1366,19 @@ fn rename_edits(
 ) -> Result<Value, String> {
     validate_new_name(target, new_name)?;
     let mut changes: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    if let Some(spans) = &target.explicit {
+        let module = &output.program.modules[target.module];
+        let entry = changes
+            .entry(uri(&module.path.display().to_string()))
+            .or_default();
+        for span in spans {
+            entry.push(json!({
+                "range": span_range(&module.source, *span),
+                "newText": new_name
+            }));
+        }
+        return Ok(json!({ "changes": changes }));
+    }
     for (module_id, span) in output.refs.references((target.module, target.decl)) {
         let module = &output.program.modules[module_id];
         let replaced = if module_id == target.module && span == target.decl {
