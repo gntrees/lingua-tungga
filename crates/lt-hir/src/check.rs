@@ -1167,6 +1167,13 @@ impl<'a> Checker<'a> {
             Ty::Option(inner) => Ty::option(self.resolve_deep(inner)),
             Ty::Map(key, value) => Ty::map(self.resolve_deep(key), self.resolve_deep(value)),
             Ty::Result(ok, err) => Ty::result(self.resolve_deep(ok), self.resolve_deep(err)),
+            Ty::Fn(params, ret) => Ty::function(
+                params
+                    .iter()
+                    .map(|param| self.resolve_deep(param))
+                    .collect(),
+                self.resolve_deep(ret),
+            ),
             Ty::Named(name, args) => Ty::Named(
                 name.clone(),
                 args.iter().map(|arg| self.resolve_deep(arg)).collect(),
@@ -1708,6 +1715,10 @@ impl<'a> Checker<'a> {
                 Ty::Dict(value) => Ty::dict(resolve(vars, value)),
                 Ty::Map(key, value) => Ty::map(resolve(vars, key), resolve(vars, value)),
                 Ty::Result(ok, err) => Ty::result(resolve(vars, ok), resolve(vars, err)),
+                Ty::Fn(params, ret) => Ty::function(
+                    params.iter().map(|param| resolve(vars, param)).collect(),
+                    resolve(vars, ret),
+                ),
                 Ty::Named(name, args) => Ty::Named(
                     name.clone(),
                     args.iter().map(|arg| resolve(vars, arg)).collect(),

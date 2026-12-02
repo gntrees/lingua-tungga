@@ -1045,3 +1045,43 @@ export fn g(o: Option<Int>) -> Option<Int> {
 "#;
     assert_ok(&one("opt", body), "opt.lt");
 }
+
+#[test]
+fn a_dict_field_is_instantiated_with_its_struct_generic() {
+    let body = r#"
+export struct Box<T> {
+  items: Dict<T>
+}
+
+export fn g(b: Box<Int>) -> Int {
+  b.items.get("a").unwrap_or(0)
+}
+"#;
+    assert_ok(&one("box", body), "box.lt");
+}
+
+#[test]
+fn a_function_typed_parameter_is_instantiated_with_its_generic() {
+    let body = r#"
+export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+  f(x)
+}
+
+export fn inc(v: Int) -> Int {
+  v + 1
+}
+
+export fn call_inc() -> Int {
+  apply(inc, 1)
+}
+
+export fn call_lambda() -> Int {
+  apply(fn(v: Int) => v + 1, 1)
+}
+
+export fn call_inferred() -> Int {
+  apply(fn(v) => v, 1)
+}
+"#;
+    assert_ok(&one("apply", body), "apply.lt");
+}

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Generik `Dict` dan `fn` kini diinstansiasi**: `struct Box<T> { items: Dict<T> }` dan parameter
+  `fn(T) -> T` memakai tipe konkret, sehingga `apply(fn(v: Int) => v + 1, 1)` lolos dan emitter Go
+  tidak lagi mencetak `func(v T) T` di fungsi non-generik.
 - **Lambda di method bawaan punya tipe hasil sendiri**: `?` di dalam `xs.map(fn(x) => …)` tidak lagi
   diperiksa terhadap tipe hasil fungsi yang membungkusnya, sehingga program yang dulu lolos lalu
   menghasilkan Go tidak valid kini ditolak di checker.

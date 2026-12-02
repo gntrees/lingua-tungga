@@ -185,8 +185,16 @@ pub fn substitute(ty: &Ty, subst: &Subst) -> Ty {
         Ty::List(inner) => Ty::list(substitute(inner, subst)),
         Ty::Set(inner) => Ty::set(substitute(inner, subst)),
         Ty::Option(inner) => Ty::option(substitute(inner, subst)),
+        Ty::Dict(inner) => Ty::dict(substitute(inner, subst)),
         Ty::Map(key, value) => Ty::map(substitute(key, subst), substitute(value, subst)),
         Ty::Result(ok, err) => Ty::result(substitute(ok, subst), substitute(err, subst)),
+        Ty::Fn(params, ret) => Ty::Fn(
+            params
+                .iter()
+                .map(|param| substitute(param, subst))
+                .collect(),
+            Box::new(substitute(ret, subst)),
+        ),
         Ty::Named(name, args) => Ty::Named(
             name.clone(),
             args.iter().map(|arg| substitute(arg, subst)).collect(),
