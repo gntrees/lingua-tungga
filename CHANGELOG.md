@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Larangan fungsi di koleksi/`Option` juga berlaku pada hasil inferensi**: `Some(fn(x: Int) => x + 1)`
+  dan `[fn(x: Int) => x + 1]` sekarang ditolak, sama seperti anotasi `Option<fn(Int) -> Int>`.
+  Sebelumnya hanya `resolve_type` yang memeriksanya, jadi tipe hasil inferensi lolos.
 - **Pesan error `for` menyebut `Set`**: `for` memang menerima `List`, `Set`, `Map`, dan `Dict`;
   pesan error sekarang mencantumkan `Set` juga, bukan hanya `List`, `Map`, dan `Dict`.
 - **Nama lokal dicek `snake_case`**: `let Bad_Name = 2` tidak lagi lolos. Variabel `for`, parameter
