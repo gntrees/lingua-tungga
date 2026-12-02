@@ -2703,7 +2703,7 @@ impl<'a> Checker<'a> {
     ) -> bool {
         match pattern {
             Pattern::Wildcard { .. } => true,
-            Pattern::Struct { fields, span, .. } => {
+            Pattern::Struct { path, fields, span } => {
                 let Ty::Named(type_name, args) = self.resolve_deep(ty) else {
                     let shown = self.display_ty(ty);
                     self.diag(
@@ -2716,6 +2716,7 @@ impl<'a> Checker<'a> {
                     self.diag(*span, format!("`{}` is not a struct", type_name.name));
                     return false;
                 };
+                self.check_struct_pattern_path(path, &type_name, *span);
                 let subst: Subst = decl
                     .generics
                     .iter()
@@ -2830,6 +2831,36 @@ impl<'a> Checker<'a> {
                     false
                 }
             }
+        }
+    }
+
+    fn check_struct_pattern_path(&mut self, path: &[String], type_name: &TypeName, span: Span) {
+        let (module, name) = match path {
+            [name] => (None, name.as_str()),
+            [package, name] => match self.package_ref(package) {
+                Some(module) => (Some(module), name.as_str()),
+                None => {
+                    self.diag(span, format!("unknown package `{package}`"));
+                    return;
+                }
+            },
+            _ => {
+                self.diag(
+                    span,
+                    "struct pattern paths have at most two segments: `package.Struct`".to_string(),
+                );
+                return;
+            }
+        };
+        if module.is_some_and(|module| module != type_name.module) || name != type_name.name {
+            let written = path.join(".");
+            self.diag(
+                span,
+                format!(
+                    "`{written}` does not name the matched struct `{}`",
+                    type_name.name
+                ),
+            );
         }
     }
 
