@@ -1232,6 +1232,32 @@ export fn get() -> Int {
 }
 
 #[test]
+fn a_local_ordering_uses_its_own_variants() {
+    let body = r#"
+export enum Ordering {
+  Low
+  High
+}
+
+export fn rank(o: Ordering) -> Int {
+  match o {
+    Ordering.Low => 0
+    Ordering.High => 1
+  }
+}
+
+export fn compare(a: Int, b: Int) -> Int {
+  match ord.cmp(a, b) {
+    Ordering.Less => -1
+    Ordering.Equal => 0
+    Ordering.Greater => 1
+  }
+}
+"#;
+    assert_ok(&one("ordering", body), "ordering.lt");
+}
+
+#[test]
 fn a_local_enum_shadows_the_prelude() {
     let body = r#"
 export enum Value {
