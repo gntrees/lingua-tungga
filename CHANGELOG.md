@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Pola struct harus menyebut struct yang dicocokkan**: `match p { Other { x } => … }` pada
+  `p: Point` sekarang ditolak, bukan diam-diam membaca field `Point`. Path `package.Struct`
+  dibandingkan dengan tipe scrutinee, bukan hanya nama field-nya.
 - **LSP memilih package yang benar dalam satu berkas**: hover, definition, highlight, completion, dan
   rename sekarang memakai blok `package` yang memuat kursor, bukan modul pertama dengan path yang
   sama. Package kedua dan seterusnya di satu berkas tidak lagi kehilangan fitur posisi.

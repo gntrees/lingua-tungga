@@ -1219,6 +1219,57 @@ export fn get() -> Int {
 }
 
 #[test]
+fn a_struct_pattern_must_name_the_matched_struct() {
+    let body = r#"
+export struct Point {
+  x: Int
+}
+
+export struct Other {
+  x: Int
+}
+
+export fn f(p: Point) -> Int {
+  match p {
+    Other { x } => x
+  }
+}
+"#;
+    assert_has(
+        &one("pattern", body),
+        "pattern.lt",
+        "`Other` does not name the matched struct `Point`",
+    );
+}
+
+#[test]
+fn a_qualified_struct_pattern_must_name_the_matched_struct() {
+    let files = [
+        (
+            "models.lt",
+            pkg(
+                "models",
+                "export struct Point {\n  x: Int\n}\n\nexport struct Other {\n  x: Int\n}",
+            ),
+        ),
+        (
+            "app.lt",
+            file(
+                "import models { Point } \"./models.lt\"",
+                "app",
+                "export fn good(p: Point) -> Int {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nexport fn bad(p: Point) -> Int {\n  match p {\n    models.Other { x } => x\n  }\n}",
+            ),
+        ),
+    ];
+    let messages = run(&files, "app.lt");
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(
+        messages[0].contains("`models.Other` does not name the matched struct `Point`"),
+        "{messages:#?}"
+    );
+}
+
+#[test]
 fn a_self_referential_binding_is_a_cycle() {
     let body = r#"
 let a = a + 1
