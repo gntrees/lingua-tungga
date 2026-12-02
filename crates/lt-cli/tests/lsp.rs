@@ -241,6 +241,63 @@ fn position_features_work_in_the_second_package_of_a_file() {
 }
 
 #[test]
+fn references_work_from_a_local_declaration() {
+    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    total\n  }\n}\n";
+    let line = text
+        .lines()
+        .position(|line| line.contains("let total"))
+        .unwrap();
+    let col = text.lines().nth(line).unwrap().find("total").unwrap();
+    let responses = open_text("declaration-self", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": col}
+            }}),
+        ]
+    });
+    let references = response(&responses, 2).as_array().unwrap();
+    assert_eq!(references.len(), 2, "declaration and use: {references:?}");
+    let lines: Vec<u64> = references
+        .iter()
+        .map(|reference| reference["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(lines.contains(&(line as u64)), "{references:?}");
+    assert!(lines.contains(&((line + 1) as u64)), "{references:?}");
+}
+
+#[test]
+fn references_prefer_an_unused_local_over_a_top_level_name() {
+    let text = "package demo {\n  export let total = 99\n\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    n\n  }\n}\n";
+    let line = text
+        .lines()
+        .position(|line| line.trim_start().starts_with("let total"))
+        .unwrap();
+    let col = text.lines().nth(line).unwrap().find("total").unwrap();
+    let responses = open_text("declaration-shadow", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": col}
+            }}),
+        ]
+    });
+    let references = response(&responses, 2).as_array().unwrap();
+    assert_eq!(
+        references.len(),
+        1,
+        "only the local declaration: {references:?}"
+    );
+    let reference = &references[0];
+    assert!(
+        reference["uri"].as_str().unwrap().ends_with("main.lt"),
+        "{reference:?}"
+    );
+    assert_eq!(reference["range"]["start"]["line"], json!(line));
+    assert_eq!(reference["range"]["start"]["character"], json!(col));
+}
+
+#[test]
 fn diagnostics_underline_the_offending_token() {
     let text =
         "package demo {\n  export fn f() -> Int {\n    let x: Int = \"nope\"\n    x\n  }\n}\n";

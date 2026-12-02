@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **LSP references dari deklarasi lokal**: deklarasi lokal kini dicatat sebagai referensi ke dirinya
+  sendiri, jadi `let total` yang tidak pernah dibaca tetap dikenali dan `textDocument/references`
+  tidak salah menunjuk binding top-level bernama sama.
 - **Pola struct harus menyebut struct yang dicocokkan**: `match p { Other { x } => … }` pada
   `p: Point` sekarang ditolak, bukan diam-diam membaca field `Point`. Path `package.Struct`
   dibandingkan dengan tipe scrutinee, bukan hanya nama field-nya.
