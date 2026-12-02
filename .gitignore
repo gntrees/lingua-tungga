@@ -2,7 +2,6 @@
 /out
 *.swp
 .DS_Store
-/out
 
 # release artifacts
 dist/
