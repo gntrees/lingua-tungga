@@ -1020,3 +1020,19 @@ export fn f(p: Duo<Int, Int>) -> Int {
 "#;
     assert_ok(&one("duo", body), "duo.lt");
 }
+
+#[test]
+fn a_builtin_lambda_has_its_own_result_type() {
+    let body = r#"
+export fn g(xs: List<Option<Int>>) -> Option<List<Int>> {
+  Some(xs.map(fn(x) => x?))
+}
+"#;
+    let messages = run(&one("opt", body), "opt.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("lambda result") || m.contains("needs the enclosing")),
+        "`?` inside a builtin lambda must not be checked against the enclosing function: {messages:#?}"
+    );
+}

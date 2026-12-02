@@ -4322,11 +4322,23 @@ impl<'a> Checker<'a> {
         }
         let previous = self.in_lambda;
         self.in_lambda = true;
-        let result = match body {
+        // A builtin lambda has its own result type. Without this swap, `?` and
+        // `return` inside `xs.map(fn(x) => …)` were checked against the
+        // enclosing function and either passed wrongly or named the wrong type.
+        let ret = self.fresh();
+        let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
+        let previous_floor = self
+            .lambda_floor
+            .replace(self.scopes.len().saturating_sub(1));
+        let body_ty = match body {
             LambdaBody::Expr(expr) => self.check_expr(expr, None),
             LambdaBody::Block(block) => self.check_block(block, None),
         };
+        self.ret = previous_ret;
+        self.lambda_floor = previous_floor;
         self.in_lambda = previous;
+        self.expect(*span, &ret, &body_ty, " as the lambda result");
+        let result = self.resolve_deep(&ret);
         self.record_type(expr, &result);
         self.scopes.pop();
         Some(result)
