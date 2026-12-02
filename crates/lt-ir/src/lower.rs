@@ -850,6 +850,12 @@ impl<'a> Lowerer<'a> {
                         name: binding.name.clone(),
                         ty: binding.ty.clone(),
                     }
+                } else if let Some((module, decl)) = self.fn_ref(name) {
+                    IrExpr::FnRef {
+                        module,
+                        name: decl.name.clone(),
+                        ty: self.ty_of(expr),
+                    }
                 } else {
                     IrExpr::Var(name.clone())
                 }
@@ -1531,6 +1537,24 @@ impl<'a> Lowerer<'a> {
 
         let mut lowered = Vec::new();
         for arm in arms {
+            // An or-pattern is expanded into one arm per alternative, sharing the
+            // body: the checker already proved every alternative binds the same
+            // names with the same types.
+            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
+                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
+                other => vec![other],
+            };
+            let mut patterns: Vec<IrPattern> = alternatives
+                .iter()
+                .map(|alternative| self.pattern(alternative, &scrutinee_ty, &variants))
+                .collect();
+            let first = patterns.remove(0);
+
+            // The arm's names must shadow package functions and bindings while
+            // the guard and body are lowered: `match t { Tagged { label, .. } =>
+            // `${label}` }` interpolates the binding, not a function `label`.
+            let scope: HashMap<String, Ty> = pattern_names(&first).into_iter().collect();
+            self.scopes.push(scope);
             let body = match &arm.body {
                 MatchBody::Expr(expr) => {
                     let value = self.expr(expr);
@@ -1542,15 +1566,14 @@ impl<'a> Lowerer<'a> {
                 MatchBody::Block(block) => self.block(block),
             };
             let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
-            // An or-pattern is expanded into one arm per alternative, sharing the
-            // body: the checker already proved every alternative binds the same
-            // names with the same types.
-            let alternatives: Vec<&ast::Pattern> = match &arm.pattern {
-                ast::Pattern::Or { patterns, .. } => patterns.iter().collect(),
-                other => vec![other],
-            };
-            for alternative in alternatives {
-                let pattern = self.pattern(alternative, &scrutinee_ty, &variants);
+            self.scopes.pop();
+
+            lowered.push(IrArm {
+                pattern: first,
+                guard: guard.clone(),
+                body: body.clone(),
+            });
+            for pattern in patterns {
                 lowered.push(IrArm {
                     pattern,
                     guard: guard.clone(),
@@ -1848,5 +1871,18 @@ impl<'a> Lowerer<'a> {
             args,
             ty,
         }
+    }
+}
+
+/// Every name a pattern binds, with its type.
+fn pattern_names(pattern: &IrPattern) -> Vec<(String, Ty)> {
+    match pattern {
+        IrPattern::Binding { name, ty } => vec![(name.clone(), ty.clone())],
+        IrPattern::Struct { fields, .. } => fields
+            .iter()
+            .flat_map(|(_, _, pattern)| pattern_names(pattern))
+            .collect(),
+        IrPattern::Variant { args, .. } => args.iter().flat_map(pattern_names).collect(),
+        IrPattern::Wildcard => Vec::new(),
     }
 }

@@ -425,3 +425,27 @@ export fn f(m: Maybe) -> Int {
         "a struct payload needs the cast before the field: {module}"
     );
 }
+
+#[test]
+fn a_named_function_used_as_a_value_keeps_its_exported_name() {
+    let body = r#"
+package a {
+
+export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+  f(x)
+}
+
+export fn inc(v: Int) -> Int {
+  v + 1
+}
+
+export fn main() -> Int {
+  apply(inc, 1)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("Apply(Inc, int64(1))"), "{module}");
+}

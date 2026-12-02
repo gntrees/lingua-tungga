@@ -1118,6 +1118,27 @@ impl<'a> Emitter<'a> {
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
             },
+            IrExpr::FnRef { module, name, .. } => {
+                let exported = self.program.modules[*module]
+                    .functions
+                    .iter()
+                    .any(|f| f.name == *name && f.is_export);
+                let callee = if exported {
+                    export_name(name)
+                } else {
+                    local_name(name)
+                };
+                let code = if *module == self.module.id {
+                    callee
+                } else {
+                    self.use_module(*module);
+                    format!("m{module}.{callee}")
+                };
+                Frag {
+                    prelude: Vec::new(),
+                    code,
+                }
+            }
             IrExpr::Float(value) => Frag {
                 prelude: Vec::new(),
                 code: format_float(*value),
@@ -1907,6 +1928,7 @@ fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
         IrExpr::Var(name) => {
             used.insert(name.clone());
         }
+        IrExpr::FnRef { .. } => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_expr(item, used);

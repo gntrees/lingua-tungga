@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Fungsi bernama sebagai nilai memakai namanya sendiri**: `apply(inc, 1)` tidak lagi menghasilkan
+  `Apply(inc, …)` di Go (nama lokal) atau `_inc` di Python; reference fungsi kini punya node IR
+  sendiri sehingga setiap target memakai nama ekspornya.
 - **Pola `match` yang diemisi ke Python dan Go**: arm catch-all bernama tidak lagi menghasilkan
   indentasi Python yang salah, dan pola struct di dalam payload enum tidak lagi membaca field langsung
   dari `any` di Go.

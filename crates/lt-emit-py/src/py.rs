@@ -1104,6 +1104,28 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
+            IrExpr::FnRef { module, name, .. } => {
+                let local = *module == self.module.id && !self.tests_mode;
+                let exported = self.program.modules[*module]
+                    .functions
+                    .iter()
+                    .any(|f| f.name == *name && f.is_export);
+                let callee = if exported {
+                    snake(name)
+                } else {
+                    format!("_{}", snake(name))
+                };
+                let code = if local {
+                    callee
+                } else {
+                    self.use_module(*module);
+                    format!("m{module}.{callee}")
+                };
+                Frag {
+                    prelude: Vec::new(),
+                    code,
+                }
+            }
             IrExpr::Float(value) => Frag {
                 prelude: Vec::new(),
                 code: format_float(*value),

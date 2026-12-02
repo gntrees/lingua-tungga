@@ -1,0 +1,14 @@
+// A named function used as a value, not called at the reference site.
+package function_values {
+  export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+    f(x)
+  }
+
+  export fn inc(v: Int) -> Int {
+    v + 1
+  }
+
+  test "named function as an argument" {
+    expect.eq(apply(inc, 1), 2)
+  }
+}

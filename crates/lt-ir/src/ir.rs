@@ -235,6 +235,12 @@ pub enum IrExpr {
         args: Vec<IrExpr>,
         ty: Ty,
     },
+    /// A function used as a value: `call(inc)`.
+    FnRef {
+        module: ModuleId,
+        name: String,
+        ty: Ty,
+    },
     Builtin {
         kind: Builtin,
         receiver: Box<IrExpr>,

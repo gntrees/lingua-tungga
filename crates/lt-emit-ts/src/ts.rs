@@ -1037,6 +1037,20 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: format!("{value}n"),
             },
+            IrExpr::FnRef { module, name, .. } => {
+                let exported = self.function_exported(*module, name);
+                let callee = self.value_name(*module, name, exported);
+                let code = if *module == self.module.id && !self.tests_mode {
+                    callee
+                } else {
+                    self.use_module(*module);
+                    format!("m{module}.{callee}")
+                };
+                Frag {
+                    prelude: Vec::new(),
+                    code,
+                }
+            }
             IrExpr::Float(value) => Frag {
                 prelude: Vec::new(),
                 code: format_float(*value),
