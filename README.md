@@ -97,6 +97,8 @@ Lingua Tungga tidak punya runtime sendiri, tidak punya UI, tidak punya `main`, d
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — grammar formal
 - [`editors/README.md`](editors/README.md) — grammar tree-sitter + paket VS Code, Zed,
   Neovim, Helix, Emacs
+- [`docs/agent-skills.md`](docs/agent-skills.md) — skill agent yang dipakai saat mengerjakan
+  repo ini, beserta kebijakan modelnya
 
 ## Pengembangan
 
