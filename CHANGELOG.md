@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- **Tipe lokal menang atas prelude**: `enum Value` atau `struct Pair` di package sendiri sekarang
+  dipakai untuk konstruksi dan pola, bukan tertutup oleh tipe bawaan bernama sama. Resolusi
+  mengikuti urutan yang sama dengan anotasi tipe: lokal, import destructuring, lalu prelude.
 - **Fungsi bernama sebagai nilai memakai namanya sendiri**: `apply(inc, 1)` tidak lagi menghasilkan
   `Apply(inc, …)` di Go, dan di Python/TypeScript referensi lintas package tidak lagi kehilangan
   prefiks modul maupun prefiks `_` untuk fungsi non-ekspor. Reference fungsi kini punya node IR
