@@ -1781,9 +1781,16 @@ impl<'a> Checker<'a> {
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),
-                // An unbound result variable (a `return None` in a lambda) has
-                // nothing to disagree with yet: bind it to `Option<_>`.
-                Some(Ty::Var(_)) => Ty::option(self.fresh()),
+                // `return None` inside a lambda is checked against the lambda's
+                // own, still unbound result variable; bind it to `Option<_>`.
+                // Any other unbound variable is a generic argument waiting for
+                // an annotation, and guessing here turns one error into several.
+                Some(Ty::Var(id))
+                    if self.in_lambda
+                        && matches!(self.resolve_deep(&self.ret), Ty::Var(ret) if ret == id) =>
+                {
+                    Ty::option(self.fresh())
+                }
                 Some(other) => {
                     let other = other.to_string();
                     self.diag(expr.span(), format!("expected `{other}`, found `None`"));
