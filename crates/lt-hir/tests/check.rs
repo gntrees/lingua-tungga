@@ -1078,6 +1078,10 @@ export fn call_inc() -> Int {
 export fn call_lambda() -> Int {
   apply(fn(v: Int) => v + 1, 1)
 }
+
+export fn call_inferred() -> Int {
+  apply(fn(v) => v, 1)
+}
 "#;
     assert_ok(&one("apply", body), "apply.lt");
 }

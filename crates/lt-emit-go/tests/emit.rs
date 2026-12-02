@@ -370,3 +370,26 @@ export fn pick(p: Point) -> Int {
         "a struct scrutinee is already typed: {module}"
     );
 }
+
+#[test]
+fn an_inferred_lambda_takes_the_concrete_parameter_type() {
+    let body = r#"
+package a {
+
+export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+  f(x)
+}
+
+export fn main() -> Int {
+  apply(fn(v) => v, 1)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("func(v int64) int64"),
+        "the lambda must be monomorphised: {module}"
+    );
+}
