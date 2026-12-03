@@ -1457,6 +1457,48 @@ fn rename_edits(
 // -------------------------------------------------------------- quick fixes
 
 /// `("Price", true)` for `unknown type \`Price\``.
+fn unused_import_name(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("import `")?;
+    Some(
+        rest.strip_suffix("` is never used; remove it or reference one of its names")?
+            .to_string(),
+    )
+}
+
+fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
+    let import = module
+        .imports
+        .iter()
+        .find(|import| import.binding == name)?;
+    let source = &module.source;
+
+    // A group that contains only this entry disappears with its `import (`.
+    if let Some(open) = source[..import.span.start].rfind("import (") {
+        let inside = &source[open + "import (".len()..import.span.start];
+        let after = &source[import.span.end..];
+        if inside.trim().is_empty() && after.trim_start().starts_with(')') {
+            let close = import.span.end + after.find(')')? + 1;
+            return Some(json!({
+                "range": span_range(source, Span::new(open, close)),
+                "newText": ""
+            }));
+        }
+    }
+
+    let start = source[..import.span.start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let end = source[import.span.end..]
+        .find('\n')
+        .map(|index| import.span.end + index + 1)
+        .unwrap_or(source.len());
+    Some(json!({
+        "range": span_range(source, Span::new(start, end)),
+        "newText": ""
+    }))
+}
+
 fn unknown_name(message: &str) -> Option<(String, bool)> {
     let (rest, want_type) = if let Some(rest) = message.strip_prefix("unknown type `") {
         (rest, true)
@@ -1583,6 +1625,11 @@ fn import_edit(
         relative_import_path(&module.path, &target.path)?
     } else {
         let dependency = &program.dependencies[target.dependency];
+        // A transitive dependency is not addressable from the root manifest;
+        // let the user add the direct dependency first.
+        if dependency.key.contains('/') {
+            return None;
+        }
         let relative = target.path.strip_prefix(&dependency.root).ok()?;
         format!(
             "{}/{}",
@@ -1631,6 +1678,17 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
         let Some(message) = diagnostic.get("message").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(name) = unused_import_name(message) {
+            if let Some(edit) = remove_import_edit(module, &name) {
+                actions.push(json!({
+                    "title": format!("Remove unused import `{name}`"),
+                    "kind": "quickfix",
+                    "diagnostics": [diagnostic],
+                    "edit": {"changes": { uri(&module.path.display().to_string()): [edit] }}
+                }));
+            }
+            continue;
+        }
         let Some((name, want_type)) = unknown_name(message) else {
             continue;
         };

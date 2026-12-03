@@ -179,3 +179,36 @@ fn external_import_needs_a_manifest() {
         "{messages:#?}"
     );
 }
+
+#[test]
+fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
+    let output = check(
+        &[
+            (
+                "app.lt",
+                "import a \"a/a\"\nimport bee \"bee/bee\"\n\npackage app {\n  export fn f() -> Int {\n    a.value() + bee.value()\n  }\n}\n",
+            ),
+            (
+                "a/a.lt",
+                "import bee \"bee/bee\"\n\npackage a {\n  export fn value() -> Int { bee.value() }\n}\n",
+            ),
+            (
+                "bee/bee.lt",
+                "package bee {\n  export fn value() -> Int { 1 }\n}\n",
+            ),
+        ],
+        FakeDependencies::new(".")
+            .edge(".", "a", "a")
+            .edge(".", "bee", "bee")
+            .edge("a", "bee", "bee"),
+        "app.lt",
+    );
+    assert!(output.is_ok(), "{:#?}", output.diagnostics);
+    let bee = output
+        .program
+        .dependencies
+        .iter()
+        .find(|dependency| dependency.root == Path::new("bee"))
+        .expect("bee dependency");
+    assert_eq!(bee.key, "bee");
+}

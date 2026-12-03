@@ -121,16 +121,11 @@ fn is_dependency_key(key: &str) -> bool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct LockFile {
-    #[serde(default = "lock_version")]
     version: u32,
     #[serde(default)]
     root: Vec<LockRoot>,
     #[serde(default)]
     package: Vec<LockPackage>,
-}
-
-fn lock_version() -> u32 {
-    1
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -142,6 +137,9 @@ struct LockRoot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LockPackage {
     pub source: String,
+    /// Actual URL used to clone the source. `source` is transport-independent.
+    #[serde(default)]
+    pub url: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]
@@ -190,8 +188,17 @@ impl Lockfile {
                 ..Self::default()
             });
         };
-        let file: LockFile =
-            toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let file: LockFile = toml::from_str(&text).map_err(|error| {
+            let message = error.to_string();
+            if message.contains("missing field `version`") {
+                format!(
+                    "{}: lt.lock has no version; run `lt update --all`",
+                    path.display()
+                )
+            } else {
+                format!("{}: {message}", path.display())
+            }
+        })?;
         if file.version != 1 {
             return Err(format!(
                 "{}: unsupported lock version {}; run `lt update --all`",
@@ -252,8 +259,14 @@ pub struct Manager {
     resolved_keys: HashMap<(PathBuf, String), ResolvedDependency>,
     /// Package root -> canonical source identity.
     root_sources: HashMap<PathBuf, String>,
-    /// Source -> requirements seen in this build, for conflict diagnostics.
-    requirements: HashMap<String, Vec<String>>,
+    /// Source -> (parent key, requirement) seen in this build.
+    requirements: HashMap<String, Vec<(String, String)>>,
+    /// Package root -> full dependency key path, for diagnostics.
+    package_keys: HashMap<PathBuf, String>,
+    /// Source -> the one package root selected in this build.
+    resolved_roots: HashMap<String, String>,
+    /// Canonical source -> clone URL (transport-independent identity).
+    clone_urls: HashMap<String, String>,
     /// Semver tags for a git URL, cached.
     tags: HashMap<String, Vec<(Version, String, String)>>,
     /// Every tag name -> commit, including non-semver tags.
@@ -291,7 +304,13 @@ impl Manager {
         } else {
             (Manifest::default(), None)
         };
-        let load_error = lock_error.or(manifest_error);
+        // Update commands are the repair path for an unreadable/old lock, so
+        // they start from an empty lock instead of refusing to run.
+        let load_error = if mode == Mode::Update {
+            manifest_error
+        } else {
+            lock_error.or(manifest_error)
+        };
         let vendor_dir = root.join("vendor");
         Self {
             root,
@@ -308,6 +327,9 @@ impl Manager {
             resolved_keys: HashMap::new(),
             root_sources: HashMap::new(),
             requirements: HashMap::new(),
+            package_keys: HashMap::new(),
+            resolved_roots: HashMap::new(),
+            clone_urls: HashMap::new(),
             tags: HashMap::new(),
             tag_commits: HashMap::new(),
             chosen: HashMap::new(),
@@ -327,7 +349,7 @@ impl Manager {
     /// Resolve a root dependency and its transitive manifest dependencies.
     pub fn update_key(&mut self, key: &str) -> Result<(), String> {
         let saved = self.lock.roots.clone();
-        let result = self.resolve_with_requirements(&[key.to_string()]);
+        let result = self.resolve_with_requirements(&[key.to_string()], false);
         for (other, source) in saved {
             if other != key {
                 self.lock.roots.entry(other).or_insert(source);
@@ -341,7 +363,7 @@ impl Manager {
 
     pub fn update_all(&mut self) -> Result<(), String> {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
-        self.resolve_with_requirements(&keys)?;
+        self.resolve_with_requirements(&keys, true)?;
         self.prune_lock();
         self.dirty = true;
         Ok(())
@@ -350,7 +372,11 @@ impl Manager {
     /// Repeat resolution until every source keeps the same version across two
     /// passes. The first pass discovers requirements; later passes pick the
     /// highest tag that satisfies all of them.
-    fn resolve_with_requirements(&mut self, keys: &[String]) -> Result<(), String> {
+    fn resolve_with_requirements(
+        &mut self,
+        keys: &[String],
+        clear_edges: bool,
+    ) -> Result<(), String> {
         self.exploring = true;
         let result = (|| {
             for _ in 0..8 {
@@ -358,6 +384,11 @@ impl Manager {
                 self.chosen.clear();
                 self.resolved_keys.clear();
                 self.lock.roots.clear();
+                if clear_edges {
+                    for package in self.lock.packages.values_mut() {
+                        package.dependencies.clear();
+                    }
+                }
                 let mut seen = HashSet::new();
                 for key in keys {
                     let root = self.root.clone();
@@ -442,7 +473,7 @@ impl Manager {
             };
             let target = self.vendor_path(&package.source, &commit);
             if !target.is_dir() {
-                let url = git_url(&package.source)?;
+                let url = package_clone_url(&package);
                 let checkout = self.ensure_checkout(&package.source, &url, &commit)?;
                 copy_dir(&checkout, &target)?;
             }
@@ -485,11 +516,16 @@ impl Manager {
             .requirements
             .get(source)
             .cloned()
-            .unwrap_or_else(|| vec!["*".to_string()]);
-
-        let commits: Vec<&str> = requirements
+            .unwrap_or_else(|| vec![("root".to_string(), "*".to_string())]);
+        let req_strings: Vec<String> = requirements
             .iter()
-            .map(|requirement| requirement.trim())
+            .map(|(_, requirement)| requirement.trim().to_string())
+            .collect();
+        let describe = || describe_requirements(&requirements);
+
+        let commits: Vec<&str> = req_strings
+            .iter()
+            .map(String::as_str)
             .filter(|requirement| is_commit(requirement))
             .collect();
         if !commits.is_empty() {
@@ -500,30 +536,42 @@ impl Manager {
             {
                 return Err(format!(
                     "conflicting commit requirements for `{source}`: {}",
-                    requirements.join(", ")
+                    describe()
                 ));
             }
-            let incompatible = requirements.iter().any(|requirement| {
-                let requirement = requirement.trim();
-                !is_commit(requirement) && requirement != "*"
-            });
+            let incompatible = req_strings
+                .iter()
+                .any(|requirement| !is_commit(requirement) && requirement != "*");
             if incompatible {
                 return Err(format!(
                     "a commit requirement for `{source}` cannot satisfy {}",
-                    requirements.join(", ")
+                    describe()
                 ));
             }
             return Ok((first.to_ascii_lowercase(), None));
         }
 
-        let parsed: Vec<VersionReq> = requirements
+        let parsed: Vec<VersionReq> = req_strings
             .iter()
             .map(|requirement| VersionReq::parse(requirement))
             .collect::<Result<_, _>>()?;
-        let exact_tag = parsed.iter().find_map(|requirement| match requirement {
-            VersionReq::ExactTag(tag) => Some(tag.clone()),
-            _ => None,
-        });
+        let exact_tags: Vec<String> = parsed
+            .iter()
+            .filter_map(|requirement| match requirement {
+                VersionReq::ExactTag(tag) => Some(tag.clone()),
+                _ => None,
+            })
+            .collect();
+        if exact_tags
+            .iter()
+            .any(|tag| exact_tags.first().is_some_and(|first| first != tag))
+        {
+            return Err(format!(
+                "conflicting exact tags for `{source}`: {}",
+                describe()
+            ));
+        }
+        let exact_tag = exact_tags.first().cloned();
         let tags = self.tags(url)?;
 
         if let Some(tag) = exact_tag {
@@ -543,7 +591,7 @@ impl Manager {
                     {
                         return Err(format!(
                             "tag `{tag}` of `{url}` does not satisfy {}",
-                            requirements.join(", ")
+                            describe()
                         ));
                     }
                 }
@@ -553,7 +601,7 @@ impl Manager {
                     }) {
                         return Err(format!(
                             "non-semver tag `{tag}` cannot satisfy {}",
-                            requirements.join(", ")
+                            describe()
                         ));
                     }
                 }
@@ -571,10 +619,7 @@ impl Manager {
             .collect();
         matching.sort_by_key(|entry| entry.0);
         let Some((version, commit, tag)) = matching.last() else {
-            return Err(format!(
-                "no tag of `{url}` satisfies {}",
-                requirements.join(", ")
-            ));
+            return Err(format!("no tag of `{url}` satisfies {}", describe()));
         };
         Ok((
             commit.clone(),
@@ -704,6 +749,7 @@ impl Manager {
     fn record_package(
         &mut self,
         source: &str,
+        url: Option<String>,
         version: Option<String>,
         commit: Option<String>,
         root: &Path,
@@ -724,6 +770,7 @@ impl Manager {
             source.to_string(),
             LockPackage {
                 source: source.to_string(),
+                url,
                 version,
                 commit,
                 root: if subdir.is_empty() {
@@ -828,6 +875,14 @@ impl DependencyResolver for Manager {
             return Ok(cached);
         }
         let manifest = self.manifest_at(&from, true)?;
+        let parent_key = if from == self.root {
+            "root".to_string()
+        } else {
+            self.package_keys
+                .get(&from)
+                .cloned()
+                .unwrap_or_else(|| from.display().to_string())
+        };
         let spec = manifest.dependencies.get(key).cloned().ok_or_else(|| {
             format!(
                 "dependency `{key}` is not declared in `{}/lt.toml`",
@@ -836,20 +891,36 @@ impl DependencyResolver for Manager {
         })?;
 
         let resolved = if let Some(path) = &spec.path {
+            if Path::new(path).is_absolute() {
+                return Err(format!(
+                    "dependency `{key}` uses an absolute path `{path}`; path dependencies must be relative"
+                ));
+            }
+            let subdir = spec.root.clone().unwrap_or_else(|| ".".to_string());
+            if !safe_subdir(&subdir) {
+                return Err(format!(
+                    "dependency `{key}` has root `{subdir}`; root must stay inside the dependency"
+                ));
+            }
             let base = if from == Path::new(".") {
                 PathBuf::from(path)
             } else {
                 from.join(path)
             };
-            let subdir = spec.root.clone().unwrap_or_else(|| ".".to_string());
             let root = normalize(if subdir == "." {
                 base
             } else {
                 base.join(&subdir)
             });
             self.manifest_at(&root, true)?;
+            let own_key = if from == self.root {
+                key.to_string()
+            } else {
+                format!("{parent_key}/{key}")
+            };
+            self.package_keys.insert(root.clone(), own_key);
             let source = format!("path+{}", relative_source(&self.root, &root));
-            self.record_package(&source, None, None, &root, &subdir)?;
+            self.record_package(&source, None, None, None, &root, &subdir)?;
             self.record_edge(&from, key, &source, None, "");
             ResolvedDependency {
                 key: key.to_string(),
@@ -857,27 +928,31 @@ impl DependencyResolver for Manager {
                 root: root.clone(),
             }
         } else if let Some(git) = &spec.git {
-            let source = canonical_git_source(git)?;
+            let (source, clone_url) = canonical_git_source(git)?;
+            self.clone_urls
+                .entry(source.clone())
+                .or_insert_with(|| clone_url.clone());
             let requirement = spec.version.clone().unwrap_or_else(|| "*".to_string());
             self.requirements
                 .entry(source.clone())
                 .or_default()
-                .push(requirement.clone());
+                .push((parent_key.clone(), requirement.clone()));
 
-            let (commit, version, locked_files) = if let Some((commit, version)) = (!self.exploring)
-                .then(|| self.chosen.get(&source))
-                .flatten()
+            let (commit, version, locked_files, locked_url) = if let Some((commit, version)) =
+                (!self.exploring)
+                    .then(|| self.chosen.get(&source))
+                    .flatten()
             {
                 verify_requirement(&requirement, version.as_deref(), commit)
                     .map_err(|error| format!("{error} (source `{source}`)"))?;
-                (commit.clone(), version.clone(), Vec::new())
+                (commit.clone(), version.clone(), Vec::new(), None)
             } else {
                 match self.mode {
                     Mode::Update => {
-                        let (commit, version) = self.resolve_fresh(git, &source)?;
+                        let (commit, version) = self.resolve_fresh(&clone_url, &source)?;
                         self.chosen
                             .insert(source.clone(), (commit.clone(), version.clone()));
-                        (commit, version, Vec::new())
+                        (commit, version, Vec::new(), None)
                     }
                     Mode::Locked => {
                         let Some(package) = self.lock.packages.get(&source).cloned() else {
@@ -893,18 +968,52 @@ impl DependencyResolver for Manager {
                         verify_requirement(&requirement, package.version.as_deref(), &commit)?;
                         self.chosen
                             .insert(source.clone(), (commit.clone(), package.version.clone()));
-                        (commit, package.version.clone(), package.files.clone())
+                        (
+                            commit,
+                            package.version.clone(),
+                            package.files.clone(),
+                            package.url.clone(),
+                        )
                     }
                 }
             };
 
             let subdir = spec.root.clone().unwrap_or_else(|| ".".to_string());
-            let root = self.checkout(&source, git, &commit, &subdir)?;
+            if !safe_subdir(&subdir) {
+                return Err(format!(
+                    "dependency `{key}` has root `{subdir}`; root must stay inside the checkout"
+                ));
+            }
+            if let Some(existing) = self.resolved_roots.get(&source) {
+                if existing != &subdir {
+                    return Err(format!(
+                        "source `{source}` is already resolved with root `{existing}`, not `{subdir}`; one source may expose one package root per build"
+                    ));
+                }
+            }
+            self.resolved_roots.insert(source.clone(), subdir.clone());
+            let own_key = if from == self.root {
+                key.to_string()
+            } else {
+                format!("{parent_key}/{key}")
+            };
+            let clone_url = locked_url
+                .or_else(|| self.clone_urls.get(&source).cloned())
+                .unwrap_or(clone_url);
+            let root = self.checkout(&source, &clone_url, &commit, &subdir)?;
+            self.package_keys.insert(root.clone(), own_key);
             if self.mode == Mode::Locked {
                 self.verify_files(&root, &source, &locked_files)?;
             }
             self.manifest_at(&root, true)?;
-            self.record_package(&source, version, Some(commit.clone()), &root, &subdir)?;
+            self.record_package(
+                &source,
+                Some(clone_url),
+                version,
+                Some(commit.clone()),
+                &root,
+                &subdir,
+            )?;
             self.record_edge(&from, key, &source, Some(commit), &requirement);
             ResolvedDependency {
                 key: key.to_string(),
@@ -981,30 +1090,87 @@ fn run_git(directory: &Path, args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
 }
 
-fn canonical_git_source(url: &str) -> Result<String, String> {
-    let url = url.trim();
-    if url.starts_with("http://") && !url.contains("localhost") && !url.contains("127.0.0.1") {
+fn canonical_git_source(url: &str) -> Result<(String, String), String> {
+    let url = url.trim().trim_end_matches('/');
+    if url.starts_with("http://") && !is_loopback_http(url) {
         return Err(format!(
             "`{url}` uses plain http; git dependencies must use https or ssh"
         ));
     }
-    let canonical = if let Some(rest) = url.strip_prefix("git@") {
+
+    let (clone, identity) = if let Some(rest) = url.strip_prefix("git@") {
         match rest.split_once(':') {
-            Some((host, path)) => format!("ssh://git@{host}/{}", path.trim_end_matches('/')),
+            Some((host, path)) => (
+                format!("ssh://git@{host}/{}", path.trim_end_matches('/')),
+                format!("{host}/{}", path.trim_end_matches('/')),
+            ),
             None => return Err(format!("invalid git source `{url}`")),
         }
+    } else if let Some(rest) = url.strip_prefix("ssh://") {
+        let (authority, path) = rest
+            .split_once('/')
+            .ok_or_else(|| format!("invalid git source `{url}`"))?;
+        let host = authority.strip_prefix("git@").unwrap_or(authority);
+        (
+            format!("ssh://{authority}/{}", path.trim_end_matches('/')),
+            format!("{host}/{}", path.trim_end_matches('/')),
+        )
+    } else if let Some(rest) = url.strip_prefix("https://") {
+        let (host, path) = rest
+            .split_once('/')
+            .ok_or_else(|| format!("invalid git source `{url}`"))?;
+        (
+            format!("https://{host}/{}", path.trim_end_matches('/')),
+            format!("{host}/{}", path.trim_end_matches('/')),
+        )
+    } else if let Some(rest) = url.strip_prefix("http://") {
+        let (host, path) = rest
+            .split_once('/')
+            .ok_or_else(|| format!("invalid git source `{url}`"))?;
+        (
+            format!("http://{host}/{}", path.trim_end_matches('/')),
+            format!("http://{host}/{}", path.trim_end_matches('/')),
+        )
     } else {
-        url.trim_end_matches('/').to_string()
+        (url.to_string(), url.to_string())
     };
-    let canonical = canonical.trim_end_matches(".git").to_string();
-    Ok(format!("git+{canonical}"))
+
+    let clone = clone.trim_end_matches(".git").to_string();
+    let identity = identity.trim_end_matches(".git").to_string();
+    Ok((format!("git+{identity}"), clone))
 }
 
-fn git_url(source: &str) -> Result<String, String> {
-    source
-        .strip_prefix("git+")
-        .map(|url| url.to_string())
-        .ok_or_else(|| format!("`{source}` is not a git source"))
+fn is_loopback_http(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    let host = if authority.starts_with('[') {
+        authority
+            .split_once(']')
+            .map(|(host, _)| format!("{host}]"))
+            .unwrap_or_else(|| authority.to_string())
+    } else {
+        authority.split(':').next().unwrap_or(authority).to_string()
+    };
+    matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
+}
+
+fn package_clone_url(package: &LockPackage) -> String {
+    package.url.clone().unwrap_or_else(|| {
+        package
+            .source
+            .strip_prefix("git+")
+            .map(|source| {
+                if source.contains("://") {
+                    source.to_string()
+                } else {
+                    format!("https://{source}")
+                }
+            })
+            .unwrap_or_else(|| package.source.clone())
+    })
 }
 
 fn source_hash(source: &str) -> String {
@@ -1013,6 +1179,25 @@ fn source_hash(source: &str) -> String {
 
 fn is_commit(value: &str) -> bool {
     value.len() == 40 && value.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn describe_requirements(requirements: &[(String, String)]) -> String {
+    requirements
+        .iter()
+        .map(|(parent, requirement)| format!("{parent}: {requirement}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn safe_subdir(value: &str) -> bool {
+    let path = Path::new(value);
+    !path.is_absolute()
+        && path.components().all(|component| {
+            !matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::RootDir
+            )
+        })
 }
 
 fn relative_source(root: &Path, target: &Path) -> String {
@@ -1211,5 +1396,29 @@ impl VersionReq {
                     && version.patch >= base.patch
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod unit {
+    use super::*;
+
+    #[test]
+    fn https_and_ssh_share_one_source_identity() {
+        let (https, https_clone) = canonical_git_source("https://github.com/acme/lib.git").unwrap();
+        let (ssh, ssh_clone) = canonical_git_source("git@github.com:acme/lib").unwrap();
+        assert_eq!(https, "git+github.com/acme/lib");
+        assert_eq!(ssh, https);
+        assert_eq!(https_clone, "https://github.com/acme/lib");
+        assert_eq!(ssh_clone, "ssh://git@github.com/acme/lib");
+    }
+
+    #[test]
+    fn plain_http_is_only_allowed_on_loopback() {
+        assert!(canonical_git_source("http://localhost/repo").is_ok());
+        assert!(canonical_git_source("http://127.0.0.1:8080/repo").is_ok());
+        assert!(canonical_git_source("http://localhost.evil/repo").is_err());
+        assert!(canonical_git_source("http://evil/?x=localhost").is_err());
+        assert!(canonical_git_source("http://127.0.0.1.evil/repo").is_err());
     }
 }

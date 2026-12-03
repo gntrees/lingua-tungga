@@ -815,3 +815,44 @@ fn declares_document_links_and_stays_quiet_without_urls() {
     );
     assert_eq!(response(&responses, 2), &json!([]));
 }
+
+#[test]
+fn quick_fix_removes_an_unused_import() {
+    let dir = temp_dir("unused-import");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "import lib \"./lib\"\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 0, "character": 0},
+            "end": {"line": 0, "character": 20}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 20}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits[0]["newText"], json!(""), "{edits:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

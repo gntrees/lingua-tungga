@@ -496,8 +496,22 @@ impl<'a> Loader<'a> {
         parent: DependencyId,
     ) -> DependencyId {
         let root = normalize(resolved.root);
-        if let Some(id) = self.dep_by_root.get(&root) {
-            return *id;
+        if let Some(id) = self.dep_by_root.get(&root).copied() {
+            // A package first reached through a transitive edge keeps that
+            // edge as its key. When the root project also declares it
+            // directly, promote it to the direct key so output paths depend on
+            // the root manifest, not on traversal order.
+            if self.dependencies[parent].is_root && self.dependencies[id].key.contains('/') {
+                let old = self.dependencies[id].key.clone();
+                self.dependencies[id].key = resolved.key.clone();
+                let prefix = format!("{old}/");
+                for dependency in &mut self.dependencies {
+                    if let Some(rest) = dependency.key.strip_prefix(&prefix) {
+                        dependency.key = format!("{}/{}", resolved.key, rest);
+                    }
+                }
+            }
+            return id;
         }
         let key = if self.dependencies[parent].is_root {
             resolved.key

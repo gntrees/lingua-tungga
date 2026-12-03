@@ -651,16 +651,12 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
 fn cmd_update(args: &[String]) -> i32 {
     let mut all = false;
     let mut key: Option<String> = None;
-    let mut paths: Vec<PathBuf> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "--all" => all = true,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
-            }
-            value if Path::new(value).exists() || value.ends_with(".lt") => {
-                paths.push(PathBuf::from(value))
             }
             value if key.is_none() => key = Some(value.to_string()),
             value => {
@@ -673,11 +669,7 @@ fn cmd_update(args: &[String]) -> i32 {
         eprintln!("lt: `update` needs a dependency key or `--all`");
         return 2;
     }
-    let root = if paths.is_empty() {
-        cwd_project_root()
-    } else {
-        project_root(&paths)
-    };
+    let root = cwd_project_root();
     let mut manager = Manager::new(&root, Mode::Update);
     if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
@@ -1323,12 +1315,12 @@ fn migrate_specifier(specifier: &str, manifest: &mut lt_pkg::Manifest) -> Result
     }) {
         Some((key, _)) => key.clone(),
         None => {
-            let base = dependency_key(repo);
-            let mut key = base.clone();
-            let mut suffix = 2;
-            while manifest.dependencies.contains_key(&key) {
-                key = format!("{base}_{suffix}");
-                suffix += 1;
+            let key = dependency_key(repo);
+            if let Some(existing) = manifest.dependencies.get(&key) {
+                return Err(format!(
+                    "cannot migrate `{specifier}`: key `{key}` is already used by `{}`",
+                    existing.git.as_deref().unwrap_or("another dependency")
+                ));
             }
             manifest.dependencies.insert(
                 key.clone(),

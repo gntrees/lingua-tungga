@@ -612,3 +612,76 @@ fn missing_git_lock_entry_is_an_error_until_update() {
     assert!(stderr.contains("not locked"), "{stderr}");
     assert!(stderr.contains("lt update"), "{stderr}");
 }
+
+#[test]
+fn update_repairs_an_unsupported_lock() {
+    let dir = temp_dir("repair-lock");
+    std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("lt.lock"),
+        "version = 99\nroot = []\npackage = []\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["update", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("version = 1"), "{lock}");
+}
+
+#[test]
+fn update_key_is_not_mistaken_for_a_directory() {
+    let dir = temp_dir("update-key-dir");
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(app.join("app.lt"), "package app {}\n").unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\napp = { path = \"app\" }\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["update", "app"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("key = \"app\""), "{lock}");
+}
+
+#[test]
+fn migrate_refuses_a_colliding_dependency_key() {
+    let dir = temp_dir("migrate-collision");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nblog = { git = \"https://github.com/other/blog\", version = \"^1\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/app.lt"),
+        "import post \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already used"), "{stderr}");
+}
