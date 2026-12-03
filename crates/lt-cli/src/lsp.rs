@@ -1471,30 +1471,66 @@ fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
         .iter()
         .find(|import| import.binding == name)?;
     let source = &module.source;
+    let same_span = |other: &lt_hir::ImportInfo| {
+        other.span.start == import.span.start && other.span.end == import.span.end
+    };
 
-    // A group that contains only this entry disappears with its `import (`.
+    // A group disappears as a whole only when this entry is its only import,
+    // comments included. Decide from import spans, not from raw text between
+    // the parens.
     if let Some(open) = source[..import.span.start].rfind("import (") {
-        let inside = &source[open + "import (".len()..import.span.start];
-        let after = &source[import.span.end..];
-        if inside.trim().is_empty() && after.trim_start().starts_with(')') {
-            let close = import.span.end + after.find(')')? + 1;
-            return Some(json!({
-                "range": span_range(source, Span::new(open, close)),
-                "newText": ""
-            }));
+        if let Some(relative) = source[open..].find(')') {
+            let close = open + relative + 1;
+            if close > import.span.end {
+                let others = module
+                    .imports
+                    .iter()
+                    .filter(|other| {
+                        !same_span(other) && other.span.start >= open && other.span.end <= close
+                    })
+                    .count();
+                if others == 0 {
+                    return Some(json!({
+                        "range": span_range(source, Span::new(open, close)),
+                        "newText": ""
+                    }));
+                }
+            }
         }
     }
 
-    let start = source[..import.span.start]
+    let line_start = source[..import.span.start]
         .rfind('\n')
         .map(|index| index + 1)
         .unwrap_or(0);
-    let end = source[import.span.end..]
+    let line_end = source[import.span.end..]
         .find('\n')
         .map(|index| import.span.end + index + 1)
         .unwrap_or(source.len());
+    let sibling_on_line = module.imports.iter().any(|other| {
+        !same_span(other) && other.span.start >= line_start && other.span.start < line_end
+    });
+    if sibling_on_line {
+        let mut start = import.span.start;
+        let mut end = import.span.end;
+        let bytes = source.as_bytes();
+        if end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+            while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+                end += 1;
+            }
+        } else {
+            while start > line_start && (bytes[start - 1] == b' ' || bytes[start - 1] == b'\t') {
+                start -= 1;
+            }
+        }
+        return Some(json!({
+            "range": span_range(source, Span::new(start, end)),
+            "newText": ""
+        }));
+    }
+
     Some(json!({
-        "range": span_range(source, Span::new(start, end)),
+        "range": span_range(source, Span::new(line_start, line_end)),
         "newText": ""
     }))
 }

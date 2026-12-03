@@ -267,6 +267,8 @@ pub struct Manager {
     resolved_roots: HashMap<String, String>,
     /// Canonical source -> clone URL (transport-independent identity).
     clone_urls: HashMap<String, String>,
+    /// Sources whose outgoing edges were already cleared in this pass.
+    cleared_edges: HashSet<String>,
     /// Semver tags for a git URL, cached.
     tags: HashMap<String, Vec<(Version, String, String)>>,
     /// Every tag name -> commit, including non-semver tags.
@@ -330,6 +332,7 @@ impl Manager {
             package_keys: HashMap::new(),
             resolved_roots: HashMap::new(),
             clone_urls: HashMap::new(),
+            cleared_edges: HashSet::new(),
             tags: HashMap::new(),
             tag_commits: HashMap::new(),
             chosen: HashMap::new(),
@@ -383,6 +386,7 @@ impl Manager {
                 let previous = self.chosen.clone();
                 self.chosen.clear();
                 self.resolved_keys.clear();
+                self.cleared_edges.clear();
                 self.lock.roots.clear();
                 if clear_edges {
                     for package in self.lock.packages.values_mut() {
@@ -746,6 +750,15 @@ impl Manager {
         self.vendor_dir.join(source_hash(source)).join(commit)
     }
 
+    fn clear_edges_once(&mut self, source: &str) {
+        if self.mode != Mode::Update || !self.cleared_edges.insert(source.to_string()) {
+            return;
+        }
+        if let Some(package) = self.lock.packages.get_mut(source) {
+            package.dependencies.clear();
+        }
+    }
+
     fn record_package(
         &mut self,
         source: &str,
@@ -902,6 +915,7 @@ impl DependencyResolver for Manager {
                     "dependency `{key}` has root `{subdir}`; root must stay inside the dependency"
                 ));
             }
+            let subdir = normalize_subdir(&subdir);
             let base = if from == Path::new(".") {
                 PathBuf::from(path)
             } else {
@@ -920,6 +934,7 @@ impl DependencyResolver for Manager {
             };
             self.package_keys.insert(root.clone(), own_key);
             let source = format!("path+{}", relative_source(&self.root, &root));
+            self.clear_edges_once(&source);
             self.record_package(&source, None, None, None, &root, &subdir)?;
             self.record_edge(&from, key, &source, None, "");
             ResolvedDependency {
@@ -984,6 +999,7 @@ impl DependencyResolver for Manager {
                     "dependency `{key}` has root `{subdir}`; root must stay inside the checkout"
                 ));
             }
+            let subdir = normalize_subdir(&subdir);
             if let Some(existing) = self.resolved_roots.get(&source) {
                 if existing != &subdir {
                     return Err(format!(
@@ -1006,6 +1022,7 @@ impl DependencyResolver for Manager {
                 self.verify_files(&root, &source, &locked_files)?;
             }
             self.manifest_at(&root, true)?;
+            self.clear_edges_once(&source);
             self.record_package(
                 &source,
                 Some(clone_url),
@@ -1187,6 +1204,19 @@ fn describe_requirements(requirements: &[(String, String)]) -> String {
         .map(|(parent, requirement)| format!("{parent}: {requirement}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+fn normalize_subdir(value: &str) -> String {
+    let mut value = value.trim();
+    while let Some(rest) = value.strip_prefix("./") {
+        value = rest;
+    }
+    let value = value.trim_end_matches('/');
+    if value.is_empty() {
+        ".".to_string()
+    } else {
+        value.to_string()
+    }
 }
 
 fn safe_subdir(value: &str) -> bool {
@@ -1411,6 +1441,13 @@ mod unit {
         assert_eq!(ssh, https);
         assert_eq!(https_clone, "https://github.com/acme/lib");
         assert_eq!(ssh_clone, "ssh://git@github.com/acme/lib");
+    }
+
+    #[test]
+    fn dependency_roots_are_normalized() {
+        assert_eq!(normalize_subdir("."), ".");
+        assert_eq!(normalize_subdir("./ui/"), "ui");
+        assert_eq!(normalize_subdir("ui"), "ui");
     }
 
     #[test]

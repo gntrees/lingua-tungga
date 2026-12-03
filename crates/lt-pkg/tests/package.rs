@@ -625,3 +625,37 @@ fn absolute_path_dependencies_are_rejected() {
     let error = manager.update_all().unwrap_err();
     assert!(error.contains("absolute path"), "{error}");
 }
+
+#[test]
+fn update_key_drops_edges_removed_from_that_dependency_manifest() {
+    let root = temp_project("stale-key");
+    let a = root.join("a");
+    let c = root.join("c");
+    write(
+        &a.join("lt.toml"),
+        "[dependencies]\nc = { path = \"../c\" }\n",
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(&c.join("lt.toml"), "[dependencies]\n");
+    write(&c.join("c.lt"), "package c {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+
+    write(&a.join("lt.toml"), "[dependencies]\n");
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    second.update_key("a").unwrap();
+    second.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(
+        !lock.packages.keys().any(|source| source.ends_with("c")),
+        "removed transitive package must be pruned: {:?}",
+        lock.packages.keys().collect::<Vec<_>>()
+    );
+}
