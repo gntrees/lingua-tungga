@@ -22,7 +22,7 @@ Pasang compiler (tanpa Rust, binary rilis + verifikasi checksum):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# atau kunci versi: LT_VERSION=v0.6.1 ... | bash
+# atau kunci versi: LT_VERSION=v0.7.0 ... | bash
 # dari sumber: cargo install --path crates/lt-cli
 ```
 
@@ -108,7 +108,7 @@ Lingua Tungga tidak punya runtime sendiri, tidak punya UI, tidak punya `main`, d
 ```sh
 ./scripts/check.sh          # fmt + clippy + test (yang dijalankan CI tiap push)
 ./scripts/check.sh --full   # + conformance tiga target + playground
-./scripts/release.sh v0.6.1 # bump + buka PR rilis (lihat docs/release.md)
+./scripts/release.sh v0.7.0 # bump + buka PR rilis (lihat docs/release.md)
 ```
 
 Pembagian beban: CI per-push hanya ubuntu + target TypeScript; matriks penuh
