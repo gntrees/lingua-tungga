@@ -303,7 +303,7 @@ Ia **menolak** dan berhenti dengan pesan jelas bila:
 
 - Ada dua URL/ref berbeda dari source yang sama (melanggar satu versi per
   source).
-- Key dependency yang sudah dipakai source lain diberi suffix `_2`, `_3`, …
+- Key dependency yang sudah dipakai source lain = error; pilih key lain secara manual.
 - Nama file hasil pemecahan sudah dipakai package lain.
 - Sebuah import tidak bisa dipetakan ke path di dalam repo (mis. URL non-git).
 

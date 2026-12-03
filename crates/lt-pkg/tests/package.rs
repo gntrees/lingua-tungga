@@ -418,3 +418,244 @@ fn non_semver_tags_can_be_used_exactly() {
     let resolved = locked.resolve(&root, "util").unwrap();
     assert!(resolved.root.join("util.lt").is_file());
 }
+
+#[test]
+fn a_lock_without_version_is_rejected() {
+    let dir = temp_project("lock-version");
+    let path = dir.join("lt.lock");
+    write(
+        &path,
+        "[[package]]\nsource = \"git+https://example.test/a\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\n",
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("no version"), "{error}");
+    assert!(error.contains("lt update --all"), "{error}");
+}
+
+#[test]
+fn update_all_drops_edges_removed_from_a_dependency_manifest() {
+    let root = temp_project("stale-edges");
+    let a = root.join("a");
+    let c = root.join("c");
+    write(
+        &a.join("lt.toml"),
+        "[dependencies]\nc = { path = \"../c\" }\n",
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(&c.join("lt.toml"), "[dependencies]\n");
+    write(&c.join("c.lt"), "package c {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+    assert!(Lockfile::load(&root.join("lt.lock"))
+        .unwrap()
+        .packages
+        .keys()
+        .any(|source| source.ends_with("c")));
+
+    write(&a.join("lt.toml"), "[dependencies]\n");
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    second.update_all().unwrap();
+    second.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(
+        !lock.packages.keys().any(|source| source.ends_with("c")),
+        "removed transitive package must be pruned: {:?}",
+        lock.packages.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn conflicting_non_semver_tags_are_rejected() {
+    let root = temp_project("tag-conflict");
+    let common = root.join("common");
+    write(&common.join("lt.toml"), "[dependencies]\n");
+    write(&common.join("common.lt"), "package common {}\n");
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    for tag in ["release-a", "release-b"] {
+        std::process::Command::new("git")
+            .args(["tag", tag])
+            .current_dir(&common)
+            .status()
+            .unwrap();
+    }
+    let url = format!("file://{}", common.display());
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"release-a\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"release-b\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("conflicting exact tags"), "{error}");
+}
+
+#[test]
+fn version_conflicts_name_the_parent_and_range() {
+    let root = temp_project("range-conflict");
+    let common = git_project("range-common");
+    let url = format!("file://{}", common.display());
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^2.0\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("a: ^1.0"), "{error}");
+    assert!(error.contains("b: ^2.0"), "{error}");
+}
+
+#[test]
+fn one_source_cannot_expose_two_roots_in_one_build() {
+    let repo = temp_project("two-roots");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("ui/lt.toml"), "[dependencies]\n");
+    write(&repo.join("ui/ui.lt"), "package ui {}\n");
+    write(&repo.join("core/lt.toml"), "[dependencies]\n");
+    write(&repo.join("core/core.lt"), "package core {}\n");
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["tag", "v1.0.0"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+
+    let url = format!("file://{}", repo.display());
+    let root = temp_project("two-roots-app");
+    write(
+        &root.join("lt.toml"),
+        &format!(
+            "[dependencies]\nui = {{ git = \"{url}\", version = \"^1\", root = \"ui\" }}\ncore = {{ git = \"{url}\", version = \"^1\", root = \"core\" }}\n"
+        ),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("one package root"), "{error}");
+}
+
+#[test]
+fn absolute_path_dependencies_are_rejected() {
+    let root = temp_project("absolute-path");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\nbad = { path = \"/tmp/elsewhere\" }\n",
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("absolute path"), "{error}");
+}
+
+#[test]
+fn update_key_drops_edges_removed_from_that_dependency_manifest() {
+    let root = temp_project("stale-key");
+    let a = root.join("a");
+    let c = root.join("c");
+    write(
+        &a.join("lt.toml"),
+        "[dependencies]\nc = { path = \"../c\" }\n",
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(&c.join("lt.toml"), "[dependencies]\n");
+    write(&c.join("c.lt"), "package c {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+
+    write(&a.join("lt.toml"), "[dependencies]\n");
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    second.update_key("a").unwrap();
+    second.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(
+        !lock.packages.keys().any(|source| source.ends_with("c")),
+        "removed transitive package must be pruned: {:?}",
+        lock.packages.keys().collect::<Vec<_>>()
+    );
+}

@@ -66,6 +66,10 @@ pub struct ImportInfo {
     pub items: Vec<ImportItemInfo>,
     /// The listed items join this package's API.
     pub is_export: bool,
+    /// Whole `import ( … )` block, when this entry came from a group.
+    pub group_span: Option<Span>,
+    /// Number of entries in that group; 0 for a standalone import.
+    pub group_size: usize,
     pub span: Span,
 }
 
