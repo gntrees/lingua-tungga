@@ -1,32 +1,43 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v2.0 (draft, branch `explore/package-struct`)
+   Lingua Tungga — Grammar v2.1
    Cakupan: v2 — `class` dihapus, diganti `package` + `struct` + fungsi
    ber-receiver. Lihat docs/v2-decisions.md untuk alasan tiap keputusan.
+   Amandemen import v3 (target 0.7.0): tepat satu package per file,
+   specifier tanpa ekstensi, dan `export import`. Lihat docs/import-v3.md.
    Notasi: EBNF, `,` = urutan, `[ ]` = opsional, `{ }` = nol atau lebih,
            `|` = alternatif.
    ===================================================================== *)
 
 (* ---------- Program ---------- *)
 
-Program        = { Import } , { PackageDecl } , EOF ;
+Program        = { Import } , PackageDecl , EOF ;
 
-(* Import menunjuk PACKAGE, bukan file. Path wajib; nama package dinyatakan
-   eksplisit di sini dan diverifikasi ada di file target.
+(* Import menunjuk PACKAGE, bukan file. Specifier lokal dimulai `./` atau
+   `../` tanpa ekstensi; specifier eksternal berbentuk `<key>/<path>` dengan
+   `key` dari `[dependencies]` di lt.toml. Nama package dinyatakan eksplisit
+   dan diverifikasi ada di file target.
    Entri boleh berdiri sendiri atau dikelompokkan dalam satu blok `( ... )`,
-   satu entri per baris tanpa koma. *)
-Import         = "import" , ( ImportEntry | ImportGroup ) ;
+   satu entri per baris tanpa koma. `export import` hanya berdiri sendiri,
+   wajib memiliki daftar item, dan tidak boleh berada di dalam grup. *)
+Import         = "import" , ( ImportEntry | ImportGroup )
+               | "export" , "import" , ExportEntry ;
 
 ImportGroup    = "(" , { ImportEntry } , ")" ;
 
 ImportEntry    = Identifier , [ "as" , Identifier ] ,
                  [ "{" , ImportList , "}" ] , StringLit ;
 
+(* Re-export eksplisit: qualifier tetap terikat lokal, tetapi hanya item di
+   dalam `{ ... }` yang masuk API package. Tanpa wildcard. *)
+ExportEntry    = Identifier , [ "as" , Identifier ] ,
+                 "{" , ImportList , "}" , StringLit ;
+
 ImportList     = ImportItem , { "," , ImportItem } ;
 
 ImportItem     = Identifier , [ "as" , Identifier ] ;
 
 (* Wajib membungkus seluruh deklarasi. Tidak ada deklarasi telanjang di
-   top-level, tidak ada nesting package. Satu file boleh berisi 1..N. *)
+   top-level, tidak ada nesting package. Tepat satu per file. *)
 PackageDecl    = "package" , Identifier , "{" , { PackageItem } , "}" ;
 
 PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;

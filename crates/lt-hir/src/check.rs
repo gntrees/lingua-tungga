@@ -7,8 +7,8 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ModuleId, Program, StructInfo,
-    TestInfo, VariantInfo,
+    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ImportInfo, ModuleId, Program,
+    StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
     contains_function, mentions_any_generic, substitute, Refs, Subst, Ty, TypeName, TypeTable,
@@ -773,93 +773,186 @@ fn qualifier_module(program: &Program, module_id: ModuleId, qualifier: &str) -> 
         .map(|import| import.module)
 }
 
-/// Module that exported `name` through a destructuring import.
-fn destructured_module(program: &Program, module_id: ModuleId, name: &str) -> Option<ModuleId> {
-    for import in &program.modules[module_id].imports {
+/// The public name `name` in `module` is re-exported from `(target, target_name)`.
+fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
+    for import in &program.modules[module].imports {
+        if !import.is_export {
+            continue;
+        }
         for item in &import.items {
             if item.binding == name {
-                return Some(import.module);
+                return Some((import.module, item.name.clone()));
             }
         }
     }
     None
 }
 
-/// The local module, or the module a name was imported from.
-fn visible_modules(program: &Program, module_id: ModuleId, name: &str) -> Vec<(ModuleId, bool)> {
-    let mut out = vec![(module_id, false)];
-    if let Some(module) = destructured_module(program, module_id, name) {
-        out.push((module, true));
+fn find_public_struct<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a StructInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
     }
-    out
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_struct(program, next, &target_name)
 }
 
-/// Look up a struct/enum by bare name (no qualifier).
+fn find_public_enum<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a EnumInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_enum(program, next, &target_name)
+}
+
+fn find_public_fn<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a FnInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.functions.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_fn(program, next, &target_name)
+}
+
+fn find_public_binding<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a BindingInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.bindings.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_binding(program, next, &target_name)
+}
+
+/// `(target module, target name)` for a destructured import binding.
+fn destructured_import(
+    program: &Program,
+    module_id: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, String)> {
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.binding == name {
+                return Some((import.module, item.name.clone()));
+            }
+        }
+    }
+    None
+}
+
+/// Look up a struct/enum by bare or qualified name, following re-exports.
 fn lookup_type(
     program: &Program,
     module_id: ModuleId,
     qualifier: Option<&str>,
     name: &str,
 ) -> Option<(TypeName, usize)> {
-    let candidates: Vec<(ModuleId, bool)> = match qualifier {
-        Some(package) => qualifier_module(program, module_id, package)
-            .map(|module| vec![(module, true)])
-            .unwrap_or_default(),
-        None => visible_modules(program, module_id, name),
-    };
-
-    for (module, must_export) in candidates {
-        let target = &program.modules[module];
-        if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
-            if !must_export || decl.is_export {
-                return Some((
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                    decl.generics.len(),
-                ));
-            }
+    if let Some(package) = qualifier {
+        let module = qualifier_module(program, module_id, package)?;
+        if let Some((owner, decl)) = find_public_struct(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
-        if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
-            if !must_export || decl.is_export {
-                return Some((
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                    decl.generics.len(),
-                ));
-            }
+        if let Some((owner, decl)) = find_public_enum(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        return None;
+    }
+
+    if let Some(decl) = program.find_struct(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
+    if let Some(decl) = program.find_enum(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
+
+    if let Some((module, target_name)) = destructured_import(program, module_id, name) {
+        if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
     }
 
     // Fall back to the built-in prelude so `Value`/`Entry` are nameable everywhere.
-    if qualifier.is_none() {
-        if let Some(module) = program.prelude() {
-            let target = &program.modules[module];
-            if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
-                if decl.is_export {
-                    return Some((
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                        decl.generics.len(),
-                    ));
-                }
-            }
-            if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
-                if decl.is_export {
-                    return Some((
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                        decl.generics.len(),
-                    ));
-                }
-            }
+    if let Some(module) = program.prelude() {
+        if let Some((owner, decl)) = find_public_struct(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_enum(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
     }
 
@@ -928,66 +1021,83 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
-                let exported = target
-                    .structs
-                    .iter()
-                    .find(|decl| decl.name == item.name)
-                    .map(|decl| decl.is_export)
-                    .or_else(|| {
-                        target
-                            .enums
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    })
-                    .or_else(|| {
-                        target
-                            .functions
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    })
-                    .or_else(|| {
-                        target
-                            .bindings
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    });
+                let public = find_public_struct(program, import.module, &item.name).is_some()
+                    || find_public_enum(program, import.module, &item.name).is_some()
+                    || find_public_fn(program, import.module, &item.name).is_some()
+                    || find_public_binding(program, import.module, &item.name).is_some();
 
-                match exported {
-                    Some(true) => {}
-                    Some(false) => {
-                        let loc = line_col_at(&module.source, item.span.start);
-                        diagnostics.push((
-                            module_id,
-                            Diagnostic::error(
-                                format!(
-                                    "`{}` is private to package `{}`; add `export`",
-                                    item.name, target.name
-                                ),
-                                item.span,
-                                loc.line,
-                                loc.col,
-                            ),
-                        ));
-                    }
-                    None => {
-                        let loc = line_col_at(&module.source, item.span.start);
-                        diagnostics.push((
-                            module_id,
-                            Diagnostic::error(
-                                format!("package `{}` has no `{}`", target.name, item.name),
-                                item.span,
-                                loc.line,
-                                loc.col,
-                            ),
-                        ));
-                    }
+                if public {
+                    continue;
                 }
+
+                let private = target.structs.iter().any(|decl| decl.name == item.name)
+                    || target.enums.iter().any(|decl| decl.name == item.name)
+                    || target.functions.iter().any(|decl| decl.name == item.name)
+                    || target.bindings.iter().any(|decl| decl.name == item.name);
+
+                let loc = line_col_at(&module.source, item.span.start);
+                let message = if private {
+                    format!(
+                        "`{}` is private to package `{}`; add `export`",
+                        item.name, target.name
+                    )
+                } else {
+                    format!("package `{}` has no `{}`", target.name, item.name)
+                };
+                diagnostics.push((
+                    module_id,
+                    Diagnostic::error(message, item.span, loc.line, loc.col),
+                ));
+            }
+        }
+
+        let used = used_import_bindings(&module.source, &module.imports);
+        for (index, import) in module.imports.iter().enumerate() {
+            if import.is_export || used.contains(&index) {
+                continue;
+            }
+            let loc = line_col_at(&module.source, import.span.start);
+            diagnostics.push((
+                module_id,
+                Diagnostic::error(
+                    format!(
+                        "import `{}` is never used; remove it or reference one of its names",
+                        import.binding
+                    ),
+                    import.span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
+        }
+    }
+}
+
+/// Import indices with at least one binding referenced outside the import
+/// declarations. Comment and string contents are not identifier tokens, so a
+/// lexical scan is precise enough; shadowing is over-approximated (an import is
+/// considered used when its name also names a local).
+fn used_import_bindings(source: &str, imports: &[ImportInfo]) -> HashSet<usize> {
+    let (tokens, _) = lt_syntax::tokenize(source);
+    let mut used = HashSet::new();
+    for token in tokens {
+        if imports.iter().any(|import| {
+            import.span.start <= token.span.start && token.span.end <= import.span.end
+        }) {
+            continue;
+        }
+        let name = match &token.kind {
+            lt_syntax::TokenKind::Ident(name) => name.as_str(),
+            kind if kind.is_keyword() => kind.spelling(),
+            _ => continue,
+        };
+        for (index, import) in imports.iter().enumerate() {
+            if import.binding == name || import.items.iter().any(|item| item.binding == name) {
+                used.insert(index);
             }
         }
     }
+    used
 }
 
 // ------------------------------------------------------------ body checking
@@ -1295,11 +1405,11 @@ fn check_bindings(
             let Some(dep_module) = checker.package_ref(&qualifier) else {
                 continue;
             };
-            let Some(info) = program.find_binding(dep_module, &member) else {
+            let Some((owner, info)) = find_public_binding(program, dep_module, &member) else {
                 continue;
             };
             let Some(dep_slot) = nodes.iter().position(|&(m, i)| {
-                m == dep_module && program.modules[m].bindings[i].ast_index == info.ast_index
+                m == owner && program.modules[m].bindings[i].ast_index == info.ast_index
             }) else {
                 continue;
             };
@@ -1770,30 +1880,26 @@ impl<'a> Checker<'a> {
                 },
             ));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_struct(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         if let Some(module) = program.prelude() {
-            if let Some(decl) = program.find_struct(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+            if let Some((owner, decl)) = find_public_struct(program, module, name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         None
@@ -1810,30 +1916,26 @@ impl<'a> Checker<'a> {
                 },
             ));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_enum(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         if let Some(module) = program.prelude() {
-            if let Some(decl) = program.find_enum(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+            if let Some((owner, decl)) = find_public_enum(program, module, name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         None
@@ -1846,11 +1948,9 @@ impl<'a> Checker<'a> {
         if let Some(decl) = program.find_fn(self.module, name) {
             return Some((self.module, decl));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_fn(module, name) {
-                if decl.is_export {
-                    return Some((module, decl));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_fn(program, module, &target_name) {
+                return Some((owner, decl));
             }
         }
         None
@@ -1861,11 +1961,9 @@ impl<'a> Checker<'a> {
         if let Some(decl) = program.find_binding(self.module, name) {
             return Some((self.module, decl));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_binding(module, name) {
-                if decl.is_export {
-                    return Some((module, decl));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_binding(program, module, &target_name) {
+                return Some((owner, decl));
             }
         }
         None
@@ -2901,15 +2999,19 @@ impl<'a> Checker<'a> {
     }
 
     fn check_struct_pattern_path(&mut self, path: &[String], type_name: &TypeName, span: Span) {
-        let (module, name) = match path {
-            [name] => (None, name.as_str()),
-            [package, name] => match self.package_ref(package) {
-                Some(module) => (Some(module), name.as_str()),
-                None => {
-                    self.diag(span, format!("unknown package `{package}`"));
-                    return;
+        let matches = match path {
+            [name] => name == &type_name.name,
+            [package, name] => {
+                match self.package_ref(package) {
+                    Some(module) => find_public_struct(self.program, module, name).is_some_and(
+                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
+                    ),
+                    None => {
+                        self.diag(span, format!("unknown package `{package}`"));
+                        return;
+                    }
                 }
-            },
+            }
             _ => {
                 self.diag(
                     span,
@@ -2918,7 +3020,7 @@ impl<'a> Checker<'a> {
                 return;
             }
         };
-        if module.is_some_and(|module| module != type_name.module) || name != type_name.name {
+        if !matches {
             let written = path.join(".");
             self.diag(
                 span,
@@ -2944,19 +3046,21 @@ impl<'a> Checker<'a> {
         let Some(Ty::Named(type_name, _)) = Some(ty.clone()) else {
             return;
         };
-        let (module, enum_name) = if path.len() == 3 {
-            match self.package_ref(&path[0]) {
-                Some(module) => (Some(module), path[1].as_str()),
-                None => {
-                    self.diag(span, format!("unknown package `{}`", path[0]));
-                    return;
+        let matches =
+            if path.len() == 3 {
+                match self.package_ref(&path[0]) {
+                    Some(module) => find_public_enum(self.program, module, &path[1]).is_some_and(
+                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
+                    ),
+                    None => {
+                        self.diag(span, format!("unknown package `{}`", path[0]));
+                        return;
+                    }
                 }
-            }
-        } else {
-            (None, path[0].as_str())
-        };
-        let module_matches = module.is_none_or(|module| module == type_name.module);
-        if !module_matches || enum_name != type_name.name {
+            } else {
+                path[0] == type_name.name
+            };
+        if !matches {
             let written = path[..path.len() - 1].join(".");
             self.diag(
                 span,
@@ -2968,22 +3072,17 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// An exported enum in another package, by package qualifier.
+    /// An exported enum reachable through a package qualifier, following
+    /// explicit re-exports.
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(EnumInfo, TypeName)> {
-        self.program.modules[module]
-            .enums
-            .iter()
-            .find(|decl| decl.name == name && decl.is_export)
-            .cloned()
-            .map(|decl| {
-                (
-                    decl,
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                )
-            })
+        let (owner, decl) = find_public_enum(self.program, module, name)?;
+        Some((
+            decl.clone(),
+            TypeName {
+                module: owner,
+                name: decl.name.clone(),
+            },
+        ))
     }
 
     fn check_field(&mut self, base: &ast::Expr, name: &str, span: Span) -> Ty {
@@ -3091,25 +3190,28 @@ impl<'a> Checker<'a> {
     fn package_member(&mut self, module: ModuleId, name: &str, span: Span) -> Ty {
         let package = self.program.modules[module].name.clone();
 
-        if let Some(binding) = self.program.find_binding(module, name) {
-            let (exported, ty) = (binding.is_export, binding.ty.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
-            return self.resolve_deep(&ty);
+        if let Some((_, binding)) = find_public_binding(self.program, module, name) {
+            return self.resolve_deep(&binding.ty.clone());
         }
-        if self.program.find_fn(module, name).is_some() {
+        if self.program.find_binding(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
+        if find_public_fn(self.program, module, name).is_some()
+            || self.program.find_fn(module, name).is_some()
+        {
             self.diag(
                 span,
                 format!("`{name}` is a function in `{package}`; call it with parentheses"),
             );
             return Ty::Error;
         }
-        if self.program.find_struct(module, name).is_some()
+        if find_public_struct(self.program, module, name).is_some()
+            || find_public_enum(self.program, module, name).is_some()
+            || self.program.find_struct(module, name).is_some()
             || self.program.find_enum(module, name).is_some()
         {
             self.diag(
@@ -3706,47 +3808,49 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let package = self.program.modules[module].name.clone();
 
-        if let Some(decl) = self.program.find_fn(module, name) {
-            let (exported, decl) = (decl.is_export, decl.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
-            return self.call_fn(module, &decl, args, span, &format!("{package}.{name}"));
+        if let Some((owner, decl)) = find_public_fn(self.program, module, name) {
+            let decl = decl.clone();
+            return self.call_fn(owner, &decl, args, span, &format!("{package}.{name}"));
+        }
+        if self.program.find_fn(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
         }
 
-        if let Some(binding) = self.program.find_binding(module, name) {
-            let (exported, ty) = (binding.is_export, binding.ty.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
+        if let Some((_, binding)) = find_public_binding(self.program, module, name) {
+            let ty = binding.ty.clone();
             return self.call_value(&ty, args, span);
         }
+        if self.program.find_binding(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
 
-        if let Some(decl) = self.program.find_struct(module, name) {
-            let (exported, decl) = (decl.is_export, decl.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
+        if let Some((owner, decl)) = find_public_struct(self.program, module, name) {
+            let decl = decl.clone();
             let type_name = TypeName {
-                module,
-                name: name.to_string(),
+                module: owner,
+                name: decl.name.clone(),
             };
             return self.construct_struct(&decl, type_name, args, span);
         }
+        if self.program.find_struct(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
 
-        if self.program.find_enum(module, name).is_some() {
+        if find_public_enum(self.program, module, name).is_some()
+            || self.program.find_enum(module, name).is_some()
+        {
             self.diag(
                 span,
                 format!("`{name}` is an enum; construct a variant, e.g. `{name}.Some(...)`"),
@@ -3945,21 +4049,17 @@ impl<'a> Checker<'a> {
                     self.diag(span, format!("unknown package `{owner}` for this tag"));
                     return Ty::Error;
                 };
-                match self.program.find_fn(module, name) {
-                    Some(decl) if decl.is_export => (format!("{owner}.{name}"), decl.clone()),
-                    Some(_) => {
-                        self.diag(
-                            span,
-                            format!(
-                                "`{owner}.{name}` is private to package `{owner}`; add `export`"
-                            ),
-                        );
-                        return Ty::Error;
-                    }
-                    None => {
-                        self.diag(span, format!("`{owner}.{name}` is not a function"));
-                        return Ty::Error;
-                    }
+                if let Some((_, decl)) = find_public_fn(self.program, module, name) {
+                    (format!("{owner}.{name}"), decl.clone())
+                } else if self.program.find_fn(module, name).is_some() {
+                    self.diag(
+                        span,
+                        format!("`{owner}.{name}` is private to package `{owner}`; add `export`"),
+                    );
+                    return Ty::Error;
+                } else {
+                    self.diag(span, format!("`{owner}.{name}` is not a function"));
+                    return Ty::Error;
                 }
             }
             _ => {
@@ -4017,20 +4117,14 @@ impl<'a> Checker<'a> {
                 .map(|(decl, type_name)| (decl.clone(), type_name)),
             [package, name] => {
                 let module = self.package_ref(package)?;
-                self.program.modules[module]
-                    .structs
-                    .iter()
-                    .find(|decl| decl.name == *name && decl.is_export)
-                    .cloned()
-                    .map(|decl| {
-                        (
-                            decl,
-                            TypeName {
-                                module,
-                                name: name.clone(),
-                            },
-                        )
-                    })
+                let (owner, decl) = find_public_struct(self.program, module, name)?;
+                Some((
+                    decl.clone(),
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ))
             }
             _ => None,
         }

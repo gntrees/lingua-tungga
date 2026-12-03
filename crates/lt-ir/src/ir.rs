@@ -19,6 +19,8 @@ pub struct IrModule {
     pub id: ModuleId,
     /// Package name; also the output module name.
     pub name: String,
+    /// False for packages that came from an external dependency.
+    pub is_root: bool,
     pub structs: Vec<IrStruct>,
     pub enums: Vec<IrEnum>,
     pub functions: Vec<IrFn>,

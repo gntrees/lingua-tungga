@@ -1,4 +1,4 @@
-import x { X } "x.lt"
+import x { X } "x"
 
 package import_path {
   export struct A {

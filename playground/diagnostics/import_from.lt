@@ -1,4 +1,4 @@
-import user from "./user.lt"
+import user from "./user"
 
 package import_from {
   export struct Account {

@@ -124,7 +124,7 @@ fn imports_between_modules_are_relative() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
 

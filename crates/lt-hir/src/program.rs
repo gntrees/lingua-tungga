@@ -13,19 +13,36 @@ use lt_syntax::Span;
 use crate::types::{substitute, Ty, TypeName};
 
 pub type ModuleId = usize;
+pub type DependencyId = usize;
+
+/// One source of packages: the root project or an external dependency.
+///
+/// `key` is the path used in import specifiers: empty for the root project,
+/// `acme` for a direct dependency, `acme/utils` for a transitive one.
+#[derive(Debug, Clone)]
+pub struct Dependency {
+    pub id: DependencyId,
+    pub key: String,
+    /// `root` for the project itself, otherwise the canonical source identity.
+    pub source: String,
+    /// Package root: the directory that contains `lt.toml` and source files.
+    pub root: PathBuf,
+    pub is_root: bool,
+}
 
 #[derive(Debug)]
 pub struct Program {
     pub modules: Vec<Module>,
+    pub dependencies: Vec<Dependency>,
 }
 
 #[derive(Debug)]
 pub struct Module {
     pub id: ModuleId,
-    /// Local path, or a synthetic path for remote modules (stable output name).
+    /// Local path, or a checked-out path for an external dependency.
     pub path: PathBuf,
-    /// Canonical URL for packages that came from an `https://` import.
-    pub origin: Option<String>,
+    /// Which dependency (root project or external source) declares this module.
+    pub dependency: DependencyId,
     pub source: String,
     /// Package name as written in `package <name> { … }`.
     pub name: String,
@@ -38,7 +55,7 @@ pub struct Module {
     pub tests: Vec<TestInfo>,
 }
 
-/// `import <package> [as <binding>] [{ items }] from "<path>"`.
+/// `[export] import <package> [as <binding>] [{ items }] "<specifier>"`.
 #[derive(Debug, Clone)]
 pub struct ImportInfo {
     /// Package name as written; verified to exist in the target file.
@@ -47,6 +64,8 @@ pub struct ImportInfo {
     pub binding: String,
     pub module: ModuleId,
     pub items: Vec<ImportItemInfo>,
+    /// The listed items join this package's API.
+    pub is_export: bool,
     pub span: Span,
 }
 
@@ -159,6 +178,14 @@ impl Program {
         &self.modules[id]
     }
 
+    pub fn root_dependency(&self) -> &Dependency {
+        &self.dependencies[0]
+    }
+
+    pub fn dependency_of(&self, module: ModuleId) -> &Dependency {
+        &self.dependencies[self.modules[module].dependency]
+    }
+
     pub fn struct_of(&self, name: &TypeName) -> Option<&StructInfo> {
         self.modules
             .get(name.module)?
@@ -179,7 +206,7 @@ impl Program {
     pub fn prelude(&self) -> Option<ModuleId> {
         self.modules
             .iter()
-            .find(|module| module.name == "value")
+            .find(|module| module.dependency == 0 && module.name == "value")
             .map(|module| module.id)
     }
 

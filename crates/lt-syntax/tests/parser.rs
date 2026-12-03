@@ -42,7 +42,7 @@ fn body_stmts(package: &PackageDecl, name: &str) -> Vec<Stmt> {
 }
 
 const USERS: &str = r#"
-import common { Address } "./common.lt"
+import common { Address } "./common"
 
 package models {
 
@@ -94,12 +94,12 @@ fn empty_file() {
 #[test]
 fn imports() {
     let file = parse_ok(
-        "import user \"./user.lt\"\n\
-         import post { Post as P } \"https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt\"\n",
+        "import user \"./user\"\n\
+         import post { Post as P } \"https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post\"\n",
     );
     assert_eq!(file.imports.len(), 2);
     assert_eq!(file.imports[0].package, "user");
-    assert_eq!(file.imports[0].path, "./user.lt");
+    assert_eq!(file.imports[0].path, "./user");
     assert!(file.imports[0].items.is_empty());
     assert_eq!(file.imports[0].binding(), "user");
     assert_eq!(file.imports[1].items.len(), 1);
@@ -578,7 +578,7 @@ fn full_program_parses_cleanly() {
 #[test]
 fn validation_example_parses_cleanly() {
     let src = r#"
-import models { User } "./models/user.lt"
+import models { User } "./models/user"
 
 package validation {
 
@@ -630,7 +630,7 @@ fn error_unclosed_class_body() {
 
 #[test]
 fn error_missing_from_in_import() {
-    let out = parse("import User from \"x.lt\"");
+    let out = parse("import User from \"x\"");
     assert!(
         out.diagnostics
             .iter()
@@ -642,9 +642,8 @@ fn error_missing_from_in_import() {
 
 #[test]
 fn import_group_entries_share_one_group() {
-    let file = parse_ok(
-        "import (\n  post { Post } \"https://example.com/post.lt\"\n\n  user \"user.lt\"\n)\n",
-    );
+    let file =
+        parse_ok("import (\n  post { Post } \"https://example.com/post\"\n\n  user \"user\"\n)\n");
     assert_eq!(file.imports.len(), 2);
     assert_eq!(file.imports[0].package, "post");
     assert_eq!(file.imports[0].group, file.imports[1].group);
@@ -655,7 +654,7 @@ fn import_group_entries_share_one_group() {
 
 #[test]
 fn single_imports_have_no_group() {
-    let file = parse_ok("import a \"./a.lt\"\nimport b \"./b.lt\"\n");
+    let file = parse_ok("import a \"./a\"\nimport b \"./b\"\n");
     assert_eq!(file.imports.len(), 2);
     assert!(file.imports[0].group.is_none());
     assert!(file.imports[1].group.is_none());
@@ -663,7 +662,7 @@ fn single_imports_have_no_group() {
 
 #[test]
 fn error_dot_import() {
-    let out = parse("import . \"./a.lt\"");
+    let out = parse("import . \"./a\"");
     assert!(
         out.diagnostics
             .iter()
@@ -675,7 +674,7 @@ fn error_dot_import() {
 
 #[test]
 fn error_blank_import() {
-    let out = parse("import _ \"./a.lt\"");
+    let out = parse("import _ \"./a\"");
     assert!(
         out.diagnostics
             .iter()
@@ -687,7 +686,7 @@ fn error_blank_import() {
 
 #[test]
 fn error_empty_import_list() {
-    let out = parse("import a {} \"./a.lt\"");
+    let out = parse("import a {} \"./a\"");
     assert!(
         out.diagnostics
             .iter()
@@ -712,7 +711,7 @@ fn error_empty_import_group() {
 #[test]
 fn soft_keywords_can_name_declarations_and_members() {
     let file = parse_ok(
-        "import from \"./from.lt\"\n\n\
+        "import from \"./from\"\n\n\
          package keys {\n\
          \x20 export struct Range {\n\
          \x20   from: Int\n\
@@ -839,4 +838,35 @@ fn embed_marker_is_distinct_from_a_field_named_embed() {
     assert!(decl.fields[0].is_embed);
     assert_eq!(decl.fields[1].name, "embed");
     assert!(!decl.fields[1].is_embed);
+}
+
+#[test]
+fn export_import_parses_as_an_exported_entry() {
+    let out = parse("export import money { Price as P } \"./money\"\n\npackage app {}\n");
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(out.file.imports.len(), 1);
+    let import = &out.file.imports[0];
+    assert!(import.is_export);
+    assert_eq!(import.package, "money");
+    assert_eq!(import.path, "./money");
+    assert_eq!(import.items[0].name, "Price");
+    assert_eq!(import.items[0].alias.as_deref(), Some("P"));
+}
+
+#[test]
+fn export_import_needs_a_list() {
+    let out = parse("export import money \"./money\"\n\npackage app {}\n");
+    assert!(out
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("non-empty item list")));
+}
+
+#[test]
+fn export_import_cannot_be_grouped() {
+    let out = parse("export import (\n  money { Price } \"./money\"\n)\n\npackage app {}\n");
+    assert!(out
+        .diagnostics
+        .iter()
+        .any(|diagnostic| diagnostic.message.contains("cannot be grouped")));
 }

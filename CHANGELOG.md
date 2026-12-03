@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- **Import v3 — package-first dengan manifest.** Specifier import tidak lagi
+  memuat ekstensi (`import money { Price } "./wallet/money"`); dependency
+  eksternal pindah ke `lt.toml` dan di-import sebagai `<key>/<path>`; nama
+  package unik per dependency, bukan per build; satu file berisi tepat satu
+  package; `export import` menambahkan re-export eksplisit; import yang tidak
+  dipakai menjadi compile error.
+- **Lock menjadi read-only saat build.** `lt build`/`lt check` tidak pernah
+  menulis `lt.lock`; hanya `lt add` dan `lt update <key>|--all` yang
+  me-resolve ulang. Lock kini berupa graf dengan commit, sha256 per file, dan
+  edge requirement; source v1 adalah git dan path dependency.
+- **Perintah dependency baru:** `lt add`, `lt remove`, `lt migrate`. `lt update`
+  dan `lt vendor` tidak lagi menerima entry file.
+
 ### Fixed
 
 - **Larangan fungsi di koleksi/`Option` juga berlaku pada hasil inferensi**: `Some(fn(x: Int) => x + 1)`

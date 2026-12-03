@@ -61,7 +61,7 @@ pub fn prelude_is_referenced(program: &IrProgram) -> bool {
     let Some(prelude) = program
         .modules
         .iter()
-        .find(|module| module.name == "value")
+        .find(|module| module.is_root && module.name == "value")
         .map(|module| module.id)
     else {
         return false;

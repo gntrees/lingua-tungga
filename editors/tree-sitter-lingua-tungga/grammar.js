@@ -32,17 +32,17 @@ module.exports = grammar({
     identifier: ($) => /[A-Za-z_][A-Za-z0-9_]*/,
 
     // ---------------------------------------------------------------- imports
-    _import: ($) => seq("import", choice($.import_group, $.import_entry)),
+    _import: ($) =>
+      seq(choice("import", seq("export", "import")), choice($.import_group, $.import_entry)),
 
     import_group: ($) => seq("(", repeat($.import_entry), ")"),
 
     import_entry: ($) =>
       seq(
         choice($.identifier, "."),
-        choice(
-          seq("from", $.string),
-          seq(optional($.import_items), $.string),
-        ),
+        optional(seq("as", $.identifier)),
+        optional($.import_items),
+        $.string,
       ),
 
     import_items: ($) =>

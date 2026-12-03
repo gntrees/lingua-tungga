@@ -134,7 +134,6 @@ name = "lt-hir"
 version = "0.6.1"
 dependencies = [
  "lt-syntax",
- "sha2",
 ]
 
 [[package]]
@@ -150,7 +149,9 @@ name = "lt-pkg"
 version = "0.6.1"
 dependencies = [
  "lt-hir",
+ "serde",
  "sha2",
+ "toml",
 ]
 
 [[package]]

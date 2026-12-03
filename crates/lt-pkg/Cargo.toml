@@ -1,6 +1,6 @@
 [package]
 name = "lt-pkg"
-description = "URL imports, lockfile, and cache for Lingua Tungga"
+description = "Manifest, dependency resolution, lockfile, cache, and vendoring for Lingua Tungga"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,4 +8,6 @@ repository.workspace = true
 
 [dependencies]
 lt-hir = { path = "../lt-hir" }
+serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
+toml = "0.8"

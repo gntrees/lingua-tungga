@@ -140,7 +140,7 @@ fn imports_between_modules_use_go_import_paths() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
 
@@ -505,7 +505,7 @@ export let bump: fn(Int) -> Int = inc
 }
 "#;
     let app = r#"
-import s12lib "./lib.lt"
+import s12lib "./s12lib"
 
 package app {
 
@@ -515,7 +515,7 @@ export fn run() -> Int {
 
 }
 "#;
-    let files = emit(&[("lib.lt", lib), ("app.lt", app)], "app.lt", false);
+    let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
     let module = find(&files, "gen/app/app.go");
     assert!(module.contains("m1.Bump(int64(1))"), "{module}");
     let library = find(&files, "gen/s12lib/s12lib.go");

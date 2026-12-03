@@ -1,4 +1,4 @@
-import book { Book } "./book.lt"
+import book { Book } "./book"
 
 package catalog {
   export struct Catalog {

@@ -1,12 +1,18 @@
-# Lingua Tungga — Spesifikasi Bahasa v2.0
+# Lingua Tungga — Spesifikasi Bahasa v2.1
 
-Status: **berlaku** sejak merge v2 ke `main`. Menggantikan v0.1, yang
-terkunci untuk M1–M6. Alasan tiap perubahan ada di [`v2-decisions.md`](./v2-decisions.md).
-Grammar formal: [`grammar.ebnf`](./grammar.ebnf). Rencana proyek: [`../PLAN.md`](../PLAN.md).
+Status: **v2.1 berlaku**. Amandemen import v3 di §1, §6.1, §13, §15, dan §16
+sudah diimplementasikan (0.7.0, unreleased). Sumber kebenaran desain import ada
+di [`import-v3.md`](./import-v3.md). Alasan perubahan v2 ada di
+[`v2-decisions.md`](./v2-decisions.md). Grammar formal:
+[`grammar.ebnf`](./grammar.ebnf). Rencana proyek: [`../PLAN.md`](../PLAN.md).
 
 Perubahan terbesar dari v0.1: **`class` dihapus**. Wadah tunggal adalah `package`; isi package
 adalah `struct`, `enum`, fungsi, dan binding immutable. Metode menjadi fungsi ber-receiver
 eksplisit.
+
+Perubahan terbesar dari v2.0: **import menjadi package-first dengan manifest**.
+Satu file berisi tepat satu package; dependency eksternal dideklarasikan di
+`lt.toml`; lock tidak lagi ditulis oleh build.
 
 ---
 
@@ -17,14 +23,15 @@ dan Go.
 
 **Yang ada di v2**
 
-- `package` (namespace nominal, satu file boleh berisi lebih dari satu)
+- `package` (namespace nominal; tepat satu package per file)
 - `struct` (record nominal) dan `enum` (sum type)
 - Fungsi package-level, termasuk fungsi ber-receiver (pengganti metode)
 - Tipe primitif `Int`, `Float`, `Bool`, `Str`; koleksi `List`, `Map`, `Set`; `Option`, `Result`
 - Generik pada `struct`, `enum`, dan fungsi
 - Binding level-package (immutable)
 - Template literal, tagged template, JSX (literal struct)
-- Import package: path lokal & URL, dengan destructuring dan alias
+- Import package: specifier lokal tanpa ekstensi, dependency eksternal lewat
+  `lt.toml`, dengan destructuring, alias, dan re-export eksplisit
 - Deklarasi `test` di dalam package
 
 **Yang tidak ada dan tidak akan pernah ada**
@@ -283,11 +290,13 @@ Aturan:
 
 - `package` **wajib** membungkus semua deklarasi. Tidak ada deklarasi telanjang di top-level
   file, dan tidak ada `package` bersarang.
-- Satu file boleh berisi 1..N blok `package`; tiap blok independen.
-- Package bersifat **file-scoped**: dua file yang sama-sama menulis `package money` adalah dua
-  deklarasi berbeda, dan karena nama wajib unik per build, itu **compile error**.
-- Nama package harus unik dalam satu build (seluruh graf import). Identitas tipe adalah
-  `(package, nama)`.
+- Satu file berisi **tepat satu** blok `package`. Nama file bebas; nama package yang
+  diverifikasi di import dan menjadi nama modul output. File tanpa package, atau dengan
+  lebih dari satu, adalah compile error.
+- Package bersifat **file-scoped**. Nama package harus unik di dalam satu dependency; dua
+  dependency berbeda boleh memakai nama yang sama.
+- Identitas package adalah `(dependency, path file)`. Identitas tipe tetap nominal per module
+  hasil load, tidak ditentukan oleh nama package.
 - Isi package: `struct`, `enum`, fungsi, binding `let`, dan `test`. Tidak ada kelas, tidak ada
   method di dalam tipe.
 - Visibilitas ditentukan `export` per-deklarasi; default private (hanya terlihat di package itu).
@@ -568,57 +577,117 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ## 13. Import
 
 ```lt
-// alternatif 1 — destructuring
-import money { Price, format } "./wallet/money.lt"
+// lokal, tanpa ekstensi
+import money { Price, format } "./wallet/money"
 
-// alternatif 2 — qualifier (money.Price, money.format(...))
-import money "./wallet/money.lt"
+// qualifier (money.Price, money.format(...))
+import money "./wallet/money"
 
-// alternatif 3 — alias
-import money as cash { Price as P } "./wallet/money.lt"
+// alias package dan item
+import money as cash { Price as P } "./wallet/money"
 
-// remote
-import post "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
+// eksternal: segmen pertama = kunci di lt.toml
+import post "acme/blog/post"
 
 // grup: satu entri per baris, tanpa koma
 import (
-  money { Price }
-  post  "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
+  money { Price } "./wallet/money"
+  post  "acme/blog/post"
 )
+
+// re-export: wajib daftar item eksplisit
+export import money { Price as P } "./wallet/money"
 ```
 
-- Yang bisa di-import **hanya package**, bukan file dan bukan simbol lepas. Path wajib; nama
-  package ditulis eksplisit dan diverifikasi benar-benar ada di file target.
-- Nama package harus unik dalam satu build. Import cycle = compile error, dengan pesan yang
-  menampilkan siklusnya.
-- Satu entri `import` menunjuk satu package. Satu file berisi tiga package = tiga entri import.
-- **Destructuring** (`{ … }`) opsional dan hanya bisa menyebut deklarasi ber-`export`. Bila
-  dihilangkan, package diikat sebagai qualifier. Destructuring **tidak** mematikan qualifier:
-  `import money { Price }` tetap boleh memakai `money.format(...)`. Daftar kosong `{}` = error.
+- Yang bisa di-import **hanya package**, bukan file dan bukan simbol lepas. Nama package
+  ditulis eksplisit dan diverifikasi benar-benar ada di file target.
+- Satu file berisi tepat satu package. Nama file bebas; import menulis nama package
+  secara eksplisit dan diverifikasi terhadap file target.
+- Specifier **tanpa ekstensi**. Yang dimulai `./` atau `../` adalah import lokal dan
+  diselesaikan relatif ke file peng-import sebagai `<specifier>.lt`. Specifier lain adalah
+  `<key>/<path>`; `key` harus ada di `[dependencies]` pada `lt.toml`.
+- Tidak ada directory import dan tidak ada file index. Specifier wajib; tidak ada resolusi
+  implisit.
+- **Identitas package** adalah `(dependency, path file)`. Nama package harus unik di dalam
+  satu dependency; dua dependency boleh sama-sama mendeklarasikan `package user`. Jika
+  keduanya di-import ke file yang sama, keduanya wajib memakai alias berbeda.
+- **Destructuring** (`{ … }`) opsional dan hanya bisa menyebut deklarasi ber-`export` atau
+  nama yang di-re-export package target. Bila dihilangkan, package diikat sebagai qualifier.
+  Destructuring **tidak** mematikan qualifier: `import money { Price }` tetap boleh memakai
+  `money.format(...)`. Daftar kosong `{}` = error.
 - **Alias** (`as`) diizinkan pada qualifier maupun pada nama hasil destructuring.
 - **Grup** `import ( … )` setara dengan menulis entri satu per satu; hanya pengelompokan, tanpa
   arti tambahan di level semantik. `import . "path"` (dot import) dan `import _ "path"` (blank
-  import) ditolak: setiap nama selalu dirujuk lewat qualifier, dan package hanya dimuat bila ada
-  nama yang dipakai.
+  import) ditolak: setiap nama selalu dirujuk lewat qualifier.
 - Kata kunci `from` sudah tidak dipakai di import; penulisannya menghasilkan error yang
   menyarankan bentuk baru.
 - Nama import yang bentrok dengan deklarasi lokal, atau sesama nama import, = compile error
   (tidak ada aturan "lokal menang").
-- Memakai tipe/fungsi dari package yang tidak di-import = compile error (tidak ada resolusi
-  implisit).
-- File yang di-import **tidak** otomatis mengekspor importnya (tidak ada re-export).
+- Memakai tipe/fungsi dari package yang tidak di-import = compile error.
+- Import yang tidak dipakai = **compile error**. Sebuah entri dianggap dipakai bila minimal
+  satu binding-nya dirujuk; `export import` selalu dianggap dipakai.
+- Import cycle = compile error, dengan pesan yang menampilkan siklusnya.
+
+### Re-export
+
+- Bentuknya `export import money { Price as P } "./wallet/money"`. Wajib daftar item yang
+  tidak kosong; wildcard dan bentuk tanpa daftar ditolak.
+- Nama hasil re-export menjadi bagian API package ini: konsumen bisa menulis
+  `import facade { P } "./facade"` atau `facade.P`.
+- Re-export tidak membuat tipe baru. `facade.P` dan `money.Price` adalah tipe nominal yang
+  sama; emitter tetap merujuk package asal.
+- Nama yang di-re-export harus bagian dari API package asal: deklarasi ber-`export` atau
+  hasil re-export eksplisit dari package itu. Nama privat = error.
+- Konflik nama dengan deklarasi lokal atau hasil re-export lain = compile error.
+- Re-export tidak menular secara implisit: package hanya mengekspos nama yang secara eksplisit
+  ia re-export. Qualifier package tidak ikut di-re-export.
+
+### Manifest
+
+Dependency eksternal dideklarasikan di `lt.toml` pada root proyek:
+
+```toml
+[dependencies]
+acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
+utils = { path = "../utils" }
+```
+
+- Key dependency mengikuti `[a-z][a-z0-9_]*` dan menjadi segmen pertama specifier eksternal.
+- `version` menerima range semver (`^`, `~`, `=`, `*` di v1), tag eksak, atau commit
+  40-hex. Branch ditolak.
+- `root` opsional (default `"."`): subdirektori di dalam checkout yang menjadi package root
+  dependency dan harus memuat `lt.toml` dependency tersebut.
+- Manifest v1 hanya berisi `[dependencies]`; `[package]`, workspace, dan metadata publishing
+  ditunda.
+- Root proyek = ancestor terdekat dari entry yang memiliki `lt.toml`. Tanpa `lt.toml`, hanya
+  import lokal yang diizinkan.
+
+### Resolusi dependency
+
+- Resolusi bersifat **transitif**: manifest setiap dependency ikut dibaca.
+- Satu versi per source per build: resolver memilih versi tertinggi yang memenuhi semua
+  range. Range yang tidak bisa didamaikan = compile error, dengan daftar parent dan range-nya.
+- Source v1: git (`https`/`ssh`) dan path lokal. Tidak ada registry.
+- Path dependency tidak dipin commit; selalu live. Dependency transitifnya tetap masuk lock.
+- Transport: git `https`/`ssh`, file mentah `https`, `http://` hanya `localhost`.
+  Autentikasi memakai git credential / `GITHUB_TOKEN`. Tidak ada signature kustom di v1.
 
 ### Lockfile
 
-- Build pertama menulis `lt.lock`: URL, canonical URL, commit SHA (bila GitHub), sha256 per
-  file. Format `lt.lock` adalah TOML (`[[package]]`).
-- `lt.lock` wajib di-commit. Build berikutnya memakai `vendor/<sha256>` atau cache
-  `objects/<sha256>` tanpa jaringan, dan memverifikasi checksum setiap kali.
-- URL menunjuk branch = warning konseptual; untuk `raw.githubusercontent.com` ref di-resolve ke
-  commit SHA sehingga `canonical` tidak bisa berubah.
-- `lt update` me-refresh lock. `lt vendor` menyalin objek ke `vendor/` untuk build offline.
-- Cache default `$XDG_CACHE_HOME/lt` atau `~/.cache/lt`; `LT_CACHE_DIR` menimpanya.
-- Detail perilaku dan batasan: [`package-manager.md`](package-manager.md).
+- `lt.lock` adalah graf resolusi berversi format: source kanonik, commit, root, sha256 per
+  file, dan edge requirement. Identitas entri adalah `(source, commit)`, bukan isi.
+- `lt.lock` wajib di-commit.
+- **Build dan check tidak pernah menulis lock.** Lock yang hilang, tidak lengkap, atau tidak
+  memenuhi range manifest = error yang menyuruh `lt update <key>` atau `lt update --all`.
+- `lt update <key>` me-resolve ulang key itu dan closure-nya; `lt update --all` me-resolve
+  ulang seluruh graf. `lt add` menulis manifest dan lock; `lt remove` memangkas lock yang
+  tidak lagi terjangkau.
+- Urutan sumber saat build: `vendor/` → cache → fetch commit terkunci. `--offline` melarang
+  jaringan sepenuhnya. Cache default `$XDG_CACHE_HOME/lt` atau `~/.cache/lt`;
+  `LT_CACHE_DIR` menimpanya.
+- `lt vendor` menyalin pohon source terkunci ke `vendor/`; path dependency tidak divendor.
+- `lt migrate [--write]` memigrasikan specifier lama, URL import, dan file multi-package.
+  Dry-run adalah default.
 
 ---
 
@@ -642,7 +711,8 @@ import (
 ## 15. Error & Trap
 
 **Compile error** (ditolak compiler): semua pelanggaran di dokumen ini, termasuk penamaan,
-package dengan nama ganda, import cycle, `?` yang salah konteks, `match` tidak exhaustive, tipe
+nama package ganda di dalam satu dependency, import cycle, import yang tidak dipakai, lock
+yang tidak memenuhi manifest, `?` yang salah konteks, `match` tidak exhaustive, tipe
 tak dikenal, path lebih dari 3 segmen, tag JSX huruf kecil.
 
 **Trap** (program berhenti saat runtime, tidak bisa ditangkap dari LT):
@@ -660,11 +730,16 @@ sebagai alur normal.
 
 ## 16. Output
 
-- **Satu package → satu modul host.** Satu file `.lt` berisi tiga package menghasilkan tiga
-  modul output di direktori file sumbernya:
-  `out/ts/src/<dir>/money.ts`, `out/py/lingua_tungga/<dir>/money.py`,
-  `out/go/<dir>/money/`.
-- Nama modul output ditentukan nama package, bukan nama file `.lt`.
+- **Satu package → satu modul host.** File `wallet/money.lt` dengan `package money`
+  menghasilkan `out/ts/src/wallet/money.ts`, `out/py/gen/wallet/money.py`, dan
+  `out/go/gen/wallet/money/money.go`.
+- Package dependency eksternal di-emit di bawah prefix `_deps`:
+  `out/ts/src/_deps/<key>/<dir>/<package>.ts`,
+  `out/py/gen/_deps/<key>/<dir>/<package>.py`,
+  `out/go/gen/_deps/<key>/<dir>/<package>/<package>.go`. `_deps` dicadangkan di root source.
+- Nama modul output = direktori file relatif + nama package. Contoh: `collections/map.lt`
+  dengan `package map_case` menghasilkan modul `collections/map_case`.
+- Test dan usage hanya di-emit untuk package milik proyek root, bukan untuk package dependency.
 - Nama file output tetap `snake_case`. Identitas `struct`/`enum` tetap `PascalCase`. Nama
   fungsi/field diubah sesuai konvensi target oleh emitter (`snake_case` untuk Python/Go,
   `camelCase` untuk TypeScript), dengan `export` dipetakan ke `export` (TS), kapitalisasi (Go),

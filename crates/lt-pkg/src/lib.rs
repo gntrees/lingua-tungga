@@ -1,163 +1,318 @@
-//! URL imports, lockfile, cache, and vendoring for Lingua Tungga.
+//! Manifest, dependency resolution, lockfile, cache, and vendoring.
 //!
-//! Resolution rules:
-//! - A locked URL is served from `vendor/` or the object cache when possible.
-//! - Otherwise the pinned (commit) URL is fetched and verified against the lock.
-//! - Unlocked URLs are fetched, hashed, and (for GitHub) pinned to a commit.
+//! v3 rules:
+//! - external dependencies live in `lt.toml`; import specifiers name a key;
+//! - versions are semver ranges, exact tags, or 40-hex commits;
+//! - one version per source per build;
+//! - `build`/`check` are read-only; only `add`/`update` write the lock;
+//! - path dependencies are live; git dependencies are pinned to a commit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use lt_hir::{RemoteResolver, ResolvedRemote};
+use lt_hir::{normalize, DependencyResolver, ResolvedDependency};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
-    /// Use `lt.lock`; only fetch what is missing.
+    /// Verify the lock and fetch only pinned commits.
     Locked,
-    /// Re-resolve every URL and rewrite the lock.
+    /// Re-resolve ranges and rewrite the lock.
     Update,
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct Package {
-    pub url: String,
-    pub canonical: String,
-    pub commit: Option<String>,
-    pub sha256: String,
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DepSpec {
+    #[serde(default)]
+    pub git: Option<String>,
+    #[serde(default)]
+    pub path: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+struct ManifestFile {
+    #[serde(default)]
+    dependencies: BTreeMap<String, DepSpec>,
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct Lockfile {
-    pub packages: BTreeMap<String, Package>,
+pub struct Manifest {
+    pub dependencies: BTreeMap<String, DepSpec>,
 }
 
-impl Lockfile {
+impl Manifest {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Ok(Self::default());
-        };
-        Self::parse(&text)
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut packages = BTreeMap::new();
-        let mut current: Option<Package> = None;
-        for (number, line) in text.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
+        let file: ManifestFile =
+            toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
+        for (key, spec) in &file.dependencies {
+            if !is_dependency_key(key) {
+                return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
             }
-            if line == "[[package]]" {
-                if let Some(package) = current.take() {
-                    if package.url.is_empty() {
-                        return Err(format!("line {}: package without a url", number + 1));
-                    }
-                    packages.insert(package.url.clone(), package);
+            match (&spec.git, &spec.path) {
+                (Some(_), Some(_)) => {
+                    return Err(format!(
+                        "dependency `{key}` may not have both `git` and `path`"
+                    ))
                 }
-                current = Some(Package::default());
-                continue;
+                (None, None) => return Err(format!("dependency `{key}` needs `git` or `path`")),
+                _ => {}
             }
-            let Some((key, value)) = line.split_once('=') else {
-                return Err(format!("line {}: expected `key = \"value\"`", number + 1));
-            };
-            let value = value.trim();
-            let value = value
-                .strip_prefix('"')
-                .and_then(|rest| rest.strip_suffix('"'))
-                .ok_or_else(|| format!("line {}: expected a quoted value", number + 1))?;
-            let Some(package) = current.as_mut() else {
-                return Err(format!("line {}: key outside a [[package]]", number + 1));
-            };
-            match key.trim() {
-                "url" => package.url = value.to_string(),
-                "canonical" => package.canonical = value.to_string(),
-                "commit" => package.commit = Some(value.to_string()),
-                "sha256" => package.sha256 = value.to_string(),
-                other => return Err(format!("line {}: unknown key `{other}`", number + 1)),
+            if spec.git.is_some() && spec.version.is_none() {
+                return Err(format!(
+                    "dependency `{key}` needs `version` when it uses `git`"
+                ));
             }
         }
-        if let Some(package) = current.take() {
-            packages.insert(package.url.clone(), package);
-        }
-        Ok(Self { packages })
+        Ok(Self {
+            dependencies: file.dependencies,
+        })
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
-        let mut out = String::from("# Generated by lt. Do not edit by hand.\n");
-        for package in self.packages.values() {
-            out.push_str("\n[[package]]\n");
-            out.push_str(&format!("url = \"{}\"\n", package.url));
-            out.push_str(&format!("canonical = \"{}\"\n", package.canonical));
-            if let Some(commit) = &package.commit {
-                out.push_str(&format!("commit = \"{commit}\"\n"));
+        let mut out = String::from(
+            "# Generated by `lt add`. Edit by hand if you prefer.\n\n[dependencies]\n",
+        );
+        for (key, spec) in &self.dependencies {
+            out.push_str(&format!("{key} = {{ "));
+            let mut fields: Vec<String> = Vec::new();
+            if let Some(git) = &spec.git {
+                fields.push(format!("git = \"{}\"", escape(git)));
             }
-            out.push_str(&format!("sha256 = \"{}\"\n", package.sha256));
+            if let Some(path) = &spec.path {
+                fields.push(format!("path = \"{}\"", escape(path)));
+            }
+            if let Some(version) = &spec.version {
+                fields.push(format!("version = \"{}\"", escape(version)));
+            }
+            if let Some(root) = &spec.root {
+                fields.push(format!("root = \"{}\"", escape(root)));
+            }
+            out.push_str(&fields.join(", "));
+            out.push_str(" }\n");
         }
         std::fs::write(path, out).map_err(|error| format!("{}: {error}", path.display()))
     }
 }
 
-pub trait HttpFetcher {
-    fn get(&mut self, url: &str) -> Result<Vec<u8>, String>;
+fn escape(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-pub struct CurlFetcher;
+fn is_dependency_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
 
-impl HttpFetcher for CurlFetcher {
-    fn get(&mut self, url: &str) -> Result<Vec<u8>, String> {
-        let mut command = Command::new("curl");
-        command.args(["-fsSL", "--max-time", "60", "--retry", "2"]);
-        if let Ok(token) = std::env::var("GITHUB_TOKEN") {
-            if url.contains("api.github.com") {
-                command
-                    .arg("-H")
-                    .arg(format!("Authorization: Bearer {token}"));
-            }
-        }
-        command.arg(url);
-        let output = command
-            .output()
-            .map_err(|error| format!("cannot run curl: {error}"))?;
-        if !output.status.success() {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LockFile {
+    #[serde(default = "lock_version")]
+    version: u32,
+    #[serde(default)]
+    root: Vec<LockRoot>,
+    #[serde(default)]
+    package: Vec<LockPackage>,
+}
+
+fn lock_version() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct LockRoot {
+    key: String,
+    source: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LockPackage {
+    pub source: String,
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub commit: Option<String>,
+    #[serde(default = "default_root")]
+    pub root: String,
+    #[serde(default)]
+    pub files: Vec<LockFileHash>,
+    #[serde(default)]
+    pub dependencies: Vec<LockEdge>,
+}
+
+fn default_root() -> String {
+    ".".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LockFileHash {
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LockEdge {
+    key: String,
+    source: String,
+    #[serde(default)]
+    pub commit: Option<String>,
+    #[serde(default)]
+    requirement: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Lockfile {
+    pub version: u32,
+    /// Direct dependencies of the root project: key -> source.
+    pub roots: BTreeMap<String, String>,
+    pub packages: BTreeMap<String, LockPackage>,
+}
+
+impl Lockfile {
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return Ok(Self {
+                version: 1,
+                ..Self::default()
+            });
+        };
+        let file: LockFile =
+            toml::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        if file.version != 1 {
             return Err(format!(
-                "cannot fetch `{url}`: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
+                "{}: unsupported lock version {}; run `lt update --all`",
+                path.display(),
+                file.version
             ));
         }
-        Ok(output.stdout)
+        Ok(Self {
+            version: 1,
+            roots: file
+                .root
+                .into_iter()
+                .map(|root| (root.key, root.source))
+                .collect(),
+            packages: file
+                .package
+                .into_iter()
+                .map(|package| (package.source.clone(), package))
+                .collect(),
+        })
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let file = LockFile {
+            version: 1,
+            root: self
+                .roots
+                .iter()
+                .map(|(key, source)| LockRoot {
+                    key: key.clone(),
+                    source: source.clone(),
+                })
+                .collect(),
+            package: self.packages.values().cloned().collect(),
+        };
+        let text = toml::to_string_pretty(&file)
+            .map_err(|error| format!("cannot serialize lock: {error}"))?;
+        std::fs::write(
+            path,
+            format!("# Generated by lt. Do not edit by hand.\n{text}"),
+        )
+        .map_err(|error| format!("{}: {error}", path.display()))
     }
 }
 
 pub struct Manager {
+    pub root: PathBuf,
+    pub manifest: Manifest,
     pub lock_path: PathBuf,
     pub lock: Lockfile,
     pub cache_dir: PathBuf,
     pub vendor_dir: PathBuf,
     pub mode: Mode,
-    http: Box<dyn HttpFetcher>,
-    dirty: bool,
+    pub offline: bool,
     pub fetched: Vec<String>,
+    pub load_error: Option<String>,
+    manifests: HashMap<PathBuf, Manifest>,
+    resolved_keys: HashMap<(PathBuf, String), ResolvedDependency>,
+    /// Package root -> canonical source identity.
+    root_sources: HashMap<PathBuf, String>,
+    /// Source -> requirements seen in this build, for conflict diagnostics.
+    requirements: HashMap<String, Vec<String>>,
+    /// Semver tags for a git URL, cached.
+    tags: HashMap<String, Vec<(Version, String, String)>>,
+    /// Every tag name -> commit, including non-semver tags.
+    tag_commits: HashMap<String, HashMap<String, String>>,
+    /// The one resolved version chosen per source during this build.
+    chosen: HashMap<String, (String, Option<String>)>,
+    /// While discovering requirements, version choices may change between
+    /// passes; do not treat a new requirement as a conflict yet.
+    exploring: bool,
+    dirty: bool,
 }
 
 impl Manager {
     pub fn new(project_root: &Path, mode: Mode) -> Self {
-        Self::with_fetcher(project_root, mode, Box::new(CurlFetcher))
-    }
-
-    pub fn with_fetcher(project_root: &Path, mode: Mode, http: Box<dyn HttpFetcher>) -> Self {
-        let lock_path = project_root.join("lt.lock");
-        let lock = Lockfile::load(&lock_path).unwrap_or_default();
+        let root = normalize(if project_root.as_os_str().is_empty() {
+            PathBuf::from(".")
+        } else {
+            project_root.to_path_buf()
+        });
+        let lock_path = if root == Path::new(".") {
+            PathBuf::from("lt.lock")
+        } else {
+            root.join("lt.lock")
+        };
+        let (lock, lock_error) = match Lockfile::load(&lock_path) {
+            Ok(lock) => (lock, None),
+            Err(error) => (Lockfile::default(), Some(error)),
+        };
+        let manifest_path = root.join("lt.toml");
+        let (manifest, manifest_error) = if manifest_path.is_file() {
+            match Manifest::load(&manifest_path) {
+                Ok(manifest) => (manifest, None),
+                Err(error) => (Manifest::default(), Some(error)),
+            }
+        } else {
+            (Manifest::default(), None)
+        };
+        let load_error = lock_error.or(manifest_error);
+        let vendor_dir = root.join("vendor");
         Self {
+            root,
+            manifest,
             lock_path,
             lock,
             cache_dir: cache_dir(),
-            vendor_dir: project_root.join("vendor"),
+            vendor_dir,
             mode,
-            http,
-            dirty: false,
+            offline: false,
             fetched: Vec::new(),
+            load_error,
+            manifests: HashMap::new(),
+            resolved_keys: HashMap::new(),
+            root_sources: HashMap::new(),
+            requirements: HashMap::new(),
+            tags: HashMap::new(),
+            tag_commits: HashMap::new(),
+            chosen: HashMap::new(),
+            exploring: false,
+            dirty: false,
         }
     }
 
@@ -169,145 +324,725 @@ impl Manager {
         Ok(())
     }
 
-    /// Copy every locked object into `vendor/`, so builds work offline.
-    pub fn vendor(&mut self) -> Result<usize, String> {
-        std::fs::create_dir_all(&self.vendor_dir)
-            .map_err(|error| format!("{}: {error}", self.vendor_dir.display()))?;
-        let mut count = 0;
-        for package in self.lock.packages.values() {
-            let source = self.cache_dir.join("objects").join(&package.sha256);
-            let target = self.vendor_dir.join(&package.sha256);
-            if target.is_file() {
-                count += 1;
+    /// Resolve a root dependency and its transitive manifest dependencies.
+    pub fn update_key(&mut self, key: &str) -> Result<(), String> {
+        let saved = self.lock.roots.clone();
+        let result = self.resolve_with_requirements(&[key.to_string()]);
+        for (other, source) in saved {
+            if other != key {
+                self.lock.roots.entry(other).or_insert(source);
+            }
+        }
+        result?;
+        self.prune_lock();
+        self.dirty = true;
+        Ok(())
+    }
+
+    pub fn update_all(&mut self) -> Result<(), String> {
+        let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+        self.resolve_with_requirements(&keys)?;
+        self.prune_lock();
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// Repeat resolution until every source keeps the same version across two
+    /// passes. The first pass discovers requirements; later passes pick the
+    /// highest tag that satisfies all of them.
+    fn resolve_with_requirements(&mut self, keys: &[String]) -> Result<(), String> {
+        self.exploring = true;
+        let result = (|| {
+            for _ in 0..8 {
+                let previous = self.chosen.clone();
+                self.chosen.clear();
+                self.resolved_keys.clear();
+                self.lock.roots.clear();
+                let mut seen = HashSet::new();
+                for key in keys {
+                    let root = self.root.clone();
+                    self.resolve_deep(&root, key, &mut seen)?;
+                }
+                if self.chosen == previous {
+                    return Ok(());
+                }
+            }
+            Err("dependency resolution did not converge; run `lt update --all`".to_string())
+        })();
+        self.exploring = false;
+        result
+    }
+
+    fn resolve_deep(
+        &mut self,
+        from: &Path,
+        key: &str,
+        seen: &mut HashSet<String>,
+    ) -> Result<(), String> {
+        let dependency = self.resolve(from, key)?;
+        if !seen.insert(dependency.source.clone()) {
+            return Ok(());
+        }
+        let manifest = self.manifest_at(&dependency.root, true)?;
+        for child in manifest.dependencies.keys() {
+            let root = dependency.root.clone();
+            self.resolve_deep(&root, child, seen)?;
+        }
+        Ok(())
+    }
+
+    pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
+        if !is_dependency_key(key) {
+            return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
+        }
+        self.mode = Mode::Update;
+        self.manifest.dependencies.insert(key.to_string(), spec);
+        self.manifest
+            .save(&self.root.join("lt.toml"))
+            .map_err(|error| format!("cannot write lt.toml: {error}"))?;
+        self.update_key(key)
+    }
+
+    pub fn remove(&mut self, key: &str) -> Result<(), String> {
+        if self.manifest.dependencies.remove(key).is_none() {
+            return Err(format!("`{key}` is not a dependency"));
+        }
+        self.manifest
+            .save(&self.root.join("lt.toml"))
+            .map_err(|error| format!("cannot write lt.toml: {error}"))?;
+        self.lock.roots.remove(key);
+        self.prune_lock();
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn prune_lock(&mut self) {
+        let mut live: HashSet<String> = HashSet::new();
+        let mut stack: Vec<String> = self.lock.roots.values().cloned().collect();
+        while let Some(source) = stack.pop() {
+            if !live.insert(source.clone()) {
                 continue;
             }
-            if source.is_file() {
-                std::fs::copy(&source, &target)
-                    .map_err(|error| format!("{}: {error}", target.display()))?;
-                count += 1;
-            } else if let Some(bytes) = self.read_vendor(&package.sha256) {
-                let _ = bytes;
-                count += 1;
+            if let Some(package) = self.lock.packages.get(&source) {
+                for edge in &package.dependencies {
+                    stack.push(edge.source.clone());
+                }
             }
+        }
+        self.lock.packages.retain(|source, _| live.contains(source));
+    }
+
+    /// Copy every locked git package into `vendor/`.
+    pub fn vendor(&mut self) -> Result<usize, String> {
+        let packages = self.lock.packages.values().cloned().collect::<Vec<_>>();
+        let mut count = 0;
+        for package in packages {
+            let Some(commit) = package.commit.clone() else {
+                continue;
+            };
+            let target = self.vendor_path(&package.source, &commit);
+            if !target.is_dir() {
+                let url = git_url(&package.source)?;
+                let checkout = self.ensure_checkout(&package.source, &url, &commit)?;
+                copy_dir(&checkout, &target)?;
+            }
+            self.verify_files(&target.join(&package.root), &package.source, &package.files)?;
+            count += 1;
         }
         Ok(count)
     }
 
-    fn object_path(&self, sha256: &str) -> PathBuf {
-        self.cache_dir.join("objects").join(sha256)
-    }
-
-    fn read_vendor(&self, sha256: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.vendor_dir.join(sha256)).ok()
-    }
-
-    fn read_cache(&self, sha256: &str) -> Option<Vec<u8>> {
-        std::fs::read(self.object_path(sha256)).ok()
-    }
-
-    fn store(&self, sha256: &str, bytes: &[u8]) -> Result<(), String> {
-        let objects = self.cache_dir.join("objects");
-        std::fs::create_dir_all(&objects)
-            .map_err(|error| format!("{}: {error}", objects.display()))?;
-        let target = objects.join(sha256);
-        if target.is_file() {
-            return Ok(());
+    fn manifest_at(&mut self, root: &Path, required: bool) -> Result<Manifest, String> {
+        let root = normalize(root.to_path_buf());
+        if let Some(manifest) = self.manifests.get(&root) {
+            return Ok(manifest.clone());
         }
-        let temporary = objects.join(format!("{sha256}.tmp{}", std::process::id()));
-        std::fs::write(&temporary, bytes)
-            .map_err(|error| format!("{}: {error}", temporary.display()))?;
+        let path = if root == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            root.join("lt.toml")
+        };
+        let manifest = if path.is_file() {
+            Manifest::load(&path)?
+        } else if required {
+            return Err(format!(
+                "`{}` has no `lt.toml`; a dependency must declare its own manifest",
+                root.display()
+            ));
+        } else {
+            Manifest::default()
+        };
+        self.manifests.insert(root, manifest.clone());
+        Ok(manifest)
+    }
+
+    fn resolve_fresh(
+        &mut self,
+        url: &str,
+        source: &str,
+    ) -> Result<(String, Option<String>), String> {
+        let requirements = self
+            .requirements
+            .get(source)
+            .cloned()
+            .unwrap_or_else(|| vec!["*".to_string()]);
+
+        let commits: Vec<&str> = requirements
+            .iter()
+            .map(|requirement| requirement.trim())
+            .filter(|requirement| is_commit(requirement))
+            .collect();
+        if !commits.is_empty() {
+            let first = commits[0];
+            if commits
+                .iter()
+                .any(|commit| !commit.eq_ignore_ascii_case(first))
+            {
+                return Err(format!(
+                    "conflicting commit requirements for `{source}`: {}",
+                    requirements.join(", ")
+                ));
+            }
+            let incompatible = requirements.iter().any(|requirement| {
+                let requirement = requirement.trim();
+                !is_commit(requirement) && requirement != "*"
+            });
+            if incompatible {
+                return Err(format!(
+                    "a commit requirement for `{source}` cannot satisfy {}",
+                    requirements.join(", ")
+                ));
+            }
+            return Ok((first.to_ascii_lowercase(), None));
+        }
+
+        let parsed: Vec<VersionReq> = requirements
+            .iter()
+            .map(|requirement| VersionReq::parse(requirement))
+            .collect::<Result<_, _>>()?;
+        let exact_tag = parsed.iter().find_map(|requirement| match requirement {
+            VersionReq::ExactTag(tag) => Some(tag.clone()),
+            _ => None,
+        });
+        let tags = self.tags(url)?;
+
+        if let Some(tag) = exact_tag {
+            let Some(commit) = self
+                .tag_commits
+                .get(url)
+                .and_then(|commits| commits.get(&tag))
+                .cloned()
+            else {
+                return Err(format!("`{url}` has no tag `{tag}`"));
+            };
+            match Version::parse_tag(&tag) {
+                Some(version) => {
+                    if !parsed
+                        .iter()
+                        .all(|requirement| requirement.matches(&version))
+                    {
+                        return Err(format!(
+                            "tag `{tag}` of `{url}` does not satisfy {}",
+                            requirements.join(", ")
+                        ));
+                    }
+                }
+                None => {
+                    if parsed.iter().any(|requirement| {
+                        !matches!(requirement, VersionReq::Any | VersionReq::ExactTag(_))
+                    }) {
+                        return Err(format!(
+                            "non-semver tag `{tag}` cannot satisfy {}",
+                            requirements.join(", ")
+                        ));
+                    }
+                }
+            }
+            return Ok((commit, Some(tag)));
+        }
+
+        let mut matching: Vec<&(Version, String, String)> = tags
+            .iter()
+            .filter(|(version, _, _)| {
+                parsed
+                    .iter()
+                    .all(|requirement| requirement.matches(version))
+            })
+            .collect();
+        matching.sort_by_key(|entry| entry.0);
+        let Some((version, commit, tag)) = matching.last() else {
+            return Err(format!(
+                "no tag of `{url}` satisfies {}",
+                requirements.join(", ")
+            ));
+        };
+        Ok((
+            commit.clone(),
+            Some(tag.clone()).or(Some(version.to_string())),
+        ))
+    }
+
+    fn tags(&mut self, url: &str) -> Result<&[(Version, String, String)], String> {
+        if self.offline {
+            return Err(format!(
+                "offline: cannot list tags of `{url}`; run `lt update` online first"
+            ));
+        }
+        if !self.tags.contains_key(url) {
+            let output = run_git(
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("."))
+                    .as_path(),
+                &["ls-remote", "--tags", url],
+            )?;
+            let mut peeled: HashMap<String, String> = HashMap::new();
+            let mut direct: HashMap<String, String> = HashMap::new();
+            for line in output.lines() {
+                let mut parts = line.split_whitespace();
+                let (Some(sha), Some(reference)) = (parts.next(), parts.next()) else {
+                    continue;
+                };
+                let Some(tag) = reference.strip_prefix("refs/tags/") else {
+                    continue;
+                };
+                if let Some(name) = tag.strip_suffix("^{}") {
+                    peeled.insert(name.to_string(), sha.to_string());
+                } else {
+                    direct.insert(tag.to_string(), sha.to_string());
+                }
+            }
+            let mut tags: Vec<(Version, String, String)> = Vec::new();
+            let mut commits: HashMap<String, String> = HashMap::new();
+            for (tag, sha) in direct {
+                let commit = peeled.get(&tag).cloned().unwrap_or(sha);
+                commits.insert(tag.clone(), commit.clone());
+                if let Some(version) = Version::parse_tag(&tag) {
+                    tags.push((version, commit, tag));
+                }
+            }
+            tags.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+            self.tag_commits.insert(url.to_string(), commits);
+            self.tags.insert(url.to_string(), tags);
+        }
+        Ok(self.tags.get(url).expect("inserted"))
+    }
+
+    fn checkout(
+        &mut self,
+        source: &str,
+        url: &str,
+        commit: &str,
+        subdir: &str,
+    ) -> Result<PathBuf, String> {
+        let base = if self.vendor_path(source, commit).is_dir() {
+            self.vendor_path(source, commit)
+        } else {
+            self.ensure_checkout(source, url, commit)?
+        };
+        let root = if subdir.is_empty() || subdir == "." {
+            base
+        } else {
+            normalize(base.join(subdir))
+        };
+        if !root.is_dir() {
+            return Err(format!(
+                "dependency `{source}` has no package root `{subdir}`"
+            ));
+        }
+        Ok(root)
+    }
+
+    fn ensure_checkout(
+        &mut self,
+        source: &str,
+        url: &str,
+        commit: &str,
+    ) -> Result<PathBuf, String> {
+        let target = self
+            .cache_dir
+            .join("checkouts")
+            .join(source_hash(source))
+            .join(commit);
+        if target.is_dir() {
+            return Ok(target);
+        }
+        if self.offline {
+            return Err(format!(
+                "offline: `{source}` at {commit} is not cached; run `lt update` or `lt vendor` online first"
+            ));
+        }
+        let parent = target.parent().expect("checkout has a parent");
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+        let temporary = parent.join(format!(".tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temporary);
+        run_git(
+            parent,
+            &[
+                "clone",
+                "--quiet",
+                "--no-checkout",
+                url,
+                temporary
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or(".tmp"),
+            ],
+        )?;
+        run_git(&temporary, &["fetch", "--quiet", "origin", commit])?;
+        run_git(&temporary, &["checkout", "--quiet", commit])?;
         std::fs::rename(&temporary, &target)
             .map_err(|error| format!("{}: {error}", target.display()))?;
+        self.fetched.push(source.to_string());
+        Ok(target)
+    }
+
+    fn vendor_path(&self, source: &str, commit: &str) -> PathBuf {
+        self.vendor_dir.join(source_hash(source)).join(commit)
+    }
+
+    fn record_package(
+        &mut self,
+        source: &str,
+        version: Option<String>,
+        commit: Option<String>,
+        root: &Path,
+        subdir: &str,
+    ) -> Result<(), String> {
+        let files = if commit.is_some() {
+            hash_files(root)?
+        } else {
+            Vec::new()
+        };
+        let existing_dependencies = self
+            .lock
+            .packages
+            .get(source)
+            .map(|package| package.dependencies.clone())
+            .unwrap_or_default();
+        self.lock.packages.insert(
+            source.to_string(),
+            LockPackage {
+                source: source.to_string(),
+                version,
+                commit,
+                root: if subdir.is_empty() {
+                    ".".to_string()
+                } else {
+                    subdir.to_string()
+                },
+                files,
+                dependencies: existing_dependencies,
+            },
+        );
+        self.root_sources
+            .insert(normalize(root.to_path_buf()), source.to_string());
+        if self.mode == Mode::Update {
+            self.dirty = true;
+        }
         Ok(())
     }
 
-    fn fetch_verified(&mut self, url: &str, expected: &str) -> Result<ResolvedRemote, String> {
-        let bytes = self.http.get(url)?;
-        let sum = sha256_hex(&bytes);
-        if sum != expected {
-            return Err(format!(
-                "checksum mismatch for `{url}`: lock says {expected}, fetched {sum}; run `lt update` to accept the new content"
-            ));
+    fn record_edge(
+        &mut self,
+        from: &Path,
+        key: &str,
+        source: &str,
+        commit: Option<String>,
+        requirement: &str,
+    ) {
+        let from = normalize(from.to_path_buf());
+        if from == self.root {
+            self.lock.roots.insert(key.to_string(), source.to_string());
+            return;
         }
-        self.store(&sum, &bytes)?;
-        self.fetched.push(url.to_string());
-        Ok(ResolvedRemote {
-            canonical_url: url.to_string(),
-            content: from_utf8(&bytes)?,
-            sha256: sum,
-        })
-    }
-
-    fn resolve_fresh(&mut self, url: &str) -> Result<ResolvedRemote, String> {
-        let (canonical, commit) = match resolve_commit(&mut *self.http, url) {
-            Some((canonical, commit)) => (canonical, Some(commit)),
-            None => (url.to_string(), None),
+        let Some(parent) = self.root_sources.get(&from).cloned() else {
+            return;
         };
-        let bytes = self.http.get(&canonical)?;
-        let sum = sha256_hex(&bytes);
-        self.store(&sum, &bytes)?;
-        self.fetched.push(canonical.clone());
-        self.lock.packages.insert(
-            url.to_string(),
-            Package {
-                url: url.to_string(),
-                canonical: canonical.clone(),
+        if let Some(package) = self.lock.packages.get_mut(&parent) {
+            package.dependencies.retain(|edge| edge.key != key);
+            package.dependencies.push(LockEdge {
+                key: key.to_string(),
+                source: source.to_string(),
                 commit,
-                sha256: sum.clone(),
-            },
+                requirement: requirement.to_string(),
+            });
+        }
+    }
+
+    fn verify_files(
+        &self,
+        root: &Path,
+        source: &str,
+        files: &[LockFileHash],
+    ) -> Result<(), String> {
+        for file in files {
+            let path = root.join(&file.path);
+            let bytes = std::fs::read(&path)
+                .map_err(|error| format!("{}: {error} (source {source})", path.display()))?;
+            let sum = sha256_hex(&bytes);
+            if sum != file.sha256 {
+                return Err(format!(
+                    "checksum mismatch for `{}`: lock says {}, found {}; run `lt update`",
+                    path.display(),
+                    file.sha256,
+                    sum
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl DependencyResolver for Manager {
+    fn project_root(&mut self, entry: &Path) -> Result<PathBuf, String> {
+        let mut directory = normalize(
+            entry
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from(".")),
         );
-        self.dirty = true;
-        Ok(ResolvedRemote {
-            canonical_url: canonical,
-            content: from_utf8(&bytes)?,
-            sha256: sum,
-        })
+        let start = directory.clone();
+        loop {
+            let candidate = if directory == Path::new(".") {
+                PathBuf::from("lt.toml")
+            } else {
+                directory.join("lt.toml")
+            };
+            if candidate.is_file() {
+                return Ok(directory);
+            }
+            if !directory.pop() {
+                return Ok(start);
+            }
+        }
     }
-}
 
-impl RemoteResolver for Manager {
-    fn resolve(&mut self, url: &str) -> Result<ResolvedRemote, String> {
-        if self.mode == Mode::Update {
-            return self.resolve_fresh(url);
+    fn resolve(&mut self, from: &Path, key: &str) -> Result<ResolvedDependency, String> {
+        let from = normalize(from.to_path_buf());
+        if let Some(cached) = self
+            .resolved_keys
+            .get(&(from.clone(), key.to_string()))
+            .cloned()
+        {
+            return Ok(cached);
         }
+        let manifest = self.manifest_at(&from, true)?;
+        let spec = manifest.dependencies.get(key).cloned().ok_or_else(|| {
+            format!(
+                "dependency `{key}` is not declared in `{}/lt.toml`",
+                from.display()
+            )
+        })?;
 
-        let Some(package) = self.lock.packages.get(url).cloned() else {
-            return self.resolve_fresh(url);
-        };
-
-        if let Some(bytes) = self.read_vendor(&package.sha256) {
-            let sum = sha256_hex(&bytes);
-            if sum == package.sha256 {
-                return Ok(ResolvedRemote {
-                    canonical_url: package.canonical.clone(),
-                    content: from_utf8(&bytes)?,
-                    sha256: sum,
-                });
+        let resolved = if let Some(path) = &spec.path {
+            let base = if from == Path::new(".") {
+                PathBuf::from(path)
+            } else {
+                from.join(path)
+            };
+            let subdir = spec.root.clone().unwrap_or_else(|| ".".to_string());
+            let root = normalize(if subdir == "." {
+                base
+            } else {
+                base.join(&subdir)
+            });
+            self.manifest_at(&root, true)?;
+            let source = format!("path+{}", relative_source(&self.root, &root));
+            self.record_package(&source, None, None, &root, &subdir)?;
+            self.record_edge(&from, key, &source, None, "");
+            ResolvedDependency {
+                key: key.to_string(),
+                source,
+                root: root.clone(),
             }
-        }
+        } else if let Some(git) = &spec.git {
+            let source = canonical_git_source(git)?;
+            let requirement = spec.version.clone().unwrap_or_else(|| "*".to_string());
+            self.requirements
+                .entry(source.clone())
+                .or_default()
+                .push(requirement.clone());
 
-        if let Some(bytes) = self.read_cache(&package.sha256) {
-            let sum = sha256_hex(&bytes);
-            if sum == package.sha256 {
-                return Ok(ResolvedRemote {
-                    canonical_url: package.canonical.clone(),
-                    content: from_utf8(&bytes)?,
-                    sha256: sum,
-                });
+            let (commit, version, locked_files) = if let Some((commit, version)) = (!self.exploring)
+                .then(|| self.chosen.get(&source))
+                .flatten()
+            {
+                verify_requirement(&requirement, version.as_deref(), commit)
+                    .map_err(|error| format!("{error} (source `{source}`)"))?;
+                (commit.clone(), version.clone(), Vec::new())
+            } else {
+                match self.mode {
+                    Mode::Update => {
+                        let (commit, version) = self.resolve_fresh(git, &source)?;
+                        self.chosen
+                            .insert(source.clone(), (commit.clone(), version.clone()));
+                        (commit, version, Vec::new())
+                    }
+                    Mode::Locked => {
+                        let Some(package) = self.lock.packages.get(&source).cloned() else {
+                            return Err(format!(
+                                "dependency `{key}` is not locked; run `lt update {key}`"
+                            ));
+                        };
+                        let Some(commit) = package.commit.clone() else {
+                            return Err(format!(
+                                "dependency `{key}` is a path dependency in the lock; run `lt update {key}`"
+                            ));
+                        };
+                        verify_requirement(&requirement, package.version.as_deref(), &commit)?;
+                        self.chosen
+                            .insert(source.clone(), (commit.clone(), package.version.clone()));
+                        (commit, package.version.clone(), package.files.clone())
+                    }
+                }
+            };
+
+            let subdir = spec.root.clone().unwrap_or_else(|| ".".to_string());
+            let root = self.checkout(&source, git, &commit, &subdir)?;
+            if self.mode == Mode::Locked {
+                self.verify_files(&root, &source, &locked_files)?;
             }
-        }
-
-        let target = if package.canonical.is_empty() {
-            url.to_string()
+            self.manifest_at(&root, true)?;
+            self.record_package(&source, version, Some(commit.clone()), &root, &subdir)?;
+            self.record_edge(&from, key, &source, Some(commit), &requirement);
+            ResolvedDependency {
+                key: key.to_string(),
+                source,
+                root: root.clone(),
+            }
         } else {
-            package.canonical.clone()
+            return Err(format!("dependency `{key}` needs `git` or `path`"));
         };
-        self.fetch_verified(&target, &package.sha256)
+
+        self.resolved_keys
+            .insert((from, key.to_string()), resolved.clone());
+        Ok(resolved)
     }
 }
 
-fn from_utf8(bytes: &[u8]) -> Result<String, String> {
-    String::from_utf8(bytes.to_vec()).map_err(|_| "remote file is not valid UTF-8".to_string())
+fn verify_requirement(
+    requirement: &str,
+    version: Option<&str>,
+    commit: &str,
+) -> Result<(), String> {
+    let requirement = requirement.trim();
+    if is_commit(requirement) {
+        if requirement.eq_ignore_ascii_case(commit) {
+            return Ok(());
+        }
+        return Err(format!(
+            "lock has commit {commit}, but the manifest requires {requirement}; run `lt update`"
+        ));
+    }
+    let Some(version) = version else {
+        return Err(format!(
+            "lock entry has no version; run `lt update` to re-resolve `{requirement}`"
+        ));
+    };
+    let req = VersionReq::parse(requirement)?;
+    if matches!(req, VersionReq::Any) {
+        return Ok(());
+    }
+    if let VersionReq::ExactTag(tag) = &req {
+        if tag == version {
+            return Ok(());
+        }
+        return Err(format!(
+            "locked version `{version}` does not satisfy `{requirement}`; run `lt update`"
+        ));
+    }
+    let Some(parsed) = Version::parse_tag(version) else {
+        return Err(format!("lock version `{version}` is not a semver tag"));
+    };
+    if req.matches(&parsed) {
+        Ok(())
+    } else {
+        Err(format!(
+            "locked version `{version}` does not satisfy `{requirement}`; run `lt update`"
+        ))
+    }
+}
+
+fn run_git(directory: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(directory)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|error| format!("cannot run git: {error}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn canonical_git_source(url: &str) -> Result<String, String> {
+    let url = url.trim();
+    if url.starts_with("http://") && !url.contains("localhost") && !url.contains("127.0.0.1") {
+        return Err(format!(
+            "`{url}` uses plain http; git dependencies must use https or ssh"
+        ));
+    }
+    let canonical = if let Some(rest) = url.strip_prefix("git@") {
+        match rest.split_once(':') {
+            Some((host, path)) => format!("ssh://git@{host}/{}", path.trim_end_matches('/')),
+            None => return Err(format!("invalid git source `{url}`")),
+        }
+    } else {
+        url.trim_end_matches('/').to_string()
+    };
+    let canonical = canonical.trim_end_matches(".git").to_string();
+    Ok(format!("git+{canonical}"))
+}
+
+fn git_url(source: &str) -> Result<String, String> {
+    source
+        .strip_prefix("git+")
+        .map(|url| url.to_string())
+        .ok_or_else(|| format!("`{source}` is not a git source"))
+}
+
+fn source_hash(source: &str) -> String {
+    sha256_hex(source.as_bytes())[..16].to_string()
+}
+
+fn is_commit(value: &str) -> bool {
+    value.len() == 40 && value.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn relative_source(root: &Path, target: &Path) -> String {
+    let root = normalize(root.to_path_buf());
+    let target = normalize(target.to_path_buf());
+    if root == Path::new(".") {
+        return target.display().to_string();
+    }
+    if target == Path::new(".") {
+        return ".".to_string();
+    }
+    let from: Vec<String> = root
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let to: Vec<String> = target
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect();
+    let mut common = 0;
+    while common < from.len() && common < to.len() && from[common] == to[common] {
+        common += 1;
+    }
+    let mut parts: Vec<String> = vec!["..".to_string(); from.len() - common];
+    parts.extend(to[common..].iter().cloned());
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {
@@ -328,34 +1063,153 @@ fn cache_dir() -> PathBuf {
     PathBuf::from(home).join(".cache").join("lt")
 }
 
-/// For `raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>` URLs, resolve
-/// `<ref>` to a commit SHA through the GitHub API so the content is immutable.
-fn resolve_commit(http: &mut dyn HttpFetcher, url: &str) -> Option<(String, String)> {
-    let rest = url.strip_prefix("https://raw.githubusercontent.com/")?;
-    let mut parts = rest.splitn(4, '/');
-    let owner = parts.next()?;
-    let repo = parts.next()?;
-    let reference = parts.next()?;
-    let path = parts.next()?;
-    if reference.len() == 40 && reference.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return Some((url.to_string(), reference.to_string()));
+fn hash_files(root: &Path) -> Result<Vec<LockFileHash>, String> {
+    let mut files = Vec::new();
+    walk(root, root, &mut files)?;
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
+}
+
+fn walk(base: &Path, directory: &Path, files: &mut Vec<LockFileHash>) -> Result<(), String> {
+    let entries = std::fs::read_dir(directory)
+        .map_err(|error| format!("{}: {error}", directory.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+        let path = entry.path();
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with('.') || name == "target" || name == "vendor" {
+            continue;
+        }
+        if path.is_dir() {
+            walk(base, &path, files)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            let bytes =
+                std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            let relative = path
+                .strip_prefix(base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            files.push(LockFileHash {
+                path: relative,
+                sha256: sha256_hex(&bytes),
+            });
+        }
+    }
+    Ok(())
+}
+
+fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|error| format!("{}: {error}", to.display()))?;
+    for entry in std::fs::read_dir(from).map_err(|error| format!("{}: {error}", from.display()))? {
+        let entry = entry.map_err(|error| format!("{}: {error}", from.display()))?;
+        let path = entry.path();
+        if entry.file_name() == std::ffi::OsStr::new(".git") {
+            continue;
+        }
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            copy_dir(&path, &target)?;
+        } else {
+            std::fs::copy(&path, &target)
+                .map_err(|error| format!("{}: {error}", target.display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    major: u64,
+    minor: u64,
+    patch: u64,
+}
+
+impl Version {
+    fn parse_tag(tag: &str) -> Option<Self> {
+        let tag = tag.trim().trim_start_matches('v');
+        let mut parts = tag.split('.');
+        let major = parts.next()?.parse().ok()?;
+        let minor = parts
+            .next()
+            .map(|part| part.parse().ok())
+            .unwrap_or(Some(0))?;
+        let patch = parts
+            .next()
+            .map(|part| part.parse().ok())
+            .unwrap_or(Some(0))?;
+        if parts.next().is_some() {
+            return None;
+        }
+        Some(Self {
+            major,
+            minor,
+            patch,
+        })
+    }
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)
+    }
+}
+
+#[derive(Debug, Clone)]
+enum VersionReq {
+    Any,
+    Exact(Version),
+    /// A non-semver tag used verbatim.
+    ExactTag(String),
+    Caret(Version),
+    Tilde(Version),
+}
+
+impl VersionReq {
+    fn parse(value: &str) -> Result<Self, String> {
+        let value = value.trim();
+        if value.is_empty() || value == "*" {
+            return Ok(Self::Any);
+        }
+        if let Some(rest) = value.strip_prefix('^') {
+            return Version::parse_tag(rest)
+                .map(Self::Caret)
+                .ok_or_else(|| format!("invalid version requirement `{value}`"));
+        }
+        if let Some(rest) = value.strip_prefix('~') {
+            return Version::parse_tag(rest)
+                .map(Self::Tilde)
+                .ok_or_else(|| format!("invalid version requirement `{value}`"));
+        }
+        if let Some(rest) = value.strip_prefix('=') {
+            return Version::parse_tag(rest)
+                .map(Self::Exact)
+                .ok_or_else(|| format!("invalid version requirement `{value}`"));
+        }
+        if let Some(version) = Version::parse_tag(value) {
+            return Ok(Self::Exact(version));
+        }
+        Ok(Self::ExactTag(value.to_string()))
     }
 
-    let api = format!("https://api.github.com/repos/{owner}/{repo}/commits/{reference}");
-    let bytes = http.get(&api).ok()?;
-    let text = String::from_utf8(bytes).ok()?;
-    let marker = "\"sha\"";
-    let index = text.find(marker)?;
-    let after = &text[index + marker.len()..];
-    let quote = after.find('"')?;
-    let value = &after[quote + 1..];
-    let end = value.find('"')?;
-    let sha = &value[..end];
-    if sha.len() != 40 || !sha.chars().all(|ch| ch.is_ascii_hexdigit()) {
-        return None;
+    fn matches(&self, version: &Version) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Exact(expected) => version == expected,
+            Self::ExactTag(_) => false,
+            Self::Caret(base) => {
+                if base.major == 0 {
+                    version.major == 0 && version.minor == base.minor && version.patch >= base.patch
+                } else {
+                    version.major == base.major && version >= base
+                }
+            }
+            Self::Tilde(base) => {
+                version.major == base.major
+                    && version.minor == base.minor
+                    && version.patch >= base.patch
+            }
+        }
     }
-    Some((
-        format!("https://raw.githubusercontent.com/{owner}/{repo}/{sha}/{path}"),
-        sha.to_string(),
-    ))
 }

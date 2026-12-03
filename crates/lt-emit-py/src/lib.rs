@@ -34,7 +34,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     let mut directories: BTreeSet<String> = BTreeSet::new();
     let skip_prelude = !lt_ir::prelude_is_referenced(program);
     for module in &program.modules {
-        if skip_prelude && module.name == "value" {
+        if skip_prelude && module.is_root && module.name == "value" {
             continue;
         }
         let mut prefix = String::from("gen");
@@ -62,6 +62,9 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
 pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
     let mut files = Vec::new();
     for module in &program.modules {
+        if !module.is_root {
+            continue;
+        }
         if let Some(contents) = py::emit_tests(program, module) {
             files.push(EmittedFile {
                 path: PathBuf::from(format!("tests/test_{}.py", module.name.replace('/', "_"))),
@@ -82,6 +85,9 @@ pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
     let mut files = Vec::new();
     for module in &program.modules {
+        if !module.is_root {
+            continue;
+        }
         if let Some(contents) = py::emit_usage(program, module) {
             files.push(EmittedFile {
                 path: PathBuf::from(format!("usage/{}.py", module.name.replace('/', "_"))),

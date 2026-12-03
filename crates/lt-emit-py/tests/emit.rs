@@ -133,7 +133,7 @@ fn imports_between_modules_are_absolute() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
 
@@ -225,7 +225,7 @@ fn nested_modules_get_init_files() {
             ("models/user.lt", USER),
             (
                 "app.lt",
-                "import user { User } \"./models/user.lt\"\n\npackage app {\n\nexport struct App {\n  user: User\n}\n}\n",
+                "import user { User } \"./models/user\"\n\npackage app {\n\nexport struct App {\n  user: User\n}\n}\n",
             ),
         ],
         "app.lt",
