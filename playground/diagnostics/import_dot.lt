@@ -1,4 +1,4 @@
-import . "./_helper.lt"
+import . "./_helper"
 
 package import_dot {
   export fn label() -> Str {

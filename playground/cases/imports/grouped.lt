@@ -1,6 +1,6 @@
 import (
-  rates { to_idr } "./_rates.lt"
-  units { Price } "./_units.lt"
+  rates { to_idr } "./_rates"
+  units { Price } "./_units"
 )
 
 package grouped {

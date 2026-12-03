@@ -1,4 +1,4 @@
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
   export fn check(u: User) -> Result<User, Str> {

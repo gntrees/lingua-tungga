@@ -301,8 +301,9 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         meta.kind.as_str()
     };
 
+    let case_file = format!("{stem}.lt");
     let mut loader = MapLoader::new();
-    loader.add("case.lt", &source);
+    loader.add(&case_file, &source);
     // Sibling `_name.lt` files exist only as import targets for this case.
     if let Some(dir) = path.parent() {
         let mut helpers: Vec<PathBuf> = std::fs::read_dir(dir)
@@ -324,7 +325,7 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             loader.add(name, &text);
         }
     }
-    let checked = check_entries(&[PathBuf::from("case.lt")], &mut loader);
+    let checked = check_entries(&[PathBuf::from(&case_file)], &mut loader);
 
     let mut outputs = BTreeMap::new();
     let mut usage = BTreeMap::new();
@@ -471,7 +472,7 @@ fn module_names(program: &Program, stem: &str) -> Vec<String> {
         .modules
         .iter()
         .map(|module| {
-            if module.path == Path::new("case.lt") {
+            if module.path.file_stem().and_then(|name| name.to_str()) == Some(stem) {
                 stem.to_string()
             } else {
                 module.name.clone()

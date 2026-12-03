@@ -48,8 +48,10 @@ lt test  -t go tests/conformance/*.lt --out out/conf --run   # conformance (go t
 lt build -t py examples/validator.lt   # → out/py, package Python
 lt build -t go examples/validator.lt   # → out/go, module Go
 
-lt update examples/validator.lt        # re-resolve URL imports, rewrite lt.lock
-lt vendor examples/validator.lt        # copy locked remote files into vendor/
+lt add foo --git https://github.com/foo/bar --version "^1.2"
+lt update foo                          # re-resolve one dependency and rewrite lt.lock
+lt update --all                        # re-resolve the whole graph
+lt vendor                              # copy locked sources into vendor/
 ```
 
 A static playground for every language rule (60 executable cases + 11 error
@@ -67,8 +69,9 @@ scripts/playground.sh  # verify 3 targets, record usage stdout + evidence, gener
 
 Lihat [docs/playground.md](docs/playground.md).
 
-URL import: `import user "https://raw.githubusercontent.com/..."` — lihat
-[docs/package-manager.md](docs/package-manager.md). Tutorial lengkap:
+Dependency eksternal lewat `lt.toml`, lalu
+`import user { User } "foo/src/user"` — lihat
+[docs/import-v3.md](docs/import-v3.md). Tutorial lengkap:
 [docs/tutorial.md](docs/tutorial.md); contoh proyek tiga target:
 [`examples/library`](examples/library).
 
@@ -117,4 +120,4 @@ Build memakai compiler cache [Kache](docs/kache.md) yang datanya disimpan di dri
 ADATA. `cargo build`/`cargo test` tidak butuh langkah tambahan; untuk CLI Kache
 lihat [docs/kache.md](docs/kache.md).
 
-Struktur saat ini: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (loader modul, tabel simbol, typechecker), `lt-ir` (typed IR + lowering), `lt-emit-ts`/`lt-emit-py`/`lt-emit-go` (backend + runtime inline), `lt-pkg` (URL import, lockfile, vendor), `lt-playground`, dan `lt-cli` (binary `lt`). Total 213 test Rust + 81 test conformance (32 berkas) di tiga target + 60 kasus playground + 11 kasus diagnostik.
+Struktur saat ini: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (loader modul, tabel simbol, typechecker), `lt-ir` (typed IR + lowering), `lt-emit-ts`/`lt-emit-py`/`lt-emit-go` (backend + runtime inline), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground`, dan `lt-cli` (binary `lt`). Test Rust, conformance tiga target, 60 kasus playground, dan 11 kasus diagnostik.

@@ -1,38 +1,7 @@
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use lt_hir::RemoteResolver;
-use lt_pkg::{sha256_hex, HttpFetcher, Lockfile, Manager, Mode};
-
-struct FakeFetcher {
-    responses: HashMap<String, Vec<u8>>,
-    calls: usize,
-}
-
-impl FakeFetcher {
-    fn new() -> Self {
-        Self {
-            responses: HashMap::new(),
-            calls: 0,
-        }
-    }
-
-    fn with(mut self, url: &str, body: &str) -> Self {
-        self.responses
-            .insert(url.to_string(), body.as_bytes().to_vec());
-        self
-    }
-}
-
-impl HttpFetcher for FakeFetcher {
-    fn get(&mut self, url: &str) -> Result<Vec<u8>, String> {
-        self.calls += 1;
-        self.responses
-            .get(url)
-            .cloned()
-            .ok_or_else(|| format!("unexpected fetch of `{url}`"))
-    }
-}
+use lt_hir::DependencyResolver;
+use lt_pkg::{sha256_hex, DepSpec, Lockfile, Manager, Manifest, Mode};
 
 fn temp_project(tag: &str) -> PathBuf {
     let unique = format!(
@@ -48,181 +17,404 @@ fn temp_project(tag: &str) -> PathBuf {
     dir
 }
 
-fn manager(
-    root: &std::path::Path,
-    mode: Mode,
-    cache: &std::path::Path,
-    fetcher: FakeFetcher,
-) -> Manager {
-    let mut manager = Manager::with_fetcher(root, mode, Box::new(fetcher));
+fn write(path: &Path, text: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, text).unwrap();
+}
+
+fn open_manager(root: &Path, mode: Mode, cache: &Path) -> Manager {
+    let mut manager = Manager::new(root, mode);
     manager.cache_dir = cache.to_path_buf();
+    assert!(
+        manager.load_error.is_none(),
+        "unexpected load error: {:?}",
+        manager.load_error
+    );
     manager
+}
+
+fn git_project(tag: &str) -> PathBuf {
+    let dir = temp_project(tag);
+    write(&dir.join("lt.toml"), "[dependencies]\n");
+    write(
+        &dir.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    );
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["tag", "v1.0.0"])
+        .current_dir(&dir)
+        .status()
+        .unwrap();
+    dir
+}
+
+#[test]
+fn manifest_rejects_ambiguous_sources() {
+    let error = Manifest::parse(
+        "[dependencies]\nbad = { git = \"https://example.test/a\", path = \"../a\", version = \"^1\" }\n",
+    )
+    .unwrap_err();
+    assert!(error.contains("both"), "{error}");
+
+    let error = Manifest::parse("[dependencies]\nbad = { git = \"https://example.test/a\" }\n")
+        .unwrap_err();
+    assert!(error.contains("needs `version`"), "{error}");
 }
 
 #[test]
 fn lockfile_round_trips() {
     let dir = temp_project("lock");
     let path = dir.join("lt.lock");
-    let text = "# generated\n\n[[package]]\nurl = \"http://x/a.lt\"\ncanonical = \"http://x/a.lt\"\ncommit = \"abc\"\nsha256 = \"def\"\n";
-    let lock = Lockfile::parse(text).unwrap();
-    assert_eq!(lock.packages.len(), 1);
-    let package = lock.packages.get("http://x/a.lt").unwrap();
-    assert_eq!(package.commit.as_deref(), Some("abc"));
+    let mut lock = Lockfile::default();
+    lock.roots
+        .insert("a".to_string(), "git+https://example.test/a".to_string());
     lock.save(&path).unwrap();
     let reloaded = Lockfile::load(&path).unwrap();
     assert_eq!(
-        reloaded.packages.get("http://x/a.lt").unwrap().sha256,
-        "def"
+        reloaded.roots.get("a").unwrap(),
+        "git+https://example.test/a"
     );
+    assert_eq!(reloaded.version, 1);
 }
 
 #[test]
-fn fresh_resolve_writes_lock_and_cache() {
-    let root = temp_project("fresh");
-    let cache = root.join("cache");
-    let body = "pub class A { x: Int }\n";
-    let url = "http://example.test/a.lt";
-    let mut manager = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, body),
+fn path_dependency_is_live_and_transitive() {
+    let root = temp_project("path");
+    let app = root.join("app");
+    let utils = root.join("utils");
+    let base = root.join("base");
+
+    write(
+        &app.join("lt.toml"),
+        "[dependencies]\nutils = { path = \"../utils\" }\n",
+    );
+    write(
+        &app.join("app.lt"),
+        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+    );
+    write(
+        &utils.join("lt.toml"),
+        "[dependencies]\nbase = { path = \"../base\" }\n",
+    );
+    write(
+        &utils.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    );
+    write(&base.join("lt.toml"), "[dependencies]\n");
+    write(
+        &base.join("base.lt"),
+        "package base {\n  export fn one() -> Int { 1 }\n}\n",
     );
 
-    let resolved = manager.resolve(url).unwrap();
-    assert_eq!(resolved.content, body);
-    assert_eq!(resolved.sha256, sha256_hex(body.as_bytes()));
+    let cache = root.join("cache");
+    let mut manager = open_manager(&app, Mode::Update, &cache);
+    manager.update_all().unwrap();
     manager.save().unwrap();
 
-    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    assert_eq!(lock.packages.get(url).unwrap().sha256, resolved.sha256);
-    assert!(cache.join("objects").join(&resolved.sha256).is_file());
+    let lock = Lockfile::load(&app.join("lt.lock")).unwrap();
+    assert!(lock
+        .packages
+        .keys()
+        .any(|source| source.starts_with("path+") && source.ends_with("utils")));
+    assert!(lock
+        .packages
+        .keys()
+        .any(|source| source.starts_with("path+") && source.ends_with("base")));
+
+    // Path dependencies are always live: Locked mode resolves without a lock check.
+    let mut locked = open_manager(&app, Mode::Locked, &cache);
+    let resolved = locked.resolve(&app, "utils").unwrap();
+    assert_eq!(resolved.root, utils);
+    let transitive = locked.resolve(&utils, "base").unwrap();
+    assert_eq!(transitive.root, base);
 }
 
 #[test]
-fn locked_resolve_uses_cache_without_network() {
-    let root = temp_project("cache");
+fn git_dependency_pins_and_verifies() {
+    let repo = git_project("git");
+    let url = format!("file://{}", repo.display());
+
+    let root = temp_project("git-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(
+        &root.join("app.lt"),
+        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+    );
+
     let cache = root.join("cache");
-    let body = "pub class A { x: Int }\n";
-    let url = "http://example.test/a.lt";
-
-    let mut first = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, body),
-    );
-    let resolved = first.resolve(url).unwrap();
-    first.save().unwrap();
-
-    // Second manager has no responses: any fetch is an error.
-    let mut offline = manager(&root, Mode::Locked, &cache, FakeFetcher::new());
-    let again = offline.resolve(url).unwrap();
-    assert_eq!(again.sha256, resolved.sha256);
-}
-
-#[test]
-fn tampered_content_is_rejected() {
-    let root = temp_project("mismatch");
-    let cache = root.join("cache");
-    let url = "http://example.test/a.lt";
-
-    let mut first = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, "one\n"),
-    );
-    first.resolve(url).unwrap();
-    first.save().unwrap();
-
-    std::fs::remove_dir_all(&cache).unwrap();
-    let mut second = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, "two\n"),
-    );
-    let error = second.resolve(url).unwrap_err();
-    assert!(error.contains("checksum mismatch"), "{error}");
-    assert!(error.contains("lt update"), "{error}");
-}
-
-#[test]
-fn update_mode_accepts_new_content() {
-    let root = temp_project("update");
-    let cache = root.join("cache");
-    let url = "http://example.test/a.lt";
-
-    let mut first = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, "one\n"),
-    );
-    first.resolve(url).unwrap();
-    first.save().unwrap();
-
-    let mut update = manager(
-        &root,
-        Mode::Update,
-        &cache,
-        FakeFetcher::new().with(url, "two\n"),
-    );
-    let resolved = update.resolve(url).unwrap();
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
     update.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let package = lock.packages.get(url).unwrap();
-    assert_eq!(package.sha256, resolved.sha256);
-    assert_eq!(package.sha256, sha256_hex(b"two\n"));
+    let (source, package) = lock
+        .packages
+        .iter()
+        .find(|(source, _)| source.starts_with("git+"))
+        .expect("git package");
+    assert_eq!(package.version.as_deref(), Some("v1.0.0"));
+    let commit = package.commit.clone().expect("commit");
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let resolved = locked.resolve(&root, "util").unwrap();
+    assert_eq!(resolved.source, *source);
+    assert!(resolved.root.join("util.lt").is_file());
+    assert_eq!(locked.resolve(&root, "util").unwrap().root, resolved.root);
+
+    // Tampering with the checkout is caught by the per-file sha256.
+    let checkout = cache
+        .join("checkouts")
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(&commit);
+    write(
+        &checkout.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 3 }\n}\n",
+    );
+    let mut tampered = open_manager(&root, Mode::Locked, &cache);
+    let error = tampered.resolve(&root, "util").unwrap_err();
+    assert!(error.contains("checksum mismatch"), "{error}");
+}
+
+#[test]
+fn missing_lock_entry_is_an_error() {
+    let repo = git_project("missing");
+    let url = format!("file://{}", repo.display());
+    let root = temp_project("missing-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+
+    let cache = root.join("cache");
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let error = locked.resolve(&root, "util").unwrap_err();
+    assert!(error.contains("not locked"), "{error}");
+    assert!(error.contains("lt update util"), "{error}");
 }
 
 #[test]
 fn vendor_allows_offline_resolution() {
-    let root = temp_project("vendor");
-    let cache = root.join("cache");
-    let body = "pub class A { x: Int }\n";
-    let url = "http://example.test/a.lt";
-
-    let mut first = manager(
-        &root,
-        Mode::Locked,
-        &cache,
-        FakeFetcher::new().with(url, body),
+    let repo = git_project("vendor");
+    let url = format!("file://{}", repo.display());
+    let root = temp_project("vendor-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    let resolved = first.resolve(url).unwrap();
-    first.save().unwrap();
 
-    let vendored = first.vendor().unwrap();
-    assert_eq!(vendored, 1);
-    assert!(root.join("vendor").join(&resolved.sha256).is_file());
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+    assert_eq!(update.vendor().unwrap(), 1);
 
     std::fs::remove_dir_all(&cache).unwrap();
-    let mut offline = manager(&root, Mode::Locked, &cache, FakeFetcher::new());
-    let again = offline.resolve(url).unwrap();
-    assert_eq!(again.content, body);
+    let mut offline = open_manager(&root, Mode::Locked, &cache);
+    let resolved = offline.resolve(&root, "util").unwrap();
+    assert!(resolved.root.join("util.lt").is_file());
 }
 
 #[test]
-fn raw_github_urls_pin_to_a_commit() {
-    let root = temp_project("github");
-    let cache = root.join("cache");
-    let sha = "0123456789abcdef0123456789abcdef01234567";
-    let url = "https://raw.githubusercontent.com/foo/bar/main/src/a.lt";
-    let api = "https://api.github.com/repos/foo/bar/commits/main";
-    let pinned = format!("https://raw.githubusercontent.com/foo/bar/{sha}/src/a.lt");
+fn add_and_remove_rewrite_manifest_and_lock() {
+    let root = temp_project("add");
+    write(&root.join("lt.toml"), "[dependencies]\n");
+    let dep = root.join("dep");
+    write(&dep.join("lt.toml"), "[dependencies]\n");
+    write(
+        &dep.join("dep.lt"),
+        "package dep {\n  export fn one() -> Int { 1 }\n}\n",
+    );
 
-    let fetcher = FakeFetcher::new()
-        .with(api, &format!("{{\"sha\":\"{sha}\",\"commit\":{{}}}}"))
-        .with(&pinned, "pub class A { x: Int }\n");
-    let mut manager = manager(&root, Mode::Locked, &cache, fetcher);
-    let resolved = manager.resolve(url).unwrap();
-    assert_eq!(resolved.canonical_url, pinned);
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager
+        .add(
+            "dep",
+            DepSpec {
+                path: Some("dep".to_string()),
+                ..DepSpec::default()
+            },
+        )
+        .unwrap();
+    manager.save().unwrap();
+
+    let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+    assert!(manifest.dependencies.contains_key("dep"));
+    assert!(!Lockfile::load(&root.join("lt.lock"))
+        .unwrap()
+        .packages
+        .is_empty());
+
+    manager.remove("dep").unwrap();
+    manager.save().unwrap();
+    assert!(Manifest::load(&root.join("lt.toml"))
+        .unwrap()
+        .dependencies
+        .is_empty());
+    assert!(Lockfile::load(&root.join("lt.lock"))
+        .unwrap()
+        .packages
+        .is_empty());
+}
+
+#[test]
+fn locked_save_does_not_rewrite_the_lock() {
+    let repo = git_project("readonly");
+    let url = format!("file://{}", repo.display());
+    let root = temp_project("readonly-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let before = std::fs::read_to_string(root.join("lt.lock")).unwrap();
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "util").unwrap();
+    locked.save().unwrap();
+    let after = std::fs::read_to_string(root.join("lt.lock")).unwrap();
+    assert_eq!(before, after);
+
+    // The checkout still matches the per-file checksum.
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let package = lock.packages.values().next().unwrap();
+    assert!(package
+        .files
+        .iter()
+        .any(|file| file.sha256
+            == sha256_hex(std::fs::read(repo.join("util.lt")).unwrap().as_slice())));
+}
+
+#[test]
+fn transitive_requirements_pick_the_highest_satisfying_all() {
+    let root = temp_project("ranges");
+    let common = root.join("common");
+    write(&common.join("lt.toml"), "[dependencies]\n");
+    write(
+        &common.join("common.lt"),
+        "package common {\n  export fn one() -> Int { 1 }\n}\n",
+    );
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            "initial",
+        ])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    for tag in ["v1.0.0", "v1.2.0", "v1.2.9", "v1.9.0"] {
+        std::process::Command::new("git")
+            .args(["tag", tag])
+            .current_dir(&common)
+            .status()
+            .unwrap();
+    }
+
+    let url = format!("file://{}", common.display());
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"~1.2\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
     manager.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let package = lock.packages.get(url).unwrap();
-    assert_eq!(package.commit.as_deref(), Some(sha));
-    assert_eq!(package.canonical, pinned);
+    let package = lock
+        .packages
+        .values()
+        .find(|package| package.source.starts_with("git+"))
+        .unwrap();
+    assert_eq!(package.version.as_deref(), Some("v1.2.9"));
+}
+
+#[test]
+fn non_semver_tags_can_be_used_exactly() {
+    let repo = git_project("exact-tag");
+    std::process::Command::new("git")
+        .args(["tag", "release-final"])
+        .current_dir(&repo)
+        .status()
+        .unwrap();
+    let url = format!("file://{}", repo.display());
+    let root = temp_project("exact-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"release-final\" }}\n"),
+    );
+
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let package = lock.packages.values().next().unwrap();
+    assert_eq!(package.version.as_deref(), Some("release-final"));
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let resolved = locked.resolve(&root, "util").unwrap();
+    assert!(resolved.root.join("util.lt").is_file());
 }

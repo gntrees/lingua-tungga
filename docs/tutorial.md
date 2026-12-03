@@ -205,20 +205,33 @@ Deklarasi tanpa `export` tetap private **di LT**: package lain tidak bisa memang
 lewat sugar receiver. Di output ia diberi prefiks `_` (TypeScript/Python) atau huruf kecil (Go)
 supaya tetap bisa dipakai file test package itu sendiri tanpa dianggap API publik.
 
-## 7. Import dari GitHub
+## 7. Dependency dari git
+
+Dependency eksternal dideklarasikan di `lt.toml`:
+
+```toml
+[dependencies]
+foo = { git = "https://github.com/foo/bar", version = "^1.2" }
+```
+
+Lalu import memakai kunci dependency dan path package di dalam repo:
 
 ```lt
-import user { User } "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/user.lt"
+import user { User } "foo/src/user"
 ```
 
-Build pertama menulis `lt.lock` (commit + sha256). Build berikutnya offline. Perintah terkait:
+`lt update` me-resolve versi dan menulis `lt.lock` (commit + sha256). `lt build`
+dan `lt check` tidak menulis lock; lock yang tidak lengkap adalah error.
+Perintah terkait:
 
 ```sh
-lt update app.lt   # terima versi baru, tulis ulang lock
-lt vendor app.lt   # simpan objek ke vendor/ untuk CI offline
+lt add foo --git https://github.com/foo/bar --version "^1.2"
+lt update foo      # satu dependency + closure-nya
+lt update --all
+lt vendor          # salin source terkunci ke vendor/ untuk CI offline
 ```
 
-Lihat [`package-manager.md`](package-manager.md).
+Lihat [`import-v3.md`](import-v3.md).
 
 ## 8. Yang tidak dilakukan bahasa ini
 

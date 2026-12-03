@@ -1,4 +1,4 @@
-import enums "./enums.lt"
+import enums "./enums"
 
 package qualified {
   export fn bump(shape: enums.Shape) -> enums.Shape {

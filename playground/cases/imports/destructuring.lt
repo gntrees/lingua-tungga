@@ -1,4 +1,4 @@
-import geometry { Point, distance } "./_geometry.lt"
+import geometry { Point, distance } "./_geometry"
 
 package destructuring {
   export fn diagonal() -> Float {

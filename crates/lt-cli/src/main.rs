@@ -8,7 +8,7 @@ mod lsp;
 
 use std::collections::HashMap;
 
-use lt_hir::{check_entries_with_remote, normalize, FsLoader};
+use lt_hir::{check_entries_with_dependencies, normalize, FsLoader};
 use lt_ir::lower_program;
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Mode};
@@ -37,6 +37,9 @@ fn run(args: &[String]) -> i32 {
         Some("ir") => cmd_ir(&args[1..]),
         Some("update") => cmd_update(&args[1..]),
         Some("vendor") => cmd_vendor(&args[1..]),
+        Some("add") => cmd_add(&args[1..]),
+        Some("remove") => cmd_remove(&args[1..]),
+        Some("migrate") => cmd_migrate(&args[1..]),
         Some("playground") => cmd_playground(&args[1..]),
         Some("lsp") => lsp::run(),
         Some(other) => {
@@ -52,15 +55,19 @@ fn usage() {
         "lt — Lingua Tungga toolchain
 
 usage:
-  lt check <path>...        resolve imports and type check
+  lt check [--offline] <path>...  resolve imports and type check
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
-  lt build -t ts|py|go <entry>    compile to a package (default out/<target>)
-  lt test -t ts|py|go <entry>...  emit + run the conformance suite
+  lt build -t ts|py|go [--offline] <entry>  compile to a package (default out/<target>)
+  lt test -t ts|py|go [--offline] <entry>...  emit + run the conformance suite
                                (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
-  lt update <entry>...      re-resolve URL imports and rewrite lt.lock
-  lt vendor <entry>...      copy locked remote files into vendor/
+  lt add <key> --git <url> --version <req> [--root <dir>]
+  lt add <key> --path <dir> [--root <dir>]
+  lt remove <key>           remove a dependency from lt.toml + lt.lock
+  lt update <key>|--all     re-resolve dependencies and rewrite lt.lock
+  lt vendor [--offline]     copy locked sources into vendor/
+  lt migrate [--write]      migrate v2 imports to v3
   lt lsp                    LSP server over stdio (diagnostics, hover, definition)
   lt playground             generate the static playground (out/playground)
 
@@ -114,7 +121,19 @@ fn read_source(path: &Path) -> Result<String, i32> {
 }
 
 fn cmd_check(inputs: &[String]) -> i32 {
-    let paths = match collect_paths(inputs) {
+    let mut offline = false;
+    let mut filtered: Vec<String> = Vec::new();
+    for input in inputs {
+        if input == "--offline" {
+            offline = true;
+        } else if input.starts_with('-') {
+            eprintln!("lt: unknown flag `{input}`");
+            return 2;
+        } else {
+            filtered.push(input.clone());
+        }
+    }
+    let paths = match collect_paths(&filtered) {
         Ok(paths) => paths,
         Err(error) => {
             eprintln!("lt: {error}");
@@ -126,29 +145,15 @@ fn cmd_check(inputs: &[String]) -> i32 {
         return 2;
     }
 
-    // `check` accepts unrelated directories, so it does not need a single
-    // project root (that is only required for output naming).
-    let root = normalize(
-        paths
-            .first()
-            .and_then(|path| path.parent())
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(".")),
-    );
-    let mut manager = Manager::new(
-        if root == Path::new(".") {
-            Path::new("")
-        } else {
-            &root
-        },
-        Mode::Locked,
-    );
-    let mut loader = FsLoader;
-    let out = check_entries_with_remote(&paths, &mut loader, &mut manager);
-    if let Err(error) = manager.save() {
+    let root = project_root(&paths);
+    let mut manager = Manager::new(&root, Mode::Locked);
+    manager.offline = offline;
+    if let Some(error) = &manager.load_error {
         eprintln!("lt: {error}");
         return 1;
     }
+    let mut loader = FsLoader;
+    let out = check_entries_with_dependencies(&paths, &mut loader, &mut manager);
 
     if out.diagnostics.is_empty() {
         for path in &paths {
@@ -159,6 +164,38 @@ fn cmd_check(inputs: &[String]) -> i32 {
 
     print_file_diagnostics(&out);
     1
+}
+
+/// Root of the project that owns `entries`: the nearest ancestor with
+/// `lt.toml`, or the deepest directory containing all entries when there is
+/// no manifest.
+fn project_root(entries: &[PathBuf]) -> PathBuf {
+    let first = entries
+        .first()
+        .cloned()
+        .unwrap_or_else(|| PathBuf::from("."));
+    let mut directory = normalize(
+        first
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(".")),
+    );
+    let start = directory.clone();
+    loop {
+        let candidate = if directory == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            directory.join("lt.toml")
+        };
+        if candidate.is_file() {
+            return directory;
+        }
+        if !directory.pop() {
+            break;
+        }
+    }
+    let _ = start;
+    common_root(entries)
 }
 
 /// Deepest directory that contains every entry, so output names stay relative.
@@ -254,12 +291,22 @@ fn emitted_files(
 fn prepare(
     entries: &[PathBuf],
     mode: Mode,
+    offline: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    let root = common_root(entries);
+    let root = project_root(entries);
+    // Output names mirror the entry tree, not the manifest root: a project at
+    // `/proj` with `lt.toml` and `src/app.lt` emits `src/app.ts`, not
+    // `src/src/app.ts`.
+    let entry_root = common_root(entries);
 
     let mut manager = Manager::new(&root, mode);
+    manager.offline = offline;
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return Err(1);
+    }
     let mut loader = FsLoader;
-    let checked = check_entries_with_remote(entries, &mut loader, &mut manager);
+    let checked = check_entries_with_dependencies(entries, &mut loader, &mut manager);
     if let Err(error) = manager.save() {
         eprintln!("lt: {error}");
         return Err(1);
@@ -269,40 +316,50 @@ fn prepare(
         return Err(1);
     }
 
-    // One module per package: the output name is the source file's directory
-    // plus the package name. Package names are unique per build, so modules
-    // never collide.
+    // One module per package. Root modules mirror their source path; external
+    // packages live under `_deps/<key>/`. Package names inside one dependency
+    // are unique, so paths never collide.
     let mut names = Vec::new();
     for module in &checked.program.modules {
-        let base = if module.origin.is_some() || module.path == Path::new(lt_hir::PRELUDE_PATH) {
-            module.path.clone()
-        } else {
-            match module.path.strip_prefix(&root) {
-                Ok(relative) => relative.to_path_buf(),
-                Err(_) => {
-                    eprintln!(
-                        "lt: `{}` is outside the entry directory `{}`",
-                        module.path.display(),
-                        root.display()
-                    );
-                    return Err(1);
+        let dependency = &checked.program.dependencies[module.dependency];
+        let name = if module.path == Path::new(lt_hir::PRELUDE_PATH) {
+            module.name.clone()
+        } else if dependency.is_root {
+            let relative = if entry_root == Path::new(".") {
+                module.path.clone()
+            } else {
+                match module.path.strip_prefix(&entry_root) {
+                    Ok(relative) => relative.to_path_buf(),
+                    Err(_) => {
+                        eprintln!(
+                            "lt: `{}` is outside the entry directory `{}`",
+                            module.path.display(),
+                            entry_root.display()
+                        );
+                        return Err(1);
+                    }
                 }
+            };
+            let name = output_name(&relative, &module.name);
+            if name == "_deps" || name.starts_with("_deps/") {
+                eprintln!(
+                    "lt: `{}` is under the reserved `_deps` output namespace",
+                    module.path.display()
+                );
+                return Err(1);
             }
-        };
-        let directory = base
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty());
-        let name = match directory {
-            Some(directory) => format!(
-                "{}/{}",
-                directory
-                    .components()
-                    .map(|component| component.as_os_str().to_string_lossy().to_string())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                module.name
-            ),
-            None => module.name.clone(),
+            name
+        } else {
+            let relative = module
+                .path
+                .strip_prefix(&dependency.root)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| PathBuf::from(&module.name));
+            format!(
+                "_deps/{}/{}",
+                dependency.key,
+                output_name(&relative, &module.name)
+            )
         };
         names.push(name);
     }
@@ -320,12 +377,32 @@ fn prepare(
     Ok((checked, ir, manager))
 }
 
+/// Output module name from a source path relative to its dependency root.
+/// The file stem is free; the package name is the module name.
+fn output_name(relative: &Path, package: &str) -> String {
+    let directory = relative
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    match directory {
+        Some(directory) => format!(
+            "{}/{}",
+            directory
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join("/"),
+            package
+        ),
+        None => package.to_string(),
+    }
+}
+
 fn cmd_ir(args: &[String]) -> i32 {
     let Some(path) = args.first() else {
         eprintln!("lt: `ir` needs an entry file");
         return 2;
     };
-    match prepare(&[PathBuf::from(path)], Mode::Locked) {
+    match prepare(&[PathBuf::from(path)], Mode::Locked, false) {
         Ok((_, ir, _)) => {
             println!("{ir:#?}");
             0
@@ -339,6 +416,7 @@ fn cmd_test(args: &[String]) -> i32 {
     let mut out_dir = PathBuf::from("out");
     let mut run = false;
     let mut usage = false;
+    let mut offline = false;
     let mut entries: Vec<PathBuf> = Vec::new();
 
     let mut index = 0;
@@ -366,6 +444,7 @@ fn cmd_test(args: &[String]) -> i32 {
             }
             "--run" => run = true,
             "--usage" => usage = true,
+            "--offline" => offline = true,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -384,7 +463,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (_checked, ir, _manager) = match prepare(&entries, Mode::Locked) {
+    let (_checked, ir, _manager) = match prepare(&entries, Mode::Locked, offline) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -462,6 +541,7 @@ fn cmd_build(args: &[String]) -> i32 {
     let mut target = "ts".to_string();
     let mut out_dir = PathBuf::from("out");
     let mut entry: Option<PathBuf> = None;
+    let mut offline = false;
 
     let mut index = 0;
     while index < args.len() {
@@ -486,6 +566,7 @@ fn cmd_build(args: &[String]) -> i32 {
                     }
                 }
             }
+            "--offline" => offline = true,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -511,7 +592,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, ir, _manager) = match prepare(&[entry], Mode::Locked) {
+    let (checked, ir, _manager) = match prepare(&[entry], Mode::Locked, offline) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -549,10 +630,12 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
         .modules
         .iter()
         .map(|module| {
-            let display = module
-                .origin
-                .clone()
-                .unwrap_or_else(|| module.path.display().to_string());
+            let dependency = &checked.program.dependencies[module.dependency];
+            let display = if dependency.is_root {
+                module.path.display().to_string()
+            } else {
+                format!("{}/{}", dependency.key, module.name)
+            };
             (module.path.clone(), (display, module.source.as_str()))
         })
         .collect();
@@ -565,62 +648,230 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
     }
 }
 
-fn parse_entries(args: &[String], command: &str) -> Result<Vec<PathBuf>, i32> {
-    let mut entries = Vec::new();
-    for arg in args {
-        if arg.starts_with('-') {
-            eprintln!("lt: unknown flag `{arg}`");
-            return Err(2);
-        }
-        entries.push(PathBuf::from(arg));
-    }
-    if entries.is_empty() {
-        eprintln!("lt: `{command}` needs at least one entry file");
-        return Err(2);
-    }
-    Ok(entries)
-}
-
 fn cmd_update(args: &[String]) -> i32 {
-    let entries = match parse_entries(args, "update") {
-        Ok(entries) => entries,
-        Err(code) => return code,
-    };
-    match prepare(&entries, Mode::Update) {
-        Ok((checked, _ir, manager)) => {
-            println!(
-                "updated lt.lock ({} package(s), {} fetched, {} module(s))",
-                manager.lock.packages.len(),
-                manager.fetched.len(),
-                checked.program.modules.len()
-            );
-            0
+    let mut all = false;
+    let mut key: Option<String> = None;
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--all" => all = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value if Path::new(value).exists() || value.ends_with(".lt") => {
+                paths.push(PathBuf::from(value))
+            }
+            value if key.is_none() => key = Some(value.to_string()),
+            value => {
+                eprintln!("lt: unexpected argument `{value}`");
+                return 2;
+            }
         }
-        Err(code) => code,
     }
+    if !all && key.is_none() {
+        eprintln!("lt: `update` needs a dependency key or `--all`");
+        return 2;
+    }
+    let root = if paths.is_empty() {
+        cwd_project_root()
+    } else {
+        project_root(&paths)
+    };
+    let mut manager = Manager::new(&root, Mode::Update);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    let result = if all {
+        manager.update_all()
+    } else {
+        manager.update_key(key.as_deref().unwrap_or_default())
+    };
+    if let Err(error) = result {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    if let Err(error) = manager.save() {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    println!(
+        "updated lt.lock ({} package(s), {} fetched)",
+        manager.lock.packages.len(),
+        manager.fetched.len()
+    );
+    0
 }
 
 fn cmd_vendor(args: &[String]) -> i32 {
-    let entries = match parse_entries(args, "vendor") {
-        Ok(entries) => entries,
-        Err(code) => return code,
-    };
-    match prepare(&entries, Mode::Locked) {
-        Ok((_checked, _ir, mut manager)) => match manager.vendor() {
-            Ok(count) => {
-                println!(
-                    "vendored {count} package(s) into {}",
-                    manager.vendor_dir.display()
-                );
-                0
-            }
-            Err(error) => {
-                eprintln!("lt: {error}");
-                1
-            }
-        },
-        Err(code) => code,
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut offline = false;
+    for arg in args {
+        if arg == "--offline" {
+            offline = true;
+        } else if arg.starts_with('-') {
+            eprintln!("lt: unknown flag `{arg}`");
+            return 2;
+        } else {
+            paths.push(PathBuf::from(arg));
+        }
     }
+    let root = if paths.is_empty() {
+        cwd_project_root()
+    } else {
+        project_root(&paths)
+    };
+    let mut manager = Manager::new(&root, Mode::Locked);
+    manager.offline = offline;
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    match manager.vendor() {
+        Ok(count) => {
+            println!(
+                "vendored {count} package(s) into {}",
+                manager.vendor_dir.display()
+            );
+            0
+        }
+        Err(error) => {
+            eprintln!("lt: {error}");
+            1
+        }
+    }
+}
+
+fn cmd_add(args: &[String]) -> i32 {
+    let mut key: Option<String> = None;
+    let mut git: Option<String> = None;
+    let mut path: Option<String> = None;
+    let mut version: Option<String> = None;
+    let mut root: Option<String> = None;
+
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--git" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => git = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--git` needs a URL");
+                        return 2;
+                    }
+                }
+            }
+            "--path" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => path = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--path` needs a directory");
+                        return 2;
+                    }
+                }
+            }
+            "--version" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => version = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--version` needs a range, tag, or commit");
+                        return 2;
+                    }
+                }
+            }
+            "--root" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => root = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--root` needs a directory");
+                        return 2;
+                    }
+                }
+            }
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value if key.is_none() => key = Some(value.to_string()),
+            value => {
+                eprintln!("lt: unexpected argument `{value}`");
+                return 2;
+            }
+        }
+        index += 1;
+    }
+
+    let Some(key) = key else {
+        eprintln!("lt: `add` needs a dependency key");
+        return 2;
+    };
+    if git.is_some() == path.is_some() {
+        eprintln!("lt: `add` needs exactly one of `--git` or `--path`");
+        return 2;
+    }
+    if git.is_some() && version.is_none() {
+        eprintln!("lt: `add --git` needs `--version`");
+        return 2;
+    }
+    let spec = lt_pkg::DepSpec {
+        git,
+        path,
+        version,
+        root,
+    };
+    let root = cwd_project_root();
+    let mut manager = Manager::new(&root, Mode::Update);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    if let Err(error) = manager.add(&key, spec) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    if let Err(error) = manager.save() {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    println!("added `{key}`");
+    0
+}
+
+fn cmd_remove(args: &[String]) -> i32 {
+    let Some(key) = args.first() else {
+        eprintln!("lt: `remove` needs a dependency key");
+        return 2;
+    };
+    if args.len() > 1 {
+        eprintln!("lt: `remove` takes one dependency key");
+        return 2;
+    }
+    let root = cwd_project_root();
+    let mut manager = Manager::new(&root, Mode::Update);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    if let Err(error) = manager.remove(key) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    if let Err(error) = manager.save() {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    println!("removed `{key}`");
+    0
+}
+
+fn cwd_project_root() -> PathBuf {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    project_root(&[cwd.join("__lt__.lt")])
 }
 
 fn cmd_playground(args: &[String]) -> i32 {
@@ -792,4 +1043,390 @@ fn cmd_fmt(args: &[String]) -> i32 {
     } else {
         0
     }
+}
+
+fn cmd_migrate(args: &[String]) -> i32 {
+    let mut write = false;
+    let mut inputs: Vec<String> = Vec::new();
+    for arg in args {
+        match arg.as_str() {
+            "--write" => write = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value => inputs.push(value.to_string()),
+        }
+    }
+    if inputs.is_empty() {
+        inputs.push(".".to_string());
+    }
+    let mut paths = match collect_paths(&inputs) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("lt: {error}");
+            return 2;
+        }
+    };
+    paths.retain(|path| {
+        !path.components().any(|component| {
+            matches!(
+                component.as_os_str().to_str(),
+                Some("target" | "out" | "vendor" | ".git")
+            )
+        })
+    });
+    if paths.is_empty() {
+        eprintln!("lt: no .lt files found");
+        return 2;
+    }
+    let mut root = project_root(&paths);
+    if !root.join("lt.toml").is_file() {
+        root = cwd_project_root();
+    }
+    let manifest_path = if root == Path::new(".") {
+        PathBuf::from("lt.toml")
+    } else {
+        root.join("lt.toml")
+    };
+    let had_manifest = manifest_path.is_file();
+    let mut manifest = if manifest_path.is_file() {
+        match lt_pkg::Manifest::load(&manifest_path) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        }
+    } else {
+        lt_pkg::Manifest::default()
+    };
+
+    let mut writes: Vec<(PathBuf, String)> = Vec::new();
+    let mut removals: Vec<PathBuf> = Vec::new();
+    for path in &paths {
+        match migrate_file(path, &mut manifest) {
+            Ok(result) => {
+                if result.remove_original {
+                    removals.push(path.clone());
+                }
+                writes.extend(result.writes);
+            }
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        }
+    }
+
+    if writes.is_empty() && manifest.dependencies.is_empty() {
+        println!("nothing to migrate");
+        return 0;
+    }
+    for (path, _) in &writes {
+        println!("{}", path.display());
+    }
+    for path in &removals {
+        println!("remove {}", path.display());
+    }
+    if manifest.dependencies.values().next().is_some() {
+        println!("{}", manifest_path.display());
+    }
+    if !write {
+        println!("dry run; pass --write to apply");
+        return 0;
+    }
+
+    for (path, source) in &writes {
+        if let Some(parent) = path.parent() {
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                eprintln!("lt: {}: {error}", parent.display());
+                return 1;
+            }
+        }
+        if let Err(error) = std::fs::write(path, source) {
+            eprintln!("lt: {}: {error}", path.display());
+            return 1;
+        }
+    }
+    for path in &removals {
+        if let Err(error) = std::fs::remove_file(path) {
+            eprintln!("lt: {}: {error}", path.display());
+            return 1;
+        }
+    }
+    if had_manifest || !manifest.dependencies.is_empty() {
+        if let Err(error) = manifest.save(&manifest_path) {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    }
+    println!("migrated {} file(s)", paths.len());
+    0
+}
+
+struct Migration {
+    writes: Vec<(PathBuf, String)>,
+    remove_original: bool,
+}
+
+fn migrate_file(path: &Path, manifest: &mut lt_pkg::Manifest) -> Result<Migration, String> {
+    let source =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let parsed = parse(&source);
+    if !parsed.diagnostics.is_empty() {
+        return Err(format!(
+            "{}: cannot migrate a file with syntax errors",
+            path.display()
+        ));
+    }
+    if parsed.file.packages.len() > 1 {
+        return migrate_multi_package(path, &source, &parsed.file, manifest);
+    }
+    if parsed.file.packages.is_empty() {
+        return Ok(Migration {
+            writes: Vec::new(),
+            remove_original: false,
+        });
+    }
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    for import in &parsed.file.imports {
+        let specifier = migrate_specifier(&import.path, manifest)?;
+        if specifier == import.path {
+            continue;
+        }
+        let Some((start, end)) = string_literal_span(&source, import) else {
+            return Err(format!(
+                "{}: cannot locate the import string",
+                path.display()
+            ));
+        };
+        edits.push((start, end, specifier));
+    }
+    if edits.is_empty() {
+        return Ok(Migration {
+            writes: Vec::new(),
+            remove_original: false,
+        });
+    }
+    Ok(Migration {
+        writes: vec![(path.to_path_buf(), apply_edits(&source, edits))],
+        remove_original: false,
+    })
+}
+
+fn migrate_multi_package(
+    path: &Path,
+    source: &str,
+    file: &lt_syntax::File,
+    manifest: &mut lt_pkg::Manifest,
+) -> Result<Migration, String> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let mut writes: Vec<(PathBuf, String)> = Vec::new();
+    let mut names: Vec<String> = Vec::new();
+
+    for package in &file.packages {
+        if names.contains(&package.name) {
+            return Err(format!(
+                "{}: package `{}` is declared more than once",
+                path.display(),
+                package.name
+            ));
+        }
+        names.push(package.name.clone());
+
+        let slice = &source[package.span.start..package.span.end];
+        let used = import_names_in(slice);
+        let mut out = String::new();
+        let mut kept = 0;
+        for import in &file.imports {
+            let keep = import.is_export
+                || used.contains(import.binding())
+                || import
+                    .items
+                    .iter()
+                    .any(|item| used.contains(item.binding()));
+            if !keep {
+                continue;
+            }
+            let specifier = migrate_specifier(&import.path, manifest)?;
+            out.push_str(&render_import(import, &specifier));
+            out.push('\n');
+            kept += 1;
+        }
+        if kept > 0 {
+            out.push('\n');
+        }
+        out.push_str(slice);
+        out.push('\n');
+
+        let target = directory.join(format!("{}.lt", package.name));
+        if target != path && target.exists() {
+            return Err(format!(
+                "{}: cannot split package `{}`; `{}` already exists",
+                path.display(),
+                package.name,
+                target.display()
+            ));
+        }
+        writes.push((target, out));
+    }
+
+    let original_stem = path.file_stem().and_then(|stem| stem.to_str());
+    let remove_original = !writes
+        .iter()
+        .any(|(target, _)| Some(target.as_path()) == Some(path))
+        && original_stem.is_some();
+    Ok(Migration {
+        writes,
+        remove_original,
+    })
+}
+
+fn migrate_specifier(specifier: &str, manifest: &mut lt_pkg::Manifest) -> Result<String, String> {
+    if specifier.starts_with("./") || specifier.starts_with("../") {
+        return Ok(specifier.trim_end_matches(".lt").to_string());
+    }
+    let rest = specifier
+        .strip_prefix("https://raw.githubusercontent.com/")
+        .ok_or_else(|| {
+            format!(
+                "cannot migrate `{specifier}`; only local paths and GitHub raw URLs are supported"
+            )
+        })?;
+    let mut parts = rest.splitn(4, '/');
+    let (Some(owner), Some(repo), Some(reference), Some(file)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err(format!("cannot migrate malformed URL `{specifier}`"));
+    };
+    if !(is_commitish(reference) || looks_like_version(reference)) {
+        return Err(format!(
+            "cannot migrate `{specifier}`: ref `{reference}` is not a tag or commit; update the manifest by hand"
+        ));
+    }
+    let git = format!("https://github.com/{owner}/{repo}");
+    if let Some((key, spec)) = manifest
+        .dependencies
+        .iter()
+        .find(|(_, spec)| spec.git.as_deref() == Some(git.as_str()))
+    {
+        if spec.version.as_deref() != Some(reference) {
+            return Err(format!(
+                "cannot migrate `{specifier}`: `{git}` is already pinned to `{}` as `{key}`",
+                spec.version.as_deref().unwrap_or("*")
+            ));
+        }
+    }
+    let key = match manifest.dependencies.iter().find(|(_, spec)| {
+        spec.git.as_deref() == Some(git.as_str()) && spec.version.as_deref() == Some(reference)
+    }) {
+        Some((key, _)) => key.clone(),
+        None => {
+            let base = dependency_key(repo);
+            let mut key = base.clone();
+            let mut suffix = 2;
+            while manifest.dependencies.contains_key(&key) {
+                key = format!("{base}_{suffix}");
+                suffix += 1;
+            }
+            manifest.dependencies.insert(
+                key.clone(),
+                lt_pkg::DepSpec {
+                    git: Some(git),
+                    path: None,
+                    version: Some(reference.to_string()),
+                    root: None,
+                },
+            );
+            key
+        }
+    };
+    Ok(format!("{key}/{}", file.trim_end_matches(".lt")))
+}
+
+fn dependency_key(repo: &str) -> String {
+    let mut out = String::new();
+    for ch in repo.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    let out = out.trim_matches('_').to_string();
+    if out.is_empty() || !out.starts_with(|ch: char| ch.is_ascii_lowercase()) {
+        format!("dep_{out}")
+    } else {
+        out
+    }
+}
+
+fn looks_like_version(value: &str) -> bool {
+    let value = value.trim_start_matches('v');
+    !value.is_empty()
+        && value.matches('.').count() >= 1
+        && value
+            .split('.')
+            .all(|part| !part.is_empty() && part.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+fn is_commitish(value: &str) -> bool {
+    value.len() == 40 && value.chars().all(|ch| ch.is_ascii_hexdigit())
+}
+
+fn string_literal_span(source: &str, import: &lt_syntax::ImportDecl) -> Option<(usize, usize)> {
+    let text = source.get(import.span.start..import.span.end)?;
+    let end = text.rfind('"')?;
+    let start = text[..end].rfind('"')?;
+    Some((import.span.start + start + 1, import.span.start + end))
+}
+
+fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {
+    edits.sort_by_key(|edit| std::cmp::Reverse(edit.0));
+    let mut out = source.to_string();
+    for (start, end, text) in edits {
+        out.replace_range(start..end, &text);
+    }
+    out
+}
+
+fn render_import(import: &lt_syntax::ImportDecl, specifier: &str) -> String {
+    let mut out = String::new();
+    if import.is_export {
+        out.push_str("export ");
+    }
+    out.push_str("import ");
+    out.push_str(&import.package);
+    if let Some(alias) = &import.alias {
+        out.push_str(" as ");
+        out.push_str(alias);
+    }
+    if !import.items.is_empty() {
+        let items: Vec<String> = import
+            .items
+            .iter()
+            .map(|item| match &item.alias {
+                Some(alias) => format!("{} as {}", item.name, alias),
+                None => item.name.clone(),
+            })
+            .collect();
+        out.push_str(" { ");
+        out.push_str(&items.join(", "));
+        out.push_str(" }");
+    }
+    out.push_str(&format!(" \"{specifier}\""));
+    out
+}
+
+fn import_names_in(slice: &str) -> std::collections::HashSet<String> {
+    let (tokens, _) = lt_syntax::tokenize(slice);
+    tokens
+        .into_iter()
+        .filter_map(|token| match token.kind {
+            lt_syntax::TokenKind::Ident(name) => Some(name),
+            kind if kind.is_keyword() => Some(kind.spelling().to_string()),
+            _ => None,
+        })
+        .collect()
 }

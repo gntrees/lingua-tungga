@@ -1,5 +1,5 @@
-import book { Book, Genre, describe } "./book.lt"
-import catalog { Catalog, add, empty, find_by_author, newest, size } "./catalog.lt"
+import book { Book, Genre, describe } "./book"
+import catalog { Catalog, add, empty, find_by_author, newest, size } "./catalog"
 
 package catalog_test {
   fn sample() -> Catalog {

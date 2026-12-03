@@ -1,4 +1,4 @@
-import wallet "./_wallet.lt"
+import wallet "./_wallet"
 
 package qualified {
   export fn checkout(subtotal: Int) -> Str {

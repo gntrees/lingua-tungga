@@ -493,3 +493,122 @@ fn vendor_without_remotes_is_a_noop() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("vendored 0 package(s)"), "{stdout}");
 }
+
+#[test]
+fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
+    let dir = temp_dir("migrate");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("app.lt"),
+        "import util { twice } \"./util.lt\"\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
+    assert!(app.contains("import util { twice } \"./util\""), "{app}");
+    assert!(
+        app.contains("import post { Post } \"blog/src/post\""),
+        "{app}"
+    );
+
+    let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(
+        manifest.contains("blog = { git = \"https://github.com/acme/blog\""),
+        "{manifest}"
+    );
+    assert!(manifest.contains("version = \"v1.2.0\""), "{manifest}");
+}
+
+#[test]
+fn build_is_read_only_and_update_writes_the_lock() {
+    let dir = temp_dir("readonly");
+    let app = dir.join("app");
+    let util = dir.join("util");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&util).unwrap();
+    std::fs::write(util.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        util.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("lt.toml"),
+        "[dependencies]\nutil = { path = \"../util\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.lt"),
+        "import util { twice } \"util/util\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["build", "-t", "ts", "app.lt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    assert!(
+        !app.join("lt.lock").exists(),
+        "build must not write the lock"
+    );
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["update", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(app.join("lt.lock")).unwrap();
+    assert!(lock.contains("path+"), "{lock}");
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["build", "-t", "ts", "app.lt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    assert_eq!(
+        std::fs::read_to_string(app.join("lt.lock")).unwrap(),
+        lock,
+        "build must not rewrite the lock"
+    );
+}
+
+#[test]
+fn missing_git_lock_entry_is_an_error_until_update() {
+    let dir = temp_dir("missing-lock");
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nblog = { git = \"file:///tmp/lt-does-not-exist\", version = \"^1\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "import post \"blog/post\"\n\npackage app {\n  export fn f(p: post.Post) -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["build", "-t", "ts", "app.lt"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not locked"), "{stderr}");
+    assert!(stderr.contains("lt update"), "{stderr}");
+}

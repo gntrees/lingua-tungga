@@ -65,10 +65,10 @@ package b {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "import b \"./b.lt\"\nimport a { A } \"./a.lt\"\npackage c { let x: Int = 1 }\n";
+    let src = "import b \"./b\"\nimport a { A } \"./a\"\npackage c { let x: Int = 1 }\n";
     let expected = "\
-import a { A } \"./a.lt\"
-import b \"./b.lt\"
+import a { A } \"./a\"
+import b \"./b\"
 
 package c {
   let x: Int = 1
@@ -226,7 +226,7 @@ fn tagged_template_has_no_space() {
 #[test]
 fn healthy_program_is_stable() {
     let src = r#"
-import models { User } "./models/user.lt"
+import models { User } "./models/user"
 
 package validation {
 
@@ -301,7 +301,7 @@ fn fmt_comments(src: &str) -> String {
 fn keeps_comments_on_items_and_members() {
     let src = "\
 // file header
-import b \"./b.lt\"
+import b \"./b\"
 
 // the package
 package a {
@@ -438,5 +438,22 @@ package a {
 }
 ";
     assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn export_import_keeps_its_prefix() {
+    let src = "import z \"./z\"\nexport import a { A } \"./a\"\n\npackage app {}\n";
+    let out = fmt(src);
+    assert!(out.contains("export import a { A } \"./a\""), "{out}");
+    let again = fmt(&out);
+    assert_eq!(out, again);
+}
+
+#[test]
+fn function_types_keep_their_arrow() {
+    let src = "package a {\n  export fn apply<T>(f: fn(T) -> T, x: T) -> T {\n    f(x)\n  }\n}\n";
+    let out = fmt(src);
+    assert!(out.contains("fn(T) -> T"), "{out}");
     assert_stable(src);
 }
