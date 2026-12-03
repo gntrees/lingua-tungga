@@ -1471,31 +1471,13 @@ fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
         .iter()
         .find(|import| import.binding == name)?;
     let source = &module.source;
-    let same_span = |other: &lt_hir::ImportInfo| {
-        other.span.start == import.span.start && other.span.end == import.span.end
-    };
 
-    // A group disappears as a whole only when this entry is its only import,
-    // comments included. Decide from import spans, not from raw text between
-    // the parens.
-    if let Some(open) = source[..import.span.start].rfind("import (") {
-        if let Some(relative) = source[open..].find(')') {
-            let close = open + relative + 1;
-            if close > import.span.end {
-                let others = module
-                    .imports
-                    .iter()
-                    .filter(|other| {
-                        !same_span(other) && other.span.start >= open && other.span.end <= close
-                    })
-                    .count();
-                if others == 0 {
-                    return Some(json!({
-                        "range": span_range(source, Span::new(open, close)),
-                        "newText": ""
-                    }));
-                }
-            }
+    if import.group_size == 1 {
+        if let Some(span) = import.group_span {
+            return Some(json!({
+                "range": span_range(source, span),
+                "newText": ""
+            }));
         }
     }
 
@@ -1507,6 +1489,9 @@ fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
         .find('\n')
         .map(|index| import.span.end + index + 1)
         .unwrap_or(source.len());
+    let same_span = |other: &lt_hir::ImportInfo| {
+        other.span.start == import.span.start && other.span.end == import.span.end
+    };
     let sibling_on_line = module.imports.iter().any(|other| {
         !same_span(other) && other.span.start >= line_start && other.span.start < line_end
     });

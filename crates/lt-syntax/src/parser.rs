@@ -370,6 +370,14 @@ impl<'a> Parser<'a> {
                 }
             }
             let close = self.expect(TokenKind::RParen, "to close the import group");
+            if let Some(close) = &close {
+                let size = out.len();
+                let span = Span::new(open.span.start, close.span.end);
+                for import in &mut out {
+                    import.group_span = Some(span);
+                    import.group_size = size;
+                }
+            }
             if out.is_empty() {
                 let end = close.map_or(open.span.end, |token| token.span.end);
                 self.error(
@@ -497,6 +505,8 @@ impl<'a> Parser<'a> {
             is_export,
             path,
             group,
+            group_span: None,
+            group_size: 0,
             blank_before,
             span: Span::new(start, self.last_end),
         })

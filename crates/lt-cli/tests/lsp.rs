@@ -867,7 +867,7 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "import (\n  // keep this note\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "import (\n  // ) keep (\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -896,6 +896,49 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
         .unwrap();
     let edit = &edits[0];
     assert_eq!(edit["range"]["start"]["line"], json!(0), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unused_import_fix_keeps_an_unresolved_group_sibling() {
+    let dir = temp_dir("unused-group-sibling");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "import (\n  missing \"./nope\"\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 2, "character": 2},
+            "end": {"line": 2, "character": 17}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 2, "character": 2}, "end": {"line": 2, "character": 17}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    let edit = &edits[0];
+    assert_eq!(edit["range"]["start"]["line"], json!(2), "{edit}");
     assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }

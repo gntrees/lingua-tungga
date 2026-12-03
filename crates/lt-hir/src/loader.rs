@@ -481,6 +481,8 @@ impl<'a> Loader<'a> {
                     })
                     .collect(),
                 is_export: decl.is_export,
+                group_span: decl.group_span,
+                group_size: decl.group_size,
                 span: decl.span,
             });
         }
