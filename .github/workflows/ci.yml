@@ -2,7 +2,8 @@ name: ci
 
 # Per-push work stays small. The heavy checks live elsewhere:
 #   - playground: .github/workflows/nightly.yml
-#   - macOS/Windows and the full target matrix: pushes to main only
+#   - macOS and the full target matrix: pushes to main only
+#   - Windows: every PR and main push
 #   - everything at once, locally: ./scripts/check.sh --full
 #
 # There is deliberately no `paths-ignore`: a documentation-only PR still runs
@@ -63,16 +64,12 @@ jobs:
           printf '%s\n' "$lines" | sed 's/^/::error::/' || true
           exit 0
 
-  rust-platforms:
-    name: rust (${{ matrix.os }})
-    # Cross-platform breakage is rare; catch it on main instead of every PR.
-    if: github.event_name == 'push'
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    steps:
+  rust-windows:
+    name: rust (windows-latest)
+    # Windows runs on every PR: path and line-ending bugs pass Linux and only
+    # surface on main otherwise.
+    runs-on: windows-latest
+    steps: &rust-platform-steps
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -87,6 +84,12 @@ jobs:
           if [ -z "$lines" ]; then lines="$(tail -10 test.log 2>/dev/null)"; fi
           printf '%s\n' "$lines" | sed 's/^/::error::/' || true
           exit 0
+
+  rust-macos:
+    name: rust (macos-latest)
+    if: github.event_name == 'push'
+    runs-on: macos-latest
+    steps: *rust-platform-steps
 
   conformance-ts:
     name: conformance (ts)
