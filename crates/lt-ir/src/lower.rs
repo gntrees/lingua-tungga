@@ -1643,23 +1643,33 @@ impl<'a> Lowerer<'a> {
         let scrutinee_ir = self.expr(scrutinee);
 
         let mut lowered = Vec::new();
+        let mut hoisted = Vec::new();
         for arm in arms {
             // The arm's names shadow package functions while the body and guard
             // are lowered: `match t { Tagged { label, .. } => `${label}` }`
             // interpolates the binding, not a function `label`.
             let names: HashSet<String> = ast_pattern_names(&arm.pattern).into_iter().collect();
             self.bound_names.push(names);
+            // Lower the guard before the body. A lambda in the guard snapshots
+            // its captures through `pending`; those statements must run before
+            // the guard, not inside whichever arm is lowered next. They are
+            // hoisted ahead of the whole match, which is valid because every
+            // binding they read is immutable and only pattern bindings are
+            // created inside an arm.
+            let base = self.pending.len();
+            let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
+            hoisted.extend(self.pending.drain(base..));
             let body = match &arm.body {
                 MatchBody::Expr(expr) => {
+                    let base = self.pending.len();
                     let value = self.expr(expr);
                     let ty = self.ty_of(expr);
-                    let mut stmts = std::mem::take(&mut self.pending);
+                    let mut stmts: Vec<IrStmt> = self.pending.drain(base..).collect();
                     stmts.push(IrStmt::Expr(value));
                     IrBlock { stmts, ty }
                 }
                 MatchBody::Block(block) => self.block(block),
             };
-            let guard = arm.guard.as_ref().map(|guard| self.expr(guard));
             self.bound_names.pop();
             // An or-pattern is expanded into one arm per alternative, sharing the
             // body: the checker already proved every alternative binds the same
@@ -1677,6 +1687,7 @@ impl<'a> Lowerer<'a> {
                 });
             }
         }
+        self.pending.extend(hoisted);
 
         IrExpr::Match {
             scrutinee: Box::new(scrutinee_ir),
