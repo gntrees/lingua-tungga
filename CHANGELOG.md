@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Checkout dependency byte-exact di semua platform**: commit pinned di-checkout dengan
+  `core.autocrlf=false` dan `core.eol=lf`. Sebelumnya Git di Windows menulis CRLF, sehingga
+  sha256 per berkas di `lt.lock` tidak cocok dengan lock yang dibuat di platform lain.
+
 ## 0.7.0 — 2026-12-04
 
 ### Changed
