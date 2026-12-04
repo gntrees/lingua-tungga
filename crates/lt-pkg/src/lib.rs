@@ -739,7 +739,21 @@ impl Manager {
             ],
         )?;
         run_git(&temporary, &["fetch", "--quiet", "origin", commit])?;
-        run_git(&temporary, &["checkout", "--quiet", commit])?;
+        // Lock checksums must be byte-identical on every platform. Without
+        // this, a Windows checkout with `core.autocrlf=true` writes CRLF and a
+        // lock written on Linux no longer verifies.
+        run_git(
+            &temporary,
+            &[
+                "-c",
+                "core.autocrlf=false",
+                "-c",
+                "core.eol=lf",
+                "checkout",
+                "--quiet",
+                commit,
+            ],
+        )?;
         std::fs::rename(&temporary, &target)
             .map_err(|error| format!("{}: {error}", target.display()))?;
         self.fetched.push(source.to_string());
