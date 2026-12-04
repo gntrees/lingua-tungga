@@ -24,6 +24,13 @@ fn write(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
+fn file_url(path: &Path) -> String {
+    let path = path.to_string_lossy().replace('\\', "/");
+    #[cfg(windows)]
+    let path = format!("/{path}");
+    format!("file://{path}")
+}
+
 fn open_manager(root: &Path, mode: Mode, cache: &Path) -> Manager {
     let mut manager = Manager::new(root, mode);
     manager.cache_dir = cache.to_path_buf();
@@ -158,7 +165,7 @@ fn path_dependency_is_live_and_transitive() {
 #[test]
 fn git_dependency_pins_and_verifies() {
     let repo = git_project("git");
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
 
     let root = temp_project("git-app");
     write(
@@ -207,7 +214,7 @@ fn git_dependency_pins_and_verifies() {
 #[test]
 fn missing_lock_entry_is_an_error() {
     let repo = git_project("missing");
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
     let root = temp_project("missing-app");
     write(
         &root.join("lt.toml"),
@@ -224,7 +231,7 @@ fn missing_lock_entry_is_an_error() {
 #[test]
 fn vendor_allows_offline_resolution() {
     let repo = git_project("vendor");
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
     let root = temp_project("vendor-app");
     write(
         &root.join("lt.toml"),
@@ -289,7 +296,7 @@ fn add_and_remove_rewrite_manifest_and_lock() {
 #[test]
 fn locked_save_does_not_rewrite_the_lock() {
     let repo = git_project("readonly");
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
     let root = temp_project("readonly-app");
     write(
         &root.join("lt.toml"),
@@ -358,7 +365,7 @@ fn transitive_requirements_pick_the_highest_satisfying_all() {
             .unwrap();
     }
 
-    let url = format!("file://{}", common.display());
+    let url = file_url(&common);
     let a = root.join("a");
     let b = root.join("b");
     write(
@@ -398,7 +405,7 @@ fn non_semver_tags_can_be_used_exactly() {
         .current_dir(&repo)
         .status()
         .unwrap();
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
     let root = temp_project("exact-app");
     write(
         &root.join("lt.toml"),
@@ -508,7 +515,7 @@ fn conflicting_non_semver_tags_are_rejected() {
             .status()
             .unwrap();
     }
-    let url = format!("file://{}", common.display());
+    let url = file_url(&common);
     let a = root.join("a");
     let b = root.join("b");
     write(
@@ -536,7 +543,7 @@ fn conflicting_non_semver_tags_are_rejected() {
 fn version_conflicts_name_the_parent_and_range() {
     let root = temp_project("range-conflict");
     let common = git_project("range-common");
-    let url = format!("file://{}", common.display());
+    let url = file_url(&common);
     let a = root.join("a");
     let b = root.join("b");
     write(
@@ -599,7 +606,7 @@ fn one_source_cannot_expose_two_roots_in_one_build() {
         .status()
         .unwrap();
 
-    let url = format!("file://{}", repo.display());
+    let url = file_url(&repo);
     let root = temp_project("two-roots-app");
     write(
         &root.join("lt.toml"),
@@ -616,9 +623,14 @@ fn one_source_cannot_expose_two_roots_in_one_build() {
 #[test]
 fn absolute_path_dependencies_are_rejected() {
     let root = temp_project("absolute-path");
+    let absolute_path = if cfg!(windows) {
+        "C:/tmp/elsewhere"
+    } else {
+        "/tmp/elsewhere"
+    };
     write(
         &root.join("lt.toml"),
-        "[dependencies]\nbad = { path = \"/tmp/elsewhere\" }\n",
+        &format!("[dependencies]\nbad = {{ path = \"{absolute_path}\" }}\n"),
     );
     let cache = root.join("cache");
     let mut manager = open_manager(&root, Mode::Update, &cache);
