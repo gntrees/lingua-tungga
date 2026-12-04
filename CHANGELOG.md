@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`lt init`**: membuat project LT baru di direktori saat ini atau direktori bernama —
+  `lt.toml`, `src/<package>.lt`, dan `.gitignore`. Nama package diturunkan dari nama direktori
+  dan dinormalisasi ke `lowercase_snake_case`; `--name` menimpanya, `--force` menimpa file
+  yang sudah ada.
+
 ## 0.7.1 — 2026-12-04
 
 ### Fixed

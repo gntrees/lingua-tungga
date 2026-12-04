@@ -36,6 +36,7 @@ lt test -t go       # jalankan conformance suite di target Go
 Hari ini yang sudah bisa dipakai:
 
 ```sh
+lt init                                # project baru: lt.toml, src/<package>.lt, .gitignore
 lt check src/                          # resolve import + typecheck seluruh graf
 lt fmt src/                            # format kanonik (idempoten)
 lt fmt --check src/                    # exit 1 kalau ada file belum terformat
