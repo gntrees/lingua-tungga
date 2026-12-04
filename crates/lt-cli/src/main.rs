@@ -29,6 +29,7 @@ fn run(args: &[String]) -> i32 {
             usage();
             0
         }
+        Some("init") => cmd_init(&args[1..]),
         Some("check") => cmd_check(&args[1..]),
         Some("fmt") => cmd_fmt(&args[1..]),
         Some("ast") => cmd_ast(&args[1..]),
@@ -55,6 +56,7 @@ fn usage() {
         "lt — Lingua Tungga toolchain
 
 usage:
+  lt init [dir] [--name <pkg>] [--force]  create a package (cwd by default)
   lt check [--offline] <path>...  resolve imports and type check
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
@@ -535,6 +537,167 @@ fn cmd_test(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+fn cmd_init(args: &[String]) -> i32 {
+    let mut directory: Option<PathBuf> = None;
+    let mut package: Option<String> = None;
+    let mut force = false;
+
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--name" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => package = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--name` needs a package name");
+                        return 2;
+                    }
+                }
+            }
+            "--force" => force = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            path => {
+                if directory.is_some() {
+                    eprintln!("lt: `init` takes at most one directory");
+                    return 2;
+                }
+                directory = Some(PathBuf::from(path));
+            }
+        }
+        index += 1;
+    }
+
+    let target = directory.unwrap_or_else(|| PathBuf::from("."));
+    if target.exists() && !target.is_dir() {
+        eprintln!("lt: {}: not a directory", target.display());
+        return 1;
+    }
+
+    let package = match package {
+        Some(name) => {
+            if !is_package_name(&name) {
+                eprintln!("lt: `{name}` is not a valid package name; use lowercase_snake_case");
+                return 2;
+            }
+            name
+        }
+        None => {
+            let Some(raw) = directory_name(&target) else {
+                eprintln!(
+                    "lt: cannot derive a package name from `{}`; pass --name",
+                    target.display()
+                );
+                return 2;
+            };
+            let name = normalize_package_name(&raw);
+            if !is_package_name(&name) {
+                eprintln!(
+                    "lt: cannot derive a package name from `{raw}`; pass --name <lowercase_snake_case>"
+                );
+                return 2;
+            }
+            if name != raw {
+                println!("using package name `{name}` (from `{raw}`)");
+            }
+            name
+        }
+    };
+
+    let files = [
+        (target.join("lt.toml"), "[dependencies]\n".to_string()),
+        (
+            target.join("src").join(format!("{package}.lt")),
+            init_source(&package),
+        ),
+        (target.join(".gitignore"), "/out\n".to_string()),
+    ];
+
+    if !force {
+        let existing: Vec<&Path> = files
+            .iter()
+            .filter(|(path, _)| path.exists())
+            .map(|(path, _)| path.as_path())
+            .collect();
+        if !existing.is_empty() {
+            eprintln!("lt: refusing to overwrite existing file(s):");
+            for path in existing {
+                eprintln!("  {}", path.display());
+            }
+            eprintln!("lt: pass --force to overwrite");
+            return 1;
+        }
+    }
+
+    for (path, contents) in &files {
+        if let Err(error) = write_init_file(path, contents) {
+            eprintln!("lt: {error}");
+            return 1;
+        }
+    }
+
+    println!("initialized package `{package}` in {}", target.display());
+    0
+}
+
+fn init_source(package: &str) -> String {
+    format!(
+        "package {package} {{\n  export fn greet(name: Str) -> Str {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+    )
+}
+
+fn write_init_file(path: &Path, contents: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, contents).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Directory base name, resolving `.` against the current directory.
+fn directory_name(target: &Path) -> Option<String> {
+    let resolved = if target == Path::new(".") {
+        std::env::current_dir().ok()?
+    } else if target.is_absolute() {
+        target.to_path_buf()
+    } else {
+        std::env::current_dir().ok()?.join(target)
+    };
+    let name = resolved.file_name()?.to_string_lossy().into_owned();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+fn normalize_package_name(raw: &str) -> String {
+    let mut name = String::new();
+    for ch in raw.chars() {
+        let ch = ch.to_ascii_lowercase();
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            name.push(ch);
+        } else if !name.is_empty() && !name.ends_with('_') {
+            name.push('_');
+        }
+    }
+    while name.ends_with('_') {
+        name.pop();
+    }
+    name
+}
+
+fn is_package_name(name: &str) -> bool {
+    let mut chars = name.chars();
+    matches!(chars.next(), Some(ch) if ch.is_ascii_lowercase())
+        && chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
 fn cmd_build(args: &[String]) -> i32 {

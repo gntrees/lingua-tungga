@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> &'static str {
@@ -684,4 +684,121 @@ fn migrate_refuses_a_colliding_dependency_key() {
     assert_eq!(output.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("already used"), "{stderr}");
+}
+
+fn run_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn init_creates_a_package_that_checks_and_builds() {
+    let dir = temp_dir("init-package");
+    let output = run_in(&dir, &["init", "--name", "demo"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        "[dependencies]\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".gitignore")).unwrap(),
+        "/out\n"
+    );
+    let source = std::fs::read_to_string(dir.join("src/demo.lt")).unwrap();
+    assert!(source.contains("package demo {"), "{source}");
+    assert!(
+        source.contains("export fn greet(name: Str) -> Str"),
+        "{source}"
+    );
+
+    for args in [
+        &["check", "src"][..],
+        &["fmt", "--check", "src/demo.lt"][..],
+        &["build", "-t", "ts", "src/demo.lt"][..],
+        &["build", "-t", "py", "src/demo.lt"][..],
+        &["build", "-t", "go", "src/demo.lt"][..],
+    ] {
+        let output = run_in(&dir, args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn init_creates_the_directory_and_normalizes_the_name() {
+    let parent = temp_dir("init-dir");
+    let output = run_in(&parent, &["init", "my-project"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let project = parent.join("my-project");
+    let source = std::fs::read_to_string(project.join("src/my_project.lt")).unwrap();
+    assert!(source.contains("package my_project {"), "{source}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("my_project"), "{stdout}");
+
+    let output = run_in(&parent, &["init", "a/b", "--name", "nested"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(parent.join("a/b/src/nested.lt").is_file());
+}
+
+#[test]
+fn init_refuses_existing_files_unless_forced() {
+    let dir = temp_dir("init-existing");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/demo.lt"), "keep me\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "keep\n").unwrap();
+
+    let output = run_in(&dir, &["init", "--name", "demo"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/demo.lt")).unwrap(),
+        "keep me\n"
+    );
+    assert!(!dir.join("lt.toml").exists());
+
+    let output = run_in(&dir, &["init", "--name", "demo", "--force"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(std::fs::read_to_string(dir.join("src/demo.lt"))
+        .unwrap()
+        .contains("package demo {"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+        "keep\n"
+    );
+}
+
+#[test]
+fn init_rejects_a_name_it_cannot_use() {
+    let dir = temp_dir("init-invalid");
+    let output = run_in(&dir, &["init", "--name", "Bad-Name"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!dir.join("src").exists());
+    assert!(!dir.join("lt.toml").exists());
+
+    let parent = temp_dir("init-invalid-dir");
+    let output = run_in(&parent, &["init", "123app"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!parent.join("123app").exists());
 }
