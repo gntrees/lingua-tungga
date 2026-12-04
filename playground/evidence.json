@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-03T22:51:46Z",
+  "generated_at": "2026-12-04T07:04:32Z",
   "git": {
-    "commit": "5ecf96a",
+    "commit": "44a747a",
     "dirty": true
   },
   "tools": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
     "node": "v22.23.5",
     "python": "Python 3.13.5",
-    "go": "go version go1.22.12 linux/amd64"
+    "go": "go version go1.24.4 linux/amd64"
   },
   "targets": {
     "ts": {

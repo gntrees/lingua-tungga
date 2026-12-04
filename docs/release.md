@@ -10,12 +10,12 @@ Rilis dibangun **lokal**, bukan di CI. Alasannya:
 ## Perintah
 
 ```sh
-./scripts/release.sh v0.7.0              # bump di branch, buka PR
-./scripts/release.sh v0.7.0 --dry-run    # cetak rencana, tidak menyentuh apa pun
-./scripts/release.sh v0.7.0 --finish     # setelah PR merge: tag, build, unggah
-./scripts/release.sh v0.7.0 --finish --no-bump   # bangun ulang artefak untuk tag
-./scripts/release.sh v0.7.0 --quick      # fase satu, gate tanpa --full
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish
+./scripts/release.sh v0.7.1              # bump di branch, buka PR
+./scripts/release.sh v0.7.1 --dry-run    # cetak rencana, tidak menyentuh apa pun
+./scripts/release.sh v0.7.1 --finish     # setelah PR merge: tag, build, unggah
+./scripts/release.sh v0.7.1 --finish --no-bump   # bangun ulang artefak untuk tag
+./scripts/release.sh v0.7.1 --quick      # fase satu, gate tanpa --full
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.1 --finish
 ```
 
 ## Dua fase
