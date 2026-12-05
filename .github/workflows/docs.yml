@@ -67,6 +67,9 @@ jobs:
           test -f site/dist/client/assets/playground/pkg/lt_wasm_bg.wasm
           test -f site/dist/client/assets/playground/examples.json
           test -f site/dist/client/gallery/index.html
+          test -f site/dist/client/spec/index.html
+          test -f site/dist/client/playground/index.html
+          test -f site/dist/client/guide/packages/index.html
           test ! -e site/dist/client/audit
 
       - uses: actions/upload-artifact@v4
