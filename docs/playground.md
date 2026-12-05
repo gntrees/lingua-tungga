@@ -33,13 +33,13 @@ Type a package, press **Compile**, and read the diagnostics and the generated Ty
 
 <p class="lt-playground__hint">Your code stays in this tab. <strong>Share</strong> copies a URL that contains the current snippet.</p>
 
-<script type="module" src="assets/playground/playground.js?v=0.6.5"></script>
+<script type="module" src="assets/playground/playground.js?v=0.7.2"></script>
 
 ## What it shows
 
 - **Diagnostics** from the loader, parser, type checker, and lowering pass, with `file:line:col`.
 - **Generated code** for all three targets. The tabs switch target, not project.
-- **Imports** between the files in the editor. URL imports are rejected because the browser has no package manager.
+- **Imports** between the files in the editor. External dependencies are rejected because the browser has no package manager; local imports work.
 
 The playground compiles only. It does not execute TypeScript, Python, or Go, and it cannot show runtime output. For recorded runtime output of every language rule, use the [examples gallery](examples.md).
 

@@ -8,7 +8,7 @@ Every target receives the same typed IR and emits an ordinary library. The build
 | Python | `out/py/gen/<package>.py` | `out/py/lt_runtime.py` |
 | Go | `out/go/gen/<package>/<package>.go` | `out/go/lt/runtime.go` |
 
-The package name, not the file name, determines the module. A file with three package blocks produces three modules.
+The package name, not the file name, determines the module. A file contains exactly one package. Packages from external dependencies are emitted under `_deps/<key>/` and do not expose their tests.
 
 ## Shared mapping
 

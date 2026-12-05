@@ -14,12 +14,12 @@ use lt_syntax::Diagnostic;
 
 pub use check::check_program;
 pub use loader::{
-    join_url, load, load_with_remote, normalize, FsLoader, MapLoader, NoRemote, RemoteResolver,
-    ResolvedRemote, SourceLoader, PRELUDE_PATH,
+    load, load_with_dependencies, normalize, DependencyResolver, FsLoader, MapLoader,
+    NoDependencies, ResolvedDependency, SourceLoader, PRELUDE_PATH,
 };
 pub use program::{
-    builtin_enum, BindingInfo, DeclKind, EnumInfo, FieldInfo, FnInfo, ImportInfo, ImportItemInfo,
-    Module, ModuleId, Program, StructInfo, TestInfo, VariantInfo,
+    builtin_enum, BindingInfo, DeclKind, Dependency, DependencyId, EnumInfo, FieldInfo, FnInfo,
+    ImportInfo, ImportItemInfo, Module, ModuleId, Program, StructInfo, TestInfo, VariantInfo,
 };
 pub use types::{Refs, Ty, TypeName, TypeTable};
 
@@ -42,15 +42,15 @@ pub struct CheckOutput {
 
 /// Load `entries` plus their imports, then type check the whole graph.
 pub fn check_entries(entries: &[PathBuf], loader: &mut dyn SourceLoader) -> CheckOutput {
-    check_entries_with_remote(entries, loader, &mut NoRemote)
+    check_entries_with_dependencies(entries, loader, &mut NoDependencies)
 }
 
-pub fn check_entries_with_remote(
+pub fn check_entries_with_dependencies(
     entries: &[PathBuf],
     loader: &mut dyn SourceLoader,
-    remote: &mut dyn RemoteResolver,
+    deps: &mut dyn DependencyResolver,
 ) -> CheckOutput {
-    let loaded = load_with_remote(entries, loader, remote);
+    let loaded = load_with_dependencies(entries, loader, deps);
 
     // If a file could not be read, parsed, or fetched, type checking would only
     // add cascading "unknown type" noise. Report the load errors instead.

@@ -278,7 +278,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "import util \"./_util.lt\"\n\npackage main {\n  export fn run() -> Int { util.answer() }\n}\n",
+                    "import util \"./_util\"\n\npackage main {\n  export fn run() -> Int { util.answer() }\n}\n",
                 ),
                 (
                     "_util.lt",

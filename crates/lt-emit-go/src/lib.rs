@@ -36,7 +36,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
 
     let skip_prelude = !lt_ir::prelude_is_referenced(program);
     for module in &program.modules {
-        if skip_prelude && module.name == "value" {
+        if skip_prelude && module.is_root && module.name == "value" {
             continue;
         }
         files.push(EmittedFile {
@@ -55,6 +55,9 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
 pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
     let mut files = Vec::new();
     for module in &program.modules {
+        if !module.is_root {
+            continue;
+        }
         if let Some(contents) = go::emit_tests(program, module) {
             files.push(EmittedFile {
                 path: PathBuf::from(format!(
@@ -79,6 +82,9 @@ pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
     let mut files = Vec::new();
     for module in &program.modules {
+        if !module.is_root {
+            continue;
+        }
         if let Some(contents) = go::emit_usage(program, module) {
             files.push(EmittedFile {
                 path: PathBuf::from(format!("usage/{}/main.go", module.name)),

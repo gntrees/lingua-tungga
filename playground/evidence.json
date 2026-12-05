@@ -1,37 +1,37 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-02T06:13:27Z",
+  "generated_at": "2026-12-05T04:38:10Z",
   "git": {
-    "commit": "8f4eb18",
+    "commit": "b530bc7",
     "dirty": true
   },
   "tools": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-    "node": "v22.23.2",
-    "python": "Python 3.12.3",
-    "go": "go version go1.27.4 linux/amd64"
+    "node": "v22.23.5",
+    "python": "Python 3.13.5",
+    "go": "go version go1.24.4 linux/amd64"
   },
   "targets": {
     "ts": {
       "suite": "vitest",
       "cases": 60,
       "passed": 60,
-      "conformance": 84,
-      "conformance_passed": 84
+      "conformance": 95,
+      "conformance_passed": 95
     },
     "py": {
       "suite": "pytest+mypy",
       "cases": 60,
       "passed": 60,
-      "conformance": 84,
-      "conformance_passed": 84
+      "conformance": 95,
+      "conformance_passed": 95
     },
     "go": {
       "suite": "go test+vet",
       "cases": 60,
       "passed": 60,
-      "conformance": 84,
-      "conformance_passed": 84
+      "conformance": 95,
+      "conformance_passed": 95
     }
   },
   "cases": {

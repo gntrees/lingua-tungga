@@ -108,7 +108,7 @@ fn file_uri(path: &Path) -> String {
 /// on every platform (a hard-coded `/tmp/...` is not a Windows path).
 fn open_text(name: &str, text: &str, extra: impl Fn(&str) -> Vec<Value>) -> Vec<Value> {
     let dir = temp_dir(name);
-    let path = dir.join("main.lt");
+    let path = dir.join("demo.lt");
     std::fs::write(&path, text).unwrap();
     let uri = file_uri(&path);
     let responses = open(&uri, text, extra(&uri));
@@ -146,6 +146,158 @@ fn initializes_and_hovers_a_binding() {
 }
 
 #[test]
+fn position_features_work_inside_a_package() {
+    let text = "package demo {\n  export fn first(n: Int) -> Int { n + 2 }\n\n  export fn second(n: Int) -> Int {\n    n + 1\n  }\n}\n";
+    let use_line = text
+        .lines()
+        .position(|line| line.contains("n + 1"))
+        .unwrap();
+    let use_col = text.lines().nth(use_line).unwrap().find('n').unwrap();
+    let param_line = text
+        .lines()
+        .position(|line| line.contains("fn second"))
+        .unwrap();
+    let param_col = text.lines().nth(param_line).unwrap().find("(n:").unwrap() + 1;
+    let mut expected = vec![
+        (param_line as u64, param_col as u64),
+        (use_line as u64, use_col as u64),
+    ];
+    expected.sort();
+
+    let responses = open_text("multi-package", text, |uri| {
+        let position = json!({"line": use_line, "character": use_col});
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/prepareRename", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri}, "position": position, "newName": "value"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 6, "method": "textDocument/documentHighlight", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 7, "method": "textDocument/completion", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+        ]
+    });
+
+    assert!(diagnostics(&responses).is_empty());
+    assert_eq!(response(&responses, 2)["contents"]["value"], json!("Int"));
+    let definition = response(&responses, 3);
+    assert_eq!(definition["range"]["start"]["line"], json!(param_line));
+    assert_eq!(definition["range"]["start"]["character"], json!(param_col));
+    assert_eq!(response(&responses, 4)["placeholder"], json!("n"));
+
+    let highlights = response(&responses, 6).as_array().unwrap();
+    let mut starts: Vec<(u64, u64)> = highlights
+        .iter()
+        .map(|highlight| {
+            (
+                highlight["range"]["start"]["line"].as_u64().unwrap(),
+                highlight["range"]["start"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    starts.sort();
+    assert_eq!(
+        starts, expected,
+        "only the parameter in second: {highlights:?}"
+    );
+
+    let completions = response(&responses, 7)["items"].as_array().unwrap();
+    assert!(
+        completions
+            .iter()
+            .any(|item| item["label"] == json!("second")),
+        "completion must see the second package: {completions:?}"
+    );
+
+    let changes = &response(&responses, 5)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|changes| changes.values().next())
+        .and_then(Value::as_array)
+        .expect("rename edits");
+    assert_eq!(edits.len(), 2, "the parameter and its use: {changes}");
+    assert!(edits.iter().all(|edit| edit["newText"] == json!("value")));
+    let mut starts: Vec<(u64, u64)> = edits
+        .iter()
+        .map(|edit| {
+            (
+                edit["range"]["start"]["line"].as_u64().unwrap(),
+                edit["range"]["start"]["character"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    starts.sort();
+    assert_eq!(starts, expected, "no rename in first: {changes}");
+}
+
+#[test]
+fn references_work_from_a_local_declaration() {
+    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    total\n  }\n}\n";
+    let line = text
+        .lines()
+        .position(|line| line.contains("let total"))
+        .unwrap();
+    let col = text.lines().nth(line).unwrap().find("total").unwrap();
+    let responses = open_text("declaration-self", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": col}
+            }}),
+        ]
+    });
+    let references = response(&responses, 2).as_array().unwrap();
+    assert_eq!(references.len(), 2, "declaration and use: {references:?}");
+    let lines: Vec<u64> = references
+        .iter()
+        .map(|reference| reference["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(lines.contains(&(line as u64)), "{references:?}");
+    assert!(lines.contains(&((line + 1) as u64)), "{references:?}");
+}
+
+#[test]
+fn references_prefer_an_unused_local_over_a_top_level_name() {
+    let text = "package demo {\n  export let total = 99\n\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    n\n  }\n}\n";
+    let line = text
+        .lines()
+        .position(|line| line.trim_start().starts_with("let total"))
+        .unwrap();
+    let col = text.lines().nth(line).unwrap().find("total").unwrap();
+    let responses = open_text("declaration-shadow", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": col}
+            }}),
+        ]
+    });
+    let references = response(&responses, 2).as_array().unwrap();
+    assert_eq!(
+        references.len(),
+        1,
+        "only the local declaration: {references:?}"
+    );
+    let reference = &references[0];
+    assert!(
+        reference["uri"].as_str().unwrap().ends_with("demo.lt"),
+        "{reference:?}"
+    );
+    assert_eq!(reference["range"]["start"]["line"], json!(line));
+    assert_eq!(reference["range"]["start"]["character"], json!(col));
+}
+
+#[test]
 fn diagnostics_underline_the_offending_token() {
     let text =
         "package demo {\n  export fn f() -> Int {\n    let x: Int = \"nope\"\n    x\n  }\n}\n";
@@ -168,7 +320,7 @@ fn imports_resolve_against_the_filesystem() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let responses = open(
@@ -196,11 +348,11 @@ fn imports_resolve_against_the_filesystem() {
 fn highlights_every_occurrence_of_a_binding() {
     let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + n\n    total\n  }\n}\n";
     let responses = open(
-        "file:///tmp/lt-highlight.lt",
+        "file:///tmp/demo.lt",
         text,
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentHighlight", "params": {
-                "textDocument": {"uri": "file:///tmp/lt-highlight.lt"},
+                "textDocument": {"uri": "file:///tmp/demo.lt"},
                 "position": {"line": 2, "character": 16}
             }}),
         ],
@@ -217,11 +369,11 @@ fn highlights_every_occurrence_of_a_binding() {
 fn formats_through_the_server() {
     let text = "package demo {\n  export fn f( n:Int ) -> Int { n+1 }\n}\n";
     let responses = open(
-        "file:///tmp/lt-format.lt",
+        "file:///tmp/demo.lt",
         text,
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/formatting", "params": {
-                "textDocument": {"uri": "file:///tmp/lt-format.lt"},
+                "textDocument": {"uri": "file:///tmp/demo.lt"},
                 "options": {"tabSize": 2, "insertSpaces": true}
             }}),
         ],
@@ -297,8 +449,8 @@ fn completes_signs_and_references_within_a_file() {
 fn debounces_rapid_changes_to_the_last_buffer() {
     let dir = temp_dir("debounce");
     let path = dir.join("main.lt");
-    let good = "package demo {\n  export fn f() -> Int { 1 }\n}\n";
-    let bad = "package demo {\n  export fn f() -> Int { \"nope\" }\n}\n";
+    let good = "package main {\n  export fn f() -> Int { 1 }\n}\n";
+    let bad = "package main {\n  export fn f() -> Int { \"nope\" }\n}\n";
     std::fs::write(&path, good).unwrap();
     let uri = file_uri(&path);
     let responses = lsp(&[
@@ -350,7 +502,7 @@ fn renames_a_function_in_every_file_that_uses_it() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
+    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
     std::fs::write(&main, text).unwrap();
     let call_line = text
         .lines()
@@ -453,11 +605,11 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
     .unwrap();
     std::fs::write(
         &b,
-        "import c { Thing } \"./c.lt\"\n\npackage b {\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
+        "import c { Thing } \"./c\"\n\npackage b {\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
     )
     .unwrap();
     let text =
-        "import b { make } \"./b.lt\"\n\npackage a {\n  export fn run() -> Thing { make() }\n}\n";
+        "import b { make } \"./b\"\n\npackage a {\n  export fn run() -> Thing { make() }\n}\n";
     std::fs::write(&a, text).unwrap();
 
     let diagnostic = json!({
@@ -490,7 +642,7 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
         .unwrap();
     let inserted = edits[0]["newText"].as_str().unwrap();
     assert!(
-        inserted.contains("import c { Thing } \"./c.lt\""),
+        inserted.contains("import c { Thing } \"./c\""),
         "the fix points at the file that exports it: {inserted}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -506,7 +658,7 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
+    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let diagnostic = json!({
@@ -621,7 +773,7 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib as l { double } \"./lib.lt\"\n\npackage main {\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
+    let text = "import lib as l { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
 
@@ -662,4 +814,131 @@ fn declares_document_links_and_stays_quiet_without_urls() {
         json!({})
     );
     assert_eq!(response(&responses, 2), &json!([]));
+}
+
+#[test]
+fn quick_fix_removes_an_unused_import() {
+    let dir = temp_dir("unused-import");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "import lib \"./lib\"\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 0, "character": 0},
+            "end": {"line": 0, "character": 20}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 20}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    assert_eq!(edits[0]["newText"], json!(""), "{edits:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unused_import_fix_removes_a_commented_single_entry_group() {
+    let dir = temp_dir("unused-group");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "import (\n  // ) keep (\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 2, "character": 2},
+            "end": {"line": 2, "character": 17}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 2, "character": 2}, "end": {"line": 2, "character": 17}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    let edit = &edits[0];
+    assert_eq!(edit["range"]["start"]["line"], json!(0), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn unused_import_fix_keeps_an_unresolved_group_sibling() {
+    let dir = temp_dir("unused-group-sibling");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "import (\n  missing \"./nope\"\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let diagnostic = json!({
+        "range": {
+            "start": {"line": 2, "character": 2},
+            "end": {"line": 2, "character": 17}
+        },
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &file_uri(&main),
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "range": {"start": {"line": 2, "character": 2}, "end": {"line": 2, "character": 17}},
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let actions = response(&responses, 2);
+    let actions = actions.as_array().unwrap();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&file_uri(&main)]
+        .as_array()
+        .unwrap();
+    let edit = &edits[0];
+    assert_eq!(edit["range"]["start"]["line"], json!(2), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,5 +1,5 @@
 // A named function used as a value, not called at the reference site.
-import function_values_extra { bump } "./function_values_extra.lt"
+import function_values_extra { bump } "./function_values_extra"
 
 package function_values {
   export enum Flag {
@@ -49,5 +49,4 @@ package function_values {
   test "imported function as an argument" {
     expect.eq(apply(bump, 1), 3)
   }
-
 }

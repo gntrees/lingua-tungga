@@ -140,7 +140,7 @@ fn imports_between_modules_use_go_import_paths() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
 
@@ -448,4 +448,79 @@ export fn main() -> Int {
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(module.contains("Apply(Inc, int64(1))"), "{module}");
+}
+
+#[test]
+fn a_local_ordering_is_not_the_prelude_ordering() {
+    let body = r#"
+package a {
+
+export enum Ordering {
+  Low
+  High
+}
+
+export fn rank(o: Ordering) -> Int {
+  match o {
+    Ordering.Low => 0
+    Ordering.High => 1
+  }
+}
+
+export fn compare(a: Int, b: Int) -> Int {
+  match ord.cmp(a, b) {
+    Ordering.Less => -1
+    Ordering.Equal => 0
+    Ordering.Greater => 1
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", body)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("var OrderingLow = lt.Variant{Tag: \"Low\""),
+        "{module}"
+    );
+    assert!(
+        module.contains("var OrderingHigh = lt.Variant{Tag: \"High\""),
+        "{module}"
+    );
+    assert!(module.contains("__match1.Tag == \"Low\""), "{module}");
+    assert!(module.contains("m1.OrderingLess"), "{module}");
+}
+
+#[test]
+fn a_package_binding_of_function_type_is_called_through_its_module() {
+    let lib = r#"
+package s12lib {
+
+export fn inc(v: Int) -> Int {
+  v + 1
+}
+
+export let bump: fn(Int) -> Int = inc
+
+}
+"#;
+    let app = r#"
+import s12lib "./s12lib"
+
+package app {
+
+export fn run() -> Int {
+  s12lib.bump(1)
+}
+
+}
+"#;
+    let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
+    let module = find(&files, "gen/app/app.go");
+    assert!(module.contains("m1.Bump(int64(1))"), "{module}");
+    let library = find(&files, "gen/s12lib/s12lib.go");
+    assert!(
+        library.contains("var Bump func(int64) int64 = Inc"),
+        "{library}"
+    );
 }

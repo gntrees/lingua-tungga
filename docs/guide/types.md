@@ -48,7 +48,7 @@ export enum Role {
 }
 ```
 
-Two structs with the same fields are still different types. A struct and an enum never unify. Identity is `(package, name)`.
+Two structs with the same fields are still different types. A struct and an enum never unify. Type identity is nominal per loaded module; two packages with the same name in different dependencies are different types.
 
 ### Widening with `embed`
 

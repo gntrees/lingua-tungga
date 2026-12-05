@@ -263,7 +263,9 @@ impl<'a> Parser<'a> {
 
     fn parse_file(&mut self) -> File {
         let mut imports = Vec::new();
-        while self.at(&TokenKind::Import) {
+        while self.at(&TokenKind::Import)
+            || (self.at(&TokenKind::Export) && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
+        {
             let before = self.pos;
             let mut parsed = self.parse_import();
             imports.append(&mut parsed);
@@ -325,8 +327,24 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_import(&mut self) -> Vec<ImportDecl> {
+        let export = self.eat(&TokenKind::Export);
+        let export_start = export.as_ref().map(|token| token.span.start);
         if self.expect(TokenKind::Import, "").is_none() {
             return Vec::new();
+        }
+
+        if export.is_some() {
+            if self.at(&TokenKind::LParen) {
+                self.error_here(
+                    "`export import` must name one package and a non-empty item list; it cannot be grouped",
+                );
+                self.skip_line();
+                return Vec::new();
+            }
+            return self
+                .parse_import_entry(None, None, true, export_start)
+                .into_iter()
+                .collect();
         }
 
         if self.at(&TokenKind::LParen) {
@@ -337,7 +355,7 @@ impl<'a> Parser<'a> {
             let mut last_line: Option<u32> = None;
             while !self.at(&TokenKind::RParen) && !self.at_eof() {
                 let before = self.pos;
-                match self.parse_import_entry(Some(group), last_line) {
+                match self.parse_import_entry(Some(group), last_line, false, None) {
                     Some(import) => {
                         last_line = Some(self.last_end_line);
                         out.push(import);
@@ -352,6 +370,14 @@ impl<'a> Parser<'a> {
                 }
             }
             let close = self.expect(TokenKind::RParen, "to close the import group");
+            if let Some(close) = &close {
+                let size = out.len();
+                let span = Span::new(open.span.start, close.span.end);
+                for import in &mut out {
+                    import.group_span = Some(span);
+                    import.group_size = size;
+                }
+            }
             if out.is_empty() {
                 let end = close.map_or(open.span.end, |token| token.span.end);
                 self.error(
@@ -364,16 +390,21 @@ impl<'a> Parser<'a> {
             return out;
         }
 
-        self.parse_import_entry(None, None).into_iter().collect()
+        self.parse_import_entry(None, None, false, None)
+            .into_iter()
+            .collect()
     }
 
-    /// One `name [as alias] [{ items }] "path"` entry, inside a group or on its
-    /// own. `previous_line` is the last source line of the entry before it, used
-    /// to remember blank-line separated sub-groups.
+    /// One `name [as alias] [{ items }] "specifier"` entry, inside a group or
+    /// on its own. `previous_line` is the last source line of the entry before
+    /// it, used to remember blank-line separated sub-groups. `start` overrides
+    /// the entry start when an `export` prefix was consumed.
     fn parse_import_entry(
         &mut self,
         group: Option<u32>,
         previous_line: Option<u32>,
+        is_export: bool,
+        start: Option<usize>,
     ) -> Option<ImportDecl> {
         // Go's dot and blank imports collapse the qualifier rules this language
         // is built on, so reject them by name instead of "expected identifier".
@@ -395,7 +426,7 @@ impl<'a> Parser<'a> {
             _ => {}
         }
 
-        let start = self.peek().span.start;
+        let start = start.unwrap_or_else(|| self.peek().span.start);
         let mut blank_before = false;
         if let Some(previous) = previous_line {
             blank_before = self.peek().line > previous + 1;
@@ -435,6 +466,10 @@ impl<'a> Parser<'a> {
                     open.col,
                 );
             }
+        } else if is_export {
+            self.error_here(
+                "`export import` needs a non-empty item list; write `export import pkg { Item } \"…\"`",
+            );
         }
 
         // `from` is gone, but recognising it turns the old spelling into a
@@ -467,8 +502,11 @@ impl<'a> Parser<'a> {
             package,
             alias,
             items,
+            is_export,
             path,
             group,
+            group_span: None,
+            group_size: 0,
             blank_before,
             span: Span::new(start, self.last_end),
         })

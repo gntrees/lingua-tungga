@@ -26,9 +26,23 @@ package guards_case {
     expect.eq(pick(E.C), 0)
   }
 
+  fn guard_lambda_snapshot(k: Int, e: E) -> Int {
+    match e {
+      E.A(n) if (fn(_x: Int) => k + 1)(0) == k + 1 => n
+      E.A(n) => 0 - n
+      E.B(n) => n
+      E.C => 0
+    }
+  }
+
   test "guards fall through" {
     expect.eq(positive(Some(4)), 4)
     expect.eq(positive(Some(-4)), 4)
     expect.eq(positive(None), 0)
+  }
+
+  test "a guard lambda reads its captured value" {
+    expect.eq(guard_lambda_snapshot(41, E.A(7)), 7)
+    expect.eq(guard_lambda_snapshot(41, E.B(8)), 8)
   }
 }

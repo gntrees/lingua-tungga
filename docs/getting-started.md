@@ -2,9 +2,22 @@
 
 This page builds one package and imports it from TypeScript, Python, and Go. It takes a few minutes and needs no test runner.
 
-## 1. Write a package
+## 1. Create the project
 
-Create `src/money.lt`:
+```sh
+lt init money
+cd money
+```
+
+`lt init` writes:
+
+```
+lt.toml
+src/money.lt
+.gitignore
+```
+
+The generated `src/money.lt` is a starting package. Replace it with:
 
 ```lt
 package money {
@@ -25,22 +38,29 @@ package money {
 
 Rules that matter here:
 
-- A `package` wraps every declaration. One file may contain more than one package block.
+- A file contains exactly one `package` block. A file without one, or with more than one, is a compile error.
 - Fields are named at construction: `Price(amount: 1250, currency: "IDR")`.
 - `format_price` is a receiver function because its first parameter is a struct. `p.format_price()` is the same call.
 - `export` makes a declaration part of the package API. Without it, the declaration is private.
+- Local imports use a path without `.lt`: `import money "./money"`.
+
+`lt.toml` starts empty and holds external dependencies:
+
+```toml
+[dependencies]
+```
 
 ## 2. Check and build
 
 ```sh
-lt check src/money.lt
-lt fmt src/money.lt
+lt check src/
+lt fmt src/
 lt build -t ts src/money.lt --out out
 lt build -t py src/money.lt --out out
 lt build -t go src/money.lt --out out
 ```
 
-`lt check` resolves imports and type-checks the whole graph. `lt fmt` writes the canonical form.
+`lt check` resolves imports and type-checks the graph. `lt fmt` writes the canonical form. `lt build` never writes `lt.lock`; only `lt update` does.
 
 The build writes one host module per package:
 
@@ -94,7 +114,22 @@ func main() {
 
 Go gets one package directory per LT package. Put the generated `out/go` module on your module path, or copy the packages into your project.
 
-## 4. Next
+## 4. Add a dependency
+
+External code is declared in `lt.toml`, then imported by key:
+
+```sh
+lt add foo --git https://github.com/foo/bar --version "^1.2"
+lt update --all
+```
+
+```lt
+import user { User } "foo/src/user"
+```
+
+See [Packages and dependencies](package-manager.md).
+
+## 5. Next
 
 - Add tests with `test "…" { … }` and run them with `lt test -t <target> … --run`.
 - Read the [language guide](guide/README.md) for types, `match`, `Option`, `Result`, and imports.

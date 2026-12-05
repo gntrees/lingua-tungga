@@ -48,7 +48,7 @@ at once, whereas lower layers have the densest tests.
 ## Out of scope
 
 - Features that `PLAN.md` §2 and §9b deliberately defer (`Ordering` in the surface,
-  qualified builtins, `enum Value` + `json`, external schema codegen).
+  qualified builtins, external schema codegen).
 - Writing style and naming.
 - Micro performance optimization.
 - Documentation mismatches that do not concern compiler behavior — those are the job of

@@ -24,7 +24,8 @@
 
 - [Standard library](stdlib.md)
 - [Command line](cli.md)
-- [Packages and URL imports](package-manager.md)
+- [Packages and dependencies](package-manager.md)
+- [Import v3](import-v3.md)
 - [Backends](backends/index.md)
   - [TypeScript](backends/typescript.md)
   - [Python](backends/python.md)

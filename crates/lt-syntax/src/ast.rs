@@ -20,11 +20,17 @@ pub struct ImportDecl {
     pub alias: Option<String>,
     /// `{ Price, format as fmt }`; empty means the package is bound as a qualifier.
     pub items: Vec<ImportItem>,
-    /// Raw path as written; `.lt` files and `https://` URLs alike.
+    /// `export import money { Price } …`: the listed items join this package's API.
+    pub is_export: bool,
+    /// Module specifier as written: `./wallet/money` or `acme/blog/post`.
     pub path: String,
     /// Entries written inside one `import ( … )` block share the same id, so the
     /// formatter can keep the block instead of exploding it into single lines.
     pub group: Option<u32>,
+    /// Span of the whole `import ( … )` block, when this entry is grouped.
+    pub group_span: Option<Span>,
+    /// Number of entries in the group; 0 for a standalone import.
+    pub group_size: usize,
     /// A blank line separated this entry from the previous one in the source.
     /// The formatter keeps the split and sorts each sub-group on its own.
     pub blank_before: bool,

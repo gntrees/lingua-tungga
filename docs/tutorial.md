@@ -38,7 +38,7 @@ See [Install](install.md) for pins and mirrors.
 
 Things to note:
 
-- A `package` block wraps every declaration. One file may contain more than one block.
+- A file contains exactly one `package` block.
 - A `struct` is only data. Behavior lives in package-level functions; `b.genre_label()` is sugar for `genre_label(b)`.
 - All fields are immutable. There is no `null`; absence uses `Option<T>`.
 - `match` must be exhaustive.
@@ -54,7 +54,7 @@ Things to note:
 
 Language notes:
 
-- Imports name **packages**, not symbols: `import book { Book } "./book.lt"` imports the package `book` from that file and takes `Book`. Without `{ … }`, the package is bound as a qualifier (`book.Book`).
+- Imports name **packages**, not symbols: `import book { Book } "./book"` imports the package `book` from that file and takes `Book`. Without `{ … }`, the package is bound as a qualifier (`book.Book`).
 - Collections are immutable: `push` and `add` return a new value.
 - A function whose parameters are not struct-typed is an ordinary function: call `empty()`.
 - Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
@@ -120,20 +120,31 @@ export class Book {
 
 Names follow the target convention: `snake_case` becomes `camelCase` in TypeScript. Declarations without `export` stay private in LT; the emitters add a `_` prefix (TypeScript, Python) or keep a lowercase initial (Go) so the package's own tests can still call them.
 
-## 7. Import from GitHub
+## 7. Depend on a git repository
+
+External dependencies are declared in `lt.toml`:
+
+```toml
+[dependencies]
+foo = { git = "https://github.com/foo/bar", version = "^1.2" }
+```
+
+The import uses the dependency key and the package path inside that repository:
 
 ```lt
-import user { User } "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/user.lt"
+import user { User } "foo/src/user"
 ```
 
-The first build writes `lt.lock` (commit and SHA-256). Later builds are offline. Related commands:
+`lt update` resolves versions and writes `lt.lock` (commit and SHA-256). `lt build` and `lt check` never write the lock; an incomplete lock is an error. Related commands:
 
 ```sh
-lt update app.lt   # accept a new version, rewrite the lock
-lt vendor app.lt   # save objects into vendor/ for offline CI
+lt add foo --git https://github.com/foo/bar --version "^1.2"
+lt update foo      # one dependency and its closure
+lt update --all
+lt vendor          # copy locked sources into vendor/ for offline CI
 ```
 
-See [Packages and URL imports](package-manager.md).
+See [Packages and dependencies](package-manager.md) and the [import v3 design note](import-v3.md).
 
 ## 8. What this language does not do
 

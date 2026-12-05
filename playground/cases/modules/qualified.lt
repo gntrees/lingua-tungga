@@ -1,4 +1,4 @@
-import shapes "./_shapes.lt"
+import shapes "./_shapes"
 
 package qualified_case {
   export fn bump(p: shapes.Priority) -> shapes.Priority {

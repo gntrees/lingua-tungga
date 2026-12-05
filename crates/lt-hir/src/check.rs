@@ -7,8 +7,8 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ModuleId, Program, StructInfo,
-    TestInfo, VariantInfo,
+    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ImportInfo, ModuleId, Program,
+    StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
     contains_function, mentions_any_generic, substitute, Refs, Subst, Ty, TypeName, TypeTable,
@@ -41,6 +41,22 @@ fn mentions_any_var(ty: &Ty) -> bool {
             mentions_any_var(key) || mentions_any_var(value)
         }
         Ty::Named(_, args) => args.iter().any(mentions_any_var),
+        _ => false,
+    }
+}
+
+/// Does this type contain the poison value anywhere?
+fn contains_error(ty: &Ty) -> bool {
+    match ty {
+        Ty::Error => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_error(inner)
+        }
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_error(key) || contains_error(value)
+        }
+        Ty::Fn(params, ret) => params.iter().any(contains_error) || contains_error(ret),
+        Ty::Named(_, args) => args.iter().any(contains_error),
         _ => false,
     }
 }
@@ -757,93 +773,186 @@ fn qualifier_module(program: &Program, module_id: ModuleId, qualifier: &str) -> 
         .map(|import| import.module)
 }
 
-/// Module that exported `name` through a destructuring import.
-fn destructured_module(program: &Program, module_id: ModuleId, name: &str) -> Option<ModuleId> {
-    for import in &program.modules[module_id].imports {
+/// The public name `name` in `module` is re-exported from `(target, target_name)`.
+fn reexport_target(program: &Program, module: ModuleId, name: &str) -> Option<(ModuleId, String)> {
+    for import in &program.modules[module].imports {
+        if !import.is_export {
+            continue;
+        }
         for item in &import.items {
             if item.binding == name {
-                return Some(import.module);
+                return Some((import.module, item.name.clone()));
             }
         }
     }
     None
 }
 
-/// The local module, or the module a name was imported from.
-fn visible_modules(program: &Program, module_id: ModuleId, name: &str) -> Vec<(ModuleId, bool)> {
-    let mut out = vec![(module_id, false)];
-    if let Some(module) = destructured_module(program, module_id, name) {
-        out.push((module, true));
+fn find_public_struct<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a StructInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
     }
-    out
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_struct(program, next, &target_name)
 }
 
-/// Look up a struct/enum by bare name (no qualifier).
+fn find_public_enum<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a EnumInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_enum(program, next, &target_name)
+}
+
+fn find_public_fn<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a FnInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.functions.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_fn(program, next, &target_name)
+}
+
+fn find_public_binding<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a BindingInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.bindings.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_binding(program, next, &target_name)
+}
+
+/// `(target module, target name)` for a destructured import binding.
+fn destructured_import(
+    program: &Program,
+    module_id: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, String)> {
+    for import in &program.modules[module_id].imports {
+        for item in &import.items {
+            if item.binding == name {
+                return Some((import.module, item.name.clone()));
+            }
+        }
+    }
+    None
+}
+
+/// Look up a struct/enum by bare or qualified name, following re-exports.
 fn lookup_type(
     program: &Program,
     module_id: ModuleId,
     qualifier: Option<&str>,
     name: &str,
 ) -> Option<(TypeName, usize)> {
-    let candidates: Vec<(ModuleId, bool)> = match qualifier {
-        Some(package) => qualifier_module(program, module_id, package)
-            .map(|module| vec![(module, true)])
-            .unwrap_or_default(),
-        None => visible_modules(program, module_id, name),
-    };
-
-    for (module, must_export) in candidates {
-        let target = &program.modules[module];
-        if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
-            if !must_export || decl.is_export {
-                return Some((
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                    decl.generics.len(),
-                ));
-            }
+    if let Some(package) = qualifier {
+        let module = qualifier_module(program, module_id, package)?;
+        if let Some((owner, decl)) = find_public_struct(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
-        if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
-            if !must_export || decl.is_export {
-                return Some((
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                    decl.generics.len(),
-                ));
-            }
+        if let Some((owner, decl)) = find_public_enum(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        return None;
+    }
+
+    if let Some(decl) = program.find_struct(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
+    if let Some(decl) = program.find_enum(module_id, name) {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            decl.generics.len(),
+        ));
+    }
+
+    if let Some((module, target_name)) = destructured_import(program, module_id, name) {
+        if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
     }
 
     // Fall back to the built-in prelude so `Value`/`Entry` are nameable everywhere.
-    if qualifier.is_none() {
-        if let Some(module) = program.prelude() {
-            let target = &program.modules[module];
-            if let Some(decl) = target.structs.iter().find(|decl| decl.name == name) {
-                if decl.is_export {
-                    return Some((
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                        decl.generics.len(),
-                    ));
-                }
-            }
-            if let Some(decl) = target.enums.iter().find(|decl| decl.name == name) {
-                if decl.is_export {
-                    return Some((
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                        decl.generics.len(),
-                    ));
-                }
-            }
+    if let Some(module) = program.prelude() {
+        if let Some((owner, decl)) = find_public_struct(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_enum(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                decl.generics.len(),
+            ));
         }
     }
 
@@ -912,66 +1021,83 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
-                let exported = target
-                    .structs
-                    .iter()
-                    .find(|decl| decl.name == item.name)
-                    .map(|decl| decl.is_export)
-                    .or_else(|| {
-                        target
-                            .enums
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    })
-                    .or_else(|| {
-                        target
-                            .functions
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    })
-                    .or_else(|| {
-                        target
-                            .bindings
-                            .iter()
-                            .find(|decl| decl.name == item.name)
-                            .map(|decl| decl.is_export)
-                    });
+                let public = find_public_struct(program, import.module, &item.name).is_some()
+                    || find_public_enum(program, import.module, &item.name).is_some()
+                    || find_public_fn(program, import.module, &item.name).is_some()
+                    || find_public_binding(program, import.module, &item.name).is_some();
 
-                match exported {
-                    Some(true) => {}
-                    Some(false) => {
-                        let loc = line_col_at(&module.source, item.span.start);
-                        diagnostics.push((
-                            module_id,
-                            Diagnostic::error(
-                                format!(
-                                    "`{}` is private to package `{}`; add `export`",
-                                    item.name, target.name
-                                ),
-                                item.span,
-                                loc.line,
-                                loc.col,
-                            ),
-                        ));
-                    }
-                    None => {
-                        let loc = line_col_at(&module.source, item.span.start);
-                        diagnostics.push((
-                            module_id,
-                            Diagnostic::error(
-                                format!("package `{}` has no `{}`", target.name, item.name),
-                                item.span,
-                                loc.line,
-                                loc.col,
-                            ),
-                        ));
-                    }
+                if public {
+                    continue;
                 }
+
+                let private = target.structs.iter().any(|decl| decl.name == item.name)
+                    || target.enums.iter().any(|decl| decl.name == item.name)
+                    || target.functions.iter().any(|decl| decl.name == item.name)
+                    || target.bindings.iter().any(|decl| decl.name == item.name);
+
+                let loc = line_col_at(&module.source, item.span.start);
+                let message = if private {
+                    format!(
+                        "`{}` is private to package `{}`; add `export`",
+                        item.name, target.name
+                    )
+                } else {
+                    format!("package `{}` has no `{}`", target.name, item.name)
+                };
+                diagnostics.push((
+                    module_id,
+                    Diagnostic::error(message, item.span, loc.line, loc.col),
+                ));
+            }
+        }
+
+        let used = used_import_bindings(&module.source, &module.imports);
+        for (index, import) in module.imports.iter().enumerate() {
+            if import.is_export || used.contains(&index) {
+                continue;
+            }
+            let loc = line_col_at(&module.source, import.span.start);
+            diagnostics.push((
+                module_id,
+                Diagnostic::error(
+                    format!(
+                        "import `{}` is never used; remove it or reference one of its names",
+                        import.binding
+                    ),
+                    import.span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
+        }
+    }
+}
+
+/// Import indices with at least one binding referenced outside the import
+/// declarations. Comment and string contents are not identifier tokens, so a
+/// lexical scan is precise enough; shadowing is over-approximated (an import is
+/// considered used when its name also names a local).
+fn used_import_bindings(source: &str, imports: &[ImportInfo]) -> HashSet<usize> {
+    let (tokens, _) = lt_syntax::tokenize(source);
+    let mut used = HashSet::new();
+    for token in tokens {
+        if imports.iter().any(|import| {
+            import.span.start <= token.span.start && token.span.end <= import.span.end
+        }) {
+            continue;
+        }
+        let name = match &token.kind {
+            lt_syntax::TokenKind::Ident(name) => name.as_str(),
+            kind if kind.is_keyword() => kind.spelling(),
+            _ => continue,
+        };
+        for (index, import) in imports.iter().enumerate() {
+            if import.binding == name || import.items.iter().any(|item| item.binding == name) {
+                used.insert(index);
             }
         }
     }
+    used
 }
 
 // ------------------------------------------------------------ body checking
@@ -1279,11 +1405,11 @@ fn check_bindings(
             let Some(dep_module) = checker.package_ref(&qualifier) else {
                 continue;
             };
-            let Some(info) = program.find_binding(dep_module, &member) else {
+            let Some((owner, info)) = find_public_binding(program, dep_module, &member) else {
                 continue;
             };
             let Some(dep_slot) = nodes.iter().position(|&(m, i)| {
-                m == dep_module && program.modules[m].bindings[i].ast_index == info.ast_index
+                m == owner && program.modules[m].bindings[i].ast_index == info.ast_index
             }) else {
                 continue;
             };
@@ -1502,6 +1628,43 @@ fn resolve_vars(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
     }
 }
 
+/// Does this block always leave without producing a value? A tail `return`,
+/// `break`, or `continue` does, and so does a tail `if`/`match` whose every
+/// branch leaves. A block that diverges is assignable to any expected type.
+fn block_diverges(block: &ast::Block) -> bool {
+    match block.stmts.last() {
+        Some(ast::Stmt::Return { .. } | ast::Stmt::Break { .. } | ast::Stmt::Continue { .. }) => {
+            true
+        }
+        Some(ast::Stmt::Expr(expr)) => expr_diverges(expr),
+        _ => false,
+    }
+}
+
+fn expr_diverges(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::If {
+            then_block,
+            else_branch: Some(else_branch),
+            ..
+        } => {
+            block_diverges(then_block)
+                && match else_branch {
+                    ast::ElseBranch::Block(block) => block_diverges(block),
+                    ast::ElseBranch::If(nested) => expr_diverges(nested),
+                }
+        }
+        ast::Expr::Match { arms, .. } => {
+            !arms.is_empty()
+                && arms.iter().all(|arm| match &arm.body {
+                    MatchBody::Expr(expr) => expr_diverges(expr),
+                    MatchBody::Block(block) => block_diverges(block),
+                })
+        }
+        _ => false,
+    }
+}
+
 impl<'a> Checker<'a> {
     fn new(program: &'a Program, module: ModuleId) -> Self {
         Self {
@@ -1646,6 +1809,19 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A collection, `Option`, `Result`, or nominal type that directly holds a
+    /// function. Inferred types must obey the same rule as annotations; nested
+    /// containers are left to the inner expression that introduced the function.
+    fn container_holds_function(&self, ty: &Ty) -> bool {
+        let direct = |ty: &Ty| matches!(ty, Ty::Fn(_, _));
+        match ty {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => direct(inner),
+            Ty::Map(key, value) | Ty::Result(key, value) => direct(key) || direct(value),
+            Ty::Named(_, args) => args.iter().any(direct),
+            _ => false,
+        }
+    }
+
     fn lookup_var(&self, name: &str) -> Option<&VarInfo> {
         self.scopes.iter().rev().find_map(|scope| scope.get(name))
     }
@@ -1664,6 +1840,10 @@ impl<'a> Checker<'a> {
         let recorded = self.resolve_deep(&ty);
         self.types
             .insert((name_span.start, name_span.end), recorded);
+        // A declaration is also a reference to itself, so tooling can resolve
+        // it even when the local is never read.
+        self.refs
+            .insert(self.module, name_span, (self.module, name_span));
         let scope = self.scopes.last_mut().expect("a scope is always open");
         scope.insert(
             name.to_string(),
@@ -1675,23 +1855,21 @@ impl<'a> Checker<'a> {
         );
     }
 
-    /// Look up a struct visible from this module: local first, then a
-    /// destructured import, then a `package.Type` qualifier is handled by the
-    /// caller.
-    fn struct_ref(&self, name: &str) -> Option<(&'a StructInfo, TypeName)> {
-        if let Some(module) = self.program.prelude() {
-            if let Some(decl) = self.program.find_struct(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
-            }
+    /// Declare a local introduced in a body (`let`, a pattern, a `for`, or a
+    /// lambda parameter). Function parameters are named-checked when their
+    /// declaration is resolved.
+    fn declare_local(&mut self, name: &str, ty: Ty, mutable: bool, span: Span) {
+        if !is_snake_case(name) {
+            let name_span = self.name_span(span, name).unwrap_or(span);
+            self.diag(name_span, format!("variable `{name}` must be `snake_case`"));
         }
+        self.declare(name, ty, mutable, span);
+    }
+
+    /// Look up a struct visible from this module: local first, then a
+    /// destructured import, then the prelude. A `package.Type` qualifier is
+    /// handled by the caller.
+    fn struct_ref(&self, name: &str) -> Option<(&'a StructInfo, TypeName)> {
         let program = self.program;
         if let Some(decl) = program.find_struct(self.module, name) {
             return Some((
@@ -1702,17 +1880,26 @@ impl<'a> Checker<'a> {
                 },
             ));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_struct(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
+            }
+        }
+        if let Some(module) = program.prelude() {
+            if let Some((owner, decl)) = find_public_struct(program, module, name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         None
@@ -1720,19 +1907,6 @@ impl<'a> Checker<'a> {
 
     fn enum_ref(&self, name: &str) -> Option<(&'a EnumInfo, TypeName)> {
         let program = self.program;
-        if let Some(module) = program.prelude() {
-            if let Some(decl) = program.find_enum(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
-            }
-        }
         if let Some(decl) = program.find_enum(self.module, name) {
             return Some((
                 decl,
@@ -1742,17 +1916,26 @@ impl<'a> Checker<'a> {
                 },
             ));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_enum(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
+            }
+        }
+        if let Some(module) = program.prelude() {
+            if let Some((owner, decl)) = find_public_enum(program, module, name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
             }
         }
         None
@@ -1765,11 +1948,9 @@ impl<'a> Checker<'a> {
         if let Some(decl) = program.find_fn(self.module, name) {
             return Some((self.module, decl));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_fn(module, name) {
-                if decl.is_export {
-                    return Some((module, decl));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_fn(program, module, &target_name) {
+                return Some((owner, decl));
             }
         }
         None
@@ -1780,11 +1961,9 @@ impl<'a> Checker<'a> {
         if let Some(decl) = program.find_binding(self.module, name) {
             return Some((self.module, decl));
         }
-        if let Some(module) = destructured_module(program, self.module, name) {
-            if let Some(decl) = program.find_binding(module, name) {
-                if decl.is_export {
-                    return Some((module, decl));
-                }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_binding(program, module, &target_name) {
+                return Some((owner, decl));
             }
         }
         None
@@ -1806,13 +1985,17 @@ impl<'a> Checker<'a> {
                 ("Err".to_string(), vec![(**err).clone()]),
             ]),
             Ty::Named(name, args) => {
-                if let Some(variants) = builtin_enum(&name.name) {
-                    return Some(
-                        variants
-                            .iter()
-                            .map(|(variant, arity)| (variant.to_string(), vec![Ty::Error; *arity]))
-                            .collect(),
-                    );
+                if name.is_builtin() {
+                    if let Some(variants) = builtin_enum(&name.name) {
+                        return Some(
+                            variants
+                                .iter()
+                                .map(|(variant, arity)| {
+                                    (variant.to_string(), vec![Ty::Error; *arity])
+                                })
+                                .collect(),
+                        );
+                    }
                 }
                 let decl = self.program.enum_of(name)?;
                 let subst: Subst = decl
@@ -1873,7 +2056,7 @@ impl<'a> Checker<'a> {
                         }
                         None => self.check_expr(value, None),
                     };
-                    self.declare(name, declared, *mutable, *span);
+                    self.declare_local(name, declared, *mutable, *span);
                     last = None;
                 }
                 ast::Stmt::Assign { name, value, span } => {
@@ -1949,7 +2132,7 @@ impl<'a> Checker<'a> {
                                 seen.push(field.clone());
                                 let binding = alias.clone().unwrap_or_else(|| field.clone());
                                 let ty = substitute(&declared.ty, &subst);
-                                self.declare(&binding, ty, false, *span);
+                                self.declare_local(&binding, ty, false, *span);
                             }
                         }
                         Ty::Error => {}
@@ -1998,7 +2181,8 @@ impl<'a> Checker<'a> {
                     span,
                 } => {
                     let iter_ty = self.check_expr(iter, None);
-                    // `for` walks a List's elements, a Map's keys, or a Dict's keys.
+                    // `for` walks a List's elements, a Set's elements, a Map's keys,
+                    // or a Dict's keys.
                     let element = match self.resolve_deep(&iter_ty) {
                         Ty::List(inner) => Some(*inner),
                         Ty::Map(key, _) => Some(*key),
@@ -2009,14 +2193,16 @@ impl<'a> Checker<'a> {
                             let other = self.display_ty(&other);
                             self.diag(
                                 iter.span(),
-                                format!("`for` needs a `List`, `Map`, or `Dict`, found `{other}`"),
+                                format!(
+                                    "`for` needs a `List`, `Set`, `Map`, or `Dict`, found `{other}`"
+                                ),
                             );
                             None
                         }
                     };
                     if let Some(element) = element {
                         self.scopes.push(HashMap::new());
-                        self.declare(var, element, false, *span);
+                        self.declare_local(var, element, false, *span);
                         self.loop_depth += 1;
                         let body_ty = self.check_block(body, None);
                         self.loop_depth -= 1;
@@ -2054,6 +2240,9 @@ impl<'a> Checker<'a> {
         }
 
         self.scopes.pop();
+        if block_diverges(block) {
+            return expected_last.cloned().unwrap_or(Ty::Unit);
+        }
         last.unwrap_or(Ty::Unit)
     }
 
@@ -2067,6 +2256,25 @@ impl<'a> Checker<'a> {
         if let Some(expected) = expected {
             let expected = expected.clone();
             let _ = self.unify(&expected, &ty);
+        }
+        let expected_is_error = expected.is_some_and(|ty| contains_error(&self.resolve_deep(ty)));
+        let resolved = self.resolve_deep(&ty);
+        // Only report where a container is introduced. Reads, `if`, and
+        // `match` reuse a type the inner expression already reported.
+        let introduces_container = matches!(
+            expr,
+            ast::Expr::List { .. }
+                | ast::Expr::Dict { .. }
+                | ast::Expr::Call { .. }
+                | ast::Expr::Jsx(_)
+        );
+        if introduces_container && !expected_is_error && self.container_holds_function(&resolved) {
+            let message = if matches!(&resolved, Ty::Named(..)) {
+                "a nominal type cannot hold a function type argument"
+            } else {
+                "a function cannot be stored inside a collection or `Option`/`Result`"
+            };
+            self.diag(expr.span(), message.to_string());
         }
         self.record_type(expr, &ty);
         ty
@@ -2225,12 +2433,12 @@ impl<'a> Checker<'a> {
                 then_block,
                 else_branch,
                 span,
-            } => self.check_if(cond, then_block, else_branch.as_ref(), *span),
+            } => self.check_if(cond, then_block, else_branch.as_ref(), *span, expected),
             ast::Expr::Match {
                 scrutinee,
                 arms,
                 span,
-            } => self.check_match(scrutinee, arms, *span),
+            } => self.check_match(scrutinee, arms, *span, expected),
             ast::Expr::Binary { op, lhs, rhs, span } => self.check_binary(*op, lhs, rhs, *span),
             ast::Expr::Unary { op, value, span } => self.check_unary(*op, value, *span),
         }
@@ -2418,13 +2626,19 @@ impl<'a> Checker<'a> {
         then_block: &ast::Block,
         else_branch: Option<&ast::ElseBranch>,
         span: Span,
+        expected: Option<&Ty>,
     ) -> Ty {
         let cond_ty = self.check_expr(cond, Some(&Ty::Bool));
         self.expect(cond.span(), &Ty::Bool, &cond_ty, " in an `if` condition");
-        let then_ty = self.check_block(then_block, None);
+        let then_diverges = block_diverges(then_block);
+        let then_ty = self.check_block(then_block, if then_diverges { expected } else { None });
 
         match else_branch {
             None => {
+                if then_diverges {
+                    // The branch leaves, but the condition may still be false.
+                    return Ty::Unit;
+                }
                 if !self.unify(&then_ty, &Ty::Unit) {
                     let then_ty = self.display_ty(&then_ty);
                     self.diag(
@@ -2435,13 +2649,49 @@ impl<'a> Checker<'a> {
                 Ty::Unit
             }
             Some(ast::ElseBranch::Block(block)) => {
-                let else_ty = self.check_block(block, None);
-                self.expect_same(block.span, &then_ty, &else_ty, " in this `else` branch");
-                then_ty
+                let else_diverges = block_diverges(block);
+                let else_ty = self.check_block(block, if else_diverges { expected } else { None });
+                self.combine_branches(
+                    block.span,
+                    then_ty,
+                    then_diverges,
+                    else_ty,
+                    else_diverges,
+                    expected,
+                )
             }
             Some(ast::ElseBranch::If(nested)) => {
-                let else_ty = self.check_expr(nested, None);
-                self.expect_same(nested.span(), &then_ty, &else_ty, " in this `else` branch");
+                let else_diverges = expr_diverges(nested);
+                let else_ty = self.check_expr(nested, if else_diverges { expected } else { None });
+                self.combine_branches(
+                    nested.span(),
+                    then_ty,
+                    then_diverges,
+                    else_ty,
+                    else_diverges,
+                    expected,
+                )
+            }
+        }
+    }
+
+    /// Type an `if`/`else` from its branches. A branch that never produces a
+    /// value (it ends in `return`) does not constrain the result.
+    fn combine_branches(
+        &mut self,
+        span: Span,
+        then_ty: Ty,
+        then_diverges: bool,
+        else_ty: Ty,
+        else_diverges: bool,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        match (then_diverges, else_diverges) {
+            (true, true) => expected.cloned().unwrap_or(Ty::Unit),
+            (true, false) => else_ty,
+            (false, true) => then_ty,
+            (false, false) => {
+                self.expect_same(span, &then_ty, &else_ty, " in this `else` branch");
                 then_ty
             }
         }
@@ -2502,7 +2752,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn check_match(&mut self, scrutinee: &ast::Expr, arms: &[ast::MatchArm], span: Span) -> Ty {
+    fn check_match(
+        &mut self,
+        scrutinee: &ast::Expr,
+        arms: &[ast::MatchArm],
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let scrutinee_ty = self.check_expr(scrutinee, None);
         let scrutinee_ty = self.resolve_deep(&scrutinee_ty);
 
@@ -2547,18 +2803,29 @@ impl<'a> Checker<'a> {
 
             self.scopes.push(HashMap::new());
             for (name, ty) in bindings {
-                self.declare(&name, ty, false, arm.pattern.span());
+                self.declare_local(&name, ty, false, arm.pattern.span());
             }
             if let Some(guard) = &arm.guard {
                 let guard_ty = self.check_expr(guard, Some(&Ty::Bool));
                 self.expect(guard.span(), &Ty::Bool, &guard_ty, " in a match guard");
             }
+            let body_diverges = match &arm.body {
+                MatchBody::Expr(expr) => expr_diverges(expr),
+                MatchBody::Block(block) => block_diverges(block),
+            };
             let body_ty = match &arm.body {
-                MatchBody::Expr(expr) => self.check_expr(expr, None),
-                MatchBody::Block(block) => self.check_block(block, None),
+                MatchBody::Expr(expr) => {
+                    self.check_expr(expr, if body_diverges { expected } else { None })
+                }
+                MatchBody::Block(block) => {
+                    self.check_block(block, if body_diverges { expected } else { None })
+                }
             };
             self.scopes.pop();
 
+            if body_diverges {
+                continue;
+            }
             match &result {
                 None => result = Some(body_ty),
                 Some(existing) => {
@@ -2587,7 +2854,7 @@ impl<'a> Checker<'a> {
             }
         }
 
-        result.unwrap_or(Ty::Unit)
+        result.unwrap_or_else(|| expected.cloned().unwrap_or(Ty::Unit))
     }
 
     /// Bind a pattern, returning true when it is a catch-all.
@@ -2600,7 +2867,7 @@ impl<'a> Checker<'a> {
     ) -> bool {
         match pattern {
             Pattern::Wildcard { .. } => true,
-            Pattern::Struct { fields, span, .. } => {
+            Pattern::Struct { path, fields, span } => {
                 let Ty::Named(type_name, args) = self.resolve_deep(ty) else {
                     let shown = self.display_ty(ty);
                     self.diag(
@@ -2613,6 +2880,7 @@ impl<'a> Checker<'a> {
                     self.diag(*span, format!("`{}` is not a struct", type_name.name));
                     return false;
                 };
+                self.check_struct_pattern_path(path, &type_name, *span);
                 let subst: Subst = decl
                     .generics
                     .iter()
@@ -2730,6 +2998,40 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn check_struct_pattern_path(&mut self, path: &[String], type_name: &TypeName, span: Span) {
+        let matches = match path {
+            [name] => name == &type_name.name,
+            [package, name] => {
+                match self.package_ref(package) {
+                    Some(module) => find_public_struct(self.program, module, name).is_some_and(
+                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
+                    ),
+                    None => {
+                        self.diag(span, format!("unknown package `{package}`"));
+                        return;
+                    }
+                }
+            }
+            _ => {
+                self.diag(
+                    span,
+                    "struct pattern paths have at most two segments: `package.Struct`".to_string(),
+                );
+                return;
+            }
+        };
+        if !matches {
+            let written = path.join(".");
+            self.diag(
+                span,
+                format!(
+                    "`{written}` does not name the matched struct `{}`",
+                    type_name.name
+                ),
+            );
+        }
+    }
+
     fn check_pattern_prefix(&mut self, path: &[String], ty: &Ty, span: Span) {
         if path.len() < 2 {
             return;
@@ -2744,19 +3046,21 @@ impl<'a> Checker<'a> {
         let Some(Ty::Named(type_name, _)) = Some(ty.clone()) else {
             return;
         };
-        let (module, enum_name) = if path.len() == 3 {
-            match self.package_ref(&path[0]) {
-                Some(module) => (Some(module), path[1].as_str()),
-                None => {
-                    self.diag(span, format!("unknown package `{}`", path[0]));
-                    return;
+        let matches =
+            if path.len() == 3 {
+                match self.package_ref(&path[0]) {
+                    Some(module) => find_public_enum(self.program, module, &path[1]).is_some_and(
+                        |(owner, decl)| owner == type_name.module && decl.name == type_name.name,
+                    ),
+                    None => {
+                        self.diag(span, format!("unknown package `{}`", path[0]));
+                        return;
+                    }
                 }
-            }
-        } else {
-            (None, path[0].as_str())
-        };
-        let module_matches = module.is_none_or(|module| module == type_name.module);
-        if !module_matches || enum_name != type_name.name {
+            } else {
+                path[0] == type_name.name
+            };
+        if !matches {
             let written = path[..path.len() - 1].join(".");
             self.diag(
                 span,
@@ -2768,22 +3072,17 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// An exported enum in another package, by package qualifier.
+    /// An exported enum reachable through a package qualifier, following
+    /// explicit re-exports.
     fn qualified_enum(&self, module: ModuleId, name: &str) -> Option<(EnumInfo, TypeName)> {
-        self.program.modules[module]
-            .enums
-            .iter()
-            .find(|decl| decl.name == name && decl.is_export)
-            .cloned()
-            .map(|decl| {
-                (
-                    decl,
-                    TypeName {
-                        module,
-                        name: name.to_string(),
-                    },
-                )
-            })
+        let (owner, decl) = find_public_enum(self.program, module, name)?;
+        Some((
+            decl.clone(),
+            TypeName {
+                module: owner,
+                name: decl.name.clone(),
+            },
+        ))
     }
 
     fn check_field(&mut self, base: &ast::Expr, name: &str, span: Span) -> Ty {
@@ -2891,25 +3190,28 @@ impl<'a> Checker<'a> {
     fn package_member(&mut self, module: ModuleId, name: &str, span: Span) -> Ty {
         let package = self.program.modules[module].name.clone();
 
-        if let Some(binding) = self.program.find_binding(module, name) {
-            let (exported, ty) = (binding.is_export, binding.ty.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
-            return self.resolve_deep(&ty);
+        if let Some((_, binding)) = find_public_binding(self.program, module, name) {
+            return self.resolve_deep(&binding.ty.clone());
         }
-        if self.program.find_fn(module, name).is_some() {
+        if self.program.find_binding(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
+        if find_public_fn(self.program, module, name).is_some()
+            || self.program.find_fn(module, name).is_some()
+        {
             self.diag(
                 span,
                 format!("`{name}` is a function in `{package}`; call it with parentheses"),
             );
             return Ty::Error;
         }
-        if self.program.find_struct(module, name).is_some()
+        if find_public_struct(self.program, module, name).is_some()
+            || find_public_enum(self.program, module, name).is_some()
+            || self.program.find_struct(module, name).is_some()
             || self.program.find_enum(module, name).is_some()
         {
             self.diag(
@@ -3495,8 +3797,8 @@ impl<'a> Checker<'a> {
         self.resolve_deep(&substitute(&decl.ret, &subst))
     }
 
-    /// `package.name(...)`: a function call, or struct construction when the
-    /// member is a type.
+    /// `package.name(...)`: a function call, a call through an exported binding
+    /// of function type, or struct construction when the member is a type.
     fn call_package_member(
         &mut self,
         module: ModuleId,
@@ -3506,35 +3808,49 @@ impl<'a> Checker<'a> {
     ) -> Ty {
         let package = self.program.modules[module].name.clone();
 
-        if let Some(decl) = self.program.find_fn(module, name) {
-            let (exported, decl) = (decl.is_export, decl.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
-            return self.call_fn(module, &decl, args, span, &format!("{package}.{name}"));
+        if let Some((owner, decl)) = find_public_fn(self.program, module, name) {
+            let decl = decl.clone();
+            return self.call_fn(owner, &decl, args, span, &format!("{package}.{name}"));
+        }
+        if self.program.find_fn(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
         }
 
-        if let Some(decl) = self.program.find_struct(module, name) {
-            let (exported, decl) = (decl.is_export, decl.clone());
-            if !exported {
-                self.diag(
-                    span,
-                    format!("`{name}` is private to package `{package}`; add `export`"),
-                );
-                return Ty::Error;
-            }
+        if let Some((_, binding)) = find_public_binding(self.program, module, name) {
+            let ty = binding.ty.clone();
+            return self.call_value(&ty, args, span);
+        }
+        if self.program.find_binding(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
+
+        if let Some((owner, decl)) = find_public_struct(self.program, module, name) {
+            let decl = decl.clone();
             let type_name = TypeName {
-                module,
-                name: name.to_string(),
+                module: owner,
+                name: decl.name.clone(),
             };
             return self.construct_struct(&decl, type_name, args, span);
         }
+        if self.program.find_struct(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
 
-        if self.program.find_enum(module, name).is_some() {
+        if find_public_enum(self.program, module, name).is_some()
+            || self.program.find_enum(module, name).is_some()
+        {
             self.diag(
                 span,
                 format!("`{name}` is an enum; construct a variant, e.g. `{name}.Some(...)`"),
@@ -3733,21 +4049,17 @@ impl<'a> Checker<'a> {
                     self.diag(span, format!("unknown package `{owner}` for this tag"));
                     return Ty::Error;
                 };
-                match self.program.find_fn(module, name) {
-                    Some(decl) if decl.is_export => (format!("{owner}.{name}"), decl.clone()),
-                    Some(_) => {
-                        self.diag(
-                            span,
-                            format!(
-                                "`{owner}.{name}` is private to package `{owner}`; add `export`"
-                            ),
-                        );
-                        return Ty::Error;
-                    }
-                    None => {
-                        self.diag(span, format!("`{owner}.{name}` is not a function"));
-                        return Ty::Error;
-                    }
+                if let Some((_, decl)) = find_public_fn(self.program, module, name) {
+                    (format!("{owner}.{name}"), decl.clone())
+                } else if self.program.find_fn(module, name).is_some() {
+                    self.diag(
+                        span,
+                        format!("`{owner}.{name}` is private to package `{owner}`; add `export`"),
+                    );
+                    return Ty::Error;
+                } else {
+                    self.diag(span, format!("`{owner}.{name}` is not a function"));
+                    return Ty::Error;
                 }
             }
             _ => {
@@ -3805,20 +4117,14 @@ impl<'a> Checker<'a> {
                 .map(|(decl, type_name)| (decl.clone(), type_name)),
             [package, name] => {
                 let module = self.package_ref(package)?;
-                self.program.modules[module]
-                    .structs
-                    .iter()
-                    .find(|decl| decl.name == *name && decl.is_export)
-                    .cloned()
-                    .map(|decl| {
-                        (
-                            decl,
-                            TypeName {
-                                module,
-                                name: name.clone(),
-                            },
-                        )
-                    })
+                let (owner, decl) = find_public_struct(self.program, module, name)?;
+                Some((
+                    decl.clone(),
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ))
             }
             _ => None,
         }
@@ -3879,15 +4185,33 @@ impl<'a> Checker<'a> {
         }
 
         let children_field = class.fields.iter().find(|field| field.name == "children");
+        let children_element_ty = children_field.map(|field| {
+            let field_ty = substitute(&field.ty, &subst);
+            match self.resolve_deep(&field_ty) {
+                Ty::List(inner) => *inner,
+                Ty::Error => Ty::Error,
+                other => {
+                    let shown = other.to_string();
+                    self.diag(
+                        element.span,
+                        format!(
+                            "`children` of `{}` must be a `List<...>`, found `{shown}`",
+                            class.name
+                        ),
+                    );
+                    Ty::Error
+                }
+            }
+        });
 
         if element.children.is_empty() {
             // `children` is part of the constructor, so it must be supplied even
-            // when empty; the empty list satisfies it without further checks.
+            // when empty; an empty list only satisfies an actual `List` field.
             if children_field.is_some() {
                 provided.push("children".to_string());
             }
         } else {
-            let Some(field) = children_field else {
+            let Some(_field) = children_field else {
                 self.diag(
                     element.span,
                     format!(
@@ -3897,22 +4221,7 @@ impl<'a> Checker<'a> {
                 );
                 return Ty::Error;
             };
-            let field_ty = substitute(&field.ty, &subst);
-            let element_ty = match self.resolve_deep(&field_ty) {
-                Ty::List(inner) => *inner,
-                Ty::Error => Ty::Error,
-                other => {
-                    let shown = other.to_string();
-                    self.diag(
-                        field.span,
-                        format!(
-                            "`children` of `{}` must be a `List<...>`, found `{shown}`",
-                            class.name
-                        ),
-                    );
-                    Ty::Error
-                }
-            };
+            let element_ty = children_element_ty.unwrap_or(Ty::Error);
             for child in &element.children {
                 match child {
                     ast::JsxChild::Element(nested) => {
@@ -4651,7 +4960,7 @@ impl<'a> Checker<'a> {
 
         self.scopes.push(HashMap::new());
         for (param, ty) in params.iter().zip(param_tys.iter()) {
-            self.declare(&param.name, ty.clone(), false, param.span);
+            self.declare_local(&param.name, ty.clone(), false, param.span);
         }
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());
         let previous_floor = self
@@ -4698,7 +5007,7 @@ impl<'a> Checker<'a> {
         }
         self.scopes.push(HashMap::new());
         for (param, ty) in names.iter().zip(params.iter()) {
-            self.declare(&param.name, ty.clone(), false, param.span);
+            self.declare_local(&param.name, ty.clone(), false, param.span);
         }
         let previous = self.in_lambda;
         self.in_lambda = true;

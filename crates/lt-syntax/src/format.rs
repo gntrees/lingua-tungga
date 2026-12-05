@@ -376,7 +376,9 @@ impl ImportBlocks {
             let join = blocks
                 .last()
                 .and_then(|block| block.first())
-                .is_some_and(|first| first.group == import.group);
+                .is_some_and(|first| {
+                    first.group == import.group && first.is_export == import.is_export
+                });
             if join {
                 blocks.last_mut().expect("non-empty").push(import);
             } else {
@@ -469,7 +471,8 @@ impl Formatter {
     /// blank-line separated sub-group is sorted by path, so the output is stable
     /// and independent of how the author ordered dependencies.
     fn import_block(&self, out: &mut String, block: &[&ImportDecl]) {
-        let grouped = block.first().is_some_and(|import| import.group.is_some());
+        let grouped = block.first().is_some_and(|import| import.group.is_some())
+            && !block.iter().any(|import| import.is_export);
         // A comment written above `import (` belongs to the block, not to the
         // first entry after sorting. Comments and entries are only known by
         // source offset, so every comment before the first entry counts as a
@@ -499,7 +502,11 @@ impl Formatter {
                 }
                 for import in subgroup {
                     self.comments(out, import.span.start, 0);
-                    out.push_str("import ");
+                    if import.is_export {
+                        out.push_str("export import ");
+                    } else {
+                        out.push_str("import ");
+                    }
                     out.push_str(&self.import_text(import));
                     out.push('\n');
                 }
@@ -1058,12 +1065,22 @@ fn generics_text(generics: &[String]) -> String {
 }
 
 fn type_text(ty: &Type) -> String {
-    let mut out = ty.path.join(".");
-    if !ty.args.is_empty() {
+    let mut out = if ty.path == ["fn"] {
         let args: Vec<String> = ty.args.iter().map(type_text).collect();
-        out.push('<');
-        out.push_str(&args.join(", "));
-        out.push('>');
+        format!("fn({})", args.join(", "))
+    } else {
+        let mut out = ty.path.join(".");
+        if !ty.args.is_empty() {
+            let args: Vec<String> = ty.args.iter().map(type_text).collect();
+            out.push('<');
+            out.push_str(&args.join(", "));
+            out.push('>');
+        }
+        out
+    };
+    if let Some(ret) = &ty.ret {
+        out.push_str(" -> ");
+        out.push_str(&type_text(ret));
     }
     if ty.optional {
         out.push('?');

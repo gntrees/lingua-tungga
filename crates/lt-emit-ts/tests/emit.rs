@@ -124,7 +124,7 @@ fn imports_between_modules_are_relative() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user.lt"
+import user { User } "./user"
 
 package validator {
 
@@ -296,6 +296,45 @@ fn generic_enum_nullary_variant_is_not_generic() {
     assert!(!module.contains("MaybeBox_Empty<T>"), "{module}");
     assert!(
         module.contains("Value: <T>(_0: T): MaybeBox<T> =>"),
+        "{module}"
+    );
+}
+
+#[test]
+fn a_guard_lambda_snapshot_is_declared_before_the_match() {
+    // A lambda in a guard snapshots its captures; that declaration belongs
+    // before the guard, not in the next arm's body.
+    let source = r#"
+package guard {
+  export enum Tagged {
+    Labeled(Str)
+    Plain
+  }
+
+  export fn pick(k: Int, t: Tagged) -> Str {
+    match t {
+      Tagged.Labeled(label) if (fn(_x: Int) => k + 1)(0) == k + 1 => label
+      Tagged.Labeled(other) => other
+      Tagged.Plain => "plain"
+    }
+  }
+}
+"#;
+    let files = emit(&[("guard.lt", source)], "guard.lt");
+    let module = find(&files, "src/guard.ts");
+    let snapshot = module
+        .find("const Capture1: bigint = k;")
+        .unwrap_or_else(|| panic!("missing guard capture:\n{module}"));
+    let switch = module
+        .find("switch (__match1.tag)")
+        .unwrap_or_else(|| panic!("missing match switch:\n{module}"));
+    assert!(
+        snapshot < switch,
+        "capture declared after the match:\n{module}"
+    );
+    assert_eq!(
+        module.matches("const Capture1: bigint = k;").count(),
+        1,
         "{module}"
     );
 }

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn bin() -> &'static str {
@@ -492,4 +492,313 @@ fn vendor_without_remotes_is_a_noop() {
     assert_eq!(output.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("vendored 0 package(s)"), "{stdout}");
+}
+
+#[test]
+fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
+    let dir = temp_dir("migrate");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        src.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("app.lt"),
+        "import util { twice } \"./util.lt\"\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
+    assert!(app.contains("import util { twice } \"./util\""), "{app}");
+    assert!(
+        app.contains("import post { Post } \"blog/src/post\""),
+        "{app}"
+    );
+
+    let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(
+        manifest.contains("blog = { git = \"https://github.com/acme/blog\""),
+        "{manifest}"
+    );
+    assert!(manifest.contains("version = \"v1.2.0\""), "{manifest}");
+}
+
+#[test]
+fn build_is_read_only_and_update_writes_the_lock() {
+    let dir = temp_dir("readonly");
+    let app = dir.join("app");
+    let util = dir.join("util");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&util).unwrap();
+    std::fs::write(util.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        util.join("util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("lt.toml"),
+        "[dependencies]\nutil = { path = \"../util\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.lt"),
+        "import util { twice } \"util/util\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["build", "-t", "ts", "app.lt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    assert!(
+        !app.join("lt.lock").exists(),
+        "build must not write the lock"
+    );
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["update", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(app.join("lt.lock")).unwrap();
+    assert!(lock.contains("path+"), "{lock}");
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["build", "-t", "ts", "app.lt", "--out", "out"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    assert_eq!(
+        std::fs::read_to_string(app.join("lt.lock")).unwrap(),
+        lock,
+        "build must not rewrite the lock"
+    );
+}
+
+#[test]
+fn missing_git_lock_entry_is_an_error_until_update() {
+    let dir = temp_dir("missing-lock");
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nblog = { git = \"file:///tmp/lt-does-not-exist\", version = \"^1\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "import post \"blog/post\"\n\npackage app {\n  export fn f(p: post.Post) -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["build", "-t", "ts", "app.lt"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not locked"), "{stderr}");
+    assert!(stderr.contains("lt update"), "{stderr}");
+}
+
+#[test]
+fn update_repairs_an_unsupported_lock() {
+    let dir = temp_dir("repair-lock");
+    std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("app.lt"),
+        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("lt.lock"),
+        "version = 99\nroot = []\npackage = []\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["update", "--all"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("version = 1"), "{lock}");
+}
+
+#[test]
+fn update_key_is_not_mistaken_for_a_directory() {
+    let dir = temp_dir("update-key-dir");
+    let app = dir.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::write(app.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(app.join("app.lt"), "package app {}\n").unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\napp = { path = \"app\" }\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["update", "app"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
+    assert!(lock.contains("key = \"app\""), "{lock}");
+}
+
+#[test]
+fn migrate_refuses_a_colliding_dependency_key() {
+    let dir = temp_dir("migrate-collision");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nblog = { git = \"https://github.com/other/blog\", version = \"^1\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/app.lt"),
+        "import post \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already used"), "{stderr}");
+}
+
+fn run_in(dir: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn init_creates_a_package_that_checks_and_builds() {
+    let dir = temp_dir("init-package");
+    let output = run_in(&dir, &["init", "--name", "demo"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        "[dependencies]\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join(".gitignore")).unwrap(),
+        "/out\n"
+    );
+    let source = std::fs::read_to_string(dir.join("src/demo.lt")).unwrap();
+    assert!(source.contains("package demo {"), "{source}");
+    assert!(
+        source.contains("export fn greet(name: Str) -> Str"),
+        "{source}"
+    );
+
+    for args in [
+        &["check", "src"][..],
+        &["fmt", "--check", "src/demo.lt"][..],
+        &["build", "-t", "ts", "src/demo.lt"][..],
+        &["build", "-t", "py", "src/demo.lt"][..],
+        &["build", "-t", "go", "src/demo.lt"][..],
+    ] {
+        let output = run_in(&dir, args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+#[test]
+fn init_creates_the_directory_and_normalizes_the_name() {
+    let parent = temp_dir("init-dir");
+    let output = run_in(&parent, &["init", "my-project"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let project = parent.join("my-project");
+    let source = std::fs::read_to_string(project.join("src/my_project.lt")).unwrap();
+    assert!(source.contains("package my_project {"), "{source}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("my_project"), "{stdout}");
+
+    let output = run_in(&parent, &["init", "a/b", "--name", "nested"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(parent.join("a/b/src/nested.lt").is_file());
+}
+
+#[test]
+fn init_refuses_existing_files_unless_forced() {
+    let dir = temp_dir("init-existing");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("src/demo.lt"), "keep me\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "keep\n").unwrap();
+
+    let output = run_in(&dir, &["init", "--name", "demo"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("src/demo.lt")).unwrap(),
+        "keep me\n"
+    );
+    assert!(!dir.join("lt.toml").exists());
+
+    let output = run_in(&dir, &["init", "--name", "demo", "--force"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(std::fs::read_to_string(dir.join("src/demo.lt"))
+        .unwrap()
+        .contains("package demo {"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("notes.txt")).unwrap(),
+        "keep\n"
+    );
+}
+
+#[test]
+fn init_rejects_a_name_it_cannot_use() {
+    let dir = temp_dir("init-invalid");
+    let output = run_in(&dir, &["init", "--name", "Bad-Name"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!dir.join("src").exists());
+    assert!(!dir.join("lt.toml").exists());
+
+    let parent = temp_dir("init-invalid-dir");
+    let output = run_in(&parent, &["init", "123app"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(!parent.join("123app").exists());
 }

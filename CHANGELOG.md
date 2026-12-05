@@ -1,9 +1,80 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 — 2026-12-05
+
+### Added
+
+- **`lt init`**: creates a new LT project in the current directory or in a named directory —
+  `lt.toml`, `src/<package>.lt`, and `.gitignore`. The package name is derived from the
+  directory name and normalised to `lowercase_snake_case`; `--name` overrides it, `--force`
+  overwrites existing files.
 
 ### Fixed
 
+- **Lambda captures in guards do not leak into later arms**: the guard is lowered before the
+  arm body and its captured snapshot is hoisted in front of `match`. Previously the guard used
+  a name newly declared in a later arm, so TypeScript threw a `ReferenceError`.
+
+## 0.7.1 — 2026-12-04
+
+### Fixed
+
+- **Byte-exact dependency checkout on every platform**: pinned commits are checked out with
+  `core.autocrlf=false` and `core.eol=lf`. Previously Git on Windows wrote CRLF, so the
+  per-file sha256 in `lt.lock` did not match a lock created on another platform.
+
+## 0.7.0 — 2026-12-04
+
+### Changed
+
+- **Import v3 — package-first with a manifest.** Import specifiers no longer carry an
+  extension (`import money { Price } "./wallet/money"`); external dependencies move to
+  `lt.toml` and are imported as `<key>/<path>`; package names are unique per dependency,
+  not per build; a file contains exactly one package; `export import` adds an explicit
+  re-export; an unused import becomes a compile error.
+- **The lock is read-only during builds.** `lt build`/`lt check` never write `lt.lock`; only
+  `lt add` and `lt update <key>|--all` resolve it again. The lock is now a graph with commits,
+  per-file sha256, and requirement edges; v1 sources are git and path dependencies.
+- **New dependency commands:** `lt add`, `lt remove`, `lt migrate`. `lt update` and `lt vendor`
+  no longer accept a file entry.
+
+### Fixed
+
+- **The ban on functions in collections/`Option` also applies to inferred results**:
+  `Some(fn(x: Int) => x + 1)` and `[fn(x: Int) => x + 1]` are now rejected, just like the
+  annotation `Option<fn(Int) -> Int>`. Previously only `resolve_type` checked it, so inferred
+  result types slipped through.
+- **The `for` error message mentions `Set`**: `for` does accept `List`, `Set`, `Map`, and `Dict`;
+  the error message now lists `Set` too, not only `List`, `Map`, and `Dict`.
+- **Local names are checked for `snake_case`**: `let Bad_Name = 2` no longer passes. `for`
+  variables, lambda parameters, `match` bindings, and destructuring results now use the same
+  rule as functions, package bindings, fields, and ordinary parameters.
+- **LSP references from local declarations**: local declarations are now recorded as references
+  to themselves, so a `let total` that is never read is still recognised and
+  `textDocument/references` no longer points at a same-named top-level binding by mistake.
+- **Struct patterns must name the struct being matched**: `match p { Other { x } => … }` on
+  `p: Point` is now rejected instead of silently reading `Point`'s field. A `package.Struct`
+  path is compared with the scrutinee type, not just the field name.
+- **LSP picks the right package within one file**: hover, definition, highlight, completion,
+  and rename now use the `package` block containing the cursor, not the first module with the
+  same path. The second and later packages in one file no longer lose position features.
+- **JSX `children` must be `List` even when empty**: `<Label />` with `children: Str` no longer
+  passes and then emits `NewLabel("hello", lt.NewList([]any{}))` into a string field. The
+  `children` field type is now checked whether or not a child is present.
+- **Exported function bindings can be called through the package qualifier**: `lib.bump(1)` is
+  no longer rejected with ``package `lib` has no `bump` ``; the checker and lowerer now
+  recognise bindings of type `fn(…)` as callable package members, just like local bindings.
+- **Local types win over the prelude**: an `enum Value` or `struct Pair` in the package itself
+  is now used for construction and patterns, instead of being shadowed by a built-in type of
+  the same name. Resolution follows the same order as type annotations: local, destructuring
+  import, then prelude.
+- **A local enum named `Ordering` uses its own variants**: `match` over a local enum is no
+  longer given the `Less`/`Equal`/`Greater` variants just because it is named `Ordering`.
+  `ord.cmp` still returns the prelude `Ordering`, and the checker and lowerer now match
+  variants from the actual type, not from the name alone.
+- **A block ending in `return` is no longer typed `Unit`**: `fn f(x: Int) -> Int { return x }`
+  and `if`/`match` branches that all `return` now pass, while a function that can still fall
+  through to the end of the block is still rejected.
 - **Named functions used as values use their own name**: `apply(inc, 1)` no longer produces
   `Apply(inc, …)` in Go, and in Python/TypeScript a cross-package reference no longer loses
   the module prefix or the `_` prefix for non-exported functions. A function reference now has

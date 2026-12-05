@@ -66,8 +66,13 @@
   },
   "Import": {
     "prefix": "import",
-    "body": ["import ${1:module} { ${2:Item} } \"${3:./path.lt}\""],
+    "body": ["import ${1:module} { ${2:Item} } \"${3:./path}\""],
     "description": "A named import"
+  },
+  "Export import": {
+    "prefix": "exportimport",
+    "body": ["export import ${1:module} { ${2:Item} } \"${3:./path}\""],
+    "description": "Re-export a name as part of this package API"
   },
   "Expect eq": {
     "prefix": "expect",

@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use lt_hir::{check_entries, CheckOutput, Program, SourceLoader};
+use lt_hir::{check_entries_with_dependencies, normalize, CheckOutput, Program, SourceLoader};
+use lt_pkg::{Manager, Mode};
 use lt_syntax::ast;
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Span};
@@ -421,7 +422,32 @@ impl SourceLoader for Overlay<'_> {
 
 fn analyse(path: &str, docs: &HashMap<String, String>) -> CheckOutput {
     let mut loader = Overlay { docs };
-    check_entries(&[PathBuf::from(path)], &mut loader)
+    let root = lsp_project_root(Path::new(path));
+    let mut manager = Manager::new(&root, Mode::Locked);
+    check_entries_with_dependencies(&[PathBuf::from(path)], &mut loader, &mut manager)
+}
+
+fn lsp_project_root(entry: &Path) -> PathBuf {
+    let mut directory = normalize(
+        entry
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(".")),
+    );
+    let start = directory.clone();
+    loop {
+        let candidate = if directory == Path::new(".") {
+            PathBuf::from("lt.toml")
+        } else {
+            directory.join("lt.toml")
+        };
+        if candidate.is_file() {
+            return directory;
+        }
+        if !directory.pop() {
+            return start;
+        }
+    }
 }
 
 fn span_range(source: &str, span: Span) -> Value {
@@ -513,27 +539,58 @@ fn offset_at(text: &str, line: u32, character: u32) -> usize {
     text.len()
 }
 
-fn module_of(program: &Program, path: &str) -> Option<usize> {
+/// Every module declared in `path`, in load order.
+fn modules_at_path(program: &Program, path: &str) -> Vec<usize> {
     let target = Path::new(path);
-    if let Some(index) = program
+    let exact: Vec<usize> = program
         .modules
         .iter()
-        .position(|module| module.path == target)
-    {
-        return Some(index);
+        .enumerate()
+        .filter(|(_, module)| module.path == target)
+        .map(|(index, _)| index)
+        .collect();
+    if !exact.is_empty() {
+        return exact;
     }
     // Windows canonicalization can disagree about `C:\` vs `\\?\C:\`, and
     // the URI may use a different case than the loader stored.
-    let canonical = std::fs::canonicalize(target).ok()?;
-    program.modules.iter().position(|module| {
-        std::fs::canonicalize(&module.path)
-            .map(|candidate| candidate == canonical)
-            .unwrap_or(false)
-    })
+    let Ok(canonical) = std::fs::canonicalize(target) else {
+        return Vec::new();
+    };
+    program
+        .modules
+        .iter()
+        .enumerate()
+        .filter(|(_, module)| {
+            std::fs::canonicalize(&module.path)
+                .map(|candidate| candidate == canonical)
+                .unwrap_or(false)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn module_of(program: &Program, path: &str) -> Option<usize> {
+    modules_at_path(program, path).into_iter().next()
+}
+
+/// Module whose package block contains `offset`. A file may declare several
+/// packages, so the first module with a matching path is not enough for
+/// position-based requests.
+fn module_at(program: &Program, path: &str, offset: usize) -> Option<usize> {
+    let modules = modules_at_path(program, path);
+    modules
+        .iter()
+        .copied()
+        .find(|&index| {
+            let span = program.modules[index].ast.span;
+            span.start <= offset && offset <= span.end
+        })
+        .or_else(|| modules.first().copied())
 }
 
 fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
-    let module = module_of(&output.program, path)?;
+    let module = module_at(&output.program, path, offset)?;
     let mut best: Option<(usize, String)> = None;
     for (owner, span, ty) in output.types.iter() {
         if owner != module || span.start > offset || offset > span.end {
@@ -570,7 +627,7 @@ fn definition(
     text: &str,
     offset: usize,
 ) -> Option<(String, u32, u32)> {
-    if let Some(module_id) = module_of(&output.program, path) {
+    if let Some(module_id) = module_at(&output.program, path, offset) {
         if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
             let module = &output.program.modules[decl_module];
             let loc = line_col_at(&module.source, decl.start);
@@ -616,7 +673,7 @@ fn definition(
 }
 
 fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text));
     let Some(module_id) = module_id else {
         return Vec::new();
@@ -735,7 +792,7 @@ fn declaration_at(
     text: &str,
     offset: usize,
 ) -> Option<(usize, Span)> {
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
     if let Some(found) = output.refs.at(module_id, offset) {
         return Some(found);
@@ -778,7 +835,7 @@ fn member_prefix(text: &str, offset: usize) -> Option<(String, String)> {
 }
 
 fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path)
+    let Some(module_id) = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))
     else {
         return Vec::new();
@@ -1119,7 +1176,7 @@ fn rename_target(
     if is_hard_keyword(&word) {
         return None;
     }
-    let module_id = module_of(&output.program, path)
+    let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
 
     if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
@@ -1400,6 +1457,69 @@ fn rename_edits(
 // -------------------------------------------------------------- quick fixes
 
 /// `("Price", true)` for `unknown type \`Price\``.
+fn unused_import_name(message: &str) -> Option<String> {
+    let rest = message.strip_prefix("import `")?;
+    Some(
+        rest.strip_suffix("` is never used; remove it or reference one of its names")?
+            .to_string(),
+    )
+}
+
+fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
+    let import = module
+        .imports
+        .iter()
+        .find(|import| import.binding == name)?;
+    let source = &module.source;
+
+    if import.group_size == 1 {
+        if let Some(span) = import.group_span {
+            return Some(json!({
+                "range": span_range(source, span),
+                "newText": ""
+            }));
+        }
+    }
+
+    let line_start = source[..import.span.start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line_end = source[import.span.end..]
+        .find('\n')
+        .map(|index| import.span.end + index + 1)
+        .unwrap_or(source.len());
+    let same_span = |other: &lt_hir::ImportInfo| {
+        other.span.start == import.span.start && other.span.end == import.span.end
+    };
+    let sibling_on_line = module.imports.iter().any(|other| {
+        !same_span(other) && other.span.start >= line_start && other.span.start < line_end
+    });
+    if sibling_on_line {
+        let mut start = import.span.start;
+        let mut end = import.span.end;
+        let bytes = source.as_bytes();
+        if end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+            while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+                end += 1;
+            }
+        } else {
+            while start > line_start && (bytes[start - 1] == b' ' || bytes[start - 1] == b'\t') {
+                start -= 1;
+            }
+        }
+        return Some(json!({
+            "range": span_range(source, Span::new(start, end)),
+            "newText": ""
+        }));
+    }
+
+    Some(json!({
+        "range": span_range(source, Span::new(line_start, line_end)),
+        "newText": ""
+    }))
+}
+
 fn unknown_name(message: &str) -> Option<(String, bool)> {
     let (rest, want_type) = if let Some(rest) = message.strip_prefix("unknown type `") {
         (rest, true)
@@ -1422,7 +1542,7 @@ fn find_export(
     want_type: bool,
 ) -> Option<(usize, bool)> {
     for (index, module) in program.modules.iter().enumerate() {
-        if index == current || module.origin.is_some() {
+        if index == current || (module.dependency == 0 && module.name == "value") {
             continue;
         }
         if module
@@ -1466,6 +1586,7 @@ fn insertion_edit(source: &str, offset: usize, text: &str) -> Value {
 
 fn relative_import_path(from_file: &Path, to_file: &Path) -> Option<String> {
     let from = from_file.parent()?;
+    let to_file = to_file.with_extension("");
     let from_parts: Vec<_> = from.components().collect();
     let to_parts: Vec<_> = to_file.components().collect();
     let mut shared = 0;
@@ -1483,7 +1604,12 @@ fn relative_import_path(from_file: &Path, to_file: &Path) -> Option<String> {
 }
 
 /// Add `name` to the import of `target`, creating a new import when needed.
-fn import_edit(module: &lt_hir::Module, target: &lt_hir::Module, name: &str) -> Option<Value> {
+fn import_edit(
+    program: &lt_hir::Program,
+    module: &lt_hir::Module,
+    target: &lt_hir::Module,
+    name: &str,
+) -> Option<Value> {
     if let Some(existing) = module
         .imports
         .iter()
@@ -1505,7 +1631,7 @@ fn import_edit(module: &lt_hir::Module, target: &lt_hir::Module, name: &str) -> 
                 &insertion,
             ));
         }
-        // Qualifier import without destructuring: `import lib "./lib.lt"`.
+        // Qualifier import without destructuring: `import lib "./lib"`.
         let closing_quote = decl.rfind('"')?;
         let opening_quote = decl[..closing_quote].rfind('"')?;
         let before = decl[..opening_quote].trim_end();
@@ -1516,8 +1642,23 @@ fn import_edit(module: &lt_hir::Module, target: &lt_hir::Module, name: &str) -> 
         ));
     }
 
-    let path = relative_import_path(&module.path, &target.path)?;
-    let line = format!("import {} {{ {name} }} \"{path}\"", target.name);
+    let specifier = if target.dependency == module.dependency {
+        relative_import_path(&module.path, &target.path)?
+    } else {
+        let dependency = &program.dependencies[target.dependency];
+        // A transitive dependency is not addressable from the root manifest;
+        // let the user add the direct dependency first.
+        if dependency.key.contains('/') {
+            return None;
+        }
+        let relative = target.path.strip_prefix(&dependency.root).ok()?;
+        format!(
+            "{}/{}",
+            dependency.key,
+            relative.with_extension("").display()
+        )
+    };
+    let line = format!("import {} {{ {name} }} \"{specifier}\"", target.name);
     if module.imports.is_empty() {
         return Some(insertion_edit(&module.source, 0, &format!("{line}\n\n")));
     }
@@ -1558,6 +1699,17 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
         let Some(message) = diagnostic.get("message").and_then(Value::as_str) else {
             continue;
         };
+        if let Some(name) = unused_import_name(message) {
+            if let Some(edit) = remove_import_edit(module, &name) {
+                actions.push(json!({
+                    "title": format!("Remove unused import `{name}`"),
+                    "kind": "quickfix",
+                    "diagnostics": [diagnostic],
+                    "edit": {"changes": { uri(&module.path.display().to_string()): [edit] }}
+                }));
+            }
+            continue;
+        }
         let Some((name, want_type)) = unknown_name(message) else {
             continue;
         };
@@ -1568,7 +1720,7 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
             continue;
         };
         let target = &output.program.modules[target_id];
-        let Some(edit) = import_edit(module, target, &name) else {
+        let Some(edit) = import_edit(&output.program, module, target, &name) else {
             continue;
         };
         actions.push(json!({

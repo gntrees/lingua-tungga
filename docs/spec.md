@@ -1,12 +1,18 @@
-# Lingua Tungga — Language Specification v2.0
+# Lingua Tungga — Language Specification v2.1
 
-Status: **in effect** since the v2 merge to `main`. Supersedes v0.1, which is
-frozen for M1–M6. The rationale for each change is in [`v2-decisions.md`](../engineering/v2-decisions.md).
-Formal grammar: [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
+Status: **v2.1 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+are already implemented (0.7.0). The source of truth for the import design is in
+[`import-v3.md`](./import-v3.md). The rationale for the v2 changes is in
+[`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
+[`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
 explicit receiver.
+
+Biggest change from v2.0: **imports become package-first with a manifest**.
+One file contains exactly one package; external dependencies are declared in
+`lt.toml`; the lock is no longer written by the build.
 
 ---
 
@@ -17,14 +23,15 @@ and Go libraries.
 
 **What exists in v2**
 
-- `package` (nominal namespace; one file may contain more than one)
+- `package` (nominal namespace; exactly one package per file)
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
 - Primitive types `Int`, `Float`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
-- Package imports: local paths & URLs, with destructuring and aliases
+- Package imports: local specifiers without extension, external dependencies through
+  `lt.toml`, with destructuring, aliases, and explicit re-export
 - `test` declarations inside a package
 
 **What does not exist and never will**
@@ -174,7 +181,7 @@ panic). For `Str`, indexing counts code points and costs O(n). `Set` cannot be i
 next line is two statements.
 
 `Dict` ignores order when compared (`["a": 1, "b": 2]` = `["b": 2, "a": 1]`), but
-its `Display` follows insertion order. `keys()`/`values()` also follow that order.
+its `Display` follows the written order. `keys()`/`values()` also follow that order.
 Inserting an existing key preserves its position and overwrites its value.
 
 `map.from(entries)` builds a `Map<K, V>` with a single sort from `List<Entry<K, V>>`;
@@ -281,13 +288,15 @@ package money {
 
 Rules:
 
-- `package` is **required** to wrap all declarations. There are no bare declarations at file top level,
+- `package` **must** wrap all declarations. There are no bare declarations at file top level,
   and no nested `package`.
-- One file may contain 1..N `package` blocks; each block is independent.
-- Packages are **file-scoped**: two files both writing `package money` are two
-  different declarations, and since names must be unique per build, that is a **compile error**.
-- Package names must be unique within one build (the entire import graph). Type identity is
-  `(package, name)`.
+- One file contains **exactly one** `package` block. The file name is free; the package name is
+  verified at import and becomes the output module name. A file without a package, or with
+  more than one, is a compile error.
+- Packages are **file-scoped**. Package names must be unique within one dependency; two
+  different dependencies may use the same name.
+- Package identity is `(dependency, file path)`. Type identity remains nominal per loaded
+  module, not determined by package name.
 - Package contents: `struct`s, `enum`s, functions, `let` bindings, and `test`s. No classes, no
   methods inside types.
 - Visibility is determined by per-declaration `export`; default private (visible only in that package).
@@ -414,10 +423,10 @@ Struct patterns are also allowed when the scrutinee is a struct: `Point { x, y }
 `Tagged { point: Point { x, y } }`; a field written without `:` binds a field of that name.
 Because there are no literal patterns, a struct pattern whose fields are all bindings/wildcards is
 irrefutable, and `match` still needs one irrefutable arm. Alternatives may be combined with `|`
-(`E.A(n) | E.B(n)`) provided they all bind the same names and types. Guards are written `pat if cond => …`, evaluated after binding, and a guarded arm is
-**not** counted as closing exhaustiveness. No literal patterns.
-Exhaustiveness of nested patterns is not checked; a non-matching arm falls through to the
-next arm, and if none matches the runtime reports `unreachable`.
+(`E.A(n) | E.B(n)`) as long as they all bind the same names and types. Guards are written `pat if cond => …`, evaluated after binding, and a guarded arm
+**does not** count as closing exhaustiveness. No struct destructuring, no literal
+patterns. Nested pattern exhaustiveness is not checked; a non-matching arm falls through to the
+next arm, and if none match the runtime reports `unreachable`.
 
 ```lt
 match role {
@@ -428,21 +437,21 @@ match role {
 ```
 
 **Loops:** `for x in list`, `for x in set`, `for key in map`, and `for key in dict` — `Map`/`Dict`
-iterate over their keys (use `.values()` for values), `Set` over sorted elements. `while
+are iterated through their keys (use `.values()` for the values), `Set` through its sorted elements. `while
 cond`.
 `break` and `continue` are only valid inside the nearest loop. Loop state changes only through
 local `let mut`.
 
 **Qualified paths:** at most 3 segments.
 
-| Segments | Form | Example |
+| Segment | Form | Example |
 |---|---|---|
 | 2 | `package.{type\|function\|binding}` | `money.Price`, `money.format(p)`, `money.default_currency` |
 | 3 | `package.Type.Variant` | `models.Role.Admin` |
 | 4+ | none | `money.Price.field` = compile error |
 
-First-segment resolution: **local binding** → **destructuring result name** → **package
-qualifier from `import`**. If a name matches more than one category = error, not silent
+Resolution of the first segment: **local binding** → **destructuring result name** → **package
+qualifier from `import`**. If a name matches in more than one category = error, not silent
 resolution.
 
 ---
@@ -452,7 +461,7 @@ resolution.
 | Operator | Rule |
 |---|---|
 | `+ - *` (Int) | Wrapping i64. |
-| `/` (Int) | Integer division, **truncates toward zero** (`-7 / 2 == -3`). Divisor 0 = **trap**. |
+| `/` (Int) | Integer division, **truncating toward zero** (`-7 / 2 == -3`). Divisor 0 = **trap**. |
 | `%` (Int) | Remainder, **sign follows the dividend** (`-7 % 2 == -1`). Divisor 0 = trap. |
 | `+ - * /` (Float) | IEEE-754. `/ 0.0` = `±Inf` or `NaN`, not a trap. |
 | `-` unary (Int) | Wrap: `-Int.min == Int.min`. |
@@ -462,46 +471,47 @@ resolution.
 | `!` | `Bool`. |
 
 Mapping note: Python rounds down for `//` and its `%` follows the divisor — the emitter
-**must** wrap these operations so the results are identical to the rules above.
+**must** wrap these operations so the result is identical to the rules above.
 
 ---
 
 ## 9. `?` — Propagation
 
 - `expr?` on `Option<T>` is only valid in a function returning `Option<U>`.
-- `?` inside a lambda returns from the lambda; the lambda's result type determines it.
+- `?` must not be used inside a lambda: its `return` would exit the lambda, not the
+  function.
 - `expr?` on `Result<T, E>` is only valid in a function returning `Result<U, E>`.
 - `Option` and `Result` must not be mixed in one function.
-- `None`/`Err` are returned directly; otherwise the value is extracted.
+- `None`/`Err` is `return`ed directly; otherwise the value is extracted.
 
 ---
 
 ## 10. Built-in Traits
 
-Three traits known to the compiler. All are **auto-derived** for every `struct` and
+Three traits are known to the compiler. All are **derived automatically** for every `struct` and
 `enum`:
 
 | Trait | Default behavior |
 |---|---|
 | `Display` | Structural format: `User(name: "Ana", age: 30)`, `Role.Member(3)`. |
 | `Eq` | Structural comparison of all fields/variants. |
-| `Ord` | Lexicographic over fields in declaration order; enum variants are ordered by declaration order. |
+| `Ord` | Lexicographic over fields in declaration order; enum variants sorted in declaration order. |
 
-- **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all three
-  targets implement them through different paths (`sort.Slice`, `__lt__`, comparator); allowing
-  overrides would break parity.
+- **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all
+  three targets implement them through different paths (`sort.Slice`, `__lt__`, comparator); allowing
+  them to be overridden would break parity.
 - **`Display` can be overridden** by declaring a receiver function named `to_string` in the
   package where the type is declared:
   `export fn to_string(p: Price) -> Str { … }`.
-- Every value with `Display` can be converted via `to_string()`. A user-defined `to_string`
+- Every value that has `Display` can be converted through `to_string()`. A user `to_string`
   wins over the built-in version, **including inside `${…}` interpolation**.
-- `Ordering` is used internally by the runtime (`sort`, `Map`, `Set`) but is **not yet available in
-  the language surface**: `Ordering` is rejected as a type and `Ordering.Less` is not a value. This is a deliberate
+- `Ordering` is used internally by the runtime (`sort`, `Map`, `Set`) but is **not yet available on
+  the language surface**: `Ordering` is rejected as a type and `Ordering.Less` is not a value. This is a conscious
   decision until there is a real need and constants in all three runtimes.
 
 Ord is used by `sort`, `Map`, and `Set`:
 - struct: lexicographic over fields in declaration order (compared recursively with `Ord`).
-- enum: by variant declaration order, then payload.
+- enum: declaration order of variants, then payload.
 - `Option`/`Result`: fixed internal order (`none < some`, `ok < err`) for stability, not
   part of the public contract.
 
@@ -520,21 +530,21 @@ enum SqlArg {
 let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ```
 
-- In a **plain template**, `${expr}` must have a type with `Display`, and the result is always
-  `Str`. `Unit` cannot be interpolated. The `Display` used is the derived version or the
-  user's `to_string` version if present.
-- Multiline is **verbatim**: newlines and indentation inside backticks are preserved as-is.
-  No auto-dedent; use `.trim_indent()` from the stdlib.
-- **Tagged templates**: the tag must be a path naming a **package-level function** (e.g. `query`,
+- In a **plain template**, `${expr}` must have a type that has `Display`, and the result is always
+  `Str`. `Unit` may not be interpolated. The `Display` used is the derived version or the
+  user's `to_string` version if one exists.
+- Multiline is **verbatim**: newlines and indentation inside the backticks are preserved as-is.
+  There is no auto-dedent; use `.trim_indent()` from the stdlib.
+- **Tagged template**: the tag must be a path pointing to a **package-level function** (e.g. `query`,
   `sql.query`), with signature `(List<Str>, List<T>) -> R`. `T` is written concretely and must
-  not use type parameters.
-- Every `${expr}` in a tagged template must be **exactly** of type `T`; no `Display` conversion,
-  no implicit `Some` wrapping, no automatic variant selection. Values
-  are passed as-is, so the tag can inspect them through `match`.
-- Mixed-type values are expressed with a user-defined enum used as `T`.
-- The invariant remains `parts.len() == values.len() + 1`. No built-in tags and no automatic
+  not use a type parameter.
+- Every `${expr}` in a tagged template must be **exactly** of type `T`; there is no `Display`
+  conversion, no implicit `Some` wrapping, no automatic variant selection. The value
+  is passed as-is, so the tag can inspect it through `match`.
+- Mixed-type values are expressed with a user enum used as `T`.
+- The invariant remains `parts.len() == values.len() + 1`. There is no built-in tag and no automatic
   escaping.
-- To convert a value to `Str` at a `${…}` position with `T = Str`, use
+- To convert a value to `Str` in a `${…}` position where `T = Str`, use
   `to_string()`.
 
 ---
@@ -547,18 +557,19 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 </Element>
 ```
 
-- Tag name = the name of a `struct` visible in scope (local, destructuring result, or package
-  qualifier). **Lowercase tags = compile error**, because type names must be `PascalCase` and Go
+- The tag name = the name of a `struct` visible in scope (local, destructuring result, or package
+  qualifier). **A lowercase tag = compile error**, because type names must be `PascalCase` and Go
   only exports capitalized identifiers.
-- Attributes = named arguments. Values: string literal or `{expr}`.
-- Attributes may be named keywords, because their position is always followed by `=` (`<div class="x">`).
-  An attribute name that is not a struct field is still a compile error like a normal named argument.
-- Children are collected into a `children` argument **only if** the struct declares a `children`
-  field. If there is no such field but there are children = compile error.
-- Plain text between tags = one `Str` child. Allowed only if the `children` field is
+- Attributes = named arguments. Value: string literal or `{expr}`.
+- An attribute may be named like a keyword, because its position is always followed by `=`
+  (`<div class="x">`). An attribute name that is not a struct field is still a compile error like
+  any ordinary named argument.
+- Children are collected into the `children` argument **only if** the struct declares a
+  `children` field. If there is no such field but there are children = compile error.
+- Plain text between tags = one `Str` child. Allowed only if the `children` field is of type
   `List<Str>` (or `List<T>` with `T` = `Str`).
 - `<X />` = no children.
-- Opening and closing tags must match exactly.
+- The opening and closing tags must match exactly.
 - JSX is an **ordinary value construct**: `<Element …>` ≡ `Element(…)`. No lifecycle,
   no render, no framework.
 
@@ -567,56 +578,117 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ## 13. Import
 
 ```lt
-// option 1 — destructuring
-import money { Price, format } "./wallet/money.lt"
+// local, without extension
+import money { Price, format } "./wallet/money"
 
-// option 2 — qualifier (money.Price, money.format(...))
-import money "./wallet/money.lt"
+// qualifier (money.Price, money.format(...))
+import money "./wallet/money"
 
-// option 3 — alias
-import money as cash { Price as P } "./wallet/money.lt"
+// package and item aliases
+import money as cash { Price as P } "./wallet/money"
 
-// remote
-import post "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
+// external: first segment = key in lt.toml
+import post "acme/blog/post"
 
 // group: one entry per line, no commas
 import (
-  money { Price }
-  post  "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
+  money { Price } "./wallet/money"
+  post  "acme/blog/post"
 )
+
+// re-export: explicit item list required
+export import money { Price as P } "./wallet/money"
 ```
 
-- Only **packages** can be imported, not files and not standalone symbols. The path is required; the
-  package name is written explicitly and verified to actually exist in the target file.
-- Package names must be unique within one build. Import cycle = compile error, with a message
-  showing the cycle.
-- One `import` entry names one package. A file containing three packages = three import entries.
-- **Destructuring** (`{ … }`) is optional and may only name `export`ed declarations. If
-  omitted, the package is bound as a qualifier. Destructuring does **not** disable the qualifier:
-  `import money { Price }` may still use `money.format(...)`. An empty list `{}` = error.
-- **Aliases** (`as`) are allowed on qualifiers and on destructuring result names.
+- Only **packages** can be imported, not files and not loose symbols. The package name is
+  written explicitly and verified to actually exist in the target file.
+- One file contains exactly one package. The file name is free; the import writes the package
+  name explicitly and verifies it against the target file.
+- Specifiers are **without extension**. Those starting with `./` or `../` are local imports and
+  resolve relative to the importing file as `<specifier>.lt`. Other specifiers are
+  `<key>/<path>`; `key` must exist in `[dependencies]` in `lt.toml`.
+- There are no directory imports and no index files. Specifiers are mandatory; there is no
+  implicit resolution.
+- **Package identity** is `(dependency, file path)`. Package names must be unique within
+  one dependency; two dependencies may both declare `package user`. If
+  both are imported into the same file, both must use different aliases.
+- **Destructuring** (`{ … }`) is optional and may only name declarations that are `export`ed or
+  names re-exported by the target package. If omitted, the package is bound as a qualifier.
+  Destructuring does **not** disable the qualifier: `import money { Price }` may still use
+  `money.format(...)`. An empty list `{}` = error.
+- **Aliases** (`as`) are allowed on qualifiers and on destructured names.
 - **Groups** `import ( … )` are equivalent to writing entries one by one; grouping only, with no
   additional meaning at the semantic level. `import . "path"` (dot import) and `import _ "path"` (blank
-  import) are rejected: every name is always referenced through a qualifier, and a package is loaded only when a
-  name is used.
-- The `from` keyword is no longer used in imports; writing it produces an error suggesting the new form.
-- An import name colliding with a local declaration, or with another import name, = compile error
-  (no "local wins" rule).
-- Using a type/function from a package that is not imported = compile error (no implicit
-  resolution).
-- An imported file **does not** automatically export its imports (no re-export).
+  import) are rejected: every name is always referred to through a qualifier.
+- The `from` keyword is no longer used in imports; writing it produces an error that
+  suggests the new form.
+- An import name that clashes with a local declaration, or with another import name, = compile error
+  (there is no "local wins" rule).
+- Using a type/function from a package that is not imported = compile error.
+- An unused import = **compile error**. An entry is considered used when at least
+  one of its bindings is referenced; `export import` is always considered used.
+- Import cycles = compile error, with a message showing the cycle.
+
+### Re-export
+
+- The form is `export import money { Price as P } "./wallet/money"`. A non-empty item list is
+  required; wildcards and forms without a list are rejected.
+- A re-exported name becomes part of this package's API: consumers can write
+  `import facade { P } "./facade"` or `facade.P`.
+- Re-export does not create a new type. `facade.P` and `money.Price` are the same nominal
+  type; the emitter still refers to the originating package.
+- A re-exported name must be part of the originating package's API: an `export`ed declaration or
+  an explicit re-export result from that package. A private name = error.
+- A name conflict with a local declaration or another re-export result = compile error.
+- Re-export does not propagate implicitly: a package only exposes the names it explicitly
+  re-exports. Package qualifiers are not re-exported.
+
+### Manifest
+
+External dependencies are declared in `lt.toml` at the project root:
+
+```toml
+[dependencies]
+acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
+utils = { path = "../utils" }
+```
+
+- Dependency keys follow `[a-z][a-z0-9_]*` and become the first segment of an external specifier.
+- `version` accepts a semver range (`^`, `~`, `=`, `*` in v1), an exact tag, or a 40-hex
+  commit. Branches are rejected.
+- `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the
+  dependency's package root and must contain that dependency's `lt.toml`.
+- The v1 manifest only contains `[dependencies]`; `[package]`, workspaces, and publishing metadata
+  are deferred.
+- The project root = the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only
+  local imports are allowed.
+
+### Dependency resolution
+
+- Resolution is **transitive**: each dependency's manifest is also read.
+- One version per source per build: the resolver picks the highest version satisfying all
+  ranges. Ranges that cannot be reconciled = compile error, with the list of parents and their ranges.
+- v1 sources: git (`https`/`ssh`) and local paths. No registry.
+- Path dependencies are not pinned to a commit; always live. Their transitive dependencies still enter the lock.
+- Transport: git `https`/`ssh`, raw files over `https`, `http://` only for `localhost`.
+  Authentication uses git credentials / `GITHUB_TOKEN`. No custom signatures in v1.
 
 ### Lockfile
 
-- The first build writes `lt.lock`: URL, canonical URL, commit SHA (for GitHub), sha256 per
-  file. The `lt.lock` format is TOML (`[[package]]`).
-- `lt.lock` must be committed. Subsequent builds use `vendor/<sha256>` or the
-  `objects/<sha256>` cache without the network, and verify the checksum every time.
-- A URL pointing to a branch = conceptual warning; for `raw.githubusercontent.com` the ref is resolved to a
-  commit SHA so `canonical` cannot change.
-- `lt update` refreshes the lock. `lt vendor` copies objects into `vendor/` for offline builds.
-- Default cache `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; `LT_CACHE_DIR` overrides it.
-- Behavior details and limitations: [`package-manager.md`](package-manager.md).
+- `lt.lock` is a versioned-format resolution graph: canonical source, commit, root, sha256 per
+  file, and edge requirements. An entry's identity is `(source, commit)`, not content.
+- `lt.lock` must be committed.
+- **The build and check never write the lock.** A missing, incomplete, or unsatisfying lock (against the manifest
+  ranges) = error telling you to run `lt update <key>` or `lt update --all`.
+- `lt update <key>` re-resolves that key and its closure; `lt update --all` re-resolves
+  the entire graph. `lt add` writes the manifest and lock; `lt remove` prunes the lock entries
+  that are no longer reachable.
+- Source order during build: `vendor/` → cache → fetch the locked commit. `--offline` forbids
+  network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`;
+  `LT_CACHE_DIR` overrides it.
+- `lt vendor` copies the locked source tree into `vendor/`; path dependencies are not vendored.
+- `lt migrate [--write]` migrates old specifiers, import URLs, and multi-package files.
+  Dry-run is the default.
 
 ---
 
@@ -627,52 +699,60 @@ import (
   it only emits.
 - `test` declarations are not emitted into the library package (`lt build`); only `lt test`
   produces test files.
-- Test titles are unique per package. The emitter maps titles to native function names and **must**
-  detect mangling collisions.
-- Assertions only through the pseudo-package `expect`: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
+- Test titles are unique per package. The emitter maps titles to native function names and
+  **must** detect mangling collisions.
+- Assertions only through the `expect` pseudo-package: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
   `expect.true(x)`, `expect.false(x)`.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
   deterministic and pure.
-- A target is considered passing only if the **entire** conformance suite passes on that target.
+- A target passes only if the **entire** conformance suite passes on that target.
 
 ---
 
 ## 15. Errors & Traps
 
-**Compile errors** (rejected by the compiler): all violations in this document, including naming,
-duplicate package names, import cycles, `?` in the wrong context, non-exhaustive `match`, unknown
+**Compile error** (rejected by the compiler): every violation in this document, including naming,
+duplicate package names within one dependency, import cycles, unused imports, a lock
+that does not satisfy the manifest, `?` in the wrong context, non-exhaustive `match`, unknown
 types, paths longer than 3 segments, lowercase JSX tags.
 
-**Traps** (the program stops at runtime, cannot be caught from LT):
+**Trap** (the program stops at runtime, cannot be caught from LT):
 
 - `Int` division/remainder by zero
-- Out-of-bounds collection index (`List.get` returns `Option`, so it does not trap)
+- Collection index out of bounds (`List.get` returns `Option`, so it does not trap)
 - `unwrap()` on `None`/`Err`
 - Unbounded recursion (stack overflow); the maximum depth differs per host and is not guaranteed
   to be uniform
 
-Traps map to the target's native mechanism (panic/exception) but are **never** used
+Traps are mapped to the target's native mechanism (panic/exception) but are **never** used
 as normal flow.
 
 ---
 
 ## 16. Output
 
-- **One package → one host module.** One `.lt` file containing three packages produces three
-  output modules in the source file's directory:
-  `out/ts/src/<dir>/money.ts`, `out/py/gen/<dir>/money.py`,
-  `out/go/gen/<dir>/money/`.
-- The output module name is determined by the package name, not the `.lt` file name.
-- Output file names remain `snake_case`. `struct`/`enum` identities remain `PascalCase`. Function/field names
-  are transformed per target convention by the emitter (`snake_case` for Python/Go,
+- **One package → one host module.** File `wallet/money.lt` with `package money`
+  produces `out/ts/src/wallet/money.ts`, `out/py/gen/wallet/money.py`, and
+  `out/go/gen/wallet/money/money.go`.
+- External dependency packages are emitted under the `_deps` prefix:
+  `out/ts/src/_deps/<key>/<dir>/<package>.ts`,
+  `out/py/gen/_deps/<key>/<dir>/<package>.py`,
+  `out/go/gen/_deps/<key>/<dir>/<package>/<package>.go`. `_deps` is reserved at the source root.
+- The output module name = the file's relative directory + the package name. Example: `collections/map.lt`
+  with `package map_case` produces the module `collections/map_case`.
+- Tests and usage are only emitted for packages owned by the root project, not for dependency
+  packages.
+- Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Function/field
+  names are converted per the target convention by the emitter (`snake_case` for Python/Go,
   `camelCase` for TypeScript), with `export` mapped to `export` (TS), capitalization (Go),
   and a `_` prefix for private ones (Python).
 - Every output package has one inline runtime file (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`).
-- Type & construct mapping table: see [PLAN.md §5](../PLAN.md).
-- User code must pass `tsc --strict`, `mypy --strict`, and produce empty `go vet` and `gofmt -l` output.
+- Type & construction mapping table: see [PLAN.md §5](../PLAN.md).
+- User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.
   Canonical formatter: `lt fmt`.
-- Concrete per-backend mapping: [`backends/typescript.md`](backends/typescript.md),
-  [`backends/python.md`](backends/python.md), [`backends/go.md`](backends/go.md).
+- Concrete mapping per backend: [`backends/typescript.md`](backends/typescript.md),
+  [`backends/python.md`](backends/python.md),
+  [`backends/go.md`](backends/go.md).
 
 ---
 
@@ -683,10 +763,10 @@ rules. All are available without `import`.
 
 | Surface | Contents |
 |---|---|
-| Universal functions | `to_string() -> Str` for every value with `Display`; a user-defined `to_string` wins, including in interpolation |
+| Universal functions | `to_string() -> Str` for every value with `Display`; a user `to_string` wins, including in interpolation |
 | `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_float` |
-| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (only for `List<Str>`) |
-| `map` | `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
+| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (only `List<Str>`) |
+| `map` | `empty()`, `from(List<Entry>K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
 | `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; built from the literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
@@ -694,20 +774,19 @@ rules. All are available without `import`.
 | `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `pi` — all `Float` |
 | `ord` | `cmp(A, A) -> Ordering` |
 | `json` | `parse(Str) -> Result<Value, Str>`, `stringify(Value) -> Str`, `pretty(Value, Int) -> Str` |
-| `Value` | built-in enum from the prelude `value`: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
-| `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside `test`) |
+| `Value` | built-in enum from the `value` prelude: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
+| `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`) |
 | Built-in enums | `Ordering` (`Less`, `Equal`, `Greater`) and `Value` (see the table above) — both from the prelude |
 
 `json.parse` accepts integral numbers as `Value.Int` and the rest as `Value.Float`; objects
-become `Value.Object(Dict<Value>)` so key order is preserved; the last duplicate key
-wins; trailing garbage and depth over 128 are errors. `json.stringify` writes
-compact JSON without spaces, follows `Dict` key order, prints integral floats with `.0` so
-`Int`/`Float` are not lost, and writes non-ASCII as-is. The package name `value` is reserved
-for the prelude.
+become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins;
+trailing garbage and depth over 128 are errors. `json.stringify` writes compact JSON without spaces,
+follows the `Dict` key order, prints integral floats with `.0` so `Int`/`Float` are not lost,
+and writes non-ASCII as-is. The package name `value` is reserved for the prelude.
 
 Usage: built-in functions are called **only** through receiver sugar (`xs.map(…)`, `s.len()`,
-`m.get(k)`, `o.is_some()`). The qualified function form (`list.map(xs, …)`, `str.len(s)`) is **not yet
-supported**; the only paths available are `map.empty()`, `set.empty()`, `math.*`, and `expect.*`.
+`m.get(k)`, `o.is_some()`). The qualified function form (`list.map(xs, …)`, `str.len(s)`) is **not
+yet supported**; the only paths available are `map.empty()`, `set.empty()`, `math.*`, and `expect.*`.
 Pseudo-package names are reserved keywords: declaring your own `package str { … }` =
 compile error.
 

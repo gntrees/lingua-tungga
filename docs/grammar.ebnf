@@ -1,32 +1,43 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v2.0 (draft, branch `explore/package-struct`)
+   Lingua Tungga — Grammar v2.1
    Scope: v2 — `class` removed, replaced by `package` + `struct` + receiver
-   functions. See engineering/v2-decisions.md for the rationale of each decision.
+   functions. See docs/v2-decisions.md for the rationale of each decision.
+   Import v3 amendment (target 0.7.0): exactly one package per file,
+   extension-less specifiers, and `export import`. See docs/import-v3.md.
    Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
            `|` = alternative.
    ===================================================================== *)
 
 (* ---------- Program ---------- *)
 
-Program        = { Import } , { PackageDecl } , EOF ;
+Program        = { Import } , PackageDecl , EOF ;
 
-(* Import points to a PACKAGE, not a file. The path is mandatory; the package
-   name is stated explicitly here and verified to exist in the target file.
-   Entries may stand alone or be grouped in one `( ... )` block,
-   one entry per line without commas. *)
-Import         = "import" , ( ImportEntry | ImportGroup ) ;
+(* Import points to a PACKAGE, not a file. Local specifiers start with `./` or
+   `../` without an extension; external specifiers have the form `<key>/<path>`
+   with `key` from `[dependencies]` in lt.toml. The package name is stated
+   explicitly and verified to exist in the target file.
+   Entries may stand alone or be grouped in one `( ... )` block, one entry per
+   line without commas. `export import` stands alone only, must have an item
+   list, and may not appear inside a group. *)
+Import         = "import" , ( ImportEntry | ImportGroup )
+               | "export" , "import" , ExportEntry ;
 
 ImportGroup    = "(" , { ImportEntry } , ")" ;
 
 ImportEntry    = Identifier , [ "as" , Identifier ] ,
                  [ "{" , ImportList , "}" ] , StringLit ;
 
+(* Explicit re-export: the qualifier stays locally bound, but only the items
+   inside `{ ... }` enter the package API. No wildcards. *)
+ExportEntry    = Identifier , [ "as" , Identifier ] ,
+                 "{" , ImportList , "}" , StringLit ;
+
 ImportList     = ImportItem , { "," , ImportItem } ;
 
 ImportItem     = Identifier , [ "as" , Identifier ] ;
 
-(* Must wrap all declarations. There are no bare declarations at
-   top level, and no package nesting. One file may contain 1..N. *)
+(* Must wrap every declaration. No bare declarations at top level, no nested
+   packages. Exactly one per file. *)
 PackageDecl    = "package" , Identifier , "{" , { PackageItem } , "}" ;
 
 PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
@@ -36,8 +47,8 @@ PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
 StructDecl     = [ "export" ] , "struct" , Identifier , [ Generics ] ,
                  "{" , { FieldDecl } , "}" ;
 
-(* `embed` is a contextual marker before the field name. A field actually
-   named `embed` is written `embed: Type` and is not treated as a marker. *)
+(* `embed` is a contextual marker before the field name. A field actually named
+   `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
 EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
@@ -45,9 +56,9 @@ EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
-(* There are no methods inside a type. A receiver function is an ordinary
-   function whose first parameter has a struct/enum type, and it must live in
-   the same package as that type. *)
+(* No methods inside types. Receiver functions are ordinary functions whose
+   first parameter is of struct/enum type, and must live in the same package as
+   that type. *)
 FnDecl         = [ "export" ] , "fn" , Identifier ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
@@ -55,10 +66,10 @@ ParamList      = Param , { "," , Param } ;
 
 Param          = Identifier , ":" , Type ;
 
-(* Package-level binding: immutable, eager, without initialisation cycles. *)
+(* Package-level binding: immutable, eager, without initialization cycles. *)
 Binding        = [ "export" ] , "let" , Identifier , [ ":" , Type ] , "=" , Expr ;
 
-(* The test title is a string literal, unique per package. *)
+(* Test titles are string literals, unique per package. *)
 TestDecl       = "test" , StringLit , Block ;
 
 (* ---------- Types ---------- *)
@@ -72,7 +83,7 @@ TypePath       = Identifier , { "." , Identifier } ;
 
 Generics       = "<" , Type , { "," , Type } , ">" ;
 
-(* ---------- Statements ---------- *)
+(* ---------- Statement ---------- *)
 
 Block          = "{" , { Stmt } , "}" ;
 
@@ -92,7 +103,7 @@ ReturnStmt     = "return" , [ Expr ] ;
 
 IfStmt         = "if" , Expr , Block , [ "else" , ( IfStmt | Block ) ] ;
 
-(* Iterable: List (elements), Map (keys), Dict (keys). Set is not supported yet. *)
+(* Iterable: List (elements), Map (key), Dict (key). Set is not supported yet. *)
 ForStmt        = "for" , Identifier , "in" , Expr , Block ;
 
 WhileStmt      = "while" , Expr , Block ;
@@ -100,8 +111,8 @@ WhileStmt      = "while" , Expr , Block ;
 ExprStmt       = Expr ;
 
 (* ---------- Expressions ----------
-   `if` and `match` are expressions; as statements they may be followed
-   without a semicolon because statements are separated by newlines. *)
+   `if` and `match` are expressions; as statements they may be followed without
+   a semicolon because statements are separated by newlines. *)
 
 Expr           = Lambda | OrExpr ;
 
@@ -127,8 +138,8 @@ UnaryExpr      = [ ( "!" | "-" ) ] , PostfixExpr ;
 
 PostfixExpr    = Primary , { PostfixOp } ;
 
-(* `p.f()` on a struct-typed value that has a receiver function `f`
-   in its package is sugar for `f(p)`. There is no dynamic dispatch. *)
+(* `p.f()` on a struct-typed value whose package has a receiver function `f`
+   is sugar for `f(p)`. There is no dynamic dispatch. *)
 PostfixOp      = "." , Identifier
                | "(" , [ ArgList ] , ")"
                | "[" , Expr , "]"          (* partial lookup: Option<T> *)
@@ -163,10 +174,10 @@ Pattern        = "_"
 
 ListLit        = "[" , [ Expr , { "," , Expr } ] , "]" ;
 
-(* Dict: keys are always string literals; empty is written "[:]". *)
+(* Dict: keys are always string literals; an empty one is written "[:]". *)
 DictLit        = "[" , ( ":" | StringLit , ":" , Expr , { "," , StringLit , ":" , Expr } ) , "]" ;
 
-(* ---------- Templates ---------- *)
+(* ---------- Template ---------- *)
 
 Template       = "`" , { TemplatePart } , "`" ;
 
@@ -177,8 +188,8 @@ TaggedTemplate = TypePath , Template ;
 
 (* ---------- JSX ---------- *)
 
-(* Tag name = the name of a struct visible in scope. Attributes = field names.
-   A lowercase letter = compile error (type names must be PascalCase). *)
+(* Tag name = a struct name visible in scope. Attribute = field name.
+   Lowercase = compile error (type names must be PascalCase). *)
 Jsx            = "<" , TypePath , { JsxAttr } , ( "/>" | ">" , { JsxChild } , "</" , TypePath , ">" ) ;
 
 JsxAttr        = Identifier , "=" , ( StringLit | "{" , Expr , "}" ) ;
@@ -212,11 +223,11 @@ Comment        = "//" , { any - newline } , newline
 (* package export struct enum fn test let mut return if else
    for in while match import from as true false None _  *)
 
-(* Removed v1 keywords REMAIN reserved so their errors are clear:
+(* v1 keywords that were removed STAY reserved so the errors are clear:
    class pub static self  *)
 
-(* `embed` is not a full keyword: it is only a marker when followed by a name and `:`
-   inside a struct body; `embed` can still be a field name. *)
+(* `embed` is not a full keyword: it is only a marker when followed by a name
+   and `:` inside a struct body; `embed` can still be a field name. *)
 
 (* Soft keywords (see spec §7). Positions that are definitely names accept
    keywords: after ".", and before ":" (field, label, parameter, JSX attribute).

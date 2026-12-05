@@ -2,7 +2,8 @@
 
 > **Historical.** This ledger records the v2 decisions as they were made. The syntax snippets in it
 > (e.g. `import … from "…"`) are deliberately left as they were and are **not** the current
-> specification; see [`docs/spec.md`](../docs/spec.md).
+> specification; see [`docs/spec.md`](../docs/spec.md). The v2 import decision is superseded by
+> [`import-v3.md`](../docs/import-v3.md).
 
 Status: **current**, already merged into `main` as v2.
 This document was the source of truth during the exploration; `PLAN.md`, `docs/spec.md`, and
