@@ -1,6 +1,10 @@
 import * as monaco from "monaco-editor/editor/editor.api";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
+import "monaco-editor/languages/definitions/typescript/register";
+import "monaco-editor/languages/definitions/python/register";
+import "monaco-editor/languages/definitions/go/register";
 import { For, Show, createSignal, onSettled } from "solid-js";
+import type { JSX } from "@solidjs/web";
 import { Button } from "@ui-sdk/solid/button";
 import {
   Select,
@@ -9,7 +13,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@ui-sdk/solid/select";
-import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
 import { registerLinguaTungga } from "../playground/textmate";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
@@ -41,6 +44,109 @@ type Example = {
   files: Record<string, string>;
   kind: string;
 };
+
+type TreeItem = {
+  name: string;
+  path: string;
+  children: TreeItem[];
+};
+
+const TARGETS = ["ts", "py", "go"] as const;
+const TARGET_LABEL: Record<string, string> = {
+  ts: "TypeScript",
+  py: "Python",
+  go: "Go",
+};
+
+function buildTree(paths: string[]): TreeItem[] {
+  const root: TreeItem = { name: "", path: "", children: [] };
+  for (const path of paths) {
+    const parts = path.split("/");
+    let node = root;
+    for (const [index, part] of parts.entries()) {
+      let child = node.children.find((item) => item.name === part);
+      if (!child) {
+        child = {
+          name: part,
+          path: parts.slice(0, index + 1).join("/"),
+          children: [],
+        };
+        node.children.push(child);
+      }
+      node = child;
+    }
+  }
+  const sort = (items: TreeItem[]) => {
+    items.sort((a, b) => {
+      const aFolder = a.children.length > 0;
+      const bFolder = b.children.length > 0;
+      if (aFolder !== bFolder) return aFolder ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+    for (const item of items) sort(item.children);
+    return items;
+  };
+  return sort(root.children);
+}
+
+function fileLanguage(path: string): string {
+  if (path.endsWith(".ts")) return "typescript";
+  if (path.endsWith(".py")) return "python";
+  if (path.endsWith(".go")) return "go";
+  return "plaintext";
+}
+
+function FileTree(props: {
+  paths: string[];
+  active: string;
+  entry?: string;
+  onPick: (path: string) => void;
+  onRename?: (path: string) => void;
+}) {
+  const [closed, setClosed] = createSignal<Record<string, boolean>>({});
+  const toggle = (path: string) => setClosed({ ...closed(), [path]: !closed()[path] });
+  const render = (items: TreeItem[]): JSX.Element => (
+    <For each={items}>
+      {(item) =>
+        item.children.length > 0 ? (
+          <div class="tree-folder">
+            <button
+              type="button"
+              class="tree-row tree-folder-row"
+              aria-expanded={closed()[item.path] ? "false" : "true"}
+              onClick={() => toggle(item.path)}
+            >
+              <span class="tree-caret">{closed()[item.path] ? "▸" : "▾"}</span>
+              <span class="tree-name">{item.name}</span>
+            </button>
+            <Show when={!closed()[item.path]}>
+              <div class="tree-children">{render(item.children)}</div>
+            </Show>
+          </div>
+        ) : (
+          <button
+            type="button"
+            class={"tree-row tree-file" + (props.active === item.path ? " active" : "")}
+            title={item.path}
+            onClick={() => props.onPick(item.path)}
+            onDblClick={() => props.onRename?.(item.path)}
+          >
+            <span class={"tree-dot dot-" + (item.name.split(".").pop() ?? "")} />
+            <span class="tree-name">{item.name}</span>
+            <Show when={props.entry === item.path}>
+              <span class="entry-mark">entry</span>
+            </Show>
+          </button>
+        )
+      }
+    </For>
+  );
+  return (
+    <div class="file-tree" role="tree">
+      {render(buildTree(props.paths))}
+    </div>
+  );
+}
 
 const defaultSource = `package playground {
   export fn answer() -> Int {
@@ -109,13 +215,17 @@ export default function Playground() {
   const [exampleId, setExampleId] = createSignal("");
   const [response, setResponse] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
+  const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
   let host: HTMLDivElement | undefined;
+  let outputHost: HTMLDivElement | undefined;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
+  let outputEditor: monaco.editor.IStandaloneCodeEditor | undefined;
   let worker: Worker | undefined;
   let requestId = 0;
   let compileTimer = 0;
   let saveTimer = 0;
   const models = new Map<string, monaco.editor.ITextModel>();
+  const outputModels = new Map<string, monaco.editor.ITextModel>();
 
   function modelFor(path: string, source?: string) {
     let model = models.get(path);
@@ -133,6 +243,77 @@ export default function Playground() {
   function disposeModels() {
     for (const model of models.values()) model.dispose();
     models.clear();
+    outputEditor?.setModel(null);
+    for (const model of outputModels.values()) model.dispose();
+    outputModels.clear();
+  }
+
+  function outputFiles(which = target()) {
+    return response()?.outputs?.[which] ?? [];
+  }
+
+  function outputRank(file: CompiledFile) {
+    if (/(?:^|\/)(?:_lingua_rt|lt_runtime|runtime)\.(?:ts|py|go)$/.test(file.path)) return 2;
+    if (/(?:^|\/)(?:src|gen)\//.test(file.path) && /\.(?:ts|py|go)$/.test(file.path)) {
+      return /(?:^|\/)__init__\.py$/.test(file.path) || file.contents.trim() === "" ? 3 : 0;
+    }
+    return 1;
+  }
+
+  function preferredOutput(files: CompiledFile[]) {
+    return [...files].sort((a, b) => outputRank(a) - outputRank(b) || a.path.localeCompare(b.path))[0]?.path;
+  }
+
+  function outputModelFor(which: string, file: CompiledFile) {
+    const key = `${which}:${file.path}`;
+    let model = outputModels.get(key);
+    if (!model) {
+      model = monaco.editor.createModel(
+        file.contents,
+        fileLanguage(file.path),
+        monaco.Uri.from({ scheme: "output", path: `/${which}/${file.path}` }),
+      );
+      outputModels.set(key, model);
+    } else if (model.getValue() !== file.contents) {
+      model.setValue(file.contents);
+    }
+    return model;
+  }
+
+  function showOutputFiles(which: string, files: CompiledFile[], path: string | undefined) {
+    if (!outputEditor) return;
+    const file = files.find((item) => item.path === path);
+    outputEditor.setModel(file ? outputModelFor(which, file) : null);
+    requestAnimationFrame(() => outputEditor?.layout());
+  }
+
+  // `result` is passed in: a compile response arrives before the reactive
+  // `response()` read is safe, so callers must not rely on the signal here.
+  function syncOutput(result: CompileResponse | null, which: string) {
+    const candidates = result?.outputs?.[which] ?? [];
+    const map = outputPath();
+    let path = map[which];
+    if (!path || !candidates.some((file) => file.path === path)) {
+      path = preferredOutput(candidates) ?? "";
+    }
+    if (path !== map[which]) setOutputPath({ ...map, [which]: path });
+    showOutputFiles(which, candidates, path || undefined);
+  }
+
+  function selectOutput(which = target()) {
+    syncOutput(response(), which);
+  }
+
+  function pickOutput(path: string) {
+    setOutputPath({ ...outputPath(), [target()]: path });
+    showOutputFiles(target(), outputFiles(target()), path);
+  }
+
+  function switchTarget(which: string) {
+    if (which === target()) return;
+    setTarget(which);
+    selectOutput(which);
+    scheduleSave();
   }
 
   function scheduleCompile() {
@@ -241,6 +422,8 @@ export default function Playground() {
     setExampleId(id);
     disposeModels();
     setFiles(example.files);
+    setOutputPath({});
+    setResponse(null);
     const nextEntry = example.entry || Object.keys(example.files)[0];
     setEntry(nextEntry);
     setActive(nextEntry);
@@ -304,22 +487,6 @@ export default function Playground() {
     editor.focus();
   }
 
-  const outputFor = (which: string) => {
-    const result = response();
-    if (!result || !result.ok || !result.outputs) return "Compilation failed. Fix the diagnostics above.";
-    const rank = (file: CompiledFile) => {
-      if (/(?:^|\/)(?:_lingua_rt|lt_runtime|runtime)\.(?:ts|py|go)$/.test(file.path)) return 2;
-      if (/(?:^|\/)(?:src|gen)\//.test(file.path) && /\.(?:ts|py|go)$/.test(file.path)) return 0;
-      return 1;
-    };
-    const comment = which === "py" ? "#" : "//";
-    return [...(result.outputs[which] ?? [])]
-      .filter((file) => file.contents.trim() !== "")
-      .sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path))
-      .map((file) => `${comment} ${file.path}\n${file.contents}`)
-      .join("\n\n");
-  };
-
   onSettled(() => {
     let disposed = false;
     const init = async () => {
@@ -329,7 +496,7 @@ export default function Playground() {
         console.error("lingua-tungga highlight", error);
         setStatus(`highlight failed: ${error}`);
       }
-      if (disposed || !host) return;
+      if (disposed || !host || !outputHost) return;
 
       editor = monaco.editor.create(host, {
         theme: "lingua-dark",
@@ -341,6 +508,23 @@ export default function Playground() {
         scrollBeyondLastLine: false,
         smoothScrolling: true,
         renderLineHighlight: "all",
+        tabSize: 2,
+        insertSpaces: true,
+        padding: { top: 12, bottom: 12 },
+        fixedOverflowWidgets: true,
+      });
+      outputEditor = monaco.editor.create(outputHost, {
+        theme: "lingua-dark",
+        automaticLayout: true,
+        fontFamily: "var(--mono)",
+        fontSize: 11.5,
+        lineHeight: 19,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
+        renderLineHighlight: "none",
+        readOnly: true,
+        domReadOnly: true,
         tabSize: 2,
         insertSpaces: true,
         padding: { top: 12, bottom: 12 },
@@ -378,11 +562,13 @@ export default function Playground() {
           };
           setResponse(result);
           applyMarkers(result);
+          syncOutput(result, target());
           return;
         }
         const result = JSON.parse(event.data.json) as CompileResponse;
         setResponse(result);
         applyMarkers(result);
+        syncOutput(result, target());
         const count = result.diagnostics.length;
         setStatus(result.ok ? "compiled" : `${count} error${count === 1 ? "" : "s"}`);
       });
@@ -399,8 +585,9 @@ export default function Playground() {
     return () => {
       disposed = true;
       worker?.terminate();
-      editor?.dispose();
       disposeModels();
+      editor?.dispose();
+      outputEditor?.dispose();
     };
   });
 
@@ -413,7 +600,8 @@ export default function Playground() {
           <p>
             The release compiler, built for the browser. The editor uses the same
             TextMate grammar as the VS Code extension; the compiler emits TypeScript,
-            Python, and Go. Nothing is sent to a server.
+            Python, and Go. Source files and every generated file open from their own
+            tree, in an editor. Nothing is sent to a server.
           </p>
         </div>
         <div class="playground-actions">
@@ -441,21 +629,12 @@ export default function Playground() {
 
       <div class="playground-shell">
         <div class="playground-toolbar">
-          <div class="file-tabs" role="tablist" aria-label="Files">
-            <For each={Object.keys(files())}>
-              {(file) => (
-                <button
-                  type="button"
-                  class={"file-tab" + (active() === file ? " active" : "")}
-                  aria-pressed={active() === file}
-                  onClick={() => switchFile(file)}
-                  onDblClick={() => renameFile(file)}
-                >
-                  {file}
-                  {entry() === file ? <span class="entry-mark">entry</span> : null}
-                </button>
-              )}
-            </For>
+          <div class="toolbar-file">
+            <span class="toolbar-label">source</span>
+            <span class="toolbar-path">{active()}</span>
+            <Show when={entry() !== active()}>
+              <span class="toolbar-note">entry: {entry()}</span>
+            </Show>
           </div>
           <div class="file-actions">
             <Button class="button small" onClick={addFile}>New file</Button>
@@ -476,20 +655,57 @@ export default function Playground() {
 
         <div class="playground-grid">
           <div class="editor-panel">
+            <div class="source-sidebar">
+              <p class="panel-label">Files</p>
+              <FileTree
+                paths={Object.keys(files())}
+                active={active()}
+                entry={entry()}
+                onPick={switchFile}
+                onRename={renameFile}
+              />
+            </div>
             <div ref={host} class="editor-host" />
           </div>
           <div class="output-panel">
-            <Tabs value={target()} onValueChange={(value) => value && setTarget(value)}>
-              <TabsList aria-label="Output target">
-                <TabsTab value="ts">TypeScript</TabsTab>
-                <TabsTab value="py">Python</TabsTab>
-                <TabsTab value="go">Go</TabsTab>
-                <span class="playground-status" aria-live="polite">{status()}</span>
-              </TabsList>
-              <TabsPanel value="ts"><pre class="playground-code"><code>{outputFor("ts")}</code></pre></TabsPanel>
-              <TabsPanel value="py"><pre class="playground-code"><code>{outputFor("py")}</code></pre></TabsPanel>
-              <TabsPanel value="go"><pre class="playground-code"><code>{outputFor("go")}</code></pre></TabsPanel>
-            </Tabs>
+            <div class="output-toolbar">
+              <div class="target-tabs" role="tablist" aria-label="Output target">
+                <For each={TARGETS}>
+                  {(which) => (
+                    <button
+                      type="button"
+                      role="tab"
+                      class={"target-tab" + (target() === which ? " active" : "")}
+                      aria-selected={target() === which ? "true" : "false"}
+                      onClick={() => switchTarget(which)}
+                    >
+                      {TARGET_LABEL[which]}
+                    </button>
+                  )}
+                </For>
+              </div>
+              <span class="playground-status" aria-live="polite">{status()}</span>
+            </div>
+            <div class="output-body">
+              <div class="output-sidebar">
+                <p class="panel-label">Generated</p>
+                <Show
+                  when={outputFiles().length > 0}
+                  fallback={
+                    <p class="tree-empty">
+                      {response() ? "No generated files for this target." : "Compile to see generated files."}
+                    </p>
+                  }
+                >
+                  <FileTree
+                    paths={outputFiles().map((file) => file.path)}
+                    active={outputPath()[target()] ?? ""}
+                    onPick={pickOutput}
+                  />
+                </Show>
+              </div>
+              <div ref={outputHost} class="editor-host output-host" />
+            </div>
             <div class="diagnostics" aria-live="polite">
               <Show when={response()?.diagnostics?.length}>
                 <For each={response()!.diagnostics}>
