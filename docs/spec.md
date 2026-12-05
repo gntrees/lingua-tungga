@@ -1,9 +1,11 @@
-# Lingua Tungga — Language Specification v2.1
+# Lingua Tungga — Language Specification v2.2
 
-Status: **v2.1 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
-are already implemented (0.7.0). The source of truth for the import design is in
-[`import-v3.md`](./import-v3.md). The rationale for the v2 changes is in
-[`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
+Status: **v2.2 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+were implemented in 0.7.0; v2.2 adds the `api` contract surface (§6.7) and
+fixed-size arrays (§5.2a) in 0.8.0. The source of truth for the import design is in
+[`import-v3.md`](./import-v3.md); the rationale for `api` is in
+[`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
+changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
@@ -13,6 +15,11 @@ explicit receiver.
 Biggest change from v2.0: **imports become package-first with a manifest**.
 One file contains exactly one package; external dependencies are declared in
 `lt.toml`; the lock is no longer written by the build.
+
+Biggest change from v2.1: **the target contract is explicit**. `api` marks the
+declarations generated code promises, with a runtime-free shape; `export` alone
+is no longer the contract. Fixed-size arrays `T[N]` let the contract carry
+bounded data without a runtime collection.
 
 ---
 
@@ -78,7 +85,7 @@ without fear of cycles.
 - Indentation has no syntactic meaning.
 - Statements are separated by newlines: two statements on the same line are a compile error.
 
-**v2 keywords:** `package`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
+**v2 keywords:** `package`, `api`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
 `return`, `if`, `else`, `for`, `in`, `while`, `match`, `import`, `from`, `as`, `true`,
 `false`, `None`, `_`.
 
@@ -186,6 +193,31 @@ Inserting an existing key preserves its position and overwrites its value.
 
 `map.from(entries)` builds a `Map<K, V>` with a single sort from `List<Entry<K, V>>`;
 `Entry<K, V> { key: K, value: V }` comes from the prelude and is visible without import.
+
+### 5.2a Fixed-size arrays
+
+`T[N]` is an array whose length is part of its type. Dimensions are written
+outermost first: `Int[2][4]` is two rows of four. `N` is a decimal integer
+literal and must be at least 1.
+
+```lt
+struct Point {
+  coords: Int[2]
+}
+
+let grid: Int[2][2] = [[1, 2], [3, 4]]
+```
+
+- A literal must have exactly `N` elements; the element type is checked in each
+  position.
+- `xs.len()` is `Int`; `xs[i]` is a partial lookup returning `Option<T>`
+  (`None` when out of bounds), like `List`.
+- `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an
+  index, or `List` when the length is dynamic.
+- `Eq`, `Ord`, and `Display` are structural and lexicographic; `Display` is
+  `Array(1, 2)`.
+- In an `api` position arrays are plain host arrays and stay runtime-free
+  (§6.7).
 
 ### 5.3 Option & Result
 
@@ -299,9 +331,12 @@ Rules:
   module, not determined by package name.
 - Package contents: `struct`s, `enum`s, functions, `let` bindings, and `test`s. No classes, no
   methods inside types.
-- Visibility is determined by per-declaration `export`; default private (visible only in that package).
-  This rule applies to **every** call path: bare names, qualified paths, and receiver sugar
-  `p.f()` — a private function cannot be called from another package through any path.
+- Visibility inside LT is determined by per-declaration `export`; default private (visible only in
+  that package). This rule applies to **every** call path: bare names, qualified paths, and
+  receiver sugar `p.f()` — a private function cannot be called from another package through any
+  path.
+- The target contract is determined by `api`, independently of `export` (§6.7). `export` alone
+  remains visible to LT imports but is renamed out of the contract namespace in generated code.
 - Package-level bindings are immutable, evaluated eagerly, and must not form cycles.
 
 ### 6.2 Struct
@@ -397,6 +432,53 @@ package money {
 - Not emitted into the library package (`lt build`); only `lt test` produces test files.
 - The test body is a normal statement block; no parameters, no return type.
 - Tests may use any declaration in their package, including private ones.
+
+---
+
+### 6.7 Contract surface (`api`)
+
+`api` marks the declarations that generated target code promises. It is
+orthogonal to `export`:
+
+```lt
+api export fn parse(s: Str) -> Option<Book>   // contract + importable from LT
+api fn encode(b: Book) -> Str                 // contract, LT-private
+export fn helper() -> Int                     // LT-only, not contract
+fn scratch()                                  // private to the package
+```
+
+`api` composes only with `struct`, `enum`, and `fn`. `api let`, `api test`, and
+`api import` do not exist: a binding cannot be expressed in a target header
+without an init function, and a facade package cannot re-export contract items.
+
+**Shape rule.** Every type in an `api` signature, field, or payload must be an
+`ApiTy`:
+
+```
+ApiTy ::= Int | Float | Bool | Str | Unit
+        | Option<ApiTy>
+        | Result<ApiTy, ApiTy>
+        | ApiTy[N]
+        | api struct name   (no type parameters)
+        | api enum name     (no type parameters)
+```
+
+`List`, `Map`, `Set`, `Dict`, function values, generics, and non-`api` types are
+rejected with an error naming the offending type. An `api` type graph must be
+acyclic: recursion needs a pointer, and a pointer is runtime.
+
+**Pure data.** The contract is stateless: data in, data out. Without an opaque
+handle, a value that stores a `List` (for example a `Catalog`) cannot be `api`
+and cannot cross the boundary. Variable-length data uses fixed capacity plus a
+count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
+
+**Emission.** `api` declarations keep a stable target name and a plain shape:
+scalars, arrays, api records, api enums (tag plus typed payload fields), and
+generated plain `Option`/`Result` types. `export` without `api` keeps working for
+LT imports and generated tests, but is renamed: `_lt_<package>_<name>` in
+TypeScript/Python, `Lt_<Package><Name>` in Go. Generated Go helper names use the
+package name, never a build-order index. `lt api <entry>` prints the contract
+manifest as deterministic JSON; the manifest lists only `api` declarations.
 
 ---
 
@@ -744,8 +826,17 @@ as normal flow.
   packages.
 - Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Function/field
   names are converted per the target convention by the emitter (`snake_case` for Python/Go,
-  `camelCase` for TypeScript), with `export` mapped to `export` (TS), capitalization (Go),
-  and a `_` prefix for private ones (Python).
+  `camelCase` for TypeScript).
+- **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
+  `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; private declarations
+  use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). Generated
+  Go helper types for `Option`/`Result` in contract positions are named from the package, never
+  from a build-order index.
+- **Contract shape.** For an `api` declaration the emitted signature is runtime-free: scalars,
+  arrays, plain api records, tag-plus-payload api enums, and generated plain `Option`/`Result`
+  types. In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
+  signatures contain no `lt.Variant`, `lt.List`, or `[]any`. TS and Python have no ABI and emit
+  their host shapes.
 - Every output package has one inline runtime file (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`).
 - Type & construction mapping table: see [PLAN.md §5](../PLAN.md).
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.

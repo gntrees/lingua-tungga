@@ -21,7 +21,7 @@ passes in `pytest`.
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
 | `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
 | `struct` | `@dataclass(frozen=True)`; fields become named constructor parameters, plus `lt_cmp` and `to_display`; `embed` fields remain regular fields and widens to `users.table_info` |
-| package-level functions | `def name(...)` (export) / `def _name(...)` (private) |
+| package-level functions | `def name(...)` for `api`; `def _lt_<pkg>_name(...)` for `export` without `api`; `def _name(...)` for private |
 | package bindings | `name = …` / `_name = …` |
 | `package` | one module: `gen/<package>.py` |
 | receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |

@@ -27,7 +27,7 @@ The package name, not the file name, determines the module. A file contains exac
 | `struct` | readonly class | frozen dataclass | struct + constructor |
 | `enum` | tagged union | frozen dataclass | `Variant` |
 
-Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python and Go, with `export` controlling visibility. Private declarations remain callable from the same package's tests.
+Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python and Go. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go) so it is not mistaken for the contract. Private declarations remain callable from the same package's tests.
 
 ## Test runners
 

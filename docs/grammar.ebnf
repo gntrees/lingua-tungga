@@ -44,14 +44,14 @@ PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
 
 (* ---------- Declarations ---------- *)
 
-StructDecl     = [ "export" ] , "struct" , Identifier , [ Generics ] ,
+StructDecl     = [ "api" ] , [ "export" ] , "struct" , Identifier , [ Generics ] ,
                  "{" , { FieldDecl } , "}" ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
-EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
+EnumDecl       = [ "api" ] , [ "export" ] , "enum" , Identifier , [ Generics ] ,
                  "{" , { Variant } , "}" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
@@ -59,7 +59,7 @@ Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 (* No methods inside types. Receiver functions are ordinary functions whose
    first parameter is of struct/enum type, and must live in the same package as
    that type. *)
-FnDecl         = [ "export" ] , "fn" , Identifier ,
+FnDecl         = [ "api" ] , [ "export" ] , "fn" , Identifier ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
 ParamList      = Param , { "," , Param } ;
@@ -74,7 +74,8 @@ TestDecl       = "test" , StringLit , Block ;
 
 (* ---------- Types ---------- *)
 
-Type           = TypePath , [ Generics ] , [ "?" ]
+(* Dimensions are written outermost first: `Int[2][4]` is two rows of four. *)
+Type           = TypePath , [ Generics ] , { "[" , IntLit , "]" } , [ "?" ]
                | "fn" , "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* At most 3 segments: package.Type , package.Type.Variant , package.fn.

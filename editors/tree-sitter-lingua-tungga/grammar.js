@@ -67,6 +67,7 @@ module.exports = grammar({
 
     struct_declaration: ($) =>
       seq(
+        optional("api"),
         optional("export"),
         "struct",
         $.identifier,
@@ -84,6 +85,7 @@ module.exports = grammar({
 
     enum_declaration: ($) =>
       seq(
+        optional("api"),
         optional("export"),
         "enum",
         $.identifier,
@@ -97,6 +99,7 @@ module.exports = grammar({
 
     function_declaration: ($) =>
       seq(
+        optional("api"),
         optional("export"),
         "fn",
         $.identifier,
@@ -127,8 +130,9 @@ module.exports = grammar({
     _type: ($) =>
       choice(
         $.function_type,
-        $.generic_type,
         $.optional_type,
+        $.array_type,
+        $.generic_type,
         $.named_type,
         $.primitive_type,
       ),
@@ -142,7 +146,11 @@ module.exports = grammar({
     generic_type: ($) =>
       prec(1, seq($.type_path, "<", commaSep1($._type), ">")),
 
-    optional_type: ($) => prec(2, seq(choice($.named_type, $.generic_type), "?")),
+    array_type: ($) =>
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "[", $.integer, "]")),
+
+    optional_type: ($) =>
+      prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "?")),
 
     function_type: ($) =>
       prec(3, seq("fn", "(", commaSep($._type), ")", optional(seq("->", $._type)))),

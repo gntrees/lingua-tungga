@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.8.0 — 2026-12-06
+
+### Added
+
+- **`api` contract surface.** `api` (alone or as `api export`) marks the
+  declarations generated target code promises: non-generic, non-recursive
+  types built from scalars, `Option`, `Result`, fixed-size arrays, and other
+  `api` records/enums. `api let`/`api test`/`api import` do not exist. The
+  surface is printed by `lt api <entry>` as deterministic JSON and checked
+  against the emitted TS, Python, and Go modules.
+- **Fixed-size arrays.** `T[N]` is part of the type, including nested
+  dimensions (`Int[2][4]`). Elements must be `ApiTy` in an `api` position.
+  Indexing is `Option<T>`; `len()` is `Int`; `Eq`/`Ord`/`Display` are
+  structural and display as `Array(1, 2)`. `push`/`map`/`filter`/`for` do not
+  apply.
+
+### Changed
+
+- **`export` is no longer the contract.** Only `api` declarations stay under
+  their stable target name. `export` without `api` is still importable from LT
+  and visible to generated tests, but is renamed out of the contract namespace:
+  `_lt_<pkg>_<name>` in TypeScript/Python, `Lt_<Package><Name>` in Go.
+- **Go api positions are runtime-free.** An `api struct` is emitted as a plain
+  struct plus a runtime `*Impl` used by LT code; an `api fn` is a plain wrapper
+  over `*Impl`; `Option`/`Result` instantiations used in api positions get
+  generated `LtOpt…`/`LtRes…` structs; `api enum`s get a tag plus typed payload
+  fields. Public signatures contain no `lt.Variant`, `lt.List`, or `[]any`.
+
 ## 0.7.2 — 2026-12-05
 
 ### Added
