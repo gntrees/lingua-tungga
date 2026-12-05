@@ -1,63 +1,63 @@
-# Backend TypeScript
+# TypeScript Backend
 
-Target pertama, dipakai untuk memvalidasi IR dan semantik. Status: **v2 — terverifikasi**;
-`tsc --strict` bersih dan 45 test conformance lulus di `vitest`.
+First target, used to validate the IR and semantics. Status: **v2 — verified**;
+`tsc --strict` is clean and the full conformance suite passes in `vitest`.
 
-## Representasi
+## Representation
 
 | LT | TypeScript |
 |---|---|
-| `Int` (i64) | `bigint` + `BigInt.asIntN(64, …)` lewat `lt.iadd/isub/imul/idiv/irem/ineg` |
+| `Int` (i64) | `bigint` + `BigInt.asIntN(64, …)` via `lt.iadd/isub/imul/idiv/irem/ineg` |
 | `Float` | `number` |
-| `Str` | `string`; index/len dihitung per code point (`[...s]`) |
+| `Str` | `string`; index/len are counted per code point (`[...s]`) |
 | `Bool` | `boolean` |
 | `List<T>` | `lt.LList<T>` (immutable, copy-on-write) |
-| `Map<K,V>` | `lt.LMap<K,V>` (entry terurut `Ord`, lookup binary search O(log n)) |
-| `Dict<V>` | `lt.LDict<V>` (key `string`, urutan insertion, indeks `Map`) |
-| `fn(A) -> R` | `(a: A) => R`; lambda menjadi arrow function |
-| `Value` | enum prelude `value`, dirender seperti enum biasa; `json.parse/stringify` di `lt` |
+| `Map<K,V>` | `lt.LMap<K,V>` (entries ordered by `Ord`, lookup via binary search O(log n)) |
+| `Dict<V>` | `lt.LDict<V>` (`string` keys, insertion order, `Map` index) |
+| `fn(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
+| `Value` | prelude enum `value`, rendered like a regular enum; `json.parse/stringify` in `lt` |
 | `Set<T>` | `lt.LSet<T>` |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
-| `enum` | satu identifier: `export type Enum` + `export const Enum`, varian dipanggil `Enum.Variant(...)`; urutan & display varian ada di `Enum_variant` yang dipakai bersama |
-| `struct` | `class` dengan field `readonly`, konstruktor objek `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; field `embed` tetap field biasa dan widening menjadi `users.tableInfo` |
-| fungsi package-level | `export function name(...)` |
-| fungsi private | `export function _name(...)` — tetap diekspor agar file test bisa memanggilnya, tetapi ditandai `_` sebagai internal |
-| binding package | `export const name: T = …` (private: `_name`) |
-| `package` | satu file modul: `src/<package>.ts` |
-| fungsi ber-receiver | tetap fungsi modul; `p.len()` diturunkan menjadi `len(p)` saat lowering |
-| `Display` | `lt.disp(value)`; `to_string` milik package pemilik tipe dipanggil oleh `__lt_to_string` |
+| `enum` | a single identifier: `export type Enum` + `export const Enum`, variants called as `Enum.Variant(...)`; variant order & display live in the shared `Enum_variant` |
+| `struct` | `class` with `readonly` fields, object constructor `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; `embed` fields remain regular fields and widens to `users.tableInfo` |
+| package-level functions | `export function name(...)` |
+| private functions | `export function _name(...)` — still exported so test files can call them, but marked `_` as internal |
+| package bindings | `export const name: T = …` (private: `_name`) |
+| `package` | one module file: `src/<package>.ts` |
+| receiver functions | remain module functions; `p.len()` is lowered to `len(p)` |
+| `Display` | `lt.disp(value)`; the owning package's `to_string` is called by `__lt_to_string` |
 | `Eq` / `Ord` | `lt.eq(a, b)` / `lt.cmp(a, b)` |
-| `?` pada `Result`/`Option` | `const t = …; if (t.tag === "err"/"none") return t;` |
-| template | konkatenasi `+ lt.disp(...)` |
-| tagged template | pemanggilan fungsi package-level dengan `LList<string>` + `LList<T>`; nilai tidak di-`disp` |
+| `?` on `Result`/`Option` | `const t = …; if (t.tag === "err"/"none") return t;` |
+| template | concatenation `+ lt.disp(...)` |
+| tagged template | call to a package-level function with `LList<string>` + `LList<T>`; values are not `disp`ed |
 | `match` | `switch (value.tag)` |
 | JSX | `new Struct({ field: …, children: new LList([...]) })` |
-| `expect.eq` dkk | `lt.expectEqual` / `expectNotEqual` / `expectTrue` / `expectFalse` |
-| `test "judul"` | `it("judul", …)` di `tests/<package>.test.ts` |
+| `expect.eq` etc. | `lt.expectEqual` / `expectNotEqual` / `expectTrue` / `expectFalse` |
+| `test "title"` | `it("title", …)` in `tests/<package>.test.ts` |
 
-## Struktur paket
+## Package structure
 
 ```
 out/ts/
-  _lingua_rt.ts        runtime inline (di-embed dari runtimes/ts/runtime.ts)
+  _lingua_rt.ts        inline runtime (embedded from runtimes/ts/runtime.ts)
   package.json
   tsconfig.json        strict, ES2022, noEmit
-  src/<package>.ts     satu file per package LT
-  tests/<package>.test.ts  hanya dari `lt test`
+  src/<package>.ts     one file per LT package
+  tests/<package>.test.ts  only from `lt test`
 ```
 
-Import antar package memakai namespace `m<id>` (`import * as m1 from "./user"`), sehingga tidak
-ada tabrakan nama. Alias runtime selalu `lt`, dan deklarasi pengguna bernama `lt` di-mangle
-menjadi `lt_`.
+Cross-package imports use the namespace `m<id>` (`import * as m1 from "./user"`), so
+names never collide. The runtime alias is always `lt`, and a user declaration named `lt` is
+mangled to `lt_`.
 
-## Penamaan
+## Naming
 
-- field, fungsi, parameter, variabel lokal: `snake_case` → `camelCase`
-- fungsi/binding private: prefiks `_` (`_doubleTwice`)
-- struct, enum, varian: tetap `PascalCase`
-- kata kunci TypeScript diberi akhiran `_`
-- judul test dipakai apa adanya di `it("…")`
+- fields, functions, parameters, local variables: `snake_case` → `camelCase`
+- private functions/bindings: `_` prefix (`_doubleTwice`)
+- structs, enums, variants: keep `PascalCase`
+- TypeScript keywords get a `_` suffix
+- test titles are used verbatim in `it("…")`
 
 ## Test
 
@@ -65,13 +65,10 @@ menjadi `lt_`.
 lt test -t ts tests/conformance/*.lt --out out/conformance --run
 ```
 
-`--run` menjalankan `vitest`. `tsconfig.json` menyertakan `tests/**/*.ts`, jadi `tsc --strict`
-juga memeriksa file test.
+`--run` runs `vitest`. `tsconfig.json` includes `tests/**/*.ts`, so `tsc --strict`
+also checks the test files.
 
-## Batasan
+## Limitations
 
-- Pola `match` bertingkat (`Ok(Some(x))`) ditolak saat typecheck, bukan saat runtime.
-- `?` di dalam lambda ditolak typechecker (akan `return` dari lambda, bukan fungsi).
-- `json`/`Value` belum ada; `Ordering` belum tersedia di permukaan.
-- Implementasi `Map`/`Set` memakai pencarian linear; cukup untuk library logika.
-- Builtin hanya tersedia sebagai receiver (`xs.map(…)`), bukan `list.map(xs, …)`.
+- `Ordering` is not exposed on the language surface yet.
+- Builtins are only available as receivers (`xs.map(…)`), not `list.map(xs, …)`.

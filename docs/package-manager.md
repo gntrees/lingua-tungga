@@ -1,14 +1,14 @@
 # Package manager (URL imports)
 
-`import` bisa menunjuk file `.lt` di internet:
+`import` can point to a `.lt` file on the internet:
 
 ```lt
 import user "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/user.lt"
 ```
 
-Tidak ada konfigurasi tambahan. Build pertama me-resolve URL, menulis
-`lt.lock`, dan menyimpan objeknya di cache. Build berikutnya tidak menyentuh
-jaringan.
+No additional configuration is needed. The first build resolves the URL, writes
+`lt.lock`, and stores the object in the cache. Subsequent builds do not touch
+the network.
 
 ## `lt.lock`
 
@@ -22,49 +22,48 @@ commit = "<commit>"
 sha256 = "<sha256>"
 ```
 
-- `lt.lock` wajib di-commit.
-- `canonical` berisi URL yang tidak bisa berubah: untuk GitHub, ref diganti
-  commit SHA lewat GitHub API (`GITHUB_TOKEN` dipakai bila ada).
-- `sha256` adalah checksum isi file. Setiap pengambilan ulang diverifikasi.
+- `lt.lock` must be committed.
+- `canonical` holds a URL that cannot change: for GitHub, the ref is replaced with
+  the commit SHA via the GitHub API (`GITHUB_TOKEN` is used when available).
+- `sha256` is a checksum of the file contents. Every refetch is verified.
 
-## Perilaku
+## Behavior
 
-| Situasi | Hasil |
+| Situation | Result |
 |---|---|
-| URL belum ada di lock | fetch, resolve commit, hash, tulis lock |
-| URL ada di lock, objek ada di `vendor/` | dipakai, tanpa jaringan |
-| URL ada di lock, objek ada di cache | dipakai, tanpa jaringan |
-| Objek tidak ada di mana pun | fetch `canonical`, verifikasi checksum |
-| Checksum cocok dengan lock | lanjut |
-| Checksum berbeda | compile error: `run lt update` |
+| URL not yet in the lock | fetch, resolve commit, hash, write lock |
+| URL in the lock, object in `vendor/` | used, no network |
+| URL in the lock, object in the cache | used, no network |
+| Object nowhere | fetch `canonical`, verify checksum |
+| Checksum matches the lock | proceed |
+| Checksum differs | compile error: `run lt update` |
 
-Import relatif di dalam file remote diselesaikan relatif ke URL asalnya
-(`./helper.lt` → `https://.../src/helper.lt`), dan ikut dikunci. Import cycle
-lintas remote terdeteksi seperti import lokal.
+Relative imports inside remote files are resolved relative to their source URL
+(`./helper.lt` → `https://.../src/helper.lt`), and are locked as well. Cross-remote
+import cycles are detected like local imports.
 
-## Perintah
+## Commands
 
 ```sh
-lt build -t ts app.lt          # fetch bila perlu, tulis lt.lock
-lt check app.lt                # sama, tanpa emit
-lt update app.lt               # abaikan lock, fetch ulang, tulis lock baru
-lt vendor app.lt               # salin objek terkunci ke vendor/<sha256>
+lt build -t ts app.lt          # fetch if needed, write lt.lock
+lt check app.lt                # same, without emit
+lt update app.lt               # ignore the lock, refetch, write a new lock
+lt vendor app.lt               # copy locked objects to vendor/<sha256>
 ```
 
-`vendor/` sebaiknya di-commit bila CI harus offline. `lt.lock` tetap sumber
-kebenaran versi.
+`vendor/` should be committed if CI must work offline. `lt.lock` remains the source
+of truth for versions.
 
 ## Cache
 
-Default: `$XDG_CACHE_HOME/lt` atau `~/.cache/lt`; objek disimpan di
-`objects/<sha256>`. Set `LT_CACHE_DIR` untuk memindahkannya (mis. ke drive
-ADATA).
+Default: `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; objects are stored in
+`objects/<sha256>`. Set `LT_CACHE_DIR` to move it (e.g. to an ADATA drive).
 
-## Batasan v1
+## v1 limitations
 
-- Import file-level; tidak ada semver range atau resolusi dependency transitif
-  berbasis manifest. Versi = URL (tag/commit) yang kamu tulis.
-- URL non-GitHub tidak punya `commit`; checksum tetap mengunci isi, tapi
-  perubahan di sisi server baru terdeteksi saat cache kosong.
-- Modul remote di-emit ke `src/remote/<host>/<sha8>/...`, bukan diimpor sebagai
-  package terpisah.
+- File-level imports; there are no semver ranges or transitive dependency resolution
+  based on a manifest. The version = the URL (tag/commit) you write.
+- Non-GitHub URLs have no `commit`; the checksum still locks the content, but
+  changes on the server side are only detected when the cache is empty.
+- Remote modules are emitted to `src/remote/<host>/<sha8>/...`, not imported as
+  separate packages.

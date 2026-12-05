@@ -1,155 +1,155 @@
-# Lingua Tungga — Rencana Proyek
+# Lingua Tungga — Project Plan
 
-> **Historis.** Dokumen ini merekam rencana sebelum v2. Sintaks dan tabel di dalamnya
-> (termasuk `Map.empty()` dan pembagian tipe) sudah tidak berlaku; lihat
-> [`docs/spec.md`](docs/spec.md) untuk keadaan sekarang. Contoh sintaks (§3) dan
-> daftar keputusan mikro (§11) diselaraskan dengan v2 pada 2026-12-02; riwayat
-> milestone (§9) tetap arsip dan tidak menggambarkan status sekarang.
+> **Historical.** This document records the plan before v2. The syntax and tables in it
+> (including `Map.empty()` and type sharing) no longer apply; see
+> [`docs/spec.md`](docs/spec.md) for the current state. The syntax examples (§3) and
+> micro-decision list (§11) were aligned with v2 on 2026-12-02; the milestone
+> history (§9) remains an archive and does not describe the current status.
 
-> Dokumen ini adalah hasil sesi desain yang dikunci per keputusan. Semua keputusan di bawah sudah disetujui; yang belum dikunci dicantumkan eksplisit di bagian **Keputusan Mikro yang Belum Dikunci**, supaya tidak ada asumsi yang tersembunyi.
+> This document is the outcome of a design session locked decision by decision. All decisions below are approved; those not yet locked are listed explicitly in the **Unlocked Micro-Decisions** section, so that no assumptions stay hidden.
 
-- Nama bahasa: **Lingua Tungga**
-- Ekstensi file: `.lt`
+- Language name: **Lingua Tungga**
+- File extension: `.lt`
 - Compiler: Rust, binary `lt`
-- Runtime: `lingua-tungga-runtime` (di-inline ke output, bukan dependency eksternal)
-- Lisensi: **MIT**
-- Target v1: **TypeScript, Python, Go** (100% conformance, bukan "hampir")
-- Status desain: **v2 (berlaku, sudah di `main`)** — `class` dihapus, diganti
-  `package` + `struct` + fungsi ber-receiver. Ledger keputusan & alasan:
-  [`docs/v2-decisions.md`](docs/v2-decisions.md).
+- Runtime: `lingua-tungga-runtime` (inlined into the output, not an external dependency)
+- License: **MIT**
+- v1 targets: **TypeScript, Python, Go** (100% conformance, not "almost")
+- Design status: **v2 (current, already in `main`)** — `class` removed, replaced by
+  `package` + `struct` + receiver functions. Decision ledger & rationale:
+  [`engineering/v2-decisions.md`](engineering/v2-decisions.md).
 
 ---
 
 ## 1. Positioning
 
-Lingua Tungga adalah **portable core language**: satu sumber untuk logika murni dan model data yang harus berperilaku identik di beberapa bahasa host.
+Lingua Tungga is a **portable core language**: a single source for pure logic and data models that must behave identically across multiple host languages.
 
-**Lingua Tungga bukan:**
+**Lingua Tungga is not:**
 
-| Bukan | Alasan |
+| Not | Reason |
 |---|---|
-| Haxe | Tidak ada UI, tidak ada aplikasi lintas platform, tidak ada GC/runtime sendiri |
-| Code generator/SDK generator | Outputnya library nyata yang dipakai host language, bukan stub |
-| Bahasa scripting | Tidak ada IO, tidak ada `main`, output = library |
-| Bahasa dinamis | Nominal typing, tanpa `any`, tanpa `Dynamic` |
-| DSL per-target | Tidak ada kode kondisional per target di library portable |
+| Haxe | No UI, no cross-platform apps, no GC/runtime of its own |
+| Code generator/SDK generator | The output is a real library used by the host language, not a stub |
+| Scripting language | No IO, no `main`, output = library |
+| Dynamic language | Nominal typing, no `any`, no `Dynamic` |
+| Per-target DSL | No conditional per-target code in the portable library |
 
-**Kasus pakai kanonik:** aturan bisnis, algoritma, validasi, model domain yang harus ada identik di backend Go, service Python, dan frontend TypeScript — tanpa triple maintenance dan tanpa drift perilaku.
+**Canonical use case:** business rules, algorithms, validation, domain models that must exist identically in a Go backend, a Python service, and a TypeScript frontend — without triple maintenance and without behavioral drift.
 
-**Diferensiasi yang tidak boleh dilanggar** (setiap fitur baru harus lulus ketiganya):
+**Differentiators that must not be violated** (every new feature must pass all three):
 
-| Sumbu | Konsekuensi |
+| Axis | Consequence |
 |---|---|
-| Paritas 3 target | Fitur yang tak bisa dipetakan ke salah satu target = compile error, bukan perilaku berbeda |
-| Output readable + lulus checker host | `tsc --strict`, `mypy --strict`, `go vet`, `gofmt -l` kosong |
-| Nominal tanpa typeclass/HKT | Tidak ada abstraksi yang butuh dictionary passing atau witness |
+| 3-target parity | A feature that cannot be mapped to one of the targets = compile error, not different behavior |
+| Readable output + passes host checkers | `tsc --strict`, `mypy --strict`, `go vet`, empty `gofmt -l` |
+| Nominal without typeclass/HKT | No abstraction that needs dictionary passing or witnesses |
 
-Sumbu keempat, **templating sebagai sintaks inti** (template literal, tagged template, JSX),
-adalah pembeda dari protobuf — tetapi ia tidak boleh melanggar tiga sumbu di atas.
+The fourth axis, **templating as core syntax** (template literals, tagged templates, JSX),
+differentiates LT from protobuf — but it must not violate the three axes above.
 
-Di sumbu "bahasa fungsional murni" (eager, ADT, `Option`/`Result`, tanpa typeclass) LT memang
-mirip Elm. Yang membedakan bukan semantik ekspresi, melainkan tiga sumbu di atas. Karena itu
-LT **tidak** akan menambah typeclass, HKT, `impl` block, atau IO untuk mengejar diferensiasi di
-sumbu itu.
+On the "purely functional language" axis (eager, ADT, `Option`/`Result`, no typeclass) LT
+does look like Elm. What sets it apart is not expression semantics, but the three axes above.
+Therefore LT will **not** add typeclasses, HKT, `impl` blocks, or IO to chase differentiation
+on that axis.
 
 ---
 
-## 2. Keputusan yang Sudah Dikunci
+## 2. Locked Decisions
 
-### 2.1 Semantik inti
+### 2.1 Core semantics
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 1 | Scope v1: **pure computation + data + templating**. Nol IO, nol async, nol concurrency, nol global mutable state. |
-| 2 | Output: **kode user readable**, runtime inline tidak perlu readable. |
-| 3 | **Strict semantics**: fitur yang tidak bisa dipetakan ke suatu target = compile error, bukan perbedaan diam-diam. |
-| 4 | Nominal typing. **Tanpa null bebas** (`Option<T>`), **tanpa exception sebagai alur normal** (`Result<T, E>`). |
-| 5 | **Semua nilai immutable.** `mut` hanya untuk variabel lokal. Field struct tidak pernah mutable; binding package immutable. |
-| 6 | Generik: hanya pada `struct`, `enum`, fungsi, dengan constraint built-in (`Eq`, `Ord`, `Display`). Tanpa higher-kinded types. |
-| 7 | **Tanpa interface/trait/typeclass user-defined.** Hanya built-in trait. |
-| 8 | **Tanpa inheritance**, tanpa `override`, tanpa `abstract`. |
-| 9 | **Semua kode adalah fungsi package-level.** Tidak ada method di dalam tipe; fungsi ber-receiver dideklarasikan dengan parameter pertama bertipe struct/enum. |
+| 1 | v1 scope: **pure computation + data + templating**. Zero IO, zero async, zero concurrency, zero global mutable state. |
+| 2 | Output: **readable user code**, inline runtime need not be readable. |
+| 3 | **Strict semantics**: a feature that cannot be mapped to a target = compile error, not a silent difference. |
+| 4 | Nominal typing. **No free null** (`Option<T>`), **no exceptions as normal control flow** (`Result<T, E>`). |
+| 5 | **All values immutable.** `mut` only for local variables. Struct fields are never mutable; package bindings are immutable. |
+| 6 | Generics: only on `struct`, `enum`, functions, with built-in constraints (`Eq`, `Ord`, `Display`). No higher-kinded types. |
+| 7 | **No user-defined interface/trait/typeclass.** Only built-in traits. |
+| 8 | **No inheritance**, no `override`, no `abstract`. |
+| 9 | **All code is package-level function.** No methods inside types; receiver functions are declared with the first parameter typed as a struct/enum. |
 
-### 2.2 Aritmetika & string
+### 2.2 Arithmetic & strings
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 10 | `Int` = i64, **overflow wrapping** (didefinisikan, bukan UB). |
-| 11 | `Float` = f64 IEEE-754, `NaN` ikut standar. |
-| 12 | Tanpa konversi implisit `Int` ↔ `Float`. |
-| 13 | `Str` = immutable, diindeks per **Unicode code point**, bukan byte. |
-| 14 | String literal hanya `"..."` (tanpa `'`, tanpa char type). |
+| 10 | `Int` = i64, **overflow wrapping** (defined, not UB). |
+| 11 | `Float` = f64 IEEE-754, `NaN` follows the standard. |
+| 12 | No implicit `Int` ↔ `Float` conversion. |
+| 13 | `Str` = immutable, indexed per **Unicode code point**, not byte. |
+| 14 | String literals only `"..."` (no `'`, no char type). |
 
-### 2.3 Struktur program
+### 2.3 Program structure
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 15 | Unit yang bisa di-import **hanya package**, bukan file dan bukan simbol lepas. |
-| 16 | Default private; `export` eksplisit untuk struct, enum, fungsi, dan binding. |
-| 17 | Namespace = `package`, ditulis eksplisit dengan blok `{ }`. Satu file boleh berisi lebih dari satu package. Path file bukan namespace, tetapi menentukan lokasi output. |
-| 18 | **Import cycle dilarang** (Go tidak mendukung, dan melingkar = desain salah). |
-| 19 | Konstruksi **named arguments wajib**: `User(name: "a", age: 1)`. Posisional ditolak. |
-| 20 | Fungsi ber-receiver = fungsi dengan parameter pertama bertipe struct/enum, wajib satu package dengan tipe itu. Tidak ada `self` implisit; `p.f()` ≡ `f(p)`. |
+| 15 | The unit that can be imported is **only a package**, not a file and not a loose symbol. |
+| 16 | Private by default; explicit `export` for structs, enums, functions, and bindings. |
+| 17 | Namespace = `package`, written explicitly with a `{ }` block. One file may contain more than one package. The file path is not the namespace, but it determines the output location. |
+| 18 | **Import cycles are forbidden** (Go does not support them, and a cycle = a design error). |
+| 19 | **Named arguments are mandatory** for construction: `User(name: "a", age: 1)`. Positional is rejected. |
+| 20 | Receiver function = a function whose first parameter is typed as a struct/enum, required to be in the same package as that type. No implicit `self`; `p.f()` ≡ `f(p)`. |
 
-### 2.4 Fitur sintaks
+### 2.4 Syntax features
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 21 | Template literal backtick dengan `${expr}`, `expr` wajib `Display`, hasil selalu `Str`. `Unit` ditolak. Multiline verbatim, tanpa auto-dedent. |
-| 22 | **Tagged template**: ``tag`a ${x} b` `` → `tag(parts: List<Str>, values: List<T>)`, `T` konkret di signature static method, setiap `${x}` harus persis `T` tanpa coercion, invariant `parts.len() == values.len() + 1`. Nilai campuran lewat enum user. Tidak ada built-in tag. |
-| 23 | **JSX/XML = literal struct bertipe**, nama tag = nama struct (PascalCase), atribut = named argument, children = children. Bukan UI framework. |
-| 24 | Tidak ada tipe `Dynamic` bawaan. Kebutuhan heterogen diselesaikan dengan `enum Value` biasa di library. |
+| 21 | Backtick template literal with `${expr}`, `expr` must be `Display`, result is always `Str`. `Unit` is rejected. Multiline verbatim, no auto-dedent. |
+| 22 | **Tagged template**: ``tag`a ${x} b` `` → `tag(parts: List<Str>, values: List<T>)`, `T` is concrete in the static method signature, each `${x}` must be exactly `T` without coercion, invariant `parts.len() == values.len() + 1`. Mixed values go through a user enum. No built-in tags. |
+| 23 | **JSX/XML = typed struct literal**, tag name = struct name (PascalCase), attributes = named arguments, children = children. Not a UI framework. |
+| 24 | No built-in `Dynamic` type. Heterogeneous needs are solved with an ordinary `enum Value` in the library. |
 
-### 2.5 Packaging & import
+### 2.5 Packaging & imports
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 25 | Import URL langsung, tanpa config: `import money { Price } "https://raw.githubusercontent.com/..."`. |
-| 26 | Resolusi pertama menulis **commit SHA + checksum** ke `lt.lock`; build berikutnya nol network. |
-| 27 | `lt.lock` **wajib di-commit**. `lt update` untuk refresh. |
-| 28 | Dep di dalam file remote di-resolve relatif ke URL asalnya, dikunci rekursif. |
-| 29 | Tanpa build script, tanpa hook, tanpa kode per-target di package published. |
-| 30 | `lt vendor` untuk build offline/CI. |
+| 25 | Direct URL import, no config: `import money { Price } "https://raw.githubusercontent.com/..."`. |
+| 26 | The first resolution writes the **commit SHA + checksum** to `lt.lock`; subsequent builds are zero network. |
+| 27 | `lt.lock` **must be committed**. `lt update` to refresh. |
+| 28 | Dependencies inside a remote file are resolved relative to their origin URL, locked recursively. |
+| 29 | No build script, no hooks, no per-target code in published packages. |
+| 30 | `lt vendor` for offline/CI builds. |
 
 ### 2.6 Output & runtime
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 31 | **Library-first**: tidak ada `main`. Output per target = paket siap pakai di `out/<target>/` dengan manifest (`package.json`, `pyproject.toml`, `go.mod`). |
-| 32 | Runtime **inline**: satu file `_lingua_rt.<ext>` (Go: `rt.go` dalam package yang sama) per paket output, di-generate sekali. |
-| 33 | Kode user wajib lulus checker native: `tsc --strict`, `ruff` + `mypy --strict`, `go vet` + `gofmt -l` kosong. |
-| 34 | `Int` di TypeScript = `bigint` + `BigInt.asIntN(64, …)`. Strict menang atas keindahan. |
-| 35 | `enum` di Go = tagged struct + type switch, bukan interface + refleksi. |
-| 36 | Generik di Go = type parameter native (Go 1.18+), tanpa erasure/simulasi. |
-| 37 | `Display` di-derive otomatis dan bisa ditimpa lewat fungsi ber-receiver `to_string` (berlaku juga di interpolasi). `Eq`/`Ord` di-derive otomatis dan **tidak bisa ditimpa**. |
+| 31 | **Library-first**: no `main`. Output per target = a ready-to-use package in `out/<target>/` with a manifest (`package.json`, `pyproject.toml`, `go.mod`). |
+| 32 | **Inline** runtime: one file `_lingua_rt.<ext>` (Go: `rt.go` in the same package) per output package, generated once. |
+| 33 | User code must pass the native checkers: `tsc --strict`, `ruff` + `mypy --strict`, `go vet` + empty `gofmt -l`. |
+| 34 | `Int` in TypeScript = `bigint` + `BigInt.asIntN(64, …)`. Strict beats beauty. |
+| 35 | `enum` in Go = tagged struct + type switch, not interface + reflection. |
+| 36 | Generics in Go = native type parameters (Go 1.18+), no erasure/simulation. |
+| 37 | `Display` is derived automatically and can be overridden via a `to_string` receiver function (also applies in interpolation). `Eq`/`Ord` are derived automatically and **cannot be overridden**. |
 
-### 2.7 Proses
+### 2.7 Process
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 38 | Dua lapis test: conformance `.lt` (dijalankan di 3 target, runner native) + golden/IR snapshot (sisi Rust). |
-| 39 | **Tidak boleh merge emitter baru** kalau conformance target itu belum 100% hijau. |
-| 40 | Monorepo: compiler Rust + 3 runtime + conformance suite. |
-| 41 | Publik sejak M1. |
+| 38 | Two layers of testing: `.lt` conformance (run on 3 targets, native runners) + golden/IR snapshots (Rust side). |
+| 39 | **A new emitter must not be merged** if that target's conformance is not 100% green. |
+| 40 | Monorepo: Rust compiler + 3 runtimes + conformance suite. |
+| 41 | Public since M1. |
 
-### 2.8 Package & tipe (v2)
+### 2.8 Package & types (v2)
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 42 | `package` wajib membungkus semua deklarasi; tidak ada deklarasi telanjang, tidak ada nesting; 1..N package per file. |
-| 43 | Package bersifat nominal & file-scoped: tidak bisa di-merge lintas file. Nama package wajib unik per build. |
-| 44 | Identitas nominal = `(package, nama)`. Satu package = satu modul host = satu `ModuleId` internal; satu file dengan 3 package menghasilkan 3 modul output. |
-| 45 | Path berkualifikasi maksimum 3 segmen: `package.{tipe\|fungsi\|binding}`, `package.Type.Variant`. Resolusi segmen pertama: binding lokal → nama hasil destructuring → qualifier package; ambigu = error. |
-| 46 | Nama dalam satu package unik tanpa memandang huruf besar/kecil (syarat output Go yang valid). |
-| 47 | Aturan penamaan **ditegakkan compiler**, bukan hanya didokumentasikan. |
-| 48 | Pseudo-class bawaan menjadi pseudo-package huruf kecil: `math`, `map`, `set`, `json`, `expect`, `str`, `list`, `option`, `result`. |
-| 49 | JSX: tag = nama `struct` (PascalCase); tag huruf kecil = compile error. |
-| 50 | Test: `test "judul" { ... }` sebagai item package; judul unik per package. |
-| 51 | `Eq`/`Ord` tidak bisa ditimpa; `Display` ditimpa lewat fungsi ber-receiver `to_string`, dan interpolasi `${…}` wajib menghormati override itu. |
+| 42 | `package` must wrap all declarations; no bare declarations, no nesting; 1..N packages per file. |
+| 43 | Packages are nominal & file-scoped: they cannot be merged across files. Package names must be unique per build. |
+| 44 | Nominal identity = `(package, name)`. One package = one host module = one internal `ModuleId`; one file with 3 packages produces 3 output modules. |
+| 45 | Qualified paths have at most 3 segments: `package.{type\|function\|binding}`, `package.Type.Variant`. First-segment resolution: local binding → destructuring result name → package qualifier; ambiguous = error. |
+| 46 | Names within a package are unique regardless of letter case (a requirement for valid Go output). |
+| 47 | Naming rules are **enforced by the compiler**, not merely documented. |
+| 48 | Built-in pseudo-classes become lowercase pseudo-packages: `math`, `map`, `set`, `json`, `expect`, `str`, `list`, `option`, `result`. |
+| 49 | JSX: tag = `struct` name (PascalCase); lowercase tag = compile error. |
+| 50 | Tests: `test "title" { ... }` as a package item; title unique per package. |
+| 51 | `Eq`/`Ord` cannot be overridden; `Display` is overridden via a `to_string` receiver function, and `${…}` interpolation must respect that override. |
 
 ---
 
-## 3. Contoh Sintaks (target akhir v1)
+## 3. Syntax Example (v1 target end state)
 
 ```lt
 // src/models/user.lt
@@ -216,7 +216,7 @@ export fn check_all(users: List<User>) -> List<Result<User, Str>> {
 ```
 
 ```lt
-// src/sql.lt  (tagged template: tag = fungsi package-level)
+// src/sql.lt  (tagged template: tag = package-level function)
 package sql
 
 export enum SqlArg {
@@ -230,7 +230,7 @@ export struct Query {
 }
 
 export fn query(parts: List<Str>, values: List<SqlArg>) -> Query {
-  // bagian pembuatan query aman, sesuai strategi library
+  // query construction is safe, per the library strategy
 }
 
 export fn find(id: Int) -> Query {
@@ -239,7 +239,7 @@ export fn find(id: Int) -> Query {
 ```
 
 ```lt
-// src/view.lt  (JSX = literal struct bertipe)
+// src/view.lt  (JSX = typed struct literal)
 package view
 
 import html { Element } "./element.lt"
@@ -253,101 +253,101 @@ export fn render(u: User) -> Element {
 }
 ```
 
-Catatan: nama package di contoh (`models`, `validation`, `sql`, `view`, `html`, `common`) wajib
-unik dalam satu build (§2.8 #43). Contoh deklarasi test ada di §8.
+Note: the package names in the examples (`models`, `validation`, `sql`, `view`, `html`, `common`) must be
+unique within a build (§2.8 #43). An example test declaration is in §8.
 
-Cara pakai:
+Usage:
 
 ```
 $ lt build -t go
 → out/go/go.mod, out/go/rt.go, out/go/user/user.go, ...
-$ cd ../my-service && go get ./...   # package siap di-import
+$ cd ../my-service && go get ./...   # package ready to import
 ```
 
 ---
 
-## 4. Arsitektur Compiler
+## 4. Compiler Architecture
 
 ```
 .lt source
    │
-   ├─ lt-syntax ──────────→ token + AST + span
+   ├─ lt-syntax ──────────→ tokens + AST + span
    │
-   ├─ lt-hir ─────────────→ resolve import, desugar
+   ├─ lt-hir ─────────────→ resolve imports, desugar
    │                        (template, tagged template, JSX, `?`)
    │
-   ├─ lt-typeck ──────────→ semua simpul bertipe final, tanpa inferensi tersisa
+   ├─ lt-typeck ──────────→ all nodes have a final type, no inference left
    │
-   ├─ lt-ir ──────────────→ IR target-neutral (typed tree)
-   │                        └─ dump S-expr stabil (debug + golden test)
+   ├─ lt-ir ──────────────→ target-neutral IR (typed tree)
+   │                        └─ stable S-expr dump (debug + golden test)
    │
-   └─ lt-emit-{ts,py,go} ─→ teks target, emitter murni (IR → String)
+   └─ lt-emit-{ts,py,go} ─→ target text, pure emitter (IR → String)
 ```
 
-**IR wajib.** Tanpa IR, tiga emitter berarti tiga salinan logika semantik; untuk target ke-4 dst. ini mustahil. Dengan IR, logika "apa arti `Result`" ditulis sekali dan setiap emitter hanya menerjemahkan bentuk.
+**IR is mandatory.** Without IR, three emitters mean three copies of the semantic logic; for a 4th target and beyond this is impossible. With IR, the logic of "what `Result` means" is written once and each emitter only translates shapes.
 
-Aturan emitter:
+Emitter rules:
 
-- Fungsi murni `IR -> String`. Tidak menyentuh filesystem/network, tidak menyimpan state global.
-- Urutan emit **deterministik** (map diurutkan berdasarkan key, bukan hash order) supaya golden file stabil.
-- Penamaan output ditentukan di emitter (bukan di parser): `calculate_total` → `calculate_total` (Py/Go), `calculateTotal` (TS).
+- Pure function `IR -> String`. Does not touch the filesystem/network, keeps no global state.
+- **Deterministic** emit order (maps sorted by key, not hash order) so golden files are stable.
+- Output naming is decided in the emitter (not in the parser): `calculate_total` → `calculate_total` (Py/Go), `calculateTotal` (TS).
 
 ---
 
-## 5. Tabel Pemetaan LT → Target
+## 5. LT → Target Mapping Table
 
-| Konstruksi LT | TypeScript | Python | Go |
+| LT construct | TypeScript | Python | Go |
 |---|---|---|---|
-| `Int` (i64 wrap) | `bigint` + `BigInt.asIntN` | `int` + masking `_i64()` | `int64` |
+| `Int` (i64 wrap) | `bigint` + `BigInt.asIntN` | `int` + `_i64()` masking | `int64` |
 | `Float` | `number` | `float` | `float64` |
-| `Str` (code point) | `string` (via `Array.from` untuk index/len) | `str` | `string` + `[]rune` helper |
+| `Str` (code point) | `string` (via `Array.from` for index/len) | `str` | `string` + `[]rune` helper |
 | `Bool` | `boolean` | `bool` | `bool` |
-| `Option<T>` | `Opt<T>` union di `_rt` | `Opt[T]` dataclass | `Opt[T]` struct generik |
-| `Result<T,E>` | `Res<T,E>` union | `Res[T,E]` dataclass | `Res[T,E]` struct generik |
-| `?` (propagasi) | early return `if (isErr(x)) return x` | early return typed | `if r.IsErr() { return r }` |
-| `package` | satu modul per package (`money.ts`) | satu modul per package (`money.py`) | satu direktori package per package (`money/`) |
-| `struct` + fungsi ber-receiver | frozen object + factory + fungsi (method sugar) | `@dataclass(frozen=True)` + method | `struct` + method value receiver |
-| `enum` | discriminated union (`{tag, ...}`) | `@dataclass(frozen=True)` per varian + union type | tagged struct + type switch |
+| `Option<T>` | `Opt<T>` union in `_rt` | `Opt[T]` dataclass | `Opt[T]` generic struct |
+| `Result<T,E>` | `Res<T,E>` union | `Res[T,E]` dataclass | `Res[T,E]` generic struct |
+| `?` (propagation) | early return `if (isErr(x)) return x` | typed early return | `if r.IsErr() { return r }` |
+| `package` | one module per package (`money.ts`) | one module per package (`money.py`) | one package directory per package (`money/`) |
+| `struct` + receiver function | frozen object + factory + functions (method sugar) | `@dataclass(frozen=True)` + methods | `struct` + value receiver methods |
+| `enum` | discriminated union (`{tag, ...}`) | `@dataclass(frozen=True)` per variant + union type | tagged struct + type switch |
 | `List<T>` | `LList<T>` (ReadonlyArray wrapper) | immutable tuple-based class | `LList[T]` slice wrapper (copy-on-write) |
 | `Map<K,V>` | `LMap<K,V>` wrapper | immutable dict wrapper | `LMap[K,V]` map wrapper |
 | `Set<T>` | `LSet<T>` | `frozenset` wrapper | `LSet[T]` |
-| generik | native | `TypeVar` + `Generic` | type parameter native |
+| generics | native | `TypeVar` + `Generic` | native type parameters |
 | `Display` | `toString()` | `__str__` | `String()` |
 | `Eq` | `equals()` (deep) | `__eq__` | `Equal()` |
 | `Ord` | `cmp()` | `__lt__` + `__eq__` | `Compare()` |
 | template `` `a ${x}` `` | template literal / concat | f-string | `fmt.Sprintf` / concat |
-| tagged template | `tag([...parts], [...vals])` dengan `vals` bertipe `T[]` | `tag([...], [...])` dengan `vals` bertipe `List[T]` | `tag(parts, vals)` dengan `vals` bertipe `lt.List[T]` |
-| JSX | konstruktor struct | konstruktor dataclass | struct literal |
-| import URL | tidak berlaku di output (sudah di-flatten) | idem | idem |
-| `test "judul"` | file `*.test.ts` (vitest) | `test_*.py` (pytest) | `*_test.go` (`go test`) |
+| tagged template | `tag([...parts], [...vals])` with `vals` typed `T[]` | `tag([...], [...])` with `vals` typed `List[T]` | `tag(parts, vals)` with `vals` typed `lt.List[T]` |
+| JSX | struct constructor | dataclass constructor | struct literal |
+| URL import | not applicable in output (already flattened) | idem | idem |
+| `test "title"` | `*.test.ts` file (vitest) | `test_*.py` (pytest) | `*_test.go` (`go test`) |
 
-**Catatan risiko pada tabel ini:**
+**Risk notes on this table:**
 
-- `bigint` di TS membuat JSON encode manual dan output kurang familiar — ini konsekuensi langsung dari keputusan i64-wrap.
-- Python butuh masking i64 di setiap operasi aritmetika (`_i64(x)`), yang memperlambat eksekusi. Dapat diterima untuk library logika.
-- `List`/`Map` immutable di Go butuh copy-on-write; alokasi lebih banyak. Terima dulu; optimasi nanti tanpa mengubah semantik.
+- `bigint` in TS makes JSON encoding manual and the output less familiar — this is a direct consequence of the i64-wrap decision.
+- Python needs i64 masking on every arithmetic operation (`_i64(x)`), which slows execution. Acceptable for a logic library.
+- Immutable `List`/`Map` in Go need copy-on-write; more allocation. Accept for now; optimize later without changing semantics.
 
 ---
 
-## 6. Runtime Inline
+## 6. Inline Runtime
 
-Satu file per paket output:
+One file per output package:
 
-| Target | File | Isi |
+| Target | File | Contents |
 |---|---|---|
-| TS | `out/ts/src/_lingua_rt.ts` | `Opt`, `Res`, `LList`, `LMap`, `LSet`, `i64`, helper Display/Eq/Ord |
-| Python | `out/py/lingua_tungga/_rt.py` | `Opt`, `Res`, `LList`, `LMap`, `LSet`, `_i64`, helper |
+| TS | `out/ts/src/_lingua_rt.ts` | `Opt`, `Res`, `LList`, `LMap`, `LSet`, `i64`, Display/Eq/Ord helpers |
+| Python | `out/py/lingua_tungga/_rt.py` | `Opt`, `Res`, `LList`, `LMap`, `LSet`, `_i64`, helpers |
 | Go | `out/go/rt.go` | `Opt[T]`, `Res[T,E]`, `LList[T]`, `LMap[K,V]`, `LSet[T]` |
 
-Sumber runtime ada di `runtimes/{ts,py,go}/` di repo dan di-embed ke binary `lt` lewat `include_str!`. Jadi `lt` adalah satu binary tanpa file pendamping.
+The runtime sources live in `runtimes/{ts,py,go}/` in the repo and are embedded into the `lt` binary via `include_str!`. So `lt` is a single binary with no companion files.
 
-**Kontrak runtime:** nama dan bentuk API di ketiga runtime identik secara semantik. Setiap fungsi runtime punya test conformance sendiri, karena bug di runtime = bug di semua program pengguna.
+**Runtime contract:** API names and shapes are semantically identical across the three runtimes. Every runtime function has its own conformance test, because a bug in the runtime = a bug in every user program.
 
 ---
 
 ## 7. Package & Import
 
-### 7.1 Deklarasi
+### 7.1 Declarations
 
 ```lt
 import money { Price, format } "./wallet/money.lt"
@@ -356,49 +356,49 @@ import money as cash { Price as P } "./wallet/money.lt"
 import post "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
 ```
 
-Tidak ada `lt.toml` yang wajib untuk konsumen. Package **publisher** boleh punya `lt.toml`
-(nama, versi, lisensi) — itu metadata, bukan syarat resolusi.
+There is no `lt.toml` required for consumers. A **publisher** package may have `lt.toml`
+(name, version, license) — that is metadata, not a resolution requirement.
 
-- Import menunjuk **package**, bukan file. Nama package ditulis eksplisit dan diverifikasi ada
-  di file target.
-- Satu file berisi tiga package = tiga baris `import`.
-- Destructuring (`{ … }`) opsional; bila dihilangkan, package diikat sebagai qualifier.
-- Alias (`as`) diizinkan di kualifier dan di nama hasil destructuring.
+- Imports point to a **package**, not a file. The package name is written explicitly and verified to exist
+  in the target file.
+- One file containing three packages = three `import` lines.
+- Destructuring (`{ … }`) is optional; when omitted, the package is bound as a qualifier.
+- Aliases (`as`) are allowed in qualifiers and in destructuring result names.
 
 ### 7.2 Lockfile
 
 ```toml
-# lt.lock — WAJIB di-commit
+# lt.lock — MUST be committed
 [[package]]
 url    = "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
 commit = "8f3c...e2"
 sha256 = "a91b..."
 ```
 
-- Build pertama: fetch → resolve tag/branch → commit SHA → checksum → tulis lock.
-- Build berikutnya: verifikasi checksum, **nol network**.
-- URL menunjuk branch → warning (isinya bisa berubah), tapi lock melindungi.
-- `lt update` = refresh semua atau satu URL.
+- First build: fetch → resolve tag/branch → commit SHA → checksum → write lock.
+- Subsequent builds: verify checksum, **zero network**.
+- URL pointing to a branch → warning (its contents may change), but the lock protects.
+- `lt update` = refresh all or one URL.
 
 ### 7.3 Cache & vendor
 
 - Cache: `~/.cache/lt/<host>/<owner>/<repo>/<sha>/...`
-- `lt vendor` → `vendor/` di proyek, dipakai otomatis kalau ada.
-- Batas keamanan: lock + checksum mencegah **perubahan** diam-diam, bukan mencegah kode jahat. Ini didokumentasikan di README.
+- `lt vendor` → `vendor/` in the project, used automatically if present.
+- Security boundary: lock + checksum prevent silent **changes**, not malicious code. This is documented in the README.
 
-### 7.4 Batasan
+### 7.4 Limits
 
-- Import cycle = compile error (dengan pesan yang menunjukkan siklusnya).
-- Nama package wajib unik per build; dua file dengan nama package sama = compile error.
-- Nama yang di-destructuring harus ada di file target **dan** ber-`export`; nama beda = error.
-- Tidak ada re-export.
-- Path berkualifikasi maksimum 3 segmen (§2.8 #45).
+- Import cycle = compile error (with a message showing the cycle).
+- Package names must be unique per build; two files with the same package name = compile error.
+- Destructured names must exist in the target file **and** be `export`ed; a mismatched name = error.
+- No re-exports.
+- Qualified paths have at most 3 segments (§2.8 #45).
 
 ---
 
-## 8. Strategi Test & Conformance
+## 8. Test & Conformance Strategy
 
-### Lapis 1 — Conformance `.lt`
+### Layer 1 — `.lt` Conformance
 
 ```lt
 // tests/conformance/models/user.lt
@@ -415,165 +415,165 @@ test "none city" {
 }
 ```
 
-`lt test -t ts` → generate `out/ts/tests/*.test.ts` → jalankan `vitest`.
-`lt test -t py` → generate `test_*.py` → jalankan `pytest`.
-`lt test -t go` → generate `*_test.go` → jalankan `go test`.
+`lt test -t ts` → generate `out/ts/tests/*.test.ts` → run `vitest`.
+`lt test -t py` → generate `test_*.py` → run `pytest`.
+`lt test -t go` → generate `*_test.go` → run `go test`.
 
-**Satu file `.lt` = tiga eksekusi.** Inilah bukti "100%".
+**One `.lt` file = three executions.** This is the proof of "100%".
 
-### Lapis 2 — Golden & IR snapshot (Rust)
+### Layer 2 — Golden & IR snapshots (Rust)
 
-- `cargo test` membandingkan output emitter byte-identik dengan snapshot di `tests/golden/<target>/`.
-- Snapshot IR di `tests/golden/ir/`.
-- Regresi terdeteksi tanpa menjalankan 3 runtime.
+- `cargo test` compares emitter output byte-for-byte against snapshots in `tests/golden/<target>/`.
+- IR snapshots in `tests/golden/ir/`.
+- Regressions are detected without running the 3 runtimes.
 
-### Definisi "target selesai"
+### Definition of "target done"
 
-1. Seluruh conformance `.lt` lulus di target itu.
-2. Output lulus `tsc --strict` / `ruff` + `mypy --strict` / `go vet` + `gofmt -l` kosong.
-3. Golden file byte-identik.
-4. Tidak ada fitur yang di-emit diam-diam sebagai "belum didukung" — harus compile error.
+1. All `.lt` conformance tests pass on that target.
+2. Output passes `tsc --strict` / `ruff` + `mypy --strict` / `go vet` + empty `gofmt -l`.
+3. Golden files are byte-identical.
+4. No feature is silently emitted as "not yet supported" — it must be a compile error.
 
 ---
 
-## 9. Status & Urutan Kerja
+## 9. Status & Work Order
 
-Milestone M1–M9 di bawah ini adalah **rencana v1** dan kini hanya bernilai historis: v1 sudah
-dibangun, lalu digantikan oleh desain v2 (`package` + `struct` + fungsi ber-receiver) yang
-mengubah lapisan deklarasi di semua crate. Yang berlaku sekarang adalah tabel status berikut.
+Milestones M1–M9 below are the **v1 plan** and now have only historical value: v1 was
+built, then replaced by the v2 design (`package` + `struct` + receiver functions) which
+changed the declaration layer in all crates. What applies now is the following status table.
 
-| Lapis | Kondisi |
+| Layer | Condition |
 |---|---|
-| `lt-syntax` — lexer, AST, parser, formatter | selesai; 76 test |
-| `lt-hir` — package = modul, checker, privasi, penamaan | selesai; 36 test |
-| `lt-ir` — struct/fungsi/binding/test | selesai |
-| `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` | selesai; emit + golden |
-| `lt-cli` — penamaan output per package | selesai; 19 test |
-| Korpus — conformance, examples, playground, golden | termigrasi ke v2 |
-| Gate lokal (`scripts/check.sh --full`) | hijau: fmt, clippy, 169 test Rust, 45 vitest, 45 pytest + `mypy --strict`, `go test` 13/13, playground 43 kasus + 9 diagnostik |
+| `lt-syntax` — lexer, AST, parser, formatter | done; 76 tests |
+| `lt-hir` — package = module, checker, privacy, naming | done; 36 tests |
+| `lt-ir` — struct/function/binding/test | done |
+| `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` | done; emit + golden |
+| `lt-cli` — output naming per package | done; 19 tests |
+| Corpus — conformance, examples, playground, golden | migrated to v2 |
+| Local gate (`scripts/check.sh --full`) | green: fmt, clippy, 169 Rust tests, 45 vitest, 45 pytest + `mypy --strict`, `go test` 13/13, playground 43 cases + 9 diagnostics |
 
-### Urutan kerja yang tersisa
+### Remaining work order
 
-1. ~~**Keputusan merge.**~~ **Diputuskan 2026-11-27:** di-merge ke `main` sebagai v2 (breaking:
-   `class` hilang, `pub` → `export`, stdlib lowercase, `Ordering` ditolak sebagai tipe).
-2. **Pilot.** Tulis ulang SQL builder di repo pilot sebagai pembuktian bahwa model
-   `package`/`struct` cukup untuk library nyata. Temuan pilot yang menetukan fitur berikutnya.
-3. **Kandidat fitur (belum diputuskan).** `Ordering` di permukaan (butuh konstanta di tiga
-   runtime), pemanggilan builtin berkualifikasi (`list.map(xs, …)`), `enum Value` + `json`,
-   codegen skema eksternal.
+1. ~~**Merge decision.**~~ **Decided 2026-11-27:** merged into `main` as v2 (breaking:
+   `class` gone, `pub` → `export`, lowercase stdlib, `Ordering` rejected as a type).
+2. **Pilot.** Rewrite the SQL builder in the pilot repo as proof that the
+   `package`/`struct` model is enough for a real library. Pilot findings determine the next features.
+3. **Feature candidates (undecided).** `Ordering` in the surface (needs constants in the three
+   runtimes), qualified builtin calls (`list.map(xs, …)`), `enum Value` + `json`,
+   external schema codegen.
 
-### Riwayat v1 (arsip)
+### v1 history (archive)
 
-M1 frontend → M2 HIR/typechecker → M3 IR + emitter TS → M4 conformance TS → M5 Python →
-M6 Go → M7 package manager → M8 polish/playground → M9 distribusi. Semua sudah dikerjakan
-untuk v1; pekerjaan v2 memakai ulang hasilnya (runtime, package manager, playground, distribusi)
-dan hanya mengganti lapisan deklarasi serta emitter.
+M1 frontend → M2 HIR/typechecker → M3 IR + TS emitter → M4 TS conformance → M5 Python →
+M6 Go → M7 package manager → M8 polish/playground → M9 distribution. All were done
+for v1; v2 work reuses their results (runtime, package manager, playground, distribution)
+and only replaces the declaration layer and the emitters.
 
-## 9b. Arah Setelah M9 (diputuskan 2026-11-27)
+## 9b. Direction After M9 (decided 2026-11-27)
 
-Tidak ada pembekuan fitur bahasa. Yang dikunci hanya tiga hal:
+There is no language feature freeze. Only three things are locked:
 
-1. **Pengguna pertama adalah pembuatnya sendiri.** Proyek pilot: SQL builder di repo `gntrees-sql-builder`, ditulis ulang di `.lt` pada branch baru, hanya untuk target TS/Python/Go. `main` di repo itu tetap mempertahankan 15 bahasa yang di-generate cara lama; keduanya tidak disinkronkan.
-2. **Urutan pekerjaan ditentukan temuan pilot**, bukan kelengkapan spec. Backlog tertulis di bawah, dan setiap entri butuh alasan yang bisa ditunjuk.
-3. **Kompatibilitas: tidak ada janji sampai 1.0.** Setelah 1.0, arti fitur yang sudah dirilis dikunci; tambahan masuk versi minor. Sebelum 1.0, perubahan semantik boleh, tetapi harus dicatat di `CHANGELOG.md` dan tercermin di evidence playground.
+1. **The first user is the author himself.** Pilot project: SQL builder in the `gntrees-sql-builder` repo, rewritten in `.lt` on a new branch, for the TS/Python/Go targets only. `main` in that repo keeps the 15 languages generated the old way; the two are not synchronized.
+2. **The work order is determined by pilot findings**, not by spec completeness. The backlog is written below, and every entry needs a rationale that can be pointed to.
+3. **Compatibility: no promise until 1.0.** After 1.0, the meaning of released features is locked; additions go into minor versions. Before 1.0, semantic changes are allowed, but must be recorded in `CHANGELOG.md` and reflected in the playground evidence.
 
-Kandidat fitur (urutan belum final, menunggu bukti pilot): `enum Value` + `Json`, override manual `equals`, pola `match` bertingkat, `Map`/`Set` di permukaan API bila pilot membutuhkannya.
+Feature candidates (order not final, pending pilot evidence): `enum Value` + `Json`, manual `equals` override, nested `match` patterns, `Map`/`Set` in the API surface if the pilot needs them.
 
 ---
 
-## 10. Struktur Repo
+## 10. Repo Structure
 
 ```
 lingua-tungga/
 ├── Cargo.toml                  # workspace
 ├── crates/
-│   ├── lt-syntax/              # lexer, parser, AST, diagnostik
-│   ├── lt-hir/                 # resolve import, desugar, lowering
+│   ├── lt-syntax/              # lexer, parser, AST, diagnostics
+│   ├── lt-hir/                 # import resolution, desugar, lowering
 │   ├── lt-typeck/              # type checker
-│   ├── lt-ir/                  # IR + dump S-expr
+│   ├── lt-ir/                  # IR + S-expr dump
 │   ├── lt-emit-ts/
 │   ├── lt-emit-py/
 │   ├── lt-emit-go/
 │   ├── lt-pkg/                 # lockfile, fetch, checksum, cache, vendor
 │   └── lt-cli/                 # binary `lt`
 ├── runtimes/
-│   ├── ts/                     # di-embed via include_str!
+│   ├── ts/                     # embedded via include_str!
 │   ├── py/
 │   └── go/
 ├── tests/
 │   ├── conformance/            # *.lt
-│   └── golden/{ir,ts,py,go}/   # snapshot
+│   └── golden/{ir,ts,py,go}/   # snapshots
 ├── examples/
 └── docs/
 ```
 
-Dependensi Rust yang direkomendasikan: `rowan` atau AST manual + `logos` (lexer), `ariadne`/`miette` (diagnostik), `insta` (snapshot), `clap` (CLI), `reqwest` + `sha2` (fetch/checksum), `gix` atau shell-out `git`.
+Recommended Rust dependencies: `rowan` or a manual AST + `logos` (lexer), `ariadne`/`miette` (diagnostics), `insta` (snapshots), `clap` (CLI), `reqwest` + `sha2` (fetch/checksum), `gix` or shell-out to `git`.
 
 ---
 
-## 11. Keputusan Mikro — Sudah Dikunci
+## 11. Micro-Decisions — Locked
 
-Diputuskan sebelum M1; detail lengkap di [`docs/spec.md`](docs/spec.md) dan [`docs/grammar.ebnf`](docs/grammar.ebnf).
+Decided before M1; full details in [`docs/spec.md`](docs/spec.md) and [`docs/grammar.ebnf`](docs/grammar.ebnf).
 
-| # | Keputusan |
+| # | Decision |
 |---|---|
-| 1 | `match` ada, wajib exhaustive. Pola: `_`, literal, `None`, `Variant`, `Variant(p, …)`, struct `Point { x, y }` (boleh bersarang), or-pattern `A | B`, dan guard `pat if cond`. |
-| 2 | Lambda `fn(x) => expr`; bentuk blok `fn(x) => { … }`. Bukan `\|x\| …`. |
-| 3 | JSX: nama tag = struct; atribut = named arg; children hanya sah jika struct punya field `children`; self-closing = tanpa children; atribut bernama kata kunci dilarang; tag huruf kecil = error. |
-| 4 | `?` hanya menyilang tipe yang sama: `Option` di fungsi `Option`, `Result` di fungsi `Result`. Tidak boleh campur. |
-| 5 | Escape: `\n \t \r \\ \" \` \$ \u{…}`. Lainnya = compile error. |
-| 6 | Formatter: 2 spasi, 100 kolom, trailing comma multiline, satu baris kosong antar item package, tanpa `;`, idempoten. |
-| 7 | Test: `test "judul" { … }` di dalam package; judul unik per package; tidak diemit oleh `lt build`. |
-| 8 | Output: satu package = satu modul host; nama modul dari nama package; struktur direktori sumber dipertahankan. |
-| 9 | `export` berlaku pada `struct`, `enum`, fungsi, dan binding; default private. |
-| 10 | Tipe/fungsi dari package yang tidak di-import = compile error. Tanpa re-export; alias (`as`) diizinkan pada import. |
-| 11 | `class`, `pub`, `static`, `self` tetap dicadangkan: memakainya menghasilkan error yang menyebut penggantinya. |
+| 1 | `match` exists, must be exhaustive. Patterns: `_`, literals, `None`, `Variant`, `Variant(p, …)`, struct `Point { x, y }` (may be nested), or-pattern `A | B`, and guard `pat if cond`. |
+| 2 | Lambda `fn(x) => expr`; block form `fn(x) => { … }`. Not `\|x\| …`. |
+| 3 | JSX: tag name = struct; attributes = named args; children are valid only if the struct has a `children` field; self-closing = no children; attributes named after keywords are forbidden; lowercase tag = error. |
+| 4 | `?` only crosses the same type: `Option` in an `Option` function, `Result` in a `Result` function. No mixing. |
+| 5 | Escapes: `\n \t \r \\ \" \` \$ \u{…}`. Anything else = compile error. |
+| 6 | Formatter: 2 spaces, 100 columns, trailing comma multiline, one blank line between package items, no `;`, idempotent. |
+| 7 | Tests: `test "title" { … }` inside a package; title unique per package; not emitted by `lt build`. |
+| 8 | Output: one package = one host module; module name from the package name; source directory structure preserved. |
+| 9 | `export` applies to `struct`, `enum`, functions, and bindings; private by default. |
+| 10 | Types/functions from a package that is not imported = compile error. No re-exports; aliases (`as`) are allowed on imports. |
+| 11 | `class`, `pub`, `static`, `self` stay reserved: using them produces an error naming the replacement. |
 
 ---
 
-## 12. Risiko
+## 12. Risks
 
-| Risiko | Dampak | Mitigasi |
+| Risk | Impact | Mitigation |
 |---|---|---|
-| Scope creep ke "bahasa sungguhan" | Proyek tidak pernah selesai | Daftar permanen di §2.1 + aturan no-merge |
-| `bigint` di TS membuat output aneh | Adopsi turun | Dokumentasikan; sediakan helper JSON di runtime |
-| i64 masking di Python lambat | Performa buruk | Batasi pemakaian ke operasi aritmetika; benchmark awal |
-| Go import cycle vs domain model natural | Desain dipaksa | Deteksi dini di typechecker; pesan yang menyarankan penggabungan file |
-| Package per-file vs direktori package Go | Satu file LT berisi 3 package → 3 direktori output; user bisa bingung | Dokumentasikan; `lt build` mencetak peta package → modul |
-| Runtime inline = 3 salinan kode yang harus sinkron | Bug senyap | Conformance test untuk runtime, golden per target |
-| Solo + 3 target | Burnout | Milestone kecil, rilis setelah M4 |
-| URL import = supply chain | Eksekusi kode asing | Lock + checksum + dokumentasi batas keamanan |
-| Stagnasi setelah M6 | Proyek mati | Tetapkan definisi "v1 selesai" = M6, sisanya bonus |
+| Scope creep into a "real language" | The project never finishes | Permanent list in §2.1 + no-merge rule |
+| `bigint` in TS makes output odd | Lower adoption | Document it; provide a JSON helper in the runtime |
+| i64 masking in Python is slow | Poor performance | Limit it to arithmetic operations; early benchmark |
+| Go import cycle vs natural domain model | Design gets forced | Early detection in the typechecker; messages suggesting file merging |
+| Package per file vs Go package directory | One LT file with 3 packages → 3 output directories; users can get confused | Document it; `lt build` prints the package → module map |
+| Inline runtime = 3 copies of code that must stay in sync | Silent bugs | Runtime conformance tests, golden per target |
+| Solo + 3 targets | Burnout | Small milestones, release after M4 |
+| URL imports = supply chain | Execution of foreign code | Lock + checksum + security-boundary documentation |
+| Stagnation after M6 | The project dies | Define "v1 done" = M6, the rest is bonus |
 
 ---
 
-## 13. Yang Perlu Disiapkan (Checklist Pra-Kode)
+## 13. What to Prepare (Pre-Code Checklist)
 
-**Pengetahuan**
-- Rust: cargo workspace, parser/visitor, error handling dengan span (`ariadne`), `insta`.
-- Compiler dasar: lexer, recursive-descent/Pratt, symbol resolution, type checking nominal.
-- Go 1.18+ generics, `gofmt`/`go vet`, test table-driven.
+**Knowledge**
+- Rust: cargo workspace, parser/visitor, error handling with spans (`ariadne`), `insta`.
+- Compiler basics: lexer, recursive-descent/Pratt, symbol resolution, nominal type checking.
+- Go 1.18+ generics, `gofmt`/`go vet`, table-driven tests.
 - TypeScript `--strict`, `bigint`, vitest.
 - Python typing (`Protocol`, `TypeVar`, `dataclass(frozen=True)`, `mypy --strict`), pytest.
-- Git plumbing untuk resolusi tag → commit SHA.
+- Git plumbing for resolving tags → commit SHA.
 
-**Tooling lokal**
+**Local tooling**
 - Rust stable + clippy, Node 20 + pnpm, Python 3.11+ + uv, Go 1.22+, git, gh.
 
-**Aset repo**
-- Repo publik sejak M1, MIT `LICENSE`, `README.md` (positioning §1), `docs/spec.md` kosong yang diisi bertahap per milestone.
-- `tests/conformance/` dibuat sejak M1 walau baru dijalankan di M4.
+**Repo assets**
+- Public repo since M1, MIT `LICENSE`, `README.md` (positioning §1), an empty `docs/spec.md` filled in gradually per milestone.
+- `tests/conformance/` created since M1 even though it only runs at M4.
 
-**Urutan kerja pertama (M1, minggu 1–2)**
-1. `cargo new` workspace + crate `lt-syntax`.
-2. Tulis grammar dalam `docs/grammar.ebnf` sebelum menulis parser.
-3. Tokenizer + test-nya.
-4. Baru parser.
+**First work order (M1, weeks 1–2)**
+1. `cargo new` workspace + `lt-syntax` crate.
+2. Write the grammar in `docs/grammar.ebnf` before writing the parser.
+3. Tokenizer + its tests.
+4. Then the parser.
 
 ---
 
-## 14. Langkah Berikutnya yang Konkret
+## 14. Concrete Next Steps
 
-1. Kunci 10 keputusan mikro di §11 (satu sesi).
-2. Tulis `docs/spec.md` dari §2 + §11.
-3. Mulai M1: grammar EBNF → tokenizer → parser → diagnostik → formatter.
+1. Lock the 10 micro-decisions in §11 (one session).
+2. Write `docs/spec.md` from §2 + §11.
+3. Start M1: EBNF grammar → tokenizer → parser → diagnostics → formatter.

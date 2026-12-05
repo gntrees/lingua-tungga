@@ -5,3 +5,9 @@
 
 # release artifacts
 dist/
+
+# docs build output
+/book
+/docs/assets/playground/
+/docs/assets/gallery/
+/web/playground/node_modules/

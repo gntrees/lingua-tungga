@@ -9,7 +9,7 @@
 #   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish
 #
 # `main` is protected, so the bump cannot land as a direct push. Phase one edits
-# Cargo.toml, CHANGELOG.md, README.md and docs/release.md, moves `## Unreleased`
+# Cargo.toml, CHANGELOG.md, README.md and engineering/release.md, moves `## Unreleased`
 # to `## X.Y.Z — <date>`, runs the local gate, commits on `chore/release-vX.Y.Z`
 # and opens the PR. Phase two runs on `main` after that PR merges: it creates the
 # annotated tag and uploads the artifact. Builds are local; cross-compiling is
@@ -117,7 +117,7 @@ if not dry:
     changelog.write_text(text)
 print(f"CHANGELOG.md     Unreleased -> {version} — {today}")
 
-for name in ("README.md", "docs/release.md"):
+for name in ("README.md", "engineering/release.md"):
     path = pathlib.Path(name)
     text = path.read_text()
     updated, count = re.subn(rf"v{re.escape(old)}\b", f"v{version}", text)
@@ -287,7 +287,7 @@ if [ "$dry_run" -eq 1 ]; then
 fi
 
 git switch -q -c "$branch"
-git add Cargo.toml Cargo.lock CHANGELOG.md README.md docs/release.md
+git add Cargo.toml Cargo.lock CHANGELOG.md README.md engineering/release.md
 for generated in playground/evidence.json playground/usage.json; do
   [ -f "$generated" ] && git add "$generated"
 done

@@ -4,410 +4,410 @@
 
 ### Fixed
 
-- **Fungsi bernama sebagai nilai memakai namanya sendiri**: `apply(inc, 1)` tidak lagi menghasilkan
-  `Apply(inc, …)` di Go, dan di Python/TypeScript referensi lintas package tidak lagi kehilangan
-  prefiks modul maupun prefiks `_` untuk fungsi non-ekspor. Reference fungsi kini punya node IR
-  sendiri sehingga setiap target memakai aturan penamaan yang sama dengan pemanggilan biasa.
-- **Pola `match` yang diemisi ke Python dan Go**: arm catch-all bernama tidak lagi menghasilkan
-  indentasi Python yang salah, dan pola struct di dalam payload enum tidak lagi membaca field langsung
-  dari `any` di Go.
-- **Binding boleh dipakai sebelum dideklarasikan**: binding diperiksa menurut urutan dependensi, jadi
-  `export fn read() -> Int { total }` dengan `let total = base + 1` di bawahnya diketik dengan benar,
-  bukan `Error` yang menyatu dengan tipe apa pun. Siklus inisialisasi kini dilaporkan sebagai error.
-- **Generik `Dict` dan `fn` kini diinstansiasi**: `struct Box<T> { items: Dict<T> }` dan parameter
-  `fn(T) -> T` memakai tipe konkret, sehingga `apply(fn(v: Int) => v + 1, 1)` lolos dan emitter Go
-  tidak lagi mencetak `func(v T) T` di fungsi non-generik.
-- **Lambda di method bawaan punya tipe hasil sendiri**: `?` di dalam `xs.map(fn(x) => …)` tidak lagi
-  diperiksa terhadap tipe hasil fungsi yang membungkusnya, sehingga program yang dulu lolos lalu
-  menghasilkan Go tidak valid kini ditolak di checker.
-- **Fungsi ber-receiver hanya cocok bila tipe receiver-nya cocok**: `Box<Str>.show()` tidak lagi
-  memanggil `fn show(b: Box<Int>)`, dan generik receiver diikat lewat unifikasi parameter pertama
-  (`fn swap<X, Y>(p: Couple<Y, X>)`), bukan zip posisional.
-- **`match` dengan payload wildcard tidak lagi dianggap eksklusif**: `match o { Some(_) => 1 }`
-  atas `Option<Int>` sekarang ditolak dengan `missing None`, bukan diterima lalu panic saat
-  runtime. Arm catch-all bernama (`other => …`) juga tidak lagi menghasilkan type assertion Go
-  pada nilai non-interface.
+- **Named functions used as values use their own name**: `apply(inc, 1)` no longer produces
+  `Apply(inc, …)` in Go, and in Python/TypeScript a cross-package reference no longer loses
+  the module prefix or the `_` prefix for non-exported functions. A function reference now has
+  its own IR node, so every target uses the same naming rules as an ordinary call.
+- **`match` patterns emitted to Python and Go**: a named catch-all arm no longer produces
+  wrong Python indentation, and a struct pattern inside an enum payload no longer reads fields
+  directly from `any` in Go.
+- **Bindings may be used before they are declared**: bindings are checked in dependency order, so
+  `export fn read() -> Int { total }` with `let total = base + 1` below it is typed correctly,
+  not as an `Error` that merges with any type. Initialisation cycles are now reported as an error.
+- **`Dict` and `fn` generics are now instantiated**: `struct Box<T> { items: Dict<T> }` and
+  `fn(T) -> T` parameters use concrete types, so `apply(fn(v: Int) => v + 1, 1)` passes and the Go
+  emitter no longer prints `func(v T) T` in a non-generic function.
+- **Lambdas in built-in methods have their own result type**: `?` inside `xs.map(fn(x) => …)` is no
+  longer checked against the result type of the enclosing function, so a program that used to pass
+  and then produced invalid Go is now rejected by the checker.
+- **Receiver functions only match when the receiver type matches**: `Box<Str>.show()` no longer
+  calls `fn show(b: Box<Int>)`, and receiver generics are bound through unification of the first
+  parameter (`fn swap<X, Y>(p: Couple<Y, X>)`), not positional zip.
+- **`match` with a wildcard payload is no longer considered exclusive**: `match o { Some(_) => 1 }`
+  over `Option<Int>` is now rejected with `missing None`, instead of being accepted and then
+  panicking at runtime. A named catch-all arm (`other => …`) also no longer produces a Go type
+  assertion on a non-interface value.
 
 ## 0.6.1 — 2026-12-02
 
 ### Added
 
-- **LSP: rename field, varian enum, dan alias import**: tabel referensi checker kini mencatat
-  akses field (`p.x`) serta pemakaian varian di nilai dan pola `match`, sehingga `rename` ikut
-  memperbarui deklarasi dan semua pemakaiannya — termasuk nama field yang sama di struct lain
-  yang tidak boleh tersentuh. Alias import (`import lib as l`) diganti secara lokal di berkas itu
-  beserta semua kualifier `l.`.
-- **LSP: `textDocument/documentLink`** membuat import `https://` bisa diklik di editor yang
-  mendukungnya.
-- **`scripts/release.sh` mengurus versi**: menaikkan `Cargo.toml`, memindahkan `## Unreleased`
-  menjadi `## X.Y.Z — tanggal`, memperbarui contoh perintah di `README.md` dan
-  `docs/release.md`, menjalankan gate, lalu commit dan membuat tag annotated. `--dry-run`
-  mencetak rencana tanpa menyentuh berkas; `--publish` sekarang juga push `main` dan tag.
+- **LSP: rename fields, enum variants, and import aliases**: the checker's reference table now
+  records field access (`p.x`) and variant uses in values and `match` patterns, so `rename` also
+  updates the declaration and all its uses — including same-named fields in other structs
+  that must not be touched. An import alias (`import lib as l`) is replaced locally in that file
+  together with every `l.` qualifier.
+- **LSP: `textDocument/documentLink`** makes `https://` imports clickable in editors that
+  support it.
+- **`scripts/release.sh` manages versions**: bumps `Cargo.toml`, moves `## Unreleased`
+  to `## X.Y.Z — date`, updates the example commands in `README.md` and
+  `engineering/release.md`, runs the gate, then commits and creates an annotated tag. `--dry-run`
+  prints the plan without touching files; `--publish` now also pushes `main` and the tag.
 
 ### Fixed
 
-- **Neovim tidak pernah memuat LSP-nya**: berkas ftplugin bernama `lingua_tungga.lua`, sedangkan
-  filetype-nya `lingua-tungga`, jadi Neovim tidak menemukannya dan `lt lsp` tidak pernah start.
-  Nama berkas disesuaikan dan diverifikasi headless dengan Neovim 0.12.7 (filetype terdeteksi,
-  klien terpasang, `prepareRename` menjawab).
+- **Neovim never loaded its LSP**: the ftplugin file was named `lingua_tungga.lua`, while its
+  filetype is `lingua-tungga`, so Neovim did not find it and `lt lsp` never started.
+  The file was renamed and verified headless with Neovim 0.12.7 (filetype detected,
+  client attached, `prepareRename` answers).
 
 ## 0.6.0 — 2026-12-02
 
 ### Added
 
-- **`embed` field dan widening satu langkah**: struct dengan field `embed name: Base`
-  (paling banyak satu, tipenya harus struct) dapat dipakai di posisi yang mengharapkan `Base`.
-  Widening tidak transitif, tidak kovarian, dan tidak menambah field promotion: `users.name`
-  tetap field milik `users`, sedangkan metadata tetap di `users.table_info`. Di IR coercion
-  diturunkan menjadi akses field biasa (`users.tableInfo` / `users.table_info` / `users.TableInfo`)
-  sehingga TypeScript, Python, dan Go tetap statis, tanpa interface atau dispatch dinamis.
-  Konstruksi tetap named-arg dan `Eq`/`Ord`/`Display` mengikuti daftar field biasa.
-  Widening hanya berlaku di posisi yang lowering-nya memproyeksikan field: argumen fungsi,
-  binding beranotasi, `return`, nilai field struct, dan elemen list/dict. Di posisi lain
-  (cabang `if`/`match`, kunci index, `ord.cmp`, nilai tagged template, hasil `fold`, dan tipe
-  error pada `?`) tetap
-  compile error, karena di sana proyeksi tidak bisa disisipkan dan kode host akan salah tipe.
-  Desain: [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
+- **`embed` field and one-step widening**: a struct with an `embed name: Base` field
+  (at most one, whose type must be a struct) can be used in a position that expects `Base`.
+  Widening is not transitive, not covariant, and adds no field promotion: `users.name`
+  remains a field of `users`, while metadata remains at `users.table_info`. In IR the coercion
+  is lowered to an ordinary field access (`users.tableInfo` / `users.table_info` / `users.TableInfo`)
+  so TypeScript, Python, and Go stay static, without interfaces or dynamic dispatch.
+  Construction stays named-arg and `Eq`/`Ord`/`Display` follow the ordinary field list.
+  Widening applies only in positions whose lowering projects a field: function arguments,
+  annotated bindings, `return`, struct field values, and list/dict elements. In other positions
+  (`if`/`match` branches, index keys, `ord.cmp`, tagged-template values, `fold` results, and the
+  error type of `?`) it remains
+  a compile error, because there the projection cannot be inserted and the host code would be mistyped.
+  Design: [`docs/design/struct-subtyping.md`](docs/design/struct-subtyping.md).
 
 ## 0.5.5 — 2026-12-02
 
 ### Added
 
-- **LSP: rename dan quick fix import**: `textDocument/rename` (plus `prepareRename`) mengganti
-  nama deklarasi di seluruh berkas yang memakainya lewat tabel referensi checker — lintas file,
-  aman terhadap shadowing, dan menolak kata kunci serta nama yang melanggar aturan
-  `PascalCase`/`snake_case` dengan pesan galat. `textDocument/codeAction` menawarkan
-  **"Import `X` from `pkg`"** untuk diagnostik `unknown type`, `unknown function`, dan
-  `unknown variable` yang namanya di-`export` modul lain di graf; bila berkas sudah mengimpor
-  modul itu, nama ditambahkan ke daftar di dalam kurung alih-alih menulis baris import kedua
-  (yang akan jadi compile error).
+- **LSP: rename and import quick fix**: `textDocument/rename` (plus `prepareRename`) replaces
+  a declaration's name across every file that uses it through the checker's reference table — cross-file,
+  safe against shadowing, and rejects keywords and names that violate the
+  `PascalCase`/`snake_case` rules with an error message. `textDocument/codeAction` offers
+  **"Import `X` from `pkg`"** for the `unknown type`, `unknown function`, and
+  `unknown variable` diagnostics whose names are `export`ed by another module in the graph; if the file
+  already imports that module, the name is added to the parenthesised list instead of writing a second
+  import line (which would be a compile error).
 
 ## 0.5.4 — 2026-12-02
 
 ### Added
 
 - **LSP: completion, signature help, references, workspace symbol**: completion v1
-  (keyword, parameter/lokal, fungsi/struct/enum/binding modul, varian setelah `Enum.`),
-  signature help dari deklarasi yang di-resolve `Refs`, `textDocument/references` lintas file,
-  dan `workspace/symbol`. Diukur: `lt check` pada file 1.500 baris ≈ 220 ms (termasuk start
-  proses).
-- **LSP: diagnostik tidak lagi memblokir ketikan**: `didChange` menyerahkan pemeriksaan ke satu
-  worker thread dan langsung balik; worker menunggu 150 ms, menggabungkan semua job yang datang
-  (teks terakhir per path menang), lalu memeriksa dan memublikasikan. Frame diserialisasi mutex
-  supaya header `Content-Length` dan body tidak pernah berselang-seling, dan hasil hanya
-  dipakai bila generasi dokumennya cocok. `shutdown`/`exit` mengirim sinyal berhenti dan join.
-  `didOpen` tetap sinkron supaya hover benar sejak file dibuka.
-- **LSP: workspace & editor features**: import di resolve lewat loader overlay (buffer terbuka
-  menang atas disk), `textDocument/formatting` memakai formatter in-process,
-  `textDocument/documentSymbol`, `textDocument/documentHighlight`, dan definisi/highlight
-  berbasis tabel referensi checker (bukan pencocokan nama), sehingga lintas file dan shadowing
-  benar. Harness integrasi `crates/lt-cli/tests/lsp.rs` menjalankan sesi JSON-RPC nyata di CI.
+  (keywords, parameters/locals, module functions/structs/enums/bindings, variants after `Enum.`),
+  signature help from declarations resolved by `Refs`, cross-file `textDocument/references`,
+  and `workspace/symbol`. Measured: `lt check` on a 1,500-line file ≈ 220 ms (including process
+  start).
+- **LSP: diagnostics no longer block typing**: `didChange` hands the check to a single
+  worker thread and returns immediately; the worker waits 150 ms, merges every job that arrives
+  (the last text per path wins), then checks and publishes. Frames are serialised by a mutex
+  so the `Content-Length` header and body are never interleaved, and results are used only
+  when the document generation matches. `shutdown`/`exit` send a stop signal and join.
+  `didOpen` stays synchronous so hover is correct from the moment a file is opened.
+- **LSP: workspace & editor features**: imports are resolved through the loader overlay (an open
+  buffer wins over disk), `textDocument/formatting` uses the in-process formatter,
+  `textDocument/documentSymbol`, `textDocument/documentHighlight`, and definitions/highlights
+  based on the checker's reference table (not name matching), so cross-file and shadowing are
+  correct. The integration harness `crates/lt-cli/tests/lsp.rs` runs a real JSON-RPC session in CI.
 
-- **LSP lebih lengkap**: hover kini mengenali parameter, variabel `for`, binding `match`,
-  parameter lambda, dan hasil destructuring (bukan hanya ekspresi); diagnostik memakai rentang
-  `span` asli sehingga garis bawah tepat pada token, dan dipublikasikan per file.
-- **Highlighting**: query tree-sitter menangkap nama method, field, dan pemanggilan fungsi;
-  grammar TextMate VS Code mewarnai identifier biasa dan akses field (sebelumnya putih).
+- **More complete LSP**: hover now recognises parameters, `for` variables, `match` bindings,
+  lambda parameters, and destructuring results (not just expressions); diagnostics use the original
+  `span` range so the underline lands exactly on the token, and they are published per file.
+- **Highlighting**: tree-sitter queries capture method names, fields, and function calls;
+  the VS Code TextMate grammar colours ordinary identifiers and field access (previously white).
 
-- **Dukungan editor** di `editors/`: grammar tree-sitter
-  (`editors/tree-sitter-lingua-tungga`) dengan query highlight/locals/injections/brackets,
-  paket VS Code (TextMate + LSP client + `lt fmt` + snippet), Zed, Neovim, Helix, dan Emacs
-  (tree-sitter + Eglot). Semua memakai `lt lsp`/`lt fmt` yang sudah ada.
-- **`scripts/grammar-drift.sh`** mem-parse seluruh `*.lt` di repo dengan grammar dan gagal
-  bila ada node `ERROR`, supaya grammar tidak tertinggal dari sintaks compiler.
+- **Editor support** in `editors/`: a tree-sitter grammar
+  (`editors/tree-sitter-lingua-tungga`) with highlight/locals/injections/brackets queries,
+  a VS Code package (TextMate + LSP client + `lt fmt` + snippets), Zed, Neovim, Helix, and Emacs
+  (tree-sitter + Eglot). All of them use the existing `lt lsp`/`lt fmt`.
+- **`scripts/grammar-drift.sh`** parses every `*.lt` in the repo with the grammar and fails
+  on any `ERROR` node, so the grammar cannot fall behind the compiler syntax.
 
 ### Note
 
-- **Status paket editor: belum terverifikasi penuh.** Yang terbukti hanya grammar tree-sitter
-  (generate + drift check + query ter-compile), ekstensi VS Code (ter-compile, ter-package,
-  aktif pada `.lt`, menjalankan `lt lsp`), dan pemuatan grammar di Zed 1.30. Lib Rust Zed belum
-  dimuat lewat UI, dan Neovim/Helix/Emacs belum pernah dijalankan. Rilis ini **tidak** mengklaim
-  dukungan resmi untuk editor tersebut; verifikasi dilacak sebagai issue.
-- Grammar diuji di mesin pengembangan: `tree-sitter generate` berhasil,
-  `scripts/grammar-drift.sh` mem-parse 114 file (1 pengecualian terdokumentasi di
-  `known-failures.txt`), semua query ter-compile, dan grammar TextMate VS Code diuji lewat
-  vscode-textmate. Extension VS Code ter-compile, ter-package, aktif pada file `.lt`, dan
-  menjalankan `lt lsp --stdio`. Zed 1.30 memuat bahasa dan grammar-nya (tanpa error query);
-  server LSP di Zed belum bisa karena butuh extension Rust. Neovim/Helix/Emacs belum
-  dijalankan; langkah verifikasinya ada di `editors/README.md`.
-- **`scripts/grammar-wasm.sh`** membangun grammar ke wasm untuk Zed/Helix, memakai wasi-sdk
-  yang diunduh tree-sitter (workaround `tree-sitter build --wasm` yang gagal di CLI 0.27).
-- **Extension Rust untuk Zed** (`editors/zed/src/lib.rs`): menjawab
-  `language_server_command` dengan `lt lsp`. `scripts/zed-dev-extension.sh` membangun wasm,
-  membuat repo grammar lokal, dan menyiapkan `out/zed-extension` untuk dipasang lewat
-  `zed: install dev extension`. Crate-nya ter-compile; pemuatan lib lewat UI Zed belum
-  diverifikasi (lihat `editors/README.md`).
+- **Editor package status: not fully verified.** What has been proven is only the tree-sitter grammar
+  (generate + drift check + queries compile), the VS Code extension (compiles, packages,
+  activates on `.lt`, runs `lt lsp`), and grammar loading in Zed 1.30. Zed's Rust lib has not
+  been loaded through the UI, and Neovim/Helix/Emacs have never been run. This release does **not** claim
+  official support for those editors; verification is tracked as an issue.
+- The grammar was tested on the development machine: `tree-sitter generate` succeeds,
+  `scripts/grammar-drift.sh` parses 114 files (1 documented exception in
+  `known-failures.txt`), all queries compile, and the VS Code TextMate grammar was tested through
+  vscode-textmate. The VS Code extension compiles, packages, activates on `.lt` files, and
+  runs `lt lsp --stdio`. Zed 1.30 loads the language and its grammar (without query errors);
+  the LSP server in Zed is not yet possible because it requires a Rust extension. Neovim/Helix/Emacs
+  have not been run; the verification steps are in `editors/README.md`.
+- **`scripts/grammar-wasm.sh`** builds the grammar to wasm for Zed/Helix, using the wasi-sdk
+  downloaded by tree-sitter (a workaround for `tree-sitter build --wasm` failing in CLI 0.27).
+- **Rust extension for Zed** (`editors/zed/src/lib.rs`): answers
+  `language_server_command` with `lt lsp`. `scripts/zed-dev-extension.sh` builds the wasm,
+  creates a local grammar repo, and prepares `out/zed-extension` for installation through
+  `zed: install dev extension`. The crate compiles; loading the lib through the Zed UI has not
+  been verified (see `editors/README.md`).
 
 ## 0.5.3 — 2026-11-29
 
 ### Added
 
-- **Pola struct di `match`**: `Point { x, y }` termasuk bersarang
-  (`Tagged { point: Point { x, y } }`); `match` menerima scrutinee struct dan mewajibkan satu
-  arm irrefutable. Conformance `struct_patterns.lt`.
-- **Contoh nyata** `examples/words.lt`: laporan frekuensi kata dengan `Dict`, fungsi kelas
-  satu, `sort_by`, `Value`, dan `json`; salinan conformance `words_case.lt`.
-- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: beban `Map`/`Dict`/sortir/json diukur
-  di tiga target (best of 3).
+- **Struct patterns in `match`**: `Point { x, y }`, including nested ones
+  (`Tagged { point: Point { x, y } }`); `match` accepts a struct scrutinee and requires one
+  irrefutable arm. Conformance `struct_patterns.lt`.
+- **Real-world example** `examples/words.lt`: a word-frequency report with `Dict`, first-class
+  functions, `sort_by`, `Value`, and `json`; a conformance copy `words_case.lt`.
+- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: the cost of `Map`/`Dict`/sort/json measured
+  across three targets (best of 3).
 
 ## 0.5.2 — 2026-11-29
 
 ### Added
 
-- **Snapshot capture**: lambda boleh menangkap `let mut`; nilainya disalin saat lambda
-  dibuat, sehingga mutasi sesudahnya tidak terlihat di dalam lambda.
-- **`lt lsp`**: server LSP minimal di atas stdio — diagnostik (`didOpen`/`didChange` →
-  `publishDiagnostics`), hover tipe, dan goto definisi deklarasi top-level. Import belum
-  di-resolve (satu dokumen diperiksa pada satu waktu).
+- **Snapshot capture**: a lambda may capture a `let mut`; the value is copied when the lambda
+  is created, so later mutations are not visible inside the lambda.
+- **`lt lsp`**: a minimal LSP server over stdio — diagnostics (`didOpen`/`didChange` →
+  `publishDiagnostics`), type hover, and go-to-definition for top-level declarations. Imports are not yet
+  resolved (one document is checked at a time).
 
 ## 0.5.1 — 2026-11-29
 
 ### Added
 
-- **`Pair` + koleksi**: `Pair<A, B>`, serta `List.enumerate()`, `List.zip()`,
-  `Map.entries()`, `Dict.entries()` yang mengembalikan `Pair`/`Entry`.
-- **Destructuring `let`**: `let Point { x, y as vertical } = p`.
+- **`Pair` + collections**: `Pair<A, B>`, plus `List.enumerate()`, `List.zip()`,
+  `Map.entries()`, `Dict.entries()` returning `Pair`/`Entry`.
+- **`let` destructuring**: `let Point { x, y as vertical } = p`.
 
 
 ## 0.5.0 — 2026-11-29
 
 ### Added
 
-- **Indexing**: `xs[i]`, `m[k]`, dan `d["k"]` sebagai lookup parsial yang mengembalikan
-  `Option<T>`; index di luar batas atau key hilang menjadi `None`, dan `Set` tidak bisa
-  di-index. `[` hanya menempel pada ekspresi di baris yang sama.
-- **`pkg.Enum.Variant`** di ekspresi dan pattern, serta **`<pkg.Component />`** di JSX. Prefiks
-  pada pattern kini diverifikasi terhadap enum yang dicocokkan, bukan diabaikan.
-- **`Value` + `json`**: enum prelude `Value` (`Null`, `Bool`, `Int`, `Float`, `Str`,
-  `Array(List<Value>)`, `Object(Dict<Value>)`) yang terlihat tanpa import, plus
-  `json.parse(Str) -> Result<Value, Str>` dan `json.stringify(Value) -> Str`. Bilangan integral
-  tetap `Int`, objek memakai `Dict` sehingga urutan key bertahan, dan float integral dicetak
-  dengan `.0` agar `Int`/`Float` tidak hilang.
-- Statement kini wajib mulai di baris baru; `xs[0]` tidak lagi diam-diam diparse sebagai dua
-  statement.
-- Kasus playground `collections/index`, `types/json`, `modules/qualified` dan conformance
+- **Indexing**: `xs[i]`, `m[k]`, and `d["k"]` as partial lookups that return
+  `Option<T>`; an out-of-bounds index or a missing key becomes `None`, and `Set` cannot
+  be indexed. `[` only attaches to an expression on the same line.
+- **`pkg.Enum.Variant`** in expressions and patterns, plus **`<pkg.Component />`** in JSX. The prefix
+  on a pattern is now verified against the enum being matched, not ignored.
+- **`Value` + `json`**: the prelude enum `Value` (`Null`, `Bool`, `Int`, `Float`, `Str`,
+  `Array(List<Value>)`, `Object(Dict<Value>)`) which is visible without an import, plus
+  `json.parse(Str) -> Result<Value, Str>` and `json.stringify(Value) -> Str`. Integral numbers
+  stay `Int`, objects use `Dict` so key order is preserved, and integral floats are printed
+  with `.0` so `Int`/`Float` do not blur.
+- Statements must now start on a new line; `xs[0]` is no longer silently parsed as two
+  statements.
+- Playground cases `collections/index`, `types/json`, `modules/qualified` and conformance
   `indexing.lt`, `qualified.lt`, `json.lt`.
 
 ### Added
 
-- **Nested patterns**: `Ok(Value.Int(n))`, `Some(Some(x))`, dan pola bertingkat lain kini
-  diterima sampai kedalaman bebas. Exhaustiveness hanya diperiksa di level varian teratas; arm
-  yang tidak cocok jatuh ke arm berikutnya, dan bila tidak ada yang cocok runtime melaporkan
+- **Nested patterns**: `Ok(Value.Int(n))`, `Some(Some(x))`, and other nested patterns are now
+  accepted to arbitrary depth. Exhaustiveness is checked only at the top variant level; an arm
+  that does not match falls through to the next arm, and when nothing matches the runtime reports
   `unreachable`.
-- **`break` / `continue`** sebagai statement, hanya sah di dalam loop terdekat.
-- **`for` atas `Map`/`Dict`** mengiterasi key (`for k in m`), bukan hanya `List`.
-- **`map.from(List<Entry<K, V>>)`** membangun map dalam satu kali sortir; `Entry<K, V>` berasal
-  dari prelude dan terlihat tanpa import.
-- Prelude `value` hanya di-emit bila ada modul yang benar-benar menyebut `Value`/`Entry`
-  (`json.*`/`map.from`), sehingga build yang tidak menyentuhnya tidak berubah.
-- Kasus playground `control/loops` dan `types/nested_match`, conformance
+- **`break` / `continue`** as statements, valid only inside the nearest loop.
+- **`for` over `Map`/`Dict`** iterates keys (`for k in m`), not only `List`.
+- **`map.from(List<Entry<K, V>>)`** builds a map in a single sort; `Entry<K, V>` comes
+  from the prelude and is visible without an import.
+- The `value` prelude is emitted only when a module actually mentions `Value`/`Entry`
+  (`json.*`/`map.from`), so builds that do not touch it are unchanged.
+- Playground cases `control/loops` and `types/nested_match`, conformance
   `control_flow.lt`, `map_from.lt`, `nested_patterns.lt`.
 
 ### Added
 
-- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: beban `Map`/`Dict`/sortir/json
-  diukur di tiga target (best of 3), dengan catatan bahwa angka TS didominasi start
-  `vite-node`.
-- **Contoh nyata** `examples/words.lt`: laporan frekuensi kata memakai `Dict`, fungsi kelas
-  satu, `sort_by`, `Value`, dan `json`. Salinan conformance-nya (`words_case`) ikut dijalankan
-  di tiga target.
-- **Pola struct di `match`**: `Point { x, y }`, termasuk bersarang
-  (`Tagged { point: Point { x, y } }`); `match` menerima scrutinee struct dan mewajibkan satu
-  arm irrefutable. Conformance `struct_patterns.lt`.
-- **`lt lsp`** — server LSP minimal di atas stdio: diagnostik (`didOpen`/`didChange` →
-  `publishDiagnostics`), hover tipe, dan goto definisi untuk deklarasi. Import belum di-resolve
-  (satu dokumen diperiksa pada satu waktu).
-- **Snapshot capture**: lambda kini boleh menangkap `let mut`; nilainya disalin saat lambda
-  dibuat, jadi mutasi sesudahnya tidak terlihat di dalam lambda. Sebelumnya kasus ini ditolak.
+- **Benchmark** `bench/bench.lt` + `scripts/bench.sh`: the cost of `Map`/`Dict`/sort/json
+  measured across three targets (best of 3), with the note that the TS numbers are dominated by
+  `vite-node` startup.
+- **Real-world example** `examples/words.lt`: a word-frequency report using `Dict`, first-class
+  functions, `sort_by`, `Value`, and `json`. Its conformance copy (`words_case`) also runs
+  across the three targets.
+- **Struct patterns in `match`**: `Point { x, y }`, including nested ones
+  (`Tagged { point: Point { x, y } }`); `match` accepts a struct scrutinee and requires one
+  irrefutable arm. Conformance `struct_patterns.lt`.
+- **`lt lsp`** — a minimal LSP server over stdio: diagnostics (`didOpen`/`didChange` →
+  `publishDiagnostics`), type hover, and go-to-definition for declarations. Imports are not yet
+  resolved (one document is checked at a time).
+- **Snapshot capture**: a lambda may now capture a `let mut`; the value is copied when the lambda
+  is created, so later mutations are not visible inside the lambda. Previously this case was rejected.
 - Conformance `closures.lt`.
-- **Destructuring `let`**: `let Point { x, y as py } = p` mengikat field struct; nilainya
-  dievaluasi sekali. Pola struct di `match` belum didukung.
-- **`Pair<A, B>`** di prelude, plus `list.enumerate()`, `list.zip(ys)`, `map.entries()`, dan
-  `dict.entries()`. Runtime menerima konstruktor `Pair` dari modul prelude, jadi tidak ada
-  tipe tuple yang perlu ditambahkan.
+- **`let` destructuring**: `let Point { x, y as py } = p` binds struct fields; the value
+  is evaluated once. Struct patterns in `match` are not supported yet.
+- **`Pair<A, B>`** in the prelude, plus `list.enumerate()`, `list.zip(ys)`, `map.entries()`, and
+  `dict.entries()`. The runtime accepts the `Pair` constructor from the prelude module, so no tuple
+  type needs to be added.
 - Conformance `pairs.lt`.
-- **`list.sort_by(fn(x) => key)`** mengurutkan berdasarkan kunci bebas (kunci tidak boleh fungsi).
-- **`ord.cmp(a, b) -> Ordering`** membuka enum `Ordering` (`Less`, `Equal`, `Greater`) dari prelude
-  untuk dipakai di `match`.
+- **`list.sort_by(fn(x) => key)`** sorts by an arbitrary key (the key may not be a function).
+- **`ord.cmp(a, b) -> Ordering`** exposes the `Ordering` enum (`Less`, `Equal`, `Greater`) from the prelude
+  for use in `match`.
 - Conformance `sort_by.lt`.
-- **Fungsi kelas satu**: tipe `fn(A, B) -> R`, lambda sebagai nilai (`let f = fn(x: Int) => …`),
-  pemanggilan nilai fungsi `f(x)`, parameter lambda boleh dianotasi atau diinferensi dari
-  konteks, dan `?` di dalam lambda kembali dari lambda. Fungsi dilarang di field struct, payload
-  enum, dan di dalam koleksi/Option/Result supaya `Eq`/`Ord` tetap total; fungsi tidak bisa
-  dibandingkan; lambda tidak boleh menangkap `let mut`; fungsi generik tidak bisa jadi nilai.
-- Kasus playground `functions/first_class`, diagnostik `function_in_struct`, dan conformance
+- **First-class functions**: the type `fn(A, B) -> R`, lambdas as values (`let f = fn(x: Int) => …`),
+  calls through a function value `f(x)`, lambda parameters either annotated or inferred from
+  context, and `?` inside a lambda returns from the lambda. Functions are disallowed in struct fields, enum
+  payloads, and inside collections/Option/Result so that `Eq`/`Ord` stay total; functions cannot
+  be compared; lambdas may not capture a `let mut`; generic functions cannot be values.
+- Playground case `functions/first_class`, diagnostic `function_in_struct`, and conformance
   `functions.lt`.
-- **`Str` indexing**: `s[i]` mengembalikan `Option<Str>` berisi satu code point (O(n)).
-- **`for` atas `Set`** mengiterasi elemen dalam urutan `Ord`.
-- **Or-pattern** (`E.A(n) | E.B(n) => …`) dan **guard** (`Some(n) if n > 0 => …`). Setiap
-  alternatif harus mengikat nama dan tipe yang sama; arm berguard tidak dihitung sebagai
-  penutup exhaustiveness.
-- **`json.pretty(Value, Int)`** mencetak JSON berindentasi (`0` = kompak).
-- Kasus conformance `guards.lt`, `str_and_set.lt`, dan `json_pretty.lt`.
+- **`Str` indexing**: `s[i]` returns `Option<Str>` containing one code point (O(n)).
+- **`for` over `Set`** iterates elements in `Ord` order.
+- **Or-patterns** (`E.A(n) | E.B(n) => …`) and **guards** (`Some(n) if n > 0 => …`). Every
+  alternative must bind the same names and types; a guarded arm does not count as
+  closing exhaustiveness.
+- **`json.pretty(Value, Int)`** prints indented JSON (`0` = compact).
+- Conformance cases `guards.lt`, `str_and_set.lt`, and `json_pretty.lt`.
 
 ## 0.4.0 — 2026-11-28
 
 ### Added
 
-- **`Dict<V>`**: map ber-key `Str` dengan literal `["a": 1, "b": 2]` (kosong `[:]`), urutan
-  insertion, duplikat key terakhir-menang tanpa menggeser posisi, dan tujuh method yang
-  bentuknya sama dengan `Map` (`len`, `get`, `insert`, `remove`, `keys`, `values`,
-  `contains_key`). `Eq`-nya tidak peduli urutan sementara `Display` mengikuti urutan penulisan;
-  `cmp`-nya kanonik sehingga `Dict` tetap bisa jadi key `Map`/`Set`.
-- Kasus playground `collections/dict` dan conformance `tests/conformance/dicts.lt`.
+- **`Dict<V>`**: a `Str`-keyed map with the literal `["a": 1, "b": 2]` (empty `[:]`), insertion
+  order, last-wins on duplicate keys without shifting position, and seven methods with the same
+  shape as `Map` (`len`, `get`, `insert`, `remove`, `keys`, `values`,
+  `contains_key`). Its `Eq` ignores order while `Display` follows write order;
+  its `cmp` is canonical so a `Dict` can still be a `Map`/`Set` key.
+- Playground case `collections/dict` and conformance `tests/conformance/dicts.lt`.
 
 ### Fixed
 
-- Dokumen historis (`PLAN.md`, `docs/v2-decisions.md`) diberi penunjuk bahwa sintaks di
-  dalamnya bukan spesifikasi terbaru, dan contoh di spec memakai `map.empty()` (bukan
+- Historical documents (`PLAN.md`, `engineering/v2-decisions.md`) were given a pointer that the syntax
+  in them is not the latest specification, and examples in the spec now use `map.empty()` (not
   `Map.empty()`).
 
 ### Changed
 
-- `List`/`Set`/`Map`/`Dict` kini punya perbandingan leksikografis, menggantikan fallback
-  perbandingan string display yang membuat `[10]` terurut sebelum `[2]`.
-- Tipe hasil inferensi kini diselesaikan setelah body selesai dicek, jadi
-  `map.empty().insert(k, v)` mengemit `LMap<K, V>` yang konkret, bukan `unknown`. Bila
-  inferensi benar-benar kehabisan petunjuk (`let m = map.empty()`), compiler memberi error
-  "cannot infer this type; annotate the binding" alih-alih membiarkan target compiler host
-  yang gagal.
-- `import ()` kosong sekarang error ("an empty import group does nothing; remove it").
-- `Map` lebih cepat: dedup O(n²) menjadi satu lintasan O(n) (sortir adaptif pada array yang
-  hampir terurut membuat `insert`/`remove` praktis linear di TypeScript dan Python), dan
-  `get`/`contains_key` memakai binary search O(log n).
+- `List`/`Set`/`Map`/`Dict` now have lexicographic comparison, replacing the display-string
+  comparison fallback that made `[10]` sort before `[2]`.
+- Inferred result types are now resolved after the body has been checked, so
+  `map.empty().insert(k, v)` emits a concrete `LMap<K, V>`, not `unknown`. If
+  inference truly runs out of hints (`let m = map.empty()`), the compiler reports the error
+  "cannot infer this type; annotate the binding" instead of letting the host compiler target
+  fail.
+- An empty `import ()` is now an error ("an empty import group does nothing; remove it").
+- `Map` is faster: dedup went from O(n²) to a single O(n) pass (adaptive sort on a nearly
+  sorted array makes `insert`/`remove` effectively linear in TypeScript and Python), and
+  `get`/`contains_key` use O(log n) binary search.
 
 ## 0.3.1 — 2026-11-28
 
 ### Added
 
-- Kata kunci kini **soft** di posisi yang sudah pasti nama: setelah `.` semua
-  kata kunci boleh (`b.from`, `b.match`), begitu juga nama field, label,
-  parameter, dan atribut JSX; nama fungsi/`let`/binding/package serta item import
-  menerima `from`, `as`, dan `in`. Jadi `fn from(r: Range)` + `r.from()` sah,
-  `from` juga boleh jadi nama package. Kata kunci lain tetap ditolak dengan
-  pesan yang menyarankan akhiran `_` (mis. `match_`).
+- Keywords are now **soft** in positions that are definitely names: after `.` every
+  keyword is allowed (`b.from`, `b.match`), and likewise field names, labels,
+  parameters, and JSX attributes; function/`let`/binding/package names and import items
+  accept `from`, `as`, and `in`. Thus `fn from(r: Range)` + `r.from()` is valid,
+  and `from` may also be a package name. Other keywords are still rejected with
+  a message suggesting a `_` suffix (e.g. `match_`).
 
 ## 0.3.0 — 2026-11-28 (breaking: import syntax, enum output)
 
 ### Added
 
-- Playground menampilkan **program pemakaian** di bawah output tiap bahasa: untuk
-  setiap target, halaman memuat program yang mengimpor modul hasil emit dan
-  memanggil API-nya, plus stdout nyata dari eksekusi program itu. Program
-  diturunkan dari IR (test di-replay dengan `expect.*` diganti `print`), jadi
-  tidak bisa basi terhadap perubahan API.
-- `lt test --usage` mengemit program pemakaian bersama paket + test.
-- Kasus playground baru bertema fungsi & variabel: `functions/export_fn`,
+- The playground shows a **usage program** below each language's output: for
+  each target, the page contains a program that imports the emitted module and
+  calls its API, plus the actual stdout from running that program. The program
+  is derived from IR (tests are replayed with `expect.*` replaced by `print`), so
+  it cannot go stale against API changes.
+- `lt test --usage` emits a usage program together with the package + tests.
+- New playground cases about functions and variables: `functions/export_fn`,
   `functions/receiver`, `functions/lambda`, `functions/mutual`,
   `functions/generic`, `bindings/export_let`, `bindings/local_let`.
-- Gate baru: kasus executable wajib punya minimal satu deklarasi `export` dan
-  minimal satu blok `test`; `scripts/playground.sh` menjalankan setiap program
-  pemakaian di ketiga target dan menulis `playground/usage.json`.
+- New gate: executable cases must have at least one `export` declaration and
+  at least one `test` block; `scripts/playground.sh` runs every usage program
+  on all three targets and writes `playground/usage.json`.
 
 ### Changed
 
-- Sintaks `import` dipangkas mengikuti Go: `from` dihapus dan path pindah ke
-  belakang (`import money { Price, format } "./wallet/money.lt"`), plus blok
-  `import ( … )` dengan satu entri per baris dan tanpa koma. Nama package tetap
-  ditulis eksplisit dan tetap diverifikasi; destructuring, alias, dan qualifier
-  tidak berubah. `lt fmt` kini mengurutkan import berdasarkan path per blok dan
-  mempertahankan baris kosong sebagai pemisah sub-blok.
-- `import . "path"` (dot import) dan `import _ "path"` (blank import) ditolak
-  dengan pesan khusus; `{}` kosong pada import juga error. Kata kunci `from`
-  tetap dicadangkan walau tidak lagi dipakai.
-- Klarifikasi spec §13: destructuring **tidak** mematikan qualifier — perilaku
-  loader selama ini memang begitu, dokumennya yang salah.
-- Aturan spec §13 yang sebelumnya hanya tertulis di dokumen kini ditegakkan:
-  nama import (qualifier maupun hasil destructuring) yang bentrok dengan
-  deklarasi package itu, atau yang diimpor dua kali, menjadi compile error.
-- Korpus playground (50 kasus) dan seluruh metadata sidecar kini berbahasa Inggris.
-- 24 kasus yang sebelumnya hanya berisi `test` sekarang mengekspor fungsi yang
-  dipanggil oleh test-nya, sehingga panel output tidak lagi kosong.
-- Output `enum` di ketiga backend kini **satu nama per enum**: varian dipanggil
-  sebagai `Shape.Circle(...)` (`Shape.Point` untuk varian tanpa payload), bukan
-  lagi simbol terpisah `Shape_Circle`/`shape_circle`/`ShapeCircle`. Fungsi display
-  per enum dihapus; display dan urutan varian menjadi metadata yang dipakai
-  bersama semua nilai, jadi nilai enum hanya membawa payload.
-  - TypeScript: `export type Shape` + `export const Shape` (dua ruang nama, satu
-    identifier), `lt.VariantMeta` per varian, 3 properti per nilai.
-  - Python: konstruktor menjadi `@staticmethod`/`ClassVar` di dalam kelas enum,
-    `_shape_display` dihapus. Varian tanpa payload tetap berupa nilai (`Shape.Point`).
-  - Go: `lt.Variant` kehilangan field `Display` dan mendapat `Type`; `LtDisplay`
-    merender `Type.Tag(payload)` secara struktural, sehingga `ShapeDisplay` hilang.
-    Konstruktor tetap fungsi package-level karena Go tidak mengizinkan nilai
-    fungsi generik.
+- `import` syntax is trimmed to follow Go: `from` is removed and the path moves to
+  the end (`import money { Price, format } "./wallet/money.lt"`), plus
+  `import ( … )` blocks with one entry per line and no commas. Package names are still
+  written explicitly and still verified; destructuring, aliases, and qualifiers
+  are unchanged. `lt fmt` now sorts imports by path per block and
+  preserves blank lines as sub-block separators.
+- `import . "path"` (dot import) and `import _ "path"` (blank import) are rejected
+  with a dedicated message; an empty `{}` in an import is also an error. The `from` keyword
+  stays reserved even though it is no longer used.
+- Spec §13 clarified: destructuring does **not** disable qualifiers — the
+  loader behaved this way all along; the document was wrong.
+- The spec §13 rule that was previously only written in the document is now enforced:
+  an import name (qualifier or destructured result) that clashes with that package's
+  declaration, or that is imported twice, becomes a compile error.
+- The playground corpus (50 cases) and all sidecar metadata are now in English.
+- The 24 cases that previously contained only `test`s now export the function that
+  their test calls, so the output panel is no longer empty.
+- `enum` output in all three backends is now **one name per enum**: variants are called
+  as `Shape.Circle(...)` (`Shape.Point` for a variant without a payload), no longer
+  as separate symbols `Shape_Circle`/`shape_circle`/`ShapeCircle`. The per-enum display
+  function is removed; display and variant order become metadata shared by all values,
+  so an enum value carries only its payload.
+  - TypeScript: `export type Shape` + `export const Shape` (two namespaces, one
+    identifier), `lt.VariantMeta` per variant, 3 properties per value.
+  - Python: constructors become `@staticmethod`/`ClassVar` inside the enum class,
+    `_shape_display` is removed. A variant without a payload stays a value (`Shape.Point`).
+  - Go: `lt.Variant` loses the `Display` field and gains `Type`; `LtDisplay`
+    renders `Type.Tag(payload)` structurally, so `ShapeDisplay` is gone.
+    Constructors remain package-level functions because Go does not allow generic
+    function values.
 
 ## 0.2.1 — 2026-11-27 (breaking: v2)
 
-Ledger keputusan & alasan: [`docs/v2-decisions.md`](docs/v2-decisions.md). Spesifikasi baru:
+Decision and rationale ledger: [`engineering/v2-decisions.md`](engineering/v2-decisions.md). New specification:
 [`docs/spec.md`](docs/spec.md).
 
 ### Removed
 
-- `class` dihapus. Wadah tunggal sekarang `package`. `class`, `pub`, `static`, dan `self`
-  tetap dicadangkan sebagai kata kunci; memakainya menghasilkan error yang menyebut
-  penggantinya.
-- `test class` dan `test fn` dihapus, diganti `test "judul" { … }` di dalam package.
-- `Expect` sebagai class dihapus, diganti pseudo-package `expect`.
-- Aturan "tidak ada fungsi bebas" dicabut; fungsi package-level kini satu-satunya bentuk kode.
+- `class` is removed. The single container is now `package`. `class`, `pub`, `static`, and `self`
+  stay reserved as keywords; using them produces an error that names
+  their replacement.
+- `test class` and `test fn` are removed, replaced by `test "title" { … }` inside a package.
+- `Expect` as a class is removed, replaced by the pseudo-package `expect`.
+- The "no free functions" rule is revoked; package-level functions are now the only form of code.
 
 ### Added
 
-- `package nama { … }` sebagai unit nominal dan unit import. Satu file boleh berisi lebih dari
-  satu package; satu package = satu modul host = satu direktori package Go.
-- `struct` sebagai tipe data; metode menjadi fungsi ber-receiver eksplisit
-  (`fn len(p: Point)`, dipanggil `p.len()`).
-- `export` sebagai pengganti `pub`, berlaku untuk `struct`, `enum`, fungsi, dan binding.
-- Binding level-package (immutable, eager) yang bisa diakses lewat path (`money.default_currency`).
-- Path berkualifikasi maksimum 3 segmen: `package.Type`, `package.Type.Variant`, `package.fn`.
-- Import package-first dengan destructuring dan alias:
+- `package name { … }` as the nominal unit and the import unit. One file may contain more than
+  one package; one package = one host module = one Go package directory.
+- `struct` as a data type; methods become explicit receiver functions
+  (`fn len(p: Point)`, called as `p.len()`).
+- `export` replaces `pub`, and applies to `struct`, `enum`, functions, and bindings.
+- Package-level bindings (immutable, eager) that can be accessed through a path (`money.default_currency`).
+- Qualified paths of at most 3 segments: `package.Type`, `package.Type.Variant`, `package.fn`.
+- Package-first imports with destructuring and aliases:
   `import money { Price as P } from "./money.lt"`.
 
 ### Changed (breaking)
 
-- Nama package wajib unik per build; dua file dengan nama package sama = compile error.
-- Nama dalam satu package wajib unik tanpa memandang huruf besar/kecil.
-- Aturan penamaan kini benar-benar ditegakkan compiler (sebelumnya hanya didokumentasikan).
-- Shadowing nama import oleh deklarasi lokal = compile error (sebelumnya lokal menang).
-- Nama pseudo-class stdlib menjadi pseudo-package huruf kecil: `math`, `map`, `set`, `json`,
+- Package names must be unique per build; two files with the same package name = compile error.
+- Names within one package must be unique regardless of case.
+- Naming rules are now actually enforced by the compiler (previously only documented).
+- Shadowing an import name with a local declaration = compile error (previously the local won).
+- Stdlib pseudo-class names become lowercase pseudo-packages: `math`, `map`, `set`, `json`,
   `expect`, `str`, `list`, `option`, `result`.
-- `Eq` dan `Ord` tidak bisa ditimpa; hanya `Display` (lewat fungsi ber-receiver `to_string`).
-- Interpolasi `${…}` kini menghormati `to_string` milik user. Sebelumnya override hanya berlaku
-  untuk pemanggilan `.to_string()` eksplisit, berbeda dari yang dijanjikan `docs/spec.md`.
-- JSX: nama tag adalah nama `struct`; tag huruf kecil = compile error.
-- Prefix path pada pola `match` tidak lagi diabaikan diam-diam.
-- Output ditentukan nama package, bukan nama file `.lt`.
+- `Eq` and `Ord` cannot be overridden; only `Display` (through the receiver function `to_string`).
+- `${…}` interpolation now respects the user's `to_string`. Previously the override applied only
+  to explicit `.to_string()` calls, differing from what `docs/spec.md` promised.
+- JSX: the tag name is a `struct` name; a lowercase tag = compile error.
+- A path prefix on a `match` pattern is no longer silently ignored.
+- Output is determined by the package name, not the `.lt` file name.
 
-### Not changed (dan alasannya)
+### Not changed (and why)
 
-- `mut`, assignment, `while`, `for`, `break`, `continue` **dipertahankan**. Menghapusnya menuntut
-  perubahan di lima lapisan, guard kedalaman rekursi di setiap fungsi yang diemit, hilangnya
-  pola early-exit, dan memperlambat output Python — tanpa melayani tujuan menghapus `class`.
-- Nominal typing, tanpa `null`, `Int` = i64 wrapping, `Str` per code point, `Map`/`Set` terurut:
-  semua dipertahankan karena inilah yang membuat paritas tiga target bisa dijamin.
+- `mut`, assignment, `while`, `for`, `break`, `continue` are **kept**. Removing them would demand
+  changes in five layers, recursion-depth guards in every emitted function, the loss of the
+  early-exit pattern, and slower Python output — without serving the goal of removing `class`.
+- Nominal typing, no `null`, `Int` = wrapping i64, `Str` per code point, ordered `Map`/`Set`:
+  all are kept because this is what makes three-target parity guaranteeable.
 
-### Tagged template & enum (sebelumnya di `Unreleased`)
+### Tagged templates & enums (previously under `Unreleased`)
 
 #### Changed (breaking)
 
-- Tagged template sekarang meneruskan `values` dengan tipe statis, bukan hasil
-  `Display`-nya. Signature tag menjadi `(List<Str>, List<T>) -> R`, dan setiap
-  `${expr}` harus persis bertipe `T`. Tidak ada lagi konversi implisit
-  `Display` → `Str` untuk tagged template.
-- Nilai bertipe campuran dinyatakan lewat enum milik user, misalnya
-  `enum SqlArg { I(Int), S(Str) }`, lalu tag memakai `List<SqlArg>`.
-- `${expr}` pada plain template kini benar-benar di-typecheck, dan `Unit`
-  ditolak di posisi interpolasi.
-- `to_string() -> Str` tersedia untuk semua nilai bertipe `Display`. Gunakan
-  ini (atau enum payung) sebagai jalur migrasi tag lama bertipe `List<Str>`.
-  Method `to_string` milik user menang atas versi bawaan.
+- Tagged templates now pass `values` with their static type, not their
+  `Display` result. The tag signature becomes `(List<Str>, List<T>) -> R`, and every
+  `${expr}` must have exactly type `T`. There is no longer an implicit
+  `Display` → `Str` conversion for tagged templates.
+- Mixed-type values are expressed through a user enum, for example
+  `enum SqlArg { I(Int), S(Str) }`, and the tag then takes `List<SqlArg>`.
+- `${expr}` in a plain template is now actually type-checked, and `Unit`
+  is rejected in an interpolation position.
+- `to_string() -> Str` is available for every value of type `Display`. Use
+  this (or an umbrella enum) as the migration path for old tags of type `List<Str>`.
+  A user-defined `to_string` method wins over the built-in version.
 
 #### Fixed
 
-- Interpolasi `${expr}` pada tagged template sebelumnya tidak pernah
-  di-typecheck; variabel tak dikenal atau tipe salah bisa lolos `lt check`.
-- Enum generik menghasilkan Go yang tidak valid ketika payload memakai type
-  parameter. Konstruktor sekarang generik dan call site mengirim type argument
-  eksplisit.
-- Varian nullary pada enum generik menghasilkan `const X<T>` yang ilegal di
-  TypeScript; type parameter dihapus dan nilainya diberi tipe `any`.
+- `${expr}` interpolation in a tagged template was previously never
+  type-checked; unknown variables or wrong types could pass `lt check`.
+- Generic enums produced invalid Go when the payload used a type
+  parameter. Constructors are now generic and call sites send explicit type
+  arguments.
+- A nullary variant on a generic enum produced `const X<T>`, which is illegal in
+  TypeScript; the type parameter is removed and the value is given type `any`.

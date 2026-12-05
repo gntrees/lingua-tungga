@@ -1,57 +1,57 @@
-# Backend Python
+# Python Backend
 
-Target kedua. Status: **v2 — terverifikasi**; `mypy --strict` bersih dan 45 test conformance
-lulus di `pytest`.
+Second target. Status: **v2 — verified**; `mypy --strict` is clean and the full conformance suite
+passes in `pytest`.
 
-## Representasi
+## Representation
 
 | LT | Python |
 |---|---|
-| `Int` (i64) | `int` + `_lt.iadd/isub/imul/idiv/irem/ineg` (mask 64-bit) |
-| `Float` | `float`; pembagian memakai `_lt.fdiv` agar `x / 0.0` = ±inf/NaN |
-| `Str` | `str` (index per code point) |
+| `Int` (i64) | `int` + `_lt.iadd/isub/imul/idiv/irem/ineg` (64-bit mask) |
+| `Float` | `float`; division uses `_lt.fdiv` so `x / 0.0` = ±inf/NaN |
+| `Str` | `str` (indexed per code point) |
 | `Bool` | `bool` |
-| `List<T>` | `_lt.LList` (tuple immutable) |
-| `Map<K,V>` | `_lt.LMap` (entry terurut `cmp`, lookup binary search) |
-| `Dict<V>` | `_lt.LDict` (key `str`, urutan insertion) |
-| `fn(A) -> R` | `Callable[[A], R]`; lambda menjadi `def` bersarang |
-| `Value` | enum prelude `value`; `_lt.json_parse/json_stringify` |
+| `List<T>` | `_lt.LList` (immutable tuple) |
+| `Map<K,V>` | `_lt.LMap` (entries ordered by `cmp`, lookup via binary search) |
+| `Dict<V>` | `_lt.LDict` (`str` keys, insertion order) |
+| `fn(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
+| `Value` | prelude enum `value`; `_lt.json_parse/json_stringify` |
 | `Set<T>` | `_lt.LSet` |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
-| `enum` | `@dataclass(frozen=True)` dengan `tag`/`values`/`order`; varian adalah `Shape.circle(...)` (`@staticmethod`) dan `Shape.Point` (`ClassVar`); display lewat `to_display` |
-| `struct` | `@dataclass(frozen=True)`; field menjadi parameter konstruktor bernama, plus `lt_cmp` dan `to_display`; field `embed` tetap field biasa dan widening menjadi `users.table_info` |
-| fungsi package-level | `def name(...)` (export) / `def _name(...)` (private) |
-| binding package | `name = …` / `_name = …` |
-| `package` | satu modul: `gen/<package>.py` |
-| fungsi ber-receiver | tetap fungsi modul; `p.len()` menjadi `len(p)` saat lowering |
-| `Display` | `_lt.disp(value)`; `to_display` memanggil `to_string` milik package bila ada |
+| `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
+| `struct` | `@dataclass(frozen=True)`; fields become named constructor parameters, plus `lt_cmp` and `to_display`; `embed` fields remain regular fields and widens to `users.table_info` |
+| package-level functions | `def name(...)` (export) / `def _name(...)` (private) |
+| package bindings | `name = …` / `_name = …` |
+| `package` | one module: `gen/<package>.py` |
+| receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |
+| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present |
 | `Eq` / `Ord` | `_lt.eq`, `@dataclass` `__eq__`, `_lt.cmp` |
 | `?` | `if t.tag == "err"/"none": return t` |
-| template | konkatenasi `+ _lt.disp(...)` |
-| tagged template | pemanggilan fungsi package-level dengan `LList[str]` + `LList[T]`; type argument enum generik di-erase ke `Any` |
-| `match` | rantai `if/elif` pada `value.tag` |
-| JSX | pemanggilan konstruktor dengan keyword argument |
-| `expect.eq` dkk | `_lt.expect_equal` / `expect_not_equal` / `expect_true` / `expect_false` |
-| `test "judul"` | `def test_judul() -> None` di `tests/test_<package>.py` |
+| template | concatenation `+ _lt.disp(...)` |
+| tagged template | call to a package-level function with `LList[str]` + `LList[T]`; generic enum type arguments are erased to `Any` |
+| `match` | `if/elif` chain on `value.tag` |
+| JSX | constructor call with keyword arguments |
+| `expect.eq` etc. | `_lt.expect_equal` / `expect_not_equal` / `expect_true` / `expect_false` |
+| `test "title"` | `def test_title() -> None` in `tests/test_<package>.py` |
 
-**Shadowing builtin:** package yang mendeklarasikan fungsi bernama `int`/`str`/`list`/… membuat
-anotasi primitif di modul itu ditulis sebagai `builtins.int` agar `mypy --strict` tetap valid.
+**Builtin shadowing:** a package that declares a function named `int`/`str`/`list`/… makes
+primitive annotations in that module written as `builtins.int` so `mypy --strict` stays valid.
 
-## Struktur paket
+## Package structure
 
 ```
 out/py/
   lt_runtime.py
   pyproject.toml          # pytest: pythonpath=["."], testpaths=["tests"]
   gen/__init__.py
-  gen/<package>.py        # satu modul per package LT
-  gen/<dir>/__init__.py   # untuk package di subdirektori
-  tests/test_<package>.py # hanya dari `lt test`
+  gen/<package>.py        # one module per LT package
+  gen/<dir>/__init__.py   # for packages in subdirectories
+  tests/test_<package>.py # only from `lt test`
 ```
 
-Import antar package: `import gen.models.user as m1`; referensi lintas modul memakai alias itu.
-Helper private tetap bisa dipanggil test lewat `m1._helper`.
+Cross-package imports: `import gen.models.user as m1`; cross-module references use that alias.
+Private helpers can still be called by tests through `m1._helper`.
 
 ## Test
 
@@ -59,14 +59,13 @@ Helper private tetap bisa dipanggil test lewat `m1._helper`.
 lt test -t py tests/conformance/*.lt --out out/conformance --run
 ```
 
-`--run` menjalankan `python3 -m pytest -q`. Script `scripts/conformance-py.sh` membuat virtualenv
-bila belum ada, menjalankan `mypy --strict .`, lalu `pytest`; dependensi hanya dipasang kalau
-belum tersedia.
+`--run` runs `python3 -m pytest -q`. The `scripts/conformance-py.sh` script creates a virtualenv
+if none exists, runs `mypy --strict .`, then `pytest`; dependencies are installed only if
+they are not already available.
 
-## Batasan
+## Limitations
 
-- Type parameter generik dihapus di Python (duck typing); struct/`enum` generik menjadi kelas biasa.
-- Pola `match` bertingkat dan `?` di lambda ditolak di frontend, sama seperti target lain.
-- `Int` di Python tak terbatas; masking hanya pada operasi aritmetika yang di-emit.
-- `json`/`Value` belum ada; `Ordering` belum tersedia di permukaan.
-- Builtin hanya tersedia sebagai receiver (`xs.map(…)`), bukan `list.map(xs, …)`.
+- Generic type parameters are erased in Python (duck typing); generic structs/`enum`s become regular classes.
+- `Int` is unbounded in Python; masking happens only on emitted arithmetic operations.
+- `Ordering` is not exposed on the language surface yet.
+- Builtins are only available as receivers (`xs.map(…)`), not `list.map(xs, …)`.

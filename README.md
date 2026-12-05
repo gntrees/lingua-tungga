@@ -1,120 +1,87 @@
 # Lingua Tungga
 
-Satu sumber untuk logika murni dan model data yang berperilaku **identik** di TypeScript, Python, dan Go.
+One source for pure logic and data models that behave **identically** in TypeScript, Python, and Go.
 
 ```lt
-package money
+package money {
+  export struct Price {
+    amount: Int
+    currency: Str
+  }
 
-export struct Price {
-  amount: Int
-  currency: Str
-}
-
-export fn format(p: Price) -> Str {
-  `${p.amount / 100}.${p.amount % 100} ${p.currency}`
+  export fn format(p: Price) -> Str {
+    `${p.amount / 100}.${p.amount % 100} ${p.currency}`
+  }
 }
 ```
 
-Rilis dibangun lokal, lewat PR dua fase (`./scripts/release.sh v0.7.0` lalu
-`--finish` setelah merge) — lihat [docs/release.md](docs/release.md).
+The same file compiles to three ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
 
-Pasang compiler (tanpa Rust, binary rilis + verifikasi checksum):
+```sh
+lt build -t ts src/money.lt   # -> out/ts
+lt build -t py src/money.lt   # -> out/py
+lt build -t go src/money.lt   # -> out/go
+```
+
+Documentation: **<https://lingua-tungga.gntrees.com/>**
+
+## Install
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# atau kunci versi: LT_VERSION=v0.6.1 ... | bash
-# dari sumber: cargo install --path crates/lt-cli
+# pin a version: LT_VERSION=v0.6.1 ... | bash
+# from source: cargo install --path crates/lt-cli
 ```
 
 ```sh
-lt build -t go      # → out/go, siap di-import proyek Go
-lt build -t py      # → out/py, siap di-import proyek Python
-lt build -t ts      # → out/ts, siap di-import proyek TypeScript
-lt test -t go       # jalankan conformance suite di target Go
+lt check src/                       # resolve imports and type-check the graph
+lt fmt src/                         # canonical formatting (idempotent)
+lt fmt --check src/                 # exit 1 when a file is not formatted
+lt build -t ts examples/library/catalog.lt
+lt test  -t ts tests/conformance/*.lt --out out/conf --run
+lt update examples/validator.lt     # re-resolve URL imports, rewrite lt.lock
+lt vendor examples/validator.lt     # copy locked files into vendor/
+lt lsp                              # LSP over stdio
+lt playground                       # static example gallery -> out/playground
 ```
 
-Hari ini yang sudah bisa dipakai:
+The interactive playground compiles in the browser, without installing anything: **<https://lingua-tungga.gntrees.com/playground.html>**
 
-```sh
-lt check src/                          # resolve import + typecheck seluruh graf
-lt fmt src/                            # format kanonik (idempoten)
-lt fmt --check src/                    # exit 1 kalau ada file belum terformat
-lt ast src/a.lt                        # dump AST untuk debugging
-lt ir src/a.lt                         # dump IR hasil lowering
-lt build -t ts examples/validator.lt   # → out/ts, package TypeScript siap tsc
-lt test  -t ts tests/conformance/*.lt --out out/conf --run   # conformance (vitest)
-lt test  -t py tests/conformance/*.lt --out out/conf --run   # conformance (pytest)
-lt test  -t go tests/conformance/*.lt --out out/conf --run   # conformance (go test)
-lt build -t py examples/validator.lt   # → out/py, package Python
-lt build -t go examples/validator.lt   # → out/go, module Go
+## Not Haxe
 
-lt update examples/validator.lt        # re-resolve URL imports, rewrite lt.lock
-lt vendor examples/validator.lt        # copy locked remote files into vendor/
-```
-
-A static playground for every language rule (60 executable cases + 11 error
-cases), with generated TypeScript/Python/Go and, for each target, a runnable
-calling example plus the values it prints:
-
-```sh
-lt lsp                 # LSP di atas stdio: diagnostik, hover, definisi, referensi,
-                       # completion, signature help, simbol, highlight, formatting,
-                       # rename, dan quick fix import
-lt playground          # → out/playground/index.html, open it directly
-scripts/bench.sh       # runtime benchmark across the three targets
-scripts/playground.sh  # verify 3 targets, record usage stdout + evidence, generate
-```
-
-Lihat [docs/playground.md](docs/playground.md).
-
-URL import: `import user "https://raw.githubusercontent.com/..."` — lihat
-[docs/package-manager.md](docs/package-manager.md). Tutorial lengkap:
-[docs/tutorial.md](docs/tutorial.md); contoh proyek tiga target:
-[`examples/library`](examples/library).
-
-Scripts: `scripts/conformance.sh` (TS), `scripts/conformance-py.sh`,
-`scripts/conformance-go.sh`.
-
-## Bukan Haxe
-
-Lingua Tungga tidak punya runtime sendiri, tidak punya UI, tidak punya `main`, dan tidak punya IO. Outputnya adalah **library** untuk bahasa host. Tujuannya satu: aturan bisnis dan algoritma yang sama, tanpa ditulis tiga kali dan tanpa drift perilaku.
+Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output is a **library** for the host language. The goal is one set of business rules and algorithms, written once, with no behavioral drift between targets.
 
 ## Status
 
 | | |
 |---|---|
-| Fase | M9 — distribusi (CI, rilis binary, installer) |
-| Status | **eksperimental** — belum ada janji kompatibilitas sebelum 1.0 |
-| Bahasa | ekstensi `.lt` |
+| Phase | M9 — distribution (CI, release binaries, installer) |
+| Status | **experimental** — no compatibility promise before 1.0 |
+| Language | `.lt` |
 | Compiler | Rust, binary `lt` |
-| Target | TypeScript ✅, Python ✅, Go ✅ (100% conformance di ketiganya) |
-| Lisensi | MIT |
+| Targets | TypeScript, Python, Go (100% conformance in all three) |
+| License | MIT |
 
-## Dokumen
+## Documentation
 
-- [`PLAN.md`](PLAN.md) — keputusan proyek, arsitektur, milestone, risiko
-- [`docs/spec.md`](docs/spec.md) — spesifikasi bahasa v0.1
-- [`docs/grammar.ebnf`](docs/grammar.ebnf) — grammar formal
-- [`editors/README.md`](editors/README.md) — grammar tree-sitter + paket VS Code, Zed,
-  Neovim, Helix, Emacs
-- [`docs/agent-skills.md`](docs/agent-skills.md) — skill agent yang dipakai saat mengerjakan
-  repo ini, beserta kebijakan modelnya
+- [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples
+- [`docs/spec.md`](docs/spec.md) — language specification v2.0
+- [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
+- [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
+- [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks
+- [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, agent policy)
 
-## Pengembangan
+## Development
 
 ```sh
-./scripts/check.sh          # fmt + clippy + test (yang dijalankan CI tiap push)
-./scripts/check.sh --full   # + conformance tiga target + playground
-./scripts/release.sh v0.6.1 # bump + buka PR rilis (lihat docs/release.md)
+./scripts/check.sh          # fmt + clippy + test (what CI runs on every push)
+./scripts/check.sh --full   # + three-target conformance + playground
+./scripts/release.sh v0.6.1 # bump and open the release PR
+./scripts/docs-build.sh     # build the documentation site and playground
 ```
 
-Pembagian beban: CI per-push hanya ubuntu + target TypeScript; matriks penuh
-(macOS, Windows, Python, Go) hanya saat push ke `main`; playground harian
-terpisah di `nightly.yml`. Semua yang berat bisa dijalankan lokal dengan
-`--full`.
+CI per push runs only Ubuntu and the TypeScript target; the full matrix (macOS, Windows, Python, Go) runs on `main`, and the playground runs nightly. Everything heavy can run locally with `--full`.
 
-Build memakai compiler cache [Kache](docs/kache.md) yang datanya disimpan di drive
-ADATA. `cargo build`/`cargo test` tidak butuh langkah tambahan; untuk CLI Kache
-lihat [docs/kache.md](docs/kache.md).
+Builds use the [Kache](engineering/kache.md) compiler cache. `cargo build` and `cargo test` need no extra step.
 
-Struktur saat ini: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (loader modul, tabel simbol, typechecker), `lt-ir` (typed IR + lowering), `lt-emit-ts`/`lt-emit-py`/`lt-emit-go` (backend + runtime inline), `lt-pkg` (URL import, lockfile, vendor), `lt-playground`, dan `lt-cli` (binary `lt`). Total 213 test Rust + 81 test conformance (32 berkas) di tiga target + 60 kasus playground + 11 kasus diagnostik.
+Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` (backends and inline runtimes), `lt-pkg` (URL imports, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has 217 Rust tests, 81 conformance tests across 32 files and three targets, 60 playground cases, and 11 diagnostic cases.

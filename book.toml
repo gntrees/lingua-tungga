@@ -1,0 +1,17 @@
+[book]
+title = "Lingua Tungga"
+description = "One source for pure logic and data models that behave identically in TypeScript, Python, and Go."
+language = "en"
+authors = ["gntrees"]
+src = "docs"
+
+[build]
+build-dir = "book"
+
+[output.html]
+site-url = "https://lingua-tungga.gntrees.com/"
+git-repository-url = "https://github.com/gntrees/lingua-tungga"
+edit-url-template = "https://github.com/gntrees/lingua-tungga/edit/main/{path}"
+additional-css = ["theme/custom.css"]
+default-theme = "light"
+preferred-dark-theme = "navy"

@@ -1,205 +1,205 @@
-# Lingua Tungga — Spesifikasi Bahasa v2.0
+# Lingua Tungga — Language Specification v2.0
 
-Status: **berlaku** sejak merge v2 ke `main`. Menggantikan v0.1, yang
-terkunci untuk M1–M6. Alasan tiap perubahan ada di [`v2-decisions.md`](./v2-decisions.md).
-Grammar formal: [`grammar.ebnf`](./grammar.ebnf). Rencana proyek: [`../PLAN.md`](../PLAN.md).
+Status: **in effect** since the v2 merge to `main`. Supersedes v0.1, which is
+frozen for M1–M6. The rationale for each change is in [`v2-decisions.md`](../engineering/v2-decisions.md).
+Formal grammar: [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
 
-Perubahan terbesar dari v0.1: **`class` dihapus**. Wadah tunggal adalah `package`; isi package
-adalah `struct`, `enum`, fungsi, dan binding immutable. Metode menjadi fungsi ber-receiver
-eksplisit.
-
----
-
-## 1. Ruang Lingkup
-
-Lingua Tungga adalah bahasa logika murni yang dikompilasi menjadi library TypeScript, Python,
-dan Go.
-
-**Yang ada di v2**
-
-- `package` (namespace nominal, satu file boleh berisi lebih dari satu)
-- `struct` (record nominal) dan `enum` (sum type)
-- Fungsi package-level, termasuk fungsi ber-receiver (pengganti metode)
-- Tipe primitif `Int`, `Float`, `Bool`, `Str`; koleksi `List`, `Map`, `Set`; `Option`, `Result`
-- Generik pada `struct`, `enum`, dan fungsi
-- Binding level-package (immutable)
-- Template literal, tagged template, JSX (literal struct)
-- Import package: path lokal & URL, dengan destructuring dan alias
-- Deklarasi `test` di dalam package
-
-**Yang tidak ada dan tidak akan pernah ada**
-
-`null` bebas, exception sebagai alur normal, inheritance, interface/trait user-defined,
-typeclass, higher-kinded types, shared mutable state, tipe `Dynamic`/`any`, pointer, IO, async,
-concurrency, makro, kode kondisional per-target.
-
-**Yang ditunda**
-
-Codegen skema eksternal, executable/`main`, LSP, target ke-4.
+Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
+contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
+explicit receiver.
 
 ---
 
-## 2. Model Eksekusi
+## 1. Scope
 
-| Aspek | Aturan |
+Lingua Tungga is a pure logic language compiled into TypeScript, Python,
+and Go libraries.
+
+**What exists in v2**
+
+- `package` (nominal namespace; one file may contain more than one)
+- `struct` (nominal record) and `enum` (sum type)
+- Package-level functions, including receiver functions (replacement for methods)
+- Primitive types `Int`, `Float`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
+- Generics on `struct`s, `enum`s, and functions
+- Package-level bindings (immutable)
+- Template literals, tagged templates, JSX (struct literal)
+- Package imports: local paths & URLs, with destructuring and aliases
+- `test` declarations inside a package
+
+**What does not exist and never will**
+
+Unrestricted `null`, exceptions as normal flow, inheritance, user-defined interfaces/traits,
+typeclasses, higher-kinded types, shared mutable state, `Dynamic`/`any` types, pointers, IO, async,
+concurrency, macros, per-target conditional code.
+
+**What is deferred**
+
+External schema codegen, executable/`main`, LSP, a fourth target.
+
+---
+
+## 2. Execution Model
+
+| Aspect | Rule |
 |---|---|
-| Evaluasi | Eager, call-by-value. |
-| Mutabilitas nilai | Semua nilai **immutable**. `mut` hanya boleh pada variabel lokal (`let mut`), tidak pada field, parameter, elemen koleksi, atau binding package. |
-| Mutabilitas lokal | Variabel lokal `let mut` boleh di-assign ulang. Ini satu-satunya bentuk mutasi di bahasa. |
-| Siklus referensi | Mustahil. Nilai tidak bisa merujuk dirinya sendiri; rekursi hanya lewat struktur terbatas (`Option`, `List`). |
-| Global state | Tidak ada global mutable. Binding level-package immutable, dievaluasi eager saat load, dan tidak boleh membentuk siklus inisialisasi. |
-| Urutan evaluasi | Argumen dievaluasi kiri ke kanan. |
-| Short-circuit | `&&` dan `\|\|` short-circuit. |
+| Evaluation | Eager, call-by-value. |
+| Value mutability | All values are **immutable**. `mut` is only allowed on local variables (`let mut`), not on fields, parameters, collection elements, or package bindings. |
+| Local mutability | A local `let mut` variable may be reassigned. This is the only form of mutation in the language. |
+| Reference cycles | Impossible. A value cannot refer to itself; recursion only goes through bounded structures (`Option`, `List`). |
+| Global state | No mutable globals. Package-level bindings are immutable, evaluated eagerly at load, and must not form initialization cycles. |
+| Evaluation order | Arguments are evaluated left to right. |
+| Short-circuit | `&&` and `\|\|` short-circuit. |
 
-Konsekuensi: pemetaan ke Rust/Zig nanti tidak membutuhkan GC, dan `Option`/`List` boleh rekursif
-tanpa takut siklus.
+Consequence: mapping to Rust/Zig later does not require a GC, and `Option`/`List` may be recursive
+without fear of cycles.
 
 ---
 
-## 3. Leksikal
+## 3. Lexical
 
-- Encoding: UTF-8. BOM ditolak.
-- Komentar: `//` sampai akhir baris, `/* ... */` tidak bersarang.
-- Statement dipisah **newline**; titik koma `;` **ditolak**. Ekspresi boleh melanjut ke baris
-  berikutnya hanya jika berada di dalam `(`, `[`, `<`, `{`, atau setelah operator biner.
-- Literal angka: desimal, boleh `_` sebagai pemisah (`1_000_000`). Float wajib punya titik
-  (`1.0`). Tidak ada hex/octal/biner.
+- Encoding: UTF-8. BOM is rejected.
+- Comments: `//` to end of line, `/* ... */` is not nested.
+- Statements are separated by **newline**; semicolons `;` are **rejected**. An expression may
+  continue onto the next line only if it is inside `(`, `[`, `<`, `{`, or after a binary operator.
+- Number literals: decimal, `_` may be used as a separator (`1_000_000`). Floats must have a dot
+  (`1.0`). No hex/octal/binary.
 - Boolean: `true`, `false`.
-- `None` adalah kata kunci literal, bukan identifier.
-- Escape string: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Escape lain =
+- `None` is a literal keyword, not an identifier.
+- String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Any other escape =
   compile error.
-- Indentasi tidak bermakna sintaksis.
-- Statement dipisahkan baris baru: dua statement pada baris yang sama adalah compile error.
+- Indentation has no syntactic meaning.
+- Statements are separated by newlines: two statements on the same line are a compile error.
 
-**Kata kunci v2:** `package`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
+**v2 keywords:** `package`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
 `return`, `if`, `else`, `for`, `in`, `while`, `match`, `import`, `from`, `as`, `true`,
 `false`, `None`, `_`.
 
-**Kata kunci v1 yang dihapus tetap dicadangkan:** `class`, `pub`, `static`, `self`. Memakainya
-menghasilkan error yang menyebut penggantinya (`class` → `package` + `struct`, `pub` → `export`,
-`self` → parameter receiver eksplisit).
+**Removed v1 keywords remain reserved:** `class`, `pub`, `static`, `self`. Using them
+produces an error naming the replacement (`class` → `package` + `struct`, `pub` → `export`,
+`self` → explicit receiver parameter).
 
-**Soft keyword.** Sebuah kata kunci boleh menjadi *nama* bila posisinya sudah pasti nama:
+**Soft keywords.** A keyword may become a *name* when the position is unambiguously a name:
 
-- Setelah `.`, **semua** kata kunci boleh: `b.from`, `b.match`, `b.class`.
-- Nama field, label named argument, parameter, dan atribut JSX boleh **semua** kata kunci, karena
-  posisinya selalu diikuti `:` (atau `=`): `struct Range { from: Int }`, `Range(from: 1)`.
-- Nama fungsi, `let`, binding pola, variabel `for`, assignment target, nama package, serta item
-  dan alias import hanya boleh memakai `from`, `as`, dan `in` — satu-satunya kata kunci yang
-  tidak bisa memulai statement, ekspresi, tipe, atau item. Jadi `fn from(r: Range)` dan
-  `r.from()` sah, sedangkan `fn match(...)` tidak.
-- Nama tipe/struct/enum/varian tidak berubah: wajib `PascalCase`, dan satu-satunya kata kunci
-  kapital adalah `None`.
+- After `.`, **all** keywords are allowed: `b.from`, `b.match`, `b.class`.
+- Field names, named-argument labels, parameters, and JSX attributes may be **any** keyword, because
+  their position is always followed by `:` (or `=`): `struct Range { from: Int }`, `Range(from: 1)`.
+- Function names, `let`, pattern bindings, `for` variables, assignment targets, package names, as
+  well as import items and aliases may only use `from`, `as`, and `in` — the only keywords that
+  cannot start a statement, expression, type, or item. So `fn from(r: Range)` and
+  `r.from()` are valid, whereas `fn match(...)` is not.
+- Type/struct/enum/variant names do not change: they must be `PascalCase`, and the only capitalized
+  keyword is `None`.
 
-Memakai kata kunci terlarang di posisi nama menghasilkan error yang menyarankan akhiran `_`
-(mis. `` `match` is a keyword; rename it to `match_` ``). Emitter host meng-angle nama itu bila
-bahasa target membutuhkannya: field `from` menjadi `from` di TypeScript, `from_` di Python, dan
-`From` di Go.
+Using a forbidden keyword in a name position produces an error suggesting a trailing `_`
+(e.g. `` `match` is a keyword; rename it to `match_` ``). The host emitter mangles that name when
+the target language requires it: the field `from` becomes `from` in TypeScript, `from_` in Python, and
+`From` in Go.
 
 ---
 
-## 4. Penamaan & Formatting
+## 4. Naming & Formatting
 
-Compiler **menolak** pelanggaran penamaan (bukan warning). Aturan ini ditegakkan, bukan sekadar
-didokumentasikan.
+The compiler **rejects** naming violations (not a warning). These rules are enforced, not merely
+documented.
 
-| Entitas | Gaya |
+| Entity | Style |
 |---|---|
-| `struct`, `enum`, varian enum | `PascalCase` |
-| fungsi, field, parameter, variabel lokal, binding package | `snake_case` |
-| nama package | `lowercase_snake_case` (`[a-z][a-z0-9_]*`) |
-| nama file | `snake_case.lt` |
-| judul test | string literal bebas; tidak ada aturan gaya |
+| `struct`, `enum`, enum variants | `PascalCase` |
+| functions, fields, parameters, local variables, package bindings | `snake_case` |
+| package names | `lowercase_snake_case` (`[a-z][a-z0-9_]*`) |
+| file names | `snake_case.lt` |
+| test titles | free-form string literal; no style rule |
 
-**Keunikan case-insensitive:** dalam satu package, dua nama tidak boleh sama tanpa memandang
-huruf besar/kecil (`Format` dan `format` tidak boleh hidup berdampingan). Alasannya pemetaan ke
-Go: fungsi `format` menjadi `Format`, yang akan bertabrakan dengan `struct Format`.
+**Case-insensitive uniqueness:** within one package, two names must not be equal regardless of
+letter case (`Format` and `format` cannot coexist). The reason is the mapping to
+Go: the function `format` becomes `Format`, which would collide with `struct Format`.
 
-Formatter (`lt fmt`) menghasilkan bentuk kanonik:
+The formatter (`lt fmt`) produces the canonical form:
 
-- Indentasi 2 spasi, tanpa tab.
-- Lebar maksimum 100 kolom; container yang melebihi batas dipecah satu item per baris.
-- Trailing comma pada argumen/list yang multiline.
-- Satu baris kosong antar item package; varian enum ditulis rapat.
-- Import diurutkan berdasarkan path. Beberapa entri `import` yang berdampingan
-  membentuk satu blok yang diurutkan; baris kosong memisahkan sub-blok dan
-  masing-masing diurutkan sendiri. Entri di dalam `import ( … )` tetap berada di
-  bloknya, satu per baris.
-- Beberapa blok `package` dalam satu file dipisah **satu baris kosong**, dan urutannya
-  dipertahankan seperti di sumber (formatter tidak mengurutkan ulang package).
-- Kurung kurawal selalu di baris yang sama dengan header (`fn f() {`).
-- Body kosong ditulis `{}`.
-- Baris kosong berlebih dikolaps menjadi satu.
+- 2-space indentation, no tabs.
+- Maximum width 100 columns; containers exceeding the limit are split one item per line.
+- Trailing commas on multiline arguments/lists.
+- One blank line between package items; enum variants are written tightly.
+- Imports are sorted by path. Multiple adjacent `import` entries
+  form one sorted block; blank lines separate sub-blocks and
+  each is sorted independently. Entries inside `import ( … )` remain in
+  their block, one per line.
+- Multiple `package` blocks in one file are separated by **one blank line**, and their order
+  is preserved as in the source (the formatter does not reorder packages).
+- Braces are always on the same line as the header (`fn f() {`).
+- Empty bodies are written `{}`.
+- Excess blank lines are collapsed into one.
 
-`lt fmt` wajib idempoten: `fmt(fmt(x)) == fmt(x)`.
+`lt fmt` must be idempotent: `fmt(fmt(x)) == fmt(x)`.
 
-**Komentar:** `lt fmt` mempertahankan komentar dan idempoten dengan komentar.
+**Comments:** `lt fmt` preserves comments and is idempotent with comments.
 
-- Komentar `//` dan `/* ... */` ditempelkan ke konstruk berikutnya di dalam body yang sama
-  (file, package, block, atau `match`). Komentar setelah konstruk terakhir dicetak sebelum `}`
-  penutup.
-- Komentar **inline** (berbagi baris dengan kode, mis. `x: Int // note`) ditolak dengan pesan
-  jelas; pindahkan ke baris sendiri.
-- `/* ... */` dinormalkan ke bentuk `/*`, ` * ...`, ` */`. `///` dipertahankan.
-- Komentar di dalam ekspresi (mis. di antara argumen) ikut menempel ke konstruk berikutnya/akhir
-  body; urutannya dipertahankan tetapi posisi horizontal bisa berpindah.
+- `//` and `/* ... */` comments are attached to the next construct in the same body
+  (file, package, block, or `match`). Comments after the last construct are printed before the
+  closing `}`.
+- **Inline** comments (sharing a line with code, e.g. `x: Int // note`) are rejected with a
+  clear message; move them to their own line.
+- `/* ... */` is normalized to the form `/*`, ` * ...`, ` */`. `///` is preserved.
+- Comments inside expressions (e.g. between arguments) also attach to the next construct/end of
+  the body; their order is preserved but their horizontal position may shift.
 
 ---
 
-## 5. Tipe
+## 5. Types
 
-### 5.1 Primitif
+### 5.1 Primitives
 
-| Tipe | Semantik |
+| Type | Semantics |
 |---|---|
 | `Int` | i64, two's complement, **overflow wrapping**. |
-| `Float` | f64 IEEE-754. `NaN` ada; `NaN != NaN`. |
+| `Float` | f64 IEEE-754. `NaN` exists; `NaN != NaN`. |
 | `Bool` | `true`/`false`. |
-| `Str` | Immutable, urutan **Unicode code point** (bukan byte, bukan grapheme cluster). `len()` = jumlah code point. |
+| `Str` | Immutable, **Unicode code point** order (not bytes, not grapheme clusters). `len()` = number of code points. |
 
-Tidak ada konversi implisit `Int` ↔ `Float`. `1 + 1.0` = compile error.
+There is no implicit `Int` ↔ `Float` conversion. `1 + 1.0` = compile error.
 
-### 5.2 Koleksi
+### 5.2 Collections
 
-| Tipe | Catatan |
+| Type | Notes |
 |---|---|
-| `List<T>` | Urut, immutable. Operasi mengembalikan list baru. Literal: `[1, 2]`. |
-| `Map<K, V>` | Key wajib punya `Eq` + `Ord`. Urutan iterasi = urutan key terurut (`Ord`), **bukan** insertion/hash order — agar output deterministik dan sama di semua target. Tidak punya literal; bangun dari `map.empty()`. Pencarian key memakai binary search dan duplikat dibuang dalam satu lintasan setelah sortir. |
-| `Dict<V>` | Key selalu `Str`, urutan iterasi = **urutan insertion** (`Dict` tidak punya `Ord` yang terlihat; `cmp`-nya kanonik agar `Eq ⇔ cmp == 0`). Literal: `["a": 1, "b": 2]`, kosong `[:]`. |
-| `Set<T>` | Sama seperti `Map`, elemen terurut. |
+| `List<T>` | Ordered, immutable. Operations return a new list. Literal: `[1, 2]`. |
+| `Map<K, V>` | Keys must have `Eq` + `Ord`. Iteration order = sorted key order (`Ord`), **not** insertion/hash order — so output is deterministic and identical across all targets. No literal; build from `map.empty()`. Key lookup uses binary search and duplicates are discarded in one pass after sorting. |
+| `Dict<V>` | Key is always `Str`, iteration order = **insertion order** (`Dict` has no visible `Ord`; its `cmp` is canonical so that `Eq ⇔ cmp == 0`). Literal: `["a": 1, "b": 2]`, empty `[:]`. |
+| `Set<T>` | Like `Map`, elements sorted. |
 
-Indexing: `xs[i]`, `s[i]`, `m[k]`, dan `d["k"]` adalah lookup parsial dan selalu
-mengembalikan `Option<T>`; index di luar batas atau key yang hilang menjadi `None` (bukan
-panic). Untuk `Str`, index menghitung code point dan berbiaya O(n). `Set` tidak bisa di-index. `[` hanya menempel pada ekspresi di baris yang sama — `xs` lalu `[0]` di baris
-berikutnya adalah dua statement.
+Indexing: `xs[i]`, `s[i]`, `m[k]`, and `d["k"]` are partial lookups and always
+return `Option<T>`; an out-of-bounds index or a missing key becomes `None` (not a
+panic). For `Str`, indexing counts code points and costs O(n). `Set` cannot be indexed. `[` only attaches to an expression on the same line — `xs` followed by `[0]` on the
+next line is two statements.
 
-`Dict` tidak peduli urutan saat dibandingkan (`["a": 1, "b": 2]` = `["b": 2, "a": 1]`), tetapi
-`Display`-nya mengikuti urutan penulisan. `keys()`/`values()` juga mengikuti urutan itu.
-Meng-`insert` key yang sudah ada mempertahankan posisinya dan menimpa nilainya.
+`Dict` ignores order when compared (`["a": 1, "b": 2]` = `["b": 2, "a": 1]`), but
+its `Display` follows insertion order. `keys()`/`values()` also follow that order.
+Inserting an existing key preserves its position and overwrites its value.
 
-`map.from(entries)` membangun `Map<K, V>` dalam satu kali sortir dari `List<Entry<K, V>>`;
-`Entry<K, V> { key: K, value: V }` berasal dari prelude dan terlihat tanpa import.
+`map.from(entries)` builds a `Map<K, V>` with a single sort from `List<Entry<K, V>>`;
+`Entry<K, V> { key: K, value: V }` comes from the prelude and is visible without import.
 
 ### 5.3 Option & Result
 
 ```lt
-Option<T>    // varian: Some(T) | None
-Result<T, E> // varian: Ok(T) | Err(E)
+Option<T>    // variants: Some(T) | None
+Result<T, E> // variants: Ok(T) | Err(E)
 ```
 
-Sugar: `T?` = `Option<T>`. `Some`, `None`, `Ok`, `Err` tersedia tanpa import.
+Sugar: `T?` = `Option<T>`. `Some`, `None`, `Ok`, `Err` are available without import.
 
 ### 5.4 Nominal typing
 
-Dua `struct` dengan field identik tetap tipe berbeda. Demikian pula `struct` dan `enum`. Assign
-antar keduanya = compile error. Tidak ada structural typing.
+Two `struct`s with identical fields are still different types. Likewise a `struct` and an `enum`.
+Assigning between them = compile error. There is no structural typing.
 
-Identitas nominal adalah pasangan **(package, nama)**, bukan sekadar nama: `money.Price` dan
-`user.Price` adalah dua tipe berbeda.
+Nominal identity is the pair **(package, name)**, not just the name: `money.Price` and
+`user.Price` are two different types.
 
-#### 5.4a Widening lewat `embed`
+#### 5.4a Widening through `embed`
 
-Satu-satunya pengecualian nominal adalah field yang ditandai `embed`:
+The only exception to nominal typing is a field marked `embed`:
 
 ```lt
 export struct TableInfo {
@@ -214,86 +214,86 @@ export struct UsersTable {
 }
 ```
 
-- `UsersTable` dapat dipakai di posisi yang mengharapkan `TableInfo` — sebagai argumen fungsi,
-  nilai `return`, binding beranotasi, nilai field struct, atau elemen list/dict — karena field
-  `table_info` bertipe tepat `TableInfo`.
-- Relasi ini **satu langkah** dan hanya lewat field `embed`: `C` yang meng-embed `D` tidak
-  otomatis dapat dipakai sebagai tipe yang di-embed `D`. Tidak ada covariance untuk
+- `UsersTable` can be used in positions expecting `TableInfo` — as a function argument,
+  a `return` value, an annotated binding, a struct field value, or a list/dict element — because the
+  `table_info` field has exactly type `TableInfo`.
+- This relation is **one step** and only through the `embed` field: a `C` that embeds `D` cannot
+  automatically be used as a type embedded by `D`. There is no covariance for
   `List`/`Map`/`Dict`/`Option`/`Result`.
-- Widening tidak berlaku untuk parameter generik yang masih berupa variabel inferensi; beri
-  parameter itu tipe konkret `Base` bila ingin menerima derived.
-- Field `embed` tetap field biasa: wajib diisi named-arg saat konstruksi, ikut serta dalam
-  `Eq`/`Ord`/`Display`, dan dibaca sebagai `users.table_info` — **bukan** field yang dipromosikan.
-  Jadi `users.name` selalu field milik `UsersTable`, bukan `TableInfo.name`.
-- Paling banyak satu field `embed` per struct, dan tipenya harus struct (bukan enum, primitif,
-  koleksi, atau parameter tipe). Siklus embed = compile error.
-- Nama field `embed` dipilih penulis seperti field biasa dan harus unik di struct itu. Karena
-  marker `embed` (bukan namanya) yang membawa relasi widening, generator dapat memilih nama
-  bebas yang tidak bertabrakan dengan kolom apa pun; kolom bernama `embed` tetap sah ditulis
+- Widening does not apply to generic parameters that are still inference variables; give
+  such a parameter the concrete type `Base` if you want to accept a derived type.
+- An `embed` field remains an ordinary field: it must be filled by named argument at construction, participates in
+  `Eq`/`Ord`/`Display`, and is read as `users.table_info` — **not** a promoted field.
+  So `users.name` is always a field of `UsersTable`, not `TableInfo.name`.
+- At most one `embed` field per struct, and its type must be a struct (not an enum, primitive,
+  collection, or type parameter). Embed cycles = compile error.
+- The name of the `embed` field is chosen by the author like an ordinary field and must be unique in that struct. Because
+  the `embed` marker (not its name) carries the widening relation, the generator may choose any
+  name that does not collide with any column; a column named `embed` can still be written
   `embed: Str`.
 
 
 
-### 5.4b Fungsi sebagai nilai
+### 5.4b Functions as values
 
-Tipe fungsi ditulis `fn(A, B) -> R`. Lambda `fn(x: Int) => x + 1` (atau `fn(x) => …` bila tipenya
-dapat diinferensi dari konteks) menghasilkan nilai bertipe fungsi, dan nilai itu bisa disimpan di
-`let`, parameter, hasil fungsi, atau binding package serta dipanggil seperti `f(x)`.
+Function types are written `fn(A, B) -> R`. The lambda `fn(x: Int) => x + 1` (or `fn(x) => …` when the type
+can be inferred from context) produces a value of function type, and that value can be stored in a
+`let`, parameter, function result, or package binding and called as `f(x)`.
 
-Batasan yang menjaga `Eq`/`Ord` tetap total:
+Restrictions that keep `Eq`/`Ord` total:
 
-- Fungsi **tidak boleh** disimpan di field struct, payload enum, atau di dalam
+- Functions **must not** be stored in struct fields, enum payloads, or inside
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
-- Fungsi tidak bisa dibandingkan (`==`, `<`) maupun `to_string`-kan.
-- Lambda menangkap **nilai** pada saat lambda dibuat, termasuk `let mut`: perubahan setelahnya
-  tidak terlihat di dalam lambda, dan mutasi di dalam lambda tidak bocor keluar.
-- Fungsi generik tidak bisa dipakai sebagai nilai; bungkus dalam lambda konkret.
-- `?` di dalam lambda mengembalikan dari lambda, dan tipe hasil lambda yang menentukan.
+- Functions cannot be compared (`==`, `<`) or `to_string`-ed.
+- A lambda captures **values** at the time the lambda is created, including `let mut`: later changes
+  are invisible inside the lambda, and mutations inside the lambda do not leak out.
+- Generic functions cannot be used as values; wrap them in a concrete lambda.
+- `?` inside a lambda returns from the lambda, and the lambda's result type determines it.
 
-### 5.5 Generik
+### 5.5 Generics
 
-- Hanya pada `struct`, `enum`, dan fungsi.
-- Constraint hanya trait bawaan: `Eq`, `Ord`, `Display`. `Map<K, V>` mensyaratkan
+- Only on `struct`s, `enum`s, and functions.
+- Constraints are only built-in traits: `Eq`, `Ord`, `Display`. `Map<K, V>` requires
   `K: Eq + Ord`.
-- Tanpa higher-kinded types, tanpa associated types, tanpa default type parameter.
+- No higher-kinded types, no associated types, no default type parameters.
 
 ---
 
-## 6. Deklarasi
+## 6. Declarations
 
 ### 6.1 Package
 
 ```lt
 // src/money.lt
-package money
+package money {
+  export struct Price {
+    amount: Int
+    currency: Str
+  }
 
-export struct Price {
-  amount: Int
-  currency: Str
+  export fn format(p: Price) -> Str {
+    `${p.amount / 100}.${p.amount % 100} ${p.currency}`
+  }
+
+  fn helper() -> Int { 0 }   // private: cannot be imported by another package
 }
-
-export fn format(p: Price) -> Str {
-  `${p.amount / 100}.${p.amount % 100} ${p.currency}`
-}
-
-fn helper() -> Int { 0 }   // private: tidak bisa di-import package lain
 ```
 
-Aturan:
+Rules:
 
-- `package` **wajib** membungkus semua deklarasi. Tidak ada deklarasi telanjang di top-level
-  file, dan tidak ada `package` bersarang.
-- Satu file boleh berisi 1..N blok `package`; tiap blok independen.
-- Package bersifat **file-scoped**: dua file yang sama-sama menulis `package money` adalah dua
-  deklarasi berbeda, dan karena nama wajib unik per build, itu **compile error**.
-- Nama package harus unik dalam satu build (seluruh graf import). Identitas tipe adalah
-  `(package, nama)`.
-- Isi package: `struct`, `enum`, fungsi, binding `let`, dan `test`. Tidak ada kelas, tidak ada
-  method di dalam tipe.
-- Visibilitas ditentukan `export` per-deklarasi; default private (hanya terlihat di package itu).
-  Aturan ini berlaku untuk **semua** jalan pemanggilan: nama polos, path berkualifikasi, dan sugar
-  receiver `p.f()` — fungsi private tidak bisa dipanggil dari package lain lewat jalur mana pun.
-- Binding level-package immutable, dievaluasi eager, dan tidak boleh membentuk siklus.
+- `package` is **required** to wrap all declarations. There are no bare declarations at file top level,
+  and no nested `package`.
+- One file may contain 1..N `package` blocks; each block is independent.
+- Packages are **file-scoped**: two files both writing `package money` are two
+  different declarations, and since names must be unique per build, that is a **compile error**.
+- Package names must be unique within one build (the entire import graph). Type identity is
+  `(package, name)`.
+- Package contents: `struct`s, `enum`s, functions, `let` bindings, and `test`s. No classes, no
+  methods inside types.
+- Visibility is determined by per-declaration `export`; default private (visible only in that package).
+  This rule applies to **every** call path: bare names, qualified paths, and receiver sugar
+  `p.f()` — a private function cannot be called from another package through any path.
+- Package-level bindings are immutable, evaluated eagerly, and must not form cycles.
 
 ### 6.2 Struct
 
@@ -305,20 +305,20 @@ export struct User {
 }
 ```
 
-- Field immutable dan read-only dari luar. Tidak ada field privat: konstruksi named-arg lintas
-  package harus bisa mengisi semua field.
-- Konstruksi **wajib named args**, semua field wajib diisi, urutan bebas:
+- Fields are immutable and read-only from outside. There are no private fields: named-argument construction across
+  packages must be able to fill every field.
+- Construction **requires named arguments**, all fields required, order free:
   `User(name: "Ana", age: 30, address: None)`.
-- Tanpa constructor, tanpa inheritance, tanpa `override`, tanpa `abstract`.
-- Satu field boleh ditandai `embed` (lihat §5.4a). Itu bukan inheritance: field itu tetap
-  anggota biasa dan widening hanya satu langkah ke tipe field tersebut.
-- `struct` kosong sah (`export struct Unit {}`), berguna sebagai penanda.
-- Generik menempel di struct: `export struct Box<T> { value: T }`.
+- No constructor, no inheritance, no `override`, no `abstract`.
+- One field may be marked `embed` (see §5.4a). That is not inheritance: the field remains an
+  ordinary member and widening is only one step to that field's type.
+- An empty `struct` is valid (`export struct Unit {}`), useful as a marker.
+- Generics attach to the struct: `export struct Box<T> { value: T }`.
 
-### 6.3 Fungsi & receiver
+### 6.3 Functions & receivers
 
 ```lt
-export fn empty() -> Catalog { Catalog(books: List.empty()) }
+export fn empty() -> Catalog { Catalog(books: []) }
 
 export fn add(c: Catalog, b: Book) -> Catalog {
   Catalog(books: c.books.push(b))
@@ -329,19 +329,19 @@ export fn size(c: Catalog) -> Int { c.books.len() }
 
 `c.add(b)` ≡ `add(c, b)`; `c.size()` ≡ `size(c)`.
 
-Aturan:
+Rules:
 
-- Fungsi ber-receiver adalah fungsi biasa yang **parameter pertamanya** bertipe `struct`/`enum`.
-  Tidak ada penanda khusus, tidak ada `self`.
-- Sugar `nilai.f(args)` hanya berlaku bila fungsi dengan nama `f` ada di package tempat tipe
-  nilai itu dideklarasikan. Tidak ada dispatch dinamis; hasilnya selalu `f(nilai, args)`.
-- Fungsi ber-receiver **wajib** berada di package yang sama dengan tipe receiver-nya
-  (coherence). Ini juga yang membuat pemetaan ke method Go sah.
-- Overloading hanya sah bila **tipe receiver** berbeda: `fn len(p: Point)` dan `fn len(s: Shape)`
-  boleh berdampingan. Overloading berdasarkan nama atau arity dilarang.
-- Parameter hanya boleh bertipe nominal/primitif; tidak ada varargs, tidak ada default value.
-- Fungsi tanpa parameter bertipe struct adalah fungsi biasa (`catalog.empty()` hanya jika
-  `empty` menerima receiver; kalau tidak, panggil `empty()`).
+- A receiver function is an ordinary function whose **first parameter** has a `struct`/`enum` type.
+  No special marker, no `self`.
+- The sugar `value.f(args)` only applies when a function named `f` exists in the package where the
+  value's type is declared. There is no dynamic dispatch; the result is always `f(value, args)`.
+- A receiver function **must** be in the same package as its receiver type
+  (coherence). This is also what makes mapping to Go methods valid.
+- Overloading is only valid when the **receiver type** differs: `fn len(p: Point)` and `fn len(s: Shape)`
+  may coexist. Overloading by name or arity is forbidden.
+- Parameters may only have nominal/primitive types; no varargs, no default values.
+- A function without a struct-typed parameter is an ordinary function (`catalog.empty()` only if
+  `empty` takes a receiver; otherwise call `empty()`).
 
 ### 6.4 Enum
 
@@ -353,71 +353,71 @@ export enum Role {
 }
 ```
 
-- Varian boleh tanpa payload atau dengan payload (satu atau lebih tipe).
-- `enum` tanpa payload sama dengan konstanta bertipe.
-- Tidak ada field di enum; perilaku ada di fungsi package-level yang menerima enum sebagai
-  parameter, dan boleh memakai sugar receiver (`role.label()` ≡ `label(role)`).
-- Varian dirujuk sebagai `Role.Member(3)`; dari package lain dengan qualifier
-  (`models.Role.Member(3)`) atau lewat destructuring.
+- Variants may have no payload or a payload (one or more types).
+- An `enum` without payload equals a typed constant.
+- No fields in an enum; behavior lives in package-level functions that take the enum as a
+  parameter, and receiver sugar may be used (`role.label()` ≡ `label(role)`).
+- A variant is referenced as `Role.Member(3)`; from another package with a qualifier
+  (`models.Role.Member(3)`) or through destructuring.
 
-### 6.5 Binding level-package
+### 6.5 Package-level bindings
 
 ```lt
-package money
-
-export let default_currency: Str = "IDR"
-let lookup: Map<Str, Int> = map.empty()
+package money {
+  export let default_currency: Str = "IDR"
+  let lookup: Map<Str, Int> = map.empty()
+}
 ```
 
-- Immutable, eager, tanpa parameter.
-- Boleh merujuk binding lain di package yang sama selama tidak membentuk siklus.
-- Diekspos lewat `export` dan diakses sebagai `money.default_currency` atau lewat destructuring.
+- Immutable, eager, without parameters.
+- May refer to other bindings in the same package as long as no cycle is formed.
+- Exposed through `export` and accessed as `money.default_currency` or through destructuring.
 
 ### 6.6 Test
 
 ```lt
-package money
-
-test "formats with currency" {
-  let p = Price(amount: 1250, currency: "IDR")
-  expect.eq(format(p), "12.50 IDR")
+package money {
+  test "formats with currency" {
+    let p = Price(amount: 1250, currency: "IDR")
+    expect.eq(format(p), "12.50 IDR")
+  }
 }
 ```
 
-- `test "judul" { ... }` adalah item package; judul unik per package.
-- Tidak diemit ke paket library (`lt build`); hanya `lt test` yang menghasilkan file test.
-- Body test adalah blok statement biasa; tidak ada parameter, tidak ada return type.
-- Test boleh memakai deklarasi apa pun di package-nya, termasuk yang private.
+- `test "title" { ... }` is a package item; titles are unique per package.
+- Not emitted into the library package (`lt build`); only `lt test` produces test files.
+- The test body is a normal statement block; no parameters, no return type.
+- Tests may use any declaration in their package, including private ones.
 
 ---
 
-## 7. Statement & Ekspresi
+## 7. Statements & Expressions
 
-**Statement:** `let`, `let` destructuring (`let Point { x, y as py } = p`), assignment (hanya
-untuk `mut`), `return`, `if`, `for`, `while`, `break`, `continue`, ekspresi. Dua statement pada baris yang sama = compile error.
+**Statements:** `let`, destructuring `let` (`let Point { x, y as py } = p`), assignment (only
+for `mut`), `return`, `if`, `for`, `while`, `break`, `continue`, expressions. Two statements on the same line = compile error.
 
-**Ekspresi:** literal, identifier, konstruksi struct, pemanggilan fungsi, pemanggilan receiver,
-akses field, path berkualifikasi, `[]` list literal, `[:]`/`["k": v]` dict literal, `match`,
-`if` ekspresi, lambda, template,
+**Expressions:** literal, identifier, struct construction, function call, receiver call,
+field access, qualified path, `[]` list literal, `[:]`/`["k": v]` dict literal, `match`,
+`if` expression, lambda, template,
 tagged template, JSX, `?`.
 
-**Blok:** hanya badan `fn`, cabang `if`, dan cabang `match` yang bernilai dari ekspresi
-terakhirnya. Blok lepas adalah statement-only; `let x = { … }` ilegal.
+**Blocks:** only the body of `fn`, `if` branches, and `match` branches evaluate to their
+last expression. Standalone blocks are statement-only; `let x = { … }` is illegal.
 
-**Lambda:** `fn(x) => expr` atau `fn(x) => { ... }`. Lambda tidak boleh `mut` menangkap variabel
-luar (tidak ada closure mutable). Lambda tidak boleh mengembalikan `Result` lalu memakai `?` di
-dalamnya.
+**Lambda:** `fn(x) => expr` or `fn(x) => { ... }`. A lambda cannot `mut`-capture an outer
+variable (no mutable closures). A lambda cannot return `Result` and then use `?`
+inside it.
 
-**`match`** wajib exhaustive pada level varian teratas. Pola: `_`, `None`, `Variant`,
-`Variant(p, ...)` dengan `p` boleh pola lain — jadi `Ok(Value.Int(n))` dan `Some(Some(x))` sah.
-Pola struct juga boleh dipakai saat scrutinee adalah struct: `Point { x, y }` dan
-`Tagged { point: Point { x, y } }`; field yang ditulis tanpa `:` mengikat field dengan nama itu.
-Karena tidak ada pola literal, pola struct yang semua field-nya binding/wildcard bersifat
-irrefutable, dan `match` tetap butuh satu arm irrefutable. Alternatif boleh digabung dengan `|`
-(`E.A(n) | E.B(n)`) asalkan semuanya mengikat nama dan tipe yang sama. Guard ditulis `pat if cond => …`, dievaluasi setelah binding, dan arm berguard
-**tidak** dihitung sebagai penutup exhaustiveness. Tanpa destructuring struct, tanpa pola
-literal. Exhaustiveness pola bertingkat tidak diperiksa; arm yang tidak cocok jatuh ke arm
-berikutnya, dan bila tidak ada yang cocok runtime melaporkan `unreachable`.
+**`match`** must be exhaustive at the top variant level. Patterns: `_`, `None`, `Variant`,
+`Variant(p, ...)` where `p` may be another pattern — so `Ok(Value.Int(n))` and `Some(Some(x))` are valid.
+Struct patterns are also allowed when the scrutinee is a struct: `Point { x, y }` and
+`Tagged { point: Point { x, y } }`; a field written without `:` binds a field of that name.
+Because there are no literal patterns, a struct pattern whose fields are all bindings/wildcards is
+irrefutable, and `match` still needs one irrefutable arm. Alternatives may be combined with `|`
+(`E.A(n) | E.B(n)`) provided they all bind the same names and types. Guards are written `pat if cond => …`, evaluated after binding, and a guarded arm is
+**not** counted as closing exhaustiveness. No literal patterns.
+Exhaustiveness of nested patterns is not checked; a non-matching arm falls through to the
+next arm, and if none matches the runtime reports `unreachable`.
 
 ```lt
 match role {
@@ -427,88 +427,87 @@ match role {
 }
 ```
 
-**Loop:** `for x in list`, `for x in set`, `for key in map`, dan `for key in dict` — `Map`/`Dict`
-diiterasi lewat key-nya (pakai `.values()` untuk nilainya), `Set` lewat elemen terurut. `while
+**Loops:** `for x in list`, `for x in set`, `for key in map`, and `for key in dict` — `Map`/`Dict`
+iterate over their keys (use `.values()` for values), `Set` over sorted elements. `while
 cond`.
-`break` dan `continue` hanya sah di dalam loop terdekat. Perubahan state loop hanya lewat
-`let mut` lokal.
+`break` and `continue` are only valid inside the nearest loop. Loop state changes only through
+local `let mut`.
 
-**Path berkualifikasi:** maksimum 3 segmen.
+**Qualified paths:** at most 3 segments.
 
-| Segmen | Bentuk | Contoh |
+| Segments | Form | Example |
 |---|---|---|
-| 2 | `package.{tipe\|fungsi\|binding}` | `money.Price`, `money.format(p)`, `money.default_currency` |
+| 2 | `package.{type\|function\|binding}` | `money.Price`, `money.format(p)`, `money.default_currency` |
 | 3 | `package.Type.Variant` | `models.Role.Admin` |
-| 4+ | tidak ada | `money.Price.field` = compile error |
+| 4+ | none | `money.Price.field` = compile error |
 
-Resolusi segmen pertama: **binding lokal** → **nama hasil destructuring** → **qualifier
-package dari `import`**. Bila sebuah nama cocok di lebih dari satu kategori = error, bukan
-resolusi diam-diam.
+First-segment resolution: **local binding** → **destructuring result name** → **package
+qualifier from `import`**. If a name matches more than one category = error, not silent
+resolution.
 
 ---
 
-## 8. Semantik Operator
+## 8. Operator Semantics
 
-| Operator | Aturan |
+| Operator | Rule |
 |---|---|
 | `+ - *` (Int) | Wrapping i64. |
-| `/` (Int) | Pembagian bulat, **truncate ke arah nol** (`-7 / 2 == -3`). Pembagi 0 = **trap**. |
-| `%` (Int) | Sisa, **tanda mengikuti dividend** (`-7 % 2 == -1`). Pembagi 0 = trap. |
-| `+ - * /` (Float) | IEEE-754. `/ 0.0` = `±Inf` atau `NaN`, bukan trap. |
+| `/` (Int) | Integer division, **truncates toward zero** (`-7 / 2 == -3`). Divisor 0 = **trap**. |
+| `%` (Int) | Remainder, **sign follows the dividend** (`-7 % 2 == -1`). Divisor 0 = trap. |
+| `+ - * /` (Float) | IEEE-754. `/ 0.0` = `±Inf` or `NaN`, not a trap. |
 | `-` unary (Int) | Wrap: `-Int.min == Int.min`. |
-| `== !=` | Nilai. Struct/enum: struktural berdasarkan isi. `Float` mengikuti IEEE (`NaN != NaN`). |
-| `< <= > >=` | `Int`, `Float`, `Str` (lexicographic per code point). Butuh `Ord`. |
+| `== !=` | Value. Struct/enum: structural by content. `Float` follows IEEE (`NaN != NaN`). |
+| `< <= > >=` | `Int`, `Float`, `Str` (lexicographic per code point). Requires `Ord`. |
 | `&& \|\|` | `Bool`, short-circuit. |
 | `!` | `Bool`. |
 
-Catatan pemetaan: Python membulatkan ke bawah untuk `//` dan `%`-nya mengikuti pembagi — emitter
-**wajib** membungkus operasi ini agar hasilnya identik dengan aturan di atas.
+Mapping note: Python rounds down for `//` and its `%` follows the divisor — the emitter
+**must** wrap these operations so the results are identical to the rules above.
 
 ---
 
-## 9. `?` — Propagasi
+## 9. `?` — Propagation
 
-- `expr?` pada `Option<T>` hanya sah di fungsi yang return `Option<U>`.
-- `?` tidak boleh dipakai di dalam lambda: `return`-nya akan keluar dari lambda, bukan dari
-  fungsi.
-- `expr?` pada `Result<T, E>` hanya sah di fungsi yang return `Result<U, E>`.
-- Tidak boleh campur `Option` dan `Result` dalam satu fungsi.
-- `None`/`Err` langsung di-`return`; selain itu mengekstrak nilai.
+- `expr?` on `Option<T>` is only valid in a function returning `Option<U>`.
+- `?` inside a lambda returns from the lambda; the lambda's result type determines it.
+- `expr?` on `Result<T, E>` is only valid in a function returning `Result<U, E>`.
+- `Option` and `Result` must not be mixed in one function.
+- `None`/`Err` are returned directly; otherwise the value is extracted.
 
 ---
 
-## 10. Trait Bawaan
+## 10. Built-in Traits
 
-Tiga trait yang dikenal compiler. Semuanya **di-derive otomatis** untuk setiap `struct` dan
+Three traits known to the compiler. All are **auto-derived** for every `struct` and
 `enum`:
 
-| Trait | Perilaku default |
+| Trait | Default behavior |
 |---|---|
-| `Display` | Format struktural: `User(name: "Ana", age: 30)`, `Role.Member(3)`. |
-| `Eq` | Perbandingan struktural seluruh field/varian. |
-| `Ord` | Lexicographic atas field sesuai urutan deklarasi; varian enum diurutkan sesuai urutan deklarasi. |
+| `Display` | Structural format: `User(name: "Ana", age: 30)`, `Role.Member(3)`. |
+| `Eq` | Structural comparison of all fields/variants. |
+| `Ord` | Lexicographic over fields in declaration order; enum variants are ordered by declaration order. |
 
-- **`Eq` dan `Ord` tidak bisa ditimpa.** Keduanya dipakai `sort`, `Map`, dan `Set`, dan ketiga
-  target menerapkannya lewat jalur berbeda (`sort.Slice`, `__lt__`, comparator); membiarkannya
-  ditimpa akan memecah paritas.
-- **`Display` bisa ditimpa** dengan mendeklarasikan fungsi ber-receiver bernama `to_string` di
-  package tempat tipe itu dideklarasikan:
+- **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all three
+  targets implement them through different paths (`sort.Slice`, `__lt__`, comparator); allowing
+  overrides would break parity.
+- **`Display` can be overridden** by declaring a receiver function named `to_string` in the
+  package where the type is declared:
   `export fn to_string(p: Price) -> Str { … }`.
-- Setiap nilai yang punya `Display` bisa dikonversi lewat `to_string()`. Fungsi `to_string`
-  milik user menang atas versi bawaan, **termasuk di dalam interpolasi `${…}`**.
-- `Ordering` dipakai secara internal oleh runtime (`sort`, `Map`, `Set`) tetapi **belum tersedia di
-  permukaan bahasa**: `Ordering` ditolak sebagai tipe dan `Ordering.Less` bukan nilai. Ini keputusan
-  sadar sampai ada kebutuhan nyata dan konstanta di ketiga runtime.
+- Every value with `Display` can be converted via `to_string()`. A user-defined `to_string`
+  wins over the built-in version, **including inside `${…}` interpolation**.
+- `Ordering` is used internally by the runtime (`sort`, `Map`, `Set`) but is **not yet available in
+  the language surface**: `Ordering` is rejected as a type and `Ordering.Less` is not a value. This is a deliberate
+  decision until there is a real need and constants in all three runtimes.
 
-Ord dipakai oleh `sort`, `Map`, dan `Set`:
-- struct: lexicographic atas field sesuai urutan deklarasi (dibandingkan rekursif dengan `Ord`).
-- enum: sesuai urutan deklarasi varian, lalu payload.
-- `Option`/`Result`: urutan internal tetap (`none < some`, `ok < err`) untuk stabilitas, bukan
-  bagian dari kontrak publik.
+Ord is used by `sort`, `Map`, and `Set`:
+- struct: lexicographic over fields in declaration order (compared recursively with `Ord`).
+- enum: by variant declaration order, then payload.
+- `Option`/`Result`: fixed internal order (`none < some`, `ok < err`) for stability, not
+  part of the public contract.
 
 ---
 
-## 11. Template & Tagged Template
+## 11. Templates & Tagged Templates
 
 ```lt
 let s = `Hi ${user.name}, total ${n}`
@@ -521,21 +520,21 @@ enum SqlArg {
 let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ```
 
-- Pada **plain template**, `${expr}` wajib bertipe yang punya `Display`, dan hasilnya selalu
-  `Str`. `Unit` tidak boleh diinterpolasi. `Display` yang dipakai adalah versi turunan atau
-  versi `to_string` milik user bila ada.
-- Multiline **verbatim**: newline dan indentasi di dalam backtick dipertahankan apa adanya.
-  Tidak ada auto-dedent; gunakan `.trim_indent()` dari stdlib.
-- **Tagged template**: tag harus path yang menunjuk **fungsi package-level** (mis. `query`,
-  `sql.query`), dengan signature `(List<Str>, List<T>) -> R`. `T` ditulis konkret dan tidak
-  boleh memakai type parameter.
-- Setiap `${expr}` pada tagged template harus **persis** bertipe `T`; tidak ada konversi
-  `Display`, tidak ada pembungkusan `Some` implisit, tidak ada pemilihan varian otomatis. Nilai
-  diteruskan apa adanya, sehingga tag dapat memeriksanya lewat `match`.
-- Nilai bertipe campuran dinyatakan dengan enum milik user yang dipakai sebagai `T`.
-- Invariant tetap `parts.len() == values.len() + 1`. Tidak ada tag bawaan dan tidak ada escaping
-  otomatis.
-- Untuk mengubah nilai menjadi `Str` di posisi `${…}` yang bertipe `T = Str`, gunakan
+- In a **plain template**, `${expr}` must have a type with `Display`, and the result is always
+  `Str`. `Unit` cannot be interpolated. The `Display` used is the derived version or the
+  user's `to_string` version if present.
+- Multiline is **verbatim**: newlines and indentation inside backticks are preserved as-is.
+  No auto-dedent; use `.trim_indent()` from the stdlib.
+- **Tagged templates**: the tag must be a path naming a **package-level function** (e.g. `query`,
+  `sql.query`), with signature `(List<Str>, List<T>) -> R`. `T` is written concretely and must
+  not use type parameters.
+- Every `${expr}` in a tagged template must be **exactly** of type `T`; no `Display` conversion,
+  no implicit `Some` wrapping, no automatic variant selection. Values
+  are passed as-is, so the tag can inspect them through `match`.
+- Mixed-type values are expressed with a user-defined enum used as `T`.
+- The invariant remains `parts.len() == values.len() + 1`. No built-in tags and no automatic
+  escaping.
+- To convert a value to `Str` at a `${…}` position with `T = Str`, use
   `to_string()`.
 
 ---
@@ -548,169 +547,168 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 </Element>
 ```
 
-- Nama tag = nama `struct` yang terlihat di scope (lokal, hasil destructuring, atau qualifier
-  package). **Tag huruf kecil = compile error**, karena nama tipe wajib `PascalCase` dan Go
-  hanya mengekspor identifier berhuruf besar.
-- Atribut = named argument. Nilai: string literal atau `{expr}`.
-- Atribut boleh bernama kata kunci, karena posisinya selalu diikuti `=` (`<div class="x">`).
-  Nama atribut yang bukan field struct tetap compile error seperti named argument biasa.
-- Children dikumpulkan menjadi argumen `children` **hanya jika** struct mendeklarasikan field
-  `children`. Kalau tidak ada field tersebut tetapi ada children = compile error.
-- Teks polos di antara tag = satu child `Str`. Diperbolehkan hanya jika field `children` bertipe
-  `List<Str>` (atau `List<T>` dengan `T` = `Str`).
-- `<X />` = tanpa children.
-- Tag pembuka dan penutup wajib sama persis.
-- JSX adalah **konstruksi nilai biasa**: `<Element …>` ≡ `Element(…)`. Tidak ada lifecycle,
-  tidak ada render, tidak ada framework.
+- Tag name = the name of a `struct` visible in scope (local, destructuring result, or package
+  qualifier). **Lowercase tags = compile error**, because type names must be `PascalCase` and Go
+  only exports capitalized identifiers.
+- Attributes = named arguments. Values: string literal or `{expr}`.
+- Attributes may be named keywords, because their position is always followed by `=` (`<div class="x">`).
+  An attribute name that is not a struct field is still a compile error like a normal named argument.
+- Children are collected into a `children` argument **only if** the struct declares a `children`
+  field. If there is no such field but there are children = compile error.
+- Plain text between tags = one `Str` child. Allowed only if the `children` field is
+  `List<Str>` (or `List<T>` with `T` = `Str`).
+- `<X />` = no children.
+- Opening and closing tags must match exactly.
+- JSX is an **ordinary value construct**: `<Element …>` ≡ `Element(…)`. No lifecycle,
+  no render, no framework.
 
 ---
 
 ## 13. Import
 
 ```lt
-// alternatif 1 — destructuring
+// option 1 — destructuring
 import money { Price, format } "./wallet/money.lt"
 
-// alternatif 2 — qualifier (money.Price, money.format(...))
+// option 2 — qualifier (money.Price, money.format(...))
 import money "./wallet/money.lt"
 
-// alternatif 3 — alias
+// option 3 — alias
 import money as cash { Price as P } "./wallet/money.lt"
 
 // remote
 import post "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
 
-// grup: satu entri per baris, tanpa koma
+// group: one entry per line, no commas
 import (
   money { Price }
   post  "https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post.lt"
 )
 ```
 
-- Yang bisa di-import **hanya package**, bukan file dan bukan simbol lepas. Path wajib; nama
-  package ditulis eksplisit dan diverifikasi benar-benar ada di file target.
-- Nama package harus unik dalam satu build. Import cycle = compile error, dengan pesan yang
-  menampilkan siklusnya.
-- Satu entri `import` menunjuk satu package. Satu file berisi tiga package = tiga entri import.
-- **Destructuring** (`{ … }`) opsional dan hanya bisa menyebut deklarasi ber-`export`. Bila
-  dihilangkan, package diikat sebagai qualifier. Destructuring **tidak** mematikan qualifier:
-  `import money { Price }` tetap boleh memakai `money.format(...)`. Daftar kosong `{}` = error.
-- **Alias** (`as`) diizinkan pada qualifier maupun pada nama hasil destructuring.
-- **Grup** `import ( … )` setara dengan menulis entri satu per satu; hanya pengelompokan, tanpa
-  arti tambahan di level semantik. `import . "path"` (dot import) dan `import _ "path"` (blank
-  import) ditolak: setiap nama selalu dirujuk lewat qualifier, dan package hanya dimuat bila ada
-  nama yang dipakai.
-- Kata kunci `from` sudah tidak dipakai di import; penulisannya menghasilkan error yang
-  menyarankan bentuk baru.
-- Nama import yang bentrok dengan deklarasi lokal, atau sesama nama import, = compile error
-  (tidak ada aturan "lokal menang").
-- Memakai tipe/fungsi dari package yang tidak di-import = compile error (tidak ada resolusi
-  implisit).
-- File yang di-import **tidak** otomatis mengekspor importnya (tidak ada re-export).
+- Only **packages** can be imported, not files and not standalone symbols. The path is required; the
+  package name is written explicitly and verified to actually exist in the target file.
+- Package names must be unique within one build. Import cycle = compile error, with a message
+  showing the cycle.
+- One `import` entry names one package. A file containing three packages = three import entries.
+- **Destructuring** (`{ … }`) is optional and may only name `export`ed declarations. If
+  omitted, the package is bound as a qualifier. Destructuring does **not** disable the qualifier:
+  `import money { Price }` may still use `money.format(...)`. An empty list `{}` = error.
+- **Aliases** (`as`) are allowed on qualifiers and on destructuring result names.
+- **Groups** `import ( … )` are equivalent to writing entries one by one; grouping only, with no
+  additional meaning at the semantic level. `import . "path"` (dot import) and `import _ "path"` (blank
+  import) are rejected: every name is always referenced through a qualifier, and a package is loaded only when a
+  name is used.
+- The `from` keyword is no longer used in imports; writing it produces an error suggesting the new form.
+- An import name colliding with a local declaration, or with another import name, = compile error
+  (no "local wins" rule).
+- Using a type/function from a package that is not imported = compile error (no implicit
+  resolution).
+- An imported file **does not** automatically export its imports (no re-export).
 
 ### Lockfile
 
-- Build pertama menulis `lt.lock`: URL, canonical URL, commit SHA (bila GitHub), sha256 per
-  file. Format `lt.lock` adalah TOML (`[[package]]`).
-- `lt.lock` wajib di-commit. Build berikutnya memakai `vendor/<sha256>` atau cache
-  `objects/<sha256>` tanpa jaringan, dan memverifikasi checksum setiap kali.
-- URL menunjuk branch = warning konseptual; untuk `raw.githubusercontent.com` ref di-resolve ke
-  commit SHA sehingga `canonical` tidak bisa berubah.
-- `lt update` me-refresh lock. `lt vendor` menyalin objek ke `vendor/` untuk build offline.
-- Cache default `$XDG_CACHE_HOME/lt` atau `~/.cache/lt`; `LT_CACHE_DIR` menimpanya.
-- Detail perilaku dan batasan: [`package-manager.md`](package-manager.md).
+- The first build writes `lt.lock`: URL, canonical URL, commit SHA (for GitHub), sha256 per
+  file. The `lt.lock` format is TOML (`[[package]]`).
+- `lt.lock` must be committed. Subsequent builds use `vendor/<sha256>` or the
+  `objects/<sha256>` cache without the network, and verify the checksum every time.
+- A URL pointing to a branch = conceptual warning; for `raw.githubusercontent.com` the ref is resolved to a
+  commit SHA so `canonical` cannot change.
+- `lt update` refreshes the lock. `lt vendor` copies objects into `vendor/` for offline builds.
+- Default cache `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; `LT_CACHE_DIR` overrides it.
+- Behavior details and limitations: [`package-manager.md`](package-manager.md).
 
 ---
 
 ## 14. Test
 
-- `lt test -t <target>` meng-generate file test native lalu menjalankannya: `vitest`, `pytest`,
-  `go test`. Untuk TypeScript, `lt test -t ts ... --run` menjalankan `vitest`; tanpa `--run`
-  hanya meng-emit.
-- Deklarasi `test` tidak ikut di-emit ke paket library (`lt build`); hanya `lt test` yang
-  menghasilkan file test.
-- Judul test unik per package. Emitter memetakan judul ke nama fungsi native dan **wajib**
-  mendeteksi tabrakan hasil mangling.
-- Assertion hanya lewat pseudo-package `expect`: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
+- `lt test -t <target>` generates native test files and then runs them: `vitest`, `pytest`,
+  `go test`. For TypeScript, `lt test -t ts ... --run` runs `vitest`; without `--run`
+  it only emits.
+- `test` declarations are not emitted into the library package (`lt build`); only `lt test`
+  produces test files.
+- Test titles are unique per package. The emitter maps titles to native function names and **must**
+  detect mangling collisions.
+- Assertions only through the pseudo-package `expect`: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
   `expect.true(x)`, `expect.false(x)`.
-- Tidak ada mocking, tidak ada setup/teardown, tidak ada test paralel. Semua test wajib
-  deterministik dan murni.
-- Sebuah target dianggap lulus hanya jika **seluruh** conformance suite lulus di target itu.
+- No mocking, no setup/teardown, no parallel tests. All tests must be
+  deterministic and pure.
+- A target is considered passing only if the **entire** conformance suite passes on that target.
 
 ---
 
-## 15. Error & Trap
+## 15. Errors & Traps
 
-**Compile error** (ditolak compiler): semua pelanggaran di dokumen ini, termasuk penamaan,
-package dengan nama ganda, import cycle, `?` yang salah konteks, `match` tidak exhaustive, tipe
-tak dikenal, path lebih dari 3 segmen, tag JSX huruf kecil.
+**Compile errors** (rejected by the compiler): all violations in this document, including naming,
+duplicate package names, import cycles, `?` in the wrong context, non-exhaustive `match`, unknown
+types, paths longer than 3 segments, lowercase JSX tags.
 
-**Trap** (program berhenti saat runtime, tidak bisa ditangkap dari LT):
+**Traps** (the program stops at runtime, cannot be caught from LT):
 
-- Pembagian/sisa `Int` dengan nol
-- Indeks koleksi di luar batas (`List.get` mengembalikan `Option`, jadi tidak trap)
-- `unwrap()` pada `None`/`Err`
-- Rekursi tak terbatas (stack overflow); kedalaman maksimum berbeda per host dan tidak dijamin
-  seragam
+- `Int` division/remainder by zero
+- Out-of-bounds collection index (`List.get` returns `Option`, so it does not trap)
+- `unwrap()` on `None`/`Err`
+- Unbounded recursion (stack overflow); the maximum depth differs per host and is not guaranteed
+  to be uniform
 
-Trap dipetakan ke mekanisme native target (panic/exception) tetapi **tidak pernah** dipakai
-sebagai alur normal.
+Traps map to the target's native mechanism (panic/exception) but are **never** used
+as normal flow.
 
 ---
 
 ## 16. Output
 
-- **Satu package → satu modul host.** Satu file `.lt` berisi tiga package menghasilkan tiga
-  modul output di direktori file sumbernya:
-  `out/ts/src/<dir>/money.ts`, `out/py/lingua_tungga/<dir>/money.py`,
-  `out/go/<dir>/money/`.
-- Nama modul output ditentukan nama package, bukan nama file `.lt`.
-- Nama file output tetap `snake_case`. Identitas `struct`/`enum` tetap `PascalCase`. Nama
-  fungsi/field diubah sesuai konvensi target oleh emitter (`snake_case` untuk Python/Go,
-  `camelCase` untuk TypeScript), dengan `export` dipetakan ke `export` (TS), kapitalisasi (Go),
-  dan prefiks `_` untuk yang private (Python).
-- Setiap paket output punya satu file runtime inline (`_lingua_rt.ts`, `rt.py`, `rt.go`).
-- Tabel pemetaan tipe & konstruksi: lihat [PLAN.md §5](../PLAN.md).
-- Kode user wajib lulus `tsc --strict`, `mypy --strict`, serta `go vet` dan `gofmt -l` kosong.
-  Formatter kanonik: `lt fmt`.
-- Pemetaan konkret per backend: [`backends/typescript.md`](backends/typescript.md),
+- **One package → one host module.** One `.lt` file containing three packages produces three
+  output modules in the source file's directory:
+  `out/ts/src/<dir>/money.ts`, `out/py/gen/<dir>/money.py`,
+  `out/go/gen/<dir>/money/`.
+- The output module name is determined by the package name, not the `.lt` file name.
+- Output file names remain `snake_case`. `struct`/`enum` identities remain `PascalCase`. Function/field names
+  are transformed per target convention by the emitter (`snake_case` for Python/Go,
+  `camelCase` for TypeScript), with `export` mapped to `export` (TS), capitalization (Go),
+  and a `_` prefix for private ones (Python).
+- Every output package has one inline runtime file (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`).
+- Type & construct mapping table: see [PLAN.md §5](../PLAN.md).
+- User code must pass `tsc --strict`, `mypy --strict`, and produce empty `go vet` and `gofmt -l` output.
+  Canonical formatter: `lt fmt`.
+- Concrete per-backend mapping: [`backends/typescript.md`](backends/typescript.md),
   [`backends/python.md`](backends/python.md), [`backends/go.md`](backends/go.md).
 
 ---
 
 ## 17. Stdlib v2
 
-Pseudo-class v1 menjadi **pseudo-package** huruf kecil, konsisten dengan aturan penamaan
-package. Semuanya tersedia tanpa `import`.
+v1 pseudo-classes become lowercase **pseudo-packages**, consistent with the package naming
+rules. All are available without `import`.
 
-| Permukaan | Isi |
+| Surface | Contents |
 |---|---|
-| Fungsi universal | `to_string() -> Str` untuk setiap nilai ber-`Display`; `to_string` milik user menang, termasuk di interpolasi |
+| Universal functions | `to_string() -> Str` for every value with `Display`; a user-defined `to_string` wins, including in interpolation |
 | `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_float` |
-| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Kunci)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (khusus `List<Str>`) |
-| `map` | `empty()`, `from(List<Entry>K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
-| `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; dibangun dari literal `["k": v]` |
+| `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (only for `List<Str>`) |
+| `map` | `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
+| `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; built from the literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `map`, `map_err`, `and_then` |
-| `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `pi` — semuanya `Float` |
+| `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `pi` — all `Float` |
 | `ord` | `cmp(A, A) -> Ordering` |
 | `json` | `parse(Str) -> Result<Value, Str>`, `stringify(Value) -> Str`, `pretty(Value, Int) -> Str` |
-| `Value` | enum bawaan dari prelude `value`: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
-| `expect` | `eq`, `not_equal`, `true`, `false` (hanya sah di dalam `test`) |
-| Enum bawaan | `Ordering` (`Less`, `Equal`, `Greater`) dan `Value` (lihat tabel di atas) — keduanya dari prelude |
+| `Value` | built-in enum from the prelude `value`: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
+| `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside `test`) |
+| Built-in enums | `Ordering` (`Less`, `Equal`, `Greater`) and `Value` (see the table above) — both from the prelude |
 
-`json.parse` menerima bilangan integral sebagai `Value.Int` dan sisanya `Value.Float`; objek
-menjadi `Value.Object(Dict<Value>)` sehingga urutan key dipertahankan; key duplikat terakhir
-menang; trailing garbage dan kedalaman lebih dari 128 adalah error. `json.stringify` menulis
-JSON kompak tanpa spasi, mengikuti urutan key `Dict`, mencetak float integral dengan `.0` agar
-`Int`/`Float` tidak hilang, dan menulis non-ASCII apa adanya. Nama package `value` dicadangkan
-untuk prelude.
+`json.parse` accepts integral numbers as `Value.Int` and the rest as `Value.Float`; objects
+become `Value.Object(Dict<Value>)` so key order is preserved; the last duplicate key
+wins; trailing garbage and depth over 128 are errors. `json.stringify` writes
+compact JSON without spaces, follows `Dict` key order, prints integral floats with `.0` so
+`Int`/`Float` are not lost, and writes non-ASCII as-is. The package name `value` is reserved
+for the prelude.
 
-Cara pakai: fungsi bawaan dipanggil **hanya** lewat sugar receiver (`xs.map(…)`, `s.len()`,
-`m.get(k)`, `o.is_some()`). Bentuk fungsi berkualifikasi (`list.map(xs, …)`, `str.len(s)`) **belum
-didukung**; yang tersedia sebagai path hanya `map.empty()`, `set.empty()`, `math.*`, dan `expect.*`.
-Nama pseudo-package adalah kata kunci tercadang: mendeklarasikan `package str { … }` sendiri =
+Usage: built-in functions are called **only** through receiver sugar (`xs.map(…)`, `s.len()`,
+`m.get(k)`, `o.is_some()`). The qualified function form (`list.map(xs, …)`, `str.len(s)`) is **not yet
+supported**; the only paths available are `map.empty()`, `set.empty()`, `math.*`, and `expect.*`.
+Pseudo-package names are reserved keywords: declaring your own `package str { … }` =
 compile error.
 
-Perubahan stdlib bukan breaking change selama signature lama dipertahankan.
+Stdlib changes are not breaking changes as long as old signatures are preserved.
