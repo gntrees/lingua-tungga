@@ -61,14 +61,25 @@ export default function DocPage() {
                 )}
               </For>
             </ul>
-            <a
-              class="edit-link"
-              href={`https://github.com/gntrees/lingua-tungga/blob/main/${page().source}`}
-              target="_blank"
-              rel="noopener"
-            >
-              Edit this page
-            </a>
+            <div class="edit-links">
+              <a
+                class="edit-link"
+                href={`https://github.com/gntrees/lingua-tungga/blob/main/${page().source}`}
+                target="_blank"
+                rel="noopener"
+              >
+                Edit this page
+              </a>
+              <a
+                class="edit-link"
+                href={`https://vscode.dev/github/gntrees/lingua-tungga/blob/main/${page().source}`}
+                target="_blank"
+                rel="noopener"
+                title="Open this file in VS Code for the Web"
+              >
+                Open in VS Code Web
+              </a>
+            </div>
             <div class="page-nav">
               <Show when={page().prev}>
                 {(prev) => (

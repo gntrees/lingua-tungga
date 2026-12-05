@@ -596,11 +596,21 @@ kbd {
   font-size: 12px;
 }
 
+.edit-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 18px;
+}
+
 .edit-link {
   display: inline-block;
-  margin-top: 18px;
   color: var(--faint);
   font-size: 11.5px;
+}
+
+.edit-link:hover {
+  color: var(--accent);
 }
 
 .page-nav {
