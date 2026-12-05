@@ -68,7 +68,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 ## Documentation
 
-- [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples
+- [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Built from `docs/` by the Vite + Solid app in `site/`.
 - [`docs/spec.md`](docs/spec.md) — language specification v2.1
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
@@ -83,6 +83,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ./scripts/check.sh --full   # + three-target conformance + playground
 ./scripts/release.sh v0.7.2 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
+cd site && npm run dev      # live docs at http://127.0.0.1:3000
 ```
 
 CI per push runs only Ubuntu and the TypeScript target; the full matrix (macOS, Windows, Python, Go) runs on `main`, and the playground runs nightly. Everything heavy can run locally with `--full`.
