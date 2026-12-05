@@ -309,6 +309,16 @@ export default function Playground() {
     showOutputFiles(target(), outputFiles(target()), path);
   }
 
+  // The signal update that records the picked output can lag the render that
+  // mounts the tree; fall back to the preferred file so the selection is
+  // highlighted on the first compile too.
+  function activeOutputPath() {
+    const files = outputFiles();
+    const chosen = outputPath()[target()];
+    if (chosen && files.some((file) => file.path === chosen)) return chosen;
+    return preferredOutput(files) ?? "";
+  }
+
   function switchTarget(which: string) {
     if (which === target()) return;
     setTarget(which);
@@ -699,7 +709,7 @@ export default function Playground() {
                 >
                   <FileTree
                     paths={outputFiles().map((file) => file.path)}
-                    active={outputPath()[target()] ?? ""}
+                    active={activeOutputPath()}
                     onPick={pickOutput}
                   />
                 </Show>
