@@ -1,0 +1,83 @@
+{
+  "packages": [
+    {
+      "items": [
+        {
+          "fields": [
+            {
+              "name": "title",
+              "type": "Str"
+            },
+            {
+              "name": "pages",
+              "type": "Int"
+            }
+          ],
+          "kind": "struct",
+          "name": "Book"
+        },
+        {
+          "fields": [
+            {
+              "name": "cells",
+              "type": "Int[2]"
+            }
+          ],
+          "kind": "struct",
+          "name": "Grid"
+        },
+        {
+          "kind": "enum",
+          "name": "Genre",
+          "variants": [
+            {
+              "name": "Fiction",
+              "payload": []
+            },
+            {
+              "name": "Reference",
+              "payload": [
+                "Int"
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "fn",
+          "name": "parse",
+          "params": [
+            {
+              "name": "s",
+              "type": "Str"
+            }
+          ],
+          "ret": "Option<Book>"
+        },
+        {
+          "kind": "fn",
+          "name": "first_cell",
+          "params": [
+            {
+              "name": "g",
+              "type": "Grid"
+            }
+          ],
+          "ret": "Option<Int>"
+        },
+        {
+          "kind": "fn",
+          "name": "label",
+          "params": [
+            {
+              "name": "b",
+              "type": "Book"
+            }
+          ],
+          "ret": "Genre"
+        }
+      ],
+      "name": "shop"
+    }
+  ],
+  "version": 1
+}

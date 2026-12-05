@@ -1,0 +1,31 @@
+package shop {
+  api struct Book {
+    title: Str
+    pages: Int
+  }
+
+  api struct Grid {
+    cells: Int[2]
+  }
+
+  api enum Genre {
+    Fiction
+    Reference(Int)
+  }
+
+  api export fn parse(s: Str) -> Option<Book> {
+    None
+  }
+
+  api fn first_cell(g: Grid) -> Option<Int> {
+    g.cells[0]
+  }
+
+  api fn label(b: Book) -> Genre {
+    Genre.Fiction
+  }
+
+  export fn internal_helper() -> Int {
+    1
+  }
+}
