@@ -10,6 +10,7 @@ dist/
 /site/node_modules/
 /site/dist/
 /site/src/content.generated.ts
+/site/src/playground/grammar.generated.json
 /site/file-routes.d.ts
 /site/public/assets/playground/
 /site/public/gallery/
