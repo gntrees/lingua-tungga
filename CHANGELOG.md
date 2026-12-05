@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 — 2026-12-05
 
 ### Added
 
@@ -8,6 +8,12 @@
   `lt.toml`, `src/<package>.lt`, dan `.gitignore`. Nama package diturunkan dari nama direktori
   dan dinormalisasi ke `lowercase_snake_case`; `--name` menimpanya, `--force` menimpa file
   yang sudah ada.
+
+### Fixed
+
+- **Capture lambda di guard tidak bocor ke arm berikutnya**: guard dilower sebelum body arm
+  dan snapshot capture-nya diangkat ke depan `match`. Sebelumnya guard memakai nama yang baru
+  dideklarasikan di arm berikutnya, sehingga TypeScript melempar `ReferenceError`.
 
 ## 0.7.1 — 2026-12-04
 
