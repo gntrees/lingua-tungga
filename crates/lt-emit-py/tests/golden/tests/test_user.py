@@ -6,5 +6,5 @@ from typing import Any, Callable
 import gen.user as m0
 
 def test_label_of_admin() -> None:
-    _lt.expect_equal(m0.label(m0.User(name="a", role=m0.Role.admin)), "admin")
+    _lt.expect_equal(m0._lt_user_label(m0._lt_user_User(name="a", role=m0._lt_user_Role.admin)), "admin")
 

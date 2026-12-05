@@ -45,6 +45,8 @@ pub enum Ty {
     Dict(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
     Set(Box<Ty>),
+    /// Fixed-size array: `Array(element, dims)`, dims outermost first.
+    Array(Box<Ty>, Vec<u64>),
     Option(Box<Ty>),
     Result(Box<Ty>, Box<Ty>),
     /// A function value: parameter types and a return type.
@@ -108,6 +110,13 @@ impl fmt::Display for Ty {
             Ty::List(inner) => write!(f, "List<{inner}>"),
             Ty::Map(key, value) => write!(f, "Map<{key}, {value}>"),
             Ty::Set(inner) => write!(f, "Set<{inner}>"),
+            Ty::Array(inner, dims) => {
+                write!(f, "{inner}")?;
+                for length in dims {
+                    write!(f, "[{length}]")?;
+                }
+                Ok(())
+            }
             Ty::Dict(value) => write!(f, "Dict<{value}>"),
             Ty::Option(inner) => write!(f, "Option<{inner}>"),
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
@@ -139,6 +148,7 @@ pub fn contains_function(ty: &Ty) -> bool {
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             contains_function(inner)
         }
+        Ty::Array(inner, _) => contains_function(inner),
         Ty::Map(key, value) | Ty::Result(key, value) => {
             contains_function(key) || contains_function(value)
         }

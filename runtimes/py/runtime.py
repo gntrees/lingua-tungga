@@ -114,6 +114,8 @@ def disp(value: Any) -> str:
         return value
     if value is None:
         return "None"
+    if isinstance(value, tuple):
+        return "Array(" + ", ".join(disp(item) for item in value) + ")"
     display = getattr(value, "to_display", None)
     if callable(display):
         return cast(str, display())
@@ -144,6 +146,12 @@ def cmp(a: Any, b: Any) -> int:
         return (a > b) - (a < b)
     if isinstance(a, str) and isinstance(b, str):
         return (a > b) - (a < b)
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        for left, right in zip(a, b):
+            step = cmp(left, right)
+            if step != 0:
+                return step
+        return (len(a) > len(b)) - (len(a) < len(b))
     left, right = disp(a), disp(b)
     return (left > right) - (left < right)
 
@@ -169,6 +177,12 @@ def Some(value: T) -> Opt[T]:
 
 def None_() -> Opt[Any]:
     return Opt("none", (), 0)
+
+
+def array_get(items: tuple[Any, ...], index: int) -> Opt[Any]:
+    if index < 0 or index >= len(items):
+        return None_()
+    return Some(items[index])
 
 
 def opt_is_some(value: Opt[Any]) -> bool:

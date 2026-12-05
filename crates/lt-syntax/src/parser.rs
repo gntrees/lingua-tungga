@@ -576,7 +576,15 @@ impl<'a> Parser<'a> {
 
     fn parse_package_item(&mut self) -> Option<PackageItem> {
         let start = self.peek().span.start;
+        let is_api = self.eat(&TokenKind::Api).is_some();
+        if is_api && self.at(&TokenKind::Export) {
+            // canonical order only: `api export`
+        }
         let is_export = self.eat(&TokenKind::Export).is_some();
+        if is_api && self.at(&TokenKind::Api) {
+            self.error_here("`api` must be written once, before `export`: `api export fn …`");
+            self.bump();
+        }
 
         if let Some((removed, replacement)) = self.removed_keyword() {
             self.error_here(format!(
@@ -586,28 +594,54 @@ impl<'a> Parser<'a> {
         }
 
         if self.at(&TokenKind::Struct) {
-            return self.parse_struct(start, is_export).map(PackageItem::Struct);
+            return self
+                .parse_struct(start, is_export, is_api)
+                .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
-            return self.parse_enum(start, is_export).map(PackageItem::Enum);
+            return self
+                .parse_enum(start, is_export, is_api)
+                .map(PackageItem::Enum);
         }
         if self.at(&TokenKind::Fn) {
-            return self.parse_fn(start, is_export).map(PackageItem::Fn);
+            return self.parse_fn(start, is_export, is_api).map(PackageItem::Fn);
         }
         if self.at(&TokenKind::Let) {
+            if is_api {
+                self.error_here(
+                    "`api` does not apply to bindings: a package-level binding is not part of the contract (use a function)",
+                );
+                return None;
+            }
             return self
                 .parse_binding(start, is_export)
                 .map(PackageItem::Binding);
         }
-        if !is_export && self.at(&TokenKind::Test) {
-            return self.parse_test(start).map(PackageItem::Test);
+        if self.at(&TokenKind::Import) {
+            if is_api {
+                self.error_here(
+                    "`api` does not apply to imports: a facade package cannot re-export contract items",
+                );
+                return None;
+            }
+            self.error_here("imports must appear before the first `package` block");
+            return None;
+        }
+        if self.at(&TokenKind::Test) {
+            if is_api {
+                self.error_here("`api` does not apply to tests");
+                return None;
+            }
+            if !is_export {
+                return self.parse_test(start).map(PackageItem::Test);
+            }
         }
 
         self.error_here("expected `struct`, `enum`, `fn`, `let`, or `test`");
         None
     }
 
-    fn parse_struct(&mut self, start: usize, is_export: bool) -> Option<StructDecl> {
+    fn parse_struct(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<StructDecl> {
         self.expect(TokenKind::Struct, "")?;
         let (name, _) = self.expect_ident("as struct name")?;
         let generics = self.parse_generic_params()?;
@@ -652,6 +686,7 @@ impl<'a> Parser<'a> {
 
         Some(StructDecl {
             is_export,
+            is_api,
             name,
             generics,
             fields,
@@ -679,7 +714,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_fn(&mut self, start: usize, is_export: bool) -> Option<FnDecl> {
+    fn parse_fn(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<FnDecl> {
         self.expect(TokenKind::Fn, "to start a function")?;
         let (name, _) = self.expect_soft_name("as function name")?;
         let generics = self.parse_generic_params()?;
@@ -701,6 +736,7 @@ impl<'a> Parser<'a> {
 
         Some(FnDecl {
             is_export,
+            is_api,
             name,
             generics,
             params,
@@ -784,7 +820,7 @@ impl<'a> Parser<'a> {
         Some(params)
     }
 
-    fn parse_enum(&mut self, start: usize, is_export: bool) -> Option<EnumDecl> {
+    fn parse_enum(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<EnumDecl> {
         self.expect(TokenKind::Enum, "")?;
         let (name, _) = self.expect_ident("as enum name")?;
         let generics = self.parse_generic_params()?;
@@ -837,6 +873,7 @@ impl<'a> Parser<'a> {
 
         Some(EnumDecl {
             is_export,
+            is_api,
             name,
             generics,
             variants,
@@ -889,6 +926,7 @@ impl<'a> Parser<'a> {
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
+                array_dims: Vec::new(),
                 optional: false,
                 ret,
                 span: Span::new(fn_token.span.start, self.last_end),
@@ -915,11 +953,43 @@ impl<'a> Parser<'a> {
             self.expect(TokenKind::Gt, "to close type arguments")?;
         }
 
+        let mut array_dims = Vec::new();
+        while self.at(&TokenKind::LBracket) {
+            self.bump();
+            let token = self.peek().clone();
+            if !matches!(token.kind, TokenKind::Int) {
+                self.error_here("an array length must be a decimal integer literal");
+                break;
+            }
+            self.bump();
+            let raw = token.span.text(self.src);
+            match raw.parse::<u64>() {
+                Ok(0) => self.error(
+                    "an array length must be at least 1".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                ),
+                Ok(length) => array_dims.push(length),
+                Err(_) => self.error(
+                    "an array length does not fit in 64 bits".to_string(),
+                    token.span,
+                    token.line,
+                    token.col,
+                ),
+            }
+            self.expect(TokenKind::RBracket, "to close an array length")?;
+        }
+
         let optional = self.eat(&TokenKind::Question).is_some();
+        if optional && self.at(&TokenKind::LBracket) {
+            self.error_here("write the array length before `?`: `Item[3]?`");
+        }
 
         Some(Type {
             path,
             args,
+            array_dims,
             optional,
             ret: None,
             span: Span::new(fspan.start, self.last_end),

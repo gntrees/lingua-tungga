@@ -33,6 +33,7 @@ pub struct IrStruct {
     pub name: String,
     pub generics: Vec<String>,
     pub is_export: bool,
+    pub is_api: bool,
     pub fields: Vec<IrField>,
 }
 
@@ -48,6 +49,7 @@ pub struct IrField {
 pub struct IrFn {
     pub name: String,
     pub is_export: bool,
+    pub is_api: bool,
     pub generics: Vec<String>,
     pub params: Vec<IrParam>,
     pub ret: Ty,
@@ -67,6 +69,7 @@ pub struct IrEnum {
     pub name: String,
     pub generics: Vec<String>,
     pub is_export: bool,
+    pub is_api: bool,
     pub variants: Vec<IrVariant>,
 }
 
@@ -388,6 +391,8 @@ pub enum Builtin {
     StrParseFloat,
     ListLen,
     ListGet,
+    ArrayLen,
+    ArrayGet,
     ListPush,
     ListPop,
     ListMap,
@@ -464,6 +469,7 @@ impl Builtin {
             (Ty::Str, "parse_float") => StrParseFloat,
             (Ty::List(_), "len") => ListLen,
             (Ty::List(_), "get") => ListGet,
+            (Ty::Array(_, _), "len") => ArrayLen,
             (Ty::List(_), "push") => ListPush,
             (Ty::List(_), "pop") => ListPop,
             (Ty::List(_), "map") => ListMap,

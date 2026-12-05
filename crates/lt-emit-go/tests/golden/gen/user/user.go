@@ -5,26 +5,26 @@ import (
 	lt "linguatungga/lt"
 )
 
-var RoleAdmin = lt.Variant{Tag: "Admin", Order: 0, Type: "Role"}
+var Lt_UserRoleAdmin = lt.Variant{Tag: "Admin", Order: 0, Type: "Role"}
 
-func RoleMember(_0 int64) lt.Variant {
+func Lt_UserRoleMember(_0 int64) lt.Variant {
 	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Values: []any{_0}}
 }
 
-type User struct {
+type Lt_UserUser struct {
 	Name string
 	Role lt.Variant
 }
 
-func NewUser(name string, role lt.Variant) User {
-	return User{
+func NewLt_UserUser(name string, role lt.Variant) Lt_UserUser {
+	return Lt_UserUser{
 		Name: name,
 		Role: role,
 	}
 }
 
-func (self User) LtEq(other any) bool {
-	peer, ok := other.(User)
+func (self Lt_UserUser) LtEq(other any) bool {
+	peer, ok := other.(Lt_UserUser)
 	if !ok {
 		return false
 	}
@@ -32,8 +32,8 @@ func (self User) LtEq(other any) bool {
 		lt.Eq(self.Role, peer.Role)
 }
 
-func (self User) LtCmp(other any) int {
-	peer, ok := other.(User)
+func (self Lt_UserUser) LtCmp(other any) int {
+	peer, ok := other.(Lt_UserUser)
 	if !ok {
 		return 0
 	}
@@ -46,11 +46,11 @@ func (self User) LtCmp(other any) int {
 	return 0
 }
 
-func (self User) LtDisplay() string {
+func (self Lt_UserUser) LtDisplay() string {
 	return "User(" + "name: " + lt.Disp(self.Name) + ", " + "role: " + lt.Disp(self.Role) + ")"
 }
 
-func Label(u User) string {
+func Lt_UserLabel(u Lt_UserUser) string {
 	__match1 := u.Role
 	__matched2 := false
 	if !__matched2 && __match1.Tag == "Admin" {

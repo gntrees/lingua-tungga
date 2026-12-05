@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,7 +84,23 @@ func Eq(a, b any) bool {
 	if right, ok := b.(Eqer); ok {
 		return right.LtEq(a)
 	}
+	left, right := reflect.ValueOf(a), reflect.ValueOf(b)
+	if left.IsValid() && right.IsValid() && left.Kind() == reflect.Array && right.Kind() == reflect.Array {
+		return eqArray(left, right)
+	}
 	return a == b
+}
+
+func eqArray(a, b reflect.Value) bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	for index := 0; index < a.Len(); index++ {
+		if !Eq(a.Index(index).Interface(), b.Index(index).Interface()) {
+			return false
+		}
+	}
+	return true
 }
 
 func Print(value any) {
@@ -91,6 +108,13 @@ func Print(value any) {
 }
 
 func Disp(value any) string {
+	if array := reflect.ValueOf(value); array.IsValid() && array.Kind() == reflect.Array {
+		parts := make([]string, array.Len())
+		for index := 0; index < array.Len(); index++ {
+			parts[index] = Disp(array.Index(index).Interface())
+		}
+		return "Array(" + strings.Join(parts, ", ") + ")"
+	}
 	switch v := value.(type) {
 	case nil:
 		return "None"
@@ -124,9 +148,25 @@ func Disp(value any) string {
 	}
 }
 
+func cmpArray(a, b reflect.Value) int {
+	limit := a.Len()
+	if b.Len() < limit {
+		limit = b.Len()
+	}
+	for index := 0; index < limit; index++ {
+		if step := Cmp(a.Index(index).Interface(), b.Index(index).Interface()); step != 0 {
+			return step
+		}
+	}
+	return a.Len() - b.Len()
+}
+
 func Cmp(a, b any) int {
 	if left, ok := a.(Cmper); ok {
 		return left.LtCmp(b)
+	}
+	if left, right := reflect.ValueOf(a), reflect.ValueOf(b); left.IsValid() && right.IsValid() && left.Kind() == reflect.Array && right.Kind() == reflect.Array {
+		return cmpArray(left, right)
 	}
 	if left, ok := a.(Variant); ok {
 		if right, ok := b.(Variant); ok {
@@ -192,6 +232,16 @@ func FDiv(a, b float64) float64 {
 
 func Some[T any](value T) Variant {
 	return Variant{Tag: "some", Order: 1, Values: []any{value}}
+}
+
+// ArrayGet indexes any fixed-size Go array. Reflection is required because the
+// length is part of the type, so a single generic parameter cannot cover it.
+func ArrayGet(items any, index int64) Variant {
+	array := reflect.ValueOf(items)
+	if !array.IsValid() || array.Kind() != reflect.Array || index < 0 || index >= int64(array.Len()) {
+		return None()
+	}
+	return Some(array.Index(int(index)).Interface())
 }
 
 func None() Variant {

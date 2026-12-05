@@ -457,3 +457,42 @@ fn function_types_keep_their_arrow() {
     assert!(out.contains("fn(T) -> T"), "{out}");
     assert_stable(src);
 }
+
+#[test]
+fn formats_api_before_export() {
+    let src = "package a {\napi export fn f(x: Int) -> Int { x }\napi struct S {\n  n: Int\n}\n}\n";
+    let expected = "\
+package a {
+  api export fn f(x: Int) -> Int {
+    x
+  }
+
+  api struct S {
+    n: Int
+  }
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn export_api_is_a_syntax_error() {
+    let out = parse("package a {\nexport api fn f() -> Int { 1 }\n}\n");
+    assert!(!out.diagnostics.is_empty());
+}
+
+#[test]
+fn formats_array_types() {
+    let src = "package a {\n  struct S {\n    xs: Int [ 3 ]\n    m: Str[2]?\n  }\n}\n";
+    let expected = "\
+package a {
+  struct S {
+    xs: Int[3]
+    m: Str[2]?
+  }
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}

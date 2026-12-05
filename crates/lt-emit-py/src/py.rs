@@ -48,15 +48,17 @@ fn module_shadowed(module: &IrModule) -> BTreeSet<String> {
         }
     };
     for function in &module.functions {
-        consider(if function.is_export {
+        consider(if function.is_api {
             snake(&function.name)
+        } else if function.is_export {
+            format!("_lt_{}_{}", module.name, snake(&function.name))
         } else {
             format!("_{}", snake(&function.name))
         });
     }
     for binding in &module.bindings {
         consider(if binding.is_export {
-            snake(&binding.name)
+            format!("_lt_{}_{}", module.name, snake(&binding.name))
         } else {
             format!("_{}", snake(&binding.name))
         });
@@ -459,6 +461,13 @@ impl<'a> Emitter<'a> {
             Ty::Str => self.primitive("str"),
             Ty::Unit => "None".to_string(),
             Ty::List(inner) => format!("_lt.LList[{}]", self.type_ref(inner)),
+            Ty::Array(inner, dims) => {
+                let mut text = self.type_ref(inner);
+                for _ in dims {
+                    text = format!("tuple[{text}, ...]");
+                }
+                text
+            }
             Ty::Set(inner) => format!("_lt.LSet[{}]", self.type_ref(inner)),
             Ty::Map(key, value) => {
                 format!("_lt.LMap[{}, {}]", self.type_ref(key), self.type_ref(value))
@@ -479,28 +488,83 @@ impl<'a> Emitter<'a> {
             }
             Ty::Named(name, _) => {
                 self.use_module(name.module);
+                let target = self.type_target(name.module, &name.name);
                 if self.is_local(name.module) {
-                    name.name.clone()
+                    target
                 } else {
-                    format!("m{}.{}", name.module, name.name)
+                    format!("m{}.{}", name.module, target)
                 }
             }
             Ty::Generic(_) | Ty::Var(_) | Ty::Error => "Any".to_string(),
         }
     }
 
+    fn package_slug(&self, module: ModuleId) -> String {
+        self.program.modules[module]
+            .name
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect()
+    }
+
+    fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
+        if is_api {
+            snake(name)
+        } else if is_export {
+            format!("_lt_{}_{}", self.package_slug(module), snake(name))
+        } else {
+            format!("_{}", snake(name))
+        }
+    }
+
+    fn value_target(&self, module: ModuleId, name: &str) -> String {
+        match self.program.modules[module]
+            .functions
+            .iter()
+            .find(|decl| decl.name == name)
+        {
+            Some(decl) => self.value_name(module, name, decl.is_export, decl.is_api),
+            None => self.value_name(module, name, false, false),
+        }
+    }
+
+    fn type_target(&self, module: ModuleId, name: &str) -> String {
+        let decl = self.program.modules[module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| (decl.is_export, decl.is_api))
+            .or_else(|| {
+                self.program.modules[module]
+                    .enums
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| (decl.is_export, decl.is_api))
+            });
+        match decl {
+            Some((_, true)) | None => name.to_string(),
+            Some((true, false)) => format!("_lt_{}_{}", self.package_slug(module), name),
+            Some((false, false)) => name.to_string(),
+        }
+    }
+
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
         self.use_module(module);
+        let target = self.type_target(module, name);
         if self.is_local(module) {
-            name.to_string()
+            target
         } else {
-            format!("m{}.{}", module, name)
+            format!("m{}.{}", module, target)
         }
     }
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
         self.use_module(module);
-        let local = format!("{}.{}", enum_name, variant_member(variant));
+        let local = format!(
+            "{}.{}",
+            self.type_target(module, enum_name),
+            variant_member(variant)
+        );
         if self.is_local(module) {
             local
         } else {
@@ -512,16 +576,16 @@ impl<'a> Emitter<'a> {
 
     fn enum_decl(&mut self, decl: &IrEnum) -> String {
         let mut out = String::new();
+        let target = self.type_target(self.module.id, &decl.name);
         out.push_str("@dataclass(frozen=True)\n");
-        out.push_str(&format!("class {}:\n", decl.name));
+        out.push_str(&format!("class {target}:\n"));
         out.push_str("    tag: str\n    values: tuple[Any, ...]\n    order: int\n");
         // Nullary variants are singletons, not factories: a `ClassVar` keeps
         // `Shape.Point` a value while payload variants are static methods.
         for variant in decl.variants.iter().filter(|v| v.payload.is_empty()) {
             out.push_str(&format!(
-                "    {}: ClassVar[{}]\n",
-                variant_member(&variant.name),
-                decl.name
+                "    {}: ClassVar[{target}]\n",
+                variant_member(&variant.name)
             ));
         }
         out.push('\n');
@@ -572,10 +636,8 @@ impl<'a> Emitter<'a> {
                 .collect();
             out.push_str("\n    @staticmethod\n");
             out.push_str(&format!(
-                "    def {name}({}) -> {}:\n        return {}({}, ({},), {order})\n",
+                "    def {name}({}) -> {target}:\n        return {target}({}, ({},), {order})\n",
                 params.join(", "),
-                decl.name,
-                decl.name,
                 quote(&variant.name),
                 values.join(", ")
             ));
@@ -586,10 +648,8 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             out.push_str(&format!(
-                "\n{}.{} = {}({}, (), {order})\n",
-                decl.name,
+                "\n{target}.{} = {target}({}, (), {order})\n",
                 variant_member(&variant.name),
-                decl.name,
                 quote(&variant.name)
             ));
         }
@@ -598,8 +658,9 @@ impl<'a> Emitter<'a> {
 
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let mut out = String::new();
+        let target = self.type_target(self.module.id, &class.name);
         out.push_str("@dataclass(frozen=True)\n");
-        out.push_str(&format!("class {}:\n", class.name));
+        out.push_str(&format!("class {target}:\n"));
 
         if !class.fields.is_empty() {
             for field in &class.fields {
@@ -619,8 +680,7 @@ impl<'a> Emitter<'a> {
 
         let cmp_ret = self.primitive("int");
         out.push_str(&format!(
-            "    def lt_cmp(self, other: \"{}\") -> {}:\n",
-            class.name, cmp_ret
+            "    def lt_cmp(self, other: \"{target}\") -> {cmp_ret}:\n"
         ));
         for field in &class.fields {
             let name = member(&field.name);
@@ -665,14 +725,13 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         let ret = self.type_ref(&function.ret);
-        let prefix = if function.is_export { "" } else { "_" };
-        let mut out = format!(
-            "def {}{}({}) -> {}:\n",
-            prefix,
-            snake(&function.name),
-            params.join(", "),
-            ret
+        let name = self.value_name(
+            self.module.id,
+            &function.name,
+            function.is_export,
+            function.is_api,
         );
+        let mut out = format!("def {name}({}) -> {ret}:\n", params.join(", "));
         let tail = if matches!(function.ret, Ty::Unit) {
             Tail::Plain
         } else {
@@ -701,7 +760,11 @@ impl<'a> Emitter<'a> {
             out.push('\n');
         }
         let name = if binding.is_export {
-            snake(&binding.name)
+            format!(
+                "_lt_{}_{}",
+                self.package_slug(self.module.id),
+                snake(&binding.name)
+            )
         } else {
             format!("_{}", snake(&binding.name))
         };
@@ -1106,15 +1169,7 @@ impl<'a> Emitter<'a> {
             },
             IrExpr::FnRef { module, name, .. } => {
                 let local = *module == self.module.id && !self.tests_mode;
-                let exported = self.program.modules[*module]
-                    .functions
-                    .iter()
-                    .any(|f| f.name == *name && f.is_export);
-                let callee = if exported {
-                    snake(name)
-                } else {
-                    format!("_{}", snake(name))
-                };
+                let callee = self.value_target(*module, name);
                 let code = if local {
                     callee
                 } else {
@@ -1150,7 +1205,7 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .any(|b| b.name == *name && b.is_export)
                     {
-                        snake(name)
+                        format!("_lt_{}_{}", self.package_slug(self.module.id), snake(name))
                     } else {
                         format!("_{}", snake(name))
                     }
@@ -1161,7 +1216,7 @@ impl<'a> Emitter<'a> {
                         .iter()
                         .any(|b| b.name == *name && b.is_export);
                     let name = if exported {
-                        snake(name)
+                        format!("_lt_{}_{}", self.package_slug(*module), snake(name))
                     } else {
                         format!("_{}", snake(name))
                     };
@@ -1172,7 +1227,7 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::List { items, .. } => {
+            IrExpr::List { items, ty } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = items
                     .iter()
@@ -1187,10 +1242,12 @@ impl<'a> Emitter<'a> {
                 } else {
                     format!("({})", rendered.join(", "))
                 };
-                Frag {
-                    prelude,
-                    code: format!("_lt.LList({tuple})"),
-                }
+                let code = if matches!(ty, Ty::Array(_, _)) {
+                    tuple
+                } else {
+                    format!("_lt.LList({tuple})")
+                };
+                Frag { prelude, code }
             }
             IrExpr::Lambda { params, ret, body } => {
                 let name = self.temp("lambda");
@@ -1237,10 +1294,11 @@ impl<'a> Emitter<'a> {
                 let mut prelude_lines = left_frag.prelude;
                 let right_frag = self.expr(right, level);
                 prelude_lines.extend(right_frag.prelude);
+                let ordering = self.type_target(*prelude, "Ordering");
                 Frag {
                     prelude: prelude_lines,
                     code: format!(
-                        "_lt.ordering(_lt.cmp({}, {}), m{}.Ordering.{}, m{}.Ordering.{}, m{}.Ordering.{})",
+                        "_lt.ordering(_lt.cmp({}, {}), m{}.{ordering}.{}, m{}.{ordering}.{}, m{}.{ordering}.{})",
                         left_frag.code,
                         right_frag.code,
                         prelude,
@@ -1299,10 +1357,10 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let code = if *parse {
                     self.use_module(*prelude);
+                    let value = self.type_target(*prelude, "Value");
                     format!(
-                        "_lt.json_parse({}, m{}.Value)",
-                        rendered.join(", "),
-                        prelude
+                        "_lt.json_parse({}, m{prelude}.{value})",
+                        rendered.join(", ")
                     )
                 } else if *pretty {
                     format!("_lt.json_pretty({}, {})", rendered[0], rendered[1])
@@ -1434,24 +1492,12 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let local = *module == self.module.id && !self.tests_mode;
-                let exported = self.program.modules[*module]
-                    .functions
-                    .iter()
-                    .any(|f| f.name == *name && f.is_export);
+                let callee = self.value_target(*module, name);
                 let target = if local {
-                    if exported {
-                        snake(name)
-                    } else {
-                        format!("_{}", snake(name))
-                    }
+                    callee
                 } else {
                     self.use_module(*module);
-                    let name = if exported {
-                        snake(name)
-                    } else {
-                        format!("_{}", snake(name))
-                    };
-                    format!("m{}.{}", module, name)
+                    format!("m{}.{}", module, callee)
                 };
                 Frag {
                     prelude,
@@ -1669,6 +1715,8 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
             Builtin::StrParseFloat => format!("_lt.str_parse_float({recv})"),
             Builtin::ListLen => format!("{recv}.len()"),
+            Builtin::ArrayLen => format!("len({recv})"),
+            Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
             Builtin::ListGet => call("get"),
             Builtin::ListPush => call("push"),
             Builtin::ListPop => format!("{recv}.pop()"),
@@ -1682,21 +1730,26 @@ impl<'a> Emitter<'a> {
             Builtin::ListEnumerate => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
-                format!("{recv}.enumerate(lambda __i, __v: m{prelude}.Pair(first=__i, second=__v))")
+                let pair = self.type_target(prelude, "Pair");
+                format!(
+                    "{recv}.enumerate(lambda __i, __v: m{prelude}.{pair}(first=__i, second=__v))"
+                )
             }
             Builtin::ListZip => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
+                let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.zip({}, lambda __a, __b: m{prelude}.Pair(first=__a, second=__b))",
+                    "{recv}.zip({}, lambda __a, __b: m{prelude}.{pair}(first=__a, second=__b))",
                     args.join(", ")
                 )
             }
             Builtin::MapEntries | Builtin::DictEntries => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
+                let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.entries_pairs(lambda __k, __v: m{prelude}.Pair(first=__k, second=__v))"
+                    "{recv}.entries_pairs(lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
                 )
             }
             Builtin::ListReverse => format!("{recv}.reverse()"),

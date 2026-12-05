@@ -13,6 +13,7 @@ pub enum TokenKind {
     // Keywords
     Package,
     Export,
+    Api,
     Struct,
     As,
     // Reserved: removed in v2 (`package` + `struct`, `export`, receiver params).
@@ -119,6 +120,7 @@ impl TokenKind {
         match self {
             TokenKind::Package => "package",
             TokenKind::Export => "export",
+            TokenKind::Api => "api",
             TokenKind::Struct => "struct",
             TokenKind::As => "as",
             TokenKind::Pub => "pub",
@@ -185,6 +187,7 @@ impl TokenKind {
             self,
             TokenKind::Package
                 | TokenKind::Export
+                | TokenKind::Api
                 | TokenKind::Struct
                 | TokenKind::As
                 | TokenKind::Pub

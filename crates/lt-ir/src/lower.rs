@@ -564,6 +564,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             generics: decl.generics.clone(),
             is_export: info.is_export,
+            is_api: info.is_api,
             fields: info
                 .fields
                 .iter()
@@ -610,6 +611,7 @@ impl<'a> Lowerer<'a> {
         IrFn {
             name: decl.name.clone(),
             is_export: info.is_export,
+            is_api: info.is_api,
             generics: decl.generics.clone(),
             params,
             ret: info.ret.clone(),
@@ -637,6 +639,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             generics: decl.generics.clone(),
             is_export: info.is_export,
+            is_api: info.is_api,
             variants: info
                 .variants
                 .iter()
@@ -941,6 +944,11 @@ impl<'a> Lowerer<'a> {
                 let ty = self.ty_of(expr);
                 let element = match &ty {
                     Ty::List(inner) => Some((**inner).clone()),
+                    Ty::Array(inner, dims) => Some(if dims.len() == 1 {
+                        (**inner).clone()
+                    } else {
+                        Ty::Array(inner.clone(), dims[1..].to_vec())
+                    }),
                     _ => None,
                 };
                 let lowered = items
@@ -960,6 +968,7 @@ impl<'a> Lowerer<'a> {
                 let receiver_ty = self.ty_of(base);
                 let kind = match receiver_ty {
                     Ty::List(_) => Builtin::ListGet,
+                    Ty::Array(_, _) => Builtin::ArrayGet,
                     Ty::Str => Builtin::StrChar,
                     Ty::Map(_, _) => Builtin::MapGet,
                     Ty::Dict(_) => Builtin::DictGet,

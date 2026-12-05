@@ -183,6 +183,8 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         used: BTreeSet::new(),
         uses_math: false,
         used_vars: HashSet::new(),
+        api_extra: String::new(),
+        api_extra_names: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -202,6 +204,16 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
     }
+    for (owner, ty) in collect_api_helpers(program) {
+        if owner != module.id {
+            continue;
+        }
+        let decl = emitter.api_helper_decl(&ty);
+        if !decl.is_empty() {
+            body.push_str(&decl);
+        }
+    }
+    body.push_str(&emitter.api_extra);
 
     trim_end(emitter.header(&body))
 }
@@ -218,6 +230,8 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         used: BTreeSet::new(),
         uses_math: false,
         used_vars: HashSet::new(),
+        api_extra: String::new(),
+        api_extra_names: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -275,6 +289,8 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         used: BTreeSet::new(),
         uses_math: false,
         used_vars: HashSet::new(),
+        api_extra: String::new(),
+        api_extra_names: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -333,6 +349,359 @@ struct Emitter<'a> {
     used: BTreeSet<ModuleId>,
     uses_math: bool,
     used_vars: HashSet<String>,
+    /// Public api helpers generated while rendering (array conversions).
+    api_extra: String,
+    api_extra_names: HashSet<String>,
+}
+
+/// A stable label for a module: its package name, plus the module id only when
+/// two packages share a name. Helper type names must not depend on build order.
+fn module_label(program: &IrProgram, module: ModuleId) -> String {
+    let base = export_name(&program.modules[module].name);
+    let collisions = program
+        .modules
+        .iter()
+        .filter(|other| export_name(&other.name) == base)
+        .count();
+    if collisions > 1 {
+        format!("{base}{module}")
+    } else {
+        base
+    }
+}
+
+/// Go type name fragment for an api helper (`OptInt`, `ResShopBookStr`, …).
+fn mangle_ty(program: &IrProgram, ty: &Ty) -> String {
+    match ty {
+        Ty::Int => "Int".to_string(),
+        Ty::Float => "Float".to_string(),
+        Ty::Bool => "Bool".to_string(),
+        Ty::Str => "Str".to_string(),
+        Ty::Unit => "Unit".to_string(),
+        Ty::Array(inner, dims) => {
+            let dims: Vec<String> = dims.iter().map(u64::to_string).collect();
+            format!("Arr{}{}", dims.join("_"), mangle_ty(program, inner))
+        }
+        Ty::Option(inner) => format!("Opt{}", mangle_ty(program, inner)),
+        Ty::Result(ok, err) => format!("Res{}_{}", mangle_ty(program, ok), mangle_ty(program, err)),
+        Ty::Named(name, _) => format!(
+            "{}{}",
+            module_label(program, name.module),
+            export_name(&name.name)
+        ),
+        _ => "Any".to_string(),
+    }
+}
+
+/// The module that owns the plain host type for an api-instantiated helper:
+/// the leftmost named type, else the prelude (where `Option<Int>` lives once).
+fn api_owner(program: &IrProgram, ty: &Ty) -> ModuleId {
+    match ty {
+        Ty::Named(name, _) => name.module,
+        Ty::Array(inner, _) | Ty::Option(inner) => api_owner(program, inner),
+        Ty::Result(ok, err) => {
+            let left = api_owner(program, ok);
+            if left != program_prelude(program) {
+                left
+            } else {
+                api_owner(program, err)
+            }
+        }
+        _ => program_prelude(program),
+    }
+}
+
+fn api_needs_conversion(ty: &Ty) -> bool {
+    match ty {
+        Ty::Option(_) | Ty::Result(_, _) | Ty::Named(_, _) => true,
+        Ty::Array(inner, _) => api_needs_conversion(inner),
+        _ => false,
+    }
+}
+
+/// True when an api helper is owned by the prelude, so the prelude package must
+/// be emitted even if no runtime expression references it.
+pub fn api_references_prelude(program: &IrProgram) -> bool {
+    let prelude = program_prelude(program);
+    collect_api_helpers(program)
+        .iter()
+        .any(|(owner, _)| *owner == prelude)
+}
+
+/// Every `Option`/`Result` instantiation that appears in an api position, with
+/// the module that must define its plain host type.
+fn collect_api_helpers(program: &IrProgram) -> Vec<(ModuleId, Ty)> {
+    fn walk(
+        program: &IrProgram,
+        ty: &Ty,
+        out: &mut Vec<(ModuleId, Ty)>,
+        seen: &mut HashSet<String>,
+    ) {
+        match ty {
+            Ty::Option(_) | Ty::Result(_, _) => {
+                let owner = api_owner(program, ty);
+                let key = format!("{owner}:{}", mangle_ty(program, ty));
+                if seen.insert(key) {
+                    out.push((owner, ty.clone()));
+                }
+                match ty {
+                    Ty::Option(inner) => walk(program, inner, out, seen),
+                    Ty::Result(ok, err) => {
+                        walk(program, ok, out, seen);
+                        walk(program, err, out, seen);
+                    }
+                    _ => {}
+                }
+            }
+            Ty::Array(inner, _) => walk(program, inner, out, seen),
+            _ => {}
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for module in &program.modules {
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                continue;
+            }
+            for field in &strukt.fields {
+                walk(program, &field.ty, &mut out, &mut seen);
+            }
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                continue;
+            }
+            for variant in &enumeration.variants {
+                for payload in &variant.payload {
+                    walk(program, payload, &mut out, &mut seen);
+                }
+            }
+        }
+        for function in &module.functions {
+            if !function.is_api {
+                continue;
+            }
+            for param in &function.params {
+                walk(program, &param.ty, &mut out, &mut seen);
+            }
+            walk(program, &function.ret, &mut out, &mut seen);
+        }
+    }
+    out.sort_by_key(|(owner, ty)| (*owner, mangle_ty(program, ty)));
+    out
+}
+
+impl<'a> Emitter<'a> {
+    /// `export` without `api` keeps the symbol reachable from Go but out of the
+    /// contract namespace; the manifest never names it.
+    fn mangle_export(&self, module: ModuleId, name: &str) -> String {
+        format!(
+            "Lt_{}{}",
+            module_label(self.program, module),
+            export_name(name)
+        )
+    }
+
+    fn struct_info(&self, module: ModuleId, name: &str) -> Option<&IrStruct> {
+        self.program.modules[module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    fn enum_info(&self, module: ModuleId, name: &str) -> Option<&IrEnum> {
+        self.program.modules[module]
+            .enums
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    /// The runtime-side name of a struct: `XImpl` for api, mangled for
+    /// `export` without api, source name otherwise.
+    fn struct_target(&self, module: ModuleId, name: &str) -> String {
+        match self.struct_info(module, name) {
+            Some(decl) if decl.is_api => format!("{name}Impl"),
+            Some(decl) if decl.is_export => self.mangle_export(module, name),
+            _ => name.to_string(),
+        }
+    }
+
+    fn variant_target(&self, module: ModuleId, enum_name: &str, variant: &str) -> String {
+        match self.enum_info(module, enum_name) {
+            Some(decl) if decl.is_export && !decl.is_api => format!(
+                "Lt_{}{}{}",
+                module_label(self.program, module),
+                export_name(enum_name),
+                export_name(variant)
+            ),
+            _ => export_name(&format!("{enum_name}_{variant}")),
+        }
+    }
+
+    fn binding_target(&self, module: ModuleId, name: &str) -> String {
+        match self.program.modules[module]
+            .bindings
+            .iter()
+            .find(|decl| decl.name == name)
+        {
+            Some(decl) if decl.is_export => self.mangle_export(module, name),
+            _ => local_name(name),
+        }
+    }
+
+    /// The Go identifier an LT-internal reference resolves to: api functions
+    /// use their runtime implementation, never the public wrapper.
+    fn fn_target(&self, module: ModuleId, name: &str) -> String {
+        match self.program.modules[module]
+            .functions
+            .iter()
+            .find(|decl| decl.name == name)
+        {
+            Some(decl) if decl.is_api => format!("{}Impl", export_name(name)),
+            Some(decl) if decl.is_export => self.mangle_export(module, name),
+            _ => local_name(name),
+        }
+    }
+
+    /// Reference to a generated plain `Option`/`Result` type, qualified when
+    /// it lives in another module.
+    fn api_helper_ref(&mut self, ty: &Ty) -> String {
+        let owner = api_owner(self.program, ty);
+        self.use_module(owner);
+        let name = format!("Lt{}", mangle_ty(self.program, ty));
+        if owner == self.module.id {
+            name
+        } else {
+            format!("m{owner}.{name}")
+        }
+    }
+
+    fn api_conversion(&mut self, ty: &Ty, to_public: bool) -> String {
+        let (owner, base) = match ty {
+            Ty::Named(name, _) => (name.module, export_name(&name.name)),
+            _ => (api_owner(self.program, ty), mangle_ty(self.program, ty)),
+        };
+        self.use_module(owner);
+        let prefix = if to_public { "LtTo" } else { "LtFrom" };
+        let name = format!("{prefix}{base}");
+        if owner == self.module.id {
+            name
+        } else {
+            format!("m{owner}.{name}")
+        }
+    }
+
+    fn public_type(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "int64".to_string(),
+            Ty::Float => "float64".to_string(),
+            Ty::Bool => "bool".to_string(),
+            Ty::Str => "string".to_string(),
+            Ty::Unit => "struct{}".to_string(),
+            Ty::Array(inner, dims) => {
+                let mut text = self.public_type(inner);
+                for length in dims.iter().rev() {
+                    text = format!("[{length}]{text}");
+                }
+                text
+            }
+            Ty::Option(_) | Ty::Result(_, _) => self.api_helper_ref(ty),
+            Ty::Named(name, _) => {
+                self.use_module(name.module);
+                let base = export_name(&name.name);
+                if name.module == self.module.id {
+                    base
+                } else {
+                    format!("m{}.{}", name.module, base)
+                }
+            }
+            other => self.type_ref(other),
+        }
+    }
+
+    fn public_zero(&mut self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "0".to_string(),
+            Ty::Float => "0".to_string(),
+            Ty::Bool => "false".to_string(),
+            Ty::Str => "\"\"".to_string(),
+            Ty::Unit => "struct{}{}".to_string(),
+            _ => format!("{}{{}}", self.public_type(ty)),
+        }
+    }
+
+    fn convert_to_public(&mut self, ty: &Ty, expr: &str) -> String {
+        if !api_needs_conversion(ty) {
+            return expr.to_string();
+        }
+        match ty {
+            Ty::Array(_, _) => {
+                let function = self.array_conversion(ty, true);
+                format!("{function}({expr})")
+            }
+            _ => {
+                let function = self.api_conversion(ty, true);
+                format!("{function}({expr})")
+            }
+        }
+    }
+
+    fn convert_from_public(&mut self, ty: &Ty, expr: &str) -> String {
+        if !api_needs_conversion(ty) {
+            return expr.to_string();
+        }
+        match ty {
+            Ty::Array(_, _) => {
+                let function = self.array_conversion(ty, false);
+                format!("{function}({expr})")
+            }
+            _ => {
+                let function = self.api_conversion(ty, false);
+                format!("{function}({expr})")
+            }
+        }
+    }
+
+    fn array_conversion(&mut self, ty: &Ty, to_public: bool) -> String {
+        let name = format!(
+            "Lt{}{}",
+            if to_public { "To" } else { "From" },
+            mangle_ty(self.program, ty)
+        );
+        if !self.api_extra_names.insert(name.clone()) {
+            return name;
+        }
+        let Ty::Array(inner, dims) = ty else {
+            return name;
+        };
+        let element = if dims.len() == 1 {
+            (**inner).clone()
+        } else {
+            Ty::Array(inner.clone(), dims[1..].to_vec())
+        };
+        let public_ty = self.public_type(ty);
+        let internal_ty = self.type_ref(ty);
+        let (param, result, assigned) = if to_public {
+            (
+                internal_ty,
+                public_ty.clone(),
+                self.convert_to_public(&element, "v[i]"),
+            )
+        } else {
+            (
+                public_ty.clone(),
+                internal_ty,
+                self.convert_from_public(&element, "v[i]"),
+            )
+        };
+        let body = format!(
+            "func {name}(v {param}) {result} {{\n\tvar out {result}\n\tfor i := range v {{\n\t\tout[i] = {assigned}\n\t}}\n\treturn out\n}}\n\n"
+        );
+        self.api_extra.push_str(&body);
+        name
+    }
 }
 
 impl<'a> Emitter<'a> {
@@ -401,6 +770,13 @@ impl<'a> Emitter<'a> {
             Ty::Str => "string".to_string(),
             Ty::Unit => "".to_string(),
             Ty::List(inner) => format!("lt.List[{}]", self.type_ref(inner)),
+            Ty::Array(inner, dims) => {
+                let mut text = self.type_ref(inner);
+                for length in dims.iter().rev() {
+                    text = format!("[{length}]{text}");
+                }
+                text
+            }
             Ty::Set(inner) => format!("lt.Set[{}]", self.type_ref(inner)),
             Ty::Map(key, value) => {
                 format!("lt.Map[{}, {}]", self.type_ref(key), self.type_ref(value))
@@ -417,10 +793,11 @@ impl<'a> Emitter<'a> {
                     return "lt.Variant".to_string();
                 }
                 self.use_module(name.module);
+                let local = self.struct_target(name.module, &name.name);
                 let base = if self.is_local(name.module) {
-                    name.name.clone()
+                    local
                 } else {
-                    format!("m{}.{}", name.module, name.name)
+                    format!("m{}.{}", name.module, local)
                 };
                 if args.is_empty() {
                     base
@@ -444,7 +821,7 @@ impl<'a> Emitter<'a> {
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
         self.use_module(module);
-        let local = export_name(&format!("{}_{}", enum_name, variant));
+        let local = self.variant_target(module, enum_name, variant);
         if self.is_local(module) {
             local
         } else {
@@ -467,7 +844,7 @@ impl<'a> Emitter<'a> {
             format!("[{} any]", decl.generics.join(", "))
         };
         for (order, variant) in decl.variants.iter().enumerate() {
-            let name = export_name(&format!("{}_{}", decl.name, variant.name));
+            let name = self.variant_target(self.module.id, &decl.name, &variant.name);
             if variant.payload.is_empty() {
                 out.push_str(&format!(
                     "var {name} = lt.Variant{{Tag: {}, Order: {order}, Type: {}}}\n\n",
@@ -493,6 +870,13 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
+        if decl.is_api {
+            while out.ends_with("\n\n") {
+                out.pop();
+            }
+            out.push('\n');
+            out.push_str(&self.public_enum_decl(decl));
+        }
         // Each variant is followed by a blank line, but the declaration itself
         // should end with exactly one newline; `emit_module` adds the separator.
         while out.ends_with("\n\n") {
@@ -501,7 +885,185 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    /// The plain contract enum: a tag plus one typed field per variant payload.
+    fn public_enum_decl(&mut self, decl: &IrEnum) -> String {
+        let name = export_name(&decl.name);
+        let tags: Vec<String> = decl
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(order, variant)| {
+                format!("{name}{}Tag uint8 = {order}", export_name(&variant.name))
+            })
+            .collect();
+
+        let mut fields: Vec<(String, String)> = Vec::new();
+        for variant in &decl.variants {
+            let base = export_name(&variant.name);
+            for (index, ty) in variant.payload.iter().enumerate() {
+                let mut field = if variant.payload.len() == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}{index}")
+                };
+                if field == "Tag" {
+                    field.push_str("Value");
+                }
+                fields.push((field, self.public_type(ty)));
+            }
+        }
+        let width = fields
+            .iter()
+            .map(|(field, _)| field.len())
+            .chain(std::iter::once("Tag".len()))
+            .max()
+            .unwrap_or(0);
+
+        let mut out = String::new();
+        out.push_str(&format!("type {name} struct {{\n"));
+        out.push_str(&format!("\tTag{}uint8\n", " ".repeat(width - 3 + 1)));
+        for (field, ty) in &fields {
+            out.push_str(&format!(
+                "\t{field}{}{ty}\n",
+                " ".repeat(width - field.len() + 1)
+            ));
+        }
+        out.push_str("}\n\n");
+
+        if !tags.is_empty() {
+            let width = tags
+                .iter()
+                .map(|tag| tag.split(" uint8").next().unwrap_or(tag).len())
+                .max()
+                .unwrap_or(0);
+            out.push_str("const (\n");
+            for tag in &tags {
+                let (name, rest) = tag.split_once(" uint8").unwrap_or((tag, ""));
+                out.push_str(&format!(
+                    "\t{name}{} uint8{rest}\n",
+                    " ".repeat(width - name.len())
+                ));
+            }
+            out.push_str(")\n\n");
+        }
+
+        for variant in &decl.variants {
+            let base = export_name(&variant.name);
+            let params: Vec<String> = variant
+                .payload
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| {
+                    let ty = self.public_type(ty);
+                    format!("_{index} {ty}")
+                })
+                .collect();
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "func New{name}{base}() {name} {{ return {name}{{Tag: {name}{base}Tag}} }}\n\n"
+                ));
+            } else {
+                let mut literal = format!("Tag: {name}{base}Tag");
+                for index in 0..variant.payload.len() {
+                    let field = if variant.payload.len() == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}{index}")
+                    };
+                    let field = if field == "Tag" {
+                        format!("{field}Value")
+                    } else {
+                        field
+                    };
+                    literal.push_str(&format!(", {field}: _{index}"));
+                }
+                out.push_str(&format!(
+                    "func New{name}{base}({}) {name} {{ return {name}{{{literal}}} }}\n\n",
+                    params.join(", ")
+                ));
+            }
+        }
+
+        out.push_str(&format!("func LtTo{name}(v lt.Variant) {name} {{\n"));
+        out.push_str("\tswitch v.Tag {\n");
+        for (order, variant) in decl.variants.iter().enumerate() {
+            let base = export_name(&variant.name);
+            out.push_str(&format!("\tcase {}:\n", quote(&variant.name)));
+            let mut literal = format!("Tag: {name}{base}Tag");
+            for (index, ty) in variant.payload.iter().enumerate() {
+                let field = if variant.payload.len() == 1 {
+                    base.clone()
+                } else {
+                    format!("{base}{index}")
+                };
+                let field = if field == "Tag" {
+                    format!("{field}Value")
+                } else {
+                    field
+                };
+                let internal = self.type_ref(ty);
+                let value = self.convert_to_public(ty, &format!("v.Values[{index}].({internal})"));
+                literal.push_str(&format!(", {field}: {value}"));
+            }
+            out.push_str(&format!("\t\treturn {name}{{{literal}}}\n"));
+            let _ = order;
+        }
+        out.push_str("\t}\n");
+        out.push_str(&format!("\treturn {name}{{}}\n"));
+        out.push_str("}\n\n");
+
+        out.push_str(&format!("func LtFrom{name}(v {name}) lt.Variant {{\n"));
+        out.push_str("\tswitch v.Tag {\n");
+        for (order, variant) in decl.variants.iter().enumerate() {
+            let base = export_name(&variant.name);
+            out.push_str(&format!("\tcase {name}{base}Tag:\n"));
+            let values: Vec<String> = variant
+                .payload
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| {
+                    let field = if variant.payload.len() == 1 {
+                        base.clone()
+                    } else {
+                        format!("{base}{index}")
+                    };
+                    let field = if field == "Tag" {
+                        format!("{field}Value")
+                    } else {
+                        field
+                    };
+                    self.convert_from_public(ty, &format!("v.{field}"))
+                })
+                .collect();
+            out.push_str(&format!(
+                "\t\treturn lt.Variant{{Tag: {}, Order: {order}, Type: {}, Values: []any{{{}}}}}\n",
+                quote(&variant.name),
+                quote(&decl.name),
+                values.join(", ")
+            ));
+        }
+        out.push_str("\t}\n");
+        out.push_str("\treturn lt.Variant{}\n");
+        out.push_str("}\n\n");
+        out
+    }
+
     fn struct_decl(&mut self, class: &IrStruct) -> String {
+        let internal = self.struct_target(self.module.id, &class.name);
+        let mut out = self.internal_struct_decl(class, &internal);
+        if class.is_api {
+            while out.ends_with("\n\n") {
+                out.pop();
+            }
+            out.push('\n');
+            out.push_str(&self.public_struct_decl(class));
+        }
+        out
+    }
+
+    /// The runtime-side struct: fields use the LT runtime types (`lt.Variant`,
+    /// `lt.List`, …). Public consumers never see this type for an `api` struct.
+    fn internal_struct_decl(&mut self, class: &IrStruct, name: &str) -> String {
         let mut out = String::new();
         let decl_generics = if class.generics.is_empty() {
             String::new()
@@ -527,11 +1089,11 @@ impl<'a> Emitter<'a> {
             .collect();
         let width = field_names.iter().map(String::len).max().unwrap_or(0);
 
-        out.push_str(&format!("type {}{} struct {{\n", class.name, decl_generics));
-        for (name, ty) in field_names.iter().zip(&field_types) {
+        out.push_str(&format!("type {name}{decl_generics} struct {{\n"));
+        for (field, ty) in field_names.iter().zip(&field_types) {
             out.push_str(&format!(
-                "\t{name}{}{ty}\n",
-                " ".repeat(width - name.len() + 1)
+                "\t{field}{}{ty}\n",
+                " ".repeat(width - field.len() + 1)
             ));
         }
         out.push_str("}\n\n");
@@ -545,28 +1107,24 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         out.push_str(&format!(
-            "func New{}{}({}) {}{} {{\n",
-            class.name,
-            decl_generics,
-            params.join(", "),
-            class.name,
-            use_generics
+            "func New{name}{decl_generics}({}) {name}{use_generics} {{\n",
+            params.join(", ")
         ));
         if class.fields.is_empty() {
             // gofmt keeps a zero-field literal on one line.
-            out.push_str(&format!("\treturn {}{}{{}}\n", class.name, use_generics));
+            out.push_str(&format!("\treturn {name}{use_generics}{{}}\n"));
         } else {
-            out.push_str(&format!("\treturn {}{}{{\n", class.name, use_generics));
+            out.push_str(&format!("\treturn {name}{use_generics}{{\n"));
             let key_width = field_names
                 .iter()
                 .map(|name| name.len() + 1)
                 .max()
                 .unwrap_or(0);
             for field in &class.fields {
-                let name = export_name(&field.name);
+                let field_name = export_name(&field.name);
                 out.push_str(&format!(
-                    "\t\t{name}:{}{},\n",
-                    " ".repeat(key_width - name.len() - 1 + 1),
+                    "\t\t{field_name}:{}{},\n",
+                    " ".repeat(key_width - field_name.len() - 1 + 1),
                     local_name(&field.name)
                 ));
             }
@@ -577,22 +1135,16 @@ impl<'a> Emitter<'a> {
         let overrides_display = self.module.functions.iter().any(|function| {
             function.name == "to_string"
                 && function.is_receiver
-                && matches!(function.params.first().map(|p| &p.ty), Some(Ty::Named(name, _)) if name.name == class.name)
+                && matches!(function.params.first().map(|p| &p.ty), Some(Ty::Named(owner, _)) if owner.name == class.name)
         });
 
-        let receiver = format!("self {}{}", class.name, use_generics);
+        let receiver = format!("self {name}{use_generics}");
         out.push_str(&format!("func ({receiver}) LtEq(other any) bool {{\n"));
         if class.fields.is_empty() {
-            out.push_str(&format!(
-                "\t_, ok := other.({}{})\n",
-                class.name, use_generics
-            ));
+            out.push_str(&format!("\t_, ok := other.({name}{use_generics})\n"));
             out.push_str("\treturn ok\n");
         } else {
-            out.push_str(&format!(
-                "\tpeer, ok := other.({}{})\n",
-                class.name, use_generics
-            ));
+            out.push_str(&format!("\tpeer, ok := other.({name}{use_generics})\n"));
             out.push_str("\tif !ok {\n\t\treturn false\n\t}\n");
             let checks: Vec<String> = class
                 .fields
@@ -613,15 +1165,12 @@ impl<'a> Emitter<'a> {
         if class.fields.is_empty() {
             out.push_str("\treturn 0\n");
         } else {
-            out.push_str(&format!(
-                "\tpeer, ok := other.({}{})\n",
-                class.name, use_generics
-            ));
+            out.push_str(&format!("\tpeer, ok := other.({name}{use_generics})\n"));
             out.push_str("\tif !ok {\n\t\treturn 0\n\t}\n");
             for field in &class.fields {
-                let name = export_name(&field.name);
+                let field_name = export_name(&field.name);
                 out.push_str(&format!(
-                    "\tif step := lt.Cmp(self.{name}, peer.{name}); step != 0 {{\n\t\treturn step\n\t}}\n"
+                    "\tif step := lt.Cmp(self.{field_name}, peer.{field_name}); step != 0 {{\n\t\treturn step\n\t}}\n"
                 ));
             }
             out.push_str("\treturn 0\n");
@@ -646,13 +1195,216 @@ impl<'a> Emitter<'a> {
                 ));
             }
             expression.push_str(" + \")\"");
-            out.push_str(&format!("\treturn {}\n", expression));
+            out.push_str(&format!("\treturn {expression}\n"));
+        }
+        out.push_str("}\n");
+        out
+    }
+
+    /// Plain `Option`/`Result` types shared by every api signature that uses
+    /// the same instantiation.
+    fn api_helper_decl(&mut self, ty: &Ty) -> String {
+        let name = format!("Lt{}", mangle_ty(self.program, ty));
+        let mangled = mangle_ty(self.program, ty);
+        match ty {
+            Ty::Option(inner) => {
+                let value = self.public_type(inner);
+                let internal = self.type_ref(inner);
+                let to = self.convert_to_public(inner, &format!("v.Values[0].({internal})"));
+                let from = self.convert_from_public(inner, "v.Value");
+                format!(
+                    "type {name} struct {{\n\tTag   uint8\n\tValue {value}\n}}\n\nconst {name}Some uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"some\" {{\n\t\treturn {name}{{Tag: {name}Some, Value: {to}}}\n\t}}\n\treturn {name}{{}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Some {{\n\t\treturn lt.Some({from})\n\t}}\n\treturn lt.None()\n}}\n\n"
+                )
+            }
+            Ty::Result(ok, err) => {
+                let ok_public = self.public_type(ok);
+                let err_public = self.public_type(err);
+                let ok_internal = self.type_ref(ok);
+                let err_internal = self.type_ref(err);
+                let to_ok = self.convert_to_public(ok, &format!("v.Values[0].({ok_internal})"));
+                let to_err = self.convert_to_public(err, &format!("v.Values[0].({err_internal})"));
+                let from_ok = self.convert_from_public(ok, "v.Ok");
+                let from_err = self.convert_from_public(err, "v.Err");
+                let zero_ok = self.public_zero(ok);
+                let zero_err = self.public_zero(err);
+                format!(
+                    "type {name} struct {{\n\tTag uint8\n\tOk  {ok_public}\n\tErr {err_public}\n}}\n\nconst {name}Ok uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"ok\" {{\n\t\treturn {name}{{Tag: {name}Ok, Ok: {to_ok}, Err: {zero_err}}}\n\t}}\n\treturn {name}{{Tag: 0, Ok: {zero_ok}, Err: {to_err}}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Ok {{\n\t\treturn lt.Ok({from_ok})\n\t}}\n\treturn lt.Err({from_err})\n}}\n\n"
+                )
+            }
+            _ => String::new(),
+        }
+    }
+
+    /// The plain contract struct: every field is a host or generated plain
+    /// type. `LtTo*`/`LtFrom*` convert to and from the runtime representation.
+    fn public_struct_decl(&mut self, class: &IrStruct) -> String {
+        let field_names: Vec<String> = class
+            .fields
+            .iter()
+            .map(|field| export_name(&field.name))
+            .collect();
+        let field_types: Vec<String> = class
+            .fields
+            .iter()
+            .map(|field| self.public_type(&field.ty))
+            .collect();
+        let width = field_names.iter().map(String::len).max().unwrap_or(0);
+
+        let mut out = String::new();
+        out.push_str(&format!("type {} struct {{\n", class.name));
+        for (field, ty) in field_names.iter().zip(&field_types) {
+            out.push_str(&format!(
+                "\t{field}{}{ty}\n",
+                " ".repeat(width - field.len() + 1)
+            ));
+        }
+        out.push_str("}\n\n");
+
+        let params: Vec<String> = class
+            .fields
+            .iter()
+            .zip(&field_types)
+            .map(|(field, ty)| format!("{} {ty}", local_name(&field.name)))
+            .collect();
+        out.push_str(&format!(
+            "func New{}({}) {} {{\n",
+            class.name,
+            params.join(", "),
+            class.name
+        ));
+        if class.fields.is_empty() {
+            out.push_str(&format!("\treturn {}{{}}\n", class.name));
+        } else {
+            out.push_str(&format!("\treturn {}{{\n", class.name));
+            let key_width = field_names
+                .iter()
+                .map(|name| name.len() + 1)
+                .max()
+                .unwrap_or(0);
+            for field in &class.fields {
+                let field_name = export_name(&field.name);
+                out.push_str(&format!(
+                    "\t\t{field_name}:{}{},\n",
+                    " ".repeat(key_width - field_name.len() - 1 + 1),
+                    local_name(&field.name)
+                ));
+            }
+            out.push_str("\t}\n");
+        }
+        out.push_str("}\n\n");
+
+        let conversions: Vec<(String, String)> = class
+            .fields
+            .iter()
+            .map(|field| {
+                let name = export_name(&field.name);
+                (
+                    self.convert_to_public(&field.ty, &format!("v.{name}")),
+                    self.convert_from_public(&field.ty, &format!("v.{name}")),
+                )
+            })
+            .collect();
+
+        out.push_str(&format!(
+            "func LtTo{}(v {}Impl) {} {{\n",
+            class.name, class.name, class.name
+        ));
+        if class.fields.is_empty() {
+            out.push_str(&format!("\treturn {}{{}}\n", class.name));
+        } else {
+            let key_width = class
+                .fields
+                .iter()
+                .map(|field| export_name(&field.name).len())
+                .max()
+                .unwrap_or(0);
+            out.push_str(&format!("\treturn {}{{\n", class.name));
+            for (field, (to, _)) in class.fields.iter().zip(&conversions) {
+                let name = export_name(&field.name);
+                out.push_str(&format!(
+                    "\t\t{name}:{} {to},\n",
+                    " ".repeat(key_width.saturating_sub(name.len()))
+                ));
+            }
+            out.push_str("\t}\n");
+        }
+        out.push_str("}\n\n");
+
+        out.push_str(&format!(
+            "func LtFrom{}(v {}) {}Impl {{\n",
+            class.name, class.name, class.name
+        ));
+        if class.fields.is_empty() {
+            out.push_str(&format!("\treturn {}Impl{{}}\n", class.name));
+        } else {
+            let key_width = class
+                .fields
+                .iter()
+                .map(|field| export_name(&field.name).len())
+                .max()
+                .unwrap_or(0);
+            out.push_str(&format!("\treturn {}Impl{{\n", class.name));
+            for (field, (_, from)) in class.fields.iter().zip(&conversions) {
+                let name = export_name(&field.name);
+                out.push_str(&format!(
+                    "\t\t{name}:{} {from},\n",
+                    " ".repeat(key_width.saturating_sub(name.len()))
+                ));
+            }
+            out.push_str("\t}\n");
         }
         out.push_str("}\n");
         out
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
+        if !function.is_api {
+            return self.internal_fn_decl(function);
+        }
+        let mut out = self.internal_fn_decl(function);
+        out.push_str(&self.public_fn_decl(function));
+        out
+    }
+
+    /// The contract wrapper: plain parameters and result, converted around the
+    /// runtime implementation. LT-internal calls skip this wrapper and use the
+    /// `*Impl` function directly.
+    fn public_fn_decl(&mut self, function: &IrFn) -> String {
+        let name = export_name(&function.name);
+        let impl_name = format!("{name}Impl");
+        let params: Vec<String> = function
+            .params
+            .iter()
+            .map(|param| {
+                let ty = self.public_type(&param.ty);
+                format!("{} {ty}", local_name(&param.name))
+            })
+            .collect();
+        let ret = self.public_type(&function.ret);
+        let args: Vec<String> = function
+            .params
+            .iter()
+            .map(|param| self.convert_from_public(&param.ty, &local_name(&param.name)))
+            .collect();
+        let call = format!("{impl_name}({})", args.join(", "));
+
+        let mut out = format!("func {name}({})", params.join(", "));
+        if !matches!(function.ret, Ty::Unit) {
+            out.push(' ');
+            out.push_str(&ret);
+        }
+        out.push_str(" {\n");
+        if matches!(function.ret, Ty::Unit) {
+            out.push_str(&format!("\t{call}\n"));
+        } else {
+            let converted = self.convert_to_public(&function.ret, &call);
+            out.push_str(&format!("\treturn {converted}\n"));
+        }
+        out.push_str("}\n");
+        out
+    }
+
+    fn internal_fn_decl(&mut self, function: &IrFn) -> String {
         let params: Vec<String> = function
             .params
             .iter()
@@ -663,8 +1415,10 @@ impl<'a> Emitter<'a> {
             .collect();
         let ret = self.ret_type(&function.ret);
         self.used_vars = collect_used(&function.body);
-        let name = if function.is_export {
-            export_name(&function.name)
+        let name = if function.is_api {
+            format!("{}Impl", export_name(&function.name))
+        } else if function.is_export {
+            self.mangle_export(self.module.id, &function.name)
         } else {
             local_name(&function.name)
         };
@@ -697,11 +1451,7 @@ impl<'a> Emitter<'a> {
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
         let frag = self.expr(&binding.value, 0);
         let ty = self.type_ref(&binding.ty);
-        let name = if binding.is_export {
-            export_name(&binding.name)
-        } else {
-            local_name(&binding.name)
-        };
+        let name = self.binding_target(self.module.id, &binding.name);
         let mut out = String::new();
         for line in frag.prelude {
             out.push_str(&line);
@@ -1119,15 +1869,7 @@ impl<'a> Emitter<'a> {
                 code: format!("int64({value})"),
             },
             IrExpr::FnRef { module, name, .. } => {
-                let exported = self.program.modules[*module]
-                    .functions
-                    .iter()
-                    .any(|f| f.name == *name && f.is_export);
-                let callee = if exported {
-                    export_name(name)
-                } else {
-                    local_name(name)
-                };
+                let callee = self.fn_target(*module, name);
                 let code = if *module == self.module.id {
                     callee
                 } else {
@@ -1156,20 +1898,12 @@ impl<'a> Emitter<'a> {
                 code: local_name(name),
             },
             IrExpr::BindingRef { module, name, .. } => {
+                let target = self.binding_target(*module, name);
                 let code = if *module == self.module.id {
-                    let exported = self
-                        .module
-                        .bindings
-                        .iter()
-                        .any(|b| b.name == *name && b.is_export);
-                    if exported {
-                        export_name(name)
-                    } else {
-                        local_name(name)
-                    }
+                    target
                 } else {
                     self.use_module(*module);
-                    format!("m{}.{}", module, export_name(name))
+                    format!("m{}.{}", module, target)
                 };
                 Frag {
                     prelude: Vec::new(),
@@ -1177,10 +1911,6 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::List { items, ty } => {
-                let element = match ty {
-                    Ty::List(inner) => self.type_ref(inner),
-                    _ => "any".to_string(),
-                };
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = items
                     .iter()
@@ -1190,10 +1920,23 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("lt.NewList([]{}{{{}}})", element, rendered.join(", ")),
-                }
+                let code = match ty {
+                    Ty::List(inner) => {
+                        let element = self.type_ref(inner);
+                        format!("lt.NewList([]{}{{{}}})", element, rendered.join(", "))
+                    }
+                    Ty::Array(inner, dims) => {
+                        let element = if dims.len() == 1 {
+                            (**inner).clone()
+                        } else {
+                            Ty::Array(inner.clone(), dims[1..].to_vec())
+                        };
+                        let element = self.type_ref(&element);
+                        format!("[{0}]{element}{{{1}}}", dims[0], rendered.join(", "))
+                    }
+                    _ => format!("[]any{{{}}}", rendered.join(", ")),
+                };
+                Frag { prelude, code }
             }
             IrExpr::MapFrom {
                 entries,
@@ -1206,10 +1949,11 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(entries, level);
                 let key = self.type_ref(key_ty);
                 let value = self.type_ref(value_ty);
+                let entry = self.struct_target(*prelude, "Entry");
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "lt.MapFrom[{key}, {value}, m{prelude}.Entry[{key}, {value}]]({}, func(__entry m{prelude}.Entry[{key}, {value}]) {key} {{ return __entry.Key }}, func(__entry m{prelude}.Entry[{key}, {value}]) {value} {{ return __entry.Value }})",
+                        "lt.MapFrom[{key}, {value}, m{prelude}.{entry}[{key}, {value}]]({}, func(__entry m{prelude}.{entry}[{key}, {value}]) {key} {{ return __entry.Key }}, func(__entry m{prelude}.{entry}[{key}, {value}]) {value} {{ return __entry.Value }})",
                         frag.code
                     ),
                 }
@@ -1232,16 +1976,17 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let code = if *parse {
                     self.use_module(*prelude);
+                    let v = |name: &str| self.variant_target(*prelude, "Value", name);
                     format!(
-                        "lt.JSONParse({}, lt.ValueFactory{{Null: m{}.ValueNull, Bool: m{}.ValueBool, Int: m{}.ValueInt, Float: m{}.ValueFloat, Str: m{}.ValueStr, Array: m{}.ValueArray, Object: m{}.ValueObject}})",
+                        "lt.JSONParse({}, lt.ValueFactory{{Null: m{}.{}, Bool: m{}.{}, Int: m{}.{}, Float: m{}.{}, Str: m{}.{}, Array: m{}.{}, Object: m{}.{}}})",
                         rendered.join(", "),
-                        prelude,
-                        prelude,
-                        prelude,
-                        prelude,
-                        prelude,
-                        prelude,
-                        prelude
+                        prelude, v("Null"),
+                        prelude, v("Bool"),
+                        prelude, v("Int"),
+                        prelude, v("Float"),
+                        prelude, v("Str"),
+                        prelude, v("Array"),
+                        prelude, v("Object")
                     )
                 } else if *pretty {
                     format!("lt.JSONPretty({}, {})", rendered[0], rendered[1])
@@ -1310,11 +2055,12 @@ impl<'a> Emitter<'a> {
                 args,
                 ..
             } => {
+                let constructor = format!("New{}", self.struct_target(*module, strukt));
                 let reference = if self.is_local(*module) {
-                    format!("New{}", strukt)
+                    constructor
                 } else {
                     self.use_module(*module);
-                    format!("m{}.New{}", module, strukt)
+                    format!("m{}.{}", module, constructor)
                 };
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -1395,24 +2141,12 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let local = *module == self.module.id;
-                let exported = self.program.modules[*module]
-                    .functions
-                    .iter()
-                    .any(|f| f.name == *name && f.is_export);
+                let callee = self.fn_target(*module, name);
                 let target = if local {
-                    if exported {
-                        export_name(name)
-                    } else {
-                        local_name(name)
-                    }
+                    callee
                 } else {
                     self.use_module(*module);
-                    let name = if exported {
-                        export_name(name)
-                    } else {
-                        local_name(name)
-                    };
-                    format!("m{}.{}", module, name)
+                    format!("m{}.{}", module, callee)
                 };
                 Frag {
                     prelude,
@@ -1614,10 +2348,13 @@ impl<'a> Emitter<'a> {
                 let mut prelude_lines = left_frag.prelude;
                 let right_frag = self.expr(right, level);
                 prelude_lines.extend(right_frag.prelude);
+                let less = self.variant_target(*prelude, "Ordering", "Less");
+                let equal = self.variant_target(*prelude, "Ordering", "Equal");
+                let greater = self.variant_target(*prelude, "Ordering", "Greater");
                 Frag {
                     prelude: prelude_lines,
                     code: format!(
-                        "lt.OrderingOf(lt.Cmp({}, {}), m{}.OrderingLess, m{}.OrderingEqual, m{}.OrderingGreater)",
+                        "lt.OrderingOf(lt.Cmp({}, {}), m{}.{less}, m{}.{equal}, m{}.{greater})",
                         left_frag.code, right_frag.code, prelude, prelude, prelude
                     ),
                 }
@@ -1739,6 +2476,8 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
             Builtin::StrParseFloat => format!("lt.StrParseFloat({recv})"),
             Builtin::ListLen => format!("{recv}.Len()"),
+            Builtin::ArrayLen => format!("int64(len({recv}))"),
+            Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
             Builtin::ListGet => method("Get"),
             Builtin::ListPush => method("Push"),
             Builtin::ListPop => format!("{recv}.Pop()"),
@@ -1765,8 +2504,9 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let (_, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
                 let second = self.type_ref(&second);
+                let pair = self.struct_target(prelude, "Pair");
                 format!(
-                    "lt.ListEnumerate({recv}, func(__i int64, __v {second}) m{prelude}.Pair[int64, {second}] {{ return m{prelude}.Pair[int64, {second}]{{First: __i, Second: __v}} }})"
+                    "lt.ListEnumerate({recv}, func(__i int64, __v {second}) m{prelude}.{pair}[int64, {second}] {{ return m{prelude}.{pair}[int64, {second}]{{First: __i, Second: __v}} }})"
                 )
             }
             Builtin::ListZip => {
@@ -1775,8 +2515,9 @@ impl<'a> Emitter<'a> {
                 let (first, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
                 let first = self.type_ref(&first);
                 let second = self.type_ref(&second);
+                let pair = self.struct_target(prelude, "Pair");
                 format!(
-                    "lt.ListZip({recv}, {}, func(__a {first}, __b {second}) m{prelude}.Pair[{first}, {second}] {{ return m{prelude}.Pair[{first}, {second}]{{First: __a, Second: __b}} }})",
+                    "lt.ListZip({recv}, {}, func(__a {first}, __b {second}) m{prelude}.{pair}[{first}, {second}] {{ return m{prelude}.{pair}[{first}, {second}]{{First: __a, Second: __b}} }})",
                     args.join(", ")
                 )
             }
@@ -1786,13 +2527,14 @@ impl<'a> Emitter<'a> {
                 let (first, second) = pair_types(result_ty).unwrap_or((Ty::Error, Ty::Error));
                 let first = self.type_ref(&first);
                 let second = self.type_ref(&second);
+                let pair = self.struct_target(prelude, "Pair");
                 let call = if matches!(kind, Builtin::MapEntries) {
                     "lt.MapEntries"
                 } else {
                     "lt.DictEntries"
                 };
                 format!(
-                    "{call}({recv}, func(__k {first}, __v {second}) m{prelude}.Pair[{first}, {second}] {{ return m{prelude}.Pair[{first}, {second}]{{First: __k, Second: __v}} }})"
+                    "{call}({recv}, func(__k {first}, __v {second}) m{prelude}.{pair}[{first}, {second}] {{ return m{prelude}.{pair}[{first}, {second}]{{First: __k, Second: __v}} }})"
                 )
             }
             Builtin::ListReverse => format!("{recv}.Reverse()"),

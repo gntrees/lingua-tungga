@@ -106,12 +106,12 @@ fn emits_a_python_package() {
     assert!(module.contains("from __future__ import annotations"));
     assert!(module.contains("import lt_runtime as _lt"));
     assert!(module.contains("from dataclasses import dataclass"));
-    assert!(module.contains("@dataclass(frozen=True)\nclass Role:"));
-    assert!(module.contains("    def member(_0: int) -> Role:"));
-    assert!(module.contains("Role.admin = Role(\"Admin\", (), 0)"));
-    assert!(module.contains("@dataclass(frozen=True)\nclass User:"));
+    assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_Role:"));
+    assert!(module.contains("    def member(_0: int) -> _lt_user_Role:"));
+    assert!(module.contains("_lt_user_Role.admin = _lt_user_Role(\"Admin\", (), 0)"));
+    assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_User:"));
     assert!(module.contains("    name: str\n"));
-    assert!(module.contains("def greet(u: User) -> str:"));
+    assert!(module.contains("def _lt_user_greet(u: _lt_user_User) -> str:"));
     assert!(module.contains("lt.iadd(u.age, 1)"));
     assert!(module.contains("def to_display(self) -> str:"));
     assert!(module.contains("if not __matched") && module.contains("== \"Member\":"));
@@ -127,7 +127,7 @@ fn imports_between_modules_are_absolute() {
     let validator = find(&files, "gen/validator.py");
     assert!(validator.contains("import gen.user as m1"), "{validator}");
     assert!(
-        validator.contains("def check(u: m1.User) -> _lt.Res"),
+        validator.contains("def _lt_validator_check(u: m1._lt_user_User) -> _lt.Res"),
         "{validator}"
     );
 }
@@ -209,7 +209,7 @@ test "adds" {
     assert!(tests.contains("import gen.suite as m0"), "{tests}");
     assert!(tests.contains("def test_adds() -> None:"), "{tests}");
     assert!(
-        tests.contains("_lt.expect_equal(m0.add(1, 2), 3)"),
+        tests.contains("_lt.expect_equal(m0._lt_suite_add(1, 2), 3)"),
         "{tests}"
     );
 

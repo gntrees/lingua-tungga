@@ -101,7 +101,7 @@ fn page_carries_usage_programs_and_recorded_output() {
 
     let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
     assert!(
-        html.contains("m0.identity(1"),
+        html.contains("m0._lt_ok_identity(1"),
         "usage program missing from page"
     );
     assert!(

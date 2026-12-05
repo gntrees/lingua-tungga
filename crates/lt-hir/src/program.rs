@@ -96,6 +96,7 @@ pub struct FieldInfo {
 pub struct FnInfo {
     pub name: String,
     pub is_export: bool,
+    pub is_api: bool,
     pub generics: Vec<String>,
     pub params: Vec<(String, Ty, Span)>,
     pub ret: Ty,
@@ -108,6 +109,7 @@ pub struct FnInfo {
 pub struct StructInfo {
     pub name: String,
     pub is_export: bool,
+    pub is_api: bool,
     pub generics: Vec<String>,
     pub fields: Vec<FieldInfo>,
     pub span: Span,
@@ -133,6 +135,7 @@ pub struct VariantInfo {
 pub struct EnumInfo {
     pub name: String,
     pub is_export: bool,
+    pub is_api: bool,
     pub generics: Vec<String>,
     pub variants: Vec<VariantInfo>,
     pub span: Span,

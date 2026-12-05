@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from typing import Any, Callable, ClassVar
 
 @dataclass(frozen=True)
-class Role:
+class _lt_user_Role:
     tag: str
     values: tuple[Any, ...]
     order: int
-    admin: ClassVar[Role]
+    admin: ClassVar[_lt_user_Role]
 
     def to_display(self) -> str:
         if self.tag == "Admin":
@@ -20,17 +20,17 @@ class Role:
         raise AssertionError("unreachable")
 
     @staticmethod
-    def member(_0: int) -> Role:
-        return Role("Member", (_0,), 1)
+    def member(_0: int) -> _lt_user_Role:
+        return _lt_user_Role("Member", (_0,), 1)
 
-Role.admin = Role("Admin", (), 0)
+_lt_user_Role.admin = _lt_user_Role("Admin", (), 0)
 
 @dataclass(frozen=True)
-class User:
+class _lt_user_User:
     name: str
-    role: Role
+    role: _lt_user_Role
 
-    def lt_cmp(self, other: "User") -> int:
+    def lt_cmp(self, other: "_lt_user_User") -> int:
         step = _lt.cmp(self.name, other.name)
         if step != 0:
             return step
@@ -42,7 +42,7 @@ class User:
     def to_display(self) -> str:
         return "User(" + "name: " + _lt.disp(self.name) + ", " + "role: " + _lt.disp(self.role) + ")"
 
-def label(u: User) -> str:
+def _lt_user_label(u: _lt_user_User) -> str:
     __match1 = u.role
     __matched2 = False
     if not __matched2 and __match1.tag == "Admin":

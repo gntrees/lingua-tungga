@@ -34,6 +34,7 @@ export function disp(value: unknown): string {
   }
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value === null || value === undefined) return "None";
+  if (Array.isArray(value)) return `Array(${value.map(disp).join(", ")})`;
   const object = value as any;
   if (object.__lt_meta !== undefined && typeof object.__lt_meta.display === "function") {
     return object.__lt_meta.display(value);
@@ -92,6 +93,7 @@ export function cmp(a: unknown, b: unknown): number {
   if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
   if (typeof a === "string" && typeof b === "string") return a < b ? -1 : a > b ? 1 : 0;
   if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
+  if (Array.isArray(a) && Array.isArray(b)) return compareItems(a, b);
   const left = disp(a);
   const right = disp(b);
   return left < right ? -1 : left > right ? 1 : 0;
@@ -148,6 +150,12 @@ export function Some<T>(value: T): Opt<T> {
 
 export function None<T>(): Opt<T> {
   return noneValue as Opt<T>;
+}
+
+export function arrayGet<T>(items: readonly T[], index: bigint): Opt<T> {
+  const position = Number(index);
+  if (position < 0 || position >= items.length) return None<T>();
+  return Some(items[position]);
 }
 
 export const optIsSome = <T>(value: Opt<T>): boolean => value.tag === "some";
