@@ -404,6 +404,15 @@ export default function Playground() {
             <Button class="button small" onClick={() => { setEntry(active()); queueMicrotask(compileNow); }}>Set entry</Button>
             <Button class="button small" onClick={deleteFile}>Delete</Button>
             <Button class="button small" onClick={share}>Share</Button>
+            <a
+              class="button small"
+              href="https://vscode.dev/github/gntrees/lingua-tungga"
+              target="_blank"
+              rel="noopener"
+              title="Open the repository in VS Code for the Web. Compile stays in this playground."
+            >
+              Open in VS Code Web
+            </a>
           </div>
         </div>
 
