@@ -280,6 +280,10 @@ for (const doc of docs) {
 mkdirSync(PUBLIC, { recursive: true });
 copyFileSync(join(DOCS, "grammar.ebnf"), join(PUBLIC, "grammar.ebnf"));
 copyFileSync(join(DOCS, "CNAME"), join(PUBLIC, "CNAME"));
+copyFileSync(
+  join(ROOT, "editors/vscode/syntaxes/lingua-tungga.tmLanguage.json"),
+  join(HERE, "../src/playground/grammar.generated.json"),
+);
 
 const payload = {
   nav: sections,

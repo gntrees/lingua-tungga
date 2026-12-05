@@ -9,11 +9,6 @@
     "serve": "vite preview"
   },
   "dependencies": {
-    "@codemirror/commands": "^6.8.1",
-    "@codemirror/language": "^6.11.0",
-    "@codemirror/state": "^6.5.2",
-    "@codemirror/view": "^6.36.5",
-    "@lezer/highlight": "^1.2.1",
     "@solidjs/meta": "^2.0.0",
     "@solidjs/router": "^2.0.0",
     "@solidjs/web": "^2.0.0",
@@ -21,7 +16,10 @@
     "@ui-sdk/solid": "^0.1.0-beta.24",
     "highlight.js": "^11.11.1",
     "marked": "^16.4.2",
-    "solid-js": "^2.0.0"
+    "monaco-editor": "^0.58.0",
+    "solid-js": "^2.0.0",
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.4.0"
   },
   "devDependencies": {
     "@solidjs/diagnostics": "^2.0.4",

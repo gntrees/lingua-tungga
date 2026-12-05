@@ -1,19 +1,5 @@
-import { EditorState } from "@codemirror/state";
-import {
-  EditorView,
-  keymap,
-  lineNumbers,
-  highlightActiveLine,
-  drawSelection,
-  highlightSpecialChars,
-} from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
-import {
-  syntaxHighlighting,
-  defaultHighlightStyle,
-  bracketMatching,
-  indentOnInput,
-} from "@codemirror/language";
+import * as monaco from "monaco-editor/editor/editor.api";
+import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import { For, Show, createSignal, onSettled } from "solid-js";
 import { Button } from "@ui-sdk/solid/button";
 import {
@@ -24,7 +10,11 @@ import {
   SelectValue,
 } from "@ui-sdk/solid/select";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/solid/tabs";
-import { ltLanguage } from "../playground/lt-language";
+import { registerLinguaTungga } from "../playground/textmate";
+
+(self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
+  getWorker: () => new EditorWorker(),
+};
 
 type Diagnostic = {
   file: string;
@@ -120,58 +110,30 @@ export default function Playground() {
   const [response, setResponse] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   let host: HTMLDivElement | undefined;
-  let view: EditorView | undefined;
+  let editor: monaco.editor.IStandaloneCodeEditor | undefined;
   let worker: Worker | undefined;
   let requestId = 0;
   let compileTimer = 0;
   let saveTimer = 0;
+  const models = new Map<string, monaco.editor.ITextModel>();
 
-  const stateFor = (doc: string) =>
-    EditorState.create({
-      doc,
-      extensions: [
-        lineNumbers(),
-        highlightActiveLine(),
-        highlightSpecialChars(),
-        drawSelection(),
-        history(),
-        indentOnInput(),
-        bracketMatching(),
-        syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
-        ltLanguage,
-        keymap.of([
-          { key: "Mod-Enter", run: () => (compileNow(), true) },
-          { key: "Mod-s", run: () => (share(), true) },
-          indentWithTab,
-          ...defaultKeymap,
-          ...historyKeymap,
-        ]),
-        EditorView.updateListener.of((update) => {
-          if (!update.docChanged) return;
-          setFiles((current) => ({ ...current, [active()]: update.state.doc.toString() }));
-          scheduleCompile();
-          scheduleSave();
-        }),
-        EditorView.theme({
-          "&": { height: "100%", backgroundColor: "transparent", color: "var(--ink)" },
-          ".cm-content": {
-            fontFamily: "var(--mono)",
-            fontSize: "13px",
-            lineHeight: "1.65",
-            padding: "14px 0",
-          },
-          ".cm-gutters": {
-            backgroundColor: "transparent",
-            border: "none",
-            color: "var(--faint)",
-          },
-          ".cm-activeLine": { backgroundColor: "var(--editor-active)" },
-          ".cm-activeLineGutter": { backgroundColor: "transparent" },
-          "&.cm-focused": { outline: "none" },
-          ".cm-scroller": { overflow: "auto" },
-        }),
-      ],
-    });
+  function modelFor(path: string, source?: string) {
+    let model = models.get(path);
+    if (!model) {
+      model = monaco.editor.createModel(
+        source ?? files()[path] ?? "",
+        "lingua-tungga",
+        monaco.Uri.from({ scheme: "inmemory", path: `/${path}` }),
+      );
+      models.set(path, model);
+    }
+    return model;
+  }
+
+  function disposeModels() {
+    for (const model of models.values()) model.dispose();
+    models.clear();
+  }
 
   function scheduleCompile() {
     window.clearTimeout(compileTimer);
@@ -194,54 +156,66 @@ export default function Playground() {
 
   function compileNow() {
     if (!worker) return;
+    const next = { ...files() };
+    if (editor && active() in next) next[active()] = editor.getValue();
+    setFiles(next);
     setStatus("compiling…");
-    worker.postMessage({ id: ++requestId, files: files(), entry: entry() });
+    worker.postMessage({ id: ++requestId, files: next, entry: entry() });
   }
 
   function switchFile(path: string) {
-    if (!view || !(path in files())) return;
-    setFiles((current) => ({ ...current, [active()]: view!.state.doc.toString() }));
+    if (!editor || !(path in files())) return;
+    setFiles((current) => ({ ...current, [active()]: editor!.getValue() }));
     setActive(path);
-    view.setState(stateFor(files()[path]));
-    view.focus();
+    editor.setModel(modelFor(path));
+    editor.focus();
     scheduleCompile();
   }
 
   function addFile() {
+    if (!editor) return;
     const name = window.prompt("New file name", "extra.lt")?.trim();
     if (!name) return;
     if (!/^[A-Za-z0-9_.-]+\.lt$/.test(name) || name in files()) {
       setStatus("file names must be new and end in .lt");
       return;
     }
-    const next = { ...files(), [name]: "\n" };
+    const next = { ...files(), [active()]: editor.getValue(), [name]: "\n" };
     setFiles(next);
+    modelFor(name, next[name]);
     setActive(name);
-    view?.setState(stateFor(next[name]));
+    editor.setModel(modelFor(name));
     queueMicrotask(compileNow);
     scheduleSave();
   }
 
   function renameFile(path: string) {
+    if (!editor) return;
     const name = window.prompt("File name", path)?.trim();
     if (!name || name === path) return;
     if (!/^[A-Za-z0-9_.-]+\.lt$/.test(name) || name in files()) {
       setStatus("file names must be new and end in .lt");
       return;
     }
+    const source = path === active() ? editor.getValue() : files()[path];
     const next: Record<string, string> = {};
     for (const [key, value] of Object.entries(files())) next[key === path ? name : key] = value;
+    next[name] = source;
+    models.get(path)?.dispose();
+    models.delete(path);
     setFiles(next);
     if (entry() === path) setEntry(name);
     if (active() === path) {
       setActive(name);
-      view?.setState(stateFor(next[name]));
+      const model = modelFor(name, source);
+      editor.setModel(model);
     }
     scheduleCompile();
     scheduleSave();
   }
 
   function deleteFile() {
+    if (!editor) return;
     const names = Object.keys(files());
     if (names.length === 1 || active() === entry()) {
       setStatus(names.length === 1 ? "one file is required" : "switch entry before deleting it");
@@ -250,30 +224,35 @@ export default function Playground() {
     if (!window.confirm(`Delete ${active()}?`)) return;
     const next = { ...files() };
     delete next[active()];
+    models.get(active())?.dispose();
+    models.delete(active());
     setFiles(next);
     const first = Object.keys(next)[0];
     setActive(first);
-    view?.setState(stateFor(next[first]));
+    editor.setModel(modelFor(first, next[first]));
     queueMicrotask(compileNow);
     scheduleSave();
   }
 
   function loadExample(id: string) {
+    if (!editor) return;
     const example = examples().find((item) => item.id === id);
     if (!example) return;
     setExampleId(id);
+    disposeModels();
     setFiles(example.files);
     const nextEntry = example.entry || Object.keys(example.files)[0];
     setEntry(nextEntry);
     setActive(nextEntry);
-    view?.setState(stateFor(example.files[nextEntry]));
+    for (const [path, source] of Object.entries(example.files)) modelFor(path, source);
+    editor.setModel(modelFor(nextEntry));
     queueMicrotask(compileNow);
   }
 
   function share() {
     try {
-      const next = view
-        ? { ...files(), [active()]: view.state.doc.toString() }
+      const next = editor
+        ? { ...files(), [active()]: editor.getValue() }
         : files();
       setFiles(next);
       const encoded = encodeState(next, entry(), target());
@@ -286,16 +265,43 @@ export default function Playground() {
     }
   }
 
+  function applyMarkers(result: CompileResponse) {
+    for (const model of models.values()) monaco.editor.setModelMarkers(model, "lingua-tungga", []);
+    for (const diagnostic of result.diagnostics) {
+      const model = models.get(diagnostic.file);
+      if (!model) continue;
+      const line = Math.max(1, Math.min(diagnostic.line || 1, model.getLineCount()));
+      const column = Math.max(1, Math.min(diagnostic.col || 1, model.getLineMaxColumn(line)));
+      const endLine = Math.max(line, Math.min(diagnostic.end_line || line, model.getLineCount()));
+      const endColumn = Math.max(
+        column,
+        Math.min(diagnostic.end_col || column, model.getLineMaxColumn(endLine)),
+      );
+      monaco.editor.setModelMarkers(model, "lingua-tungga", [
+        {
+          startLineNumber: line,
+          startColumn: column,
+          endLineNumber: endLine,
+          endColumn,
+          message: diagnostic.message,
+          severity: monaco.MarkerSeverity.Error,
+        },
+      ]);
+    }
+  }
+
   function jumpTo(diagnostic: Diagnostic) {
-    if (!view) return;
+    if (!editor) return;
     if (diagnostic.file && diagnostic.file in files() && diagnostic.file !== active()) {
       switchFile(diagnostic.file);
     }
-    const doc = view.state.doc;
-    const line = doc.line(Math.max(1, Math.min(diagnostic.line || 1, doc.lines)));
-    const col = Math.max(1, Math.min(diagnostic.col || 1, line.length + 1));
-    view.dispatch({ selection: { anchor: line.from + col - 1 }, scrollIntoView: true });
-    view.focus();
+    const model = editor.getModel();
+    if (!model) return;
+    const line = Math.max(1, Math.min(diagnostic.line || 1, model.getLineCount()));
+    const column = Math.max(1, Math.min(diagnostic.col || 1, model.getLineMaxColumn(line)));
+    editor.revealPositionInCenter({ lineNumber: line, column });
+    editor.setPosition({ lineNumber: line, column });
+    editor.focus();
   }
 
   const outputFor = (which: string) => {
@@ -315,34 +321,86 @@ export default function Playground() {
   };
 
   onSettled(() => {
-    worker = new Worker(new URL("../playground/worker.ts", import.meta.url), { type: "module" });
-    worker.addEventListener("message", (event: MessageEvent) => {
-      if (event.data.id !== requestId) return;
-      if (event.data.error) {
-        setStatus("compiler failed to load");
-        setResponse({ ok: false, diagnostics: [{ file: "", line: 1, col: 1, end_line: 1, end_col: 1, message: event.data.error }], outputs: {} });
-        return;
+    let disposed = false;
+    const init = async () => {
+      try {
+        await registerLinguaTungga();
+      } catch (error) {
+        console.error("lingua-tungga highlight", error);
+        setStatus(`highlight failed: ${error}`);
       }
-      const result = JSON.parse(event.data.json) as CompileResponse;
-      setResponse(result);
-      const count = result.diagnostics.length;
-      setStatus(result.ok ? "compiled" : `${count} error${count === 1 ? "" : "s"}`);
-    });
-    worker.addEventListener("error", () => setStatus("compiler failed to load"));
+      if (disposed || !host) return;
 
-    if (host) {
-      view = new EditorView({ parent: host, state: stateFor(files()[active()]) });
-    }
-    compileNow();
+      editor = monaco.editor.create(host, {
+        theme: "lingua-dark",
+        automaticLayout: true,
+        fontFamily: "var(--mono)",
+        fontSize: 13,
+        lineHeight: 21,
+        minimap: { enabled: false },
+        scrollBeyondLastLine: false,
+        smoothScrolling: true,
+        renderLineHighlight: "all",
+        tabSize: 2,
+        insertSpaces: true,
+        padding: { top: 12, bottom: 12 },
+        fixedOverflowWidgets: true,
+      });
+      for (const [path, source] of Object.entries(files())) modelFor(path, source);
+      editor.setModel(modelFor(active()));
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, compileNow);
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, share);
+      editor.onDidChangeModelContent(() => {
+        if (!editor) return;
+        setFiles((current) => ({ ...current, [active()]: editor!.getValue() }));
+        scheduleCompile();
+        scheduleSave();
+      });
 
-    fetch("/assets/playground/examples.json")
-      .then((res) => (res.ok ? res.json() : []))
-      .then((list) => setExamples(Array.isArray(list) ? list : []))
-      .catch(() => setStatus("examples unavailable"));
+      worker = new Worker(new URL("../playground/worker.ts", import.meta.url), { type: "module" });
+      worker.addEventListener("message", (event: MessageEvent) => {
+        if (event.data.id !== requestId) return;
+        if (event.data.error) {
+          setStatus("compiler failed to load");
+          const result: CompileResponse = {
+            ok: false,
+            diagnostics: [
+              {
+                file: "",
+                line: 1,
+                col: 1,
+                end_line: 1,
+                end_col: 1,
+                message: event.data.error,
+              },
+            ],
+            outputs: {},
+          };
+          setResponse(result);
+          applyMarkers(result);
+          return;
+        }
+        const result = JSON.parse(event.data.json) as CompileResponse;
+        setResponse(result);
+        applyMarkers(result);
+        const count = result.diagnostics.length;
+        setStatus(result.ok ? "compiled" : `${count} error${count === 1 ? "" : "s"}`);
+      });
+      worker.addEventListener("error", () => setStatus("compiler failed to load"));
+      compileNow();
+
+      fetch("/assets/playground/examples.json")
+        .then((res) => (res.ok ? res.json() : []))
+        .then((list) => setExamples(Array.isArray(list) ? list : []))
+        .catch(() => setStatus("examples unavailable"));
+    };
+    void init();
 
     return () => {
+      disposed = true;
       worker?.terminate();
-      view?.destroy();
+      editor?.dispose();
+      disposeModels();
     };
   });
 
@@ -350,12 +408,12 @@ export default function Playground() {
     <div class="playground-page">
       <div class="playground-head">
         <div>
-          <p class="eyebrow">WebAssembly playground</p>
+          <p class="eyebrow">Monaco + TextMate + WebAssembly</p>
           <h1>Compile it here.</h1>
           <p>
-            The release compiler, built for the browser. Edit several files, read the
-            diagnostics, and inspect the TypeScript, Python, and Go it emits. Nothing is
-            sent to a server.
+            The release compiler, built for the browser. The editor uses the same
+            TextMate grammar as the VS Code extension; the compiler emits TypeScript,
+            Python, and Go. Nothing is sent to a server.
           </p>
         </div>
         <div class="playground-actions">
