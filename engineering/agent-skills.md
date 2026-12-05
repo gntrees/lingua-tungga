@@ -1,0 +1,109 @@
+# Agent skills
+
+Agent skills used when working on this repo. The skills live in
+`~/.agents/skills/` (user level), **not** in the repo: they are not built,
+they do not affect the compiler, and they are not needed to use Lingua Tungga.
+
+They are recorded here so the next person (or the next session) knows what is
+available, which models are used, and what is deliberately not installed.
+
+## Installed
+
+| Skill | Trigger | Contents |
+|---|---|---|
+| `sol-loop` | "sol loop" | Reviews **changes** in a bounded loop (3 rounds, at most 5) by one cheap reviewer, with a finding ledger of `blocker`/`should`/`nit`. |
+| `code-audit` | "audit kode" | Audits **existing code** (no diff), one unit per session, using the same cheap reviewer as `sol-loop`. Results are written to `engineering/audit/<YYYY-MM>.md`. |
+| `file-pr` | "file a PR" | Opens a concise PR: the problem first, not an inventory of changes. |
+| `babysit-pr` | "babysit" | Waits on a PR's CI and review, then fixes the real findings. |
+| `leaving-pr-comments` | automatic | Formats comments an agent leaves on your behalf. |
+| `takeover` | "takeover …" | Takes over another PR, branch, or agent thread without removing the original author's credit. |
+| `modernize` | "modernize" | Keeps an old PR/branch relevant: rebase, check whether the idea is still needed, then `MODERNIZE` / `REWORK` / `CLOSE`. |
+| `research` | research requests | Researches one topic against primary sources and saves the result as Markdown in the repo. |
+| `grilling`, `grill-me` | "grill me" | Repeated interviewing to test a plan or decision before it is built. |
+| `karpathy-guidelines` | writing/reviewing code | Behavioral rules so changes stay small, assumptions are explicit, and success criteria are clear. |
+| `ponytail` | "ponytail", "be lazy" | Lazy senior-dev mode: the smallest change that finishes the job. |
+| `agent-browser` | web automation | Drives a browser to test web apps, take screenshots, or inspect pages. |
+
+## Model policy
+
+Reviewer work — `sol-loop` and `code-audit` — uses the
+**`opencode-go`** subscription with cheap models: not free models, not flagship models.
+
+| Order | Model | USD per 1M tokens (in/out) |
+|---|---|---|
+| Primary | `opencode-go/deepseek-v4.1-flash` | 0.15 / 0.60 |
+| Fallback 1 | `opencode-go/mimo-v2.6-flash` | 0.14 / 0.28 |
+| Fallback 2 | `opencode-go/qwen3.8-flash` | 0.15 / 0.47 |
+
+The rules:
+
+- The reviewer runs as a **read-only** subagent; it may not edit,
+  commit, push, or start another subagent.
+- Do not use `-free` models, contributor/alpha variants, or flagship models
+  (Kimi K3, Grok, Gemini Argon, Claude Opus). If all three models above cannot
+  run, report the blockage — do not move up to an expensive model without permission.
+- Skills never change the main session's model.
+- These models are cheap but **not free**, so the round cap (3, at most 5)
+  limits cost as well as time and noise.
+
+## Workflow: every change goes through a PR
+
+`main` only accepts changes through pull requests.
+
+| Step | Rule |
+|---|---|
+| Branch | `feat/…`, `fix/…`, `docs/…`, `chore/…` — short, single-purpose. |
+| PR title | Commit style: `area: sentence`, e.g. `hir: reject embed widening where the lowerer cannot project`. The title becomes the commit message on squash. |
+| Local gate | `./scripts/check.sh` for code changes. `*.md`-only changes may skip it, and say so in the PR description. |
+| Merge | Squash merge, branch deleted automatically. `main` stays linear. |
+| Required checks | `build lt`, `rust (ubuntu)`, `actionlint`. Conformance and the macOS/Windows jobs still run but do **not** block merging. |
+| Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR, `release.sh vX.Y.Z --finish` creates the tag and uploads artifacts after that PR merges. |
+
+Because every PR runs at least one job, `ci.yml` deliberately does not use
+`paths-ignore`: a documentation PR that triggers no job would hang in
+"Expected" status forever.
+
+## Recommended usage
+
+- **Before merging**: `sol loop` on the PR diff, especially for
+  compiler/emitter/LSP changes.
+- **When there is no diff but you want certainty**: `audit kode` on one unit from
+  `engineering/audit/README.md`; the order is already arranged by risk.
+- **When work is parallel**: `takeover` when another thread has already started something
+  that must be finished here.
+- **When a branch/PR is behind**: `modernize` before redoing anything.
+
+## Deliberately not installed
+
+| Skill | Reason |
+|---|---|
+| `council` | Needs three different providers (Claude, GPT, Gemini); conflicts with the decision to use "a single `opencode-go` subscription only". |
+| `full-send`, `full-stop` | Give the agent permission to merge autonomously and run tests that normally need approval. This repo does not yet have mandatory review that could stop mistakes. |
+
+## Parallel threads
+
+This repo has at times been worked on by several sessions/threads at once. The rules:
+
+- Before committing, run `git status --short` and `git log --oneline -5`.
+  Commit only the files **you** created or modified in this session.
+- Changes in the working tree that are not yours: do not commit them, do not
+  stash them, do not discard them. Report them and let their owner handle it.
+- Do not `push --force` to `main`. Rebase only on your own branch, with
+  `--force-with-lease` against the head you observed.
+- One PR per change. Do not stack several goals on one branch.
+- If a tag or release appears that you did not create, check
+  `git ls-remote --tags origin` and `gh release view <tag>` before
+  publishing anything — a local tag may not have been pushed yet.
+
+## Maintenance
+
+- Original source: <https://github.com/t3dotgg/tstack/tree/main/skills>
+- The files are in `~/.agents/skills/<name>/SKILL.md`. New sessions load them automatically;
+  nothing needs a restart other than starting a session.
+- Adaptations made during installation: `sol-loop` and `code-audit` use the three
+  cheap `opencode-go` models above (not GPT Sol); `code-audit` is not in
+  tstack and was written for this repo; `file-pr`/`babysit-pr` are adjusted to
+  the required checks and squash workflow here.
+- Installation date: 2026-12-02. `file-pr`, `babysit-pr`,
+  `leaving-pr-comments`, and `code-audit` were added when the repo switched to the
+  PR workflow on the same date.

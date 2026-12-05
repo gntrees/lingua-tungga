@@ -1,164 +1,87 @@
-# Tutorial: dari nol ke tiga target
+# Tutorial: from zero to three targets
 
-Tutorial ini membangun library kecil (katalog buku) dan menjalankannya sebagai paket TypeScript,
-Python, dan Go. Contoh lengkapnya ada di [`examples/library`](../examples/library), dan alasan
-desain bahasanya ada di [`v2-decisions.md`](v2-decisions.md).
+This tutorial builds a small library (a book catalog), tests it, and runs it as a TypeScript, Python, and Go package. The complete example lives in [`examples/library`](../examples/library).
 
-> Dokumen ini mengikuti desain **v2** (`package` + `struct` + fungsi ber-receiver). Korpus
-> `examples/` masih v1 sampai fase implementasi selesai; sintaks di bawah adalah target.
+The normative description of every rule is the [language specification](spec.md). This page is the shortest path from an empty directory to three working libraries.
 
-## 1. Build compiler
+## 1. Install the compiler
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
+lt --help
+```
+
+Or build from source:
 
 ```sh
 cargo build --release
-export PATH="$PWD/target/release:$PATH"   # binary `lt`
+export PATH="$PWD/target/release:$PATH"
 ```
 
-Untuk menjalankan target, siapkan toolchain-nya:
+To run tests you also need the native toolchain:
 
-| Target | Butuh |
+| Target | Requires |
 |---|---|
-| TypeScript | Node 20+, `npm install` di direktori output (vitest + typescript) |
-| Python | Python 3.11+; `pip install pytest mypy` (script conformance membuat venv) |
+| TypeScript | Node 20+ |
+| Python | Python 3.11+ |
 | Go | Go 1.22+ |
 
-## 2. Tulis model
+See [Install](install.md) for pins and mirrors.
 
-`book.lt`:
+## 2. Write the model
 
-```lt
-package book
-
-export enum Genre {
-  Fiction
-  NonFiction
-  Reference
-}
-
-export struct Book {
-  title: Str
-  author: Str
-  genre: Genre
-  year: Int
-}
-
-export fn genre_label(b: Book) -> Str {
-  match b.genre {
-    Genre.Fiction    => "fiction"
-    Genre.NonFiction => "non-fiction"
-    Genre.Reference  => "reference"
-  }
-}
-
-export fn describe(b: Book) -> Str {
-  `"${b.title}" by ${b.author} (${b.year}, ${b.genre_label()})`
-}
-```
-
-Yang perlu diperhatikan:
-
-- Satu file boleh berisi beberapa `package`; di sini satu. Nama package wajib unik dalam satu
-  build.
-- `struct` hanya data. Perilaku adalah fungsi package-level; `b.genre_label()` hanya sugar untuk
-  `genre_label(b)`.
-- Semua field immutable. Tidak ada `null`; ketiadaan memakai `Option<T>`.
-- `match` wajib exhaustive.
-- Plain template literal memakai `Display`; `Int`/`Str`/struct semuanya bisa. Tagged template
-  tidak: tag mendeklarasikan `List<T>` dan setiap nilai harus persis `T`. Untuk mengubah nilai
-  menjadi `Str`, pakai `to_string()`.
-
-## 3. Tulis logika
-
-`catalog.lt`:
+`examples/library/book.lt`:
 
 ```lt
-package catalog
-
-import book { Book }
-
-export struct Catalog {
-  books: List<Book>
-}
-
-export fn empty() -> Catalog {
-  Catalog(books: List.empty())
-}
-
-export fn add(c: Catalog, b: Book) -> Catalog {
-  Catalog(books: c.books.push(b))
-}
-
-export fn size(c: Catalog) -> Int {
-  c.books.len()
-}
-
-export fn find_by_author(c: Catalog, author: Str) -> List<Book> {
-  c.books.filter(fn(b) => b.author == author)
-}
-
-export fn newest(c: Catalog) -> Option<Book> {
-  let mut best: Option<Book> = None
-  for b in c.books {
-    best = match best {
-      None => Some(b)
-      Some(current) => if b.year > current.year { Some(b) } else { best }
-    }
-  }
-  best
-}
+{{#include ../examples/library/book.lt}}
 ```
 
-Catatan bahasa:
+Things to note:
 
-- Import menunjuk **package**, bukan simbol: `import book { Book }` mengimpor package `book`
-  dari file di path itu, lalu mengambil `Book` saja. Tanpa `{ … }`, package diikat sebagai
-  qualifier (`book.Book`).
-- Koleksi immutable: `push`/`add` mengembalikan nilai baru.
-- Fungsi tanpa parameter bertipe struct adalah fungsi biasa; `empty()` dipanggil tanpa receiver.
-- Urutan parameter menentukan siapa receiver-nya: `add(c, b)` bisa ditulis `c.add(b)`.
-- `mut` hanya untuk variabel lokal; field struct tidak pernah mutable.
+- A file contains exactly one `package` block.
+- A `struct` is only data. Behavior lives in package-level functions; `b.genre_label()` is sugar for `genre_label(b)`.
+- All fields are immutable. There is no `null`; absence uses `Option<T>`.
+- `match` must be exhaustive.
+- A plain template uses `Display`. `Int`, `Str`, and structs all have it.
 
-## 4. Tulis test
+## 3. Write the logic
 
-`catalog_test.lt`:
+`examples/library/catalog.lt`:
 
 ```lt
-package catalog_test
-
-import book { Book, Genre }
-import catalog { Catalog, add, empty, newest, size }
-
-fn sample() -> Catalog {
-  let first = Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
-  let second = Book(title: "Code", author: "Ada", genre: Genre.Reference, year: 2020)
-  add(add(empty(), first), second)
-}
-
-test "adds books" {
-  expect.eq(size(sample()), 2)
-}
-
-test "newest uses year" {
-  expect.eq(newest(sample()).map(fn(b) => b.title), Some("Code"))
-}
+{{#include ../examples/library/catalog.lt}}
 ```
 
-- Test adalah item di dalam package, ditulis `test "judul" { … }`, dan judulnya unik per package.
-- `fn sample()` adalah helper biasa; ia private karena tanpa `export`.
-- Assertion lewat pseudo-package `expect` (`expect.eq`, `expect.not_equal`, `expect.true`,
-  `expect.false`).
+Language notes:
 
-## 5. Cek dan format
+- Imports name **packages**, not symbols: `import book { Book } "./book"` imports the package `book` from that file and takes `Book`. Without `{ … }`, the package is bound as a qualifier (`book.Book`).
+- Collections are immutable: `push` and `add` return a new value.
+- A function whose parameters are not struct-typed is an ordinary function: call `empty()`.
+- Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
+- `mut` is only for local variables; struct fields are never mutable.
+
+## 4. Write tests
+
+`examples/library/catalog_test.lt`:
+
+```lt
+{{#include ../examples/library/catalog_test.lt}}
+```
+
+- Tests are package items written `test "title" { … }`; titles are unique per package.
+- `fn sample()` is a private helper because it has no `export`.
+- Assertions use `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
+
+## 5. Check and format
 
 ```sh
 lt check examples/library/catalog_test.lt
 lt fmt examples/library
 ```
 
-`lt fmt` mempertahankan komentar. Komentar inline (`x: Int // note`) ditolak; pindahkan ke baris
-sendiri.
+`lt fmt` preserves comments. Inline comments (`x: Int // note`) are rejected; move them to their own line.
 
-## 6. Compile dan jalankan
+## 6. Compile and run
 
 ```sh
 lt test -t ts examples/library/catalog_test.lt --out out/lib --run
@@ -166,10 +89,9 @@ lt test -t py examples/library/catalog_test.lt --out out/lib --run
 lt test -t go examples/library/catalog_test.lt --out out/lib --run
 ```
 
-`--run` memakai runner native: `vitest`, `pytest`, `go test`. Tanpa `--run`, file test saja yang
-di-emit.
+`--run` uses the native runner: `vitest`, `pytest`, or `go test`. Without it, only the test files are emitted.
 
-Untuk hanya membuat library:
+To build only the library:
 
 ```sh
 lt build -t ts examples/library/catalog.lt --out out/lib
@@ -177,63 +99,53 @@ lt build -t py examples/library/catalog.lt --out out/lib
 lt build -t go examples/library/catalog.lt --out out/lib
 ```
 
-Satu package menjadi satu modul host. Karena contoh di atas berisi dua package (`book` dan
-`catalog`) di dua file terpisah, output-nya dua modul:
+One package becomes one host module. The example has two packages in two files, so the output is two modules:
 
 ```
 out/ts/src/book.ts, out/ts/src/catalog.ts
-out/py/lingua_tungga/book.py, out/py/lingua_tungga/catalog.py
-out/go/book/book.go, out/go/catalog/catalog.go
+out/py/gen/book.py, out/py/gen/catalog.py
+out/go/gen/book/book.go, out/go/gen/catalog/catalog.go
 ```
 
-Hasil TypeScript kira-kira:
+The TypeScript result is roughly:
 
 ```ts
 export class Book {
   readonly title: string;
   readonly author: string;
-  readonly genre: Genre;   // enum direpresentasikan sebagai union bertag
+  readonly genre: Genre;
   readonly year: bigint;
-  // __lt_eq / __lt_cmp / __lt_to_string di-derive
 }
-
-export function genre_label(b: Book): string { /* … */ }
 ```
 
-Nama field/fungsi diubah sesuai konvensi target (`snake_case` → `camelCase` di TypeScript).
-Deklarasi tanpa `export` tetap private **di LT**: package lain tidak bisa memanggilnya, termasuk
-lewat sugar receiver. Di output ia diberi prefiks `_` (TypeScript/Python) atau huruf kecil (Go)
-supaya tetap bisa dipakai file test package itu sendiri tanpa dianggap API publik.
+Names follow the target convention: `snake_case` becomes `camelCase` in TypeScript. Declarations without `export` stay private in LT; the emitters add a `_` prefix (TypeScript, Python) or keep a lowercase initial (Go) so the package's own tests can still call them.
 
-## 7. Dependency dari git
+## 7. Depend on a git repository
 
-Dependency eksternal dideklarasikan di `lt.toml`:
+External dependencies are declared in `lt.toml`:
 
 ```toml
 [dependencies]
 foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 ```
 
-Lalu import memakai kunci dependency dan path package di dalam repo:
+The import uses the dependency key and the package path inside that repository:
 
 ```lt
 import user { User } "foo/src/user"
 ```
 
-`lt update` me-resolve versi dan menulis `lt.lock` (commit + sha256). `lt build`
-dan `lt check` tidak menulis lock; lock yang tidak lengkap adalah error.
-Perintah terkait:
+`lt update` resolves versions and writes `lt.lock` (commit and SHA-256). `lt build` and `lt check` never write the lock; an incomplete lock is an error. Related commands:
 
 ```sh
 lt add foo --git https://github.com/foo/bar --version "^1.2"
-lt update foo      # satu dependency + closure-nya
+lt update foo      # one dependency and its closure
 lt update --all
-lt vendor          # salin source terkunci ke vendor/ untuk CI offline
+lt vendor          # copy locked sources into vendor/ for offline CI
 ```
 
-Lihat [`import-v3.md`](import-v3.md).
+See [Packages and dependencies](package-manager.md) and the [import v3 design note](import-v3.md).
 
-## 8. Yang tidak dilakukan bahasa ini
+## 8. What this language does not do
 
-Tidak ada IO, async, exception, inheritance, `null`, typeclass, atau `main`. Program LT adalah
-library murni; efek samping (HTTP, file, UI) tetap di host language.
+There is no IO, async, exceptions, inheritance, `null`, typeclass, or `main`. A Lingua Tungga program is a pure library; side effects (HTTP, files, UI) remain in the host language.

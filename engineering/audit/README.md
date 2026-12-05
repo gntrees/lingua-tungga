@@ -1,0 +1,70 @@
+# Code audit
+
+`sol-loop` reviews **changes**. This document governs the opposite: reading code that
+**already** exists, without a diff, to look for latent bugs. The `code-audit`
+skill reads the unit order below and works on one unit per session.
+
+An audit is **not** a substitute for `./scripts/check.sh` or conformance. It reads code,
+not runs tests. A clean audit is not proof that the code is correct.
+
+## Rules
+
+- One unit per session. Do not combine two crates in one reviewer round.
+- Run that unit's checks first (`cargo test -p <crate>`). If it is already red,
+  report that — a red unit is not audit material.
+- The reviewer is read-only, a single cheap `opencode-go` model, capped at 3 rounds per unit
+  (5 only for security, data loss, or concurrency).
+- `blocker` findings are proven first (a small test or an `.lt` file), then recorded.
+- A fix is an ordinary change: its own branch, its own PR, and `sol loop`
+  if desired. The audit does not fix code during its session.
+- Results are written to `engineering/audit/<YYYY-MM>.md` via a documentation PR.
+
+## Unit order
+
+The order follows the cost of a mistake: a bug in an upper layer escapes to all three targets
+at once, whereas lower layers have the densest tests.
+
+| # | Unit | Path | ± LOC | Why it is risky | Check |
+|---|---|---|---|---|---|
+| 1 | `lt-hir` | `crates/lt-hir/src/{check,loader,program,types}.rs` | 5.4k | HIR decides what may be compiled: `embed` subtyping, privacy, package resolution, naming. A bug here accepts a wrong program or rejects a right one, and no layer above it can catch it. | `cargo test -p lt-hir` |
+| 2 | `lt-ir` | `crates/lt-ir/src/{lower,ir}.rs` | 2.4k | The HIR → IR bridge: field projection, `embed` widening, `?` propagation. A projection mistake shows up as wrong output, not an error. | `cargo test -p lt-ir` |
+| 3 | `lt-emit-go` | `crates/lt-emit-go/src/go.rs` | 2.1k | The Go runtime has no null value equivalent to the other targets; a mapping mistake produces a panic or a behavioral difference between targets. | `cargo test -p lt-emit-go` |
+| 4 | `lt-emit-py` | `crates/lt-emit-py/src/py.rs` | 1.7k | The largest emitter that produces typed code; golden tests cover the common shape, not edge cases. | `cargo test -p lt-emit-py` |
+| 5 | `lt-emit-ts` | `crates/lt-emit-ts/src/ts.rs` | 1.6k | The reference target: a bug here is often taken as "correct behavior" by the other two targets. | `cargo test -p lt-emit-ts` |
+| 6 | `lt-cli` | `crates/lt-cli/src/{lsp,main}.rs` | 2.4k | The LSP uses the same reference table as the checker; rename and goto can point to the wrong symbol without an error. `main.rs` decides file names and exit codes. | `cargo test -p lt-cli` |
+| 7 | `lt-syntax` | `crates/lt-syntax/src/{parser,lexer,format,ast}.rs` | 5.7k | The most tests, but also the most code; the formatter must be round-trip stable and the parser must not accept ambiguous programs. | `cargo test -p lt-syntax` |
+| 8 | `lt-pkg` | `crates/lt-pkg/src/lib.rs` | 0.4k | Lockfile and cache: a mistake here means a non-reproducible build, not a compilation error. | `cargo test -p lt-pkg` |
+| 9 | `lt-playground` | `crates/lt-playground/src/{lib,html}.rs` | 1.0k | Generates the static example gallery; HTML escaping and stale-evidence handling are surfaces rarely tested from Rust. | `cargo test -p lt-playground` |
+| 10 | `lt-wasm` | `crates/lt-wasm/src/lib.rs` | 0.3k | The browser entry point: a panic or a wrong diagnostic range breaks the public playground without touching the CLI. | `cargo test -p lt-wasm` |
+
+## Severity
+
+| Label | Meaning |
+|---|---|
+| `blocker` | Wrong output, panic, or data loss for an `.lt` program a person would reasonably write. |
+| `should` | A real bug users would hit on an uncommon path. |
+| `nit` | The rest: style, rare cases, small performance cost, extra compatibility. |
+
+## Out of scope
+
+- Features that `PLAN.md` §2 and §9b deliberately defer (`Ordering` in the surface,
+  qualified builtins, external schema codegen).
+- Writing style and naming.
+- Micro performance optimization.
+- Documentation mismatches that do not concern compiler behavior — those are the job of
+  ordinary documentation PRs.
+
+## Report format
+
+One file per month, one section per unit:
+
+```
+## lt-hir (2026-12-02, 2 rounds, deepseek-v4.1-flash)
+
+| Id | Severity | Where | Finding | Status |
+|---|---|---|---|---|
+| S1 | should | `src/check.rs:412` | … | open |
+```
+
+Status: `open`, `fixed` (with the PR number), or `declined` (with a one-line
+reason). Do not rewrite another unit's section when adding a new section.

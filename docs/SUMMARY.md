@@ -1,0 +1,44 @@
+# Summary
+
+[Introduction](index.md)
+
+# Getting started
+
+- [Install](install.md)
+- [Your first project](getting-started.md)
+- [Tutorial: zero to three targets](tutorial.md)
+
+# Language
+
+- [Guide](guide/README.md)
+  - [Packages and files](guide/packages.md)
+  - [Types](guide/types.md)
+  - [Declarations](guide/declarations.md)
+  - [Expressions and statements](guide/expressions.md)
+  - [Errors: Option, Result, and `?`](guide/errors.md)
+  - [Tests](guide/tests.md)
+- [Specification](spec.md)
+- [Grammar](grammar.md)
+
+# Reference
+
+- [Standard library](stdlib.md)
+- [Command line](cli.md)
+- [Packages and dependencies](package-manager.md)
+- [Import v3](import-v3.md)
+- [Backends](backends/index.md)
+  - [TypeScript](backends/typescript.md)
+  - [Python](backends/python.md)
+  - [Go](backends/go.md)
+
+# Tools
+
+- [Playground](playground.md)
+- [Examples](examples.md)
+- [Editor support](editors.md)
+- [Benchmark](bench.md)
+
+# Project
+
+- [Design notes](design/struct-subtyping.md)
+- [Changelog](changelog.md)

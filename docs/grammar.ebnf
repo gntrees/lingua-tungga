@@ -1,24 +1,24 @@
 (* =====================================================================
    Lingua Tungga — Grammar v2.1
-   Cakupan: v2 — `class` dihapus, diganti `package` + `struct` + fungsi
-   ber-receiver. Lihat docs/v2-decisions.md untuk alasan tiap keputusan.
-   Amandemen import v3 (target 0.7.0): tepat satu package per file,
-   specifier tanpa ekstensi, dan `export import`. Lihat docs/import-v3.md.
-   Notasi: EBNF, `,` = urutan, `[ ]` = opsional, `{ }` = nol atau lebih,
-           `|` = alternatif.
+   Scope: v2 — `class` removed, replaced by `package` + `struct` + receiver
+   functions. See docs/v2-decisions.md for the rationale of each decision.
+   Import v3 amendment (target 0.7.0): exactly one package per file,
+   extension-less specifiers, and `export import`. See docs/import-v3.md.
+   Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
+           `|` = alternative.
    ===================================================================== *)
 
 (* ---------- Program ---------- *)
 
 Program        = { Import } , PackageDecl , EOF ;
 
-(* Import menunjuk PACKAGE, bukan file. Specifier lokal dimulai `./` atau
-   `../` tanpa ekstensi; specifier eksternal berbentuk `<key>/<path>` dengan
-   `key` dari `[dependencies]` di lt.toml. Nama package dinyatakan eksplisit
-   dan diverifikasi ada di file target.
-   Entri boleh berdiri sendiri atau dikelompokkan dalam satu blok `( ... )`,
-   satu entri per baris tanpa koma. `export import` hanya berdiri sendiri,
-   wajib memiliki daftar item, dan tidak boleh berada di dalam grup. *)
+(* Import points to a PACKAGE, not a file. Local specifiers start with `./` or
+   `../` without an extension; external specifiers have the form `<key>/<path>`
+   with `key` from `[dependencies]` in lt.toml. The package name is stated
+   explicitly and verified to exist in the target file.
+   Entries may stand alone or be grouped in one `( ... )` block, one entry per
+   line without commas. `export import` stands alone only, must have an item
+   list, and may not appear inside a group. *)
 Import         = "import" , ( ImportEntry | ImportGroup )
                | "export" , "import" , ExportEntry ;
 
@@ -27,8 +27,8 @@ ImportGroup    = "(" , { ImportEntry } , ")" ;
 ImportEntry    = Identifier , [ "as" , Identifier ] ,
                  [ "{" , ImportList , "}" ] , StringLit ;
 
-(* Re-export eksplisit: qualifier tetap terikat lokal, tetapi hanya item di
-   dalam `{ ... }` yang masuk API package. Tanpa wildcard. *)
+(* Explicit re-export: the qualifier stays locally bound, but only the items
+   inside `{ ... }` enter the package API. No wildcards. *)
 ExportEntry    = Identifier , [ "as" , Identifier ] ,
                  "{" , ImportList , "}" , StringLit ;
 
@@ -36,19 +36,19 @@ ImportList     = ImportItem , { "," , ImportItem } ;
 
 ImportItem     = Identifier , [ "as" , Identifier ] ;
 
-(* Wajib membungkus seluruh deklarasi. Tidak ada deklarasi telanjang di
-   top-level, tidak ada nesting package. Tepat satu per file. *)
+(* Must wrap every declaration. No bare declarations at top level, no nested
+   packages. Exactly one per file. *)
 PackageDecl    = "package" , Identifier , "{" , { PackageItem } , "}" ;
 
 PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
 
-(* ---------- Deklarasi ---------- *)
+(* ---------- Declarations ---------- *)
 
 StructDecl     = [ "export" ] , "struct" , Identifier , [ Generics ] ,
                  "{" , { FieldDecl } , "}" ;
 
-(* `embed` adalah marker kontekstual sebelum nama field. Field yang benar-benar
-   bernama `embed` ditulis `embed: Type` dan tidak dianggap marker. *)
+(* `embed` is a contextual marker before the field name. A field actually named
+   `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
 EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
@@ -56,9 +56,9 @@ EnumDecl       = [ "export" ] , "enum" , Identifier , [ Generics ] ,
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
-(* Tidak ada method di dalam tipe. Fungsi ber-receiver adalah fungsi biasa
-   yang parameter pertamanya bertipe struct/enum, dan wajib berada di
-   package yang sama dengan tipe tersebut. *)
+(* No methods inside types. Receiver functions are ordinary functions whose
+   first parameter is of struct/enum type, and must live in the same package as
+   that type. *)
 FnDecl         = [ "export" ] , "fn" , Identifier ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
@@ -66,19 +66,19 @@ ParamList      = Param , { "," , Param } ;
 
 Param          = Identifier , ":" , Type ;
 
-(* Binding level-package: immutable, eager, tanpa siklus inisialisasi. *)
+(* Package-level binding: immutable, eager, without initialization cycles. *)
 Binding        = [ "export" ] , "let" , Identifier , [ ":" , Type ] , "=" , Expr ;
 
-(* Judul test adalah string literal, unik per package. *)
+(* Test titles are string literals, unique per package. *)
 TestDecl       = "test" , StringLit , Block ;
 
-(* ---------- Tipe ---------- *)
+(* ---------- Types ---------- *)
 
 Type           = TypePath , [ Generics ] , [ "?" ]
                | "fn" , "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
-(* Maksimum 3 segmen: package.Type , package.Type.Variant , package.fn.
-   Batas ini ditegakkan semantik, bukan sintaks. *)
+(* At most 3 segments: package.Type , package.Type.Variant , package.fn.
+   This limit is enforced semantically, not syntactically. *)
 TypePath       = Identifier , { "." , Identifier } ;
 
 Generics       = "<" , Type , { "," , Type } , ">" ;
@@ -90,7 +90,7 @@ Block          = "{" , { Stmt } , "}" ;
 Stmt           = LetStmt | AssignStmt | ReturnStmt
                | IfStmt | ForStmt | WhileStmt | BreakStmt | ContinueStmt | ExprStmt ;
 
-(* Statement dipisahkan baris baru di dalam Block. *)
+(* Statements are separated by newlines inside a Block. *)
 BreakStmt      = "break" ;
 
 ContinueStmt   = "continue" ;
@@ -103,16 +103,16 @@ ReturnStmt     = "return" , [ Expr ] ;
 
 IfStmt         = "if" , Expr , Block , [ "else" , ( IfStmt | Block ) ] ;
 
-(* Iterable: List (elemen), Map (key), Dict (key). Set belum didukung. *)
+(* Iterable: List (elements), Map (key), Dict (key). Set is not supported yet. *)
 ForStmt        = "for" , Identifier , "in" , Expr , Block ;
 
 WhileStmt      = "while" , Expr , Block ;
 
 ExprStmt       = Expr ;
 
-(* ---------- Ekspresi ----------
-   `if` dan `match` adalah ekspresi; sebagai statement-nya boleh diikuti
-   tanpa titik koma karena statement dipisah newline. *)
+(* ---------- Expressions ----------
+   `if` and `match` are expressions; as statements they may be followed without
+   a semicolon because statements are separated by newlines. *)
 
 Expr           = Lambda | OrExpr ;
 
@@ -120,7 +120,7 @@ Lambda         = "fn" , "(" , [ LambdaParams ] , ")" , "=>" , ( Expr | Block ) ;
 
 LambdaParams   = LambdaParam , { "," , LambdaParam } ;
 
-LambdaParam    = Identifier , [ ":" , Type ] ;   (* tipe boleh diinferensi dari konteks *)
+LambdaParam    = Identifier , [ ":" , Type ] ;   (* the type may be inferred from context *)
 
 OrExpr         = AndExpr , { "||" , AndExpr } ;
 
@@ -138,21 +138,21 @@ UnaryExpr      = [ ( "!" | "-" ) ] , PostfixExpr ;
 
 PostfixExpr    = Primary , { PostfixOp } ;
 
-(* `p.f()` pada nilai ber-tipe struct yang punya fungsi ber-receiver `f`
-   di package-nya adalah sugar untuk `f(p)`. Tidak ada dispatch dinamis. *)
+(* `p.f()` on a struct-typed value whose package has a receiver function `f`
+   is sugar for `f(p)`. There is no dynamic dispatch. *)
 PostfixOp      = "." , Identifier
                | "(" , [ ArgList ] , ")"
-               | "[" , Expr , "]"          (* lookup parsial: Option<T> *)
+               | "[" , Expr , "]"          (* partial lookup: Option<T> *)
                | "?" ;
 
 ArgList        = NamedArg , { "," , NamedArg }
-               | Expr , { "," , Expr } ;      (* tidak boleh dicampur *)
+               | Expr , { "," , Expr } ;      (* must not be mixed *)
 
-NamedArg       = Identifier , ":" , Expr ;    (* hanya sah pada konstruksi struct / JSX *)
+NamedArg       = Identifier , ":" , Expr ;    (* only valid in struct construction / JSX *)
 
 Primary        = IntLit | FloatLit | StringLit | BoolLit
                | "None"
-               | Identifier , [ Generics ]      (* referensi variabel / tipe *)
+               | Identifier , [ Generics ]      (* variable / type reference *)
                | ListLit
                | DictLit
                | Template
@@ -174,7 +174,7 @@ Pattern        = "_"
 
 ListLit        = "[" , [ Expr , { "," , Expr } ] , "]" ;
 
-(* Dict: key selalu string literal; kosong ditulis "[:]". *)
+(* Dict: keys are always string literals; an empty one is written "[:]". *)
 DictLit        = "[" , ( ":" | StringLit , ":" , Expr , { "," , StringLit , ":" , Expr } ) , "]" ;
 
 (* ---------- Template ---------- *)
@@ -183,13 +183,13 @@ Template       = "`" , { TemplatePart } , "`" ;
 
 TemplatePart   = Text , [ "${" , Expr , "}" ] ;
 
-(* Tag adalah path ke fungsi package-level, bukan method. *)
+(* A tag is a path to a package-level function, not a method. *)
 TaggedTemplate = TypePath , Template ;
 
 (* ---------- JSX ---------- *)
 
-(* Nama tag = nama struct yang terlihat di scope. Atribut = nama field.
-   Huruf kecil = compile error (nama tipe wajib PascalCase). *)
+(* Tag name = a struct name visible in scope. Attribute = field name.
+   Lowercase = compile error (type names must be PascalCase). *)
 Jsx            = "<" , TypePath , { JsxAttr } , ( "/>" | ">" , { JsxChild } , "</" , TypePath , ">" ) ;
 
 JsxAttr        = Identifier , "=" , ( StringLit | "{" , Expr , "}" ) ;
@@ -198,7 +198,7 @@ JsxChild       = Jsx | JsxText | "{" , Expr , "}" ;
 
 JsxText        = { Character - ( "<" | "{" ) } ;
 
-(* ---------- Leksikal ---------- *)
+(* ---------- Lexical ---------- *)
 
 Identifier     = letter , { letter | digit | "_" } ;
 
@@ -217,24 +217,24 @@ Escape         = "\\" , ( "n" | "t" | "r" | "\\" | '"' | "`" | "$" )
                | "\\u{" , hex , { hex } , "}" ;
 
 Comment        = "//" , { any - newline } , newline
-               | "/*" , { any - "*/" } , "*/" ;     (* tidak bersarang *)
+               | "/*" , { any - "*/" } , "*/" ;     (* not nested *)
 
-(* ---------- Kata kunci (dicadangkan) ---------- *)
+(* ---------- Keywords (reserved) ---------- *)
 (* package export struct enum fn test let mut return if else
    for in while match import from as true false None _  *)
 
-(* Kata kunci v1 yang dihapus TETAP dicadangkan agar errornya jelas:
+(* v1 keywords that were removed STAY reserved so the errors are clear:
    class pub static self  *)
 
-(* `embed` bukan kata kunci penuh: ia hanya marker saat diikuti nama dan `:`
-   di dalam badan struct; `embed` tetap bisa menjadi nama field. *)
+(* `embed` is not a full keyword: it is only a marker when followed by a name
+   and `:` inside a struct body; `embed` can still be a field name. *)
 
-(* Soft keyword (lihat spec §7). Posisi yang sudah pasti nama menerima kata
-   kunci: setelah ".", dan sebelum ":" (field, label, parameter, atribut JSX).
-   Nama fungsi/binding/package dan item import hanya menerima from, as, in. *)
+(* Soft keywords (see spec §7). Positions that are definitely names accept
+   keywords: after ".", and before ":" (field, label, parameter, JSX attribute).
+   Function/binding/package names and import items only accept from, as, in. *)
 NameAfterDot   = Identifier | Keyword ;   (* b.from, b.match *)
 
 SoftName       = Identifier | "from" | "as" | "in" ;
 
-FieldName      = NameAfterDot ;           (* selalu diikuti ":" *)
-AttrName       = NameAfterDot ;           (* selalu diikuti "=" *)
+FieldName      = NameAfterDot ;           (* always followed by ":" *)
+AttrName       = NameAfterDot ;           (* always followed by "=" *)

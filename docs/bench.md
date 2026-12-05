@@ -1,11 +1,11 @@
 # Benchmark
 
-`scripts/bench.sh` mengemit `bench/bench.lt` untuk ketiga target dan mengukur
-program pemakaiannya (best of 3). Beban kerja: bangun `Map` 1.000 entri lewat
-`map.from`, 2.000 lookup, 1.000 insert `Dict`, sortir 500 `Int`, dan satu
-putaran `json.stringify`/`parse`.
+`scripts/bench.sh` emits `bench/bench.lt` for all three targets and measures
+its usage program (best of 3). Workload: build a `Map` of 1,000 entries via
+`map.from`, 2,000 lookups, 1,000 `Dict` inserts, sort 500 `Int`s, and one round of
+`json.stringify`/`parse`.
 
-Contoh hasil pada mesin pengembangan (bukan angka rujukan):
+Example results on the development machine (not reference numbers):
 
 ```
 ts    891 ms
@@ -13,7 +13,7 @@ py    184 ms
 go     41 ms
 ```
 
-**Baca dengan hati-hati**: angka TypeScript didominasi waktu start `vite-node`,
-bukan beban kerjanya. Untuk perbandingan yang adil, naikkan ukuran di
-`bench/bench.lt` atau kurangi biaya start (kompilasi lebih dulu). Go diukur dari
-binary hasil `go build`, jadi paling mendekati waktu kerja murni.
+**Read with care**: the TypeScript number is dominated by `vite-node` startup time,
+not by the workload. For a fair comparison, increase the size in
+`bench/bench.lt` or reduce startup cost (compile ahead of time). Go is measured from the
+binary produced by `go build`, so it is closest to pure work time.

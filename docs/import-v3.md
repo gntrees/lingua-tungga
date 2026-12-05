@@ -1,186 +1,189 @@
-# LT import v3 — Ledger Keputusan
+# LT import v3 — Decision Ledger
 
-> **Status: berlaku** (0.7.0, unreleased). Desain ini sudah diimplementasikan.
-> Dokumen ini adalah sumber kebenaran untuk desain import. Amandemen terkait sudah
-> masuk ke [`spec.md`](./spec.md) (§1, §6.1, §13, §15, §16) dan
+> **Status: in effect** (0.7.0). This design is implemented.
+> This document is the source of truth for the import design. Related amendments
+> have landed in [`spec.md`](./spec.md) (§1, §6.1, §13, §15, §16) and
 > [`grammar.ebnf`](./grammar.ebnf). [`package-manager.md`](./package-manager.md)
-> adalah ringkasan operasional. Implementasi fase 0–5 sudah mendarat; lihat
+> is the operational summary. Implementation of phases 0–5 has landed; see
 > [`CHANGELOG.md`](../CHANGELOG.md).
 
-Yang berubah dalam satu kalimat: **identitas package pindah dari nama global ke
-`(dependency, path)`, dependency eksternal pindah ke manifest, dan lock menjadi
-read-only saat build.**
+The change in one sentence: **package identity moves from a global name to
+`(dependency, path)`, external dependencies move to the manifest, and the lock
+becomes read-only during builds.**
 
 ---
 
-## 1. Masalah yang diselesaikan
+## 1. The problem addressed
 
-Desain v2 sehat untuk satu proyek kecil, tetapi punya plafon:
+The v2 design is sound for a single small project, but it has a ceiling:
 
-- Nama package unik **per build**, sehingga dua dependency yang sama-sama punya
-  `package user` tidak bisa hidup bersama. Alias tidak menolong karena loader
-  menolak sebelum alias dibaca.
-- Path file adalah API publik. Memindahkan file memecah semua import.
-- Tidak ada manifest. Versi = URL mentah di baris import; tidak ada graf
-  dependency, update per-dependency, atau mode frozen untuk CI.
-- `lt build` dan `lt check` menulis `lt.lock` secara diam-diam.
-- File multi-package berbagi satu daftar import, dan meng-import satu package
-  tetap memuat serta meng-emit semua package di file itu.
-- Import yang tidak dipakai tidak pernah dilaporkan.
+- Package names are unique **per build**, so two dependencies that both have
+  `package user` cannot coexist. Aliases do not help because the loader
+  rejects before the alias is read.
+- File paths are public API. Moving a file breaks every import.
+- There is no manifest. A version is a raw URL on the import line; there is no
+  dependency graph, per-dependency update, or frozen mode for CI.
+- `lt build` and `lt check` write `lt.lock` silently.
+- Multi-package files share one import list, and importing one package still
+  loads and emits every package in that file.
+- Unused imports are never reported.
 
-Yang **tidak** diubah karena sudah benar: qualifier wajib, `export`
-per-deklarasi, penolakan dot/blank import, penolakan import cycle, dan pemetaan
-satu package ke satu modul host.
+What is **not** changed because it is already right: mandatory qualifiers,
+per-declaration `export`, rejection of dot/blank imports, rejection of import
+cycles, and the mapping of one package to one host module.
 
 ---
 
-## 2. Keputusan
+## 2. Decisions
 
-| # | Keputusan | Alasan |
+| # | Decision | Rationale |
 |---|---|---|
-| 2.1 | Identitas package = `(dependency root, path file)`. Nama package unik **per dependency**, bukan per build. | Menghapus dinding scaling; dua library boleh punya nama package yang sama. |
-| 2.2 | Dua dependency boleh sama-sama mendeklarasikan `package user`. Jika keduanya di-import ke file yang sama, keduanya wajib di-alias berbeda; error hanya saat binding bentrok. | Alias baru berguna setelah keunikan global dilepas. Model ini sama dengan Go. |
-| 2.3 | Satu file berisi **tepat satu** `package`. Multi-package per file dihapus. | Import menjadi package-scoped, loader hanya memuat yang dirujuk, dan package = file = modul output. |
-| 2.4 | Nama file bebas; nama package ditulis di import dan diverifikasi terhadap file target. Nama modul output = direktori + nama package. | Playground dan conformance memakai path case yang berbeda dari nama package; memaksa stem = nama akan memecah konvensi itu tanpa manfaat semantik. |
-| 2.5 | Specifier **tanpa ekstensi**. Lokal: `./wallet/money`. Eksternal: `acme/wallet/money`, segmen pertama = kunci manifest. | Unit import adalah package, bukan file. Resolusi tunggal: `<path>.lt`. |
-| 2.6 | Dependency eksternal hanya dideklarasikan di `lt.toml`. Import lokal tetap relatif dan tidak butuh manifest. | Tempat tunggal untuk versi, source, dan edge dependency. |
-| 2.7 | Manifest v1 hanya berisi `[dependencies]`. `[package]`, workspace, dan metadata publishing ditunda. | Metadata yang belum dipakai siapa pun lebih baik tidak dikarang. |
-| 2.8 | Source v1: **git** (`https`/`ssh`) dan **path** lokal. Tidak ada registry. | Menutup kebutuhan ekosistem awal tanpa membangun server, auth, dan publishing. |
-| 2.9 | Versi ditulis sebagai range semver, tag eksak, atau commit 40-hex. Branch ditolak. Lock selalu mengunci commit. | Reproducibility tanpa memaksa setiap konsumen menaikkan versi manual saat diamond dependency. |
-| 2.10 | Resolusi **transitif**, **satu versi per source** per build: versi tertinggi yang memenuhi semua range. Range yang tidak bisa didamaikan = error. | Model yang bisa dijelaskan; multi-version membelah identitas tipe dan ukuran output. |
-| 2.11 | `lt build` dan `lt check` **tidak pernah menulis lock**. Dependency yang belum terkunci = error yang menyuruh `lt update`. | Lock hanya bermakna jika build tidak bisa mengubahnya diam-diam. |
-| 2.12 | `lt.lock` adalah graf resolusi berversi format: source kanonik, commit, root, sha256 per file, dan edge requirement. Identitas entri = `(source, commit)`, bukan isi. | Cukup untuk update per-dependency, penjelasan konflik, dan integritas transport. |
-| 2.13 | Path dependency tidak dipin commit — selalu live — tetapi dependency transitifnya tetap masuk lock. | Source lokal adalah bagian dari proyek, bukan artefak yang diunduh. |
-| 2.14 | Import yang tidak dipakai = **compile error**, dengan autofix. Definisi: minimal satu binding dari entri import itu dirujuk. | Import mati adalah dependency yang tidak seharusnya ikut di-resolve. |
-| 2.15 | Re-export eksplisit per nama: `export import money { Price as P } "./wallet/money"`. Wajib daftar item; wildcard dan bentuk tanpa daftar ditolak. Qualifier tetap terikat lokal, tetapi tidak di-re-export. | Façade yang stabil tanpa menghidupkan namespace bertingkat atau `from`. |
-| 2.16 | Re-export adalah **alias nama, bukan tipe baru**. `facade.P` dan `money.Price` adalah tipe nominal yang sama. | Dua tipe identik yang tidak saling assign adalah bug desain, bukan fitur. |
-| 2.17 | Output dependency memakai prefix `_deps`: `src/_deps/<key>/<path>.ts`, `gen/_deps/<key>/<path>/<package>.go`. `_deps` dicadangkan di root source. | Namespace stabil, tanpa tabrakan dengan package lokal. |
-| 2.18 | Transport: git `https`/`ssh`, file mentah `https`, `http://` hanya `localhost`. Auth lewat git credential / `GITHUB_TOKEN`. Tanpa signature kustom di v1. | Konsisten dengan klaim reproducible; signature adalah proyek tersendiri. |
-| 2.19 | `vendor/` opsional dan boleh di-commit. Urutan sumber: vendor → cache → fetch commit terkunci. `--offline` melarang jaringan. Path dependency tidak divendor. | Offline-first tanpa menambah cara baru untuk mengubah versi. |
-| 2.20 | Perintah v1: `lt add`, `lt remove`, `lt update <key>`/`--all`, `lt vendor`, `lt migrate`. Tidak ada `lt install`. | Satu tempat eksplisit untuk menulis lock. |
-| 2.21 | `lt build` tetap entry-based; package lokal yang tidak terjangkau tidak di-emit. | Determinisme dan output minimal. |
-| 2.22 | `lt migrate` menangani perubahan mekanis dan menolak kasus ambigu. Dry-run default; `--write` menerapkan. | Perubahan file harus dilihat manusia sebelum ditulis. |
-| 2.23 | Batasan Go tetap keras: satu package per direktori output, tanpa import cycle, nama package valid di Go. | Go adalah target kelas satu; graf import yang tidak bisa di-emit ke Go tidak boleh lolos. |
-| 2.24 | Yang ditunda: registry, publishing, multi-version per source, workspace, signature. | Menjaga v1 bisa dikirim dan diuji. |
+| 2.1 | Package identity = `(dependency root, file path)`. Package names are unique **per dependency**, not per build. | Removes the scaling wall; two libraries may use the same package name. |
+| 2.2 | Two dependencies may both declare `package user`. If both are imported into the same file, both must be aliased differently; the error only occurs when bindings collide. | Aliases only become useful once global uniqueness is dropped. Same model as Go. |
+| 2.3 | One file contains **exactly one** `package`. Multi-package per file is removed. | Imports become package-scoped, the loader loads only what is referenced, and package = file = output module. |
+| 2.4 | File names are free; the package name is written in the import and verified against the target file. Output module name = directory + package name. | The playground and conformance use path casing different from package names; forcing stem = name would break that convention with no semantic benefit. |
+| 2.5 | Specifiers **without an extension**. Local: `./wallet/money`. External: `acme/wallet/money`, first segment = manifest key. | The unit of import is the package, not the file. Single resolution: `<path>.lt`. |
+| 2.6 | External dependencies are declared only in `lt.toml`. Local imports stay relative and need no manifest. | A single place for versions, sources, and dependency edges. |
+| 2.7 | Manifest v1 contains only `[dependencies]`. `[package]`, workspaces, and publishing metadata are deferred. | Metadata nobody uses is better not invented. |
+| 2.8 | v1 sources: **git** (`https`/`ssh`) and local **paths**. No registry. | Covers early ecosystem needs without building a server, auth, and publishing. |
+| 2.9 | Versions are written as semver ranges, exact tags, or 40-hex commits. Branches are rejected. The lock always pins a commit. | Reproducibility without forcing every consumer to bump a version manually on a diamond dependency. |
+| 2.10 | Resolution is **transitive**, **one version per source** per build: the highest version satisfying all ranges. Irreconcilable ranges = error. | A model that can be explained; multi-version splits type identity and output size. |
+| 2.11 | `lt build` and `lt check` **never write the lock**. An unlocked dependency = an error telling you to run `lt update`. | A lock only means something if a build cannot change it silently. |
+| 2.12 | `lt.lock` is a versioned-format resolution graph: canonical source, commit, root, sha256 per file, and requirement edges. Entry identity = `(source, commit)`, not content. | Enough for per-dependency updates, conflict explanation, and transport integrity. |
+| 2.13 | Path dependencies are not pinned to commits — always live — but their transitive dependencies still enter the lock. | Local sources are part of the project, not downloaded artifacts. |
+| 2.14 | Unused imports = a **compile error**, with autofix. Definition: at least one binding from that import entry is referenced. | Dead imports are dependencies that should not be resolved. |
+| 2.15 | Explicit per-name re-export: `export import money { Price as P } "./wallet/money"`. The item list is mandatory; wildcards and list-less forms are rejected. The qualifier stays locally bound but is not re-exported. | A stable façade without resurrecting nested namespaces or `from`. |
+| 2.16 | Re-export is a **name alias, not a new type**. `facade.P` and `money.Price` are the same nominal type. | Two identical types that are not assignable to each other are a design bug, not a feature. |
+| 2.17 | Dependency output uses the `_deps` prefix: `src/_deps/<key>/<path>.ts`, `gen/_deps/<key>/<path>/<package>.go`. `_deps` is reserved at the source root. | A stable namespace with no collision with local packages. |
+| 2.18 | Transport: git `https`/`ssh`, raw files over `https`, `http://` only for `localhost`. Auth via git credentials / `GITHUB_TOKEN`. No custom signatures in v1. | Consistent with the reproducibility claim; signatures are a project of their own. |
+| 2.19 | `vendor/` is optional and may be committed. Source order: vendor → cache → fetch the locked commit. `--offline` forbids the network. Path dependencies are not vendored. | Offline-first without adding a new way to change versions. |
+| 2.20 | v1 commands: `lt add`, `lt remove`, `lt update <key>`/`--all`, `lt vendor`, `lt migrate`. No `lt install`. | One explicit place that writes the lock. |
+| 2.21 | `lt build` stays entry-based; unreachable local packages are not emitted. | Determinism and minimal output. |
+| 2.22 | `lt migrate` handles mechanical changes and rejects ambiguous cases. Dry-run by default; `--write` applies. | Humans should see file changes before they are written. |
+| 2.23 | Go constraints remain hard: one package per output directory, no import cycles, Go-valid package names. | Go is a first-class target; an import graph that cannot be emitted to Go must not pass. |
+| 2.24 | Deferred: registry, publishing, multi-version per source, workspaces, signatures. | Keeps v1 shippable and testable. |
 
 ---
 
-## 3. Sintaks
+## 3. Syntax
 
 ```lt
 // src/app.lt
-package app
+// imports come before the package block
 
-// lokal, tanpa ekstensi
+// local, no extension
 import money { Price, format } "./wallet/money"
 import money as cash { Price as P } "../shared/money"
 
-// eksternal: segmen pertama adalah kunci di lt.toml
+// external: the first segment is a key in lt.toml
 import post "acme/blog/post"
 
-// grup tetap boleh; satu entri per baris, tanpa koma
+// groups are still allowed; one entry per line, no commas
 import (
   money { Price } "./wallet/money"
   post  "acme/blog/post"
 )
 
-// façade: hanya item di dalam { … } yang masuk API package ini
+// façade: only the items inside { … } enter this package's API
 export import money { Price as P } "./wallet/money"
 ```
 
-Aturan sintaks:
+Syntax rules:
 
-- `import` selalu di awal file, sebelum blok `package`.
-- `export import` hanya sah sebagai entri tunggal, bukan di dalam grup.
-- `export import` wajib memiliki daftar item yang tidak kosong.
-- Qualifier (`money`) tetap terikat setelah destructuring maupun `export import`,
-  tetapi qualifier tidak ikut di-re-export.
-- Dot import, blank import, dan `from` tetap ditolak dengan pesan khusus.
-- Daftar item kosong `{}` dan grup import kosong `()` tetap error.
+- `import` always comes at the top of the file, before the `package` block.
+- `export import` is valid only as a single entry, not inside a group.
+- `export import` must have a non-empty item list.
+- The qualifier (`money`) stays bound after destructuring and after `export
+  import`, but the qualifier is not re-exported.
+- Dot imports, blank imports, and `from` are still rejected with dedicated
+  messages.
+- Empty item lists `{}` and empty import groups `()` remain errors.
 
 ---
 
-## 4. Semantik
+## 4. Semantics
 
-### 4.1 Root proyek dan resolusi
+### 4.1 Project root and resolution
 
-1. Root proyek = ancestor terdekat dari entry yang memiliki `lt.toml`. Tanpa
-   `lt.toml`, proyek hanya boleh memakai import lokal.
-2. Specifier yang dimulai `./` atau `../` diselesaikan relatif ke file yang
-   meng-import: `<specifier>.lt`. Tidak ada directory import dan tidak ada file
-   index.
-3. Specifier lain diperlakukan sebagai `<key>/<path>`: `key` harus ada di
-   `[dependencies]`. File target = `<checkout>/<root>/<path>.lt`.
-4. Setiap file yang dimuat harus mendeklarasikan tepat satu package. Nama file
-   bebas; nama package yang menentukan identitas dan nama modul output.
-5. Nama package harus unik di dalam satu dependency. Dua dependency berbeda
-   boleh memakai nama yang sama.
-6. Import cycle dideteksi pada graf file/package, dengan pesan yang menampilkan
-   rantai siklus.
+1. Project root = the nearest ancestor of the entry that has `lt.toml`. Without
+   `lt.toml`, the project may only use local imports.
+2. A specifier starting with `./` or `../` resolves relative to the importing
+   file: `<specifier>.lt`. There are no directory imports and no index files.
+3. Any other specifier is treated as `<key>/<path>`: `key` must exist in
+   `[dependencies]`. Target file = `<checkout>/<root>/<path>.lt`.
+4. Every loaded file must declare exactly one package. File names are free; the
+   package name determines identity and the output module name.
+5. Package names must be unique within one dependency. Two different
+   dependencies may use the same name.
+6. Import cycles are detected on the file/package graph, with a message showing
+   the cycle chain.
 
-### 4.2 Import dan alias
+### 4.2 Imports and aliases
 
-- `import money "./wallet/money"` mengikat qualifier `money`.
-- `import money { Price, format } "./wallet/money"` mengikat qualifier `money`
-  **dan** nama `Price`/`format` tanpa qualifier.
-- `import money as cash { Price as P } "./wallet/money"` mengikat `cash` dan `P`.
-- Nama import tidak boleh menimpa deklarasi lokal atau nama import lain.
-- Jika dua package bernama sama dari dua dependency di-import ke file yang sama,
-  keduanya wajib memakai alias yang berbeda. Error hanya muncul saat binding
-  bentrok, bukan saat deklarasi package dibaca.
-- Memakai tipe/fungsi dari package yang tidak di-import tetap compile error;
-  tidak ada resolusi implisit.
+- `import money "./wallet/money"` binds the qualifier `money`.
+- `import money { Price, format } "./wallet/money"` binds the qualifier `money`
+  **and** the names `Price`/`format` without a qualifier.
+- `import money as cash { Price as P } "./wallet/money"` binds `cash` and `P`.
+- An import name must not shadow a local declaration or another import name.
+- If two packages with the same name from two dependencies are imported into the
+  same file, both must use different aliases. The error only appears when
+  bindings collide, not when the package declaration is read.
+- Using a type/function from a package that is not imported remains a compile
+  error; there is no implicit resolution.
 
 ### 4.3 Unused import
 
-- Sebuah entri import dianggap dipakai bila minimal satu binding-nya dirujuk,
-  termasuk di posisi tipe, di dalam string template, dan di `export import`.
-- `export import` selalu dianggap dipakai karena merupakan bagian dari API.
-- Entri yang tidak dipakai = compile error. Autofix menghapus entri itu; jika
-  entri tersebut satu-satunya isi grup, grup ikut dihapus.
-- v1 tidak memeriksa item destructuring yang tidak dipakai selama entri
-  import-nya dipakai.
+- An import entry counts as used if at least one of its bindings is referenced,
+  including in type positions, inside template strings, and in `export import`.
+- `export import` always counts as used because it is part of the API.
+- An unused entry = compile error. Autofix removes that entry; if the entry is
+  the only content of a group, the group is removed too.
+- v1 does not check for unused destructured items as long as the import entry
+  itself is used.
 
 ### 4.4 Re-export
 
-- `export import money { Price as P } "./wallet/money"` menambahkan `P` ke tabel
-  export package ini. Konsumen dapat menulis
-  `import facade { P } "./facade"` atau `import facade "./facade"` lalu
+- `export import money { Price as P } "./wallet/money"` adds `P` to this
+  package's export table. A consumer can write
+  `import facade { P } "./facade"` or `import facade "./facade"` and then
   `facade.P`.
-- Nama yang di-re-export harus bagian dari API package asal: deklarasi ber-`export` atau
-  hasil re-export eksplisit dari package itu. Nama privat = error.
-- Re-export boleh di-alias; konflik dengan deklarasi lokal atau hasil re-export
-  lain = error.
-- Re-export tidak membuat tipe baru. Identitas nominal tetap package asal, dan
-  emitter merujuk modul asal, bukan package façade.
-- Re-export tidak menular secara implisit: package A hanya mengekspos nama yang
-  secara eksplisit ia re-export.
-- Karena import cycle dilarang, graf re-export tidak bisa melingkar.
+- A re-exported name must be part of the origin package's API: a declaration
+  with `export` or the result of an explicit re-export from that package.
+  Private names = error.
+- Re-exports may be aliased; a conflict with a local declaration or with another
+  re-export result = error.
+- A re-export does not create a new type. Nominal identity stays with the origin
+  package, and the emitter refers to the origin module, not the façade package.
+- Re-exports are not implicitly transitive: package A only exposes the names it
+  explicitly re-exports.
+- Because import cycles are forbidden, the re-export graph cannot loop.
 
-### 4.5 Versi dan konflik
+### 4.5 Versions and conflicts
 
-- Manifest menulis range semver, tag eksak, atau commit 40-hex. Tag `v1.2.0`
-  dinormalisasi menjadi `1.2.0`; tag non-semver hanya sah sebagai versi eksak.
-- Operator range v1: `^`, `~`, `=`/eksak, dan `*`. Operator perbandingan lain
-  belum didukung dan ditolak sebagai versi/tag eksak yang tidak ditemukan.
-- Resolver membaca manifest setiap dependency, mengumpulkan semua requirement,
-  lalu memilih versi tertinggi yang memenuhi semuanya.
-- Jika tidak ada versi yang memenuhi semua range, build gagal dan menampilkan
-  setiap parent beserta range-nya.
-- Satu source hanya punya satu versi per build. Tidak ada pemilihan versi
-  berdampingan di v1.
-- Lock menyimpan commit hasil pilihan; build tidak pernah memilih ulang versi.
+- The manifest writes semver ranges, exact tags, or 40-hex commits. The tag
+  `v1.2.0` normalizes to `1.2.0`; non-semver tags are valid only as exact
+  versions.
+- v1 range operators: `^`, `~`, `=`/exact, and `*`. Other comparison operators
+  are not supported yet and are rejected as an exact version/tag that is not
+  found.
+- The resolver reads each dependency's manifest, collects all requirements, then
+  picks the highest version that satisfies all of them.
+- If no version satisfies all ranges, the build fails and prints every parent
+  with its range.
+- One source has only one version per build. There is no side-by-side version
+  selection in v1.
+- The lock stores the chosen commit; a build never re-selects a version.
 
-### 4.6 Lock read-only
+### 4.6 Read-only lock
 
-- `lt build`/`lt check` memverifikasi bahwa lock memenuhi manifest saat ini.
-  Lock yang hilang, tidak lengkap, atau tidak memenuhi range = error dengan
-  perintah perbaikan (`lt update <key>` atau `lt update --all`).
-- `lt update <key>` me-resolve ulang key itu dan closure-nya. Jika perubahan
-  menyentuh dependency bersama, entri lain ikut diperbarui dan dilaporkan.
-- `lt update --all` me-resolve ulang seluruh graf.
-- `lt add` menulis manifest dan lock; `lt remove` menghapus manifest lalu
-  memangkas lock yang tidak lagi terjangkau.
+- `lt build`/`lt check` verify that the lock satisfies the current manifest. A
+  missing, incomplete, or non-satisfying lock = an error with the repair command
+  (`lt update <key>` or `lt update --all`).
+- `lt update <key>` re-resolves that key and its closure. If the change touches a
+  shared dependency, other entries are updated too and reported.
+- `lt update --all` re-resolves the whole graph.
+- `lt add` writes the manifest and the lock; `lt remove` removes the manifest
+  then prunes lock entries that are no longer reachable.
 
 ---
 
@@ -193,21 +196,22 @@ acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
 utils = { path = "../utils" }
 ```
 
-- Key dependency mengikuti `[a-z][a-z0-9_]*` dan menjadi segmen pertama
-  specifier eksternal.
-- `git` + `version` (wajib) atau `path` (wajib); keduanya tidak boleh muncul
-  bersamaan.
-- `root` opsional, default `"."`: subdirektori di dalam checkout yang menjadi
-  package root dependency. Direktori itu harus memuat `lt.toml` dependency.
-- Tidak ada `[package]`, workspace, atau field publishing di v1.
-- Manifest ditulis tangan atau lewat `lt add`; `lt fmt` tidak menyentuhnya di
+- Dependency keys follow `[a-z][a-z0-9_]*` and become the first segment of
+  external specifiers.
+- `git` + `version` (required) or `path` (required); the two must not appear
+  together.
+- `root` is optional, default `"."`: the subdirectory inside the checkout that
+  becomes the dependency's package root. That directory must contain the
+  dependency's `lt.toml`.
+- No `[package]`, workspaces, or publishing fields in v1.
+- The manifest is written by hand or via `lt add`; `lt fmt` does not touch it in
   v1.
 
 ---
 
 ## 6. Lock
 
-Sketsa format (bukan kontrak byte-final; yang dikunci adalah isinya):
+Format sketch (not a final byte contract; the content is what is locked):
 
 ```toml
 version = 1
@@ -232,42 +236,45 @@ commit = "89abcdef0123456789abcdef0123456789abcdef"
 requirement = "^2.0"
 ```
 
-- `source` adalah URL kanonik yang sudah dinormalisasi (host, path, tanpa
-  `.git`, tanpa trailing slash). Bentuk `ssh` dan `https` dari repo yang sama
-  dinormalisasi ke identitas yang sama.
-- `commit` selalu 40-hex untuk git. Path dependency tetap punya entri (tanpa
-  `commit`, source `path+…` relatif ke root proyek) agar edge dan prunes tetap
-  bisa dilacak; isinya selalu live dan tidak diverifikasi dari lock.
-- `files` mencatat setiap file yang benar-benar dimuat, beserta sha256 isinya.
-- `dependencies` mencatat edge requirement, sehingga konflik bisa dijelaskan
-  dan update per-key tahu apa yang berubah.
-- `version` adalah versi format lock. Lock lama tanpa `version` = error yang
-  menyuruh `lt update --all`.
+- `source` is the canonical normalized URL (host, path, no `.git`, no trailing
+  slash). The `ssh` and `https` forms of the same repo normalize to the same
+  identity.
+- `commit` is always 40-hex for git. Path dependencies still get an entry
+  (without `commit`, source `path+…` relative to the project root) so that edges
+  and prunes can still be tracked; their content is always live and not verified
+  from the lock.
+- `files` records every file actually loaded, with the sha256 of its content.
+- `dependencies` records requirement edges, so conflicts can be explained and
+  per-key updates know what changed.
+- `version` is the lock format version. An old lock without `version` = an error
+  telling you to run `lt update --all`.
 
 ---
 
 ## 7. Output
 
-| Asal | TypeScript | Python | Go |
+| Origin | TypeScript | Python | Go |
 |---|---|---|---|
-| Lokal | `src/<dir>/<package>.ts` | `gen/<dir>/<package>.py` | `gen/<dir>/<package>/<package>.go` |
+| Local | `src/<dir>/<package>.ts` | `gen/<dir>/<package>.py` | `gen/<dir>/<package>/<package>.go` |
 | Dependency | `src/_deps/<key>/<dir>/<package>.ts` | `gen/_deps/<key>/<dir>/<package>.py` | `gen/_deps/<key>/<dir>/<package>/<package>.go` |
 
-Path di atas relatif terhadap direktori output target (`out/ts`, `out/py`,
-`out/go`), mengikuti konvensi emitter yang ada.
+The paths above are relative to the target output directory (`out/ts`, `out/py`,
+`out/go`), following the existing emitter convention.
 
-- `_deps` dicadangkan di root source; proyek tidak boleh memiliki direktori
-  bernama `_deps` yang berisi source lokal.
-- Test dan usage hanya di-emit untuk package milik proyek root, bukan untuk
-  package dependency.
-- Runtime tetap satu file per paket output; modul dependency meng-import runtime
-  dengan path relatif yang dihitung emitter.
-- Identitas tipe tetap nominal per module; path output tidak mengubah identitas.
-- Nama file sumber bebas; modul output memakai direktori file + nama package.
+- `_deps` is reserved at the source root; a project must not have a directory
+  named `_deps` containing local sources.
+- Tests and usage are emitted only for packages owned by the root project, not
+  for dependency packages.
+- The runtime stays one file per output package; dependency modules import the
+  runtime with a relative path computed by the emitter.
+- Type identity stays nominal per module; the output path does not change
+  identity.
+- Source file names are free; the output module uses the file's directory + the
+  package name.
 
 ---
 
-## 8. Perintah
+## 8. Commands
 
 ```sh
 lt add acme --git https://github.com/acme/lt-lib --version "^1.2"
@@ -281,75 +288,80 @@ lt check src/
 lt migrate [--write]
 ```
 
-- `build`/`check`/`test`/`vendor` menerima `--offline`; `build`/`check` read-only terhadap lock dan manifest.
-- `vendor` menyalin pohon source terkunci dari cache (atau fetch commit
-  terkunci) ke `vendor/`; `--offline` melarang jaringan.
-- `migrate` dry-run default; `--write` menerapkan.
+- `build`/`check`/`test`/`vendor` accept `--offline`; `build`/`check` are
+  read-only with respect to the lock and manifest.
+- `vendor` copies the locked source tree from the cache (or fetches the locked
+  commit) into `vendor/`; `--offline` forbids the network.
+- `migrate` is dry-run by default; `--write` applies.
 
 ---
 
-## 9. Migrasi
+## 9. Migration
 
-`lt migrate` menangani:
+`lt migrate` handles:
 
-1. Menghapus `.lt` dari setiap specifier lokal.
-2. Memindahkan import URL menjadi entri `[dependencies]`. Key diturunkan dari
-   nama repo; path di dalam repo menjadi bagian specifier.
-3. Memecah file multi-package menjadi satu file per package, menyalin hanya
-   import yang benar-benar dipakai tiap package.
-4. Tidak mengganti nama file: nama file bebas dan nama package tetap dipertahankan.
+1. Removing `.lt` from every local specifier.
+2. Moving URL imports into `[dependencies]` entries. The key is derived from the
+   repo name; the path inside the repo becomes part of the specifier.
+3. Splitting multi-package files into one file per package, copying only the
+   imports each package actually uses.
+4. Not renaming files: file names are free and package names are preserved.
 
-Ia **menolak** dan berhenti dengan pesan jelas bila:
+It **refuses** and stops with a clear message when:
 
-- Ada dua URL/ref berbeda dari source yang sama (melanggar satu versi per
-  source).
-- Key dependency yang sudah dipakai source lain = error; pilih key lain secara manual.
-- Nama file hasil pemecahan sudah dipakai package lain.
-- Sebuah import tidak bisa dipetakan ke path di dalam repo (mis. URL non-git).
+- There are two different URLs/refs for the same source (violating one version
+  per source).
+- A dependency key already used by another source = error; choose another key
+  manually.
+- A file name produced by the split is already used by another package.
+- An import cannot be mapped to a path inside the repo (e.g. a non-git URL).
 
-Dry-run mencetak rencana per file; `--write` baru menulis. Setelah migrasi,
-pengguna menjalankan `lt update --all` untuk menulis lock baru.
+Dry-run prints the plan per file; `--write` then writes. After migration, the
+user runs `lt update --all` to write a new lock.
 
-Repo ini sendiri memiliki ~8 situs import dan nol file multi-package, sehingga
-migrasinya kecil. Nama file tidak perlu diubah karena nama file tidak harus sama
-dengan nama package.
+This repo itself has ~8 import sites and zero multi-package files, so its
+migration is small. File names do not need to change because file names need not
+match package names.
 
 ---
 
-## 10. Rencana implementasi
+## 10. Implementation plan
 
-| Fase | Isi | Crate |
+| Phase | Contents | Crate |
 |---|---|---|
-| 0 | Dokumen ini, amandemen spec/grammar, catatan rilis breaking | `docs/` |
-| 1 | Satu package per file, specifier tanpa ekstensi, `export import`, unused import, keunikan per dependency | `lt-syntax`, `lt-hir`, `lt-lsp` |
-| 2 | `lt.toml`, resolver git/path + semver + transitive, lock graph, build/check read-only | `lt-pkg`, `lt-hir`, `lt-cli` |
-| 3 | Output `_deps`, filter test/usage, path runtime | `lt-ir`, `lt-emit-*` |
-| 4 | `lt add/remove/update/vendor/migrate`, pesan error, LSP manifest-aware | `lt-cli`, `lt-lsp` |
-| 5 | Conformance baru, contoh, docs, CI | `tests/`, `examples/`, `docs/` |
+| 0 | This document, spec/grammar amendments, breaking-release notes | `docs/` |
+| 1 | One package per file, extension-less specifiers, `export import`, unused imports, per-dependency uniqueness | `lt-syntax`, `lt-hir`, `lt-lsp` |
+| 2 | `lt.toml`, git/path resolver + semver + transitive, lock graph, read-only build/check | `lt-pkg`, `lt-hir`, `lt-cli` |
+| 3 | `_deps` output, test/usage filtering, runtime paths | `lt-ir`, `lt-emit-*` |
+| 4 | `lt add/remove/update/vendor/migrate`, error messages, manifest-aware LSP | `lt-cli`, `lt-lsp` |
+| 5 | New conformance, examples, docs, CI | `tests/`, `examples/`, `docs/` |
 
-Fase 1 sengaja tidak bergantung pada resolver: perubahan bahasa bisa mendarat
-dan diuji dengan import lokal saja sebelum `lt-pkg` dibongkar.
-
----
-
-## 11. Non-goals v1
-
-Registry dan publishing, multi-version per source, workspace, multi-package per
-file, signature kustom, dan `[package]` di manifest. Konsekuensi yang diterima:
-package besar harus dipecah menjadi beberapa package atau memakai façade
-re-export, dan resolver bergantung pada binary `git` (bukan library Git).
+Phase 1 deliberately does not depend on the resolver: language changes can land
+and be tested with local imports only, before `lt-pkg` is torn apart.
 
 ---
 
-## 12. Catatan implementasi
+## 11. v1 non-goals
 
-- Resolver git memakai CLI `git` di v1 (`ls-remote`, fetch, checkout); semver
-  memakai crate `semver`. Keduanya bisa diganti tanpa mengubah manifest/lock.
-- Tipe `ModuleId` tetap per package; yang berubah adalah kunci loader dan
-  validasi keunikan.
-- Checker harus memperluas tabel export dengan hasil re-export sebelum
-  memvalidasi import item, tetapi `TypeName.module` tetap menunjuk package asal.
-- Emitter menghitung path relatif dari nama output; prefix `_deps` cukup
-  ditambahkan di satu tempat (perhitungan nama modul), bukan di setiap emitter.
-- `lt check` dengan beberapa entry hanya sah bila semuanya berada di bawah root
-  proyek yang sama.
+Registry and publishing, multi-version per source, workspaces, multi-package per
+file, custom signatures, and `[package]` in the manifest. Accepted consequences:
+large packages must be split into several packages or use a re-export façade, and
+the resolver depends on the `git` binary (not a Git library).
+
+---
+
+## 12. Implementation notes
+
+- The git resolver uses the `git` CLI in v1 (`ls-remote`, fetch, checkout);
+  semver uses the `semver` crate. Both can be replaced without changing the
+  manifest/lock.
+- The `ModuleId` type stays per package; what changes is the loader key and the
+  uniqueness validation.
+- The checker must extend the export table with re-export results before
+  validating import items, but `TypeName.module` still points to the origin
+  package.
+- The emitter computes relative paths from the output name; the `_deps` prefix
+  only needs to be added in one place (module name computation), not in every
+  emitter.
+- `lt check` with multiple entries is valid only if they are all under the same
+  project root.
