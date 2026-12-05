@@ -49,4 +49,4 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 - [Install](install.md) the compiler.
 - Build [your first project](getting-started.md).
 - Read the [language guide](guide/README.md) or the normative [specification](spec.md).
-- Try the [playground](playground.md) without installing anything.
+- Try the [playground](/playground) without installing anything.

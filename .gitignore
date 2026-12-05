@@ -6,8 +6,12 @@
 # release artifacts
 dist/
 
-# docs build output
-/book
-/docs/assets/playground/
-/docs/assets/gallery/
-/web/playground/node_modules/
+# docs site build output
+/site/node_modules/
+/site/dist/
+/site/src/content.generated.ts
+/site/file-routes.d.ts
+/site/public/assets/playground/
+/site/public/gallery/
+/site/public/CNAME
+/site/public/grammar.ebnf

@@ -33,8 +33,8 @@
 
 # Tools
 
-- [Playground](playground.md)
-- [Examples](examples.md)
+- [Playground](/playground)
+- [Examples](/examples)
 - [Editor support](editors.md)
 - [Benchmark](bench.md)
 

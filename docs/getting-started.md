@@ -133,4 +133,4 @@ See [Packages and dependencies](package-manager.md).
 
 - Add tests with `test "…" { … }` and run them with `lt test -t <target> … --run`.
 - Read the [language guide](guide/README.md) for types, `match`, `Option`, `Result`, and imports.
-- Use the [playground](playground.md) to try a snippet without a local toolchain.
+- Use the [playground](/playground) to try a snippet without a local toolchain.

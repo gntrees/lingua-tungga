@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "playground" / "cases"
 DIAGNOSTICS = ROOT / "playground" / "diagnostics"
-OUT = ROOT / "docs" / "assets" / "playground" / "examples.json"
+OUT = ROOT / "site" / "public" / "assets" / "playground" / "examples.json"
 
 
 def meta_for(path: Path) -> dict:

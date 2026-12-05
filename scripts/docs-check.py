@@ -90,11 +90,12 @@ def check_language() -> int:
 
 def check_required() -> None:
     required = [
-        ROOT / "book.toml",
+        ROOT / "site" / "package.json",
+        ROOT / "site" / "vite.config.ts",
+        ROOT / "site" / "src" / "App.tsx",
         DOCS / "SUMMARY.md",
         DOCS / "index.md",
         DOCS / "spec.md",
-        DOCS / "playground.md",
         DOCS / "stdlib.md",
         DOCS / "cli.md",
         DOCS / "CNAME",
