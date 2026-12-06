@@ -240,7 +240,7 @@ impl<'a> Ctx<'a> {
             IrStmt::Expr(expr) => {
                 let frag = self.expr(expr, level);
                 let mut lines = frag.prelude;
-                let void = is_void_expr(expr);
+                let void = is_void_expr(expr) || matches!(self.expr_ty(expr), Ty::Unit);
                 match &tail {
                     Tail::Return => {
                         if void {
@@ -2736,6 +2736,8 @@ impl<'a> Ctx<'a> {
     }
 
     fn binary(&self, op: BinOp, left: &str, right: &str, ty: &Ty) -> String {
+        let resolved = self.resolve(ty);
+        let ty = &resolved;
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if matches!(ty, Ty::Int) {
