@@ -1,0 +1,819 @@
+//! C11 emitter.
+//!
+//! Contract types (`api`) are plain C aggregates. Everything else uses the
+//! same value semantics, with containers backed by the generated runtime.
+//!
+//! Code layout is flat: `lt_api.h` holds every type and function declaration,
+//! `lt_gen.c` holds every definition. Package headers are thin wrappers so a
+//! consumer can include one package at a time.
+
+mod emit;
+mod json;
+mod meta;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+
+use lt_hir::{ModuleId, Ty};
+use lt_ir::*;
+
+pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
+pub const RUNTIME_C: &str = include_str!("../../../runtimes/c/runtime.c");
+
+#[derive(Debug, Clone)]
+pub struct EmittedFile {
+    pub path: PathBuf,
+    pub contents: String,
+}
+
+/* --- names ------------------------------------------------------------- */
+
+pub(crate) fn c_ident(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    if matches!(
+        out.as_str(),
+        "auto"
+            | "break"
+            | "case"
+            | "char"
+            | "const"
+            | "continue"
+            | "default"
+            | "do"
+            | "double"
+            | "else"
+            | "enum"
+            | "extern"
+            | "float"
+            | "for"
+            | "goto"
+            | "if"
+            | "inline"
+            | "int"
+            | "long"
+            | "register"
+            | "restrict"
+            | "return"
+            | "short"
+            | "signed"
+            | "sizeof"
+            | "static"
+            | "struct"
+            | "switch"
+            | "typedef"
+            | "union"
+            | "unsigned"
+            | "void"
+            | "volatile"
+            | "while"
+            | "bool"
+            | "true"
+            | "false"
+            | "NULL"
+    ) {
+        out.push('_');
+    }
+    out
+}
+
+pub(crate) fn package_name(module: &IrModule) -> String {
+    module
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&module.name)
+        .to_string()
+}
+
+pub(crate) fn package_of(program: &IrProgram, module: ModuleId) -> String {
+    program
+        .modules
+        .iter()
+        .find(|m| m.id == module)
+        .map(package_name)
+        .unwrap_or_else(|| format!("m{module}"))
+}
+
+pub(crate) fn local(name: &str) -> String {
+    format!("l_{}", c_ident(name))
+}
+
+pub(crate) fn field(name: &str) -> String {
+    c_ident(name)
+}
+
+pub(crate) fn c_string(value: &str) -> String {
+    let mut out = String::from("\"");
+    for byte in value.as_bytes() {
+        match *byte {
+            b'"' => out.push_str("\\\""),
+            b'\\' => out.push_str("\\\\"),
+            b'\n' => out.push_str("\\n"),
+            b'\r' => out.push_str("\\r"),
+            b'\t' => out.push_str("\\t"),
+            0x20..=0x7e => out.push(*byte as char),
+            other => out.push_str(&format!("\\{:03o}", other)),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub(crate) fn float_literal(value: f64) -> String {
+    if value.is_nan() {
+        return "NAN".to_string();
+    }
+    if value.is_infinite() {
+        return if value > 0.0 { "INFINITY" } else { "-INFINITY" }.to_string();
+    }
+    let text = format!("{value:?}");
+    if text.contains('.') || text.contains('e') || text.contains('E') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
+pub(crate) fn int_literal(value: i64) -> String {
+    if value == i64::MIN {
+        "INT64_MIN".to_string()
+    } else {
+        format!("INT64_C({value})")
+    }
+}
+
+pub(crate) fn test_function(index: usize, title: &str) -> String {
+    let mut out = format!("test_{index}");
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push('_');
+            out.push(ch.to_ascii_lowercase());
+        }
+    }
+    out
+}
+
+/* --- type registry ----------------------------------------------------- */
+
+#[derive(Debug, Clone)]
+pub(crate) enum NodeKind {
+    Struct {
+        fields: Vec<(String, Ty)>,
+    },
+    Enum {
+        variants: Vec<(String, Vec<Ty>)>,
+    },
+    Array {
+        /// Innermost element.
+        elem: Ty,
+        /// Full dimensions, outermost first.
+        dims: Vec<u64>,
+    },
+    Option(Ty),
+    Result(Ty, Ty),
+    Closure {
+        params: Vec<Ty>,
+        ret: Ty,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NodeDef {
+    pub name: String,
+    pub kind: NodeKind,
+    /// The type this node was created from, used by meta generation.
+    pub ty: Ty,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FnInstance {
+    pub module: ModuleId,
+    pub function: IrFn,
+    pub subst: HashMap<String, Ty>,
+    pub name: String,
+}
+
+pub(crate) struct Ctx<'a> {
+    pub program: &'a IrProgram,
+    pub nodes: Vec<NodeDef>,
+    pub node_index: HashMap<String, usize>,
+    pub protos: Vec<String>,
+    pub proto_set: HashSet<String>,
+    pub instances: Vec<FnInstance>,
+    pub done_instances: HashSet<String>,
+    /// Current generic substitution while emitting an instance.
+    pub subst: HashMap<String, Ty>,
+    pub current_module: ModuleId,
+    pub current_ret: Ty,
+    pub meta_decls: Vec<String>,
+    pub meta_defs: String,
+    pub meta_done: HashSet<String>,
+    pub body: String,
+    pub globals: String,
+    pub temps: usize,
+    pub lambdas: usize,
+    /// Local variable types for generic inference while emitting a body.
+    pub var_types: HashMap<String, Ty>,
+    /// Local variable name -> C expression (captures differ from locals).
+    pub var_exprs: HashMap<String, String>,
+    /// Static adaptors and lambda environment structs for `lt_gen.c`.
+    pub aux_protos: Vec<String>,
+    pub aux_defs: Vec<String>,
+    pub json_used: bool,
+    pub json_value_ty: Option<Ty>,
+    pub json_result_ty: Option<Ty>,
+}
+
+impl<'a> Ctx<'a> {
+    fn new(program: &'a IrProgram) -> Self {
+        Ctx {
+            program,
+            nodes: Vec::new(),
+            node_index: HashMap::new(),
+            protos: Vec::new(),
+            proto_set: HashSet::new(),
+            instances: Vec::new(),
+            done_instances: HashSet::new(),
+            subst: HashMap::new(),
+            current_module: 0,
+            current_ret: Ty::Unit,
+            meta_decls: Vec::new(),
+            meta_defs: String::new(),
+            meta_done: HashSet::new(),
+            body: String::new(),
+            globals: String::new(),
+            temps: 0,
+            lambdas: 0,
+            var_types: HashMap::new(),
+            var_exprs: HashMap::new(),
+            aux_protos: Vec::new(),
+            aux_defs: Vec::new(),
+            json_used: false,
+            json_value_ty: None,
+            json_result_ty: None,
+        }
+    }
+
+    pub(crate) fn resolve(&self, ty: &Ty) -> Ty {
+        self.resolve_depth(ty, 0)
+    }
+
+    fn resolve_depth(&self, ty: &Ty, depth: usize) -> Ty {
+        if depth > 64 {
+            return ty.clone();
+        }
+        match ty {
+            Ty::Generic(name) => match self.subst.get(name) {
+                Some(value) => value.clone(),
+                None => ty.clone(),
+            },
+            Ty::List(inner) => Ty::List(Box::new(self.resolve_depth(inner, depth + 1))),
+            Ty::Dict(inner) => Ty::Dict(Box::new(self.resolve_depth(inner, depth + 1))),
+            Ty::Map(key, value) => Ty::Map(
+                Box::new(self.resolve_depth(key, depth + 1)),
+                Box::new(self.resolve_depth(value, depth + 1)),
+            ),
+            Ty::Set(inner) => Ty::Set(Box::new(self.resolve_depth(inner, depth + 1))),
+            Ty::Array(inner, dims) => {
+                Ty::Array(Box::new(self.resolve_depth(inner, depth + 1)), dims.clone())
+            }
+            Ty::Option(inner) => Ty::Option(Box::new(self.resolve_depth(inner, depth + 1))),
+            Ty::Result(ok, err) => Ty::Result(
+                Box::new(self.resolve_depth(ok, depth + 1)),
+                Box::new(self.resolve_depth(err, depth + 1)),
+            ),
+            Ty::Fn(params, ret) => Ty::Fn(
+                params
+                    .iter()
+                    .map(|p| self.resolve_depth(p, depth + 1))
+                    .collect(),
+                Box::new(self.resolve_depth(ret, depth + 1)),
+            ),
+            Ty::Named(name, args) => Ty::Named(
+                name.clone(),
+                args.iter()
+                    .map(|a| self.resolve_depth(a, depth + 1))
+                    .collect(),
+            ),
+            _ => ty.clone(),
+        }
+    }
+
+    pub(crate) fn find_module(&self, module: ModuleId) -> Option<&'a IrModule> {
+        self.program.modules.iter().find(|m| m.id == module)
+    }
+
+    pub(crate) fn find_struct(&self, module: ModuleId, name: &str) -> Option<&'a IrStruct> {
+        self.find_module(module)?
+            .structs
+            .iter()
+            .find(|s| s.name == name)
+    }
+
+    pub(crate) fn find_enum(&self, module: ModuleId, name: &str) -> Option<&'a IrEnum> {
+        self.find_module(module)?
+            .enums
+            .iter()
+            .find(|e| e.name == name)
+    }
+
+    pub(crate) fn find_fn(&self, module: ModuleId, name: &str) -> Option<&'a IrFn> {
+        self.find_module(module)?
+            .functions
+            .iter()
+            .find(|f| f.name == name)
+    }
+
+    /// C type name for a resolved type. Registers structural nodes and named
+    /// instantiations as a side effect.
+    pub(crate) fn type_ref(&mut self, ty: &Ty) -> String {
+        let ty = self.resolve(ty);
+        match &ty {
+            Ty::Int => "int64_t".to_string(),
+            Ty::Float => "double".to_string(),
+            Ty::Bool => "bool".to_string(),
+            Ty::Str => "lt_str".to_string(),
+            Ty::Unit => "void".to_string(),
+            Ty::List(_) => "lt_list".to_string(),
+            Ty::Map(_, _) => "lt_map".to_string(),
+            Ty::Set(_) => "lt_set".to_string(),
+            Ty::Dict(_) => "lt_dict".to_string(),
+            Ty::Fn(_, _) => {
+                let name = self.closure_name(&ty);
+                self.ensure_node(&ty, name);
+                self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
+            }
+            Ty::Array(_, _) => {
+                let name = self.structural_name(&ty);
+                self.ensure_node(&ty, name);
+                self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
+            }
+            Ty::Option(_) | Ty::Result(_, _) => {
+                let name = self.structural_name(&ty);
+                self.ensure_node(&ty, name);
+                self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
+            }
+            Ty::Named(name, args) => {
+                let generic = self
+                    .find_struct(name.module, &name.name)
+                    .map(|decl| !decl.generics.is_empty())
+                    .or_else(|| {
+                        self.find_enum(name.module, &name.name)
+                            .map(|decl| !decl.generics.is_empty())
+                    })
+                    .unwrap_or(false);
+                if !args.is_empty() || !generic {
+                    let cname = if args.is_empty() {
+                        format!(
+                            "{}_{}",
+                            package_of(self.program, name.module),
+                            c_ident(&name.name)
+                        )
+                    } else {
+                        self.named_instance_name(name, args)
+                    };
+                    self.ensure_named(name, args, cname);
+                }
+                self.node_name(&ty).unwrap_or_else(|| {
+                    format!(
+                        "{}_{}",
+                        package_of(self.program, name.module),
+                        c_ident(&name.name)
+                    )
+                })
+            }
+            Ty::Generic(name) => c_ident(name),
+            Ty::Var(_) | Ty::Error => "void *".to_string(),
+        }
+    }
+
+    pub(crate) fn node_name(&self, ty: &Ty) -> Option<String> {
+        let key = self.type_key(ty);
+        self.node_index
+            .get(&key)
+            .map(|index| self.nodes[*index].name.clone())
+    }
+
+    fn type_key(&self, ty: &Ty) -> String {
+        self.mangle(&self.resolve(ty))
+    }
+
+    pub(crate) fn structural_name(&self, ty: &Ty) -> String {
+        format!("Lt_{}", self.mangle(ty))
+    }
+
+    fn named_instance_name(&self, name: &lt_hir::TypeName, args: &[Ty]) -> String {
+        let package = package_of(self.program, name.module);
+        let mut out = format!("{}_{}", c_ident(&package), c_ident(&name.name));
+        for arg in args {
+            out.push('_');
+            out.push_str(&self.mangle(arg));
+        }
+        out
+    }
+
+    pub(crate) fn mangle(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "i".to_string(),
+            Ty::Float => "f".to_string(),
+            Ty::Bool => "b".to_string(),
+            Ty::Str => "s".to_string(),
+            Ty::Unit => "u".to_string(),
+            Ty::List(inner) => format!("l_{}", self.mangle(inner)),
+            Ty::Map(key, value) => format!("m_{}_{}", self.mangle(key), self.mangle(value)),
+            Ty::Set(inner) => format!("st_{}", self.mangle(inner)),
+            Ty::Dict(inner) => format!("d_{}", self.mangle(inner)),
+            Ty::Array(inner, dims) => {
+                let mut out = format!("a_{}", self.mangle(inner));
+                for dim in dims {
+                    out.push('_');
+                    out.push_str(&dim.to_string());
+                }
+                out
+            }
+            Ty::Option(inner) => format!("o_{}", self.mangle(inner)),
+            Ty::Result(ok, err) => format!("r_{}_{}", self.mangle(ok), self.mangle(err)),
+            Ty::Fn(params, ret) => {
+                let mut out = String::from("fn_");
+                for param in params {
+                    out.push_str(&self.mangle(param));
+                    out.push('_');
+                }
+                out.push_str(&self.mangle(ret));
+                out
+            }
+            Ty::Named(name, args) => {
+                let package = package_of(self.program, name.module);
+                let mut out = format!("n_{}_{}", c_ident(&package), c_ident(&name.name));
+                for arg in args {
+                    out.push('_');
+                    out.push_str(&self.mangle(arg));
+                }
+                out
+            }
+            Ty::Generic(name) => format!("g_{}", c_ident(name)),
+            Ty::Var(_) => "v".to_string(),
+            Ty::Error => "e".to_string(),
+        }
+    }
+
+    fn closure_name(&self, ty: &Ty) -> String {
+        format!("Lt_{}", self.mangle(ty))
+    }
+
+    fn ensure_node(&mut self, ty: &Ty, name: String) {
+        let key = self.mangle(ty);
+        if self.node_index.contains_key(&key) {
+            return;
+        }
+        let kind = match ty {
+            Ty::Array(inner, dims) => {
+                // Ensure the shorter array level exists first so the field type
+                // is a complete wrapper.
+                if dims.len() > 1 {
+                    let sub = Ty::Array(inner.clone(), dims[1..].to_vec());
+                    let _ = self.type_ref(&sub);
+                } else {
+                    let _ = self.type_ref(inner);
+                }
+                NodeKind::Array {
+                    elem: (**inner).clone(),
+                    dims: dims.clone(),
+                }
+            }
+            Ty::Option(inner) => {
+                let _ = self.type_ref(inner);
+                NodeKind::Option((**inner).clone())
+            }
+            Ty::Result(ok, err) => {
+                let _ = self.type_ref(ok);
+                let _ = self.type_ref(err);
+                NodeKind::Result((**ok).clone(), (**err).clone())
+            }
+            Ty::Fn(params, ret) => {
+                for param in params {
+                    let _ = self.type_ref(param);
+                }
+                let _ = self.type_ref(ret);
+                NodeKind::Closure {
+                    params: params.clone(),
+                    ret: (**ret).clone(),
+                }
+            }
+            _ => return,
+        };
+        let index = self.nodes.len();
+        self.nodes.push(NodeDef {
+            name,
+            kind,
+            ty: ty.clone(),
+        });
+        self.node_index.insert(key, index);
+    }
+
+    fn ensure_named(&mut self, name: &lt_hir::TypeName, args: &[Ty], cname: String) {
+        let resolved_args: Vec<Ty> = args.iter().map(|a| self.resolve(a)).collect();
+        let key = self.mangle(&Ty::Named(name.clone(), resolved_args.clone()));
+        if self.node_index.contains_key(&key) {
+            return;
+        }
+        let subst: HashMap<String, Ty> =
+            if let Some(decl) = self.find_struct(name.module, &name.name) {
+                decl.generics
+                    .iter()
+                    .cloned()
+                    .zip(resolved_args.clone())
+                    .collect()
+            } else if let Some(decl) = self.find_enum(name.module, &name.name) {
+                decl.generics
+                    .iter()
+                    .cloned()
+                    .zip(resolved_args.clone())
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+        // Fields/payloads are resolved with the instantiation's substitution.
+        let saved = std::mem::take(&mut self.subst);
+        for (key, value) in &subst {
+            self.subst.insert(key.clone(), value.clone());
+        }
+        let kind = if let Some(decl) = self.find_struct(name.module, &name.name) {
+            let fields = decl
+                .fields
+                .iter()
+                .map(|f| (f.name.clone(), self.resolve(&f.ty)))
+                .collect();
+            Some(NodeKind::Struct { fields })
+        } else {
+            self.find_enum(name.module, &name.name).map(|decl| {
+                let variants = decl
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        (
+                            v.name.clone(),
+                            v.payload.iter().map(|p| self.resolve(p)).collect(),
+                        )
+                    })
+                    .collect();
+                NodeKind::Enum { variants }
+            })
+        };
+        self.subst = saved;
+        let Some(kind) = kind else {
+            return;
+        };
+        let index = self.nodes.len();
+        self.nodes.push(NodeDef {
+            name: cname,
+            kind: kind.clone(),
+            ty: Ty::Named(name.clone(), resolved_args),
+        });
+        self.node_index.insert(key, index);
+        // Register dependencies after the node exists, so repeated references
+        // terminate.
+        match kind {
+            NodeKind::Struct { fields } => {
+                for (_, ty) in fields {
+                    let _ = self.type_ref(&ty);
+                }
+            }
+            NodeKind::Enum { variants } => {
+                for (_, payload) in variants {
+                    for ty in payload {
+                        let _ = self.type_ref(&ty);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /* --- function instances ------------------------------------------- */
+
+    pub(crate) fn fn_symbol(&mut self, module: ModuleId, name: &str, args: &[IrExpr]) -> String {
+        let Some(function) = self.find_fn(module, name) else {
+            return format!("{}_{}", package_of(self.program, module), c_ident(name));
+        };
+        if function.generics.is_empty() {
+            return format!("{}_{}", package_of(self.program, module), c_ident(name));
+        }
+        let mut subst: HashMap<String, Ty> = HashMap::new();
+        for (param, arg) in function.params.iter().zip(args.iter()) {
+            let actual = self.expr_ty(arg);
+            self.unify(&self.resolve(&param.ty), &actual, &mut subst);
+        }
+        let type_args: Vec<Ty> = function
+            .generics
+            .iter()
+            .map(|g| subst.get(g).cloned().unwrap_or(Ty::Error))
+            .collect();
+        self.instance_symbol(module, name, &type_args, function)
+    }
+
+    pub(crate) fn instance_symbol(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        type_args: &[Ty],
+        function: &IrFn,
+    ) -> String {
+        let package = package_of(self.program, module);
+        let mut symbol = format!("{}_{}", package, c_ident(name));
+        let mut key = symbol.clone();
+        for arg in type_args {
+            symbol.push_str("__");
+            symbol.push_str(&self.mangle(arg));
+            key.push_str("__");
+            key.push_str(&self.mangle(arg));
+        }
+        if !self.done_instances.contains(&key) {
+            self.done_instances.insert(key.clone());
+            let subst: HashMap<String, Ty> = function
+                .generics
+                .iter()
+                .cloned()
+                .zip(type_args.iter().cloned())
+                .collect();
+            self.instances.push(FnInstance {
+                module,
+                function: function.clone(),
+                subst,
+                name: symbol.clone(),
+            });
+            let _ = key;
+        }
+        symbol
+    }
+
+    pub(crate) fn unify(&self, declared: &Ty, actual: &Ty, subst: &mut HashMap<String, Ty>) {
+        let actual = self.resolve(actual);
+        match (declared, &actual) {
+            (Ty::Generic(name), _) => {
+                subst.entry(name.clone()).or_insert(actual.clone());
+            }
+            (Ty::List(a), Ty::List(b))
+            | (Ty::Set(a), Ty::Set(b))
+            | (Ty::Option(a), Ty::Option(b))
+            | (Ty::Dict(a), Ty::Dict(b)) => self.unify(a, b, subst),
+            (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+                self.unify(ak, bk, subst);
+                self.unify(av, bv, subst);
+            }
+            (Ty::Array(a, da), Ty::Array(b, db)) if da == db => self.unify(a, b, subst),
+            (Ty::Fn(ap, ar), Ty::Fn(bp, br)) if ap.len() == bp.len() => {
+                for (a, b) in ap.iter().zip(bp.iter()) {
+                    self.unify(a, b, subst);
+                }
+                self.unify(ar, br, subst);
+            }
+            (Ty::Named(a, aa), Ty::Named(b, ba)) if a == b && aa.len() == ba.len() => {
+                for (a, b) in aa.iter().zip(ba.iter()) {
+                    self.unify(a, b, subst);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Best-effort static type of an expression, used for generic inference.
+    pub(crate) fn expr_ty(&self, expr: &IrExpr) -> Ty {
+        match expr {
+            IrExpr::Int(_) => Ty::Int,
+            IrExpr::Float(_) => Ty::Float,
+            IrExpr::Str(_) => Ty::Str,
+            IrExpr::Bool(_) => Ty::Bool,
+            IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
+            IrExpr::Lambda { params, ret, .. } => Ty::Fn(
+                params.iter().map(|p| self.resolve(&p.ty)).collect(),
+                Box::new(self.resolve(ret)),
+            ),
+            IrExpr::Template { .. } => Ty::Str,
+            IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
+            other => expr_ty_field(other),
+        }
+    }
+
+    pub(crate) fn var_ty(&self, name: &str) -> Option<Ty> {
+        self.var_types.get(name).cloned()
+    }
+}
+
+pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
+    match expr {
+        IrExpr::List { ty, .. }
+        | IrExpr::DictLit { ty, .. }
+        | IrExpr::OrdCmp { ty, .. }
+        | IrExpr::CallValue { ty, .. }
+        | IrExpr::MapFrom { ty, .. }
+        | IrExpr::Json { ty, .. }
+        | IrExpr::EmptyCollection { ty }
+        | IrExpr::BindingRef { ty, .. }
+        | IrExpr::Field { ty, .. }
+        | IrExpr::Upcast { ty, .. }
+        | IrExpr::StructNew { ty, .. }
+        | IrExpr::NewVariant { ty, .. }
+        | IrExpr::FnCall { ty, .. }
+        | IrExpr::FnRef { ty, .. }
+        | IrExpr::Builtin { ty, .. }
+        | IrExpr::Math { ty, .. }
+        | IrExpr::ToStr { ty, .. }
+        | IrExpr::Try { ty, .. }
+        | IrExpr::If { ty, .. }
+        | IrExpr::Match { ty, .. }
+        | IrExpr::Bin { ty, .. }
+        | IrExpr::Un { ty, .. } => ty.clone(),
+        _ => Ty::Error,
+    }
+}
+
+/* --- files ------------------------------------------------------------- */
+
+pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
+    let mut ctx = Ctx::new(program);
+    ctx.build();
+
+    let json_file = ctx.json_file();
+    let mut files = vec![
+        EmittedFile {
+            path: PathBuf::from("lt_runtime.h"),
+            contents: RUNTIME_H.to_string(),
+        },
+        EmittedFile {
+            path: PathBuf::from("lt_runtime.c"),
+            contents: RUNTIME_C.to_string(),
+        },
+        EmittedFile {
+            path: PathBuf::from("lt_api.h"),
+            contents: ctx.api_header(),
+        },
+        EmittedFile {
+            path: PathBuf::from("lt_gen.c"),
+            contents: ctx.gen_source(),
+        },
+        EmittedFile {
+            path: PathBuf::from("Makefile"),
+            contents: ctx.makefile(),
+        },
+    ];
+    if let Some(file) = json_file {
+        files.push(file);
+    }
+    for module in &program.modules {
+        let package = package_name(module);
+        let mut header = String::new();
+        header.push_str("/* Generated by Lingua Tungga. Do not edit by hand. */\n");
+        header.push_str(&format!(
+            "#ifndef LT_PKG_{}_H\n#define LT_PKG_{}_H\n#include \"lt_api.h\"\n#endif\n",
+            c_ident(&package).to_uppercase(),
+            c_ident(&package).to_uppercase()
+        ));
+        files.push(EmittedFile {
+            path: PathBuf::from(format!("gen/{}/{}.h", module.name, package)),
+            contents: header,
+        });
+    }
+    files
+}
+
+pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
+    let mut out = String::from(
+        "/* Generated by Lingua Tungga. */\n#include <stdio.h>\n#include \"lt_api.h\"\n\n",
+    );
+    let mut calls = String::new();
+    for module in &program.modules {
+        let package = package_name(module);
+        for (index, test) in module.tests.iter().enumerate() {
+            let name = format!(
+                "{}_{}",
+                c_ident(&package),
+                test_function(index, &test.title)
+            );
+            out.push_str(&format!("void {name}(void);\n"));
+            calls.push_str(&format!("    {name}();\n"));
+        }
+    }
+    out.push_str("\nint main(void) {\n");
+    out.push_str(&calls);
+    out.push_str("    int failures = lt_test_failures();\n");
+    out.push_str("    if (failures != 0) {\n        fprintf(stderr, \"%d test(s) failed\\n\", failures);\n        return 1;\n    }\n    return 0;\n}\n");
+    vec![EmittedFile {
+        path: PathBuf::from("tests.c"),
+        contents: out,
+    }]
+}
+
+pub fn emit_usage(_program: &IrProgram) -> Vec<EmittedFile> {
+    Vec::new()
+}

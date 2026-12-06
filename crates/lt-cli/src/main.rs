@@ -61,9 +61,9 @@ usage:
   lt check [--offline] <path>...  resolve imports and type check
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
-  lt build -t ts|py|go [--offline] <entry>  compile to a package (default out/<target>)
+  lt build -t ts|py|go|c [--offline] <entry>  compile to a package (default out/<target>)
   lt api [--offline] <entry>     print the `api` surface manifest as JSON
-  lt test -t ts|py|go [--offline] <entry>...  emit + run the conformance suite
+  lt test -t ts|py|go|c [--offline] <entry>...  emit + run the conformance suite
                                (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
   lt add <key> --git <url> --version <req> [--root <dir>]
@@ -270,6 +270,16 @@ fn emitted_files(
         .into_iter()
         .map(|file| (file.path, file.contents))
         .collect(),
+        "c" => {
+            let mut files = lt_emit_c::emit_package(ir);
+            if with_tests {
+                files.extend(lt_emit_c::emit_tests(ir));
+            }
+            files
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect()
+        }
         _ => return None,
     };
     if with_usage {
@@ -458,7 +468,7 @@ fn cmd_test(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go") {
+    if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
         eprintln!("lt: unknown target `{target}`; available: ts, py, go");
         return 2;
     }
@@ -496,10 +506,50 @@ fn cmd_test(args: &[String]) -> i32 {
         let hint = match target.as_str() {
             "ts" => format!("cd {} && npm install && npm test", out_dir.display()),
             "py" => format!("cd {} && pytest", out_dir.display()),
+            "c" => format!(
+                "cd {} && cc -std=c11 -I. tests.c lt_runtime.c gen/*/*.c -lm -o tests && ./tests",
+                out_dir.display()
+            ),
             _ => format!("cd {} && go test ./...", out_dir.display()),
         };
         println!("run with: {hint}");
         return 0;
+    }
+
+    if target == "c" {
+        let mut sources: Vec<PathBuf> = files
+            .iter()
+            .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+            .map(|(path, _)| out_dir.join(path))
+            .collect();
+        sources.sort();
+        let binary = out_dir.join("tests");
+        let build = std::process::Command::new("cc")
+            .arg("-std=c11")
+            .arg("-O2")
+            .arg("-I")
+            .arg(&out_dir)
+            .args(&sources)
+            .arg("-o")
+            .arg(&binary)
+            .arg("-lm")
+            .status();
+        match build {
+            Ok(status) if status.success() => {}
+            Ok(_) => return 1,
+            Err(error) => {
+                eprintln!("lt: cannot run the C compiler ({error})");
+                return 1;
+            }
+        }
+        return match std::process::Command::new(&binary).status() {
+            Ok(status) if status.success() => 0,
+            Ok(_) => 1,
+            Err(error) => {
+                eprintln!("lt: cannot run the C test binary ({error})");
+                1
+            }
+        };
     }
 
     let status = if target == "go" {
@@ -747,7 +797,7 @@ fn cmd_build(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go") {
+    if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
         eprintln!("lt: unknown target `{target}`; available: ts, py, go");
         return 2;
     }

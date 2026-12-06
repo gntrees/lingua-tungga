@@ -13,7 +13,7 @@
 - Compiler: Rust, binary `lt`
 - Runtime: `lingua-tungga-runtime` (inlined into the output, not an external dependency)
 - License: **MIT**
-- v1 targets: **TypeScript, Python, Go** (100% conformance, not "almost")
+- v1 targets: **TypeScript, Python, Go, C** (100% conformance, not "almost")
 - Design status: **v2 (current, already in `main`)** — `class` removed, replaced by
   `package` + `struct` + receiver functions. Decision ledger & rationale:
   [`engineering/v2-decisions.md`](engineering/v2-decisions.md).
@@ -36,7 +36,7 @@ Lingua Tungga is a **portable core language**: a single source for pure logic an
 
 **Canonical use case:** business rules, algorithms, validation, domain models that must exist identically in a Go backend, a Python service, and a TypeScript frontend — without triple maintenance and without behavioral drift.
 
-**Differentiators that must not be violated** (every new feature must pass all three):
+**Differentiators that must not be violated** (every new feature must pass all four):
 
 | Axis | Consequence |
 |---|---|
