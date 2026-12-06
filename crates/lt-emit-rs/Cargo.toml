@@ -1,0 +1,9 @@
+[package]
+name = "lt-emit-rs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+lt-hir = { path = "../lt-hir" }
+lt-ir = { path = "../lt-ir" }

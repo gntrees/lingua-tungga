@@ -113,6 +113,7 @@ dependencies = [
  "lt-emit-c",
  "lt-emit-go",
  "lt-emit-py",
+ "lt-emit-rs",
  "lt-emit-ts",
  "lt-hir",
  "lt-ir",
@@ -140,6 +141,14 @@ dependencies = [
 
 [[package]]
 name = "lt-emit-py"
+version = "0.10.0"
+dependencies = [
+ "lt-hir",
+ "lt-ir",
+]
+
+[[package]]
+name = "lt-emit-rs"
 version = "0.10.0"
 dependencies = [
  "lt-hir",

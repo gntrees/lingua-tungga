@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Rust target.** `lt build`/`lt test -t rs` emit an idiomatic Rust crate
+  with native generics, `Vec`/`BTreeMap`/`BTreeSet`/`LtDict`, boxed closures,
+  and a hand-written JSON layer, plus `#[repr(C)]` tag-plus-union `api`
+  types and `#[no_mangle] extern "C"` functions. A plain C caller links the
+  generated staticlib through `lt_api.h`. 98/98 conformance tests pass on all
+  five targets.
+
 ## 0.10.0 — 2026-12-06
 
 ### Added

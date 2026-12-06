@@ -131,6 +131,26 @@ jobs:
       - name: build and run the Rust ABI spike
         run: bash spikes/rust-abi/build.sh
 
+  conformance-rs:
+    name: conformance (rs) + consumer
+    needs: build-lt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lt-bin
+          path: lt-bin
+      - run: chmod +x lt-bin/lt
+      - name: run Rust conformance
+        env:
+          LT_BIN: ${{ github.workspace }}/lt-bin/lt
+        run: bash scripts/conformance-rs.sh
+      - name: build and run the same C consumer against Rust
+        env:
+          LT_BIN: ${{ github.workspace }}/lt-bin/lt
+        run: bash scripts/example-rs.sh
+
   conformance-c:
     name: conformance (c) + consumer
     needs: build-lt

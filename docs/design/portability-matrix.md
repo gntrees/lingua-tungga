@@ -1,6 +1,6 @@
 # Portability matrix: LT backends beyond the current four
 
-Status: research note, 2026-12-06. Companion to the `api` contract in
+Status: research note, 2026-12-06; Rust shipped in 0.11.0. Companion to the `api` contract in
 [api-surface.md](api-surface.md) and the type semantics in
 [types.md](../guide/types.md). The four shipped targets are TypeScript, Python,
 Go, and C ([backends](../backends/index.md)); this note scores the remaining 16
@@ -129,19 +129,16 @@ struct value is native inside Go, but crossing `c-shared` marshals it.
 **Existing / baseline (S):** TypeScript, Python, Go, C. Do not re-port; keep
 them as the managed (TS/Python) and native (Go/C) conformance baselines.
 
-**Next 3 (do these next):**
+**Shipped:** Rust (0.11.0).
 
-1. **Rust — M.** The only row with ✓ for record, fixed array, and sum, plus no
-   GC and a C ABI ([layout](https://doc.rust-lang.org/reference/type-layout.html#reprc)).
-   The work is bounded: `#[repr(C)]` types, `[T; N]`, `enum` lowering, and an
-   explicit `wrapping_*` policy. Blockers (`String` ownership, debug overflow)
-   are emitter/runtime decisions, not language limits.
-2. **C# — L.** Struct + `InlineArray` satisfy record and fixed array; NativeAOT
+**Next 2 (do these next):**
+
+1. **C# — L.** Struct + `InlineArray` satisfy record and fixed array; NativeAOT
    + `UnmanagedCallersOnly` provide the C entry points. C# 15's `union` syntax
    exists but boxes, so the emitter still needs a tag+payload struct, as C
    already does. Cost is in NativeAOT packaging and the managed `string`
    boundary, not in the data model.
-3. **Swift — M.** Structs and enums are native value types with inline
+2. **Swift — M.** Structs and enums are native value types with inline
    payloads; `InlineArray` closes the fixed-array gap. The risk is concentrated
    in the C export (`@_cdecl`) and `String` → UTF-8 buffer ownership, both
    prototype-sized.

@@ -29,7 +29,7 @@ Lingua Tungga owns the part of a program that must agree everywhere: business ru
 
 - **One behavior.** Integer division truncates toward zero in every target. Comparison, display, and JSON follow one specification.
 - **Ordinary output.** TypeScript gets typed modules, Python gets typed modules with a `.pyi`-free runtime, Go gets packages. You import them like code you wrote.
-- **No drift.** The conformance suite runs the same `.lt` tests against all four targets.
+- **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
 
 ## Status
 
@@ -40,8 +40,8 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 | Phase | M9 — distribution |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
-| Targets | TypeScript, Python, Go, C |
-| Conformance | 100% in all four targets |
+| Targets | TypeScript, Python, Go, C, Rust |
+| Conformance | 100% in all five targets |
 | License | MIT |
 
 ## Where to go next
