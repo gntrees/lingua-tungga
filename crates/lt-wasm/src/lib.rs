@@ -278,7 +278,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "import util \"./_util\"\n\npackage main {\n  export fn run() -> Int { util.answer() }\n}\n",
+                    "package main {\n  import util\n  export fn run() -> Int { util.answer() }\n}\n",
                 ),
                 (
                     "_util.lt",
@@ -297,7 +297,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "import remote \"https://example.com/remote.lt\"\n\npackage main {\n  export fn run() -> Int { remote.answer() }\n}\n",
+                "package main {\n  import remote \"https://example.com/remote.lt\"\n  export fn run() -> Int { remote.answer() }\n}\n",
             )],
             "main.lt",
         ));

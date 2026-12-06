@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.9.0 — 2026-12-06
+
+### Changed
+
+- **Import v4: package-addressed, package-scoped imports.** An import names a
+  package, not a file: `import shop { Book }` inside the same dependency,
+  `import shop { Book } from "acme"` for a dependency key. Imports live inside
+  the importing `package` block; file-level imports and path/URL specifiers are
+  removed. Package identity is `(dependency, package name)`.
+- **Several packages per file.** A file may declare one or more `package`
+  blocks; each block is an independent module, and an entry file contributes all
+  of them to the build. Output paths remain `<directory>/<package name>`.
+- **`lt migrate` targets v4.** It moves imports into the package blocks that use
+  them and rewrites paths to package names, keeping multi-package files by
+  default. `--split` opts into one file per package.
+- **Breaking for v3 dependencies.** A pinned dependency that still uses v3
+  import syntax fails to load; it must be republished as v4.
+
 ## 0.8.0 — 2026-12-06
 
 ### Added

@@ -472,37 +472,42 @@ impl<'a> Parser<'a> {
             );
         }
 
-        // `from` is gone, but recognising it turns the old spelling into a
-        // message that says how to write it now.
-        if self.at(&TokenKind::From) {
-            self.error_here("`from` is no longer used in imports; write `import name \"path\"`");
-            self.bump();
-        }
-
-        let token = self.peek().clone();
-        let path = match token.kind {
-            TokenKind::Str(value) => {
+        let mut from = None;
+        let mut path = String::new();
+        if self.eat(&TokenKind::From).is_some() {
+            let token = self.peek().clone();
+            match token.kind {
+                TokenKind::Str(value) => {
+                    self.bump();
+                    from = Some(value);
+                }
+                _ => {
+                    self.error(
+                        format!(
+                            "expected a dependency key string after `from`, found {}",
+                            token.kind.describe()
+                        ),
+                        token.span,
+                        token.line,
+                        token.col,
+                    );
+                    return None;
+                }
+            }
+        } else {
+            let token = self.peek().clone();
+            if let TokenKind::Str(value) = token.kind {
+                // Legacy v3 path import: parsed so `lt migrate` can rewrite it.
                 self.bump();
-                value
+                path = value;
             }
-            _ => {
-                self.error(
-                    format!(
-                        "expected a string literal path, found {}",
-                        token.kind.describe()
-                    ),
-                    token.span,
-                    token.line,
-                    token.col,
-                );
-                return None;
-            }
-        };
+        }
         Some(ImportDecl {
             package,
             alias,
             items,
             is_export,
+            from,
             path,
             group,
             group_span: None,
@@ -547,6 +552,7 @@ impl<'a> Parser<'a> {
         let (name, _) = self.expect_soft_name("as package name")?;
         self.expect(TokenKind::LBrace, "to start the package body")?;
 
+        let mut imports = Vec::new();
         let mut items = Vec::new();
         loop {
             if self.at(&TokenKind::RBrace) {
@@ -559,7 +565,12 @@ impl<'a> Parser<'a> {
             }
 
             let before = self.pos;
-            if let Some(item) = self.parse_package_item() {
+            let is_import = self.at(&TokenKind::Import)
+                || (self.at(&TokenKind::Export)
+                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import));
+            if is_import {
+                imports.extend(self.parse_import());
+            } else if let Some(item) = self.parse_package_item() {
                 items.push(item);
             }
             if self.pos == before {
@@ -569,6 +580,7 @@ impl<'a> Parser<'a> {
 
         Some(PackageDecl {
             name,
+            imports,
             items,
             span: Span::new(start, self.last_end),
         })

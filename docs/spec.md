@@ -1,8 +1,10 @@
-# Lingua Tungga — Language Specification v2.2
+# Lingua Tungga — Language Specification v2.3
 
-Status: **v2.2 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
-were implemented in 0.7.0; v2.2 adds the `api` contract surface (§6.7) and
-fixed-size arrays (§5.2a) in 0.8.0. The source of truth for the import design is in
+Status: **v2.3 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
+fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
+0.9.0: package-addressed imports scoped to a package block, and several packages
+per file. The source of truth for the import design is in
 [`import-v3.md`](./import-v3.md); the rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
 changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
@@ -15,6 +17,10 @@ explicit receiver.
 Biggest change from v2.0: **imports become package-first with a manifest**.
 One file contains exactly one package; external dependencies are declared in
 `lt.toml`; the lock is no longer written by the build.
+
+Biggest change from v2.2: **imports are package-addressed and package-scoped**.
+A file may declare several packages; an import names a package, not a file, and
+lives inside the importing package block.
 
 Biggest change from v2.1: **the target contract is explicit**. `api` marks the
 declarations generated code promises, with a runtime-free shape; `export` alone
@@ -30,7 +36,7 @@ and Go libraries.
 
 **What exists in v2**
 
-- `package` (nominal namespace; exactly one package per file)
+- `package` (nominal namespace; one or more per file, with package-scoped imports)
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
 - Primitive types `Int`, `Float`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
@@ -322,13 +328,15 @@ Rules:
 
 - `package` **must** wrap all declarations. There are no bare declarations at file top level,
   and no nested `package`.
-- One file contains **exactly one** `package` block. The file name is free; the package name is
-  verified at import and becomes the output module name. A file without a package, or with
-  more than one, is a compile error.
-- Packages are **file-scoped**. Package names must be unique within one dependency; two
-  different dependencies may use the same name.
-- Package identity is `(dependency, file path)`. Type identity remains nominal per loaded
-  module, not determined by package name.
+- A file may declare **one or more** `package` blocks. Each block is an independent module;
+  a file without a package is a compile error.
+- Imports belong to a package block (§13). File-level imports are the removed v3 form and are
+  rejected; `lt migrate` moves them into the block that uses them.
+- Package names must be unique within one dependency; two different dependencies may use the
+  same name. Package identity is `(dependency, package name)`. Type identity remains nominal
+  per loaded module, not determined by package name.
+- The file path is not part of package identity. Output paths still mirror the declaring
+  file's directory (§16).
 - Package contents: `struct`s, `enum`s, functions, `let` bindings, and `test`s. No classes, no
   methods inside types.
 - Visibility inside LT is determined by per-declaration `export`; default private (visible only in
@@ -660,63 +668,61 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ## 13. Import
 
 ```lt
-// local, without extension
-import money { Price, format } "./wallet/money"
+package app {
+  // same dependency: the package name is the address
+  import util { twice }
 
-// qualifier (money.Price, money.format(...))
-import money "./wallet/money"
+  // external dependency: `from` names a key declared in lt.toml
+  import post { Post } from "blog"
 
-// package and item aliases
-import money as cash { Price as P } "./wallet/money"
+  // qualifier and aliases
+  import money as cash { Price as P } from "wallet"
 
-// external: first segment = key in lt.toml
-import post "acme/blog/post"
-
-// group: one entry per line, no commas
-import (
-  money { Price } "./wallet/money"
-  post  "acme/blog/post"
-)
-
-// re-export: explicit item list required
-export import money { Price as P } "./wallet/money"
+  // group: one entry per line, no commas
+  import (
+    util { twice }
+    post { Post } from "blog"
+  )
+}
 ```
 
 - Only **packages** can be imported, not files and not loose symbols. The package name is
-  written explicitly and verified to actually exist in the target file.
-- One file contains exactly one package. The file name is free; the import writes the package
-  name explicitly and verifies it against the target file.
-- Specifiers are **without extension**. Those starting with `./` or `../` are local imports and
-  resolve relative to the importing file as `<specifier>.lt`. Other specifiers are
-  `<key>/<path>`; `key` must exist in `[dependencies]` in `lt.toml`.
-- There are no directory imports and no index files. Specifiers are mandatory; there is no
-  implicit resolution.
-- **Package identity** is `(dependency, file path)`. Package names must be unique within
-  one dependency; two dependencies may both declare `package user`. If
-  both are imported into the same file, both must use different aliases.
+  written explicitly and verified to exist in the target dependency.
+- Imports live **inside the importing package block**. A package's import table is private to
+  it; file-level imports are the removed v3 form and are rejected.
+- **Addressing.** `import <package>` resolves inside the same dependency.
+  `import <package> from "<key>"` resolves the dependency key `<key>` (declared by the
+  importing package's manifest). File paths are never part of an import.
+- **Package identity** is `(dependency, package name)`. Package names must be unique within one
+  dependency; two dependencies may both declare `package user`, disambiguated by `from` and/or
+  an alias.
 - **Destructuring** (`{ … }`) is optional and may only name declarations that are `export`ed or
   names re-exported by the target package. If omitted, the package is bound as a qualifier.
   Destructuring does **not** disable the qualifier: `import money { Price }` may still use
   `money.format(...)`. An empty list `{}` = error.
 - **Aliases** (`as`) are allowed on qualifiers and on destructured names.
 - **Groups** `import ( … )` are equivalent to writing entries one by one; grouping only, with no
-  additional meaning at the semantic level. `import . "path"` (dot import) and `import _ "path"` (blank
-  import) are rejected: every name is always referred to through a qualifier.
-- The `from` keyword is no longer used in imports; writing it produces an error that
-  suggests the new form.
+  additional meaning at the semantic level. Dot imports and blank imports are rejected: every
+  name is always referred to through a qualifier.
+- **No path imports.** The v3 forms `import money "./wallet/money"` and URL specifiers are
+  rejected with a migration hint. `lt migrate` rewrites a local path to the target package name,
+  and a GitHub URL to a manifest key plus `from`.
+- A package declared in the same file as the importer is addressed like any other package:
+  `import sibling` (explicit; there is no implicit visibility inside a file).
 - An import name that clashes with a local declaration, or with another import name, = compile error
   (there is no "local wins" rule).
 - Using a type/function from a package that is not imported = compile error.
-- An unused import = **compile error**. An entry is considered used when at least
-  one of its bindings is referenced; `export import` is always considered used.
+- An unused import = **compile error**, checked per package. An entry is considered used when at
+  least one of its bindings is referenced; `export import` is always considered used.
 - Import cycles = compile error, with a message showing the cycle.
 
 ### Re-export
 
-- The form is `export import money { Price as P } "./wallet/money"`. A non-empty item list is
-  required; wildcards and forms without a list are rejected.
+- The form is `export import money { Price as P } from "wallet"` (or without `from` inside the
+  same dependency). A non-empty item list is required; wildcards and forms without a list are
+  rejected.
 - A re-exported name becomes part of this package's API: consumers can write
-  `import facade { P } "./facade"` or `facade.P`.
+  `import facade { P }` or `facade.P`.
 - Re-export does not create a new type. `facade.P` and `money.Price` are the same nominal
   type; the emitter still refers to the originating package.
 - A re-exported name must be part of the originating package's API: an `export`ed declaration or
@@ -821,7 +827,8 @@ as normal flow.
   `out/py/gen/_deps/<key>/<dir>/<package>.py`,
   `out/go/gen/_deps/<key>/<dir>/<package>/<package>.go`. `_deps` is reserved at the source root.
 - The output module name = the file's relative directory + the package name. Example: `collections/map.lt`
-  with `package map_case` produces the module `collections/map_case`.
+  with `package map_case` produces the module `collections/map_case`. A file with several packages
+  produces one module per package, all in the same directory.
 - Tests and usage are only emitted for packages owned by the root project, not for dependency
   packages.
 - Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Function/field

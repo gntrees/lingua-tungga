@@ -320,7 +320,7 @@ fn imports_resolve_against_the_filesystem() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let responses = open(
@@ -502,7 +502,7 @@ fn renames_a_function_in_every_file_that_uses_it() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
     std::fs::write(&main, text).unwrap();
     let call_line = text
         .lines()
@@ -605,11 +605,10 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
     .unwrap();
     std::fs::write(
         &b,
-        "import c { Thing } \"./c\"\n\npackage b {\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
+        "package b {\n  import c { Thing }\n\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
     )
     .unwrap();
-    let text =
-        "import b { make } \"./b\"\n\npackage a {\n  export fn run() -> Thing { make() }\n}\n";
+    let text = "package a {\n  import b { make }\n\n  export fn run() -> Thing { make() }\n}\n";
     std::fs::write(&a, text).unwrap();
 
     let diagnostic = json!({
@@ -642,7 +641,7 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
         .unwrap();
     let inserted = edits[0]["newText"].as_str().unwrap();
     assert!(
-        inserted.contains("import c { Thing } \"./c\""),
+        inserted.contains("import c { Thing }"),
         "the fix points at the file that exports it: {inserted}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -658,7 +657,7 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
     )
     .unwrap();
-    let text = "import lib { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let diagnostic = json!({
@@ -773,7 +772,7 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
         "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "import lib as l { double } \"./lib\"\n\npackage main {\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
+    let text = "package main {\n  import lib as l { double }\n\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
 
@@ -826,7 +825,7 @@ fn quick_fix_removes_an_unused_import() {
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "import lib \"./lib\"\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "package main {\n  import lib\n\n  export fn f() -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -867,7 +866,7 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "import (\n  // ) keep (\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "package main {\n  import (\n    // ) keep (\n    lib\n  )\n\n  export fn f() -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -895,8 +894,8 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
         .as_array()
         .unwrap();
     let edit = &edits[0];
-    assert_eq!(edit["range"]["start"]["line"], json!(0), "{edit}");
-    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
+    assert_eq!(edit["range"]["start"]["line"], json!(1), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(4), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -910,7 +909,7 @@ fn unused_import_fix_keeps_an_unresolved_group_sibling() {
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "import (\n  missing \"./nope\"\n  lib \"./lib\"\n)\n\npackage main {\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "package main {\n  import (\n    missing\n    lib\n  )\n\n  export fn f() -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -938,7 +937,7 @@ fn unused_import_fix_keeps_an_unresolved_group_sibling() {
         .as_array()
         .unwrap();
     let edit = &edits[0];
-    assert_eq!(edit["range"]["start"]["line"], json!(2), "{edit}");
-    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
+    assert_eq!(edit["range"]["start"]["line"], json!(3), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(4), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }

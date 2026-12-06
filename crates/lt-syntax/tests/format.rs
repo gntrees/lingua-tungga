@@ -65,10 +65,10 @@ package b {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "import b \"./b\"\nimport a { A } \"./a\"\npackage c { let x: Int = 1 }\n";
+    let src = "import b\nimport a { A }\npackage c { let x: Int = 1 }\n";
     let expected = "\
-import a { A } \"./a\"
-import b \"./b\"
+import a { A }
+import b
 
 package c {
   let x: Int = 1
@@ -301,7 +301,7 @@ fn fmt_comments(src: &str) -> String {
 fn keeps_comments_on_items_and_members() {
     let src = "\
 // file header
-import b \"./b\"
+import b
 
 // the package
 package a {
@@ -443,9 +443,9 @@ package a {
 
 #[test]
 fn export_import_keeps_its_prefix() {
-    let src = "import z \"./z\"\nexport import a { A } \"./a\"\n\npackage app {}\n";
+    let src = "import z\nexport import a { A }\n\npackage app {}\n";
     let out = fmt(src);
-    assert!(out.contains("export import a { A } \"./a\""), "{out}");
+    assert!(out.contains("export import a { A }"), "{out}");
     let again = fmt(&out);
     assert_eq!(out, again);
 }

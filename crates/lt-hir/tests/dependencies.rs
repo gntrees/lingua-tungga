@@ -71,7 +71,7 @@ fn dependency_imports_resolve_relative_to_their_root() {
         &[
             (
                 "app.lt",
-                "import user { User } \"acme/user\"\n\npackage app {\n\n  export struct App { user: User }\n}\n",
+                "package app {\n  import user { User } from \"acme\"\n\n  export struct App { user: User }\n}\n",
             ),
             ("acme/user.lt", USER),
             (
@@ -97,9 +97,7 @@ fn two_dependencies_may_share_a_package_name() {
         &[
             (
                 "app.lt",
-                "import user as acme_user { User as A } \"acme/user\"\n\
-                 import user as other_user { User as B } \"other/user\"\n\n\
-                 package app {\n\n  export struct App {\n    a: A\n    b: B\n  }\n}\n",
+                "package app {\n  import user as acme_user { User as A } from \"acme\"\n  import user as other_user { User as B } from \"other\"\n\n  export struct App {\n    a: A\n    b: B\n  }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -118,9 +116,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
         &[
             (
                 "app.lt",
-                "import user { User as A } \"acme/user\"\n\
-                 import user { User as B } \"other/user\"\n\n\
-                 package app {\n\n  export struct App { a: A, b: B }\n}\n",
+                "package app {\n  import user { User as A } from \"acme\"\n  import user { User as B } from \"other\"\n\n  export struct App { a: A, b: B }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -145,7 +141,7 @@ fn unused_import_is_an_error() {
         &[
             (
                 "app.lt",
-                "import user \"acme/user\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
+                "package app {\n  import user from \"acme\"\n  export fn f() -> Int { 1 }\n}\n",
             ),
             ("acme/user.lt", USER),
         ],
@@ -166,7 +162,7 @@ fn external_import_needs_a_manifest() {
     let output = check(
         &[(
             "app.lt",
-            "import user \"acme/user\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
+            "package app {\n  import user from \"acme\"\n  export fn f() -> Int { 1 }\n}\n",
         )],
         FakeDependencies::new("."),
         "app.lt",
@@ -186,11 +182,11 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "import a \"a/a\"\nimport bee \"bee/bee\"\n\npackage app {\n  export fn f() -> Int {\n    a.value() + bee.value()\n  }\n}\n",
+                "package app {\n  import a from \"a\"\n  import bee from \"bee\"\n  export fn f() -> Int {\n    a.value() + bee.value()\n  }\n}\n",
             ),
             (
                 "a/a.lt",
-                "import bee \"bee/bee\"\n\npackage a {\n  export fn value() -> Int { bee.value() }\n}\n",
+                "package a {\n  import bee from \"bee\"\n  export fn value() -> Int { bee.value() }\n}\n",
             ),
             (
                 "bee/bee.lt",

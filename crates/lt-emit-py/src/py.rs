@@ -502,6 +502,9 @@ impl<'a> Emitter<'a> {
     fn package_slug(&self, module: ModuleId) -> String {
         self.program.modules[module]
             .name
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
             .chars()
             .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
             .collect()

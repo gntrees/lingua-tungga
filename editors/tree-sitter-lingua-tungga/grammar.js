@@ -19,7 +19,7 @@ module.exports = grammar({
   ],
 
   rules: {
-    source_file: ($) => seq(repeat($._import), repeat($.package_declaration)),
+    source_file: ($) => repeat($.package_declaration),
 
     comment: ($) =>
       token(
@@ -42,7 +42,7 @@ module.exports = grammar({
         choice($.identifier, "."),
         optional(seq("as", $.identifier)),
         optional($.import_items),
-        $.string,
+        optional(seq("from", $.string)),
       ),
 
     import_items: ($) =>
@@ -54,7 +54,7 @@ module.exports = grammar({
 
     // --------------------------------------------------------------- packages
     package_declaration: ($) =>
-      seq("package", $.identifier, "{", repeat($._package_item), "}"),
+      seq("package", $.identifier, "{", repeat(choice($._import, $._package_item)), "}"),
 
     _package_item: ($) =>
       choice(

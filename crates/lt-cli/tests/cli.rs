@@ -1,6 +1,25 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn walk_paths(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    fn visit(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.filter_map(Result::ok) {
+            let path = entry.path();
+            if path.is_dir() {
+                visit(&path, out);
+            } else {
+                out.push(path);
+            }
+        }
+    }
+    visit(root, &mut out);
+    out
+}
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_lt")
 }
@@ -509,7 +528,7 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
     .unwrap();
     std::fs::write(
         src.join("app.lt"),
-        "import util { twice } \"./util.lt\"\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+        "import util { twice }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n  export fn keep(p: Post) -> Post { p }\n}\n",
     )
     .unwrap();
 
@@ -521,11 +540,9 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
 
     let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
-    assert!(app.contains("import util { twice } \"./util\""), "{app}");
-    assert!(
-        app.contains("import post { Post } \"blog/src/post\""),
-        "{app}"
-    );
+    assert!(!app.trim_start().starts_with("import"), "{app}");
+    assert!(app.contains("import util { twice }"), "{app}");
+    assert!(app.contains("import post { Post } from \"blog\""), "{app}");
 
     let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     assert!(
@@ -555,7 +572,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     .unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "import util { twice } \"util/util\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+        "package app {\n  import util { twice } from \"util\"\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
     )
     .unwrap();
 
@@ -602,7 +619,7 @@ fn missing_git_lock_entry_is_an_error_until_update() {
     .unwrap();
     std::fs::write(
         dir.join("app.lt"),
-        "import post \"blog/post\"\n\npackage app {\n  export fn f(p: post.Post) -> Int { 1 }\n}\n",
+        "package app {\n  import post from \"blog\"\n  export fn f(p: post.Post) -> Int { 1 }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -675,7 +692,7 @@ fn migrate_refuses_a_colliding_dependency_key() {
     .unwrap();
     std::fs::write(
         dir.join("src/app.lt"),
-        "import post \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
+        "import post \"https://raw.githubusercontent.com/acme/blog/v9.9.9/src/post.lt\"\n\npackage app {\n  export fn f() -> Int { 1 }\n}\n",
     )
     .unwrap();
 
@@ -874,4 +891,91 @@ fn api_without_export_keeps_a_stable_target_name() {
             "{target} mangled an api-only declaration"
         );
     }
+}
+
+#[test]
+fn build_emits_every_package_in_one_file() {
+    let dir = temp_dir("multi-package");
+    let entry = dir.join("multi.lt");
+    std::fs::write(
+        &entry,
+        "package alpha {\n  import beta { tool }\n\n  export fn a() -> Int {\n    tool()\n  }\n}\n\npackage beta {\n  export fn tool() -> Int {\n    1\n  }\n}\n",
+    )
+    .unwrap();
+
+    let out = dir.join("out");
+    let output = Command::new(bin())
+        .args(["build", "-t", "ts"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let files: Vec<String> = walk_paths(&out)
+        .into_iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().to_string())
+        .collect();
+    assert!(files.contains(&"alpha.ts".to_string()), "{files:?}");
+    assert!(files.contains(&"beta.ts".to_string()), "{files:?}");
+
+    let manifest = Command::new(bin()).arg("api").arg(&entry).output().unwrap();
+    assert!(manifest.status.success());
+    let value: serde_json::Value = serde_json::from_slice(&manifest.stdout).unwrap();
+    let packages = value["packages"].as_array().unwrap();
+    assert_eq!(packages.len(), 2, "{value}");
+}
+
+#[test]
+fn migrate_keeps_multi_package_files_by_default() {
+    let dir = temp_dir("migrate-keep");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/util.lt"),
+        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/multi.lt"),
+        "import util { twice }\n\npackage alpha {\n  export fn a() -> Int { twice(1) }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let multi = std::fs::read_to_string(dir.join("src/multi.lt")).unwrap();
+    assert!(multi.contains("package alpha {"), "{multi}");
+    assert!(multi.contains("package beta {"), "{multi}");
+    assert!(!multi.trim_start().starts_with("import"), "{multi}");
+    let alpha = multi.find("package alpha {").unwrap();
+    let beta = multi.find("package beta {").unwrap();
+    let import = multi.find("import util { twice }").unwrap();
+    assert!(alpha < import && import < beta, "{multi}");
+}
+
+#[test]
+fn migrate_split_opt_in_creates_one_file_per_package() {
+    let dir = temp_dir("migrate-split");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/multi.lt"),
+        "package alpha {\n  export fn a() -> Int { 1 }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "--split", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    assert!(dir.join("src/alpha.lt").is_file());
+    assert!(dir.join("src/beta.lt").is_file());
+    assert!(!dir.join("src/multi.lt").exists());
 }

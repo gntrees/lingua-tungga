@@ -1,7 +1,7 @@
-import book { Book, Genre, describe } "./book"
-import catalog { Catalog, add, empty, find_by_author, newest, size } "./catalog"
-
 package catalog_test {
+  import book { Book, Genre, describe }
+  import catalog { Catalog, add, empty, find_by_author, newest, size }
+
   fn sample() -> Catalog {
     let first = Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
     let second = Book(title: "Code", author: "Ada", genre: Genre.Reference, year: 2020)

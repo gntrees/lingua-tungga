@@ -29,7 +29,7 @@ Documentation: **<https://lingua-tungga.gntrees.com/>**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# pin a version: LT_VERSION=v0.8.0 ... | bash
+# pin a version: LT_VERSION=v0.9.0 ... | bash
 # from source: cargo install --path crates/lt-cli
 ```
 
@@ -81,7 +81,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ```sh
 ./scripts/check.sh          # fmt + clippy + test (what CI runs on every push)
 ./scripts/check.sh --full   # + three-target conformance + playground
-./scripts/release.sh v0.8.0 # bump and open the release PR
+./scripts/release.sh v0.9.0 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
 cd site && npm run dev      # live docs at http://127.0.0.1:3000
 ```

@@ -400,8 +400,9 @@ impl ImportBlocks {
         }
         for subgroup in &mut out {
             subgroup.sort_by(|a, b| {
-                a.path
-                    .cmp(&b.path)
+                a.from
+                    .cmp(&b.from)
+                    .then_with(|| a.path.cmp(&b.path))
                     .then_with(|| a.package.cmp(&b.package))
                     .then_with(|| a.alias.cmp(&b.alias))
             });
@@ -537,9 +538,15 @@ impl Formatter {
             out.push_str(&items.join(", "));
             out.push_str(" }");
         }
-        out.push_str(" \"");
-        out.push_str(&escape_string(&import.path));
-        out.push('"');
+        if let Some(from) = &import.from {
+            out.push_str(" from \"");
+            out.push_str(&escape_string(from));
+            out.push('"');
+        } else if !import.path.is_empty() {
+            out.push_str(" \"");
+            out.push_str(&escape_string(&import.path));
+            out.push('"');
+        }
         out
     }
 
@@ -547,6 +554,19 @@ impl Formatter {
         let head = format!("package {}", package.name);
 
         let mut body = String::new();
+        for import in &package.imports {
+            body.push_str(&pad(1));
+            if import.is_export {
+                body.push_str("export import ");
+            } else {
+                body.push_str("import ");
+            }
+            body.push_str(&self.import_text(import));
+            body.push('\n');
+        }
+        if !package.imports.is_empty() && !package.items.is_empty() {
+            body.push('\n');
+        }
         for (index, item) in package.items.iter().enumerate() {
             if index > 0 {
                 body.push('\n');

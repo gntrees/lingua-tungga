@@ -71,7 +71,7 @@ usage:
   lt remove <key>           remove a dependency from lt.toml + lt.lock
   lt update <key>|--all     re-resolve dependencies and rewrite lt.lock
   lt vendor [--offline]     copy locked sources into vendor/
-  lt migrate [--write]      migrate v2 imports to v3
+  lt migrate [--write] [--split]  migrate v3 imports to v4
   lt lsp                    LSP server over stdio (diagnostics, hover, definition)
   lt playground             generate the static playground (out/playground)
 
@@ -1325,10 +1325,12 @@ fn cmd_fmt(args: &[String]) -> i32 {
 
 fn cmd_migrate(args: &[String]) -> i32 {
     let mut write = false;
+    let mut split = false;
     let mut inputs: Vec<String> = Vec::new();
     for arg in args {
         match arg.as_str() {
             "--write" => write = true,
+            "--split" => split = true,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -1383,7 +1385,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut removals: Vec<PathBuf> = Vec::new();
     for path in &paths {
-        match migrate_file(path, &mut manifest) {
+        match migrate_file(path, split, &mut manifest) {
             Ok(result) => {
                 if result.remove_original {
                     removals.push(path.clone());
@@ -1448,7 +1450,11 @@ struct Migration {
     remove_original: bool,
 }
 
-fn migrate_file(path: &Path, manifest: &mut lt_pkg::Manifest) -> Result<Migration, String> {
+fn migrate_file(
+    path: &Path,
+    split: bool,
+    manifest: &mut lt_pkg::Manifest,
+) -> Result<Migration, String> {
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let parsed = parse(&source);
@@ -1458,7 +1464,7 @@ fn migrate_file(path: &Path, manifest: &mut lt_pkg::Manifest) -> Result<Migratio
             path.display()
         ));
     }
-    if parsed.file.packages.len() > 1 {
+    if parsed.file.packages.len() > 1 && split {
         return migrate_multi_package(path, &source, &parsed.file, manifest);
     }
     if parsed.file.packages.is_empty() {
@@ -1467,30 +1473,136 @@ fn migrate_file(path: &Path, manifest: &mut lt_pkg::Manifest) -> Result<Migratio
             remove_original: false,
         });
     }
-    let mut edits: Vec<(usize, usize, String)> = Vec::new();
-    for import in &parsed.file.imports {
-        let specifier = migrate_specifier(&import.path, manifest)?;
-        if specifier == import.path {
-            continue;
-        }
-        let Some((start, end)) = string_literal_span(&source, import) else {
-            return Err(format!(
-                "{}: cannot locate the import string",
-                path.display()
-            ));
-        };
-        edits.push((start, end, specifier));
-    }
-    if edits.is_empty() {
+    let migrated = migrate_to_v4(path, &source, &parsed.file, manifest)?;
+    if migrated == source {
         return Ok(Migration {
             writes: Vec::new(),
             remove_original: false,
         });
     }
     Ok(Migration {
-        writes: vec![(path.to_path_buf(), apply_edits(&source, edits))],
+        writes: vec![(path.to_path_buf(), migrated)],
         remove_original: false,
     })
+}
+
+/// Rewrite v3 file-level, path-based imports into v4 package-scoped,
+/// package-addressed imports. `--split` still splits packages into files.
+fn migrate_to_v4(
+    path: &Path,
+    source: &str,
+    file: &lt_syntax::File,
+    manifest: &mut lt_pkg::Manifest,
+) -> Result<String, String> {
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut removed: Vec<lt_syntax::Span> = Vec::new();
+
+    for import in file.imports.iter() {
+        let span = import.group_span.unwrap_or(import.span);
+        if removed
+            .iter()
+            .any(|seen| seen.start == span.start && seen.end == span.end)
+        {
+            continue;
+        }
+        removed.push(span);
+        let (start, end) = line_bounds(source, span);
+        edits.push((start, end, String::new()));
+    }
+
+    for package in &file.packages {
+        let slice = &source[package.span.start..package.span.end];
+        let used = import_names_in(slice);
+        let mut lines = Vec::new();
+        for import in &file.imports {
+            // Resolve/validate every legacy import first: a URL import also
+            // records its dependency in the manifest.
+            let (from, _) = legacy_target(import, manifest)?;
+            let keep = import.is_export
+                || used.contains(import.binding())
+                || import
+                    .items
+                    .iter()
+                    .any(|item| used.contains(item.binding()));
+            if !keep {
+                continue;
+            }
+            let mut line = String::from("import ");
+            if import.is_export {
+                line = String::from("export import ");
+            }
+            line.push_str(&import.package);
+            if let Some(alias) = &import.alias {
+                line.push_str(" as ");
+                line.push_str(alias);
+            }
+            if !import.items.is_empty() {
+                let items: Vec<String> = import
+                    .items
+                    .iter()
+                    .map(|item| match &item.alias {
+                        Some(alias) => format!("{} as {}", item.name, alias),
+                        None => item.name.clone(),
+                    })
+                    .collect();
+                line.push_str(" { ");
+                line.push_str(&items.join(", "));
+                line.push_str(" }");
+            }
+            if let Some(from) = from {
+                line.push_str(" from \"");
+                line.push_str(&from);
+                line.push('"');
+            }
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            continue;
+        }
+        let block = &source[package.span.start..package.span.end];
+        let Some(offset) = block.find('{') else {
+            return Err(format!(
+                "{}: cannot locate the package body for `{}`",
+                path.display(),
+                package.name
+            ));
+        };
+        let at = package.span.start + offset + 1;
+        let mut text = String::new();
+        for line in lines {
+            text.push_str("\n  ");
+            text.push_str(&line);
+        }
+        text.push('\n');
+        edits.push((at, at, text));
+    }
+
+    if edits.is_empty() {
+        return Ok(source.to_string());
+    }
+    Ok(apply_edits(source, edits))
+}
+
+/// Which dependency key a legacy import belongs to, if any.
+fn legacy_target(
+    import: &lt_syntax::ImportDecl,
+    manifest: &mut lt_pkg::Manifest,
+) -> Result<(Option<String>, String), String> {
+    if let Some(from) = &import.from {
+        return Ok((Some(from.clone()), import.package.clone()));
+    }
+    if !import.path.is_empty() {
+        if import.path.starts_with("./") || import.path.starts_with("../") {
+            return Ok((None, import.package.clone()));
+        }
+        let specifier = migrate_specifier(&import.path, manifest)?;
+        let key = specifier.split('/').next().unwrap_or_default().to_string();
+        if key.is_empty() {
+            return Err(format!("cannot migrate import path `{}`", import.path));
+        }
+        return Ok((Some(key), import.package.clone()));
+    }
+    Ok((import.from.clone(), import.package.clone()))
 }
 
 fn migrate_multi_package(
@@ -1547,7 +1659,15 @@ fn migrate_multi_package(
                 target.display()
             ));
         }
-        writes.push((target, out));
+        let parsed = parse(&out);
+        if !parsed.diagnostics.is_empty() {
+            return Err(format!(
+                "{}: cannot migrate a package split with syntax errors",
+                target.display()
+            ));
+        }
+        let migrated = migrate_to_v4(&target, &out, &parsed.file, manifest)?;
+        writes.push((target, migrated));
     }
 
     let original_stem = path.file_stem().and_then(|stem| stem.to_str());
@@ -1653,11 +1773,16 @@ fn is_commitish(value: &str) -> bool {
     value.len() == 40 && value.chars().all(|ch| ch.is_ascii_hexdigit())
 }
 
-fn string_literal_span(source: &str, import: &lt_syntax::ImportDecl) -> Option<(usize, usize)> {
-    let text = source.get(import.span.start..import.span.end)?;
-    let end = text.rfind('"')?;
-    let start = text[..end].rfind('"')?;
-    Some((import.span.start + start + 1, import.span.start + end))
+fn line_bounds(source: &str, span: lt_syntax::Span) -> (usize, usize) {
+    let start = source[..span.start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let end = source[span.end..]
+        .find('\n')
+        .map(|index| span.end + index + 1)
+        .unwrap_or(source.len());
+    (start, end)
 }
 
 fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {

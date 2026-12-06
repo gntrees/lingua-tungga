@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
+use lt_syntax::ast;
 use lt_syntax::span::line_col_at;
 use lt_syntax::{parse, Diagnostic, Span};
 
@@ -16,13 +17,46 @@ use crate::program::{Dependency, DependencyId, ImportInfo, Module, ModuleId, Pro
 
 pub trait SourceLoader {
     fn read(&mut self, path: &Path) -> Option<String>;
+    /// Every `.lt` file under `root`, in deterministic order. v4 resolves a
+    /// package by name, so the loader needs to index a dependency's files.
+    fn list(&mut self, root: &Path) -> Vec<PathBuf>;
 }
 
 pub struct FsLoader;
 
+impl FsLoader {
+    fn collect(root: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(root) else {
+            return;
+        };
+        let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        paths.sort();
+        for path in paths {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if path.is_dir() {
+                if matches!(name, ".git" | "target" | "out" | "node_modules") {
+                    continue;
+                }
+                Self::collect(&path, out);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+                out.push(normalize(path));
+            }
+        }
+    }
+}
+
 impl SourceLoader for FsLoader {
     fn read(&mut self, path: &Path) -> Option<String> {
         std::fs::read_to_string(path).ok()
+    }
+
+    fn list(&mut self, root: &Path) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        Self::collect(&normalize(root.to_path_buf()), &mut out);
+        out
     }
 }
 
@@ -45,6 +79,21 @@ impl MapLoader {
 impl SourceLoader for MapLoader {
     fn read(&mut self, path: &Path) -> Option<String> {
         self.files.get(&normalize(path.to_path_buf())).cloned()
+    }
+
+    fn list(&mut self, root: &Path) -> Vec<PathBuf> {
+        let root = normalize(root.to_path_buf());
+        let mut out: Vec<PathBuf> = self
+            .files
+            .keys()
+            .filter(|path| {
+                path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                    && (root == Path::new(".") || path.starts_with(&root))
+            })
+            .cloned()
+            .collect();
+        out.sort();
+        out
     }
 }
 
@@ -128,6 +177,35 @@ package value {
 }
 ";
 
+fn common_root(entries: &[PathBuf]) -> PathBuf {
+    let mut root: Option<PathBuf> = None;
+    for entry in entries {
+        let parent = normalize(
+            entry
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|| PathBuf::from(".")),
+        );
+        root = Some(match root {
+            None => parent,
+            Some(current) => {
+                let parts: Vec<_> = current.components().collect();
+                let other: Vec<_> = parent.components().collect();
+                let mut prefix = PathBuf::new();
+                for (left, right) in parts.iter().zip(other.iter()) {
+                    if left == right {
+                        prefix.push(left);
+                    } else {
+                        break;
+                    }
+                }
+                prefix
+            }
+        });
+    }
+    root.unwrap_or_else(|| PathBuf::from("."))
+}
+
 pub fn load(entries: &[PathBuf], loader: &mut dyn SourceLoader) -> LoadResult {
     load_with_dependencies(entries, loader, &mut NoDependencies)
 }
@@ -140,7 +218,16 @@ pub fn load_with_dependencies(
     let mut diagnostics = Vec::new();
     let root = match entries.first() {
         Some(entry) => match deps.project_root(entry) {
-            Ok(root) => root,
+            Ok(manifest_root) => {
+                // v4 resolves packages by name, so the index must cover the
+                // common root of every entry, not just the first entry's dir.
+                let entries_root = common_root(entries);
+                if entries_root.starts_with(&manifest_root) {
+                    manifest_root
+                } else {
+                    entries_root
+                }
+            }
             Err(message) => {
                 diagnostics.push((
                     entry.clone(),
@@ -171,14 +258,14 @@ pub fn load_with_dependencies(
         modules: Vec::new(),
         dependencies: vec![root_dependency.clone()],
         dep_by_root: HashMap::from([(root, 0)]),
-        by_path: HashMap::new(),
+        by_file: HashMap::new(),
         by_name: HashMap::new(),
-        stack: Vec::new(),
+        package_index: HashMap::new(),
         diagnostics,
     };
 
     for entry in entries {
-        state.load_local(normalize(entry.clone()), 0);
+        let _ = state.load_local(normalize(entry.clone()), 0);
     }
 
     // The prelude loads last so existing module ids (and the `m1`, `m2` aliases
@@ -203,6 +290,8 @@ pub fn load_with_dependencies(
         }
     }
 
+    check_import_cycles(&state.modules, &mut state.diagnostics);
+
     LoadResult {
         program: Program {
             modules: state.modules,
@@ -218,23 +307,20 @@ struct Loader<'a> {
     modules: Vec<Module>,
     dependencies: Vec<Dependency>,
     dep_by_root: HashMap<PathBuf, DependencyId>,
-    /// One package per file.
-    by_path: HashMap<PathBuf, ModuleId>,
+    /// Modules declared by one file; v4 files may hold several packages.
+    by_file: HashMap<PathBuf, Vec<ModuleId>>,
     /// Package names are unique per dependency.
     by_name: HashMap<(DependencyId, String), ModuleId>,
-    stack: Vec<PathBuf>,
+    /// Lazily built `package name -> declaring file` index per dependency.
+    package_index: HashMap<DependencyId, HashMap<String, PathBuf>>,
     diagnostics: Vec<(PathBuf, Diagnostic)>,
 }
 
 impl<'a> Loader<'a> {
-    fn load_local(&mut self, path: PathBuf, dependency: DependencyId) -> Option<ModuleId> {
+    fn load_local(&mut self, path: PathBuf, dependency: DependencyId) -> Vec<ModuleId> {
         let path = normalize(path);
-        if let Some(position) = self.stack.iter().position(|p| p == &path) {
-            self.cycle_error(position, &path);
-            return None;
-        }
-        if let Some(module) = self.by_path.get(&path) {
-            return Some(*module);
+        if let Some(modules) = self.by_file.get(&path) {
+            return modules.clone();
         }
         let Some(source) = self.loader.read(&path) else {
             self.diagnostics.push((
@@ -246,250 +332,245 @@ impl<'a> Loader<'a> {
                     1,
                 ),
             ));
-            return None;
+            return Vec::new();
         };
-
-        let module = self.load_file(path.clone(), source, dependency);
-        if let Some(module) = module {
-            self.by_path.insert(path, module);
-        }
-        module
+        self.load_file(path, source, dependency)
     }
 
-    /// Parse one file, enforce the v3 file/package rules, mint its module, and
-    /// resolve its imports.
+    /// Parse one file, mint one module per `package` block, then resolve each
+    /// package's imports by name.
     fn load_file(
         &mut self,
         path: PathBuf,
         source: String,
         dependency: DependencyId,
-    ) -> Option<ModuleId> {
+    ) -> Vec<ModuleId> {
         let parsed = parse(&source);
         self.diagnostics
             .extend(parsed.diagnostics.into_iter().map(|d| (path.clone(), d)));
 
-        let is_prelude = path == Path::new(PRELUDE_PATH);
-        if !is_prelude && parsed.file.packages.len() != 1 {
-            let message = if parsed.file.packages.is_empty() {
-                "a file must declare exactly one `package`".to_string()
-            } else {
-                "a file may declare only one `package`".to_string()
-            };
-            let span = parsed
-                .file
-                .packages
-                .get(1)
-                .map(|package| package.span)
-                .unwrap_or_default();
-            let loc = line_col_at(&source, span.start);
-            self.diagnostics.push((
-                path.clone(),
-                Diagnostic::error(message, span, loc.line, loc.col),
-            ));
-        }
-
-        let package = parsed.file.packages.first()?.clone();
-
-        if let Some(existing) = self
-            .by_name
-            .get(&(dependency, package.name.clone()))
-            .copied()
-        {
-            let other = self.modules[existing].path.display().to_string();
-            let loc = line_col_at(&source, package.span.start);
+        for decl in &parsed.file.imports {
+            let (line, col) = span_line_col(&source, decl.span);
             self.diagnostics.push((
                 path.clone(),
                 Diagnostic::error(
-                    format!(
-                        "package `{}` is already declared in `{other}`; package names must be unique inside one dependency",
-                        package.name
-                    ),
-                    package.span,
-                    loc.line,
-                    loc.col,
+                    "imports must be inside a `package` block in v4; move this import into the package that uses it (run `lt migrate`)"
+                        .to_string(),
+                    decl.span,
+                    line,
+                    col,
                 ),
             ));
-            return None;
         }
 
-        let id = self.modules.len();
-        self.modules.push(Module {
-            id,
-            path: path.clone(),
-            dependency,
-            source: source.clone(),
-            name: package.name.clone(),
-            ast: package.clone(),
-            imports: Vec::new(),
-            structs: Vec::new(),
-            enums: Vec::new(),
-            functions: Vec::new(),
-            bindings: Vec::new(),
-            tests: Vec::new(),
-        });
-        self.by_name.insert((dependency, package.name.clone()), id);
-        self.by_path.insert(path.clone(), id);
+        if parsed.file.packages.is_empty() {
+            self.diagnostics.push((
+                path.clone(),
+                Diagnostic::error(
+                    "a file must declare at least one `package`".to_string(),
+                    Span::default(),
+                    1,
+                    1,
+                ),
+            ));
+            return Vec::new();
+        }
 
-        self.stack.push(path.clone());
+        let mut registered = Vec::new();
+        for package in &parsed.file.packages {
+            if let Some(existing) = self
+                .by_name
+                .get(&(dependency, package.name.clone()))
+                .copied()
+            {
+                let other = self.modules[existing].path.display().to_string();
+                let loc = line_col_at(&source, package.span.start);
+                self.diagnostics.push((
+                    path.clone(),
+                    Diagnostic::error(
+                        format!(
+                            "package `{}` is already declared in `{other}`; package names must be unique inside one dependency",
+                            package.name
+                        ),
+                        package.span,
+                        loc.line,
+                        loc.col,
+                    ),
+                ));
+                continue;
+            }
+            let id = self.modules.len();
+            self.modules.push(Module {
+                id,
+                path: path.clone(),
+                dependency,
+                source: source.clone(),
+                name: package.name.clone(),
+                ast: package.clone(),
+                imports: Vec::new(),
+                structs: Vec::new(),
+                enums: Vec::new(),
+                functions: Vec::new(),
+                bindings: Vec::new(),
+                tests: Vec::new(),
+            });
+            self.by_name.insert((dependency, package.name.clone()), id);
+            registered.push(id);
+        }
+        self.by_file.insert(path.clone(), registered.clone());
 
-        let parent_dir = path
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from("."));
         let dependency_root = self.dependencies[dependency].root.clone();
-        let mut resolved: Vec<ImportInfo> = Vec::new();
-        let mut seen_bindings: Vec<String> = Vec::new();
-
-        for decl in &parsed.file.imports {
-            let child = if decl.path.starts_with("./") || decl.path.starts_with("../") {
-                if decl.path.ends_with(".lt") {
+        for id in registered.clone() {
+            let package = self.modules[id].ast.clone();
+            let mut resolved: Vec<ImportInfo> = Vec::new();
+            let mut seen_bindings: Vec<String> = Vec::new();
+            for decl in &package.imports {
+                if !decl.path.is_empty() {
                     let (line, col) = span_line_col(&source, decl.span);
                     self.diagnostics.push((
                         path.clone(),
                         Diagnostic::error(
-                            "import specifiers no longer include `.lt`; write the package path only"
-                                .to_string(),
+                            format!(
+                                "path import `{}` was removed in v4; write `import {}` or `import {} from \"<key>\"` (run `lt migrate`)",
+                                decl.path, decl.package, decl.package
+                            ),
                             decl.span,
                             line,
                             col,
                         ),
                     ));
-                    None
-                } else {
-                    let target = normalize(parent_dir.join(format!("{}.lt", decl.path)));
-                    self.load_local(target, dependency)
+                    continue;
                 }
-            } else if decl.path.starts_with("http://") || decl.path.starts_with("https://") {
-                let (line, col) = span_line_col(&source, decl.span);
-                self.diagnostics.push((
-                    path.clone(),
-                    Diagnostic::error(
-                        "URL imports were removed; declare the dependency in `lt.toml` and import `<key>/<path>`"
-                            .to_string(),
-                        decl.span,
-                        line,
-                        col,
-                    ),
-                ));
-                None
-            } else {
-                match decl.path.split_once('/') {
-                    Some((key, rest)) if !key.is_empty() && !rest.is_empty() => {
-                        if rest.split('/').any(|part| part == ".." || part == ".") {
+                match self.resolve_import(decl, dependency, &dependency_root) {
+                    Ok(child) => {
+                        let binding = decl.binding().to_string();
+                        if seen_bindings.contains(&binding) {
                             let (line, col) = span_line_col(&source, decl.span);
                             self.diagnostics.push((
                                 path.clone(),
                                 Diagnostic::error(
-                                    "a dependency import may not escape its package root"
-                                        .to_string(),
+                                    format!("`{binding}` is imported twice in this package"),
                                     decl.span,
                                     line,
                                     col,
                                 ),
                             ));
-                            None
-                        } else {
-                            match self.deps.resolve(&dependency_root, key) {
-                                Ok(resolved_dep) => {
-                                    let child_dependency =
-                                        self.ensure_dependency(resolved_dep, dependency);
-                                    let target = normalize(
-                                        self.dependencies[child_dependency]
-                                            .root
-                                            .join(format!("{rest}.lt")),
-                                    );
-                                    self.load_local(target, child_dependency)
-                                }
-                                Err(message) => {
-                                    let (line, col) = span_line_col(&source, decl.span);
-                                    self.diagnostics.push((
-                                        path.clone(),
-                                        Diagnostic::error(message, decl.span, line, col),
-                                    ));
-                                    None
-                                }
-                            }
+                            continue;
                         }
+                        seen_bindings.push(binding.clone());
+                        resolved.push(ImportInfo {
+                            package: decl.package.clone(),
+                            binding,
+                            module: child,
+                            items: decl
+                                .items
+                                .iter()
+                                .map(|item| crate::program::ImportItemInfo {
+                                    name: item.name.clone(),
+                                    binding: item.binding().to_string(),
+                                    span: item.span,
+                                })
+                                .collect(),
+                            is_export: decl.is_export,
+                            group_span: decl.group_span,
+                            group_size: decl.group_size,
+                            span: decl.span,
+                        });
                     }
-                    _ => {
+                    Err(message) => {
                         let (line, col) = span_line_col(&source, decl.span);
                         self.diagnostics.push((
                             path.clone(),
-                            Diagnostic::error(
-                                format!(
-                                    "import path `{}` must start with `./`, `../`, or `<key>/<path>`",
-                                    decl.path
-                                ),
-                                decl.span,
-                                line,
-                                col,
-                            ),
+                            Diagnostic::error(message, decl.span, line, col),
                         ));
-                        None
                     }
                 }
-            };
-
-            let Some(child) = child else {
-                continue;
-            };
-            let target = &self.modules[child];
-            if target.name != decl.package {
-                let (line, col) = span_line_col(&source, decl.span);
-                self.diagnostics.push((
-                    path.clone(),
-                    Diagnostic::error(
-                        format!(
-                            "`{}` does not declare `package {}` (declares `{}`)",
-                            decl.path, decl.package, target.name
-                        ),
-                        decl.span,
-                        line,
-                        col,
-                    ),
-                ));
-                continue;
             }
-
-            let binding = decl.binding().to_string();
-            if seen_bindings.contains(&binding) {
-                let (line, col) = span_line_col(&source, decl.span);
-                self.diagnostics.push((
-                    path.clone(),
-                    Diagnostic::error(
-                        format!("`{binding}` is imported twice in this file"),
-                        decl.span,
-                        line,
-                        col,
-                    ),
-                ));
-                continue;
-            }
-            seen_bindings.push(binding.clone());
-
-            resolved.push(ImportInfo {
-                package: decl.package.clone(),
-                binding,
-                module: child,
-                items: decl
-                    .items
-                    .iter()
-                    .map(|item| crate::program::ImportItemInfo {
-                        name: item.name.clone(),
-                        binding: item.binding().to_string(),
-                        span: item.span,
-                    })
-                    .collect(),
-                is_export: decl.is_export,
-                group_span: decl.group_span,
-                group_size: decl.group_size,
-                span: decl.span,
-            });
+            self.modules[id].imports = resolved;
         }
+        registered
+    }
 
-        self.modules[id].imports = resolved;
-        self.stack.pop();
-        Some(id)
+    fn resolve_import(
+        &mut self,
+        decl: &ast::ImportDecl,
+        importing: DependencyId,
+        dependency_root: &Path,
+    ) -> Result<ModuleId, String> {
+        let target_dependency = match &decl.from {
+            Some(key) => {
+                let resolved = self.deps.resolve(dependency_root, key)?;
+                self.ensure_dependency(resolved, importing)
+            }
+            None => importing,
+        };
+        if let Some(id) = self
+            .by_name
+            .get(&(target_dependency, decl.package.clone()))
+            .copied()
+        {
+            return Ok(id);
+        }
+        let path = self
+            .index_package(target_dependency, &decl.package)
+            .ok_or_else(|| {
+                format!(
+                    "package `{}` was not found in {}",
+                    decl.package,
+                    self.dependency_label(target_dependency)
+                )
+            })?;
+        self.load_local(path, target_dependency);
+        self.by_name
+            .get(&(target_dependency, decl.package.clone()))
+            .copied()
+            .ok_or_else(|| format!("package `{}` failed to load", decl.package))
+    }
+
+    /// Index a dependency's packages by parsing its files once.
+    fn index_package(&mut self, dependency: DependencyId, name: &str) -> Option<PathBuf> {
+        if !self.package_index.contains_key(&dependency) {
+            let root = self.dependencies[dependency].root.clone();
+            let mut index: HashMap<String, PathBuf> = HashMap::new();
+            for path in self.loader.list(&root) {
+                if let Some(source) = self.loader.read(&path) {
+                    let parsed = parse(&source);
+                    for package in parsed.file.packages {
+                        if let Some(existing) = index.get(&package.name) {
+                            if existing != &path {
+                                let loc = line_col_at(&source, package.span.start);
+                                self.diagnostics.push((
+                                    path.clone(),
+                                    Diagnostic::error(
+                                        format!(
+                                            "package `{}` is already declared in `{}`; package names must be unique inside one dependency",
+                                            package.name,
+                                            existing.display()
+                                        ),
+                                        package.span,
+                                        loc.line,
+                                        loc.col,
+                                    ),
+                                ));
+                            }
+                            continue;
+                        }
+                        index.insert(package.name, path.clone());
+                    }
+                }
+            }
+            self.package_index.insert(dependency, index);
+        }
+        self.package_index.get(&dependency)?.get(name).cloned()
+    }
+
+    fn dependency_label(&self, dependency: DependencyId) -> String {
+        let dependency = &self.dependencies[dependency];
+        if dependency.is_root {
+            "the root project".to_string()
+        } else {
+            format!("dependency `{}`", dependency.key)
+        }
     }
 
     fn ensure_dependency(
@@ -531,37 +612,56 @@ impl<'a> Loader<'a> {
         self.dep_by_root.insert(root, id);
         id
     }
+}
 
-    fn cycle_error(&mut self, position: usize, path: &Path) {
-        let mut chain: Vec<String> = self.stack[position..]
-            .iter()
-            .map(|p| self.display_path(p))
-            .collect();
-        chain.push(self.display_path(path));
-        self.diagnostics.push((
-            path.to_path_buf(),
-            Diagnostic::error(
-                format!("import cycle: {}", chain.join(" -> ")),
-                Span::default(),
-                1,
-                1,
-            ),
-        ));
+/// Report cycles in the resolved package graph. Loading registers a package
+/// before resolving its imports, so a cycle never recurses; it is reported here.
+fn check_import_cycles(modules: &[Module], diagnostics: &mut Vec<(PathBuf, Diagnostic)>) {
+    fn visit(
+        id: ModuleId,
+        modules: &[Module],
+        state: &mut [u8],
+        stack: &mut Vec<ModuleId>,
+        diagnostics: &mut Vec<(PathBuf, Diagnostic)>,
+    ) {
+        match state[id] {
+            1 => {
+                if let Some(position) = stack.iter().position(|item| *item == id) {
+                    let mut chain: Vec<String> = stack[position..]
+                        .iter()
+                        .map(|item| modules[*item].name.clone())
+                        .collect();
+                    chain.push(modules[id].name.clone());
+                    let module = &modules[id];
+                    let loc = line_col_at(&module.source, module.ast.span.start);
+                    diagnostics.push((
+                        module.path.clone(),
+                        Diagnostic::error(
+                            format!("import cycle: {}", chain.join(" -> ")),
+                            module.ast.span,
+                            loc.line,
+                            loc.col,
+                        ),
+                    ));
+                }
+                return;
+            }
+            2 => return,
+            _ => {}
+        }
+        state[id] = 1;
+        stack.push(id);
+        for import in &modules[id].imports {
+            visit(import.module, modules, state, stack, diagnostics);
+        }
+        stack.pop();
+        state[id] = 2;
     }
 
-    fn display_path(&self, path: &Path) -> String {
-        self.modules
-            .iter()
-            .find(|module| module.path == path)
-            .map(|module| {
-                let dependency = &self.dependencies[module.dependency];
-                if dependency.is_root {
-                    path.display().to_string()
-                } else {
-                    format!("{}/{}", dependency.key, module.name)
-                }
-            })
-            .unwrap_or_else(|| path.display().to_string())
+    let mut state = vec![0u8; modules.len()];
+    let mut stack = Vec::new();
+    for id in 0..modules.len() {
+        visit(id, modules, &mut state, &mut stack, diagnostics);
     }
 }
 

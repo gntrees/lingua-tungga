@@ -357,11 +357,16 @@ struct Emitter<'a> {
 /// A stable label for a module: its package name, plus the module id only when
 /// two packages share a name. Helper type names must not depend on build order.
 fn module_label(program: &IrProgram, module: ModuleId) -> String {
-    let base = export_name(&program.modules[module].name);
+    let package = program.modules[module]
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&program.modules[module].name);
+    let base = export_name(package);
     let collisions = program
         .modules
         .iter()
-        .filter(|other| export_name(&other.name) == base)
+        .filter(|other| export_name(other.name.rsplit('/').next().unwrap_or(&other.name)) == base)
         .count();
     if collisions > 1 {
         format!("{base}{module}")

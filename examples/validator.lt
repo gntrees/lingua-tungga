@@ -1,6 +1,6 @@
-import user { User } "./user"
-
 package validator {
+  import user { User }
+
   export fn check(u: User) -> Result<User, Str> {
     if u.age < 0 {
       return Err("age must be >= 0")

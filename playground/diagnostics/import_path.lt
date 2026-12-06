@@ -1,6 +1,6 @@
-import x { X } "x"
-
 package import_path {
+  import x { X } "x"
+
   export struct A {
     x: X
   }

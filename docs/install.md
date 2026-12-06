@@ -11,7 +11,7 @@ curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/
 Pin a version with `LT_VERSION`:
 
 ```sh
-LT_VERSION=v0.8.0 \
+LT_VERSION=v0.9.0 \
   curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 

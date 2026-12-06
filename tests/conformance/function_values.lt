@@ -1,7 +1,7 @@
 // A named function used as a value, not called at the reference site.
-import function_values_extra { bump } "./function_values_extra"
-
 package function_values {
+  import function_values_extra { bump }
+
   export enum Flag {
     On(Str)
     Off
