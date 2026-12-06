@@ -11,18 +11,18 @@
 
 int main(void) {
     shop_Book book = {
-        .title = { (const uint8_t *)"Dune", 4 },
+        .title = { "Dune", 4 },
         .pages = 412,
     };
     if (book.pages != 412) return 1;
 
     shop_Genre genre = shop_label(book);
     if (genre.tag != 0) {
-        fprintf(stderr, "label: expected Fiction, got tag %u\n", genre.tag);
+        fprintf(stderr, "label: expected Fiction, got tag %u\n", (unsigned)genre.tag);
         return 2;
     }
 
-    lt_str not_json = { (const uint8_t *)"not json", 8 };
+    lt_str not_json = { "not json", 8 };
     Lt_o_n_shop_Book missing = shop_parse(not_json);
     if (missing.tag != 0) {
         fprintf(stderr, "parse: expected None\n");

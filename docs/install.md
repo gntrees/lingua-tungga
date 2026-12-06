@@ -50,7 +50,7 @@ lt --help
 
 ## Target toolchains
 
-`lt build` writes source files plus the target's project metadata and inline runtime: `package.json` and `tsconfig.json` for TypeScript, `pyproject.toml` for Python, `go.mod` for Go, C sources plus `lt_api.h`, and a Rust `Cargo.toml` plus `src/lib.rs`. It does not need the target toolchain.
+`lt build` writes source files plus the target's project metadata and inline runtime: `package.json` and `tsconfig.json` for TypeScript, `pyproject.toml` for Python, `go.mod` for Go, C sources plus `lt_api.h` and a `Makefile`, and a Rust `Cargo.toml` plus `src/lib.rs`. It does not need the target toolchain.
 
 Running `lt test --run` additionally needs the native test runner:
 
@@ -60,7 +60,7 @@ Running `lt test --run` additionally needs the native test runner:
 | Python | Python 3.11+, `pytest` |
 | Go | Go 1.22+ |
 | C | a C11 compiler (`cc`) |
-| Rust | `cargo` and `rustc` |
+| Rust | `cargo` and `rustc` 1.70+ |
 
 The generated TypeScript `package.json` declares `vitest` and `typescript`; install them with your package manager. The generated Python project does not declare `pytest`; install it in the environment you use. The repository's conformance scripts install `vitest`, `pytest`, and `mypy` for you.
 

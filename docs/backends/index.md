@@ -10,7 +10,7 @@ Every target receives the same typed IR and emits an ordinary library. The build
 | C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` |
 | Rust | `out/rs/src/lib.rs` + `out/rs/Cargo.toml` | inline `lt` module in `src/lib.rs` |
 
-The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. Dependency packages do not expose their tests.
+The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. TypeScript, Python, and Go do not expose dependency tests; C and Rust currently emit them ([#92](https://github.com/gntrees/lingua-tungga/issues/92)).
 
 ## Shared mapping
 
@@ -24,10 +24,12 @@ The package name, not the file name, determines the module. A file may declare o
 | `Map<K,V>` | `LMap<K,V>` | `LMap` | `Map[K,V]` | `lt_map` | `BTreeMap<K,V>` |
 | `Dict<V>` | `LDict<V>` | `LDict` | `Dict[V]` | `lt_dict` | `LtDict<V>` |
 | `Set<T>` | `LSet<T>` | `LSet` | `Set[T]` | `lt_set` | `BTreeSet<T>` |
-| `Option<T>` | tagged union | `Opt` | `Variant` | tagged struct | `Option<T>` / tagged struct |
+| `Option<T>` | tagged union | `Opt` | `Variant` | tagged struct* | `Option<T>` / tagged struct* |
 | `Result<T,E>` | tagged union | `Res` | `Variant` | tagged struct | `Result<T,E>` / tagged struct |
 | `struct` | readonly class | frozen dataclass | struct + constructor | plain struct | struct + derives |
 | `enum` | tagged union | frozen dataclass | `Variant` | tag + union | native enum / tag + union |
+
+\* `Option<fn>` and `Option<handle>` are nullable pointers in C and Rust, not tagged structs.
 
 Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names with package-prefixed `extern "C"` symbols for `api`. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go) so it is not mistaken for the contract. Private declarations remain callable from the same package's tests.
 

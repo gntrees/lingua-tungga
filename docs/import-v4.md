@@ -30,7 +30,7 @@ from package identity and import syntax.
 | 1 | **Identity** is `(dependency, package name)`. Names are unique per dependency. | The name is what source already writes; paths add no information. Moving a file no longer breaks imports. |
 | 2 | A file may declare **one or more** `package` blocks. Each block is a module. | Small related packages no longer need separate files. |
 | 3 | Imports live **inside** the importing `package` block. File-level imports are removed. | A package is self-contained; its import table is private to it. |
-| 4 | Root import: `import shop { Book }`. Dependency import: `import shop { Book } from "acme"`. | `from "<key>"` separates the dependency namespace from the package name; keys may contain `/`. |
+| 4 | Root import: `import shop { Book }`. Dependency import: `import shop { Book } from "acme"`. | `from "<key>"` separates the dependency namespace from the package name; manifest keys match `[a-z][a-z0-9_]*` and cannot contain `/`. |
 | 5 | Imports are **package-addressed**; file paths and URL specifiers are removed. | The path is what becomes ambiguous with multi-package files. |
 | 6 | Sibling packages in one file are imported explicitly (`import sibling`), never implicitly. | One rule for every package; dependency edges stay visible and cycle checking stays complete. |
 | 7 | An **entry file** contributes every package it declares; all loaded packages are emitted and tested. | A file is the compilation unit; there is no package selector on the CLI. |
@@ -58,8 +58,9 @@ package app {
   importing package's manifest.
 - Destructuring, aliases, groups, `export import`, unused-import errors, and
   cycle errors keep their v3 semantics, now checked per package.
-- No trailing string is accepted; `import money "./wallet/money"` is a v4 error
-  with a migration hint.
+- A trailing string is not valid v4 syntax. The parser keeps the v3 form only so
+  `lt migrate` can rewrite it; `lt check` and `lt build` reject
+  `import money "./wallet/money"` with a migration hint.
 
 ## 4. Loading
 
@@ -85,11 +86,18 @@ value identity remains per module. Go still gets one directory per package.
 
 - moves each file-level import into every package block that references it;
 - rewrites a local path import (`"./wallet/money"`) to `import money`;
-- rewrites a dependency path import (`"acme/blog/post"`) to
-  `import post from "acme"`;
-- rewrites a GitHub URL import by adding the dependency to `lt.toml` and
-  emitting `from "<key>"`;
+- rewrites a GitHub raw URL import with a tag or commit
+  (`https://raw.githubusercontent.com/<owner>/<repo>/<tag-or-commit>/<path>`)
+  by adding the dependency to `lt.toml` and emitting `from "<key>"`;
 - keeps all packages in the file unless `--split` is passed.
+
+Current migration limitations:
+
+- A v3 dependency path import (`"acme/blog/post"`) is not rewritten yet; update
+  it to `from "acme"` by hand. Tracked in
+  [#96](https://github.com/gntrees/lingua-tungga/issues/96).
+- Plain `github.com/...` URLs and branch refs are not migrated; update the
+  manifest and import by hand.
 
 v3 dependency repositories cannot be migrated by the consumer: their commits
 are pinned. They must be republished with v4 syntax before a v4 project can

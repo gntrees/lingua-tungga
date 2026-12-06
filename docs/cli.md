@@ -88,10 +88,10 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `out` | output root; the target name is appended |
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
-| `--usage` | off | also emit a runnable calling example per package |
+| `--usage` | off | emit a calling example per package (TypeScript/Python; C/Rust tracked in #93) |
 | `--offline` | off | forbid network access |
 
-Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the documentation gallery.
+Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the documentation gallery; C and Rust currently write Go examples, tracked in [#93](https://github.com/gntrees/lingua-tungga/issues/93).
 
 ## Dependencies
 
