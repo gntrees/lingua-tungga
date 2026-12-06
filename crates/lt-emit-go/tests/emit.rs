@@ -93,26 +93,32 @@ fn emits_a_go_package() {
 
     let module = find(&files, "gen/user/user.go");
     assert!(module.contains("package user"), "{module}");
-    assert!(module.contains("type User struct {"), "{module}");
+    assert!(module.contains("type Lt_UserUser struct {"), "{module}");
     assert!(module.contains("\tName string"), "{module}");
     assert!(module.contains("\tRole lt.Variant"), "{module}");
     assert!(
-        module.contains("func NewUser(name string, age int64, role lt.Variant) User"),
+        module.contains("func NewLt_UserUser(name string, age int64, role lt.Variant) Lt_UserUser"),
         "{module}"
     );
-    assert!(module.contains("func Greet(u User) string"), "{module}");
+    assert!(
+        module.contains("func Lt_UserGreet(u Lt_UserUser) string"),
+        "{module}"
+    );
     assert!(module.contains("\"Hi \" + lt.Disp(u.Name)"), "{module}");
-    assert!(module.contains("func Anonymous() User"), "{module}");
     assert!(
-        module.contains("func (self User) LtEq(other any) bool"),
+        module.contains("func Lt_UserAnonymous() Lt_UserUser"),
         "{module}"
     );
     assert!(
-        module.contains("var RoleAdmin = lt.Variant{Tag: \"Admin\""),
+        module.contains("func (self Lt_UserUser) LtEq(other any) bool"),
         "{module}"
     );
     assert!(
-        module.contains("func RoleMember(_0 int64) lt.Variant"),
+        module.contains("var Lt_UserRoleAdmin = lt.Variant{Tag: \"Admin\""),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_UserRoleMember(_0 int64) lt.Variant"),
         "{module}"
     );
     assert!(
@@ -134,7 +140,7 @@ fn imports_between_modules_use_go_import_paths() {
         "{validator}"
     );
     assert!(
-        validator.contains("func Check(u m1.User) lt.Variant"),
+        validator.contains("func Lt_ValidatorCheck(u m1.Lt_UserUser) lt.Variant"),
         "{validator}"
     );
 }
@@ -236,7 +242,7 @@ test "adds" {
     assert!(tests.contains("package suite"), "{tests}");
     assert!(tests.contains("func TestAdds(t *testing.T)"), "{tests}");
     assert!(
-        tests.contains("lt.ExpectEqual(Add(int64(1), int64(2)), int64(3))"),
+        tests.contains("lt.ExpectEqual(Lt_SuiteAdd(int64(1), int64(2)), int64(3))"),
         "{tests}"
     );
 
@@ -303,15 +309,15 @@ fn generic_enum_constructors_declare_type_parameters() {
     let files = emit(&[("a.lt", GENERIC_ENUM)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("func MaybeBoxValue[T any](_0 T) lt.Variant"),
+        module.contains("func Lt_AMaybeBoxValue[T any](_0 T) lt.Variant"),
         "{module}"
     );
     assert!(
-        module.contains("MaybeBoxValue[int64](int64(7))"),
+        module.contains("Lt_AMaybeBoxValue[int64](int64(7))"),
         "{module}"
     );
     assert!(
-        module.contains("var MaybeBoxEmpty = lt.Variant{Tag: \"Empty\""),
+        module.contains("var Lt_AMaybeBoxEmpty = lt.Variant{Tag: \"Empty\""),
         "{module}"
     );
 }
@@ -421,7 +427,7 @@ export fn f(m: Maybe) -> Int {
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains(".(Point).X"),
+        module.contains(".(Lt_APoint).X"),
         "a struct payload needs the cast before the field: {module}"
     );
 }
@@ -447,7 +453,7 @@ export fn main() -> Int {
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(module.contains("Apply(Inc, int64(1))"), "{module}");
+    assert!(module.contains("Lt_AApply(Lt_AInc, int64(1))"), "{module}");
 }
 
 #[test]
@@ -480,15 +486,15 @@ export fn compare(a: Int, b: Int) -> Int {
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("var OrderingLow = lt.Variant{Tag: \"Low\""),
+        module.contains("var Lt_AOrderingLow = lt.Variant{Tag: \"Low\""),
         "{module}"
     );
     assert!(
-        module.contains("var OrderingHigh = lt.Variant{Tag: \"High\""),
+        module.contains("var Lt_AOrderingHigh = lt.Variant{Tag: \"High\""),
         "{module}"
     );
     assert!(module.contains("__match1.Tag == \"Low\""), "{module}");
-    assert!(module.contains("m1.OrderingLess"), "{module}");
+    assert!(module.contains("m1.Lt_ValueOrderingLess"), "{module}");
 }
 
 #[test]
@@ -517,10 +523,10 @@ export fn run() -> Int {
 "#;
     let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
     let module = find(&files, "gen/app/app.go");
-    assert!(module.contains("m1.Bump(int64(1))"), "{module}");
+    assert!(module.contains("m1.Lt_S12libBump(int64(1))"), "{module}");
     let library = find(&files, "gen/s12lib/s12lib.go");
     assert!(
-        library.contains("var Bump func(int64) int64 = Inc"),
+        library.contains("var Lt_S12libBump func(int64) int64 = Lt_S12libInc"),
         "{library}"
     );
 }

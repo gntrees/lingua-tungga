@@ -4,5 +4,5 @@ import * as lt from "../_lingua_rt";
 import * as m0 from "../src/user";
 
 it("label of admin", () => {
-  lt.expectEqual(m0.label(new m0.User({ name: "a", role: m0.Role.Admin })), "admin");
+  lt.expectEqual(m0._lt_user_label(new m0._lt_user_User({ name: "a", role: m0._lt_user_Role.Admin })), "admin");
 });

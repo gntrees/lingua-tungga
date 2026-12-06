@@ -1,0 +1,52 @@
+package arrays {
+  struct Point {
+    coords: Int[2]
+  }
+
+  struct Line {
+    points: Point[2]
+  }
+
+  export fn get(xs: Int[3], i: Int) -> Option<Int> {
+    xs[i]
+  }
+
+  export fn size(xs: Int[3]) -> Int {
+    xs.len()
+  }
+
+  export fn total(p: Point) -> Int {
+    p.coords[0].unwrap() + p.coords[1].unwrap()
+  }
+
+  export fn swap(p: Point) -> Point {
+    Point(coords: [p.coords[1].unwrap(), p.coords[0].unwrap()])
+  }
+
+  export fn same(a: Point, b: Point) -> Bool {
+    a == b
+  }
+
+  export fn make() -> Point {
+    Point(coords: [3, 4])
+  }
+
+  test "literals, len, indexing" {
+    let p = make()
+    expect.eq(p.coords.len(), 2)
+    expect.eq(total(p), 7)
+    expect.eq(size([1, 2, 3]), 3)
+    expect.eq(get([1, 2, 3], 1), Some(2))
+    expect.eq(get([1, 2, 3], 3), None)
+    expect.eq(get([1, 2, 3], -1), None)
+    expect.true(same(p, Point(coords: [3, 4])))
+    expect.false(same(p, Point(coords: [3, 5])))
+    expect.eq(p.to_string(), "Point(coords: Array(3, 4))")
+  }
+
+  test "nested arrays" {
+    let grid: Int[2][2] = [[1, 2], [3, 4]]
+    expect.eq(grid[1].unwrap()[0].unwrap(), 3)
+    expect.eq(grid.to_string(), "Array(Array(1, 2), Array(3, 4))")
+  }
+}

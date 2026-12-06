@@ -31,6 +31,26 @@ s[1]       // Option<Str>, one code point
 
 `Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps output identical across targets. `Dict` ignores order for equality but preserves it for display and iteration.
 
+## Fixed-size arrays
+
+`T[N]` is an array whose length is part of its type. Dimensions are written
+outermost first, so `Int[2][4]` is two rows of four.
+
+```lt
+struct Point {
+  coords: Int[2]
+}
+
+let grid: Int[2][2] = [[1, 2], [3, 4]]
+```
+
+- A literal must have exactly `N` elements; `[1, 2, 3]` does not fit `Int[2]`.
+- `xs.len()` is `Int`; `xs[i]` is `Option<T>`, `None` when out of bounds.
+- `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an
+  index, or a `List` when the length is dynamic.
+- `Eq`, `Ord`, and `Display` are structural; arrays display as `Array(1, 2)`.
+- In an `api` position the array is a plain host array and stays runtime-free.
+
 ## Structs and enums
 
 A `struct` is a nominal record with named fields. An `enum` is a nominal sum type whose variants may carry payloads.

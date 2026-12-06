@@ -1,0 +1,203 @@
+# Design note: `api` — the target-facing contract surface
+
+Status: implemented through P3 (syntax, checker, manifest, TS/Python/Go snapshots, Go plain types, target-name mangling). Target: spec v2.2.
+
+## Problem
+
+`export` today answers two different questions at once:
+
+1. can another LT package reference this declaration? (`lt-hir` visibility)
+2. will a consumer of the generated target code see it, and with what shape?
+
+Those coincide today, and both leak the runtime into the consumer's view:
+
+| Target | `export fn describe(b: Book) -> Str` | `export struct Catalog { books: List<Book> }` |
+|---|---|---|
+| TS | `export function describe(...)` | `readonly books: LList<Book>` |
+| Python | `def describe(...)` | `books: LList[Book]` |
+| Go | `func Describe(...)` | `Books lt.List[Book]` |
+
+`LList`, `lt.List`, `lt.Variant` are runtime types. A C consumer would see
+`lt_list *`. Nothing in the language says "this declaration is the ABI"; every
+`export` is treated as one, so the API surface is whatever happens to be
+reachable.
+
+## Decision
+
+Add one modifier, `api`. It marks the **contract** surface: stable name,
+runtime-free shape, recorded in the surface manifest. `export` keeps its current
+job — visibility between LT packages.
+
+| Axis | Answers | Consequence |
+|---|---|---|
+| `api` | is this part of the target contract? | shape must satisfy `ApiTy`; stable name; in manifest/snapshot |
+| `export` | can another LT package reference it? | decides target reachability (Go: capitalization) and the `_` prefix (TS/Py) |
+
+The axes are independent:
+
+```lt
+api export fn parse(s: Str) -> Option<Book>   // contract + importable from LT
+api fn encode(b: Book) -> Str                 // contract, LT-private (target entry point)
+export fn helper(b: Book) -> Int              // LT-only, not contract
+fn scratch()                                  // private to the package
+```
+
+`private` is **not** a keyword and no field visibility is added: a struct whose
+fields cannot satisfy `ApiTy` simply cannot be `api`.
+
+`api let` does not exist. Package-level bindings are never contract, because a
+non-literal initializer cannot be expressed in a C header without an init
+function, and an init function is runtime.
+
+`api` composes only with `struct`, `enum`, and `fn`. `api export import` does
+not exist: a facade package cannot re-export contract items; consumers import
+the owning package.
+
+## Shape rule: `ApiTy`
+
+```
+ApiTy ::= Int | Float | Bool | Str | Unit
+        | Option<ApiTy>
+        | Result<ApiTy, ApiTy>
+        | ApiTy[N]          (N is an integer literal >= 1)
+        | api struct name   (every field is ApiTy, no type parameters)
+        | api enum name     (every payload is ApiTy, no type parameters)
+```
+
+Rejected in an `api` position, with the error naming the offending type:
+
+| Rejected | Reason |
+|---|---|
+| `List`, `Map`, `Set`, `Dict` | runtime type in the consumer's signature |
+| `T[]` (no length) | a slice: pointer plus length is runtime; the length must be in the type |
+| `fn(..) -> ..` as value/field/payload | closure = runtime |
+| any non-`api` user type | closure rule: the contract must be closed under its own types |
+| type parameters declared by the item (`api fn id<T>`) | ABI cannot promise all `T` |
+| recursive `api` types (`api enum Expr { Add(Expr, Expr) }`) | by-value layout would be infinite; recursion needs a pointer = runtime |
+
+Generics are therefore banned on `api` declarations only. `export fn id<T>` and
+private generic declarations stay legal — this replaces the earlier
+"no exported generics" decision and leaves `tests/conformance/{enums,
+function_values,generic_enums,receivers}.lt` untouched.
+
+Bodies are unrestricted: an `api fn` may build `List`s internally, call private
+helpers, and use generics; only its signature and any `api` type it names are
+constrained.
+
+## Emission and naming
+
+| Declaration | Name in output | In surface manifest |
+|---|---|---|
+| `api export` | stable (`describe`, `Describe`) | yes |
+| `api` | stable | yes |
+| `export` | mangled: `_lt_<pkg>_<name>` (TS/Py), `Lt_<Pkg><Name>` (Go) | no (ABI-internal) |
+| private | mangled as today | no |
+
+"Not reachable" is impossible: in Go an identifier that another generated
+package imports must be capitalised, and in TS every module member that another
+module imports must be `export`ed. Mangling plus exclusion from the manifest is
+the enforceable definition of "not API". Existing runtime hooks (`LtEq`,
+`LtCmp`, `LtDisplay`, `__lt_*`) keep their names and stay outside the manifest;
+`Lt_` joins that family.
+
+`api` names still go through the existing collision rule (one mapping module;
+two different `api` declarations claiming the same target name = compile error),
+and may not shadow the runtime namespace (`lt`).
+
+## Consequences
+
+**Fixed-size arrays cross the boundary.** `Item[3]` has a direct host type in
+every target, by value where the host has value aggregates: `struct Item
+items[3]` (C), `[3]Item` (Go), `readonly Item[]` (TS), `tuple[Item, ...]`
+(Python). Managed hosts hand out a heap object here exactly as they already do
+for `api struct`, so the split is inherited, not widened. Dimensions are written outermost first, so
+`Int[2][4]` is two rows of four. Elements must be `ApiTy`, `N >= 1`, and the
+type graph stays acyclic (an array of itself is still infinite by value). The
+array is the only collection that can be contract data, because its length is
+part of the type; `List`/`Map`/`Set`/`Dict` remain runtime and cannot appear in
+an `api` position.
+
+Operations: `xs.len()` and `xs[i]` (an `Option`, like `List` indexing) work;
+`push`/`map`/`filter`/`for` do not. `Eq`, `Ord`, and `Display` are structural
+and lexicographic; `Display` is `Array(1, 2)`. Variable-length data uses fixed
+capacity plus a count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
+
+**Stateful APIs do not cross the boundary.** `Catalog { books: List<Book> }`
+cannot be `api`, and without an opaque-handle type there is no way to pass it
+either, so `count(catalog)`/`at(catalog, i)` cannot be contract. The contract
+surface is stateless: data in, data out. Variable-length payloads use `Str`
+(JSON) or a redesigned per-item API. `examples/library/catalog.lt` stays an
+LT-to-LT library and is valid unchanged.
+
+**Go must monomorphise `Option`, `Result`, and user enums** at `api` positions.
+Today every one of them emits `lt.Variant` with `Values []any`
+([go.rs:414](../../crates/lt-emit-go/src/go.rs), [runtime.go:15](../../runtimes/go/runtime.go)).
+An `api` position instead needs a concrete struct per instantiation
+(`LtOptBook`, `LtResBookStr`, `Shape`), including concrete forms of the builtins
+that are currently generic calls (`lt.OptMap[T,U]`, `lt.Ok`, …). TS and Python
+already emit host types and need no change.
+
+**`Str` stays primitive** although its operations need helpers (`str.len` is
+code points, `slice`, `cmp`): "runtime-free" constrains the types in the
+signature, not the symbols the library links.
+
+## Implementation plan
+
+P0 — syntax, checker rules, manifest, failing snapshot (done):
+
+1. `TokenKind::Api`, lexer keyword, `TokenKind::spelling`. Reserve `api`; no
+   current source uses it (verified), so no migration.
+2. `is_api: bool` beside `is_export` in `StructDecl`, `EnumDecl`, `FnDecl`
+   ([ast.rs](../../crates/lt-syntax/src/ast.rs)), then `HirDecl`/`DeclInfo` and
+   the IR decls.
+3. Parser: `eat(Api)` before `eat(Export)` in `parse_package_item`; `api` on a
+   `let` or `test` is an error naming the allowed items.
+4. Formatter: `api export` in that order, one canonical spelling.
+5. Checker pass: collect `api` declarations, propagate "must be api" through
+   field and payload types, then reject non-`ApiTy` leaves, generics, and
+   recursion (type-graph cycle detection). One error type, one message.
+6. Manifest: `api` items with their resolved signature; add a golden snapshot
+   under `tests/surface/`, plus positive and negative fixtures under
+   `tests/api/` (one collection field, one generic, one recursive, one
+   non-api type reference).
+
+P0.5 — fixed-size array (done): `T[N]` parses, resolves to `Ty::Array`, is
+validated like any other `ApiTy`, and emits in all three targets with runtime
+`Eq`/`Ord`/`Display`, length, and bounds-checked indexing.
+
+P1/P2/P3 — snapshots (done): `crates/lt-cli/tests/api_surface.rs` runs
+`lt api` and checks every manifest item against the emitted TS, Python, and Go
+modules. The Go assertions also require public signatures and struct fields to
+contain no `lt.*` and no `[]any`.
+
+P3 — Go representation (done): every `api struct` is emitted twice —
+`BookImpl` (runtime fields: `lt.Variant`, `lt.List`, …) for LT-internal code and
+`Book` (plain fields) for consumers, with `LtToBook`/`LtFromBook` at the
+boundary. `api fn` gets a `ParseImpl` body plus a plain `Parse` wrapper.
+`Option`/`Result` instantiations used by an api position get one generated
+plain struct (`LtOpt…`, `LtRes…`) in the module that owns the leftmost named
+type, so a type used from two packages is still one Go type. User `api enum`s
+become a tag plus typed payload fields.
+
+Name mangling (done): `export` without `api` stays reachable for generated code
+and LT imports but leaves the contract namespace: `_lt_<package>_<name>` in
+TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
+
+## Deferred
+
+- **Opaque handle**: `api struct` with fields hidden from the target. Needs a
+  rule deriving field visibility from the field type, per-target hiding, and a
+  separate manifest entry. Revisit when an FFI consumer needs it.
+- **`api export import`**: facade packages for the contract.
+- **C backend**: `Str` as `{ptr, len}` and `Option`/`Result`/enum as tag+union —
+  plain, with helper functions still linked.
+- **FFI profile**: a stricter subset (`Int`/`Float`/`Bool` and structs of them)
+  for consumers that need trivially copyable layout. Separate profile, not the
+  default contract.
+
+## Breaking changes recorded for v2.2
+
+- `api` becomes a reserved word.
+- Contract surface no longer follows `export`; existing `export` declarations
+  stop being API unless marked `api`.
+- Exported generics remain legal; `api` declarations must be monomorphic.

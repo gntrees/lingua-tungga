@@ -576,6 +576,9 @@ impl Formatter {
 
     fn struct_text(&self, decl: &StructDecl, indent: usize) -> String {
         let mut head = String::new();
+        if decl.is_api {
+            head.push_str("api ");
+        }
         if decl.is_export {
             head.push_str("export ");
         }
@@ -604,6 +607,9 @@ impl Formatter {
 
     fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
         let mut out = String::new();
+        if decl.is_api {
+            out.push_str("api ");
+        }
         if decl.is_export {
             out.push_str("export ");
         }
@@ -655,6 +661,9 @@ impl Formatter {
 
     fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
         let mut head = String::new();
+        if decl.is_api {
+            head.push_str("api ");
+        }
         if decl.is_export {
             head.push_str("export ");
         }
@@ -1081,6 +1090,11 @@ fn type_text(ty: &Type) -> String {
     if let Some(ret) = &ty.ret {
         out.push_str(" -> ");
         out.push_str(&type_text(ret));
+    }
+    for length in &ty.array_dims {
+        out.push('[');
+        out.push_str(&length.to_string());
+        out.push(']');
     }
     if ty.optional {
         out.push('?');

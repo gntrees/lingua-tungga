@@ -8,7 +8,7 @@ mod lsp;
 
 use std::collections::HashMap;
 
-use lt_hir::{check_entries_with_dependencies, normalize, FsLoader};
+use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, Ty};
 use lt_ir::lower_program;
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Mode};
@@ -34,6 +34,7 @@ fn run(args: &[String]) -> i32 {
         Some("fmt") => cmd_fmt(&args[1..]),
         Some("ast") => cmd_ast(&args[1..]),
         Some("build") => cmd_build(&args[1..]),
+        Some("api") => cmd_api(&args[1..]),
         Some("test") => cmd_test(&args[1..]),
         Some("ir") => cmd_ir(&args[1..]),
         Some("update") => cmd_update(&args[1..]),
@@ -61,6 +62,7 @@ usage:
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
   lt build -t ts|py|go [--offline] <entry>  compile to a package (default out/<target>)
+  lt api [--offline] <entry>     print the `api` surface manifest as JSON
   lt test -t ts|py|go [--offline] <entry>...  emit + run the conformance suite
                                (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
@@ -785,6 +787,127 @@ fn cmd_build(args: &[String]) -> i32 {
         out_dir.display()
     );
     0
+}
+
+/// `lt api`: the contract surface of the root packages, as deterministic JSON.
+/// Only `api` declarations appear; `export` without `api` is ABI-internal.
+fn cmd_api(args: &[String]) -> i32 {
+    let mut entry: Option<PathBuf> = None;
+    let mut offline = false;
+    for arg in args {
+        match arg.as_str() {
+            "--offline" => offline = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            path => {
+                if entry.is_some() {
+                    eprintln!("lt: `api` takes exactly one entry file");
+                    return 2;
+                }
+                entry = Some(PathBuf::from(path));
+            }
+        }
+    }
+    let Some(entry) = entry else {
+        eprintln!("lt: `api` needs an entry file");
+        return 2;
+    };
+    let (checked, _ir, _manager) = match prepare(&[entry], Mode::Locked, offline) {
+        Ok(prepared) => prepared,
+        Err(code) => return code,
+    };
+
+    let mut packages = Vec::new();
+    for module in &checked.program.modules {
+        if !checked.program.dependencies[module.dependency].is_root
+            || module.path == Path::new(lt_hir::PRELUDE_PATH)
+        {
+            continue;
+        }
+        let mut items = Vec::new();
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                continue;
+            }
+            let fields: Vec<serde_json::Value> = strukt
+                .fields
+                .iter()
+                .map(|field| {
+                    serde_json::json!({
+                        "name": field.name,
+                        "type": field.ty.to_string(),
+                    })
+                })
+                .collect();
+            items.push(serde_json::json!({
+                "kind": "struct",
+                "name": strukt.name,
+                "fields": fields,
+            }));
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                continue;
+            }
+            let variants: Vec<serde_json::Value> = enumeration
+                .variants
+                .iter()
+                .map(|variant| {
+                    serde_json::json!({
+                        "name": variant.name,
+                        "payload": variant.payload.iter().map(Ty::to_string).collect::<Vec<_>>(),
+                    })
+                })
+                .collect();
+            items.push(serde_json::json!({
+                "kind": "enum",
+                "name": enumeration.name,
+                "variants": variants,
+            }));
+        }
+        for function in &module.functions {
+            if !function.is_api {
+                continue;
+            }
+            let params: Vec<serde_json::Value> = function
+                .params
+                .iter()
+                .map(|(name, ty, _)| {
+                    serde_json::json!({
+                        "name": name,
+                        "type": ty.to_string(),
+                    })
+                })
+                .collect();
+            items.push(serde_json::json!({
+                "kind": "fn",
+                "name": function.name,
+                "params": params,
+                "ret": function.ret.to_string(),
+            }));
+        }
+        packages.push(serde_json::json!({
+            "name": module.name,
+            "items": items,
+        }));
+    }
+
+    let manifest = serde_json::json!({
+        "version": 1,
+        "packages": packages,
+    });
+    match serde_json::to_string_pretty(&manifest) {
+        Ok(text) => {
+            println!("{text}");
+            0
+        }
+        Err(error) => {
+            eprintln!("lt: {error}");
+            1
+        }
+    }
 }
 
 fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {

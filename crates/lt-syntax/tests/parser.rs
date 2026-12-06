@@ -870,3 +870,26 @@ fn export_import_cannot_be_grouped() {
         .iter()
         .any(|diagnostic| diagnostic.message.contains("cannot be grouped")));
 }
+
+#[test]
+fn parses_fixed_array_types() {
+    use lt_syntax::ast::PackageItem;
+    let out = parse("package a {\n  struct S {\n    xs: Int[3]\n    grid: Int[2][4]\n    maybe: Str[2]?\n  }\n}\n");
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let PackageItem::Struct(decl) = &out.file.packages[0].items[0] else {
+        panic!("expected a struct");
+    };
+    assert_eq!(decl.fields[0].ty.array_dims, vec![3]);
+    assert_eq!(decl.fields[1].ty.array_dims, vec![2, 4]);
+    assert_eq!(decl.fields[2].ty.array_dims, vec![2]);
+    assert!(decl.fields[2].ty.optional);
+}
+
+#[test]
+fn zero_length_arrays_are_rejected() {
+    let out = parse("package a {\n  struct S {\n    xs: Int[0]\n  }\n}\n");
+    assert!(out
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("at least 1")));
+}

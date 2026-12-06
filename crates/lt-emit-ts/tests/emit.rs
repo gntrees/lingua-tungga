@@ -90,20 +90,20 @@ fn emits_a_typed_package() {
     assert!(runtime.contains("BigInt.asIntN(64"));
 
     let user = find(&files, "src/user.ts");
-    assert!(user.contains("export type Role ="));
-    assert!(user.contains("export const Role = {"));
+    assert!(user.contains("export type _lt_user_Role ="));
+    assert!(user.contains("export const _lt_user_Role = {"));
     assert!(user.contains(
-        "  Admin: { tag: \"Admin\", values: [], __lt_meta: Role_variant.Admin } as Role,"
+        "  Admin: { tag: \"Admin\", values: [], __lt_meta: _lt_user_Role_variant.Admin } as _lt_user_Role,"
     ));
-    assert!(user.contains("  Member: (_0: bigint): Role =>"));
-    assert!(user.contains("__lt_meta: Role_variant.Member"));
+    assert!(user.contains("  Member: (_0: bigint): _lt_user_Role =>"));
+    assert!(user.contains("__lt_meta: _lt_user_Role_variant.Member"));
     assert!(!user.contains("Role_display"));
-    assert!(user.contains("export class User"));
+    assert!(user.contains("export class _lt_user_User"));
     assert!(user.contains("readonly age: bigint;"));
-    assert!(user.contains("export function greet(u: User): string"));
+    assert!(user.contains("export function _lt_user_greet(u: _lt_user_User): string"));
     assert!(user.contains("lt.iadd(u.age, 1n)"), "{user}");
-    assert!(user.contains("export function anonymous(): User"));
-    assert!(user.contains("new User({ name: \"?\", age: 0n, role: Role.Guest })"));
+    assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
+    assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
     assert!(user.contains("switch (__match1.tag)"));
     assert!(user.contains("import * as lt from \"../_lingua_rt\";"));
@@ -120,7 +120,7 @@ fn imports_between_modules_are_relative() {
         validator.contains("import * as m1 from \"./user\";"),
         "{validator}"
     );
-    assert!(validator.contains("export function check(u: m1.User)"));
+    assert!(validator.contains("export function _lt_validator_check(u: m1._lt_user_User)"));
 }
 
 const VALIDATOR: &str = r#"
@@ -162,9 +162,12 @@ fn option_and_result_use_runtime_tags() {
     );
     assert!(validator.contains("case \"ok\": {"), "{validator}");
     assert!(validator.contains("case \"err\": {"), "{validator}");
-    assert!(validator.contains("return m1.greet(valid);"), "{validator}");
-    assert!(validator.contains("users.map((u: m1.User)"));
-    assert!(validator.contains("=> check(u))"));
+    assert!(
+        validator.contains("return m1._lt_user_greet(valid);"),
+        "{validator}"
+    );
+    assert!(validator.contains("users.map((u: m1._lt_user_User)"));
+    assert!(validator.contains("=> _lt_validator_check(u))"));
     assert!(validator.contains("default:"));
 }
 
@@ -290,12 +293,12 @@ fn generic_enum_nullary_variant_is_not_generic() {
     let files = emit(&[("a.lt", GENERIC_ENUM)], "a.lt");
     let module = find(&files, "src/a.ts");
     assert!(
-        module.contains("Empty: { tag: \"Empty\", values: [], __lt_meta: MaybeBox_variant.Empty } as MaybeBox<never>"),
+        module.contains("Empty: { tag: \"Empty\", values: [], __lt_meta: _lt_a_MaybeBox_variant.Empty } as _lt_a_MaybeBox<never>"),
         "{module}"
     );
-    assert!(!module.contains("MaybeBox_Empty<T>"), "{module}");
+    assert!(!module.contains("_lt_a_MaybeBox_Empty<T>"), "{module}");
     assert!(
-        module.contains("Value: <T>(_0: T): MaybeBox<T> =>"),
+        module.contains("Value: <T>(_0: T): _lt_a_MaybeBox<T> =>"),
         "{module}"
     );
 }

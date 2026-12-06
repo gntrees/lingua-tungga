@@ -1,5 +1,27 @@
 # Declarations
 
+## Contract surface (`api`)
+
+`api` marks the declarations that generated target code exposes as its stable
+contract. It is independent of `export`:
+
+```lt
+api export fn parse(s: Str) -> Option<Book>   // contract + importable from LT
+api fn encode(b: Book) -> Str                 // contract, LT-private
+export fn helper() -> Int                     // LT-only, not contract
+```
+
+- `api` applies to `struct`, `enum`, and `fn`. `api let`, `api test`, and
+  `api import` do not exist.
+- An `api` declaration cannot be generic, cannot be recursive, and its
+  signature must use only `Int`, `Float`, `Bool`, `Str`, `Unit`,
+  `Option<ApiTy>`, `Result<ApiTy, ApiTy>`, fixed-size arrays of those, and other
+  `api` records/enums. `List`, `Map`, `Set`, `Dict`, function values, and
+  non-`api` types are rejected.
+- `export` without `api` remains visible to other LT packages, but target code
+  renames it out of the contract namespace. Run `lt api <entry>` to print the
+  manifest of `api` declarations.
+
 ## Structs
 
 ```lt

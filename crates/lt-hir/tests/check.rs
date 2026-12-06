@@ -1736,3 +1736,122 @@ fn a_file_must_declare_exactly_one_package() {
     let files = [("empty.lt", "import alpha \"./alpha\"\n".to_string())];
     assert_has(&files, "empty.lt", "exactly one `package`");
 }
+
+#[test]
+fn api_surface_accepts_scalars_records_enums_and_options() {
+    let body = r#"
+api struct Book {
+  title: Str
+  pages: Int
+}
+
+api enum Genre {
+  Fiction
+  Reference(Int)
+}
+
+api export fn parse(s: Str) -> Option<Book> {
+  None
+}
+
+api fn label(b: Book) -> Genre {
+  Genre.Fiction
+}
+
+api fn score(g: Genre) -> Result<Int, Str> {
+  match g {
+    Genre.Fiction => Ok(1)
+    Genre.Reference(n) => Ok(n)
+  }
+}
+"#;
+    assert_ok(&one("shop", body), "shop.lt");
+}
+
+#[test]
+fn api_struct_cannot_hold_a_collection() {
+    let body = r#"
+api struct Catalog {
+  books: List<Int>
+}
+"#;
+    assert_has(
+        &one("shop", body),
+        "shop.lt",
+        "`api` types must be runtime-free",
+    );
+}
+
+#[test]
+fn api_signature_cannot_name_a_non_api_type() {
+    let body = r#"
+export struct Book {
+  title: Str
+}
+
+api fn title(b: Book) -> Str {
+  b.title
+}
+"#;
+    assert_has(&one("shop", body), "shop.lt", "which is not an `api` type");
+}
+
+#[test]
+fn api_declarations_cannot_be_generic() {
+    let body = r#"
+api fn identity<T>(value: T) -> T {
+  value
+}
+"#;
+    assert_has(&one("shop", body), "shop.lt", "cannot be generic");
+}
+
+#[test]
+fn api_types_cannot_be_recursive() {
+    let body = r#"
+api struct Node {
+  next: Node
+}
+"#;
+    assert_has(&one("shop", body), "shop.lt", "is recursive");
+}
+
+#[test]
+fn api_does_not_apply_to_bindings() {
+    let body = "api let limit = 10\n";
+    assert_has(&one("shop", body), "shop.lt", "does not apply to bindings");
+}
+
+#[test]
+fn api_without_export_is_allowed() {
+    let body = r#"
+api fn secret() -> Int {
+  1
+}
+"#;
+    assert_ok(&one("shop", body), "shop.lt");
+}
+
+#[test]
+fn array_literal_must_match_the_declared_length() {
+    let body = r#"
+api fn bad() -> Int[2] {
+  [1, 2, 3]
+}
+"#;
+    assert_has(&one("shop", body), "shop.lt", "fixes the length at 2");
+}
+
+#[test]
+fn api_records_may_hold_fixed_arrays() {
+    let body = r#"
+api struct Grid {
+  cells: Int[2]
+}
+
+api fn cell(g: Grid, i: Int) -> Option<Int> {
+  g.cells[i]
+}
+"#;
+    assert_ok(&one("shop", body), "shop.lt");
+}

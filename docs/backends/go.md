@@ -17,10 +17,10 @@ passes in `go test`.
 | `fn(A) -> R` | `func(A) R`; a lambda becomes a func literal |
 | `Value` | prelude enum `value` as `lt.Variant`; `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
 | `Set<T>` | `lt.Set[T]` |
-| `Option<T>` / `Result<T,E>` | `lt.Variant` (`Tag`, `Order`, `Type`, `Values`) |
-| `enum` | `lt.Variant` with `Type` = enum name + constructor `EnumVariant(...)`; structural display from `Type`/`Tag`/`Values`, with no per-enum display function |
-| `struct` | `struct` with exported fields + `NewUser(...)`; `embed` fields remain regular fields, widening becomes a field access (`users.TableInfo`) |
-| package-level functions | `func Name(...)` for `export`, `func name(...)` (camelCase) for private |
+| `Option<T>` / `Result<T,E>` | `lt.Variant` internally; in an `api` position a plain generated `LtOpt…`/`LtRes…` struct |
+| `enum` | `lt.Variant` with `Type` = enum name + constructor `EnumVariant(...)`; an `api` enum also gets a plain type (tag + typed payload fields) |
+| `struct` | `struct` with exported fields + `NewUser(...)`; an `api` struct also gets a plain `User` next to `UserImpl`, with `LtToUser`/`LtFromUser` |
+| package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private. An `api` function is a plain wrapper over `<Name>Impl` |
 | package bindings | `var Name T = …` / `var name T = …` |
 | `package` | one package directory: `gen/<package>/<package>.go` |
 | receiver functions | remain package-level functions; `p.len()` becomes `len(p)` when lowering |
@@ -47,6 +47,20 @@ out/go/
 ```
 
 Cross-package imports use the module path: `import m1 "linguatungga/gen/user"`.
+
+## Contract names (`api`)
+
+Only `api` declarations are the target contract. `export` without `api` keeps
+working for LT imports and generated tests but is renamed out of the contract
+namespace (`Lt_<Package><Name>`); `lt api` never lists it.
+
+For an `api` declaration the emitted Go name is stable and the shape is plain:
+scalars, arrays, api structs (public type), api enums (tag + typed fields), and
+generated `LtOpt…`/`LtRes…` structs. A consumer of `gen/user` sees
+`type User struct { … }`, `func Greet(u User) string`, and `func Parse(s string)
+LtOptUser`; it never sees `lt.Variant`, `lt.List`, or `[]any` in those
+signatures. `UserImpl`, `GreetImpl`, `LtToUser`, and `LtFromUser` are ABI helpers
+excluded from the manifest.
 
 ## Test
 

@@ -23,6 +23,7 @@ pub fn check_program(
     collect_declarations(&mut program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
+    check_api_surface(&program, &mut diagnostics);
     check_imports(&program, &mut diagnostics);
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
@@ -37,6 +38,7 @@ fn mentions_any_var(ty: &Ty) -> bool {
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             mentions_any_var(inner)
         }
+        Ty::Array(inner, _) => mentions_any_var(inner),
         Ty::Map(key, value) | Ty::Result(key, value) => {
             mentions_any_var(key) || mentions_any_var(value)
         }
@@ -52,6 +54,7 @@ fn contains_error(ty: &Ty) -> bool {
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             contains_error(inner)
         }
+        Ty::Array(inner, _) => contains_error(inner),
         Ty::Map(key, value) | Ty::Result(key, value) => {
             contains_error(key) || contains_error(value)
         }
@@ -59,6 +62,307 @@ fn contains_error(ty: &Ty) -> bool {
         Ty::Named(_, args) => args.iter().any(contains_error),
         _ => false,
     }
+}
+
+// ----------------------------------------------------------------- api types
+
+/// Every `api` declaration must be expressible without the LT runtime: scalars,
+/// `Option`/`Result` of api types, fixed-size arrays of them, and non-generic
+/// api records/enums. Recursion is rejected because a by-value layout would be
+/// infinite.
+fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    let mut api_types: HashSet<TypeName> = HashSet::new();
+    for module in &program.modules {
+        for strukt in &module.structs {
+            if strukt.is_api {
+                api_types.insert(TypeName {
+                    module: module.id,
+                    name: strukt.name.clone(),
+                });
+            }
+        }
+        for enumeration in &module.enums {
+            if enumeration.is_api {
+                api_types.insert(TypeName {
+                    module: module.id,
+                    name: enumeration.name.clone(),
+                });
+            }
+        }
+    }
+
+    for module in &program.modules {
+        let source = &module.source;
+        let mut api = ApiCheck {
+            module_id: module.id,
+            source,
+            api_types: &api_types,
+            diagnostics,
+        };
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                continue;
+            }
+            if !strukt.generics.is_empty() {
+                api.diag(
+                    strukt.span,
+                    format!(
+                        "`api struct {}` cannot be generic: a concrete layout cannot promise every type argument",
+                        strukt.name
+                    ),
+                );
+            }
+            for field in &strukt.fields {
+                api.check(
+                    &field.ty,
+                    field.span,
+                    &format!("field `{}` of `api struct {}`", field.name, strukt.name),
+                );
+            }
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                continue;
+            }
+            if !enumeration.generics.is_empty() {
+                api.diag(
+                    enumeration.span,
+                    format!(
+                        "`api enum {}` cannot be generic: a concrete layout cannot promise every type argument",
+                        enumeration.name
+                    ),
+                );
+            }
+            for variant in &enumeration.variants {
+                for payload in &variant.payload {
+                    api.check(
+                        payload,
+                        variant.span,
+                        &format!(
+                            "variant `{}` of `api enum {}`",
+                            variant.name, enumeration.name
+                        ),
+                    );
+                }
+            }
+        }
+        for function in &module.functions {
+            if !function.is_api {
+                continue;
+            }
+            if !function.generics.is_empty() {
+                api.diag(
+                    function.span,
+                    format!(
+                        "`api fn {}` cannot be generic: the contract must name concrete types",
+                        function.name
+                    ),
+                );
+            }
+            for (name, ty, span) in &function.params {
+                api.check(
+                    ty,
+                    *span,
+                    &format!("parameter `{name}` of `api fn {}`", function.name),
+                );
+            }
+            if !matches!(function.ret, Ty::Unit) {
+                api.check(
+                    &function.ret,
+                    function.span,
+                    &format!("return type of `api fn {}`", function.name),
+                );
+            }
+        }
+    }
+
+    let mut adjacency: HashMap<TypeName, Vec<TypeName>> = HashMap::new();
+    for module in &program.modules {
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                continue;
+            }
+            let name = TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            };
+            let mut edges = Vec::new();
+            for field in &strukt.fields {
+                collect_api_refs(&field.ty, &api_types, &mut edges);
+            }
+            adjacency.insert(name, edges);
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                continue;
+            }
+            let name = TypeName {
+                module: module.id,
+                name: enumeration.name.clone(),
+            };
+            let mut edges = Vec::new();
+            for variant in &enumeration.variants {
+                for payload in &variant.payload {
+                    collect_api_refs(payload, &api_types, &mut edges);
+                }
+            }
+            adjacency.insert(name, edges);
+        }
+    }
+
+    let mut state: HashMap<TypeName, u8> = HashMap::new();
+    let mut reported: HashSet<TypeName> = HashSet::new();
+    for name in adjacency.keys() {
+        let mut stack = Vec::new();
+        if visit_api_graph(name, &adjacency, &mut state, &mut stack) {
+            for cyclic in stack {
+                if reported.insert(cyclic.clone()) {
+                    if let Some((module_id, span)) = api_type_span(program, &cyclic) {
+                        let loc = line_col_at(&program.modules[module_id].source, span.start);
+                        diagnostics.push((
+                            module_id,
+                            Diagnostic::error(
+                                format!(
+                                    "`api` type `{}` is recursive; a by-value layout would be infinite (recursion needs a pointer, which is not runtime-free)",
+                                    cyclic.name
+                                ),
+                                span,
+                                loc.line,
+                                loc.col,
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ApiCheck<'a, 'b> {
+    module_id: ModuleId,
+    source: &'a str,
+    api_types: &'a HashSet<TypeName>,
+    diagnostics: &'b mut Vec<(ModuleId, Diagnostic)>,
+}
+
+impl ApiCheck<'_, '_> {
+    fn diag(&mut self, span: Span, message: String) {
+        let loc = line_col_at(self.source, span.start);
+        self.diagnostics.push((
+            self.module_id,
+            Diagnostic::error(message, span, loc.line, loc.col),
+        ));
+    }
+
+    fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
+        match ty {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => {}
+            Ty::Array(inner, _) | Ty::Option(inner) => self.check(inner, span, where_),
+            Ty::Result(ok, err) => {
+                self.check(ok, span, where_);
+                self.check(err, span, where_);
+            }
+            Ty::Named(name, args) => {
+                if !args.is_empty() {
+                    self.diag(
+                        span,
+                        format!("{where_} uses `{ty}`: an `api` type cannot take type arguments"),
+                    );
+                    return;
+                }
+                if TypeName::is_builtin_enum(name) || self.api_types.contains(name) {
+                    return;
+                }
+                let described = ty.to_string();
+                self.diag(
+                    span,
+                    format!(
+                        "{where_} uses `{described}`, which is not an `api` type; mark its declaration `api` or keep it out of the contract"
+                    ),
+                );
+            }
+            Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
+                self.diag(
+                    span,
+                    format!(
+                        "{where_} uses `{ty}`: `api` types must be runtime-free (no `List`, `Map`, `Set`, or `Dict`)"
+                    ),
+                );
+            }
+            Ty::Fn(_, _) => {
+                self.diag(
+                    span,
+                    format!("{where_} uses `{ty}`: a function value is runtime, not contract data"),
+                );
+            }
+            Ty::Generic(_) | Ty::Var(_) => {
+                self.diag(
+                    span,
+                    format!("{where_} uses `{ty}`: `api` declarations cannot be generic"),
+                );
+            }
+        }
+    }
+}
+
+fn collect_api_refs(ty: &Ty, api_types: &HashSet<TypeName>, out: &mut Vec<TypeName>) {
+    match ty {
+        Ty::Named(name, _) => {
+            if api_types.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        Ty::Array(inner, _) | Ty::Option(inner) => collect_api_refs(inner, api_types, out),
+        Ty::Result(ok, err) => {
+            collect_api_refs(ok, api_types, out);
+            collect_api_refs(err, api_types, out);
+        }
+        _ => {}
+    }
+}
+
+/// Depth-first search with three colours. Returns true when a cycle was closed;
+/// `stack` holds the nodes of the cycle.
+fn visit_api_graph(
+    name: &TypeName,
+    adjacency: &HashMap<TypeName, Vec<TypeName>>,
+    state: &mut HashMap<TypeName, u8>,
+    stack: &mut Vec<TypeName>,
+) -> bool {
+    match state.get(name).copied().unwrap_or(0) {
+        1 => {
+            if let Some(position) = stack.iter().position(|node| node == name) {
+                stack.drain(..position);
+            }
+            return true;
+        }
+        2 => return false,
+        _ => {}
+    }
+    state.insert(name.clone(), 1);
+    stack.push(name.clone());
+    if let Some(edges) = adjacency.get(name) {
+        for edge in edges {
+            if visit_api_graph(edge, adjacency, state, stack) {
+                return true;
+            }
+        }
+    }
+    stack.pop();
+    state.insert(name.clone(), 2);
+    false
+}
+
+fn api_type_span(program: &Program, name: &TypeName) -> Option<(ModuleId, Span)> {
+    let module = program.modules.get(name.module)?;
+    if let Some(strukt) = module.structs.iter().find(|decl| decl.name == name.name) {
+        return Some((module.id, strukt.span));
+    }
+    module
+        .enums
+        .iter()
+        .find(|decl| decl.name == name.name)
+        .map(|decl| (module.id, decl.span))
 }
 
 /// Function types are values, not data: they cannot be stored in a struct, an
@@ -224,6 +528,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         structs.push(StructInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
+                            is_api: decl.is_api,
                             generics: decl.generics.clone(),
                             fields: Vec::new(),
                             span: decl.span,
@@ -235,6 +540,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         enums.push(EnumInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
+                            is_api: decl.is_api,
                             generics: decl.generics.clone(),
                             variants: Vec::new(),
                             span: decl.span,
@@ -246,6 +552,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         functions.push(FnInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
+                            is_api: decl.is_api,
                             generics: decl.generics.clone(),
                             params: Vec::new(),
                             ret: Ty::Error,
@@ -406,6 +713,7 @@ fn resolve_struct(
     StructInfo {
         name: info.name.clone(),
         is_export: info.is_export,
+        is_api: info.is_api,
         generics: info.generics.clone(),
         fields,
         span: info.span,
@@ -504,6 +812,7 @@ fn resolve_enum(
     EnumInfo {
         name: info.name.clone(),
         is_export: info.is_export,
+        is_api: info.is_api,
         generics: info.generics.clone(),
         variants,
         span: info.span,
@@ -578,6 +887,7 @@ fn resolve_fn(
     FnInfo {
         name: info.name.clone(),
         is_export: info.is_export,
+        is_api: info.is_api,
         generics: info.generics.clone(),
         params,
         ret,
@@ -715,6 +1025,12 @@ fn resolve_type(
                 Ty::Error
             }
         }
+    };
+
+    let base = if ty.array_dims.is_empty() {
+        base
+    } else {
+        Ty::Array(Box::new(base), ty.array_dims.clone())
     };
 
     if ty.optional {
@@ -1755,6 +2071,7 @@ impl<'a> Checker<'a> {
             | (Ty::Set(a), Ty::Set(b))
             | (Ty::Option(a), Ty::Option(b))
             | (Ty::Dict(a), Ty::Dict(b)) => self.unify(a, b),
+            (Ty::Array(a, da), Ty::Array(b, db)) => da == db && self.unify(a, b),
             (Ty::Map(a1, a2), Ty::Map(b1, b2)) | (Ty::Result(a1, a2), Ty::Result(b1, b2)) => {
                 self.unify(a1, b1) && self.unify(a2, b2)
             }
@@ -2445,6 +2762,33 @@ impl<'a> Checker<'a> {
     }
 
     fn check_list(&mut self, items: &[ast::Expr], span: Span, expected: Option<&Ty>) -> Ty {
+        if let Some(Ty::Array(element, dims)) = expected.map(|ty| self.resolve_deep(ty)) {
+            if items.len() != dims[0] as usize {
+                self.diag(
+                    span,
+                    format!(
+                        "this array has {} element(s); its type fixes the length at {}",
+                        items.len(),
+                        dims[0]
+                    ),
+                );
+            }
+            let item_expected = if dims.len() == 1 {
+                (*element).clone()
+            } else {
+                Ty::Array(element.clone(), dims[1..].to_vec())
+            };
+            for item in items {
+                let item_ty = self.check_expr(item, Some(&item_expected));
+                self.expect(
+                    item.span(),
+                    &item_expected,
+                    &item_ty,
+                    " in this array element",
+                );
+            }
+            return Ty::Array(element, dims);
+        }
         if let Some(Ty::List(element)) = expected.map(|ty| self.resolve_deep(ty)) {
             for item in items {
                 let item_ty = self.check_expr(item, Some(element.as_ref()));
@@ -2510,6 +2854,14 @@ impl<'a> Checker<'a> {
         let base_ty = self.resolve_deep(&base_ty);
         let (expected, element) = match &base_ty {
             Ty::List(inner) => (Ty::Int, *inner.clone()),
+            Ty::Array(inner, dims) => {
+                let element = if dims.len() == 1 {
+                    *inner.clone()
+                } else {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                };
+                (Ty::Int, element)
+            }
             Ty::Str => (Ty::Int, Ty::Str),
             Ty::Map(key, value) => (*key.clone(), *value.clone()),
             Ty::Dict(value) => (Ty::Str, *value.clone()),
@@ -4390,6 +4742,15 @@ impl<'a> Checker<'a> {
                 }
             }
             Ty::List(element) => self.list_method(element, name, args, span),
+            Ty::Array(_, _) => {
+                if name == "len" {
+                    self.require_arity(args, span, 0, name);
+                    Ty::Int
+                } else {
+                    self.diag(span, format!("an array has no method `{name}`"));
+                    Ty::Error
+                }
+            }
             Ty::Set(element) => {
                 let arity = match name {
                     "len" => 0,

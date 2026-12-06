@@ -298,13 +298,21 @@ impl<'a> Emitter<'a> {
         format!("__{prefix}{}", self.temps)
     }
 
-    /// A function/binding is exported to TypeScript consumers only when the LT
-    /// declaration is `export`; otherwise it keeps an `_` prefix so that
-    /// generated test files can still reach it without advertising it as API.
-    fn value_name(&self, module: ModuleId, name: &str, is_export: bool) -> String {
-        let _ = module;
-        let mut out = if is_export {
+    fn package_slug(&self, module: ModuleId) -> String {
+        self.program.modules[module]
+            .name
+            .chars()
+            .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+            .collect()
+    }
+
+    /// `api` keeps the stable name; `export` without `api` leaves the contract
+    /// namespace but stays reachable from generated test files.
+    fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
+        let mut out = if is_api {
             camel(name)
+        } else if is_export {
+            format!("_lt_{}_{}", self.package_slug(module), camel(name))
         } else {
             format!("_{}", camel(name))
         };
@@ -315,11 +323,37 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn function_exported(&self, module: ModuleId, name: &str) -> bool {
-        self.program.modules[module]
+    fn value_target(&self, module: ModuleId, name: &str) -> String {
+        match self.program.modules[module]
             .functions
             .iter()
-            .any(|f| f.name == name && f.is_export)
+            .find(|decl| decl.name == name)
+        {
+            Some(decl) => self.value_name(module, name, decl.is_export, decl.is_api),
+            None => self.value_name(module, name, false, false),
+        }
+    }
+
+    fn type_target(&self, module: ModuleId, name: &str) -> String {
+        let decl = self.program.modules[module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| (decl.is_export, decl.is_api))
+            .or_else(|| {
+                self.program.modules[module]
+                    .enums
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| (decl.is_export, decl.is_api))
+            });
+        match decl {
+            Some((_, true)) | None => name.to_string(),
+            Some((true, false)) => {
+                format!("_lt_{}_{}", self.package_slug(module), name)
+            }
+            Some((false, false)) => name.to_string(),
+        }
     }
 
     fn binding_exported(&self, module: ModuleId, name: &str) -> bool {
@@ -352,6 +386,13 @@ impl<'a> Emitter<'a> {
             Ty::Str => "string".to_string(),
             Ty::Unit => "lt.Unit".to_string(),
             Ty::List(inner) => format!("lt.LList<{}>", self.type_ref(inner)),
+            Ty::Array(inner, dims) => {
+                let mut text = self.type_ref(inner);
+                for _ in dims {
+                    text = format!("ReadonlyArray<{text}>");
+                }
+                text
+            }
             Ty::Set(inner) => format!("lt.LSet<{}>", self.type_ref(inner)),
             Ty::Option(inner) => format!("lt.Opt<{}>", self.type_ref(inner)),
             Ty::Map(key, value) => {
@@ -371,10 +412,11 @@ impl<'a> Emitter<'a> {
             }
             Ty::Named(name, args) => {
                 self.use_module(name.module);
+                let target = self.type_target(name.module, &name.name);
                 let base = if self.is_local(name.module) {
-                    name.name.clone()
+                    target
                 } else {
-                    format!("m{}.{}", name.module, name.name)
+                    format!("m{}.{}", name.module, target)
                 };
                 if args.is_empty() {
                     base
@@ -398,16 +440,17 @@ impl<'a> Emitter<'a> {
 
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
         self.use_module(module);
+        let target = self.type_target(module, name);
         if self.is_local(module) {
-            name.to_string()
+            target
         } else {
-            format!("m{}.{}", module, name)
+            format!("m{}.{}", module, target)
         }
     }
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
         self.use_module(module);
-        let local = format!("{enum_name}.{variant}");
+        let local = format!("{}.{variant}", self.type_target(module, enum_name));
         if self.is_local(module) {
             local
         } else {
@@ -436,15 +479,16 @@ impl<'a> Emitter<'a> {
         let mut out = String::new();
         let generic_names: Vec<String> = decl.generics.clone();
         let generics = Self::generics(&generic_names);
+        let target = self.type_target(self.module.id, &decl.name);
         let applied = if generic_names.is_empty() {
-            decl.name.clone()
+            target.clone()
         } else {
-            format!("{}<{}>", decl.name, generic_names.join(", "))
+            format!("{}<{}>", target, generic_names.join(", "))
         };
 
         // Ordering and display are structural, so they live in one table shared
         // by every value of the enum instead of being copied into each value.
-        out.push_str(&format!("const {}_variant = {{\n", decl.name));
+        out.push_str(&format!("const {target}_variant = {{\n"));
         for (order, variant) in decl.variants.iter().enumerate() {
             if variant.payload.is_empty() {
                 out.push_str(&format!(
@@ -467,7 +511,7 @@ impl<'a> Emitter<'a> {
         }
         out.push_str("} as const;\n\n");
 
-        out.push_str(&format!("export type {}{} =\n", decl.name, generics));
+        out.push_str(&format!("export type {target}{generics} =\n"));
         for variant in &decl.variants {
             let payload: Vec<String> = variant.payload.iter().map(|ty| self.type_ref(ty)).collect();
             out.push_str(&format!(
@@ -480,7 +524,7 @@ impl<'a> Emitter<'a> {
 
         // One namespace per enum: `Shape.Circle(...)` instead of a module-level
         // `Shape_Circle(...)`, so every variant lives on the enum itself.
-        out.push_str(&format!("export const {} = {{\n", decl.name));
+        out.push_str(&format!("export const {target} = {{\n"));
         for variant in &decl.variants {
             if variant.payload.is_empty() {
                 // A nullary variant carries no value, so it cannot be generic:
@@ -489,13 +533,13 @@ impl<'a> Emitter<'a> {
                 let value_ty = if generic_names.is_empty() {
                     applied.clone()
                 } else {
-                    format!("{}<never>", decl.name)
+                    format!("{target}<never>")
                 };
                 out.push_str(&format!(
                     "  {}: {{ tag: {}, values: [], __lt_meta: {}_variant.{} }} as {value_ty},\n",
                     variant.name,
                     quote(&variant.name),
-                    decl.name,
+                    target,
                     variant.name
                 ));
             } else {
@@ -514,7 +558,7 @@ impl<'a> Emitter<'a> {
                     params.join(", "),
                     quote(&variant.name),
                     values.join(", "),
-                    decl.name,
+                    target,
                     variant.name
                 ));
             }
@@ -526,7 +570,8 @@ impl<'a> Emitter<'a> {
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let generic_names = class.generics.clone();
         let generics = Self::generics(&generic_names);
-        let mut out = format!("export class {}{} {{\n", class.name, generics);
+        let target = self.type_target(self.module.id, &class.name);
+        let mut out = format!("export class {target}{generics} {{\n");
 
         for field in &class.fields {
             out.push_str(&format!(
@@ -561,8 +606,7 @@ impl<'a> Emitter<'a> {
 
         out.push_str("\n  __lt_eq(other: unknown): boolean {\n");
         out.push_str(&format!(
-            "    if (!(other instanceof {})) return false;\n",
-            class.name
+            "    if (!(other instanceof {target})) return false;\n"
         ));
         if class.fields.is_empty() {
             out.push_str("    return true;\n");
@@ -573,11 +617,11 @@ impl<'a> Emitter<'a> {
                 .map(|field| {
                     let name = camel(&field.name);
                     let cast = if class.generics.is_empty() {
-                        class.name.clone()
+                        target.clone()
                     } else {
                         format!(
                             "{}<{}>",
-                            class.name,
+                            target,
                             vec!["any"; class.generics.len()].join(", ")
                         )
                     };
@@ -590,17 +634,16 @@ impl<'a> Emitter<'a> {
 
         out.push_str("\n  __lt_cmp(other: unknown): number {\n");
         let cast = if class.generics.is_empty() {
-            class.name.clone()
+            target.clone()
         } else {
             format!(
                 "{}<{}>",
-                class.name,
+                target,
                 vec!["any"; class.generics.len()].join(", ")
             )
         };
         out.push_str(&format!(
-            "    if (!(other instanceof {})) return 0;\n",
-            class.name
+            "    if (!(other instanceof {target})) return 0;\n"
         ));
         out.push_str(&format!("    const peer = other as {cast};\n"));
         for field in &class.fields {
@@ -646,7 +689,12 @@ impl<'a> Emitter<'a> {
             .map(|param| format!("{}: {}", camel(&param.name), self.type_ref(&param.ty)))
             .collect();
         let ret = self.return_type(&function.ret);
-        let name = self.value_name(self.module.id, &function.name, function.is_export);
+        let name = self.value_name(
+            self.module.id,
+            &function.name,
+            function.is_export,
+            function.is_api,
+        );
         let generics = Self::generics(&function.generics);
         let mut out = format!(
             "export function {}{}({}): {ret} {{\n",
@@ -669,7 +717,7 @@ impl<'a> Emitter<'a> {
 
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
         let frag = self.expr(&binding.value, 0);
-        let name = self.value_name(self.module.id, &binding.name, binding.is_export);
+        let name = self.value_name(self.module.id, &binding.name, binding.is_export, false);
         let mut out = String::new();
         for line in frag.prelude {
             out.push_str(&line);
@@ -1038,8 +1086,7 @@ impl<'a> Emitter<'a> {
                 code: format!("{value}n"),
             },
             IrExpr::FnRef { module, name, .. } => {
-                let exported = self.function_exported(*module, name);
-                let callee = self.value_name(*module, name, exported);
+                let callee = self.value_target(*module, name);
                 let code = if *module == self.module.id && !self.tests_mode {
                     callee
                 } else {
@@ -1069,7 +1116,7 @@ impl<'a> Emitter<'a> {
             },
             IrExpr::BindingRef { module, name, .. } => {
                 let exported = self.binding_exported(*module, name);
-                let rendered = self.value_name(*module, name, exported);
+                let rendered = self.value_name(*module, name, exported, false);
                 let code = if *module == self.module.id && !self.tests_mode {
                     rendered
                 } else {
@@ -1082,10 +1129,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::List { items, ty } => {
-                let element = match ty {
-                    Ty::List(inner) => self.type_ref(inner),
-                    _ => "unknown".to_string(),
-                };
+                let is_array = matches!(ty, Ty::Array(_, _));
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = items
                     .iter()
@@ -1095,10 +1139,16 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("new lt.LList<{element}>([{}])", rendered.join(", ")),
-                }
+                let code = if is_array {
+                    format!("[{}]", rendered.join(", "))
+                } else {
+                    let element = match ty {
+                        Ty::List(inner) => self.type_ref(inner),
+                        _ => "unknown".to_string(),
+                    };
+                    format!("new lt.LList<{element}>([{}])", rendered.join(", "))
+                };
+                Frag { prelude, code }
             }
             IrExpr::Lambda { params, ret, body } => {
                 let rendered: Vec<String> = params
@@ -1148,10 +1198,11 @@ impl<'a> Emitter<'a> {
                 let mut prelude_lines = left_frag.prelude;
                 let right_frag = self.expr(right, level);
                 prelude_lines.extend(right_frag.prelude);
+                let ordering = self.type_target(*prelude, "Ordering");
                 Frag {
                     prelude: prelude_lines,
                     code: format!(
-                        "lt.ordering(lt.cmp({}, {}), m{}.Ordering)",
+                        "lt.ordering(lt.cmp({}, {}), m{}.{ordering})",
                         left_frag.code, right_frag.code, prelude
                     ),
                 }
@@ -1183,7 +1234,8 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(entries, level);
                 let key = self.type_ref(key_ty);
                 let value = self.type_ref(value_ty);
-                let entry = format!("m{}.Entry<{key}, {value}>", prelude);
+                let entry_name = self.type_target(*prelude, "Entry");
+                let entry = format!("m{}.{entry_name}<{key}, {value}>", prelude);
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
@@ -1210,7 +1262,12 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let code = if *parse {
                     self.use_module(*prelude);
-                    format!("lt.jsonParse({}, m{}.Value)", rendered.join(", "), prelude)
+                    let value = self.type_target(*prelude, "Value");
+                    format!(
+                        "lt.jsonParse({}, m{}.{value})",
+                        rendered.join(", "),
+                        prelude
+                    )
                 } else if *pretty {
                     format!("lt.jsonPretty({}, {})", rendered[0], rendered[1])
                 } else {
@@ -1343,8 +1400,7 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                let exported = self.function_exported(*module, name);
-                let callee = self.value_name(*module, name, exported);
+                let callee = self.value_target(*module, name);
                 let target = if *module == self.module.id && !self.tests_mode {
                     callee
                 } else {
@@ -1562,6 +1618,8 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseInt => format!("lt.strParseInt({recv})"),
             Builtin::StrParseFloat => format!("lt.strParseFloat({recv})"),
             Builtin::ListLen => format!("{recv}.len()"),
+            Builtin::ArrayLen => format!("BigInt({recv}.length)"),
+            Builtin::ArrayGet => format!("lt.arrayGet({recv}, {})", args.join(", ")),
             Builtin::ListGet => call("get"),
             Builtin::ListPush => call("push"),
             Builtin::ListPop => format!("{recv}.pop()"),
@@ -1575,16 +1633,18 @@ impl<'a> Emitter<'a> {
             Builtin::ListEnumerate => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
+                let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.enumerate((__i, __v) => new m{}.Pair({{ first: __i, second: __v }}))",
+                    "{recv}.enumerate((__i, __v) => new m{}.{pair}({{ first: __i, second: __v }}))",
                     prelude
                 )
             }
             Builtin::ListZip => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
+                let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.zip({}, (__a, __b) => new m{}.Pair({{ first: __a, second: __b }}))",
+                    "{recv}.zip({}, (__a, __b) => new m{}.{pair}({{ first: __a, second: __b }}))",
                     args.join(", "),
                     prelude
                 )
@@ -1592,8 +1652,9 @@ impl<'a> Emitter<'a> {
             Builtin::MapEntries | Builtin::DictEntries => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
+                let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.entries_pairs((__k, __v) => new m{}.Pair({{ first: __k, second: __v }}))",
+                    "{recv}.entries_pairs((__k, __v) => new m{}.{pair}({{ first: __k, second: __v }}))",
                     prelude
                 )
             }

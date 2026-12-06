@@ -478,6 +478,7 @@ impl<'a> Lexer<'a> {
         let kind = match text {
             "package" => TokenKind::Package,
             "export" => TokenKind::Export,
+            "api" => TokenKind::Api,
             "struct" => TokenKind::Struct,
             "as" => TokenKind::As,
             "pub" => TokenKind::Pub,

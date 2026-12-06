@@ -195,7 +195,10 @@ fn build_emits_a_typescript_package() {
 
     let file = out.join("ts/src/user.ts");
     let contents = std::fs::read_to_string(&file).unwrap();
-    assert!(contents.contains("export class User"), "{contents}");
+    assert!(
+        contents.contains("export class _lt_user_User"),
+        "{contents}"
+    );
     assert!(contents.contains("import * as lt from \"../_lingua_rt\";"));
     assert!(out.join("ts/_lingua_rt.ts").is_file());
     assert!(out.join("ts/package.json").is_file());
@@ -358,7 +361,7 @@ fn build_python_package() {
     assert!(out.join("py/lt_runtime.py").is_file());
     assert!(out.join("py/gen/__init__.py").is_file());
     let module = std::fs::read_to_string(out.join("py/gen/user.py")).unwrap();
-    assert!(module.contains("class User:"), "{module}");
+    assert!(module.contains("class _lt_user_User:"), "{module}");
     assert!(module.contains("import lt_runtime as _lt"), "{module}");
     assert!(!out.join("py/tests/test_user.py").exists());
 }
@@ -422,7 +425,7 @@ fn build_go_package() {
     let module = std::fs::read_to_string(out.join("go/gen/user/user.go")).unwrap();
     assert!(module.contains("package user"), "{module}");
     assert!(
-        module.contains("func NewUser(name string) User"),
+        module.contains("func NewLt_UserUser(name string) Lt_UserUser"),
         "{module}"
     );
     assert!(module.contains("lt \"linguatungga/lt\""), "{module}");
@@ -801,4 +804,74 @@ fn init_rejects_a_name_it_cannot_use() {
     let output = run_in(&parent, &["init", "123app"]);
     assert_eq!(output.status.code(), Some(2));
     assert!(!parent.join("123app").exists());
+}
+
+#[test]
+fn api_manifest_is_deterministic_and_contract_only() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let entry = root.join("tests/surface/shop.lt");
+    let golden = std::fs::read_to_string(root.join("tests/surface/api.json")).unwrap();
+
+    let output = Command::new(bin()).arg("api").arg(&entry).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let first = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(first, golden, "api manifest drifted from the golden");
+
+    let output = Command::new(bin()).arg("api").arg(&entry).output().unwrap();
+    let second = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(first, second, "api manifest is not deterministic");
+
+    let value: serde_json::Value = serde_json::from_str(&first).unwrap();
+    let items = value["packages"][0]["items"].as_array().unwrap();
+    let names: Vec<&str> = items
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        ["Book", "Grid", "Genre", "parse", "first_cell", "label"]
+    );
+    assert!(
+        !first.contains("internal_helper"),
+        "export without api leaked"
+    );
+}
+
+#[test]
+fn api_without_export_keeps_a_stable_target_name() {
+    let dir = temp_dir("api-vis");
+    let file = dir.join("api.lt");
+    std::fs::write(
+        &file,
+        "package apivis {\n  api fn secret() -> Int {\n    7\n  }\n}\n",
+    )
+    .unwrap();
+
+    let cases = [
+        ("ts", "ts/src/apivis.ts", "export function secret"),
+        ("py", "py/gen/apivis.py", "def secret"),
+        ("go", "go/gen/apivis/apivis.go", "func Secret"),
+    ];
+    for (target, relative, needle) in cases {
+        let out = dir.join(format!("out-{target}"));
+        let status = Command::new(bin())
+            .arg("build")
+            .arg("-t")
+            .arg(target)
+            .arg(&file)
+            .arg("--out")
+            .arg(&out)
+            .status()
+            .unwrap();
+        assert!(status.success(), "build failed for {target}");
+        let emitted = std::fs::read_to_string(out.join(relative)).unwrap();
+        assert!(
+            emitted.contains(needle),
+            "{target} did not keep the api name: {emitted}"
+        );
+        assert!(
+            !emitted.contains("_secret") && !emitted.contains("func secret"),
+            "{target} mangled an api-only declaration"
+        );
+    }
 }

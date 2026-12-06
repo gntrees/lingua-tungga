@@ -90,6 +90,7 @@ impl PackageItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructDecl {
     pub is_export: bool,
+    pub is_api: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<Field>,
@@ -111,6 +112,7 @@ pub struct Field {
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub is_export: bool,
+    pub is_api: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub params: Vec<Param>,
@@ -147,6 +149,7 @@ pub struct Param {
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumDecl {
     pub is_export: bool,
+    pub is_api: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub variants: Vec<Variant>,
@@ -164,6 +167,9 @@ pub struct Variant {
 pub struct Type {
     pub path: Vec<String>,
     pub args: Vec<Type>,
+    /// `T[3]`: an array of three elements. Dimensions are written outermost
+    /// first, so `T[3][4]` is three rows of four.
+    pub array_dims: Vec<u64>,
     /// `T?` sugar for `Option<T>`.
     pub optional: bool,
     /// Return type of `fn(A, B) -> R`; `None` for every other type.
