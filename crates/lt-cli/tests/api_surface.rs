@@ -382,10 +382,15 @@ fn api_manifest_matches_the_emitted_rust_abi() {
         .unwrap();
     assert!(status.success(), "generated Rust crate did not build");
 
-    let consumer = crate_dir.join("consumer.c");
-    std::fs::write(
-        &consumer,
-        r#"#include "lt_api.h"
+    // The generated crate builds everywhere, but linking its staticlib with
+    // the host `cc` is a Unix flow: Windows CI has mingw `cc` and an MSVC
+    // staticlib, so the two cannot link. The ABI header is still checked above.
+    #[cfg(unix)]
+    {
+        let consumer = crate_dir.join("consumer.c");
+        std::fs::write(
+            &consumer,
+            r#"#include "lt_api.h"
 #include <assert.h>
 #include <stdint.h>
 
@@ -401,24 +406,25 @@ int main(void) {
     return 0;
 }
 "#,
-    )
-    .unwrap();
-    let status = Command::new("cc")
-        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
-        .arg(&crate_dir)
-        .arg(&consumer)
-        .arg(crate_dir.join("target/release/liblingua_tungga_out.a"))
-        .args(["-lpthread", "-ldl", "-lm", "-o"])
-        .arg(crate_dir.join("consumer"))
-        .status()
+        )
         .unwrap();
-    assert!(
-        status.success(),
-        "C consumer did not link the Rust staticlib"
-    );
-    let run = Command::new(crate_dir.join("consumer")).status().unwrap();
-    assert!(
-        run.success(),
-        "C consumer failed against the Rust staticlib"
-    );
+        let status = Command::new("cc")
+            .args(["-std=c11", "-Wall", "-Wextra", "-I"])
+            .arg(&crate_dir)
+            .arg(&consumer)
+            .arg(crate_dir.join("target/release/liblingua_tungga_out.a"))
+            .args(["-lpthread", "-ldl", "-lm", "-o"])
+            .arg(crate_dir.join("consumer"))
+            .status()
+            .unwrap();
+        assert!(
+            status.success(),
+            "C consumer did not link the Rust staticlib"
+        );
+        let run = Command::new(crate_dir.join("consumer")).status().unwrap();
+        assert!(
+            run.success(),
+            "C consumer failed against the Rust staticlib"
+        );
+    }
 }
