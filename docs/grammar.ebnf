@@ -50,6 +50,9 @@ FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 EnumDecl       = [ "api" ] , [ "export" ] , "enum" , Identifier , [ Generics ] ,
                  "{" , { Variant } , "}" ;
 
+(* A handle is always a contract type: `api handle Name`; it has no body. *)
+HandleDecl     = "api" , [ "export" ] , "handle" , Identifier ;
+
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
 (* No methods inside types. Receiver functions are ordinary functions whose

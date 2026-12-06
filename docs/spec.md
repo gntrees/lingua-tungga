@@ -464,8 +464,8 @@ export fn helper() -> Int                     // LT-only, not contract
 fn scratch()                                  // private to the package
 ```
 
-`api` composes only with `struct`, `enum`, and `fn`. `api let`, `api test`, and
-`api import` do not exist: a binding cannot be expressed in a target header
+`api` composes only with `struct`, `enum`, `handle`, and `fn`. `api let`, `api test`,
+and `api import` do not exist: a binding cannot be expressed in a target header
 without an init function, and a facade package cannot re-export contract items.
 
 **Shape rule.** Every type in an `api` signature, field, or payload must be an
@@ -479,6 +479,7 @@ ApiTy ::= Int | Float | Bool | Str | Unit
         | fn(ApiTy, ...) -> ApiTy   (thin C function pointer)
         | api struct name   (no type parameters)
         | api enum name     (no type parameters)
+        | api handle name   (opaque, pointer-sized)
 ```
 
 `List`, `Map`, `Set`, `Dict`, closures, generics, and non-`api` types are
@@ -487,14 +488,21 @@ acyclic: recursion needs a pointer, and a pointer is runtime. A function
 pointer breaks that cycle because only its signature names the recursive type,
 not its by-value layout.
 
-**Pure data.** The contract is stateless: data in, data out. Without an opaque
-handle, a value that stores a `List` (for example a `Catalog`) cannot be `api`
-and cannot cross the boundary. Variable-length data uses fixed capacity plus a
-count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
+**Opaque handles.** `api handle Name` declares a pointer-sized opaque value
+owned by the host. It has no fields and no constructor; LT never allocates or
+frees it. `Option<Handle>` is the nullable form (`NULL` in C and Rust). A handle
+cannot be compared, ordered, or displayed, and a type containing one loses
+`Eq`/`Ord`/`Display`. The manifest lists the declaration as `kind: "handle"` and
+references the type as `handle(Name)`.
+
+Variable-length data still uses fixed capacity plus a count
+(`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
 
 **Emission.** `api` declarations keep a stable target name and a plain shape:
 scalars, arrays, api records, api enums (tag plus typed payload fields), and
-generated plain `Option`/`Result` types. `export` without `api` keeps working for
+generated plain `Option`/`Result` types. An `api handle` is `void *` in C,
+`*mut c_void` in Rust, and an opaque host value in TypeScript/Python/Go.
+`export` without `api` keeps working for
 LT imports and generated tests, but is renamed: `_lt_<package>_<name>` in
 TypeScript/Python, `Lt_<Package><Name>` in Go. Generated Go helper names use the
 package name, never a build-order index. `lt api <entry>` prints the contract

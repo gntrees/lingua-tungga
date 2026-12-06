@@ -602,6 +602,11 @@ impl Formatter {
         if decl.is_export {
             head.push_str("export ");
         }
+        if decl.is_handle {
+            head.push_str("handle ");
+            head.push_str(&decl.name);
+            return head;
+        }
         head.push_str("struct ");
         head.push_str(&decl.name);
         head.push_str(&generics_text(&decl.generics));

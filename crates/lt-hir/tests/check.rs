@@ -2035,3 +2035,21 @@ api fn make() -> Holder {
 "#;
     assert_ok(&one("ffi", body), "ffi.lt");
 }
+
+#[test]
+fn handle_cannot_be_constructed() {
+    let source = pkg(
+        "h",
+        "api handle Catalog\n\napi fn make() -> Catalog { Catalog() }",
+    );
+    assert_has(&[("h.lt", source)], "h.lt", "opaque handle");
+}
+
+#[test]
+fn handle_cannot_be_compared() {
+    let source = pkg(
+        "h",
+        "api handle Catalog\n\napi fn same(a: Catalog, b: Catalog) -> Bool { a == b }",
+    );
+    assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
+}

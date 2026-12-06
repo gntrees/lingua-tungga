@@ -149,12 +149,12 @@ Operations: `xs.len()` and `xs[i]` (an `Option`, like `List` indexing) work;
 and lexicographic; `Display` is `Array(1, 2)`. Variable-length data uses fixed
 capacity plus a count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
 
-**Stateful APIs do not cross the boundary.** `Catalog { books: List<Book> }`
-cannot be `api`, and without an opaque-handle type there is no way to pass it
-either, so `count(catalog)`/`at(catalog, i)` cannot be contract. The contract
-surface is stateless: data in, data out. Variable-length payloads use `Str`
-(JSON) or a redesigned per-item API. `examples/library/catalog.lt` stays an
-LT-to-LT library and is valid unchanged.
+**Stateful APIs use `api handle`.** A host object crosses as an opaque
+pointer: `api handle Catalog` with `api fn count(c: Catalog) -> Int`. The handle
+is consumer-owned; LT never allocates or frees it, cannot construct it, and
+cannot compare it. `Option<Handle>` is the nullable form. Variable-length
+payloads still use `Str` (JSON) or a fixed capacity plus a count.
+`examples/library/catalog.lt` stays an LT-to-LT library and is valid unchanged.
 
 **Go must monomorphise `Option`, `Result`, and user enums** at `api` positions.
 Today every one of them emits `lt.Variant` with `Values []any`

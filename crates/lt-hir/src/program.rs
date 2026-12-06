@@ -110,6 +110,7 @@ pub struct StructInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_handle: bool,
     pub generics: Vec<String>,
     pub fields: Vec<FieldInfo>,
     pub span: Span,

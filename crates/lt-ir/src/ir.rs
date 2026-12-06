@@ -34,6 +34,7 @@ pub struct IrStruct {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_handle: bool,
     pub fields: Vec<IrField>,
 }
 

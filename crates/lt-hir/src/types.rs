@@ -57,6 +57,8 @@ pub enum Ty {
     FnPtr(Vec<Ty>, Box<Ty>),
     /// Nominal class or enum type, with type arguments.
     Named(TypeName, Vec<Ty>),
+    /// `api handle Name`: an opaque, pointer-sized value owned by the host.
+    Handle(TypeName),
     /// A type parameter, only valid inside a declaration.
     Generic(String),
     /// An inference variable, only valid while checking a body.
@@ -144,6 +146,7 @@ impl fmt::Display for Ty {
                     write!(f, "{}<{}>", name, rendered.join(", "))
                 }
             }
+            Ty::Handle(name) => write!(f, "handle({})", name.name),
             Ty::Generic(name) => f.write_str(name),
             Ty::Var(_) => f.write_str("?"),
             Ty::Error => f.write_str("<error>"),

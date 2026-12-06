@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **`api handle`.** An opaque, consumer-owned pointer type in the contract
+  surface: `api handle Catalog` can appear in fields, payloads, arrays,
+  `Option`/`Result`, parameters, and results. It is `void *` in C, `*mut c_void`
+  in Rust, and an opaque host value in TypeScript/Python/Go. Handles cannot be
+  constructed, compared, ordered, or displayed; `Option<Handle>` is `NULL`.
+
 ## 0.12.2 — 2026-12-06
 
 ### Fixed

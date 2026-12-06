@@ -73,6 +73,9 @@ impl<'a> Ctx<'a> {
         for module in &self.program.modules {
             self.current_module = module.id;
             for strukt in &module.structs {
+                if strukt.is_handle {
+                    continue;
+                }
                 if strukt.is_api {
                     let ty = Ty::Named(
                         TypeName {
