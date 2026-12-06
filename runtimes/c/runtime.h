@@ -8,6 +8,9 @@
 #include <stdint.h>
 
 /* --- arena ------------------------------------------------------------- */
+/* One arena per thread. Values returned by generated `api` functions stay
+ * valid until lt_arena_reset(); call it between independent batches, after
+ * every value from the previous batch has been consumed. */
 void *lt_alloc(size_t bytes);
 void *lt_alloc_zeroed(size_t bytes);
 void lt_arena_reset(void);

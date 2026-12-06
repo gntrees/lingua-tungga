@@ -774,24 +774,18 @@ impl<'a> Ctx<'a> {
                     .unwrap_or_else(|| "void *".to_string())
             }
             Ty::Named(name, args) => {
-                if args.is_empty() {
-                    format!(
-                        "{}_{}",
-                        package_of(self.program, name.module),
-                        c_ident(&name.name)
-                    )
-                } else {
-                    let mut out = format!(
-                        "{}_{}",
-                        package_of(self.program, name.module),
-                        c_ident(&name.name)
-                    );
-                    for arg in args {
-                        out.push('_');
-                        out.push_str(&self.mangle(arg));
-                    }
-                    out
+                let package = package_of(self.program, name.module);
+                let is_api = self
+                    .find_struct(name.module, &name.name)
+                    .map(|decl| decl.is_api)
+                    .or_else(|| self.find_enum(name.module, &name.name).map(|decl| decl.is_api))
+                    .unwrap_or(false);
+                let mut out = crate::named_base(&package, &name.name, is_api);
+                for arg in args {
+                    out.push('_');
+                    out.push_str(&self.mangle(arg));
                 }
+                out
             }
             Ty::Generic(name) => c_ident(name),
             _ => "void *".to_string(),

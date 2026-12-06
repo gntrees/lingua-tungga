@@ -123,17 +123,36 @@ jobs:
           printf '%s\n' "$lines" | sed 's/^/::error::/' || true
           exit 0
 
+  conformance-c:
+    name: conformance (c) + consumer
+    needs: build-lt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lt-bin
+          path: lt-bin
+      - run: chmod +x lt-bin/lt
+      - name: run C conformance
+        env:
+          LT_BIN: ${{ github.workspace }}/lt-bin/lt
+        run: bash scripts/conformance-c.sh
+      - name: build and run a C consumer
+        env:
+          LT_BIN: ${{ github.workspace }}/lt-bin/lt
+        run: bash scripts/example-c.sh
+
   conformance-full:
     name: conformance (${{ matrix.target }})
-    # The extra targets only run on main; PRs get TypeScript above. A job-level
-    # `if` cannot read `matrix`, so this is a separate job.
+    # Python and Go also run on main; PRs get TypeScript and C above.
     if: github.event_name == 'push'
     needs: build-lt
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        target: [py, go, c]
+        target: [py, go]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

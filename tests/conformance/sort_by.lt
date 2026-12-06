@@ -12,6 +12,10 @@ package sort_by {
     ord.cmp(a, b)
   }
 
+  test "sort_by supports string keys" {
+    expect.eq(["bb", "a", "ccc"].sort_by(fn(s) => s), ["a", "bb", "ccc"])
+  }
+
   test "sort_by sorts on the key" {
     let people = [Person(name: "b", age: 30), Person(name: "a", age: 20)]
     expect.eq(by_age(people).map(fn(p) => p.name), ["a", "b"])

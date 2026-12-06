@@ -39,6 +39,24 @@ and returned by value. `Option`/`Result`/enum types are monomorphized: each
 concrete instantiation gets its own C type and its own equality, ordering, and
 display functions.
 
+## Contract names and ownership
+
+`api` declarations keep their stable names (`shop_Book`, `shop_parse`).
+Everything else, including an `export` without `api`, is prefixed
+`Lt_<package>_<name>` so it is not mistaken for the contract. Structural types
+keep generated names such as `Lt_o_n_shop_Book` for `Option<Book>`; the mangle
+is deterministic per type.
+
+Values that allocate strings or containers are arena-backed. They stay valid
+until `lt_arena_reset()`; call it between independent batches and only after
+the previous batch has been consumed. The arena is per thread, so separate
+threads do not share lifetimes. `examples/c/consumer.c` shows the rule from a
+plain C program:
+
+```sh
+bash scripts/example-c.sh
+```
+
 ## Running conformance
 
 ```sh
