@@ -1,11 +1,13 @@
-# Lingua Tungga — Language Specification v2.4
+# Lingua Tungga — Language Specification v2.5
 
-Status: **v2.4 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+Status: **v2.5 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
 fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 0.9.0: package-addressed imports scoped to a package block, and several packages
 per file. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api
-types and a thread-local arena for runtime values. The source of truth for the import design is in
+types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0:
+idiomatic Rust for non-`api` declarations, `#[repr(C)]` tag-plus-union shapes
+for `api`, native generics, and a plain C caller over the generated staticlib. The source of truth for the import design is in
 [`import-v3.md`](./import-v3.md); the rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
 changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
@@ -32,8 +34,8 @@ bounded data without a runtime collection.
 
 ## 1. Scope
 
-Lingua Tungga is a pure logic language compiled into TypeScript, Python,
-and Go libraries.
+Lingua Tungga is a pure logic language compiled into TypeScript, Python, Go,
+C, and Rust libraries.
 
 **What exists in v2**
 
@@ -784,7 +786,7 @@ utils = { path = "../utils" }
 ## 14. Test
 
 - `lt test -t <target>` generates native test files and then runs them: `vitest`, `pytest`,
-  `go test`. For TypeScript, `lt test -t ts ... --run` runs `vitest`; without `--run`
+  `go test`; Rust uses `cargo test`. For TypeScript, `lt test -t ts ... --run` runs `vitest`; without `--run`
   it only emits.
 - `test` declarations are not emitted into the library package (`lt build`); only `lt test`
   produces test files.
@@ -837,7 +839,9 @@ as normal flow.
   `camelCase` for TypeScript).
 - **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
   `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
-  `Lt_<package>_<name>` for both non-api exports and private declarations. Private declarations
+  `Lt_<package>_<name>` for both non-api exports and private declarations, while Rust
+  keeps ordinary Rust item names for non-api declarations and package-prefixed
+  `extern "C"` symbols for `api`. Private declarations
   use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). Generated
   Go helper types for `Option`/`Result` in contract positions are named from the package, never
   from a build-order index.
@@ -846,9 +850,11 @@ as normal flow.
   types. In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
   signatures contain no `lt.Variant`, `lt.List`, or `[]any`. C emits plain structs, tag-plus-payload
   enums, array wrapper structs, and tagged `Option`/`Result` structs, with no `lt_list`/`lt_map` in
-  an `api` signature. TS and Python have no ABI and emit their host shapes.
+  an `api` signature. Rust emits idiomatic types for non-api declarations and the same
+  plain shapes for `api`, with `#[no_mangle] extern "C"` functions. TS and Python have no
+  ABI and emit their host shapes.
 - Every output tree has one runtime (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`,
-  `lt_runtime.c` plus `lt_api.h`).
+  `lt_runtime.c` plus `lt_api.h`, or the inline `lt` module in the Rust crate).
 - Type & construction mapping table: see [PLAN.md §5](../PLAN.md).
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.
   Canonical formatter: `lt fmt`.

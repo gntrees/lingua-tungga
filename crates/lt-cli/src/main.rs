@@ -61,9 +61,9 @@ usage:
   lt check [--offline] <path>...  resolve imports and type check
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
-  lt build -t ts|py|go|c [--offline] <entry>  compile to a package (default out/<target>)
+  lt build -t ts|py|go|c|rs [--offline] <entry>  compile to a package (default out/<target>)
   lt api [--offline] <entry>     print the `api` surface manifest as JSON
-  lt test -t ts|py|go|c [--offline] <entry>...  emit + run the conformance suite
+  lt test -t ts|py|go|c|rs [--offline] <entry>...  emit + run the conformance suite
                                (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
   lt add <key> --git <url> --version <req> [--root <dir>]
@@ -280,6 +280,10 @@ fn emitted_files(
                 .map(|file| (file.path, file.contents))
                 .collect()
         }
+        "rs" => lt_emit_rs::emit_package(ir)
+            .into_iter()
+            .map(|file| (file.path, file.contents))
+            .collect(),
         _ => return None,
     };
     if with_usage {
@@ -468,8 +472,8 @@ fn cmd_test(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c");
+    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
         return 2;
     }
     if entries.is_empty() {
@@ -507,13 +511,31 @@ fn cmd_test(args: &[String]) -> i32 {
             "ts" => format!("cd {} && npm install && npm test", out_dir.display()),
             "py" => format!("cd {} && pytest", out_dir.display()),
             "c" => format!(
-                "cd {} && cc -std=c11 -I. tests.c lt_runtime.c gen/*/*.c -lm -o tests && ./tests",
+                "cd {} && cc -std=c11 -I. *.c -lm -o tests && ./tests",
                 out_dir.display()
             ),
+            "rs" => format!("cd {} && cargo test", out_dir.display()),
             _ => format!("cd {} && go test ./...", out_dir.display()),
         };
         println!("run with: {hint}");
         return 0;
+    }
+
+    if target == "rs" {
+        let manifest = out_dir.join("Cargo.toml");
+        return match std::process::Command::new("cargo")
+            .arg("test")
+            .arg("--manifest-path")
+            .arg(&manifest)
+            .status()
+        {
+            Ok(status) if status.success() => 0,
+            Ok(_) => 1,
+            Err(error) => {
+                eprintln!("lt: cannot run cargo test ({error})");
+                1
+            }
+        };
     }
 
     if target == "c" {
@@ -797,8 +819,8 @@ fn cmd_build(args: &[String]) -> i32 {
         index += 1;
     }
 
-    if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c");
+    if !matches!(target.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c, rs");
         return 2;
     }
 

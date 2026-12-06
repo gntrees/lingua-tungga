@@ -1,0 +1,2551 @@
+//! Rust emitter.
+//!
+//! Non-`api` declarations use idiomatic Rust: structs/enums with derives, `Vec`,
+//! `BTreeMap`, `BTreeSet`, `Option`, `Result`, and `Box<dyn Fn>`. `api`
+//! declarations use the C-compatible shape (`#[repr(C)]`, explicit tag+union)
+//! so a plain C caller can link the generated staticlib.
+
+use std::path::PathBuf;
+
+use lt_hir::{ModuleId, Ty, TypeName};
+use lt_ir::*;
+
+pub const RUNTIME: &str = include_str!("../../../runtimes/rs/lt.rs");
+
+#[derive(Debug, Clone)]
+pub struct EmittedFile {
+    pub path: PathBuf,
+    pub contents: String,
+}
+
+pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
+    let mut emitter = Emitter {
+        program,
+        current: 0,
+        plain: false,
+        vars: std::collections::HashMap::new(),
+    };
+    emitter.run()
+}
+
+pub fn emit_tests(_program: &IrProgram) -> Vec<EmittedFile> {
+    Vec::new()
+}
+
+pub fn emit_usage(_program: &IrProgram) -> Vec<EmittedFile> {
+    Vec::new()
+}
+
+/* --- names ------------------------------------------------------------- */
+
+fn sanitize(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    out
+}
+
+fn is_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+    )
+}
+
+fn ident(name: &str) -> String {
+    let name = sanitize(name);
+    if !is_keyword(&name) {
+        return name;
+    }
+    if matches!(name.as_str(), "self" | "Self" | "super" | "crate") {
+        format!("{name}_")
+    } else {
+        format!("r#{name}")
+    }
+}
+
+fn type_ident(name: &str) -> String {
+    let name = sanitize(name);
+    if name.is_empty() {
+        "Type".to_string()
+    } else {
+        name
+    }
+}
+
+fn package_name(module: &IrModule) -> String {
+    module
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&module.name)
+        .to_string()
+}
+
+fn package_of(program: &IrProgram, module: ModuleId) -> String {
+    program
+        .modules
+        .iter()
+        .find(|m| m.id == module)
+        .map(package_name)
+        .unwrap_or_else(|| format!("m{module}"))
+}
+
+fn rust_string(value: &str) -> String {
+    format!("{value:?}")
+}
+
+fn float_literal(value: f64) -> String {
+    if value.is_nan() {
+        "f64::NAN".to_string()
+    } else if value.is_infinite() {
+        if value > 0.0 {
+            "f64::INFINITY".to_string()
+        } else {
+            "f64::NEG_INFINITY".to_string()
+        }
+    } else {
+        let text = format!("{value:?}");
+        if text.contains('.') || text.contains('e') || text.contains('E') {
+            format!("{text}f64")
+        } else {
+            format!("{text}.0f64")
+        }
+    }
+}
+
+fn int_literal(value: i64) -> String {
+    if value == i64::MIN {
+        "i64::MIN".to_string()
+    } else {
+        format!("{value}i64")
+    }
+}
+
+impl<'a> Emitter<'a> {
+    fn mangle_ty(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "i".to_string(),
+            Ty::Float => "f".to_string(),
+            Ty::Bool => "b".to_string(),
+            Ty::Str => "s".to_string(),
+            Ty::Unit => "u".to_string(),
+            Ty::List(inner) => format!("l_{}", self.mangle_ty(inner)),
+            Ty::Map(key, value) => format!("m_{}_{}", self.mangle_ty(key), self.mangle_ty(value)),
+            Ty::Set(inner) => format!("st_{}", self.mangle_ty(inner)),
+            Ty::Dict(inner) => format!("d_{}", self.mangle_ty(inner)),
+            Ty::Array(inner, dims) => {
+                let mut out = format!("a_{}", self.mangle_ty(inner));
+                for dim in dims {
+                    out.push('_');
+                    out.push_str(&dim.to_string());
+                }
+                out
+            }
+            Ty::Option(inner) => format!("o_{}", self.mangle_ty(inner)),
+            Ty::Result(ok, err) => format!("r_{}_{}", self.mangle_ty(ok), self.mangle_ty(err)),
+            Ty::Fn(params, ret) => {
+                let mut out = String::from("fn_");
+                for param in params {
+                    out.push_str(&self.mangle_ty(param));
+                    out.push('_');
+                }
+                out.push_str(&self.mangle_ty(ret));
+                out
+            }
+            Ty::Named(name, args) => {
+                let package = package_of(self.program, name.module);
+                let mut out = format!("n_{}_{}", sanitize(&package), sanitize(&name.name));
+                for arg in args {
+                    out.push('_');
+                    out.push_str(&self.mangle_ty(arg));
+                }
+                out
+            }
+            Ty::Generic(name) => format!("g_{}", sanitize(name)),
+            Ty::Var(_) => "v".to_string(),
+            Ty::Error => "e".to_string(),
+        }
+    }
+}
+
+/* --- emitter ----------------------------------------------------------- */
+
+struct Emitter<'a> {
+    program: &'a IrProgram,
+    current: ModuleId,
+    plain: bool,
+    vars: std::collections::HashMap<String, Ty>,
+}
+
+impl<'a> Emitter<'a> {
+    fn run(&mut self) -> Vec<EmittedFile> {
+        let mut out = String::new();
+        out.push_str("// Generated by Lingua Tungga. Do not edit by hand.\n");
+        out.push_str("#![allow(dead_code, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_imports, unused_parens, unreachable_patterns, unused_assignments, non_shorthand_field_patterns, clippy::all)]\n\n");
+        out.push_str("pub mod lt {\n");
+        out.push_str(RUNTIME);
+        out.push_str("\n}\n\n");
+        out.push_str(&self.api_root());
+        for module in &self.program.modules {
+            self.current = module.id;
+            out.push_str(&self.module(module));
+        }
+        let has_api = self
+            .program
+            .modules
+            .iter()
+            .any(|m| m.structs.iter().any(|s| s.is_api) || m.enums.iter().any(|e| e.is_api));
+        let mut files = vec![EmittedFile {
+            path: PathBuf::from("Cargo.toml"),
+            contents: cargo_toml(has_api),
+        }];
+        files.push(EmittedFile {
+            path: PathBuf::from("src/lib.rs"),
+            contents: out,
+        });
+        if has_api {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_api.h"),
+                contents: self.api_header(),
+            });
+        }
+        files
+    }
+
+    /* --- modules ------------------------------------------------------- */
+
+    fn module(&mut self, module: &IrModule) -> String {
+        let mut out = String::new();
+        let name = ident(&package_name(module));
+        out.push_str(&format!("pub mod {name} {{\n"));
+        out.push_str("    use crate::lt::{LtDict, LtDisp};\n");
+        out.push_str("    use std::cmp::Ordering as CmpOrdering;\n");
+        out.push_str("    use std::collections::{BTreeMap, BTreeSet};\n\n");
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                out.push_str(&self.struct_decl(module, strukt));
+            }
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                out.push_str(&self.enum_decl(module, enumeration));
+            }
+        }
+        for strukt in &module.structs {
+            if !strukt.is_api {
+                out.push_str(&self.struct_impls(module, strukt));
+            }
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_api {
+                out.push_str(&self.enum_impls(module, enumeration));
+            }
+        }
+        for (index, binding) in module.bindings.iter().enumerate() {
+            out.push_str(&self.binding(module, binding, index));
+        }
+        for function in &module.functions {
+            if !function.is_api {
+                out.push_str(&self.function(module, function, false));
+            }
+        }
+        if module.name == "value" {
+            out.push_str(&self.json_module());
+        }
+        if !module.tests.is_empty() {
+            out.push_str(&self.tests_module(module));
+        }
+        out.push_str("}\n\n");
+        out
+    }
+
+    /* --- type references ----------------------------------------------- */
+
+    fn is_api_named(&self, name: &TypeName) -> bool {
+        self.program
+            .modules
+            .iter()
+            .find(|m| m.id == name.module)
+            .map(|m| {
+                m.structs
+                    .iter()
+                    .find(|s| s.name == name.name)
+                    .map(|s| s.is_api)
+                    .or_else(|| {
+                        m.enums
+                            .iter()
+                            .find(|e| e.name == name.name)
+                            .map(|e| e.is_api)
+                    })
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false)
+    }
+
+    fn type_ctor(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Named(name, _) => {
+                if self.is_api_named(name) {
+                    format!("crate::{}", self.plain_name(ty))
+                } else {
+                    let module = if name.module == self.current {
+                        String::new()
+                    } else {
+                        format!("crate::{}::", ident(&package_of(self.program, name.module)))
+                    };
+                    format!("{module}{}", type_ident(&name.name))
+                }
+            }
+            _ => self.ty(ty, false),
+        }
+    }
+
+    fn plain_name(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Named(name, _) => {
+                format!(
+                    "{}_{}",
+                    sanitize(&package_of(self.program, name.module)),
+                    type_ident(&name.name)
+                )
+            }
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit => self.ty(ty, false),
+            Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => {
+                format!("Lt_{}", self.mangle_ty(ty))
+            }
+            _ => "()".to_string(),
+        }
+    }
+
+    fn ty(&self, ty: &Ty, plain: bool) -> String {
+        match ty {
+            Ty::Int => "i64".to_string(),
+            Ty::Float => "f64".to_string(),
+            Ty::Bool => "bool".to_string(),
+            Ty::Str => {
+                if plain {
+                    "crate::LtStr".to_string()
+                } else {
+                    "String".to_string()
+                }
+            }
+            Ty::Unit => "()".to_string(),
+            Ty::List(inner) => format!("Vec<{}>", self.ty(inner, plain)),
+            Ty::Map(key, value) => format!(
+                "BTreeMap<{}, {}>",
+                self.ty(key, plain),
+                self.ty(value, plain)
+            ),
+            Ty::Set(inner) => format!("BTreeSet<{}>", self.ty(inner, plain)),
+            Ty::Dict(value) => format!("crate::lt::LtDict<{}>", self.ty(value, plain)),
+            Ty::Array(inner, dims) => {
+                if plain {
+                    self.plain_name(ty)
+                } else {
+                    let mut out = self.ty(inner, plain);
+                    for dim in dims.iter().rev() {
+                        out = format!("[{out}; {dim}]");
+                    }
+                    out
+                }
+            }
+            Ty::Option(inner) => {
+                if plain {
+                    self.plain_name(ty)
+                } else {
+                    format!("Option<{}>", self.ty(inner, plain))
+                }
+            }
+            Ty::Result(ok, err) => {
+                if plain {
+                    self.plain_name(ty)
+                } else {
+                    format!("Result<{}, {}>", self.ty(ok, plain), self.ty(err, plain))
+                }
+            }
+            Ty::Fn(params, ret) => {
+                let args = params
+                    .iter()
+                    .map(|p| self.ty(p, plain))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("Box<dyn Fn({args}) -> {}>", self.ty(ret, plain))
+            }
+            Ty::Named(name, args) => {
+                let root = if self.is_api_named(name) {
+                    format!("crate::{}", self.plain_name(ty))
+                } else {
+                    let module = if name.module == self.current {
+                        String::new()
+                    } else {
+                        format!("crate::{}::", ident(&package_of(self.program, name.module)))
+                    };
+                    format!("{module}{}", type_ident(&name.name))
+                };
+                if args.is_empty() {
+                    root
+                } else {
+                    let args = args
+                        .iter()
+                        .map(|a| self.ty(a, plain))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{root}<{args}>")
+                }
+            }
+            Ty::Generic(name) => ident(name),
+            Ty::Var(_) | Ty::Error => "()".to_string(),
+        }
+    }
+
+    fn generics(&self, generics: &[String]) -> String {
+        if generics.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<{}>",
+                generics
+                    .iter()
+                    .map(|g| ident(g))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+    }
+
+    fn bounds(&self, generics: &[String], trait_name: &str) -> String {
+        if generics.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "<{}>",
+                generics
+                    .iter()
+                    .map(|g| format!("{}: {}", ident(g), trait_name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        }
+    }
+
+    /* --- idiomatic declarations --------------------------------------- */
+
+    fn struct_decl(&self, _module: &IrModule, strukt: &IrStruct) -> String {
+        let generics = self.generics(&strukt.generics);
+        let mut out = String::from("    #[derive(Clone, PartialEq, Debug)]\n");
+        out.push_str(&format!(
+            "    pub struct {}{generics} {{\n",
+            type_ident(&strukt.name)
+        ));
+        for f in &strukt.fields {
+            out.push_str(&format!(
+                "        pub {}: {},\n",
+                ident(&f.name),
+                self.ty(&f.ty, false)
+            ));
+        }
+        out.push_str("    }\n\n");
+        out
+    }
+
+    fn enum_decl(&self, _module: &IrModule, enumeration: &IrEnum) -> String {
+        let generics = self.generics(&enumeration.generics);
+        let mut out = String::from("    #[derive(Clone, PartialEq, Debug)]\n");
+        out.push_str(&format!(
+            "    pub enum {}{generics} {{\n",
+            type_ident(&enumeration.name)
+        ));
+        for variant in &enumeration.variants {
+            if variant.payload.is_empty() {
+                out.push_str(&format!("        {},\n", type_ident(&variant.name)));
+            } else {
+                let payload = variant
+                    .payload
+                    .iter()
+                    .map(|p| self.ty(p, false))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!(
+                    "        {}({payload}),\n",
+                    type_ident(&variant.name)
+                ));
+            }
+        }
+        out.push_str("    }\n\n");
+        out
+    }
+
+    fn struct_impls(&self, _module: &IrModule, strukt: &IrStruct) -> String {
+        let name = type_ident(&strukt.name);
+        let generics = self.generics(&strukt.generics);
+        let disp_bounds = self.bounds(&strukt.generics, "LtDisp");
+        let cmp_bounds = self.bounds(&strukt.generics, "PartialOrd + Eq");
+        let eq_bounds = self.bounds(&strukt.generics, "Eq");
+        let mut out = String::new();
+
+        out.push_str(&format!(
+            "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            let mut out = String::new();\n            out.push_str({});\n",
+            rust_string(&format!("{name}("))
+        ));
+        for (index, f) in strukt.fields.iter().enumerate() {
+            if index > 0 {
+                out.push_str("            out.push_str(\", \");\n");
+            }
+            out.push_str(&format!(
+                "            out.push_str({});\n            out.push_str(&self.{}.lt_disp());\n",
+                rust_string(&format!("{}: ", f.name)),
+                ident(&f.name)
+            ));
+        }
+        out.push_str("            out.push(')');\n            out\n        }\n    }\n\n");
+
+        out.push_str(&format!(
+            "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n"
+        ));
+        for f in &strukt.fields {
+            let cmp = self.cmp_expr(
+                &f.ty,
+                &format!("self.{}", ident(&f.name)),
+                &format!("other.{}", ident(&f.name)),
+            );
+            out.push_str(&format!(
+                "            let step = {cmp};\n            if step != CmpOrdering::Equal {{ return step; }}\n"
+            ));
+        }
+        out.push_str("            CmpOrdering::Equal\n        }\n    }\n\n");
+        out
+    }
+
+    fn enum_impls(&self, _module: &IrModule, enumeration: &IrEnum) -> String {
+        let name = type_ident(&enumeration.name);
+        let generics = self.generics(&enumeration.generics);
+        let disp_bounds = self.bounds(&enumeration.generics, "LtDisp");
+        let cmp_bounds = self.bounds(&enumeration.generics, "PartialOrd + Eq");
+        let eq_bounds = self.bounds(&enumeration.generics, "Eq");
+        let mut out = String::new();
+
+        out.push_str(&format!(
+            "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            match self {{\n"
+        ));
+        for variant in &enumeration.variants {
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "                {name}::{} => {}.to_string(),\n",
+                    type_ident(&variant.name),
+                    rust_string(&format!("{name}.{}", variant.name))
+                ));
+            } else {
+                let binds: Vec<String> = (0..variant.payload.len())
+                    .map(|i| format!("v{i}"))
+                    .collect();
+                let placeholders = vec!["{}"; variant.payload.len()].join(", ");
+                out.push_str(&format!(
+                    "                {name}::{}({}) => format!({}, {}),\n",
+                    type_ident(&variant.name),
+                    binds.join(", "),
+                    rust_string(&format!("{name}.{}({placeholders})", variant.name)),
+                    binds
+                        .iter()
+                        .map(|b| format!("{b}.lt_disp()"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ));
+            }
+        }
+        out.push_str("            }\n        }\n    }\n\n");
+
+        out.push_str(&format!(
+            "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            let rank = |value: &Self| -> usize {{ match value {{\n"
+        ));
+        for (index, variant) in enumeration.variants.iter().enumerate() {
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "                    {name}::{} => {index},\n",
+                    type_ident(&variant.name)
+                ));
+            } else {
+                out.push_str(&format!(
+                    "                    {name}::{}(..) => {index},\n",
+                    type_ident(&variant.name)
+                ));
+            }
+        }
+        out.push_str("            } };\n            let step = rank(self).cmp(&rank(other));\n            if step != CmpOrdering::Equal { return step; }\n            match (self, other) {\n");
+        for variant in &enumeration.variants {
+            if variant.payload.is_empty() {
+                continue;
+            }
+            let binds_a: Vec<String> = (0..variant.payload.len())
+                .map(|i| format!("a{i}"))
+                .collect();
+            let binds_b: Vec<String> = (0..variant.payload.len())
+                .map(|i| format!("b{i}"))
+                .collect();
+            let body = variant
+                .payload
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| {
+                    format!(
+                        "{{ let step = {}; if step != CmpOrdering::Equal {{ return step; }} }}",
+                        self.cmp_expr(ty, &format!("a{i}"), &format!("b{i}"))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+            out.push_str(&format!(
+                "                ({name}::{}({}), {name}::{}({})) => {{ {body} CmpOrdering::Equal }}\n",
+                type_ident(&variant.name),
+                binds_a.join(", "),
+                type_ident(&variant.name),
+                binds_b.join(", ")
+            ));
+        }
+        out.push_str(
+            "                _ => CmpOrdering::Equal,\n            }\n        }\n    }\n\n",
+        );
+        out
+    }
+
+    fn cmp_expr(&self, ty: &Ty, left: &str, right: &str) -> String {
+        match ty {
+            Ty::Int | Ty::Bool | Ty::Str => format!("{left}.cmp(&{right})"),
+            Ty::Float => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
+            _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
+        }
+    }
+
+    /* --- bindings, functions, tests ------------------------------------ */
+
+    fn binding(&mut self, _module: &IrModule, binding: &IrBinding, _index: usize) -> String {
+        let name = format!("bind_{}", ident(&binding.name));
+        let ret = self.ty(&binding.ty, false);
+        let body = self.expr(&binding.value, false);
+        format!("    pub fn {name}() -> {ret} {{\n        {body}\n    }}\n\n")
+    }
+
+    fn function(&mut self, module: &IrModule, function: &IrFn, api: bool) -> String {
+        self.current = module.id;
+        self.plain = api;
+        self.vars.clear();
+        for param in &function.params {
+            self.vars.insert(param.name.clone(), param.ty.clone());
+        }
+        let mut out = String::new();
+        let name = if api {
+            format!(
+                "{}_{}",
+                sanitize(&package_of(self.program, module.id)),
+                ident(&function.name)
+            )
+        } else {
+            ident(&function.name)
+        };
+        let generics = self.generics(&function.generics);
+        let ret = self.ty(&function.ret, api);
+        let params = function
+            .params
+            .iter()
+            .map(|p| format!("{}: {}", ident(&p.name), self.ty(&p.ty, api)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if api {
+            out.push_str("    #[no_mangle]\n    pub extern \"C\" ");
+        } else {
+            out.push_str("    pub ");
+        }
+        out.push_str(&format!("fn {name}{generics}({params}) -> {ret} {{\n"));
+        out.push_str(&self.block_return(&function.body, api));
+        out.push_str("    }\n\n");
+        self.plain = false;
+        out
+    }
+
+    fn tests_module(&mut self, module: &IrModule) -> String {
+        let mut out = String::from("    #[cfg(test)]\n    mod tests {\n        use super::*;\n        use crate::lt::LtDisp;\n\n");
+        for (index, test) in module.tests.iter().enumerate() {
+            self.current = module.id;
+            self.plain = false;
+            out.push_str(&format!("        #[test]\n        fn test_{index}() {{\n"));
+            out.push_str(&self.block_return(&test.body, false));
+            out.push_str("        }\n\n");
+        }
+        out.push_str("    }\n\n");
+        out
+    }
+
+    /* --- statements ---------------------------------------------------- */
+
+    fn block_return(&mut self, block: &IrBlock, plain: bool) -> String {
+        let mut out = String::new();
+        let count = block.stmts.len();
+        for (index, stmt) in block.stmts.iter().enumerate() {
+            let last = index + 1 == count;
+            out.push_str(&self.stmt(stmt, last, plain));
+        }
+        if block.stmts.is_empty() && !matches!(block.ty, Ty::Unit) {
+            out.push_str("        unreachable!()\n");
+        }
+        out
+    }
+
+    fn block_expr(&mut self, block: &IrBlock, plain: bool) -> String {
+        let mut out = String::from("{\n");
+        let count = block.stmts.len();
+        for (index, stmt) in block.stmts.iter().enumerate() {
+            let last = index + 1 == count;
+            if last {
+                if let IrStmt::Expr(expr) = stmt {
+                    if !matches!(block.ty, Ty::Unit) && !is_void_expr(expr) {
+                        let code = self.expr(expr, plain);
+                        out.push_str(&format!("        {code}\n"));
+                        continue;
+                    }
+                }
+            }
+            out.push_str(&self.stmt(stmt, false, plain));
+        }
+        out.push('}');
+        out
+    }
+
+    fn stmt(&mut self, stmt: &IrStmt, last: bool, plain: bool) -> String {
+        match stmt {
+            IrStmt::Let {
+                name, ty, value, ..
+            } => {
+                let value = self.expr(value, plain);
+                self.vars.insert(name.clone(), ty.clone());
+                format!(
+                    "        let mut {}: {} = {value};\n",
+                    ident(name),
+                    self.ty(ty, plain)
+                )
+            }
+            IrStmt::Assign { name, value } => {
+                let value = self.expr(value, plain);
+                format!("        {} = {value};\n", ident(name))
+            }
+            IrStmt::Return(value) => match value {
+                Some(value) => {
+                    let value = self.expr(value, plain);
+                    format!("        return {value};\n")
+                }
+                None => "        return;\n".to_string(),
+            },
+            IrStmt::Break => "        break;\n".to_string(),
+            IrStmt::Continue => "        continue;\n".to_string(),
+            IrStmt::Expr(expr) => {
+                let code = self.expr(expr, plain);
+                if last && !matches!(self.expr_ty(expr), Ty::Unit) && !is_void_expr(expr) {
+                    format!("        return {code};\n")
+                } else if is_void_expr(expr) {
+                    format!("        {code};\n")
+                } else {
+                    format!("        let _ = {code};\n")
+                }
+            }
+            IrStmt::For {
+                var,
+                ty,
+                iter,
+                body,
+                ..
+            } => {
+                let source = self.for_source(iter, plain);
+                self.vars.insert(var.clone(), ty.clone());
+                let mut out = format!("        for {} in {source} {{\n", ident(var));
+                out.push_str(&self.block_inner(body, plain));
+                out.push_str("        }\n");
+                out
+            }
+            IrStmt::While { cond, body } => {
+                let cond = self.expr(cond, plain);
+                let mut out = format!("        while {cond} {{\n");
+                out.push_str(&self.block_inner(body, plain));
+                out.push_str("        }\n");
+                out
+            }
+        }
+    }
+
+    fn block_inner(&mut self, block: &IrBlock, plain: bool) -> String {
+        let mut out = String::new();
+        for stmt in &block.stmts {
+            out.push_str(&self.stmt(stmt, false, plain));
+        }
+        out
+    }
+
+    fn for_source(&mut self, iter: &IrExpr, plain: bool) -> String {
+        let ty = self.expr_ty(iter);
+        let code = self.expr(iter, plain);
+        match ty {
+            Ty::List(_) | Ty::Set(_) | Ty::Array(..) => format!("({code}).iter().cloned()"),
+            Ty::Map(_, _) => format!("({code}).keys().cloned()"),
+            Ty::Dict(_) => format!("({code}).keys()"),
+            Ty::Str => format!("({code}).chars().map(String::from)"),
+            _ => format!("({code}).iter().cloned()"),
+        }
+    }
+
+    /* --- expressions --------------------------------------------------- */
+
+    fn expr_ty(&self, expr: &IrExpr) -> Ty {
+        match expr {
+            IrExpr::Int(_) => Ty::Int,
+            IrExpr::Float(_) => Ty::Float,
+            IrExpr::Str(_) => Ty::Str,
+            IrExpr::Bool(_) => Ty::Bool,
+            IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
+            IrExpr::Template { .. } => Ty::Str,
+            IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
+            other => expr_ty_field(other),
+        }
+    }
+
+    fn expr(&mut self, expr: &IrExpr, plain: bool) -> String {
+        match expr {
+            IrExpr::Int(value) => int_literal(*value),
+            IrExpr::Float(value) => float_literal(*value),
+            IrExpr::Str(value) => {
+                if plain {
+                    let bytes = value.as_bytes();
+                    let escaped = bytes
+                        .iter()
+                        .map(|b| format!("\\x{b:02x}"))
+                        .collect::<String>();
+                    format!(
+                        "crate::LtStr {{ ptr: b\"{escaped}\".as_ptr(), len: {} }}",
+                        bytes.len()
+                    )
+                } else {
+                    format!("String::from({})", rust_string(value))
+                }
+            }
+            IrExpr::Bool(value) => value.to_string(),
+            IrExpr::Var(name) => {
+                let code = ident(name);
+                match self.vars.get(name) {
+                    Some(Ty::Fn(_, _)) | None => code,
+                    Some(Ty::Error) => code,
+                    Some(ty) if contains_generic(ty) => code,
+                    Some(_) => format!("{code}.clone()"),
+                }
+            }
+            IrExpr::BindingRef { module, name, .. } => {
+                let prefix = self.module_prefix(*module);
+                format!("{prefix}bind_{}()", ident(name))
+            }
+            IrExpr::List { items, ty } => self.list_literal(items, ty, plain),
+            IrExpr::DictLit { entries, .. } => {
+                let mut out = String::from("{ let mut dict = crate::lt::LtDict::new(); ");
+                for (key, value) in entries {
+                    let k = self.expr(key, plain);
+                    let v = self.expr(value, plain);
+                    out.push_str(&format!("dict = dict.insert({k}, {v}); "));
+                }
+                out.push_str("dict }");
+                out
+            }
+            IrExpr::EmptyCollection { ty } => match ty {
+                Ty::Map(_, _) => "BTreeMap::new()".to_string(),
+                Ty::Set(_) => "BTreeSet::new()".to_string(),
+                Ty::Dict(_) => "crate::lt::LtDict::new()".to_string(),
+                Ty::List(_) => "Vec::new()".to_string(),
+                _ => "Vec::new()".to_string(),
+            },
+            IrExpr::MapFrom { entries, .. } => {
+                let source = self.expr(entries, plain);
+                let entry_ty = match self.expr_ty(entries) {
+                    Ty::List(inner) => inner.as_ref().clone(),
+                    _ => Ty::Error,
+                };
+                let (first, second) = entry_fields(&entry_ty);
+                format!(
+                    "{{ let mut map = BTreeMap::new(); for entry in {source} {{ map.insert(entry.{}, entry.{}); }} map }}",
+                    ident(&first),
+                    ident(&second)
+                )
+            }
+            IrExpr::StructNew {
+                module,
+                strukt,
+                args,
+                ty,
+            } => {
+                let is_api = self.is_api_named(&TypeName {
+                    module: *module,
+                    name: strukt.clone(),
+                });
+                let name = if is_api {
+                    self.plain_name(ty)
+                } else {
+                    let prefix = self.module_prefix(*module);
+                    format!("{prefix}{}", type_ident(strukt))
+                };
+                let fields = args
+                    .iter()
+                    .map(|(field_name, value)| {
+                        format!("{}: {}", ident(field_name), self.expr(value, plain))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{name} {{ {fields} }}")
+            }
+            IrExpr::NewVariant {
+                target,
+                variant,
+                args,
+                ty,
+            } => self.new_variant(target, variant, args, ty, plain),
+            IrExpr::Field { base, name, .. } => {
+                let base = self.expr(base, plain);
+                format!("{}.{}", self.paren(base), ident(name))
+            }
+            IrExpr::Upcast { value, field, .. } => {
+                let value = self.expr(value, plain);
+                format!("{}.{}", self.paren(value), ident(field))
+            }
+            IrExpr::FnCall {
+                module, name, args, ..
+            } => {
+                let target = format!("{}{}", self.module_prefix(*module), ident(name));
+                let rendered = args
+                    .iter()
+                    .map(|arg| self.expr(arg, plain))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{target}({rendered})")
+            }
+            IrExpr::FnRef { module, name, .. } => {
+                let target = format!("{}{}", self.module_prefix(*module), ident(name));
+                format!("Box::new({target})")
+            }
+            IrExpr::CallValue { callee, args, .. } => {
+                let callee = self.expr(callee, plain);
+                let rendered = args
+                    .iter()
+                    .map(|arg| self.expr(arg, plain))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("({callee})({rendered})")
+            }
+            IrExpr::Lambda { params, body, .. } => self.lambda(params, body, plain),
+            IrExpr::Bin {
+                op,
+                lhs,
+                rhs,
+                ty: _,
+            } => {
+                let actual = self.expr_ty(lhs);
+                let left = self.expr(lhs, plain);
+                let right = self.expr(rhs, plain);
+                self.binary(*op, &left, &right, &actual)
+            }
+            IrExpr::Un { op, value, ty: _ } => {
+                let operand_ty = self.expr_ty(value);
+                let value = self.expr(value, plain);
+                match op {
+                    UnOp::Not => format!("(!({value}))"),
+                    UnOp::Neg => {
+                        if matches!(operand_ty, Ty::Int) {
+                            format!("({value}).wrapping_neg()")
+                        } else {
+                            format!("(-({value}))")
+                        }
+                    }
+                }
+            }
+            IrExpr::Builtin {
+                kind,
+                receiver,
+                recv_ty,
+                args,
+                ty,
+            } => self.builtin(*kind, receiver, recv_ty, args, ty, plain),
+            IrExpr::Math { name, args, .. } => {
+                let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+                match name.as_str() {
+                    "pi" => "std::f64::consts::PI".to_string(),
+                    "abs" => format!("({}).abs()", rendered[0]),
+                    "floor" => format!("({}).floor()", rendered[0]),
+                    "ceil" => format!("({}).ceil()", rendered[0]),
+                    "round" => format!("({}).round()", rendered[0]),
+                    "sqrt" => format!("({}).sqrt()", rendered[0]),
+                    "pow" => format!("({}).powf({})", rendered[0], rendered[1]),
+                    "min" => format!("({}).min({})", rendered[0], rendered[1]),
+                    "max" => format!("({}).max({})", rendered[0], rendered[1]),
+                    _ => "0.0".to_string(),
+                }
+            }
+            IrExpr::Expect { name, args, .. } => {
+                let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+                match name.as_str() {
+                    "true" => format!("assert!({})", rendered[0]),
+                    "false" => format!("assert!(!({}))", rendered[0]),
+                    "eq" => format!("assert_eq!({}, {})", rendered[0], rendered[1]),
+                    "not_equal" => format!("assert_ne!({}, {})", rendered[0], rendered[1]),
+                    other => format!("panic!(\"unknown expect {other}\")"),
+                }
+            }
+            IrExpr::Print { value } => {
+                let value = self.expr(value, plain);
+                format!("println!(\"{{}}\", {}.lt_disp())", value)
+            }
+            IrExpr::ToStr { value, .. } => {
+                let value = self.expr(value, plain);
+                format!("{}.lt_disp()", self.paren(value))
+            }
+            IrExpr::Template { parts, exprs } => {
+                let mut out = String::from("{ let mut __text = String::new(); ");
+                for (index, part) in parts.iter().enumerate() {
+                    if !part.is_empty() {
+                        out.push_str(&format!("__text.push_str({}); ", rust_string(part)));
+                    }
+                    if let Some(inner) = exprs.get(index) {
+                        let value = self.expr(inner, plain);
+                        out.push_str(&format!(
+                            "__text.push_str(&{}.lt_disp()); ",
+                            self.paren(value)
+                        ));
+                    }
+                }
+                out.push_str("__text }");
+                out
+            }
+            IrExpr::Try {
+                value, source_ty, ..
+            } => {
+                let value = self.expr(value, plain);
+                match source_ty {
+                    Ty::Option(_) => format!(
+                        "match {value} {{ Some(__value) => __value, None => return None }}"
+                    ),
+                    Ty::Result(_, _) => format!(
+                        "match {value} {{ Ok(__value) => __value, Err(__error) => return Err(__error) }}"
+                    ),
+                    _ => value,
+                }
+            }
+            IrExpr::If {
+                cond,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                let cond = self.expr(cond, plain);
+                let then = self.block_expr(then_block, plain);
+                match else_branch {
+                    None => format!("if {cond} {then}"),
+                    Some(IrElse::Block(block)) => {
+                        format!("if {cond} {then} else {}", self.block_expr(block, plain))
+                    }
+                    Some(IrElse::If(inner)) => {
+                        format!("if {cond} {then} else {}", self.expr(inner, plain))
+                    }
+                }
+            }
+            IrExpr::Match {
+                scrutinee, arms, ..
+            } => {
+                let scrut_ty = self.expr_ty(scrutinee);
+                let scrutinee = self.expr(scrutinee, plain);
+                let mut out = format!("match {scrutinee} {{\n");
+                for arm in arms {
+                    let pattern = self.pattern(&arm.pattern, &scrut_ty, plain);
+                    let guard = arm
+                        .guard
+                        .as_ref()
+                        .map(|guard| format!(" if {}", self.expr(guard, plain)))
+                        .unwrap_or_default();
+                    let body = self.block_expr(&arm.body, plain);
+                    out.push_str(&format!("            {pattern}{guard} => {body},\n"));
+                }
+                out.push_str("        }");
+                out
+            }
+            IrExpr::OrdCmp {
+                left, right, ty, ..
+            } => {
+                let operand_ty = self.expr_ty(left);
+                let left = self.expr(left, plain);
+                let right = self.expr(right, plain);
+                let cmp = self.cmp_expr(&operand_ty, &left, &right);
+                format!(
+                    "match {cmp} {{ CmpOrdering::Less => {}, CmpOrdering::Equal => {}, CmpOrdering::Greater => {} }}",
+                    self.ordering_path(ty, "Less"),
+                    self.ordering_path(ty, "Equal"),
+                    self.ordering_path(ty, "Greater")
+                )
+            }
+            IrExpr::Json {
+                parse,
+                args,
+                prelude,
+                ..
+            } => {
+                let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+                let prefix = self.module_prefix(*prelude);
+                if *parse {
+                    format!("{prefix}json_parse({}.as_str())", rendered[0])
+                } else if rendered.len() > 1 {
+                    format!("{prefix}json_pretty(&{}, {})", rendered[0], rendered[1])
+                } else {
+                    format!("{prefix}json_stringify(&{})", rendered[0])
+                }
+            }
+        }
+    }
+
+    fn paren(&self, value: String) -> String {
+        if value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
+        {
+            value
+        } else {
+            format!("({value})")
+        }
+    }
+
+    fn module_prefix(&self, module: ModuleId) -> String {
+        if module == self.current {
+            String::new()
+        } else {
+            format!("crate::{}::", ident(&package_of(self.program, module)))
+        }
+    }
+
+    fn ordering_path(&self, ty: &Ty, variant: &str) -> String {
+        match ty {
+            Ty::Named(name, _) => {
+                let prefix = self.module_prefix(name.module);
+                if prefix.is_empty() {
+                    format!("{}::{variant}", type_ident(&name.name))
+                } else {
+                    format!("{prefix}{}::{variant}", type_ident(&name.name))
+                }
+            }
+            _ => format!("std::cmp::Ordering::{variant}"),
+        }
+    }
+
+    fn list_literal(&mut self, items: &[IrExpr], ty: &Ty, plain: bool) -> String {
+        let rendered: Vec<String> = items.iter().map(|item| self.expr(item, plain)).collect();
+        match ty {
+            Ty::Array(..) => format!("[{}]", rendered.join(", ")),
+            _ => format!("vec![{}]", rendered.join(", ")),
+        }
+    }
+
+    fn new_variant(
+        &mut self,
+        target: &VariantRef,
+        variant: &str,
+        args: &[IrExpr],
+        ty: &Ty,
+        plain: bool,
+    ) -> String {
+        if plain {
+            return self.plain_variant(target, variant, args, ty, plain);
+        }
+        let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+        match target {
+            VariantRef::Option => {
+                if variant == "Some" || variant == "some" {
+                    format!("Some({})", rendered[0])
+                } else {
+                    "None".to_string()
+                }
+            }
+            VariantRef::Result => {
+                if variant == "Ok" || variant == "ok" {
+                    format!("Ok({})", rendered[0])
+                } else {
+                    format!("Err({})", rendered[0])
+                }
+            }
+            VariantRef::Enum { module, name } => {
+                let prefix = self.module_prefix(*module);
+                if rendered.is_empty() {
+                    format!("{prefix}{}::{}", type_ident(name), type_ident(variant))
+                } else {
+                    format!(
+                        "{prefix}{}::{}({})",
+                        type_ident(name),
+                        type_ident(variant),
+                        rendered.join(", ")
+                    )
+                }
+            }
+        }
+    }
+
+    fn plain_variant(
+        &mut self,
+        target: &VariantRef,
+        variant: &str,
+        args: &[IrExpr],
+        ty: &Ty,
+        plain: bool,
+    ) -> String {
+        let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+        let name = self.plain_name(ty);
+        match target {
+            VariantRef::Option => {
+                if variant == "Some" || variant == "some" {
+                    format!("{name} {{ tag: 1, _pad: [0; 7], value: {} }}", rendered[0])
+                } else {
+                    format!(
+                        "{name} {{ tag: 0, _pad: [0; 7], value: {} }}",
+                        self.zero_plain(&option_inner(ty))
+                    )
+                }
+            }
+            VariantRef::Result => {
+                if variant == "Ok" || variant == "ok" {
+                    format!(
+                        "{name} {{ tag: 0, ok: {}, err: {} }}",
+                        rendered[0],
+                        self.zero_plain(&result_err(ty))
+                    )
+                } else {
+                    format!(
+                        "{name} {{ tag: 1, ok: {}, err: {} }}",
+                        self.zero_plain(&result_ok(ty)),
+                        rendered[0]
+                    )
+                }
+            }
+            VariantRef::Enum {
+                module,
+                name: enum_name,
+            } => {
+                let decl = self
+                    .program
+                    .modules
+                    .iter()
+                    .find(|m| m.id == *module)
+                    .and_then(|m| m.enums.iter().find(|e| &e.name == enum_name));
+                let (index, payload) = decl
+                    .and_then(|decl| {
+                        decl.variants
+                            .iter()
+                            .position(|v| v.name == variant)
+                            .map(|index| (index, decl.variants[index].payload.clone()))
+                    })
+                    .unwrap_or((0, Vec::new()));
+                let plain_name = self.plain_name(ty);
+                let union_name = format!("{plain_name}U");
+                if payload.is_empty() {
+                    format!("{plain_name} {{ tag: {index}, u: {union_name} {{ _dummy: 0 }} }}")
+                } else if payload.len() == 1 {
+                    format!(
+                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {} }} }}",
+                        type_ident(variant),
+                        rendered[0]
+                    )
+                } else {
+                    let fields = rendered
+                        .iter()
+                        .enumerate()
+                        .map(|(i, value)| format!("_v{i}: {value}"))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!(
+                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {plain_name}{}_{} {{ {fields} }} }} }}",
+                        type_ident(variant),
+                        type_ident(variant),
+                        ""
+                    )
+                }
+            }
+        }
+    }
+
+    fn zero_plain(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "0i64".to_string(),
+            Ty::Float => "0.0f64".to_string(),
+            Ty::Bool => "false".to_string(),
+            Ty::Str => "crate::LtStr { ptr: std::ptr::null(), len: 0 }".to_string(),
+            Ty::Named(..) | Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => {
+                format!("unsafe {{ std::mem::zeroed::<{}>() }}", self.ty(ty, true))
+            }
+            _ => "()".to_string(),
+        }
+    }
+
+    fn builtin(
+        &mut self,
+        kind: Builtin,
+        receiver: &IrExpr,
+        _recv_ty: &Ty,
+        args: &[IrExpr],
+        result_ty: &Ty,
+        plain: bool,
+    ) -> String {
+        let recv = self.expr(receiver, plain);
+        let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+        let arg = |index: usize| rendered.get(index).cloned().unwrap_or_default();
+        match kind {
+            Builtin::StrLen => format!("(({recv}).chars().count() as i64)"),
+            Builtin::StrTrim => format!("({recv}).trim().to_string()"),
+            Builtin::StrTrimIndent => format!("crate::lt::str_trim_indent(&{recv})"),
+            Builtin::StrLower => format!("({recv}).to_lowercase()"),
+            Builtin::StrUpper => format!("({recv}).to_uppercase()"),
+            Builtin::StrSplit => format!("crate::lt::str_split(&{recv}, &{})", arg(0)),
+            Builtin::StrStartsWith => format!("({recv}).starts_with(&{})", arg(0)),
+            Builtin::StrEndsWith => format!("({recv}).ends_with(&{})", arg(0)),
+            Builtin::StrContains => format!("({recv}).contains(&{})", arg(0)),
+            Builtin::StrReplace => format!("({recv}).replace(&{}, &{})", arg(0), arg(1)),
+            Builtin::StrSlice => format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1)),
+            Builtin::StrChars => format!("({recv}).chars().map(String::from).collect::<Vec<_>>()"),
+            Builtin::StrParseInt => format!("crate::lt::parse_i64(&{recv})"),
+            Builtin::StrParseFloat => format!("crate::lt::parse_f64(&{recv})"),
+            Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
+            Builtin::ListLen => format!("(({recv}).len() as i64)"),
+            Builtin::ArrayLen => format!("(({recv}).len() as i64)"),
+            Builtin::ListGet => format!(
+                "{{ let __v = {recv}; if {} >= 0 {{ __v.get({} as usize).cloned() }} else {{ None }} }}",
+                arg(0), arg(0)
+            ),
+            Builtin::ArrayGet => {
+                if plain {
+                    let option = self.plain_name(result_ty);
+                    let inner = option_inner(result_ty);
+                    let zero = self.zero_plain(&inner);
+                    format!(
+                        "{{ let __v = {recv}; if {} >= 0 && ({} as usize) < __v.v.len() {{ {option} {{ tag: 1, _pad: [0; 7], value: __v.v[{} as usize] }} }} else {{ {option} {{ tag: 0, _pad: [0; 7], value: {zero} }} }} }}",
+                        arg(0), arg(0), arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __v = {recv}; if {} >= 0 {{ __v.get({} as usize).cloned() }} else {{ None }} }}",
+                        arg(0), arg(0)
+                    )
+                }
+            }
+            Builtin::ListPush => format!("{{ let mut __v = ({recv}).clone(); __v.push({}); __v }}", arg(0)),
+            Builtin::ListPop => format!("{{ let mut __v = ({recv}).clone(); __v.pop() }}"),
+            Builtin::ListMap => format!(
+                "{{ let __f = {}; ({recv}).iter().cloned().map(|__x| __f(__x)).collect::<Vec<_>>() }}",
+                arg(0)
+            ),
+            Builtin::ListFilter => format!(
+                "{{ let __f = {}; ({recv}).iter().cloned().filter(|__x| __f(__x.clone())).collect::<Vec<_>>() }}",
+                arg(0)
+            ),
+            Builtin::ListFold => format!(
+                "{{ let __f = {}; ({recv}).iter().cloned().fold({}, |__a, __x| __f(__a, __x)) }}",
+                arg(1), arg(0)
+            ),
+            Builtin::ListAny => format!(
+                "{{ let __f = {}; ({recv}).iter().cloned().any(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+            Builtin::ListAll => format!(
+                "{{ let __f = {}; ({recv}).iter().cloned().all(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+            Builtin::ListSort => format!(
+                "{{ let mut __v = ({recv}).clone(); __v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(CmpOrdering::Equal)); __v }}"
+            ),
+            Builtin::ListSortBy => format!(
+                "{{ let __f = {}; let mut __v = ({recv}).clone(); __v.sort_by(|a, b| __f(a.clone()).partial_cmp(&__f(b.clone())).unwrap_or(CmpOrdering::Equal)); __v }}",
+                arg(0)
+            ),
+            Builtin::ListEnumerate => {
+                let entry = list_elem(result_ty);
+                let entry_ty = self.type_ctor(&entry);
+                let (first, second) = entry_fields(&entry);
+                format!(
+                    "({recv}).iter().cloned().enumerate().map(|(i, x)| {entry_ty} {{ {}: i as i64, {}: x }}).collect::<Vec<_>>()",
+                    ident(&first),
+                    ident(&second)
+                )
+            }
+            Builtin::ListZip => {
+                let entry = list_elem(result_ty);
+                let entry_ty = self.type_ctor(&entry);
+                let (first, second) = entry_fields(&entry);
+                format!(
+                    "({recv}).iter().cloned().zip(({}).iter().cloned()).map(|(a, b)| {entry_ty} {{ {}: a, {}: b }}).collect::<Vec<_>>()",
+                    arg(0),
+                    ident(&first),
+                    ident(&second)
+                )
+            }
+            Builtin::ListReverse => format!("({recv}).iter().rev().cloned().collect::<Vec<_>>()"),
+            Builtin::ListConcat => format!("{{ let mut __v = ({recv}).clone(); __v.extend({}); __v }}", arg(0)),
+            Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),
+            Builtin::ListIndexOf => format!(
+                "({recv}).iter().position(|__x| *__x == {}).map(|index| index as i64)",
+                arg(0)
+            ),
+            Builtin::ListJoin => format!(
+                "({recv}).iter().map(|__x| __x.lt_disp()).collect::<Vec<_>>().join(&{})",
+                arg(0)
+            ),
+            Builtin::MapLen | Builtin::DictLen | Builtin::SetLen => {
+                format!("(({recv}).len() as i64)")
+            }
+            Builtin::MapGet => format!("({recv}).get(&{}).cloned()", arg(0)),
+            Builtin::DictGet => format!("({recv}).get(&{}).cloned()", arg(0)),
+            Builtin::MapInsert => format!(
+                "{{ let mut __m = ({recv}).clone(); __m.insert({}, {}); __m }}",
+                arg(0), arg(1)
+            ),
+            Builtin::DictInsert => format!(
+                "{{ let mut __d = ({recv}).clone(); __d = __d.insert({}, {}); __d }}",
+                arg(0), arg(1)
+            ),
+            Builtin::MapRemove => format!("{{ let mut __m = ({recv}).clone(); __m.remove(&{}); __m }}", arg(0)),
+            Builtin::DictRemove => format!("{{ let mut __d = ({recv}).clone(); __d = __d.remove(&{}); __d }}", arg(0)),
+            Builtin::MapKeys => format!("({recv}).keys().cloned().collect::<Vec<_>>()"),
+            Builtin::MapValues => format!("({recv}).values().cloned().collect::<Vec<_>>()"),
+            Builtin::DictKeys => format!("({recv}).keys()"),
+            Builtin::DictValues => format!("({recv}).values()"),
+            Builtin::MapContainsKey => format!("({recv}).contains_key(&{})", arg(0)),
+            Builtin::DictContainsKey => format!("({recv}).get(&{}).is_some()", arg(0)),
+            Builtin::SetInsert => format!("{{ let mut __s = ({recv}).clone(); __s.insert({}); __s }}", arg(0)),
+            Builtin::SetRemove => format!("{{ let mut __s = ({recv}).clone(); __s.remove(&{}); __s }}", arg(0)),
+            Builtin::SetContains => format!("({recv}).contains(&{})", arg(0)),
+            Builtin::SetUnion => {
+                format!("({recv}).union(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+            }
+            Builtin::SetIntersect => {
+                format!("({recv}).intersection(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+            }
+            Builtin::SetDifference => {
+                format!("({recv}).difference(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+            }
+            Builtin::SetItems => format!("({recv}).iter().cloned().collect::<Vec<_>>()"),
+            Builtin::MapEntries | Builtin::DictEntries => {
+                let entry = list_elem(result_ty);
+                let entry_ty = self.type_ctor(&entry);
+                let (first, second) = entry_fields(&entry);
+                if matches!(kind, Builtin::DictEntries) {
+                    format!(
+                        "({recv}).entries.iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<Vec<_>>()",
+                        ident(&first),
+                        ident(&second)
+                    )
+                } else {
+                    format!(
+                        "({recv}).iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<Vec<_>>()",
+                        ident(&first),
+                        ident(&second)
+                    )
+                }
+            }
+            Builtin::OptionIsSome => format!("({recv}).is_some()"),
+            Builtin::OptionIsNone => format!("({recv}).is_none()"),
+            Builtin::OptionUnwrap => {
+                if plain {
+                    format!("{{ let __v = {recv}; if __v.tag == 0 {{ panic!(\"unwrap on None\") }} __v.value }}")
+                } else {
+                    format!("({recv}).unwrap()")
+                }
+            }
+            Builtin::OptionUnwrapOr => {
+                if plain {
+                    format!("{{ let __v = {recv}; if __v.tag == 1 {{ __v.value }} else {{ {} }} }}", arg(0))
+                } else {
+                    format!("({recv}).unwrap_or({})", arg(0))
+                }
+            }
+            Builtin::OptionMap => format!(
+                "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+            Builtin::OptionAndThen => format!(
+                "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+            Builtin::ResultIsOk => format!("({recv}).is_ok()"),
+            Builtin::ResultIsErr => format!("({recv}).is_err()"),
+            Builtin::ResultUnwrap => {
+                if plain {
+                    format!("{{ let __v = {recv}; if __v.tag == 1 {{ panic!(\"unwrap on Err\") }} __v.ok }}")
+                } else {
+                    format!("({recv}).unwrap()")
+                }
+            }
+            Builtin::ResultUnwrapOr => {
+                if plain {
+                    format!("{{ let __v = {recv}; if __v.tag == 0 {{ __v.ok }} else {{ {} }} }}", arg(0))
+                } else {
+                    format!("({recv}).unwrap_or({})", arg(0))
+                }
+            }
+            Builtin::ResultMap => format!(
+                "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+            Builtin::ResultMapErr => format!(
+                "{{ let __f = {}; ({recv}).map_err(|__e| __f(__e)) }}",
+                arg(0)
+            ),
+            Builtin::ResultAndThen => format!(
+                "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                arg(0)
+            ),
+        }
+    }
+
+    fn binary(&self, op: BinOp, left: &str, right: &str, ty: &Ty) -> String {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                if matches!(ty, Ty::Int) {
+                    let method = match op {
+                        BinOp::Add => "wrapping_add",
+                        BinOp::Sub => "wrapping_sub",
+                        BinOp::Mul => "wrapping_mul",
+                        BinOp::Div => "wrapping_div",
+                        _ => "wrapping_rem",
+                    };
+                    return format!("({left}).{method}({right})");
+                }
+                let symbol = match op {
+                    BinOp::Add => "+",
+                    BinOp::Sub => "-",
+                    BinOp::Mul => "*",
+                    BinOp::Div => "/",
+                    _ => "%",
+                };
+                format!("({left} {symbol} {right})")
+            }
+            BinOp::Eq => format!("({left} == {right})"),
+            BinOp::Ne => format!("({left} != {right})"),
+            BinOp::Lt => format!("({left} < {right})"),
+            BinOp::Le => format!("({left} <= {right})"),
+            BinOp::Gt => format!("({left} > {right})"),
+            BinOp::Ge => format!("({left} >= {right})"),
+            BinOp::And => format!("({left} && {right})"),
+            BinOp::Or => format!("({left} || {right})"),
+        }
+    }
+
+    fn lambda(&mut self, params: &[IrParam], body: &IrLambdaBody, plain: bool) -> String {
+        let rendered = params
+            .iter()
+            .map(|param| format!("{}: {}", ident(&param.name), self.ty(&param.ty, plain)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let saved = self.vars.clone();
+        for param in params {
+            self.vars.insert(param.name.clone(), param.ty.clone());
+        }
+        let result = match body {
+            IrLambdaBody::Expr(expr) => {
+                let value = self.expr(expr, plain);
+                format!("Box::new(move |{rendered}| {value})")
+            }
+            IrLambdaBody::Block(block) => {
+                let body = self.block_expr(block, plain);
+                format!("Box::new(move |{rendered}| {body})")
+            }
+        };
+        self.vars = saved;
+        result
+    }
+
+    fn pattern(&mut self, pattern: &IrPattern, ty: &Ty, plain: bool) -> String {
+        match pattern {
+            IrPattern::Wildcard => "_".to_string(),
+            IrPattern::Binding { name, ty } => {
+                self.vars.insert(name.clone(), ty.clone());
+                ident(name)
+            }
+            IrPattern::Struct {
+                ty: struct_ty,
+                fields,
+            } => {
+                let name = self.ty(struct_ty, plain);
+                let prefix = name;
+                let mut rendered = fields
+                    .iter()
+                    .map(|(field_name, field_ty, child)| {
+                        format!(
+                            "{}: {}",
+                            ident(field_name),
+                            self.pattern(child, field_ty, plain)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let total = match struct_ty {
+                    Ty::Named(name, _) => self
+                        .program
+                        .modules
+                        .iter()
+                        .find(|m| m.id == name.module)
+                        .and_then(|m| m.structs.iter().find(|s| s.name == name.name))
+                        .map(|s| s.fields.len())
+                        .unwrap_or(fields.len()),
+                    _ => fields.len(),
+                };
+                if fields.len() < total {
+                    if !rendered.is_empty() {
+                        rendered.push_str(", ");
+                    }
+                    rendered.push_str("..");
+                }
+                format!("{prefix} {{ {rendered} }}")
+            }
+            IrPattern::Variant { variant, args } => match ty {
+                Ty::Option(_) => {
+                    if variant == "Some" || variant == "some" {
+                        format!("Some({})", self.pattern(&args[0], &option_inner(ty), plain))
+                    } else {
+                        "None".to_string()
+                    }
+                }
+                Ty::Result(_, _) => {
+                    if variant == "Ok" || variant == "ok" {
+                        format!("Ok({})", self.pattern(&args[0], &result_ok(ty), plain))
+                    } else {
+                        format!("Err({})", self.pattern(&args[0], &result_err(ty), plain))
+                    }
+                }
+                Ty::Named(name, _) => {
+                    let (_, payload) = self.variant_info(ty, variant);
+                    let prefix = self.module_prefix(name.module);
+                    let path = if prefix.is_empty() {
+                        format!("{}::{}", type_ident(&name.name), type_ident(variant))
+                    } else {
+                        format!(
+                            "{prefix}{}::{}",
+                            type_ident(&name.name),
+                            type_ident(variant)
+                        )
+                    };
+                    if payload.is_empty() {
+                        path
+                    } else {
+                        let rendered = args
+                            .iter()
+                            .enumerate()
+                            .map(|(index, child)| {
+                                self.pattern(child, payload.get(index).unwrap_or(&Ty::Error), plain)
+                            })
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        format!("{path}({rendered})")
+                    }
+                }
+                _ => "_".to_string(),
+            },
+        }
+    }
+
+    fn variant_info(&self, ty: &Ty, variant: &str) -> (usize, Vec<Ty>) {
+        match ty {
+            Ty::Option(inner) => {
+                if variant == "Some" || variant == "some" {
+                    (1, vec![inner.as_ref().clone()])
+                } else {
+                    (0, Vec::new())
+                }
+            }
+            Ty::Result(ok, err) => {
+                if variant == "Ok" || variant == "ok" {
+                    (0, vec![ok.as_ref().clone()])
+                } else {
+                    (1, vec![err.as_ref().clone()])
+                }
+            }
+            Ty::Named(name, _) => self
+                .program
+                .modules
+                .iter()
+                .find(|m| m.id == name.module)
+                .and_then(|m| m.enums.iter().find(|e| e.name == name.name))
+                .and_then(|decl| {
+                    decl.variants
+                        .iter()
+                        .position(|v| v.name == variant)
+                        .map(|index| (index, decl.variants[index].payload.clone()))
+                })
+                .unwrap_or((0, Vec::new())),
+            _ => (0, Vec::new()),
+        }
+    }
+
+    /* --- API root ------------------------------------------------------ */
+
+    fn api_root(&mut self) -> String {
+        let mut out = String::new();
+        let mut api_structs = Vec::new();
+        let mut api_enums = Vec::new();
+        let mut api_fns = Vec::new();
+        for module in &self.program.modules {
+            for strukt in &module.structs {
+                if strukt.is_api {
+                    api_structs.push((module.id, strukt.clone()));
+                }
+            }
+            for enumeration in &module.enums {
+                if enumeration.is_api {
+                    api_enums.push((module.id, enumeration.clone()));
+                }
+            }
+            for function in &module.functions {
+                if function.is_api {
+                    api_fns.push((module.id, function.clone()));
+                }
+            }
+        }
+        if api_structs.is_empty() && api_enums.is_empty() && api_fns.is_empty() {
+            return out;
+        }
+        out.push_str("    /* --- api contract (C ABI) --- */\n");
+        out.push_str("    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct LtStr { pub ptr: *const u8, pub len: usize }\n\n");
+        out.push_str("    #[no_mangle]\n    pub extern \"C\" fn lt_arena_reset() {}\n\n");
+        for (module, strukt) in &api_structs {
+            self.current = *module;
+            let name = format!(
+                "{}_{}",
+                sanitize(&package_of(self.program, *module)),
+                type_ident(&strukt.name)
+            );
+            out.push_str(&format!(
+                "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{\n"
+            ));
+            for f in &strukt.fields {
+                out.push_str(&format!(
+                    "        pub {}: {},\n",
+                    ident(&f.name),
+                    self.ty(&f.ty, true)
+                ));
+            }
+            out.push_str("    }\n\n");
+        }
+        for (module, enumeration) in &api_enums {
+            self.current = *module;
+            let name = format!(
+                "{}_{}",
+                sanitize(&package_of(self.program, *module)),
+                type_ident(&enumeration.name)
+            );
+            out.push_str(&format!(
+                "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub union {name}U {{\n"
+            ));
+            for variant in &enumeration.variants {
+                if variant.payload.len() == 1 {
+                    out.push_str(&format!(
+                        "        pub {}: {},\n",
+                        type_ident(&variant.name),
+                        self.ty(&variant.payload[0], true)
+                    ));
+                } else if variant.payload.len() > 1 {
+                    out.push_str(&format!(
+                        "        pub {}: {name}{},\n",
+                        type_ident(&variant.name),
+                        type_ident(&variant.name)
+                    ));
+                }
+            }
+            out.push_str("        pub _dummy: u8,\n");
+            out.push_str("    }\n");
+            out.push_str(&format!(
+                "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub u: {name}U }}\n\n"
+            ));
+            for variant in &enumeration.variants {
+                if variant.payload.len() > 1 {
+                    let fields = variant
+                        .payload
+                        .iter()
+                        .enumerate()
+                        .map(|(index, ty)| format!("pub _v{index}: {}", self.ty(ty, true)))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    out.push_str(&format!(
+                        "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name}{} {{ {fields} }}\n\n",
+                        type_ident(&variant.name)
+                    ));
+                }
+            }
+        }
+        let mut emitted = std::collections::HashSet::new();
+        for (module, strukt) in &api_structs {
+            self.current = *module;
+            for field in &strukt.fields {
+                self.emit_plain_support(&field.ty, &mut out, &mut emitted);
+            }
+        }
+        for (module, enumeration) in &api_enums {
+            self.current = *module;
+            for variant in &enumeration.variants {
+                for ty in &variant.payload {
+                    self.emit_plain_support(ty, &mut out, &mut emitted);
+                }
+            }
+        }
+        for (module, function) in &api_fns {
+            self.current = *module;
+            for param in &function.params {
+                self.emit_plain_support(&param.ty, &mut out, &mut emitted);
+            }
+            self.emit_plain_support(&function.ret, &mut out, &mut emitted);
+        }
+        for (module, function) in &api_fns {
+            self.current = *module;
+            out.push_str(
+                &self.function(
+                    self.program
+                        .modules
+                        .iter()
+                        .find(|m| m.id == *module)
+                        .unwrap(),
+                    function,
+                    true,
+                ),
+            );
+        }
+        out
+    }
+
+    fn emit_plain_support(
+        &mut self,
+        ty: &Ty,
+        out: &mut String,
+        emitted: &mut std::collections::HashSet<String>,
+    ) {
+        match ty {
+            Ty::Array(inner, dims) => {
+                if dims.len() > 1 {
+                    self.emit_plain_support(
+                        &Ty::Array(inner.clone(), dims[1..].to_vec()),
+                        out,
+                        emitted,
+                    );
+                } else {
+                    self.emit_plain_support(inner, out, emitted);
+                }
+                let name = self.plain_name(ty);
+                if !emitted.insert(name.clone()) {
+                    return;
+                }
+                let field_ty = if dims.len() > 1 {
+                    self.plain_name(&Ty::Array(inner.clone(), dims[1..].to_vec()))
+                } else {
+                    self.ty(inner, true)
+                };
+                out.push_str(&format!(
+                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub v: [{field_ty}; {}] }}\n\n",
+                    dims[0]
+                ));
+            }
+            Ty::Option(inner) => {
+                self.emit_plain_support(inner, out, emitted);
+                let name = self.plain_name(ty);
+                if !emitted.insert(name.clone()) {
+                    return;
+                }
+                out.push_str(&format!(
+                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub _pad: [u8; 7], pub value: {} }}\n\n",
+                    self.ty(inner, true)
+                ));
+            }
+            Ty::Result(ok, err) => {
+                self.emit_plain_support(ok, out, emitted);
+                self.emit_plain_support(err, out, emitted);
+                let name = self.plain_name(ty);
+                if !emitted.insert(name.clone()) {
+                    return;
+                }
+                out.push_str(&format!(
+                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub ok: {}, pub err: {} }}\n\n",
+                    self.ty(ok, true),
+                    self.ty(err, true)
+                ));
+            }
+            Ty::Named(name, _) => {
+                let _ = name;
+            }
+            _ => {}
+        }
+    }
+
+    fn api_header(&mut self) -> String {
+        let mut out = String::from(
+            "/* Generated by Lingua Tungga. Do not edit by hand. */\n#ifndef LT_API_H\n#define LT_API_H\n\n#include <stddef.h>\n#include <stdint.h>\n\ntypedef struct { const uint8_t *ptr; size_t len; } LtStr;
+typedef LtStr lt_str;\n\n",
+        );
+        let mut structs = Vec::new();
+        let mut enums = Vec::new();
+        let mut functions = Vec::new();
+        for module in &self.program.modules {
+            for strukt in &module.structs {
+                if strukt.is_api {
+                    structs.push((module.id, strukt.clone()));
+                }
+            }
+            for enumeration in &module.enums {
+                if enumeration.is_api {
+                    enums.push((module.id, enumeration.clone()));
+                }
+            }
+            for function in &module.functions {
+                if function.is_api {
+                    functions.push((module.id, function.clone()));
+                }
+            }
+        }
+        let mut emitted = std::collections::HashSet::new();
+        for (module, strukt) in &structs {
+            self.current = *module;
+            let name = self.plain_name(&Ty::Named(
+                TypeName {
+                    module: *module,
+                    name: strukt.name.clone(),
+                },
+                Vec::new(),
+            ));
+            out.push_str(&format!("typedef struct {name} {name};\n"));
+        }
+        for (module, enumeration) in &enums {
+            self.current = *module;
+            let name = self.plain_name(&Ty::Named(
+                TypeName {
+                    module: *module,
+                    name: enumeration.name.clone(),
+                },
+                Vec::new(),
+            ));
+            out.push_str(&format!("typedef struct {name} {name};\n"));
+        }
+        out.push('\n');
+        for (module, strukt) in &structs {
+            self.current = *module;
+            for field in &strukt.fields {
+                self.header_support_pre(&field.ty, &mut out, &mut emitted);
+            }
+        }
+        for (module, enumeration) in &enums {
+            self.current = *module;
+            for variant in &enumeration.variants {
+                for ty in &variant.payload {
+                    self.header_support_pre(ty, &mut out, &mut emitted);
+                }
+            }
+        }
+        for (module, strukt) in &structs {
+            self.current = *module;
+            let name = self.plain_name(&Ty::Named(
+                TypeName {
+                    module: *module,
+                    name: strukt.name.clone(),
+                },
+                Vec::new(),
+            ));
+            out.push_str(&format!("struct {name} {{\n"));
+            for f in &strukt.fields {
+                out.push_str(&format!("    {} {};\n", self.c_ty(&f.ty), ident(&f.name)));
+            }
+            out.push_str("};\n\n");
+        }
+        for (module, enumeration) in &enums {
+            self.current = *module;
+            let name = self.plain_name(&Ty::Named(
+                TypeName {
+                    module: *module,
+                    name: enumeration.name.clone(),
+                },
+                Vec::new(),
+            ));
+            out.push_str(&format!(
+                "struct {name} {{\n    uint8_t tag;\n    union {{\n"
+            ));
+            for variant in &enumeration.variants {
+                if variant.payload.len() == 1 {
+                    out.push_str(&format!(
+                        "        {} {};\n",
+                        self.c_ty(&variant.payload[0]),
+                        type_ident(&variant.name)
+                    ));
+                } else if variant.payload.len() > 1 {
+                    out.push_str("        struct { ");
+                    for (index, ty) in variant.payload.iter().enumerate() {
+                        out.push_str(&format!("{} _v{index}; ", self.c_ty(ty)));
+                    }
+                    out.push_str(&format!("}} {};\n", type_ident(&variant.name)));
+                }
+            }
+            out.push_str("    } u;\n};\n\n");
+        }
+        for (module, function) in &functions {
+            self.current = *module;
+            for param in &function.params {
+                self.header_support(&param.ty, &mut out, &mut emitted);
+            }
+            self.header_support(&function.ret, &mut out, &mut emitted);
+            let name = format!(
+                "{}_{}",
+                sanitize(&package_of(self.program, *module)),
+                ident(&function.name)
+            );
+            let params = function
+                .params
+                .iter()
+                .map(|p| format!("{} {}", self.c_ty(&p.ty), ident(&p.name)))
+                .collect::<Vec<_>>();
+            let params = if params.is_empty() {
+                "void".to_string()
+            } else {
+                params.join(", ")
+            };
+            out.push_str(&format!("{} {name}({params});\n", self.c_ty(&function.ret)));
+        }
+        out.push_str("\nvoid lt_arena_reset(void);\n\n#endif\n");
+        out
+    }
+
+    fn header_support(
+        &mut self,
+        ty: &Ty,
+        out: &mut String,
+        emitted: &mut std::collections::HashSet<String>,
+    ) {
+        match ty {
+            Ty::Array(inner, dims) => {
+                if dims.len() > 1 {
+                    self.header_support(
+                        &Ty::Array(inner.clone(), dims[1..].to_vec()),
+                        out,
+                        emitted,
+                    );
+                } else {
+                    self.header_support(inner, out, emitted);
+                }
+                let name = self.plain_name(ty);
+                if emitted.insert(name.clone()) {
+                    let field_ty = if dims.len() > 1 {
+                        self.plain_name(&Ty::Array(inner.clone(), dims[1..].to_vec()))
+                    } else {
+                        self.c_ty(inner)
+                    };
+                    out.push_str(&format!(
+                        "typedef struct {{ {field_ty} v[{}]; }} {name};\n\n",
+                        dims[0]
+                    ));
+                }
+            }
+            Ty::Option(inner) => {
+                self.header_support(inner, out, emitted);
+                let name = self.plain_name(ty);
+                if emitted.insert(name.clone()) {
+                    out.push_str(&format!(
+                        "typedef struct {{ uint8_t tag; uint8_t _pad[7]; {} value; }} {name};\n\n",
+                        self.c_ty(inner)
+                    ));
+                }
+            }
+            Ty::Result(ok, err) => {
+                self.header_support(ok, out, emitted);
+                self.header_support(err, out, emitted);
+                let name = self.plain_name(ty);
+                if emitted.insert(name.clone()) {
+                    out.push_str(&format!(
+                        "typedef struct {{ uint8_t tag; {} ok; {} err; }} {name};\n\n",
+                        self.c_ty(ok),
+                        self.c_ty(err)
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn header_support_pre(
+        &mut self,
+        ty: &Ty,
+        out: &mut String,
+        emitted: &mut std::collections::HashSet<String>,
+    ) {
+        self.header_support(ty, out, emitted);
+    }
+
+    fn c_ty(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "int64_t".to_string(),
+            Ty::Float => "double".to_string(),
+            Ty::Bool => "bool".to_string(),
+            Ty::Str => "LtStr".to_string(),
+            Ty::Unit => "void".to_string(),
+            Ty::Named(..) | Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => self.plain_name(ty),
+            _ => "void *".to_string(),
+        }
+    }
+
+    fn json_module(&mut self) -> String {
+        JSON_MODULE.to_string()
+    }
+}
+
+fn cargo_toml(has_api: bool) -> String {
+    let crate_type = if has_api {
+        "crate-type = [\"staticlib\", \"cdylib\"]\n"
+    } else {
+        "crate-type = [\"rlib\"]\n"
+    };
+    format!(
+        "[package]\nname = \"lingua_tungga_out\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[lib]\npath = \"src/lib.rs\"\n{crate_type}\n[workspace]\n"
+    )
+}
+
+fn entry_fields(ty: &Ty) -> (String, String) {
+    match ty {
+        Ty::Named(name, _) if name.name == "Entry" => ("key".to_string(), "value".to_string()),
+        _ => ("first".to_string(), "second".to_string()),
+    }
+}
+
+fn option_inner(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Option(inner) => inner.as_ref().clone(),
+        _ => Ty::Error,
+    }
+}
+
+fn result_ok(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Result(ok, _) => ok.as_ref().clone(),
+        _ => Ty::Error,
+    }
+}
+
+fn result_err(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Result(_, err) => err.as_ref().clone(),
+        _ => Ty::Error,
+    }
+}
+
+fn contains_generic(ty: &Ty) -> bool {
+    match ty {
+        Ty::Generic(_) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_generic(inner)
+        }
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_generic(key) || contains_generic(value)
+        }
+        Ty::Array(inner, _) => contains_generic(inner),
+        Ty::Fn(params, ret) => params.iter().any(contains_generic) || contains_generic(ret),
+        Ty::Named(_, args) => args.iter().any(contains_generic),
+        _ => false,
+    }
+}
+
+fn list_elem(ty: &Ty) -> Ty {
+    match ty {
+        Ty::List(inner) => inner.as_ref().clone(),
+        _ => Ty::Error,
+    }
+}
+
+fn is_void_expr(expr: &IrExpr) -> bool {
+    matches!(expr, IrExpr::Expect { .. } | IrExpr::Print { .. })
+}
+
+fn expr_ty_field(expr: &IrExpr) -> Ty {
+    match expr {
+        IrExpr::Int(_) => Ty::Int,
+        IrExpr::Float(_) => Ty::Float,
+        IrExpr::Str(_) => Ty::Str,
+        IrExpr::Bool(_) => Ty::Bool,
+        IrExpr::Var(_) => Ty::Error,
+        IrExpr::List { ty, .. }
+        | IrExpr::DictLit { ty, .. }
+        | IrExpr::OrdCmp { ty, .. }
+        | IrExpr::CallValue { ty, .. }
+        | IrExpr::MapFrom { ty, .. }
+        | IrExpr::Json { ty, .. }
+        | IrExpr::EmptyCollection { ty }
+        | IrExpr::BindingRef { ty, .. }
+        | IrExpr::Field { ty, .. }
+        | IrExpr::Upcast { ty, .. }
+        | IrExpr::StructNew { ty, .. }
+        | IrExpr::NewVariant { ty, .. }
+        | IrExpr::FnCall { ty, .. }
+        | IrExpr::FnRef { ty, .. }
+        | IrExpr::Builtin { ty, .. }
+        | IrExpr::Math { ty, .. }
+        | IrExpr::ToStr { ty, .. }
+        | IrExpr::Try { ty, .. }
+        | IrExpr::If { ty, .. }
+        | IrExpr::Match { ty, .. }
+        | IrExpr::Bin { ty, .. }
+        | IrExpr::Un { ty, .. } => ty.clone(),
+        IrExpr::Lambda { ret, .. } => ret.clone(),
+        IrExpr::Template { .. } => Ty::Str,
+        IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
+    }
+}
+
+const JSON_MODULE: &str = r#"
+    pub fn json_parse(text: &str) -> Result<Value, String> {
+        let mut parser = JsonParser { bytes: text.as_bytes(), pos: 0 };
+        let value = parser.value()?;
+        parser.ws();
+        if parser.pos != parser.bytes.len() {
+            return Err("invalid json".to_string());
+        }
+        Ok(value)
+    }
+
+    pub fn json_stringify(value: &Value) -> String {
+        let mut out = String::new();
+        emit_json(&mut out, value, 0, 0, false);
+        out
+    }
+
+    pub fn json_pretty(value: &Value, indent: i64) -> String {
+        let mut out = String::new();
+        emit_json(&mut out, value, 0, indent.max(0) as usize, true);
+        out
+    }
+
+    struct JsonParser<'a> {
+        bytes: &'a [u8],
+        pos: usize,
+    }
+
+    impl<'a> JsonParser<'a> {
+        fn ws(&mut self) {
+            while self.pos < self.bytes.len() {
+                match self.bytes[self.pos] {
+                    b' ' | b'\t' | b'\n' | b'\r' => self.pos += 1,
+                    _ => break,
+                }
+            }
+        }
+
+        fn literal(&mut self, text: &[u8]) -> bool {
+            if self.bytes[self.pos..].starts_with(text) {
+                self.pos += text.len();
+                true
+            } else {
+                false
+            }
+        }
+
+        fn string(&mut self) -> Result<String, String> {
+            if self.pos >= self.bytes.len() || self.bytes[self.pos] != b'"' {
+                return Err("invalid json".to_string());
+            }
+            self.pos += 1;
+            let mut out = String::new();
+            while self.pos < self.bytes.len() {
+                let byte = self.bytes[self.pos];
+                self.pos += 1;
+                match byte {
+                    b'"' => return Ok(out),
+                    b'\\' => {
+                        if self.pos >= self.bytes.len() {
+                            return Err("invalid json".to_string());
+                        }
+                        let escape = self.bytes[self.pos];
+                        self.pos += 1;
+                        match escape {
+                            b'"' => out.push('"'),
+                            b'\\' => out.push('\\'),
+                            b'/' => out.push('/'),
+                            b'b' => out.push('\u{8}'),
+                            b'f' => out.push('\u{c}'),
+                            b'n' => out.push('\n'),
+                            b'r' => out.push('\r'),
+                            b't' => out.push('\t'),
+                            b'u' => {
+                                let mut code = self.hex4()?;
+                                if (0xD800..=0xDBFF).contains(&code)
+                                    && self.bytes[self.pos..].starts_with(b"\\u")
+                                {
+                                    self.pos += 2;
+                                    let low = self.hex4()?;
+                                    code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                                }
+                                if let Some(ch) = char::from_u32(code) {
+                                    out.push(ch);
+                                }
+                            }
+                            _ => return Err("invalid json".to_string()),
+                        }
+                    }
+                    _ => {
+                        let start = self.pos - 1;
+                        let width = utf8_width(byte);
+                        let end = (start + width).min(self.bytes.len());
+                        let text = std::str::from_utf8(&self.bytes[start..end])
+                            .map_err(|_| "invalid json".to_string())?;
+                        out.push_str(text);
+                        self.pos = end;
+                    }
+                }
+            }
+            Err("invalid json".to_string())
+        }
+
+        fn hex4(&mut self) -> Result<u32, String> {
+            if self.pos + 4 > self.bytes.len() {
+                return Err("invalid json".to_string());
+            }
+            let mut value = 0u32;
+            for _ in 0..4 {
+                let byte = self.bytes[self.pos];
+                self.pos += 1;
+                value <<= 4;
+                value |= match byte {
+                    b'0'..=b'9' => (byte - b'0') as u32,
+                    b'a'..=b'f' => (byte - b'a' + 10) as u32,
+                    b'A'..=b'F' => (byte - b'A' + 10) as u32,
+                    _ => return Err("invalid json".to_string()),
+                };
+            }
+            Ok(value)
+        }
+
+        fn number(&mut self) -> Result<Value, String> {
+            let start = self.pos;
+            let mut real = false;
+            while self.pos < self.bytes.len() {
+                match self.bytes[self.pos] {
+                    b'0'..=b'9' | b'+' | b'-' => self.pos += 1,
+                    b'.' | b'e' | b'E' => {
+                        real = true;
+                        self.pos += 1;
+                    }
+                    _ => break,
+                }
+            }
+            let text = std::str::from_utf8(&self.bytes[start..self.pos])
+                .map_err(|_| "invalid json".to_string())?;
+            if real {
+                text.parse::<f64>()
+                    .map(Value::Float)
+                    .map_err(|_| "invalid json".to_string())
+            } else {
+                text.parse::<i64>()
+                    .map(Value::Int)
+                    .map_err(|_| "invalid json".to_string())
+            }
+        }
+
+        fn value(&mut self) -> Result<Value, String> {
+            self.ws();
+            if self.pos >= self.bytes.len() {
+                return Err("invalid json".to_string());
+            }
+            match self.bytes[self.pos] {
+                b'n' => {
+                    if self.literal(b"null") { Ok(Value::Null) } else { Err("invalid json".into()) }
+                }
+                b't' => {
+                    if self.literal(b"true") { Ok(Value::Bool(true)) } else { Err("invalid json".into()) }
+                }
+                b'f' => {
+                    if self.literal(b"false") { Ok(Value::Bool(false)) } else { Err("invalid json".into()) }
+                }
+                b'"' => self.string().map(Value::Str),
+                b'[' => {
+                    self.pos += 1;
+                    let mut items = Vec::new();
+                    self.ws();
+                    if self.bytes.get(self.pos) == Some(&b']') {
+                        self.pos += 1;
+                        return Ok(Value::Array(items));
+                    }
+                    loop {
+                        items.push(self.value()?);
+                        self.ws();
+                        match self.bytes.get(self.pos) {
+                            Some(b',') => {
+                                self.pos += 1;
+                            }
+                            Some(b']') => {
+                                self.pos += 1;
+                                return Ok(Value::Array(items));
+                            }
+                            _ => return Err("invalid json".into()),
+                        }
+                    }
+                }
+                b'{' => {
+                    self.pos += 1;
+                    let mut fields = crate::lt::LtDict::new();
+                    self.ws();
+                    if self.bytes.get(self.pos) == Some(&b'}') {
+                        self.pos += 1;
+                        return Ok(Value::Object(fields));
+                    }
+                    loop {
+                        self.ws();
+                        let key = self.string()?;
+                        self.ws();
+                        if self.bytes.get(self.pos) != Some(&b':') {
+                            return Err("invalid json".into());
+                        }
+                        self.pos += 1;
+                        let value = self.value()?;
+                        fields = fields.insert(key, value);
+                        self.ws();
+                        match self.bytes.get(self.pos) {
+                            Some(b',') => {
+                                self.pos += 1;
+                            }
+                            Some(b'}') => {
+                                self.pos += 1;
+                                return Ok(Value::Object(fields));
+                            }
+                            _ => return Err("invalid json".into()),
+                        }
+                    }
+                }
+                _ => self.number(),
+            }
+        }
+    }
+
+    fn utf8_width(byte: u8) -> usize {
+        if byte < 0x80 { 1 } else if byte >> 5 == 0b110 { 2 } else if byte >> 4 == 0b1110 { 3 } else { 4 }
+    }
+
+    fn emit_json(out: &mut String, value: &Value, depth: usize, indent: usize, pretty: bool) {
+        match value {
+            Value::Null => out.push_str("null"),
+            Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
+            Value::Int(value) => out.push_str(&value.to_string()),
+            Value::Float(value) => out.push_str(&format!("{value}")),
+            Value::Str(value) => escape_json(out, value),
+            Value::Array(items) => {
+                out.push('[');
+                if !items.is_empty() {
+                    if pretty { out.push('\n'); indent_json(out, (depth + 1) * indent); }
+                    for (index, item) in items.iter().enumerate() {
+                        if index > 0 {
+                            out.push(',');
+                            if pretty { out.push('\n'); indent_json(out, (depth + 1) * indent); }
+                        }
+                        emit_json(out, item, depth + 1, indent, pretty);
+                    }
+                    if pretty { out.push('\n'); indent_json(out, depth * indent); }
+                }
+                out.push(']');
+            }
+            Value::Object(fields) => {
+                out.push('{');
+                if !fields.entries.is_empty() {
+                    if pretty { out.push('\n'); indent_json(out, (depth + 1) * indent); }
+                    for (index, (key, value)) in fields.entries.iter().enumerate() {
+                        if index > 0 {
+                            out.push(',');
+                            if pretty { out.push('\n'); indent_json(out, (depth + 1) * indent); }
+                        }
+                        escape_json(out, key);
+                        out.push(':');
+                        if pretty { out.push(' '); }
+                        emit_json(out, value, depth + 1, indent, pretty);
+                    }
+                    if pretty { out.push('\n'); indent_json(out, depth * indent); }
+                }
+                out.push('}');
+            }
+        }
+    }
+
+    fn indent_json(out: &mut String, count: usize) {
+        for _ in 0..count { out.push(' '); }
+    }
+
+    fn escape_json(out: &mut String, value: &str) {
+        out.push('"');
+        for ch in value.chars() {
+            match ch {
+                '"' => out.push_str("\\\""),
+                '\\' => out.push_str("\\\\"),
+                '\u{8}' => out.push_str("\\b"),
+                '\u{c}' => out.push_str("\\f"),
+                '\n' => out.push_str("\\n"),
+                '\r' => out.push_str("\\r"),
+                '\t' => out.push_str("\\t"),
+                c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+                c => out.push(c),
+            }
+        }
+        out.push('"');
+    }
+"#;

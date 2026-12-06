@@ -63,7 +63,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 | Status | **experimental** — no compatibility promise before 1.0 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
-| Targets | TypeScript, Python, Go, C (100% conformance in all four) |
+| Targets | TypeScript, Python, Go, C, Rust (100% conformance in all five) |
 | License | MIT |
 
 ## Documentation
@@ -90,4 +90,4 @@ CI per push runs only Ubuntu and the TypeScript target; the full matrix (macOS, 
 
 Builds use the [Kache](engineering/kache.md) compiler cache. `cargo build` and `cargo test` need no extra step.
 
-Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, 98 conformance tests across 37 files and four targets, 60 playground cases, and 11 diagnostic cases.
+Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, 98 conformance tests across 37 files and five targets, 60 playground cases, and 11 diagnostic cases.

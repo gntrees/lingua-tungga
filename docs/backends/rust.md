@@ -1,0 +1,68 @@
+# Rust
+
+Rust is the second native target. Non-`api` code is idiomatic Rust; `api`
+declarations use the C-compatible shape so a plain C program can link the
+generated staticlib.
+
+## Layout
+
+| File | Contents |
+|---|---|
+| `out/rs/Cargo.toml` | standalone crate (`staticlib`/`cdylib` when `api` exists) |
+| `out/rs/src/lib.rs` | runtime module, one module per package, tests |
+| `out/rs/lt_api.h` | C header for the `api` surface, when `api` declarations exist |
+
+The crate has no external dependencies. `lt test -t rs --run` runs
+`cargo test`; `lt build -t rs` emits the crate, its tests, and the header.
+
+## Types
+
+| LT | Rust (non-`api`) | Rust (`api`) |
+|---|---|---|
+| `Int` | `i64` (`wrapping_*`) | `i64` |
+| `Float` | `f64` | `f64` |
+| `Str` | `String` | `LtStr { ptr, len }` |
+| `List<T>` | `Vec<T>` | forbidden |
+| `Map<K,V>` | `BTreeMap<K,V>` | forbidden |
+| `Dict<V>` | `crate::lt::LtDict<V>` (insertion order) | forbidden |
+| `Set<T>` | `BTreeSet<T>` | forbidden |
+| `Option<T>` | `Option<T>` | tagged `Lt_o_*` struct |
+| `Result<T,E>` | `Result<T,E>` | tagged `Lt_r_*` struct |
+| `struct` | `struct` + derives | `#[repr(C)]` struct |
+| `enum` | native `enum` | tag + union |
+| `T[N]` | `[T; N]` | `Lt_a_*` wrapper |
+| `fn(..) -> ..` | `Box<dyn Fn(..) -> ..>` | forbidden |
+
+`api` enums, `Option`, and `Result` are emitted as explicit tag-plus-union
+structs, not Rust `enum`s, so the layout does not depend on `repr(C)` enum
+payload rules. `api` functions are `#[no_mangle] pub extern "C"` with
+package-prefixed symbols (`shop_parse`); `api` types keep stable names
+(`shop_Book`). Non-`api` exports are ordinary Rust items and are not part of
+the contract.
+
+## Runtime
+
+The generated `lt` module provides `LtDisp`, `LtDict`, Unicode-aware string
+helpers, and numeric display. `Int` arithmetic is `wrapping_*`; a debug build
+must not panic. Generics are native Rust generics, closures are
+`Box<dyn Fn>` captured by `move`, and JSON is a hand-written parser and
+serializer over the generated `Value` enum.
+
+## Running conformance
+
+```sh
+bash scripts/conformance-rs.sh
+bash scripts/example-rs.sh
+```
+
+The first emits every conformance entry and runs `cargo test` (98 tests); the
+second compiles the shared `examples/c/consumer.c` against the Rust staticlib
+and the generated `lt_api.h`. Both run in CI.
+
+## Notes
+
+- Single generated crate: packages are modules, not separate Cargo crates.
+- `lt_arena_reset()` is exported as a no-op for source compatibility with the C
+  consumer; Rust owns its data through normal values.
+- Managed-profile targets (TypeScript/Python) remain heap-based by design; Rust
+  follows the native profile.

@@ -31,6 +31,7 @@
   - [Python](backends/python.md)
   - [Go](backends/go.md)
   - [C](backends/c.md)
+  - [Rust](backends/rust.md)
 
 # Tools
 
