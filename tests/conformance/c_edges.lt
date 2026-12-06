@@ -1,0 +1,44 @@
+package c_edges {
+  export fn make_adder(n: Int) -> fn(Int) -> Int {
+    fn(x) => x + n
+  }
+
+  fn log(x: Int) {
+    let done = x > 0
+  }
+
+  test "returned closure keeps its environment" {
+    let add = make_adder(10)
+    expect.eq(add(5), 15)
+  }
+
+  test "short circuit skips unwrap" {
+    let none: Option<Int> = None
+    expect.eq(none.is_some() && none.unwrap() > 0, false)
+  }
+
+  test "dict of strings literal" {
+    let d: Dict<Str> = ["a": "x"]
+    expect.eq(d.get("a"), Some("x"))
+  }
+
+  test "while condition is re-evaluated" {
+    let mut x: Option<Int> = Some(3)
+    let mut n = 0
+    while x.unwrap() > 0 {
+      x = x.map(fn(v) => v - 1)
+      n = n + 1
+    }
+    expect.eq(n, 3)
+  }
+
+  test "unit else if" {
+    let x = 1
+    if x > 0 {
+      log(x)
+    } else if x < 0 {
+      log(x)
+    }
+    expect.true(true)
+  }
+}

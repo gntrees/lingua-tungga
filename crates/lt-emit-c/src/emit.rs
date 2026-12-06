@@ -277,9 +277,10 @@ impl<'a> Ctx<'a> {
                 body,
             } => self.for_stmt(var, ty, iter, body, level),
             IrStmt::While { cond, body } => {
-                let cond_frag = self.expr(cond, level);
-                let mut lines = cond_frag.prelude;
-                lines.push(format!("{pad}while ({}) {{", cond_frag.code));
+                let cond_frag = self.expr(cond, level + 1);
+                let mut lines = vec![format!("{pad}for (;;) {{")];
+                lines.extend(cond_frag.prelude);
+                lines.push(format!("{pad}    if (!({})) break;", cond_frag.code));
                 lines.extend(self.block_lines(body, level + 1, Tail::Plain));
                 lines.push(format!("{pad}}}"));
                 lines
@@ -503,10 +504,28 @@ impl<'a> Ctx<'a> {
                 ty: _,
             } => {
                 let left = self.expr(lhs, level);
+                let operand_ty = self.expr_ty(lhs);
                 let right = self.expr(rhs, level);
+                if matches!(op, BinOp::And | BinOp::Or) && !right.prelude.is_empty() {
+                    let result = self.temp("bool");
+                    let mut prelude = left.prelude;
+                    prelude.push(format!("bool {result} = {};", left.code));
+                    let condition = if matches!(op, BinOp::And) {
+                        result.clone()
+                    } else {
+                        format!("!{result}")
+                    };
+                    prelude.push(format!("if ({condition}) {{"));
+                    prelude.extend(right.prelude);
+                    prelude.push(format!("    {result} = {};", right.code));
+                    prelude.push("}".to_string());
+                    return Frag {
+                        prelude,
+                        code: result,
+                    };
+                }
                 let mut prelude = left.prelude;
                 prelude.extend(right.prelude);
-                let operand_ty = self.expr_ty(lhs);
                 let code = self.binary(*op, &left.code, &right.code, &operand_ty);
                 Frag { prelude, code }
             }
@@ -776,9 +795,10 @@ impl<'a> Ctx<'a> {
             prelude.extend(k.prelude);
             let v = self.expr(value_expr, 1);
             prelude.extend(v.prelude);
+            let varg = self.addr_temp(&mut prelude, &value_ty, &v.code);
             prelude.push(format!(
-                "{temp} = lt_dict_insert({temp}, {}, &({value}){{{}}});",
-                k.code, v.code
+                "{temp} = lt_dict_insert({temp}, {}, &{varg});",
+                k.code
             ));
         }
         Frag {
@@ -1198,7 +1218,9 @@ impl<'a> Ctx<'a> {
                     let frag = self.expr(inner, level);
                     prelude.extend(frag.prelude.into_iter().map(|line| format!("    {line}")));
                     if unit {
-                        prelude.push(format!("    (void)({});", frag.code));
+                        if !frag.code.is_empty() {
+                            prelude.push(format!("    (void)({});", frag.code));
+                        }
                     } else {
                         prelude.push(format!("    {result} = {};", frag.code));
                     }
@@ -1372,12 +1394,13 @@ impl<'a> Ctx<'a> {
         let mut prelude = cf.prelude;
         let v = self.temp("fp");
         prelude.push(format!("{thin_name} {v} = {};", cf.code));
+        let wrap = self.temp("wrap");
         prelude.push(format!(
-            "{closure_name} __wrap = {{ .env = (void *){v}, .fn = {adaptor} }};"
+            "{closure_name} {wrap} = {{ .env = (void *){v}, .fn = {adaptor} }};"
         ));
         Frag {
             prelude,
-            code: "__wrap".to_string(),
+            code: wrap,
         }
     }
 
@@ -1461,25 +1484,19 @@ impl<'a> Ctx<'a> {
         self.body.push_str(&out);
         let mut prelude = Vec::new();
         let env_init = if !captures.is_empty() {
-            let fields: Vec<String> = captures
-                .iter()
-                .map(|name| {
-                    format!(
-                        ".{} = {}",
-                        local(name),
-                        self.var_exprs
-                            .get(name)
-                            .cloned()
-                            .unwrap_or_else(|| local(name))
-                    )
-                })
-                .collect();
             let env = self.temp("env");
             prelude.push(format!(
-                "struct {env_name} {env} = {{ {} }};",
-                fields.join(", ")
+                "struct {env_name} *{env} = lt_alloc_zeroed(sizeof(struct {env_name}));"
             ));
-            format!("&{env}")
+            for name in &captures {
+                let value = self
+                    .var_exprs
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| local(name));
+                prelude.push(format!("{env}->{} = {value};", local(name)));
+            }
+            env
         } else {
             "NULL".to_string()
         };
