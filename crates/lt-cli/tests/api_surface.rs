@@ -290,3 +290,135 @@ func main() {
         }
     }
 }
+
+#[test]
+fn api_manifest_matches_the_emitted_c_header_and_consumer() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let entry = root.join("tests/surface/shop.lt");
+    let out = temp_dir("p4-c");
+    build("c", &entry, &out);
+
+    let header = emitted(&out, "c/lt_api.h");
+    assert!(
+        header.contains("typedef int64_t (*Lt_fp_i_i_i)(int64_t, int64_t);"),
+        "C header is missing the function-pointer typedef: {header}"
+    );
+    assert!(
+        header.contains("Lt_fp_i_i_i run;"),
+        "C header field is not a thin function pointer: {header}"
+    );
+    assert!(
+        header.contains("Lt_fp_i_i maybe;"),
+        "C header Option<fnptr> is not a nullable pointer: {header}"
+    );
+    assert!(
+        !header.contains("Lt_o_fp"),
+        "C header still has a tagged Option<fnptr>: {header}"
+    );
+    assert!(
+        header.contains("int64_t shop_call_handler(shop_Handler l_h, int64_t l_x);"),
+        "C header is missing the callback-taking function: {header}"
+    );
+
+    let consumer = out.join("c/consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+#include <stdint.h>
+
+static int64_t add(int64_t tag, int64_t x) { return tag + x; }
+static int64_t one(int64_t x) { return x + 1; }
+
+int main(void) {
+    shop_Handler h = { .tag = 5, .run = add, .maybe = NULL };
+    assert(shop_call_handler(h, 3) == 8);
+    shop_Handler h2 = shop_make_handler(2, add);
+    assert(shop_call_handler(h2, 4) == 6);
+    assert(shop_apply_twice(one, 3) == 5);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
+        .arg(out.join("c"))
+        .arg(out.join("c/lt_runtime.c"))
+        .arg(out.join("c/lt_gen.c"))
+        .arg(&consumer)
+        .args(["-lm", "-o"])
+        .arg(out.join("c/consumer"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "C consumer did not compile");
+    let run = Command::new(out.join("c/consumer")).status().unwrap();
+    assert!(run.success(), "C consumer failed");
+}
+
+#[test]
+fn api_manifest_matches_the_emitted_rust_abi() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let entry = root.join("tests/surface/shop.lt");
+    let out = temp_dir("p5-rs");
+    build("rs", &entry, &out);
+
+    let source = emitted(&out, "rs/src/lib.rs");
+    assert!(
+        source.contains("extern \"C\" fn"),
+        "Rust api contract does not use a thin function pointer: {source}"
+    );
+    let header = emitted(&out, "rs/lt_api.h");
+    assert!(
+        header.contains("typedef int64_t (*Lt_fp_i_i_i)(int64_t, int64_t);"),
+        "Rust C header is missing the function-pointer typedef: {header}"
+    );
+
+    let crate_dir = out.join("rs");
+    let status = Command::new("cargo")
+        .args(["build", "--quiet", "--release", "--manifest-path"])
+        .arg(crate_dir.join("Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "generated Rust crate did not build");
+
+    let consumer = crate_dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+#include <stdint.h>
+
+static int64_t add(int64_t tag, int64_t x) { return tag + x; }
+static int64_t one(int64_t x) { return x + 1; }
+
+int main(void) {
+    shop_Handler h = { .tag = 5, .run = add, .maybe = NULL };
+    assert(shop_call_handler(h, 3) == 8);
+    shop_Handler h2 = shop_make_handler(2, add);
+    assert(shop_call_handler(h2, 4) == 6);
+    assert(shop_apply_twice(one, 3) == 5);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let status = Command::new("cc")
+        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
+        .arg(&crate_dir)
+        .arg(&consumer)
+        .arg(crate_dir.join("target/release/liblingua_tungga_out.a"))
+        .args(["-lpthread", "-ldl", "-lm", "-o"])
+        .arg(crate_dir.join("consumer"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "C consumer did not link the Rust staticlib"
+    );
+    let run = Command::new(crate_dir.join("consumer")).status().unwrap();
+    assert!(
+        run.success(),
+        "C consumer failed against the Rust staticlib"
+    );
+}

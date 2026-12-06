@@ -474,6 +474,7 @@ impl<'a> Ctx<'a> {
                     code: format!("{}.{}", frag.code, field(name)),
                 }
             }
+            IrExpr::WrapFnPtr { value, ty } => self.wrap_fnptr(value, ty, level),
             IrExpr::FnCall {
                 module, name, args, ..
             } => {
@@ -492,7 +493,7 @@ impl<'a> Ctx<'a> {
                     code: format!("{target}({})", rendered.join(", ")),
                 }
             }
-            IrExpr::FnRef { module, name, .. } => self.fn_ref(*module, name),
+            IrExpr::FnRef { module, name, ty } => self.fn_ref(*module, name, ty),
             IrExpr::CallValue { callee, args, ty } => self.call_value(callee, args, ty, level),
             IrExpr::Lambda { params, ret, body } => self.lambda(params, ret, body, level),
             IrExpr::Bin {
@@ -872,6 +873,20 @@ impl<'a> Ctx<'a> {
                 frag.code
             })
             .collect();
+        if matches!(target, VariantRef::Option) && nullable_fnptr(&ty) {
+            let value = if variant == "Some" || variant == "some" {
+                rendered
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| "NULL".to_string())
+            } else {
+                "NULL".to_string()
+            };
+            return Frag {
+                prelude,
+                code: value,
+            };
+        }
         let tag = match target {
             VariantRef::Option => {
                 if variant == "Some" || variant == "some" {
@@ -1054,6 +1069,21 @@ impl<'a> Ctx<'a> {
                 }
             }
             IrPattern::Variant { variant, args } => {
+                if nullable_fnptr(&ty) {
+                    let (tag, payload) = self.variant_info(&ty, variant);
+                    conds.push(if tag == 1 {
+                        format!("{value} != NULL")
+                    } else {
+                        format!("{value} == NULL")
+                    });
+                    if tag == 1 {
+                        for (index, pattern) in args.iter().enumerate() {
+                            let payload_ty = payload.get(index).cloned().unwrap_or(Ty::Error);
+                            self.pattern_bind(pattern, value, &payload_ty, binds, conds);
+                        }
+                    }
+                    return;
+                }
                 let (tag, payload) = self.variant_info(&ty, variant);
                 conds.push(format!("{value}.tag == {tag}"));
                 let member = match &ty {
@@ -1195,6 +1225,16 @@ impl<'a> Ctx<'a> {
         ));
         let ret = self.resolve(&self.current_ret.clone());
         match &source_ty {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                let ret = self.resolve(&ret);
+                let none = if nullable_fnptr(&ret) {
+                    "NULL".to_string()
+                } else {
+                    format!("({}){{ .tag = 0 }}", self.type_ref(&ret))
+                };
+                prelude.push(format!("if ({src} == NULL) return {none};"));
+                Frag { prelude, code: src }
+            }
             Ty::Option(_) => {
                 let ret_name = self.type_ref(&ret);
                 prelude.push(format!(
@@ -1225,11 +1265,17 @@ impl<'a> Ctx<'a> {
 
     /* --- functions and closures ---------------------------------------- */
 
-    fn fn_ref(&mut self, module: ModuleId, name: &str) -> Frag {
+    fn fn_ref(&mut self, module: ModuleId, name: &str, ty: &Ty) -> Frag {
         let Some(function) = self.find_fn(module, name).cloned() else {
             return Frag::plain("0");
         };
         let symbol = self.function_symbol(module, &function);
+        if matches!(ty, Ty::FnPtr(_, _)) {
+            // A top-level `api` function already has the C signature the
+            // contract promises; its address is the value.
+            let _ = self.type_ref(ty);
+            return Frag::plain(symbol);
+        }
         let closure_ty = Ty::Fn(
             function
                 .params
@@ -1275,16 +1321,63 @@ impl<'a> Ctx<'a> {
             rendered.push(frag.code);
         }
         let _ = ty;
-        Frag {
-            prelude,
-            code: format!(
+        let code = if matches!(callee_ty, Ty::FnPtr(_, _)) {
+            format!("{f}({})", rendered.join(", "))
+        } else {
+            format!(
                 "{f}.fn({f}.env{})",
                 if rendered.is_empty() {
                     String::new()
                 } else {
                     format!(", {}", rendered.join(", "))
                 }
-            ),
+            )
+        };
+        Frag { prelude, code }
+    }
+
+    /// Wrap a thin contract function pointer into the fat closure the C
+    /// backend uses internally. The adaptor receives the pointer as `env`
+    /// (the closure representation is `{env, fn}`) and calls it with the
+    /// ordinary arguments.
+    fn wrap_fnptr(&mut self, value: &IrExpr, ty: &Ty, level: usize) -> Frag {
+        let thin_ty = self.resolve(&self.expr_ty(value));
+        let thin_name = self.type_ref(&thin_ty);
+        let closure_name = self.type_ref(ty);
+        let Ty::Fn(params, ret) = ty else {
+            return self.expr(value, level);
+        };
+        let mut signature = String::from("void *env");
+        let mut args = Vec::new();
+        for (index, param) in params.iter().enumerate() {
+            let param_ty = self.type_ref(param);
+            signature.push_str(&format!(", {param_ty} __a{index}"));
+            args.push(format!("__a{index}"));
+        }
+        let ret_ty = self.type_ref(ret);
+        let adaptor = format!("LtWrap_{}", self.lambdas);
+        self.lambdas += 1;
+        let call = format!("(({thin_name})env)({})", args.join(", "));
+        let body = if matches!(ret.as_ref(), Ty::Unit) {
+            format!("{call};")
+        } else {
+            format!("return {call};")
+        };
+        self.aux_protos
+            .push(format!("static {ret_ty} {adaptor}({signature});"));
+        self.aux_defs.push(format!(
+            "static {ret_ty} {adaptor}({signature}) {{ {body} }}\n"
+        ));
+        let cf = self.expr(value, level);
+        let mut prelude = cf.prelude;
+        let v = self.temp("fp");
+        prelude.push(format!("{thin_name} {v} = {};", cf.code));
+        prelude.push(format!(
+            "{closure_name} __wrap = {{ .env = (void *){v}, .fn = {adaptor} }};"
+        ));
+        Frag {
+            prelude,
+            code: "__wrap".to_string(),
         }
     }
 
@@ -1938,11 +2031,19 @@ impl<'a> Ctx<'a> {
             Builtin::DictEntries => self.entries(prelude, &recv.code, &recv_ty, &result_ty, true),
             Builtin::OptionIsSome => Frag {
                 prelude,
-                code: format!("({}.tag == 1)", recv.code),
+                code: if nullable_fnptr(&recv_ty) {
+                    format!("({} != NULL)", recv.code)
+                } else {
+                    format!("({}.tag == 1)", recv.code)
+                },
             },
             Builtin::OptionIsNone => Frag {
                 prelude,
-                code: format!("({}.tag == 0)", recv.code),
+                code: if nullable_fnptr(&recv_ty) {
+                    format!("({} == NULL)", recv.code)
+                } else {
+                    format!("({}.tag == 0)", recv.code)
+                },
             },
             Builtin::OptionUnwrap => {
                 let inner = option_inner(&recv_ty);
@@ -1953,15 +2054,27 @@ impl<'a> Ctx<'a> {
                     self.type_ref(&recv_ty),
                     recv.code
                 ));
-                prelude.push(format!(
-                    "if ({value}.tag == 0) lt_panic(\"unwrap on None\");"
-                ));
-                Frag {
-                    prelude,
-                    code: format!("{value}.value"),
+                if nullable_fnptr(&recv_ty) {
+                    prelude.push(format!(
+                        "if ({value} == NULL) lt_panic(\"unwrap on None\");"
+                    ));
+                    Frag {
+                        prelude,
+                        code: value,
+                    }
+                    .with_ty(inner)
+                    .or_code(ty)
+                } else {
+                    prelude.push(format!(
+                        "if ({value}.tag == 0) lt_panic(\"unwrap on None\");"
+                    ));
+                    Frag {
+                        prelude,
+                        code: format!("{value}.value"),
+                    }
+                    .with_ty(inner)
+                    .or_code(ty)
                 }
-                .with_ty(inner)
-                .or_code(ty)
             }
             Builtin::OptionUnwrapOr => {
                 let value = self.temp("opt");
@@ -1972,7 +2085,11 @@ impl<'a> Ctx<'a> {
                 ));
                 Frag {
                     prelude,
-                    code: format!("({value}.tag == 1 ? {value}.value : {})", rendered[0]),
+                    code: if nullable_fnptr(&recv_ty) {
+                        format!("({value} != NULL ? {value} : {})", rendered[0])
+                    } else {
+                        format!("({value}.tag == 1 ? {value}.value : {})", rendered[0])
+                    },
                 }
             }
             Builtin::ResultUnwrapOr => {
@@ -2407,6 +2524,8 @@ impl<'a> Ctx<'a> {
             Ty::Option(inner) => inner.as_ref().clone(),
             _ => Ty::Error,
         };
+        let nullable = nullable_fnptr(recv_ty);
+        let nullable_result = nullable_fnptr(result_ty);
         let src_ty = self.type_ref(recv_ty);
         let out_ty = self.type_ref(result_ty);
         let inner_c = self.type_ref(&inner);
@@ -2422,11 +2541,29 @@ impl<'a> Ctx<'a> {
         let out = self.temp("mapped");
         let f = self.temp("f");
         prelude.push(format!("{src_ty} {src} = {recv};"));
-        prelude.push(format!("{out_ty} {out} = ({out_ty} ){{ .tag = 0 }};"));
+        if nullable_result {
+            prelude.push(format!("{out_ty} {out} = NULL;"));
+        } else {
+            prelude.push(format!("{out_ty} {out} = ({out_ty} ){{ .tag = 0 }};"));
+        }
         prelude.push(format!("{closure_name} {f} = {closure};"));
-        prelude.push(format!("if ({src}.tag == 1) {{"));
-        prelude.push(format!("    {inner_c} inner = {src}.value;"));
-        if matches!(kind, Builtin::OptionAndThen) {
+        prelude.push(format!(
+            "if ({}) {{",
+            if nullable {
+                format!("{src} != NULL")
+            } else {
+                format!("{src}.tag == 1")
+            }
+        ));
+        prelude.push(format!(
+            "    {inner_c} inner = {};",
+            if nullable {
+                src.clone()
+            } else {
+                format!("{src}.value")
+            }
+        ));
+        if matches!(kind, Builtin::OptionAndThen) || nullable_result {
             prelude.push(format!("    {out} = {f}.fn({f}.env, inner);"));
         } else {
             prelude.push(format!(
@@ -2703,6 +2840,10 @@ fn map_types(ty: &Ty) -> (Ty, Ty) {
     }
 }
 
+fn nullable_fnptr(ty: &Ty) -> bool {
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)))
+}
+
 fn option_inner(ty: &Ty) -> Ty {
     match ty {
         Ty::Option(inner) => inner.as_ref().clone(),
@@ -2818,9 +2959,9 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
             }
         }
         IrExpr::EmptyCollection { .. } => {}
-        IrExpr::Field { base, .. } | IrExpr::Upcast { value: base, .. } => {
-            collect_free(base, bound, out)
-        }
+        IrExpr::Field { base, .. }
+        | IrExpr::Upcast { value: base, .. }
+        | IrExpr::WrapFnPtr { value: base, .. } => collect_free(base, bound, out),
         IrExpr::StructNew { args, .. } => {
             for (_, value) in args {
                 collect_free(value, bound, out);

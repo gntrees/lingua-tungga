@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use lt_hir::Ty;
+use lt_hir::{Ty, TypeName};
 
 use crate::{c_ident, c_string, field, package_of, Ctx, NodeDef, NodeKind};
 
@@ -67,6 +67,36 @@ impl<'a> Ctx<'a> {
             }
         }
         self.drain_instances();
+        // Register every api declaration even when no function uses it: the
+        // contract header must describe the whole surface, not just the
+        // reachable part.
+        for module in &self.program.modules {
+            self.current_module = module.id;
+            for strukt in &module.structs {
+                if strukt.is_api {
+                    let ty = Ty::Named(
+                        TypeName {
+                            module: module.id,
+                            name: strukt.name.clone(),
+                        },
+                        Vec::new(),
+                    );
+                    let _ = self.type_ref(&ty);
+                }
+            }
+            for enumeration in &module.enums {
+                if enumeration.is_api {
+                    let ty = Ty::Named(
+                        TypeName {
+                            module: module.id,
+                            name: enumeration.name.clone(),
+                        },
+                        Vec::new(),
+                    );
+                    let _ = self.type_ref(&ty);
+                }
+            }
+        }
         self.generate_all_meta();
     }
 
@@ -129,6 +159,9 @@ impl<'a> Ctx<'a> {
                             }
                         }
                     }
+                    // A function pointer has no `Eq`/`Ord`/`Display`; the
+                    // checker rejects those operations before emission.
+                    NodeKind::FnPtr { .. } => {}
                 }
             }
             // Collection types themselves are not nodes; register their
@@ -166,6 +199,12 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn meta_name(&mut self, ty: &Ty, kind: MetaKind) -> String {
         let ty = self.resolve(ty);
+        // `Unit` has no storable value. Its only speculative caller is a
+        // closure result, whose meta is unsupported anyway; emitting a
+        // `void`-parameter function would not compile.
+        if matches!(ty, Ty::Unit) {
+            return String::new();
+        }
         let mangle = self.mangle(&ty);
         let name = format!("Lt{}_{}", kind.tag(), mangle);
         if self.meta_done.contains(&name) {
@@ -186,6 +225,9 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn callback_name(&mut self, ty: &Ty, kind: MetaKind) -> String {
         let ty = self.resolve(ty);
+        if matches!(ty, Ty::Unit) {
+            return String::new();
+        }
         let mangle = self.mangle(&ty);
         let name = format!("Lt{}_{}", kind.cb_tag(), mangle);
         if self.meta_done.contains(&name) {
@@ -223,7 +265,12 @@ impl<'a> Ctx<'a> {
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
                 self.container_meta(ty, kind, ctype, name)
             }
-            Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::Named(..) => {
+            Ty::Array(..)
+            | Ty::Option(_)
+            | Ty::Result(_, _)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Named(..) => {
                 let key = self.mangle(&self.resolve(ty));
                 let node = self
                     .node_index
@@ -390,7 +437,9 @@ impl<'a> Ctx<'a> {
                     ),
                 }
             }
-            (NodeKind::Closure { .. }, _) => unsupported_meta(kind, &ctype, name),
+            (NodeKind::Closure { .. }, _) | (NodeKind::FnPtr { .. }, _) => {
+                unsupported_meta(kind, &ctype, name)
+            }
         }
     }
 
@@ -543,6 +592,11 @@ impl<'a> Ctx<'a> {
         out.push_str("#include <stdbool.h>\n#include <stddef.h>\n#include <stdint.h>\n#include \"lt_runtime.h\"\n\n");
         let ordered = self.ordered_nodes();
         for node in &ordered {
+            // `FnPtr` nodes are typedefs for function pointers, not structs;
+            // their forward declaration would conflict with the typedef.
+            if matches!(node.kind, NodeKind::FnPtr { .. }) {
+                continue;
+            }
             out.push_str(&format!("typedef struct {} {};\n", node.name, node.name));
         }
         out.push('\n');
@@ -649,7 +703,7 @@ impl<'a> Ctx<'a> {
                 add(ok);
                 add(err);
             }
-            NodeKind::Closure { params, ret } => {
+            NodeKind::Closure { params, ret } | NodeKind::FnPtr { params, ret } => {
                 for param in params {
                     add(param);
                 }
@@ -662,7 +716,13 @@ impl<'a> Ctx<'a> {
     fn dep_node_name(&self, ty: &Ty) -> Option<String> {
         let resolved = self.resolve(ty);
         match &resolved {
-            Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Named(..) | Ty::Fn(_, _) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => self.dep_node_name(inner),
+            Ty::Array(..)
+            | Ty::Option(_)
+            | Ty::Result(_, _)
+            | Ty::Named(..)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _) => {
                 let key = self.mangle(&resolved);
                 self.node_index.get(&key).map(|_| key)
             }
@@ -751,6 +811,19 @@ impl<'a> Ctx<'a> {
                 }
                 format!("struct {name} {{ void *env; {ret_ty} (*fn)({args}); }};\n")
             }
+            NodeKind::FnPtr { params, ret } => {
+                let ret_ty = self.type_name_no_register(ret);
+                let args = if params.is_empty() {
+                    "void".to_string()
+                } else {
+                    params
+                        .iter()
+                        .map(|param| self.type_name_no_register(param))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                };
+                format!("typedef {ret_ty} (*{name})({args});\n")
+            }
         }
     }
 
@@ -766,7 +839,10 @@ impl<'a> Ctx<'a> {
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),
             Ty::Dict(_) => "lt_dict".to_string(),
-            Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                self.type_name_no_register(inner)
+            }
+            Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {
                 let key = self.mangle(&ty);
                 self.node_index
                     .get(&key)
@@ -847,7 +923,7 @@ fn collect_container_tys(kind: &NodeKind, out: &mut Vec<Ty>) {
             add(ok);
             add(err);
         }
-        NodeKind::Closure { params, ret } => {
+        NodeKind::Closure { params, ret } | NodeKind::FnPtr { params, ret } => {
             for param in params {
                 add(param);
             }

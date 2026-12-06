@@ -59,6 +59,24 @@ emitter and a thin runtime, **L** ≈ new object model or marshalling layer.
 | **Lua** | ✗ table only ([manual §2.1](https://www.lua.org/manual/5.4/manual.html#2.1)) | ✗ table only ([manual §2.1](https://www.lua.org/manual/5.4/manual.html#2.1)) | ✗ no sum type; table convention | 64-bit integer; wraps ([manual §2.1](https://www.lua.org/manual/5.4/manual.html#2.1)) | byte string; length is bytes ([manual §2.1](https://www.lua.org/manual/5.4/manual.html#2.1)) | C API requires `lua_State` ([manual §4](https://www.lua.org/manual/5.4/manual.html#4)) | Lua VM + incremental GC ([manual §2.5](https://www.lua.org/manual/5.4/manual.html#2.5)) | L — tables + C API state | tables only; byte strings |
 | **Julia** | ✓ immutable `isbits` struct (boxed otherwise) ([types](https://docs.julialang.org/en/v1/manual/types/)) | △ `NTuple{N,T}` is a value tuple, not an array type ([types](https://docs.julialang.org/en/v1/manual/types/)) | ✗ no sum type; abstract types + heap subtypes ([types](https://docs.julialang.org/en/v1/manual/types/)) | `Int64` on 64-bit; wraps ([integers](https://docs.julialang.org/en/v1/manual/integers-and-floating-point-numbers/)) | UTF-8; byte index, code points O(n) ([strings](https://docs.julialang.org/en/v1/manual/strings/)) | `@ccall` / `@ccallable`, Julia runtime init required ([C](https://docs.julialang.org/en/v1/manual/calling-c-and-fortran-code/)) | Julia runtime + GC ([GC](https://docs.julialang.org/en/v1/devdocs/gc/)) | L — no sum; JIT/runtime | no sum type; JIT/runtime in the loop |
 
+## Function pointers in a value struct
+
+A narrower probe than the matrix above: a struct field of type `R (*)(A, B)`
+(thin pointer, no captured environment), the struct passed and returned by
+value across the C ABI, and the pointer called or produced without a runtime
+trampoline. This is the representation an `api`-position `fn` uses.
+
+| Verdict | Languages | Evidence |
+|---|---|---|
+| ✓ **Full** | **C**, **Rust**, **C#** | C: `R (*)(A, B)` is an ordinary struct member. Rust: `extern "C" fn` in `#[repr(C)]`, produced by `#[no_mangle] extern "C"`. C#: `delegate* unmanaged[Cdecl]<...>` in an unmanaged struct, produced by `[UnmanagedCallersOnly]` (.NET 5+, `unsafe`). |
+| △ **Conditional** | **Swift**, **Kotlin/Native**, **Dart**, **Julia**, **LuaJIT** | Swift `@convention(c)` is thin, but a Swift-declared struct with such a field is not guaranteed C layout `[unverified]`; import the struct from a C header. Kotlin/Native has `CPointer<CFunction<...>>` and `CValue<T>`; the JVM does not. Dart stores `Pointer<NativeFunction<...>>` in a `Struct`, but producing a callback needs `NativeCallable`. Julia uses an `isbits` struct with `Ptr{Cvoid}`; `@cfunction` dispatches into the runtime. LuaJIT's `ffi.cdef` supports it; standard Lua does not. |
+| ✗ **No** | TypeScript, Python, Go, Java, Kotlin/JVM, Scala, F#, Haskell, OCaml, Elixir, Erlang, Ruby, PHP, Lua | Closures are heap/2-word values (TS, Python, Go, JVM, F#, BEAM, Ruby, PHP, Lua); Go maps a C pointer to `uintptr` and needs a C gateway to call it; Scala Native has `CFuncPtr` but does not pass structs by value; F#/OCaml have no thin function-pointer type (delegates/libffi only); Haskell has `FunPtr` but structs go through `Storable`/`Ptr`, not by value. |
+
+For the five shipped targets the runtime-free answer is **C and Rust only**.
+Go's `func` is a two-word closure and cgo cannot call an arbitrary function
+pointer; TypeScript and Python are engine-bound. Their `api` emission therefore
+uses the host function value and is managed-tier parity, not a C ABI promise.
+
 ## Per-language notes
 
 Cells marked ✓ for **Record** assume primitive-only fields. A record containing

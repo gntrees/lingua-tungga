@@ -60,6 +60,7 @@ ApiTy ::= Int | Float | Bool | Str | Unit
         | Option<ApiTy>
         | Result<ApiTy, ApiTy>
         | ApiTy[N]          (N is an integer literal >= 1)
+        | fn(ApiTy, ...) -> ApiTy   (thin C function pointer, no environment)
         | api struct name   (every field is ApiTy, no type parameters)
         | api enum name     (every payload is ApiTy, no type parameters)
 ```
@@ -70,7 +71,7 @@ Rejected in an `api` position, with the error naming the offending type:
 |---|---|
 | `List`, `Map`, `Set`, `Dict` | runtime type in the consumer's signature |
 | `T[]` (no length) | a slice: pointer plus length is runtime; the length must be in the type |
-| `fn(..) -> ..` as value/field/payload | closure = runtime |
+| a closure (`fn` outside an `api` position) | captures an environment = runtime; an `api`-position `fn` is the thin pointer instead |
 | any non-`api` user type | closure rule: the contract must be closed under its own types |
 | type parameters declared by the item (`api fn id<T>`) | ABI cannot promise all `T` |
 | recursive `api` types (`api enum Expr { Add(Expr, Expr) }`) | by-value layout would be infinite; recursion needs a pointer = runtime |
@@ -83,6 +84,32 @@ function_values,generic_enums,receivers}.lt` untouched.
 Bodies are unrestricted: an `api fn` may build `List`s internally, call private
 helpers, and use generics; only its signature and any `api` type it names are
 constrained.
+
+### Function pointers
+
+Inside an `api` position, `fn(A, B) -> R` is a thin, environment-free C
+function pointer (`Ty::FnPtr`), not a closure:
+
+- Parameters and result are `ApiTy`; the pointer may appear in a field, an
+  enum payload, an array, `Option`/`Result`, and an `api fn` parameter or
+  return. A function pointer is a pointer, so recursion through its signature
+  is finite (`api struct Node { next: fn() -> Node }` is layout-safe).
+- Only a top-level `api fn` may be used as the value; a lambda is rejected.
+  This is the ABI boundary, not a general "functions in records" feature.
+- `FnPtr` is non-null; `Option<FnPtr>` is the nullable form. C and Rust both
+  use the null niche: `None` is `NULL`, `Some` is the pointer. Both are
+  runtime-free and share one ABI shape.
+- Calling convention is the platform C ABI (`extern "C"`, cdecl); no
+  `stdcall`/`fastcall`/variadic forms.
+- Any type containing a function pointer loses `Eq`, `Ord`, and `Display`; the
+  checker rejects those operations statically.
+- Both directions work: a consumer may pass a C function into the field, and
+  LT may put one of its `api fn`s there (C: the function address; Rust:
+  `extern "C"` item; Go: `//export`; managed: the host function value).
+- Representation: C `typedef R (*Lt_fp_...)(A, B);`, Rust
+  `extern "C" fn(A, B) -> R`, TypeScript/Python/Go the host function value.
+  Only C, Rust, C#, and (conditionally) Swift/Kotlin-Native/Dart/Julia/LuaJIT
+  can promise the runtime-free C ABI; managed targets are parity-only.
 
 ## Emission and naming
 

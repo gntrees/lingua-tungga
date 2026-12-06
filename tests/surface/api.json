@@ -27,6 +27,24 @@
           "name": "Grid"
         },
         {
+          "fields": [
+            {
+              "name": "tag",
+              "type": "Int"
+            },
+            {
+              "name": "run",
+              "type": "fnptr(Int, Int) -> Int"
+            },
+            {
+              "name": "maybe",
+              "type": "Option<fnptr(Int) -> Int>"
+            }
+          ],
+          "kind": "struct",
+          "name": "Handler"
+        },
+        {
           "kind": "enum",
           "name": "Genre",
           "variants": [
@@ -41,6 +59,51 @@
               ]
             }
           ]
+        },
+        {
+          "kind": "fn",
+          "name": "call_handler",
+          "params": [
+            {
+              "name": "h",
+              "type": "Handler"
+            },
+            {
+              "name": "x",
+              "type": "Int"
+            }
+          ],
+          "ret": "Int"
+        },
+        {
+          "kind": "fn",
+          "name": "make_handler",
+          "params": [
+            {
+              "name": "tag",
+              "type": "Int"
+            },
+            {
+              "name": "f",
+              "type": "fnptr(Int, Int) -> Int"
+            }
+          ],
+          "ret": "Handler"
+        },
+        {
+          "kind": "fn",
+          "name": "apply_twice",
+          "params": [
+            {
+              "name": "f",
+              "type": "fnptr(Int) -> Int"
+            },
+            {
+              "name": "x",
+              "type": "Int"
+            }
+          ],
+          "ret": "Int"
         },
         {
           "kind": "fn",

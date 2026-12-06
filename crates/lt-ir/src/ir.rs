@@ -219,6 +219,13 @@ pub enum IrExpr {
         field: String,
         ty: Ty,
     },
+    /// Wrap a thin contract function pointer as an ordinary closure. The
+    /// checker only allows this direction (C pointer into LT code); the
+    /// reverse would require proving the closure captures nothing.
+    WrapFnPtr {
+        value: Box<IrExpr>,
+        ty: Ty,
+    },
     StructNew {
         module: ModuleId,
         strukt: String,

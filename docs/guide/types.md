@@ -102,7 +102,15 @@ Result<T, E>  // Ok(T) | Err(E)
 Function types are written `fn(A, B) -> R`. A lambda is `fn(x: Int) => x + 1`; parameter types may be inferred from context.
 
 - A function value can live in a local, parameter, return value, or package binding, and is called as `f(x)`.
-- Functions cannot be stored in struct fields, enum payloads, or collections.
+- Closures cannot be stored in struct fields, enum payloads, or collections.
+- In an `api` position, `fn(A, B) -> R` is a **thin C function pointer** instead: no captured
+  environment, `ApiTy` parameters and result, and a plain host function pointer across the
+  contract boundary. It may appear in an `api struct` field, an `api enum` payload, an array,
+  `Option`, `Result`, or an `api fn` signature. Only a top-level `api fn` can be used as its
+  value; a lambda is rejected.
+- `Option<fn(...) -> R>` is nullable: `None` is `NULL` and `Some` is the pointer
+  in both C and Rust. A bare function pointer is never null.
+- A struct or enum containing a function pointer has no `Eq`, `Ord`, or `Display`.
 - Functions cannot be compared or converted with `to_string`.
 - A lambda captures values; later mutations of an outer `let mut` are invisible inside it.
 - A generic function cannot be used as a value. Wrap it in a concrete lambda.

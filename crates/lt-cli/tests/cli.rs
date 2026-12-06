@@ -846,7 +846,18 @@ fn api_manifest_is_deterministic_and_contract_only() {
         .collect();
     assert_eq!(
         names,
-        ["Book", "Grid", "Genre", "parse", "first_cell", "label"]
+        [
+            "Book",
+            "Grid",
+            "Handler",
+            "Genre",
+            "call_handler",
+            "make_handler",
+            "apply_twice",
+            "parse",
+            "first_cell",
+            "label",
+        ]
     );
     assert!(
         !first.contains("internal_helper"),

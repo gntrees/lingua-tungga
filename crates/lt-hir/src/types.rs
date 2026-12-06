@@ -51,6 +51,10 @@ pub enum Ty {
     Result(Box<Ty>, Box<Ty>),
     /// A function value: parameter types and a return type.
     Fn(Vec<Ty>, Box<Ty>),
+    /// A thin C function pointer: `fn(A, B) -> R` written in an `api`
+    /// position. Unlike `Fn`, it carries no environment and crosses the
+    /// contract boundary as a plain host function pointer.
+    FnPtr(Vec<Ty>, Box<Ty>),
     /// Nominal class or enum type, with type arguments.
     Named(TypeName, Vec<Ty>),
     /// A type parameter, only valid inside a declaration.
@@ -84,6 +88,10 @@ impl Ty {
 
     pub fn function(params: Vec<Ty>, ret: Ty) -> Ty {
         Ty::Fn(params, Box::new(ret))
+    }
+
+    pub fn fn_ptr(params: Vec<Ty>, ret: Ty) -> Ty {
+        Ty::FnPtr(params, Box::new(ret))
     }
 
     pub fn map(key: Ty, value: Ty) -> Ty {
@@ -124,6 +132,10 @@ impl fmt::Display for Ty {
                 let rendered: Vec<String> = params.iter().map(Ty::to_string).collect();
                 write!(f, "fn({}) -> {ret}", rendered.join(", "))
             }
+            Ty::FnPtr(params, ret) => {
+                let rendered: Vec<String> = params.iter().map(Ty::to_string).collect();
+                write!(f, "fnptr({}) -> {ret}", rendered.join(", "))
+            }
             Ty::Named(name, args) => {
                 if args.is_empty() {
                     write!(f, "{name}")
@@ -141,7 +153,7 @@ impl fmt::Display for Ty {
 
 pub type Subst = HashMap<String, Ty>;
 
-/// Any function type inside `ty`, including `ty` itself.
+/// Any closure type inside `ty`, including `ty` itself.
 pub fn contains_function(ty: &Ty) -> bool {
     match ty {
         Ty::Fn(_, _) => true,
@@ -152,7 +164,25 @@ pub fn contains_function(ty: &Ty) -> bool {
         Ty::Map(key, value) | Ty::Result(key, value) => {
             contains_function(key) || contains_function(value)
         }
+        Ty::FnPtr(params, ret) => params.iter().any(contains_function) || contains_function(ret),
         Ty::Named(_, args) => args.iter().any(contains_function),
+        _ => false,
+    }
+}
+
+/// Any thin contract function pointer inside `ty`, including `ty` itself.
+pub fn contains_fnptr(ty: &Ty) -> bool {
+    match ty {
+        Ty::FnPtr(_, _) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_fnptr(inner)
+        }
+        Ty::Array(inner, _) => contains_fnptr(inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_fnptr(key) || contains_fnptr(value)
+        }
+        Ty::Fn(params, ret) => params.iter().any(contains_fnptr) || contains_fnptr(ret),
+        Ty::Named(_, args) => args.iter().any(contains_fnptr),
         _ => false,
     }
 }
@@ -205,6 +235,13 @@ pub fn substitute(ty: &Ty, subst: &Subst) -> Ty {
                 .collect(),
             Box::new(substitute(ret, subst)),
         ),
+        Ty::FnPtr(params, ret) => Ty::FnPtr(
+            params
+                .iter()
+                .map(|param| substitute(param, subst))
+                .collect(),
+            Box::new(substitute(ret, subst)),
+        ),
         Ty::Named(name, args) => Ty::Named(
             name.clone(),
             args.iter().map(|arg| substitute(arg, subst)).collect(),
@@ -223,7 +260,7 @@ pub fn mentions_any_generic(ty: &Ty, generics: &[String]) -> bool {
         Ty::Map(key, value) | Ty::Result(key, value) => {
             mentions_any_generic(key, generics) || mentions_any_generic(value, generics)
         }
-        Ty::Fn(params, ret) => {
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
             params
                 .iter()
                 .any(|param| mentions_any_generic(param, generics))

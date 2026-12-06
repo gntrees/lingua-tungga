@@ -201,6 +201,10 @@ pub(crate) enum NodeKind {
         params: Vec<Ty>,
         ret: Ty,
     },
+    FnPtr {
+        params: Vec<Ty>,
+        ret: Ty,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -315,6 +319,13 @@ impl<'a> Ctx<'a> {
                     .collect(),
                 Box::new(self.resolve_depth(ret, depth + 1)),
             ),
+            Ty::FnPtr(params, ret) => Ty::FnPtr(
+                params
+                    .iter()
+                    .map(|p| self.resolve_depth(p, depth + 1))
+                    .collect(),
+                Box::new(self.resolve_depth(ret, depth + 1)),
+            ),
             Ty::Named(name, args) => Ty::Named(
                 name.clone(),
                 args.iter()
@@ -369,10 +380,21 @@ impl<'a> Ctx<'a> {
                 self.ensure_node(&ty, name);
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
+            Ty::FnPtr(_, _) => {
+                let name = self.fnptr_name(&ty);
+                self.ensure_node(&ty, name);
+                self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
+            }
             Ty::Array(_, _) => {
                 let name = self.structural_name(&ty);
                 self.ensure_node(&ty, name);
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
+            }
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                // A nullable contract function pointer is just the pointer;
+                // `NULL` is `None`. This matches the Rust `Option<extern fn>`
+                // null niche and keeps one ABI shape.
+                self.type_ref(inner.as_ref())
             }
             Ty::Option(_) | Ty::Result(_, _) => {
                 let name = self.structural_name(&ty);
@@ -486,6 +508,15 @@ impl<'a> Ctx<'a> {
                 out.push_str(&self.mangle(ret));
                 out
             }
+            Ty::FnPtr(params, ret) => {
+                let mut out = String::from("fp_");
+                for param in params {
+                    out.push_str(&self.mangle(param));
+                    out.push('_');
+                }
+                out.push_str(&self.mangle(ret));
+                out
+            }
             Ty::Named(name, args) => {
                 let package = package_of(self.program, name.module);
                 let mut out = format!("n_{}_{}", c_ident(&package), c_ident(&name.name));
@@ -502,6 +533,10 @@ impl<'a> Ctx<'a> {
     }
 
     fn closure_name(&self, ty: &Ty) -> String {
+        format!("Lt_{}", self.mangle(ty))
+    }
+
+    fn fnptr_name(&self, ty: &Ty) -> String {
         format!("Lt_{}", self.mangle(ty))
     }
 
@@ -540,6 +575,16 @@ impl<'a> Ctx<'a> {
                 }
                 let _ = self.type_ref(ret);
                 NodeKind::Closure {
+                    params: params.clone(),
+                    ret: (**ret).clone(),
+                }
+            }
+            Ty::FnPtr(params, ret) => {
+                for param in params {
+                    let _ = self.type_ref(param);
+                }
+                let _ = self.type_ref(ret);
+                NodeKind::FnPtr {
                     params: params.clone(),
                     ret: (**ret).clone(),
                 }
@@ -714,7 +759,9 @@ impl<'a> Ctx<'a> {
                 self.unify(av, bv, subst);
             }
             (Ty::Array(a, da), Ty::Array(b, db)) if da == db => self.unify(a, b, subst),
-            (Ty::Fn(ap, ar), Ty::Fn(bp, br)) if ap.len() == bp.len() => {
+            (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br))
+                if ap.len() == bp.len() =>
+            {
                 for (a, b) in ap.iter().zip(bp.iter()) {
                     self.unify(a, b, subst);
                 }
@@ -764,6 +811,7 @@ pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::BindingRef { ty, .. }
         | IrExpr::Field { ty, .. }
         | IrExpr::Upcast { ty, .. }
+        | IrExpr::WrapFnPtr { ty, .. }
         | IrExpr::StructNew { ty, .. }
         | IrExpr::NewVariant { ty, .. }
         | IrExpr::FnCall { ty, .. }
