@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **C target validation.** `lt build`/`lt test -t c` now rejects two packages
+  with the same basename (colliding C symbols) and recursive non-`api` types
+  laid out by value, instead of emitting C that cannot link or compile.
+
 ## 0.12.1 — 2026-12-06
 
 ### Fixed
