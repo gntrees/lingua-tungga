@@ -809,8 +809,7 @@ utils = { path = "../utils" }
 - `test` declarations are not emitted into the library package (`lt build`); only `lt test`
   produces test files.
 - Test titles are unique per package. The emitter maps titles to native function names and
-  **must** detect mangling collisions. The current compiler does not yet enforce either rule;
-  this is tracked in [#88](https://github.com/gntrees/lingua-tungga/issues/88).
+  **must** detect mangling collisions.
 - Assertions only through the `expect` pseudo-package: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
   `expect.true(x)`, `expect.false(x)`.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
