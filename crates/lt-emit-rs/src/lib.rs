@@ -949,7 +949,13 @@ impl<'a> Emitter<'a> {
             Ty::List(_) | Ty::Set(_) | Ty::Array(..) => format!("({code}).iter().cloned()"),
             Ty::Map(_, _) => format!("({code}).keys().cloned()"),
             Ty::Dict(_) => format!("({code}).keys()"),
-            Ty::Str => format!("({code}).chars().map(String::from)"),
+            Ty::Str => {
+                if plain {
+                    format!("({code}).as_str().chars().map(|c| crate::LtStr::from_string(c.to_string()))")
+                } else {
+                    format!("({code}).chars().map(String::from)")
+                }
+            }
             _ => format!("({code}).iter().cloned()"),
         }
     }
@@ -1180,7 +1186,12 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::ToStr { value, .. } => {
                 let value = self.expr(value, plain);
-                format!("{}.lt_disp()", self.paren(value))
+                let code = format!("{}.lt_disp()", self.paren(value));
+                if plain {
+                    format!("crate::LtStr::from_string({code})")
+                } else {
+                    code
+                }
             }
             IrExpr::Template { parts, exprs } => {
                 let mut out = String::from("{ let mut __text = String::new(); ");
@@ -1196,7 +1207,11 @@ impl<'a> Emitter<'a> {
                         ));
                     }
                 }
-                out.push_str("__text }");
+                if plain {
+                    out.push_str("crate::LtStr::from_string(__text) }");
+                } else {
+                    out.push_str("__text }");
+                }
                 out
             }
             IrExpr::Try {
@@ -1541,20 +1556,115 @@ impl<'a> Emitter<'a> {
         let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
         let arg = |index: usize| rendered.get(index).cloned().unwrap_or_default();
         match kind {
-            Builtin::StrLen => format!("(({recv}).chars().count() as i64)"),
-            Builtin::StrTrim => format!("({recv}).trim().to_string()"),
-            Builtin::StrTrimIndent => format!("crate::lt::str_trim_indent(&{recv})"),
-            Builtin::StrLower => format!("({recv}).to_lowercase()"),
-            Builtin::StrUpper => format!("({recv}).to_uppercase()"),
-            Builtin::StrSplit => format!("crate::lt::str_split(&{recv}, &{})", arg(0)),
-            Builtin::StrStartsWith => format!("({recv}).starts_with(&{})", arg(0)),
-            Builtin::StrEndsWith => format!("({recv}).ends_with(&{})", arg(0)),
-            Builtin::StrContains => format!("({recv}).contains(&{})", arg(0)),
-            Builtin::StrReplace => format!("({recv}).replace(&{}, &{})", arg(0), arg(1)),
-            Builtin::StrSlice => format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1)),
-            Builtin::StrChars => format!("({recv}).chars().map(String::from).collect::<Vec<_>>()"),
-            Builtin::StrParseInt => format!("crate::lt::parse_i64(&{recv})"),
-            Builtin::StrParseFloat => format!("crate::lt::parse_f64(&{recv})"),
+            Builtin::StrLen => {
+                if plain {
+                    format!("(({recv}).as_str().chars().count() as i64)")
+                } else {
+                    format!("(({recv}).chars().count() as i64)")
+                }
+            }
+            Builtin::StrTrim => {
+                if plain {
+                    format!("crate::LtStr::from_string(({recv}).as_str().trim().to_string())")
+                } else {
+                    format!("({recv}).trim().to_string()")
+                }
+            }
+            Builtin::StrTrimIndent => {
+                if plain {
+                    format!("crate::LtStr::from_string(crate::lt::str_trim_indent(&({recv}).as_str()))")
+                } else {
+                    format!("crate::lt::str_trim_indent(&{recv})")
+                }
+            }
+            Builtin::StrLower => {
+                if plain {
+                    format!("crate::LtStr::from_string(({recv}).as_str().to_lowercase())")
+                } else {
+                    format!("({recv}).to_lowercase()")
+                }
+            }
+            Builtin::StrUpper => {
+                if plain {
+                    format!("crate::LtStr::from_string(({recv}).as_str().to_uppercase())")
+                } else {
+                    format!("({recv}).to_uppercase()")
+                }
+            }
+            Builtin::StrSplit => {
+                if plain {
+                    format!(
+                        "(({recv}).as_str().split(({}).as_str()).map(|s| crate::LtStr::from_string(s.to_string())).collect::<Vec<_>>())",
+                        arg(0)
+                    )
+                } else {
+                    format!("crate::lt::str_split(&{recv}, &{})", arg(0))
+                }
+            }
+            Builtin::StrStartsWith => {
+                if plain {
+                    format!("({recv}).as_str().starts_with(({}).as_str())", arg(0))
+                } else {
+                    format!("({recv}).starts_with(&{})", arg(0))
+                }
+            }
+            Builtin::StrEndsWith => {
+                if plain {
+                    format!("({recv}).as_str().ends_with(({}).as_str())", arg(0))
+                } else {
+                    format!("({recv}).ends_with(&{})", arg(0))
+                }
+            }
+            Builtin::StrContains => {
+                if plain {
+                    format!("({recv}).as_str().contains(({}).as_str())", arg(0))
+                } else {
+                    format!("({recv}).contains(&{})", arg(0))
+                }
+            }
+            Builtin::StrReplace => {
+                if plain {
+                    format!(
+                        "crate::LtStr::from_string(({recv}).as_str().replace(({}).as_str(), ({}).as_str()))",
+                        arg(0),
+                        arg(1)
+                    )
+                } else {
+                    format!("({recv}).replace(&{}, &{})", arg(0), arg(1))
+                }
+            }
+            Builtin::StrSlice => {
+                if plain {
+                    format!(
+                        "crate::LtStr::from_string(crate::lt::str_slice(&({recv}).as_str(), {}, {}))",
+                        arg(0),
+                        arg(1)
+                    )
+                } else {
+                    format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1))
+                }
+            }
+            Builtin::StrChars => {
+                if plain {
+                    format!("({recv}).as_str().chars().map(|c| crate::LtStr::from_string(c.to_string())).collect::<Vec<_>>()")
+                } else {
+                    format!("({recv}).chars().map(String::from).collect::<Vec<_>>()")
+                }
+            }
+            Builtin::StrParseInt => {
+                if plain {
+                    format!("crate::lt::parse_i64(&({recv}).as_str())")
+                } else {
+                    format!("crate::lt::parse_i64(&{recv})")
+                }
+            }
+            Builtin::StrParseFloat => {
+                if plain {
+                    format!("crate::lt::parse_f64(&({recv}).as_str())")
+                } else {
+                    format!("crate::lt::parse_f64(&{recv})")
+                }
+            }
             Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
             Builtin::ListLen => format!("(({recv}).len() as i64)"),
             Builtin::ArrayLen => {
@@ -2192,7 +2302,11 @@ impl<'a> Emitter<'a> {
             return out;
         }
         out.push_str("    /* --- api contract (C ABI) --- */\n");
+        out.push_str("    use crate::lt::LtDisp;\n\n");
         out.push_str("    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct LtStr { pub ptr: *const u8, pub len: usize }\n\n");
+        out.push_str(
+            "    impl LtStr {\n        pub fn as_str(&self) -> &str { unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.ptr, self.len)) } }\n        pub fn from_string(value: String) -> LtStr {\n            let bytes = value.into_bytes().into_boxed_slice();\n            let ptr = bytes.as_ptr();\n            let len = bytes.len();\n            std::mem::forget(bytes);\n            LtStr { ptr, len }\n        }\n    }\n    impl PartialEq for LtStr { fn eq(&self, other: &Self) -> bool { self.as_str() == other.as_str() } }\n    impl Eq for LtStr {}\n    impl PartialOrd for LtStr { fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) } }\n    impl Ord for LtStr { fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.as_str().cmp(other.as_str()) } }\n    impl std::fmt::Display for LtStr { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.as_str()) } }\n    impl crate::lt::LtDisp for LtStr { fn lt_disp(&self) -> String { self.as_str().to_string() } }\n\n",
+        );
         out.push_str("    #[no_mangle]\n    pub extern \"C\" fn lt_arena_reset() {}\n\n");
         for (module, strukt) in &api_structs {
             self.current = *module;
