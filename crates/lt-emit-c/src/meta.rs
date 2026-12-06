@@ -749,6 +749,9 @@ impl<'a> Ctx<'a> {
                 out
             }
             NodeKind::Enum { variants } => {
+                if variants.iter().all(|(_, payload)| payload.is_empty()) {
+                    return format!("struct {name} {{ uint8_t tag; }};\n");
+                }
                 let mut out = format!("struct {name} {{\n    uint8_t tag;\n    union {{\n");
                 for (variant, payload) in variants {
                     if payload.is_empty() {
