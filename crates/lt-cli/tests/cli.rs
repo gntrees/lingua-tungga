@@ -857,6 +857,7 @@ fn api_manifest_is_deterministic_and_contract_only() {
             "parse",
             "first_cell",
             "label",
+            "genre_rank",
         ]
     );
     assert!(
