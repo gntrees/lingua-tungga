@@ -699,8 +699,8 @@ impl<'a> Ctx<'a> {
         }
         let mut subst: HashMap<String, Ty> = HashMap::new();
         for (param, arg) in function.params.iter().zip(args.iter()) {
-            let actual = self.expr_ty(arg);
-            self.unify(&self.resolve(&param.ty), &actual, &mut subst);
+            let actual = self.resolve(&self.expr_ty(arg));
+            self.unify(&param.ty, &actual, &mut subst);
         }
         let type_args: Vec<Ty> = function
             .generics
