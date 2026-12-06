@@ -59,9 +59,9 @@ cycles, and the mapping of one package to one host module.
 | 2.15 | Explicit per-name re-export: `export import money { Price as P } "./wallet/money"`. The item list is mandatory; wildcards and list-less forms are rejected. The qualifier stays locally bound but is not re-exported. | A stable façade without resurrecting nested namespaces or `from`. |
 | 2.16 | Re-export is a **name alias, not a new type**. `facade.P` and `money.Price` are the same nominal type. | Two identical types that are not assignable to each other are a design bug, not a feature. |
 | 2.17 | Dependency output uses the `_deps` prefix: `src/_deps/<key>/<path>.ts`, `gen/_deps/<key>/<path>/<package>.go`. `_deps` is reserved at the source root. | A stable namespace with no collision with local packages. |
-| 2.18 | Transport: git `https`/`ssh`, raw files over `https`, `http://` only for `localhost`. Auth via git credentials / `GITHUB_TOKEN`. No custom signatures in v1. | Consistent with the reproducibility claim; signatures are a project of their own. |
+| 2.18 | Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. No raw-file transport; URL imports were removed. Auth uses git credentials. No custom signatures in v1. | Consistent with the reproducibility claim; signatures are a project of their own. |
 | 2.19 | `vendor/` is optional and may be committed. Source order: vendor → cache → fetch the locked commit. `--offline` forbids the network. Path dependencies are not vendored. | Offline-first without adding a new way to change versions. |
-| 2.20 | v1 commands: `lt add`, `lt remove`, `lt update <key>`/`--all`, `lt vendor`, `lt migrate`. No `lt install`. | One explicit place that writes the lock. |
+| 2.20 | v1 commands: `lt add`, `lt remove`, `lt update <key>`/`--all`, `lt vendor`, `lt migrate`. No `lt install`. | Only dependency commands write the lock; build and check never do. |
 | 2.21 | `lt build` stays entry-based; unreachable local packages are not emitted. | Determinism and minimal output. |
 | 2.22 | `lt migrate` handles mechanical changes and rejects ambiguous cases. Dry-run by default; `--write` applies. | Humans should see file changes before they are written. |
 | 2.23 | Go constraints remain hard: one package per output directory, no import cycles, Go-valid package names. | Go is a first-class target; an import graph that cannot be emitted to Go must not pass. |
@@ -222,10 +222,10 @@ version = 1
 
 [[root]]
 key = "acme"
-source = "git+https://github.com/acme/lt-lib"
+source = "git+github.com/acme/lt-lib"
 
 [[package]]
-source = "git+https://github.com/acme/lt-lib"
+source = "git+github.com/acme/lt-lib"
 commit = "0123456789abcdef0123456789abcdef01234567"
 root = "."
 
@@ -235,19 +235,22 @@ sha256 = "…"
 
 [[package.dependencies]]
 key = "utils"
-source = "git+https://github.com/acme/lt-utils"
+source = "git+github.com/acme/lt-utils"
 commit = "89abcdef0123456789abcdef0123456789abcdef"
 requirement = "^2.0"
 ```
 
-- `source` is the canonical normalized URL (host, path, no `.git`, no trailing
-  slash). The `ssh` and `https` forms of the same repo normalize to the same
-  identity.
+- `source` is the canonical normalized identity (host and path, without a
+  scheme, `.git`, or trailing slash) prefixed with `git+`. The `ssh` and `https`
+  forms of the same repo normalize to the same identity. Path dependencies use
+  a `path+…` source relative to the project root.
 - `commit` is always 40-hex for git. Path dependencies still get an entry
   (without `commit`, source `path+…` relative to the project root) so that edges
   and prunes can still be tracked; their content is always live and not verified
   from the lock.
-- `files` records every file actually loaded, with the sha256 of its content.
+- `files` records every `.lt` file under the dependency root (skipping hidden
+  directories, `target/`, and `vendor/`), whether or not it is loaded, with the
+  sha256 of its content.
 - `dependencies` records requirement edges, so conflicts can be explained and
   per-key updates know what changed.
 - `version` is the lock format version. An old lock without `version` = an error

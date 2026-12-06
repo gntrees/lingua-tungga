@@ -1,21 +1,23 @@
 # Command line
 
-The binary is `lt`. Paths may be files or directories; a directory is searched recursively for `*.lt`.
+The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a directory is searched recursively for `*.lt`. `ast` accepts one or more files. `build`, `api`, `test`, and `ir` take entry files.
 
 ```text
+lt help | -h | --help                  show usage
 lt init [dir] [--name <pkg>] [--force]  create a package (cwd by default)
 lt check [--offline] <path>...          resolve imports and type check
-lt fmt [--check] <path>                 format in place, or check formatting
-lt ast <path>                           dump the AST (debugging)
+lt fmt [--check] <path>...              format in place, or check formatting
+lt ast <path>...                        dump the AST (debugging)
 lt build -t ts|py|go|c|rs [--offline] <entry>    compile a package
+lt api [--offline] <entry>              print the `api` contract manifest as JSON
 lt test  -t ts|py|go|c|rs [--offline] <entry>... emit and optionally run tests
 lt ir <entry>                           dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]
 lt remove <key>                         remove a dependency
 lt update <key>|--all                   re-resolve dependencies, rewrite lt.lock
-lt vendor [--offline]                   copy locked sources into vendor/
-lt migrate [--write]                    migrate v2 imports to v3
+lt vendor [--offline] [path]...         copy locked sources into vendor/
+lt migrate [--write] [--split] [path]...  migrate v3 imports to v4
 lt lsp                                  LSP server over stdio
 lt playground                           generate the static example gallery
 ```
@@ -38,12 +40,12 @@ lt check src/
 lt check --offline src/
 ```
 
-Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `1` when any file fails and `0` otherwise. `--offline` forbids network access; an incomplete `lt.lock` is an error.
+Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; an incomplete `lt.lock` is an error.
 
 ## `lt fmt`
 
 ```sh
-lt fmt src/
+lt fmt src/ tests/
 lt fmt --check src/
 ```
 
@@ -54,16 +56,26 @@ lt fmt --check src/
 ```sh
 lt build -t ts src/money.lt
 lt build -t py src/money.lt --out out
-lt build -t go src/money.lt --offline
+lt build -t c  src/money.lt --out out
+lt build -t rs src/money.lt --offline
 ```
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-t`, `--target` | `ts` | `ts`, `py`, or `go` |
+| `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `out` | output root; the target name is appended |
 | `--offline` | off | forbid network access |
 
 `build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`.
+
+## `lt api`
+
+```sh
+lt api src/money.lt
+lt api --offline src/money.lt
+```
+
+Prints the `api` contract manifest as deterministic JSON. Only `api` declarations are listed; see [the API surface design](design/api-surface.md) for the manifest shape.
 
 ## `lt test`
 
@@ -73,9 +85,9 @@ lt test -t ts tests/*.lt --out out/conf --run
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-t`, `--target` | `ts` | `ts`, `py`, or `go` |
+| `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `out` | output root; the target name is appended |
-| `--run` | off | run `vitest`, `pytest`, or `go test` |
+| `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
 | `--usage` | off | also emit a runnable calling example per package |
 | `--offline` | off | forbid network access |
 
@@ -92,30 +104,35 @@ lt update foo
 lt update --all
 lt vendor
 lt vendor --offline
+lt vendor packages/app
 ```
 
 - `add` writes the dependency to `lt.toml`. `--root` selects a subdirectory inside the checkout.
 - `remove` deletes it from `lt.toml` and `lt.lock`.
 - `update` resolves versions and rewrites `lt.lock`; `--all` walks the whole graph.
-- `vendor` copies locked sources into `vendor/` for offline builds.
+- `vendor` copies locked sources into `vendor/` for offline builds. Positional paths select the project root; without them the current project is used.
 
-See [Packages and dependencies](package-manager.md) and [import v3](import-v3.md).
+See [Packages and dependencies](package-manager.md), [import v4](import-v4.md), and the [import v3 dependency design](import-v3.md).
 
 ## `lt migrate`
 
 ```sh
-lt migrate          # report v2 imports that need rewriting
-lt migrate --write  # rewrite them in place
+lt migrate              # report v3 imports that need rewriting
+lt migrate --write      # rewrite them in place
+lt migrate --write --split
+lt migrate --write src/ # restrict the scan to src/
 ```
+
+With no path, `migrate` scans the current directory and skips `target/`, `out/`, `vendor/`, and `.git/`. `--write` rewrites v3 file-path specifiers to v4 package-addressed imports and updates `lt.toml` when migration introduces a dependency. `--split` also splits a file that contains multiple packages into one file per package. Ambiguous cases are rejected.
 
 ## `lt ast` and `lt ir`
 
 ```sh
-lt ast src/money.lt
+lt ast src/money.lt tests/conformance/basics.lt
 lt ir src/money.lt
 ```
 
-Both print a Rust debug representation to stdout. They are debugging aids, not a stable format.
+`ast` accepts one or more files; `ir` takes one entry. Both print a Rust debug representation to stdout. They are debugging aids, not a stable format.
 
 ## `lt lsp`
 
@@ -141,4 +158,4 @@ Generates the static gallery at `out/playground/index.html`. `--allow-stale` per
 |---|---|
 | `0` | success |
 | `1` | compilation, formatting, dependency, or test failure |
-| `2` | invalid command line |
+| `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan |
