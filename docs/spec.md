@@ -7,8 +7,9 @@ fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 per file. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api
 types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0:
 idiomatic Rust for non-`api` declarations, `#[repr(C)]` tag-plus-union shapes
-for `api`, native generics, and a plain C caller over the generated staticlib. The source of truth for the import design is in
-[`import-v3.md`](./import-v3.md); the rationale for `api` is in
+for `api`, native generics, and a plain C caller over the generated staticlib. The source of truth for package addressing is
+[`import-v4.md`](./import-v4.md); the dependency, manifest, and lock design is in
+[`import-v3.md`](./import-v3.md). The rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
 changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
@@ -46,7 +47,7 @@ C, and Rust libraries.
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
-- Package imports: local specifiers without extension, external dependencies through
+- Package-addressed imports scoped to the package block, external dependencies through
   `lt.toml`, with destructuring, aliases, and explicit re-export
 - `test` declarations inside a package
 
@@ -95,8 +96,8 @@ without fear of cycles.
 - Statements are separated by newlines: two statements on the same line are a compile error.
 
 **v2 keywords:** `package`, `api`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
-`return`, `if`, `else`, `for`, `in`, `while`, `match`, `import`, `from`, `as`, `true`,
-`false`, `None`, `_`.
+`break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`, `import`,
+`from`, `as`, `true`, `false`, `None`, `_`.
 
 **Removed v1 keywords remain reserved:** `class`, `pub`, `static`, `self`. Using them
 produces an error naming the replacement (`class` → `package` + `struct`, `pub` → `export`,
@@ -524,8 +525,8 @@ tagged template, JSX, `?`.
 last expression. Standalone blocks are statement-only; `let x = { … }` is illegal.
 
 **Lambda:** `fn(x) => expr` or `fn(x) => { ... }`. A lambda cannot `mut`-capture an outer
-variable (no mutable closures). A lambda cannot return `Result` and then use `?`
-inside it.
+variable (no mutable closures). `?` and `return` inside a lambda apply to the lambda; its
+result type must match the propagated `Option`/`Result`.
 
 **`match`** must be exhaustive at the top variant level. Patterns: `_`, `None`, `Variant`,
 `Variant(p, ...)` where `p` may be another pattern — so `Ok(Value.Int(n))` and `Some(Some(x))` are valid.
@@ -534,8 +535,8 @@ Struct patterns are also allowed when the scrutinee is a struct: `Point { x, y }
 Because there are no literal patterns, a struct pattern whose fields are all bindings/wildcards is
 irrefutable, and `match` still needs one irrefutable arm. Alternatives may be combined with `|`
 (`E.A(n) | E.B(n)`) as long as they all bind the same names and types. Guards are written `pat if cond => …`, evaluated after binding, and a guarded arm
-**does not** count as closing exhaustiveness. No struct destructuring, no literal
-patterns. Nested pattern exhaustiveness is not checked; a non-matching arm falls through to the
+**does not** count as closing exhaustiveness. Literal patterns are not supported.
+Nested pattern exhaustiveness is not checked; a non-matching arm falls through to the
 next arm, and if none match the runtime reports `unreachable`.
 
 ```lt
@@ -615,9 +616,9 @@ Three traits are known to the compiler. All are **derived automatically** for ev
   `export fn to_string(p: Price) -> Str { … }`.
 - Every value that has `Display` can be converted through `to_string()`. A user `to_string`
   wins over the built-in version, **including inside `${…}` interpolation**.
-- `Ordering` is used internally by the runtime (`sort`, `Map`, `Set`) but is **not yet available on
-  the language surface**: `Ordering` is rejected as a type and `Ordering.Less` is not a value. This is a conscious
-  decision until there is a real need and constants in every runtime.
+- `Ordering` is a prelude enum: `Ordering.Less`, `Ordering.Equal`, and
+  `Ordering.Greater` are values, and `ord.cmp` returns `Ordering`. `sort`, `Map`,
+  and `Set` use it internally.
 
 Ord is used by `sort`, `Map`, and `Set`:
 - struct: lexicographic over fields in declaration order (compared recursively with `Ord`).
@@ -778,8 +779,8 @@ utils = { path = "../utils" }
   ranges. Ranges that cannot be reconciled = compile error, with the list of parents and their ranges.
 - v1 sources: git (`https`/`ssh`) and local paths. No registry.
 - Path dependencies are not pinned to a commit; always live. Their transitive dependencies still enter the lock.
-- Transport: git `https`/`ssh`, raw files over `https`, `http://` only for `localhost`.
-  Authentication uses git credentials / `GITHUB_TOKEN`. No custom signatures in v1.
+- Transport: git `https`/`ssh` (plain `http://` only for loopback) and local paths. No raw-file
+  transport; URL imports were removed. Authentication uses git credentials. No custom signatures in v1.
 
 ### Lockfile
 
@@ -803,12 +804,13 @@ utils = { path = "../utils" }
 ## 14. Test
 
 - `lt test -t <target>` generates native test files and then runs them: `vitest`, `pytest`,
-  `go test`; Rust uses `cargo test`. For TypeScript, `lt test -t ts ... --run` runs `vitest`; without `--run`
-  it only emits.
+  `go test`, a C test binary compiled with `cc`, and `cargo test` for Rust. For TypeScript,
+  `lt test -t ts ... --run` runs `vitest`; without `--run` it only emits.
 - `test` declarations are not emitted into the library package (`lt build`); only `lt test`
   produces test files.
 - Test titles are unique per package. The emitter maps titles to native function names and
-  **must** detect mangling collisions.
+  **must** detect mangling collisions. The current compiler does not yet enforce either rule;
+  this is tracked in [#88](https://github.com/gntrees/lingua-tungga/issues/88).
 - Assertions only through the `expect` pseudo-package: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
   `expect.true(x)`, `expect.false(x)`.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
@@ -839,21 +841,27 @@ as normal flow.
 
 ## 16. Output
 
-- **One package → one host module.** File `wallet/money.lt` with `package money`
-  produces `out/ts/src/wallet/money.ts`, `out/py/gen/wallet/money.py`, and
-  `out/go/gen/wallet/money/money.go`.
-- External dependency packages are emitted under the `_deps` prefix:
-  `out/ts/src/_deps/<key>/<dir>/<package>.ts`,
+- **One package → one host module.** The module path is the source path relative
+  to the common root of the entry files, plus the package name. A lone
+  `wallet/money.lt` has entry root `wallet/`, so it produces `out/ts/src/money.ts`,
+  `out/py/gen/money.py`, and `out/go/gen/money/money.go`. C and Rust follow the
+  package rule in [Backends](backends/index.md).
+- For the module-per-package targets, external dependency packages are emitted
+  under the `_deps` prefix: `out/ts/src/_deps/<key>/<dir>/<package>.ts`,
   `out/py/gen/_deps/<key>/<dir>/<package>.py`,
-  `out/go/gen/_deps/<key>/<dir>/<package>/<package>.go`. `_deps` is reserved at the source root.
-- The output module name = the file's relative directory + the package name. Example: `collections/map.lt`
-  with `package map_case` produces the module `collections/map_case`. A file with several packages
-  produces one module per package, all in the same directory.
+  `out/go/gen/_deps/<key>/<dir>/<package>/<package>.go`. `_deps` is reserved at
+  the source root. C and Rust use their unified output; see
+  [Backends](backends/index.md).
+- If the common entry root is above the file's directory, that directory stays in
+  the module name. Example: with an entry root above `collections/`,
+  `collections/map.lt` with `package map_case` produces the module
+  `collections/map_case`. A file with several packages produces one module per
+  package, all in the same directory.
 - Tests and usage are only emitted for packages owned by the root project, not for dependency
   packages.
 - Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Function/field
-  names are converted per the target convention by the emitter (`snake_case` for Python/Go,
-  `camelCase` for TypeScript).
+  names follow the target convention: `camelCase` in TypeScript, `snake_case` in Python, and
+  `PascalCase` for exported Go names with `camelCase` for private ones.
 - **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
   `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
   `Lt_<package>_<name>` for both non-api exports and private declarations, while Rust
@@ -912,9 +920,10 @@ trailing garbage and depth over 128 are errors. `json.stringify` writes compact 
 follows the `Dict` key order, prints integral floats with `.0` so `Int`/`Float` are not lost,
 and writes non-ASCII as-is. The package name `value` is reserved for the prelude.
 
-Usage: built-in functions are called **only** through receiver sugar (`xs.map(…)`, `s.len()`,
-`m.get(k)`, `o.is_some()`). The qualified function form (`list.map(xs, …)`, `str.len(s)`) is **not
-yet supported**; the only paths available are `map.empty()`, `set.empty()`, `math.*`, and `expect.*`.
+Usage: collection and string builtins are called through receiver sugar (`xs.map(…)`, `s.len()`,
+`m.get(k)`, `o.is_some()`); the qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available.
+The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `math.*`, `ord`,
+`json.*`, and `expect.*`.
 Pseudo-package names are reserved keywords: declaring your own `package str { … }` =
 compile error.
 

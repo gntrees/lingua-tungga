@@ -67,5 +67,4 @@ they are not already available.
 
 - Generic type parameters are erased in Python (duck typing); generic structs/`enum`s become regular classes.
 - `Int` is unbounded in Python; masking happens only on emitted arithmetic operations.
-- `Ordering` is not exposed on the language surface yet.
-- Builtins are only available as receivers (`xs.map(…)`), not `list.map(xs, …)`.
+- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, `math`, and `expect` are qualified.

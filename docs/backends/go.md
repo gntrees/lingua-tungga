@@ -79,8 +79,7 @@ on `PATH`.
   typecheck.
 - Struct fields are exported to be idiomatic; immutability is enforced by the LT compiler, not Go.
 - Generic parameters are erased from enum types (because enums use `lt.Variant`).
-- `Ordering` is not exposed on the language surface yet.
-- Builtins are only available as receivers (`xs.Map(…)`), not `list.map(xs, …)`.
+- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, `math`, and `expect` are qualified.
 
 ## Formatting
 

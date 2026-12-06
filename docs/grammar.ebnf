@@ -58,7 +58,7 @@ Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 (* No methods inside types. Receiver functions are ordinary functions whose
    first parameter is of struct/enum type, and must live in the same package as
    that type. *)
-FnDecl         = [ "api" ] , [ "export" ] , "fn" , Identifier ,
+FnDecl         = [ "api" ] , [ "export" ] , "fn" , Identifier , [ Generics ] ,
                  "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
 ParamList      = Param , { "," , Param } ;
@@ -95,7 +95,12 @@ BreakStmt      = "break" ;
 
 ContinueStmt   = "continue" ;
 
-LetStmt        = "let" , [ "mut" ] , Identifier , [ ":" , Type ] , "=" , Expr ;
+LetStmt        = "let" , [ "mut" ] , LetBinding , [ ":" , Type ] , "=" , Expr ;
+
+LetBinding     = Identifier
+               | TypePath , "{" , [ FieldBind , { "," , FieldBind } ] , "}" ;
+
+FieldBind      = Identifier , [ "as" , Identifier ] ;
 
 AssignStmt     = Identifier , "=" , Expr ;
 
@@ -103,7 +108,7 @@ ReturnStmt     = "return" , [ Expr ] ;
 
 IfStmt         = "if" , Expr , Block , [ "else" , ( IfStmt | Block ) ] ;
 
-(* Iterable: List (elements), Map (key), Dict (key). Set is not supported yet. *)
+(* Iterable: List (elements), Map (key), Dict (key), Set (sorted). *)
 ForStmt        = "for" , Identifier , "in" , Expr , Block ;
 
 WhileStmt      = "while" , Expr , Block ;
@@ -170,7 +175,10 @@ MatchArm       = Pattern , { "|" , Pattern } , [ "if" , Expr ] , "=>" , ( Expr |
 
 Pattern        = "_"
                | "None"
-               | TypePath , [ "(" , [ Pattern , { "," , Pattern } ] , ")" ] ;
+               | TypePath , [ ( "(" , [ Pattern , { "," , Pattern } ] , ")" )
+                            | ( "{" , [ StructFieldPattern , { "," , StructFieldPattern } ] , "}" ) ] ;
+
+StructFieldPattern = Identifier , [ ":" , Pattern ] ;
 
 ListLit        = "[" , [ Expr , { "," , Expr } ] , "]" ;
 
@@ -220,7 +228,7 @@ Comment        = "//" , { any - newline } , newline
                | "/*" , { any - "*/" } , "*/" ;     (* not nested *)
 
 (* ---------- Keywords (reserved) ---------- *)
-(* package export struct enum fn test let mut return if else
+(* package api export struct enum fn test let mut break continue return if else
    for in while match import from as true false None _  *)
 
 (* v1 keywords that were removed STAY reserved so the errors are clear:

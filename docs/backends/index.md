@@ -10,7 +10,7 @@ Every target receives the same typed IR and emits an ordinary library. The build
 | C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` |
 | Rust | `out/rs/src/lib.rs` + `out/rs/Cargo.toml` | inline `lt` module in `src/lib.rs` |
 
-The package name, not the file name, determines the module. A file contains exactly one package. Packages from external dependencies are emitted under `_deps/<key>/` and do not expose their tests.
+The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. Dependency packages do not expose their tests.
 
 ## Shared mapping
 
@@ -29,17 +29,19 @@ The package name, not the file name, determines the module. A file contains exac
 | `struct` | readonly class | frozen dataclass | struct + constructor | plain struct | struct + derives |
 | `enum` | tagged union | frozen dataclass | `Variant` | tag + union | native enum / tag + union |
 
-Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python and Go, package-prefixed `snake_case` symbols in C, and ordinary Rust item names with package-prefixed `extern "C"` symbols for `api`. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go) so it is not mistaken for the contract. Private declarations remain callable from the same package's tests.
+Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names with package-prefixed `extern "C"` symbols for `api`. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go) so it is not mistaken for the contract. Private declarations remain callable from the same package's tests.
 
 ## Test runners
 
-| Target | Runner | Command |
+| Target | `--run` runner | Static check (conformance scripts) |
 |---|---|---|
-| TypeScript | `vitest` + `tsc --strict` | `lt test -t ts … --run` |
-| Python | `pytest` + `mypy --strict` | `lt test -t py … --run` |
-| Go | `go test` + `go vet` | `lt test -t go … --run` |
-| C | `cc -std=c11` | `lt test -t c … --run` |
-| Rust | `cargo test` | `lt test -t rs … --run` |
+| TypeScript | `vitest` | `tsc --strict` |
+| Python | `pytest` | `mypy --strict` |
+| Go | `go test` | `go vet` |
+| C | `cc -std=c11` test binary | C11 compile warnings |
+| Rust | `cargo test` | — |
+
+`lt test … --run` starts only the runner; the repository's conformance scripts add the static check.
 
 Read the target page for the exact representation, package layout, naming, and limitations:
 

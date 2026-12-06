@@ -8,10 +8,20 @@ The installer downloads the release for your platform, verifies its SHA-256 chec
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 
+Supported release targets:
+
+| OS | Architecture | Target |
+|---|---|---|
+| Linux | x86_64 | `x86_64-unknown-linux-gnu` |
+| macOS | x86_64 | `x86_64-apple-darwin` |
+| macOS | arm64 | `aarch64-apple-darwin` |
+
+Linux arm64 is not built yet; other OS and architecture combinations must download a release manually.
+
 Pin a version with `LT_VERSION`:
 
 ```sh
-LT_VERSION=v0.9.0 \
+LT_VERSION=v0.13.0 \
   curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 
@@ -40,15 +50,19 @@ lt --help
 
 ## Target toolchains
 
-`lt build` only writes source files. Running `lt test --run` needs the native toolchain for that target:
+`lt build` writes source files plus the target's project metadata and inline runtime: `package.json` and `tsconfig.json` for TypeScript, `pyproject.toml` for Python, `go.mod` for Go, C sources plus `lt_api.h`, and a Rust `Cargo.toml` plus `src/lib.rs`. It does not need the target toolchain.
+
+Running `lt test --run` additionally needs the native test runner:
 
 | Target | Requires |
 |---|---|
-| TypeScript | Node 20+ |
-| Python | Python 3.11+ |
+| TypeScript | Node 20+, `vitest` |
+| Python | Python 3.11+, `pytest` |
 | Go | Go 1.22+ |
+| C | a C11 compiler (`cc`) |
+| Rust | `cargo` and `rustc` |
 
-The repository's conformance scripts create the test dependencies (`vitest`, `pytest`, `mypy`) for you. A consumer project only needs the host language itself.
+The generated TypeScript `package.json` declares `vitest` and `typescript`; install them with your package manager. The generated Python project does not declare `pytest`; install it in the environment you use. The repository's conformance scripts install `vitest`, `pytest`, and `mypy` for you.
 
 ## Verify the install
 

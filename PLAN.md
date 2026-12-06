@@ -444,13 +444,13 @@ changed the declaration layer in all crates. What applies now is the following s
 
 | Layer | Condition |
 |---|---|
-| `lt-syntax` — lexer, AST, parser, formatter | done; 76 tests |
-| `lt-hir` — package = module, checker, privacy, naming | done; 36 tests |
+| `lt-syntax` — lexer, AST, parser, formatter | done |
+| `lt-hir` — package = module, checker, privacy, naming | done |
 | `lt-ir` — struct/function/binding/test | done |
-| `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` | done; emit + golden |
-| `lt-cli` — output naming per package | done; 19 tests |
-| Corpus — conformance, examples, playground, golden | migrated to v2 |
-| Local gate (`scripts/check.sh --full`) | green: fmt, clippy, 169 Rust tests, 45 vitest, 45 pytest + `mypy --strict`, `go test` 13/13, playground 43 cases + 9 diagnostics |
+| `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` | done; emit + golden |
+| `lt-cli` — output naming per package, `api` manifest | done |
+| Corpus — conformance, examples, playground, golden | migrated to v4 |
+| Local gate (`scripts/check.sh --full`) | green: fmt, clippy, workspace tests, five-target conformance, C/Rust consumers, playground + diagnostics |
 
 ### Remaining work order
 

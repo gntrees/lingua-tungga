@@ -1,6 +1,6 @@
 # Lingua Tungga
 
-One source for pure logic and data models that behave **identically** in TypeScript, Python, and Go.
+One source for pure logic and data models that behave **identically** in TypeScript, Python, Go, C, and Rust.
 
 ```lt
 package money {
@@ -15,12 +15,14 @@ package money {
 }
 ```
 
-The same file compiles to three ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
+The same file compiles to five ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
 
 ```sh
 lt build -t ts src/money.lt   # -> out/ts
 lt build -t py src/money.lt   # -> out/py
 lt build -t go src/money.lt   # -> out/go
+lt build -t c  src/money.lt   # -> out/c
+lt build -t rs src/money.lt   # -> out/rs
 ```
 
 Documentation: **<https://lingua-tungga.gntrees.com/>**
@@ -29,7 +31,7 @@ Documentation: **<https://lingua-tungga.gntrees.com/>**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# pin a version: LT_VERSION=v0.11.0 ... | bash
+# pin a version: LT_VERSION=v0.13.0 ... | bash
 # from source: cargo install --path crates/lt-cli
 ```
 
@@ -39,17 +41,18 @@ lt check src/                      # resolve imports and type-check the graph
 lt fmt src/                        # canonical formatting (idempotent)
 lt fmt --check src/                # exit 1 when a file is not formatted
 lt build -t ts examples/library/catalog.lt
+lt api examples/library/catalog.lt # print the `api` contract manifest as JSON
 lt test  -t ts tests/conformance/*.lt --out out/conf --run
 lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt update foo                      # re-resolve one dependency, rewrite lt.lock
 lt update --all                    # re-resolve the whole graph
 lt vendor                          # copy locked sources into vendor/
-lt migrate --write                 # rewrite v2 imports to v3
+lt migrate --write                 # migrate v3 imports to v4
 lt lsp                             # LSP over stdio
 lt playground                      # static example gallery -> out/playground
 ```
 
-The interactive playground compiles in the browser, without installing anything: **<https://lingua-tungga.gntrees.com/playground.html>**
+The interactive playground compiles in the browser, without installing anything: **<https://lingua-tungga.gntrees.com/playground>**
 
 ## Not Haxe
 
@@ -59,7 +62,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 | | |
 |---|---|
-| Phase | M9 — distribution (CI, release binaries, installer) |
+| Phase | 0.13.x — post-M9 |
 | Status | **experimental** — no compatibility promise before 1.0 |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
@@ -68,26 +71,27 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 ## Documentation
 
-- [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Built from `docs/` by the Vite + Solid app in `site/`.
-- [`docs/spec.md`](docs/spec.md) — language specification v2.1
+- [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Most pages are built from `docs/` by the Vite + Solid app in `site/`; the landing page is `site/src/routes/index.tsx`.
+- [`docs/spec.md`](docs/spec.md) — language specification v2.5
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
 - [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks
 - [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, agent policy)
-- [`docs/import-v3.md`](docs/import-v3.md) — import v3 design note
+- [`docs/import-v4.md`](docs/import-v4.md) — package addressing and import syntax
+- [`docs/import-v3.md`](docs/import-v3.md) — dependency, manifest, and lock design
 
 ## Development
 
 ```sh
-./scripts/check.sh          # fmt + clippy + test (what CI runs on every push)
-./scripts/check.sh --full   # + three-target conformance + playground
-./scripts/release.sh v0.11.0 # bump and open the release PR
+./scripts/check.sh          # fmt + clippy + workspace tests
+./scripts/check.sh --full   # + five-target conformance + C/Rust consumers + playground
+./scripts/release.sh v0.13.0 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
 cd site && npm run dev      # live docs at http://127.0.0.1:3000
 ```
 
-CI per push runs only Ubuntu and the TypeScript target; the full matrix (macOS, Windows, Python, Go) runs on `main`, and the playground runs nightly. Everything heavy can run locally with `--full`.
+CI runs Ubuntu and Windows on every push and pull request; TypeScript, C, and Rust conformance also run on every PR; Python/Go and macOS run on `main`; the playground runs nightly. Everything heavy can run locally with `--full`.
 
 Builds use the [Kache](engineering/kache.md) compiler cache. `cargo build` and `cargo test` need no extra step.
 
-Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, 105 conformance tests across 38 files and five targets, 60 playground cases, and 11 diagnostic cases.
+Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, a five-target conformance suite in `tests/conformance/`, and playground and diagnostic cases under `playground/`.

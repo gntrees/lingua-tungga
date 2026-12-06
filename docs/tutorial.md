@@ -1,8 +1,8 @@
-# Tutorial: from zero to three targets
+# Tutorial: from zero to a host library
 
-This tutorial builds a small library (a book catalog), tests it, and runs it as a TypeScript, Python, and Go package. The complete example lives in [`examples/library`](../examples/library).
+This tutorial builds a small library (a book catalog), tests it, and runs it as a TypeScript, Python, and Go package. C and Rust follow the same flow; see [Backends](backends/index.md). The complete example lives in [`examples/library`](../examples/library).
 
-The normative description of every rule is the [language specification](spec.md). This page is the shortest path from an empty directory to three working libraries.
+The normative description of every rule is the [language specification](spec.md). This page is the shortest path from an empty directory to a tested host library.
 
 ## 1. Install the compiler
 
@@ -111,13 +111,15 @@ lt build -t py examples/library/catalog.lt --out out/lib
 lt build -t go examples/library/catalog.lt --out out/lib
 ```
 
-One package becomes one host module. The example has two packages in two files, so the output is two modules:
+One package becomes one host module. The example has two library packages across three files (`book.lt`, `catalog.lt`, `catalog_test.lt`); `lt build` emits two modules because the test package is only emitted by `lt test`:
 
 ```
 out/ts/src/book.ts, out/ts/src/catalog.ts
 out/py/gen/book.py, out/py/gen/catalog.py
 out/go/gen/book/book.go, out/go/gen/catalog/catalog.go
 ```
+
+C and Rust use the same package-to-module rule; their output layout is in [Backends](backends/index.md).
 
 The TypeScript result is roughly:
 

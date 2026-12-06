@@ -15,7 +15,7 @@ runs can be parsed by it (`scripts/grammar-drift.sh`).
 > Neovim 0.12.7 headless):
 >
 > - Grammar generates with tree-sitter 0.27.2, `scripts/grammar-drift.sh`
->   parses 114 files (1 documented exception) and every query compiles.
+>   parses the tests, examples, playground, and bench corpus (1 documented exception) and every query compiles.
 > - The VS Code extension compiles (`tsc`), packages (`vsce`), activates on a
 >   `.lt` file, spawns `lt lsp --stdio`, and the TextMate grammar tokenizes
 >   `examples/words.lt` into 29 scopes when run through vscode-textmate.

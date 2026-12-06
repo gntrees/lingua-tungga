@@ -38,11 +38,11 @@ package money {
 
 Rules that matter here:
 
-- A file contains exactly one `package` block. A file without one, or with more than one, is a compile error.
+- A file may declare one or more `package` blocks. A file without one is a compile error; each block is an independent module.
 - Fields are named at construction: `Price(amount: 1250, currency: "IDR")`.
 - `format_price` is a receiver function because its first parameter is a struct. `p.format_price()` is the same call.
 - `export` makes a declaration part of the package API. Without it, the declaration is private.
-- Local imports use a path without `.lt`: `import money "./money"`.
+- Local imports name the package directly: `import money`.
 
 `lt.toml` starts empty and holds external dependencies:
 
@@ -60,7 +60,7 @@ lt build -t py src/money.lt --out out
 lt build -t go src/money.lt --out out
 ```
 
-`lt check` resolves imports and type-checks the graph. `lt fmt` writes the canonical form. `lt build` never writes `lt.lock`; only `lt update` does.
+`lt check` resolves imports and type-checks the graph. `lt fmt` writes the canonical form. `lt build` and `lt check` never write `lt.lock`; `lt add`, `lt remove`, and `lt update` do.
 
 The build writes one host module per package:
 
@@ -70,7 +70,7 @@ out/py/gen/money.py
 out/go/gen/money/money.go
 ```
 
-Each target also gets its inline runtime and project metadata. See [Backends](backends/index.md) for the exact layout.
+Each target also gets its inline runtime and project metadata. C and Rust follow the same package rule; see [Backends](backends/index.md) for their layout.
 
 ## 3. Call it from the host language
 

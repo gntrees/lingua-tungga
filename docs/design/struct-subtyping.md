@@ -1,6 +1,6 @@
 # Design note: embedded fields and one-step widening
 
-Status: implemented on `feature/struct-embed-subtyping` (LT 0.5.x line).
+Status: implemented on `main` (0.13.x); `embed` is normative in the [language specification §5.4a](../spec.md#5-4a-widening-through-embed).
 
 ## Problem
 

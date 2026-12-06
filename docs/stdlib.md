@@ -2,7 +2,7 @@
 
 The standard library is built into the compiler. There is no import and no package to install. Every function is called through **receiver sugar**: `xs.map(…)`, `s.len()`, `m.get(k)`, `o.is_some()`.
 
-The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The only qualified paths are `map.empty()`, `set.empty()`, `math.*`, and `expect.*`.
+The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `math.*`, `ord`, `json.*`, and `expect.*`.
 
 ## Universal
 
@@ -144,7 +144,7 @@ enum Value {
 
 ## `ord`
 
-`ord.cmp(a, b)` returns `Ordering`. The `Ordering` type is used internally by `sort`, `Map`, and `Set`, but it is not exposed on the language surface yet: `Ordering` is rejected as a type and `Ordering.Less` is not a value.
+`ord.cmp(a, b)` returns `Ordering`, a prelude enum. `Ordering.Less`, `Ordering.Equal`, and `Ordering.Greater` are values; `sort`, `Map`, and `Set` use the same type internally.
 
 ## `expect`
 

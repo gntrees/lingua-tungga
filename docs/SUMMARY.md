@@ -6,7 +6,7 @@
 
 - [Install](install.md)
 - [Your first project](getting-started.md)
-- [Tutorial: zero to three targets](tutorial.md)
+- [Tutorial: from zero to a host library](tutorial.md)
 
 # Language
 
@@ -25,7 +25,8 @@
 - [Standard library](stdlib.md)
 - [Command line](cli.md)
 - [Packages and dependencies](package-manager.md)
-- [Import v3](import-v3.md)
+- [Import v4](import-v4.md)
+- [Import v3 (dependency design)](import-v3.md)
 - [Backends](backends/index.md)
   - [TypeScript](backends/typescript.md)
   - [Python](backends/python.md)

@@ -43,7 +43,7 @@ Rules:
 - `?` on `Option<T>` requires a function returning `Option<U>`.
 - `?` on `Result<T, E>` requires a function returning `Result<U, E>`.
 - `Option` and `Result` cannot be mixed in one function.
-- `?` is rejected inside a lambda: its return would leave the lambda, not the function.
+- Inside a lambda, `?` returns from the lambda. The lambda's result type must be the matching `Option`/`Result`; `fn(x) => Some(x?)` is valid, while `fn(x) => x?` is a type error because the lambda must return `Option`.
 
 ## Traps
 

@@ -71,5 +71,4 @@ also checks the test files.
 
 ## Limitations
 
-- `Ordering` is not exposed on the language surface yet.
-- Builtins are only available as receivers (`xs.map(…)`), not `list.map(xs, …)`.
+- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, `math`, and `expect` are qualified.
