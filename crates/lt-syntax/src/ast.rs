@@ -97,6 +97,9 @@ impl PackageItem {
 pub struct StructDecl {
     pub is_export: bool,
     pub is_api: bool,
+    /// `api handle Name`: an opaque pointer, not a record. It has no fields
+    /// and is only produced by the host boundary.
+    pub is_handle: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<Field>,

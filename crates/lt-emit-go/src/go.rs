@@ -193,6 +193,9 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push('\n');
     }
     for strukt in &module.structs {
+        if strukt.is_handle {
+            continue;
+        }
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
@@ -793,6 +796,7 @@ impl<'a> Emitter<'a> {
                 format!("func({}) {}", rendered.join(", "), self.type_ref(ret))
             }
             Ty::Option(_) | Ty::Result(_, _) => "lt.Variant".to_string(),
+            Ty::Handle(_) => "any".to_string(),
             Ty::Named(name, args) => {
                 if self.is_enum(name.module, &name.name) {
                     return "lt.Variant".to_string();

@@ -542,3 +542,94 @@ fn rust_plain_str_lowering_compiles() {
         "generated Rust plain Str lowering does not compile"
     );
 }
+
+#[test]
+fn api_handle_crosses_the_boundary() {
+    let dir = temp_dir("handle");
+    let entry = dir.join("handle.lt");
+    std::fs::write(
+        &entry,
+        r#"package h {
+  api handle Catalog
+
+  api fn count(c: Catalog, f: fn(Catalog) -> Int) -> Int { f(c) }
+  api fn echo(c: Catalog) -> Catalog { c }
+  api fn maybe(c: Option<Catalog>) -> Option<Catalog> { c }
+}
+"#,
+    )
+    .unwrap();
+
+    let manifest = manifest(&entry);
+    let items = manifest["packages"][0]["items"].as_array().unwrap();
+    assert!(items
+        .iter()
+        .any(|item| item["kind"] == "handle" && item["name"] == "Catalog"));
+    let echo = items.iter().find(|item| item["name"] == "echo").unwrap();
+    assert_eq!(echo["ret"], "handle(Catalog)");
+
+    let out = dir.join("out");
+    build("rs", &entry, &out);
+    let status = Command::new("cargo")
+        .args(["check", "--quiet", "--manifest-path"])
+        .arg(out.join("rs/Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "generated Rust handle surface does not compile"
+    );
+
+    #[cfg(unix)]
+    {
+        let out_c = dir.join("out-c");
+        build("c", &entry, &out_c);
+        let header = emitted(&out_c, "c/lt_api.h");
+        assert!(header.contains("int64_t h_count(void * l_c"), "{header}");
+        assert!(header.contains("void * h_echo(void * l_c)"), "{header}");
+        let consumer = dir.join("consumer.c");
+        std::fs::write(
+            &consumer,
+            r#"#include "lt_api.h"
+#include <assert.h>
+#include <stdint.h>
+
+struct Catalog { int64_t n; };
+
+static int64_t count_cb(void *p) { return ((struct Catalog *)p)->n; }
+
+int main(void) {
+    struct Catalog cat = { 7 };
+    assert(h_count(&cat, count_cb) == 7);
+    assert(h_echo(&cat) == &cat);
+    assert(h_maybe(NULL) == NULL);
+    assert(h_maybe(&cat) == &cat);
+    return 0;
+}
+"#,
+        )
+        .unwrap();
+        let sources: Vec<PathBuf> = std::fs::read_dir(out_c.join("c"))
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+            .collect();
+        let mut command = Command::new("cc");
+        command.args(["-std=c11", "-I"]);
+        command.arg(out_c.join("c"));
+        for source in &sources {
+            command.arg(source);
+        }
+        command.arg(&consumer);
+        command.args(["-lm", "-o"]);
+        command.arg(dir.join("consumer"));
+        assert!(
+            command.status().unwrap().success(),
+            "C consumer did not compile"
+        );
+        assert!(Command::new(dir.join("consumer"))
+            .status()
+            .unwrap()
+            .success());
+    }
+}

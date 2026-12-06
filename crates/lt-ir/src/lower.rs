@@ -571,6 +571,7 @@ impl<'a> Lowerer<'a> {
             generics: decl.generics.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_handle: info.is_handle,
             fields: info
                 .fields
                 .iter()

@@ -158,6 +158,9 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push('\n');
     }
     for strukt in &module.structs {
+        if strukt.is_handle {
+            continue;
+        }
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
@@ -413,6 +416,7 @@ impl<'a> Emitter<'a> {
             Ty::Result(ok, err) => {
                 format!("lt.Res<{}, {}>", self.type_ref(ok), self.type_ref(err))
             }
+            Ty::Handle(_) => "unknown".to_string(),
             Ty::Named(name, args) => {
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);

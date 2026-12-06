@@ -1022,6 +1022,13 @@ fn cmd_api(args: &[String]) -> i32 {
                     })
                 })
                 .collect();
+            if strukt.is_handle {
+                items.push(serde_json::json!({
+                    "kind": "handle",
+                    "name": strukt.name,
+                }));
+                continue;
+            }
             items.push(serde_json::json!({
                 "kind": "struct",
                 "name": strukt.name,

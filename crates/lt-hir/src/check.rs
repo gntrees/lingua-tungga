@@ -259,6 +259,7 @@ impl ApiCheck<'_, '_> {
     fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
         match ty {
             Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => {}
+            Ty::Handle(_) => {}
             Ty::Array(inner, _) | Ty::Option(inner) => self.check(inner, span, where_),
             Ty::Result(ok, err) => {
                 self.check(ok, span, where_);
@@ -537,6 +538,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             name: decl.name.clone(),
                             is_export: decl.is_export,
                             is_api: decl.is_api,
+                            is_handle: decl.is_handle,
                             generics: decl.generics.clone(),
                             fields: Vec::new(),
                             span: decl.span,
@@ -729,6 +731,7 @@ fn resolve_struct(
         name: info.name.clone(),
         is_export: info.is_export,
         is_api: info.is_api,
+        is_handle: info.is_handle,
         generics: info.generics.clone(),
         fields,
         span: info.span,
@@ -1058,6 +1061,22 @@ fn resolve_type(
                         "a nominal type cannot hold a function type argument".to_string(),
                     );
                     Ty::Error
+                } else if program
+                    .struct_of(&type_name)
+                    .map(|info| info.is_handle)
+                    .unwrap_or(false)
+                {
+                    if !args.is_empty() {
+                        diag(
+                            diagnostics,
+                            source,
+                            ty.span,
+                            "an `api handle` takes no type arguments".to_string(),
+                        );
+                        Ty::Error
+                    } else {
+                        Ty::Handle(type_name)
+                    }
                 } else {
                     Ty::Named(type_name, args.clone())
                 }
@@ -2148,6 +2167,7 @@ impl<'a> Checker<'a> {
             (Ty::Named(a1, a2), Ty::Named(b1, b2)) => {
                 a1 == b1 && a2.len() == b2.len() && a2.iter().zip(b2).all(|(x, y)| self.unify(x, y))
             }
+            (Ty::Handle(a), Ty::Handle(b)) => a == b,
             _ => false,
         }
     }
@@ -2215,7 +2235,7 @@ impl<'a> Checker<'a> {
 
     fn type_contains_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::FnPtr(_, _) => true,
+            Ty::FnPtr(_, _) | Ty::Handle(_) => true,
             Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
                 self.type_contains_fnptr_in(inner, seen)
             }
@@ -3063,7 +3083,8 @@ impl<'a> Checker<'a> {
                 {
                     self.diag(
                         span,
-                        "values containing a function cannot be compared".to_string(),
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
                     );
                     return Ty::Bool;
                 }
@@ -3087,7 +3108,8 @@ impl<'a> Checker<'a> {
                 {
                     self.diag(
                         span,
-                        "values containing a function cannot be ordered".to_string(),
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
                     );
                     return Ty::Bool;
                 }
@@ -4194,6 +4216,16 @@ impl<'a> Checker<'a> {
         args: &ast::Args,
         span: Span,
     ) -> Ty {
+        if decl.is_handle {
+            self.diag(
+                span,
+                format!(
+                    "`{}` is an opaque handle; it can only come from the host boundary",
+                    decl.name
+                ),
+            );
+            return Ty::Error;
+        }
         let ast::Args::Named(named) = args else {
             self.diag(
                 span,

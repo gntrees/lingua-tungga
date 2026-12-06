@@ -367,6 +367,7 @@ impl<'a> Ctx<'a> {
     pub(crate) fn type_ref(&mut self, ty: &Ty) -> String {
         let ty = self.resolve(ty);
         match &ty {
+            Ty::Handle(_) => "void *".to_string(),
             Ty::Int => "int64_t".to_string(),
             Ty::Float => "double".to_string(),
             Ty::Bool => "bool".to_string(),
@@ -391,10 +392,11 @@ impl<'a> Ctx<'a> {
                 self.ensure_node(&ty, name);
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
-                // A nullable contract function pointer is just the pointer;
-                // `NULL` is `None`. This matches the Rust `Option<extern fn>`
-                // null niche and keeps one ABI shape.
+            Ty::Option(inner)
+                if matches!(**inner, Ty::FnPtr(..)) || matches!(**inner, Ty::Handle(..)) =>
+            {
+                // A nullable contract pointer is just the pointer; `NULL` is
+                // `None`. This matches the Rust null niche.
                 self.type_ref(inner.as_ref())
             }
             Ty::Option(_) | Ty::Result(_, _) => {
@@ -481,6 +483,7 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn mangle(&self, ty: &Ty) -> String {
         match ty {
+            Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
             Ty::Float => "f".to_string(),
             Ty::Bool => "b".to_string(),

@@ -1247,7 +1247,7 @@ impl<'a> Ctx<'a> {
         ));
         let ret = self.resolve(&self.current_ret.clone());
         match &source_ty {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
                 let ret = self.resolve(&ret);
                 let none = if nullable_fnptr(&ret) {
                     "NULL".to_string()
@@ -2865,7 +2865,7 @@ fn map_types(ty: &Ty) -> (Ty, Ty) {
 }
 
 fn nullable_fnptr(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)))
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)))
 }
 
 fn option_inner(ty: &Ty) -> Ty {

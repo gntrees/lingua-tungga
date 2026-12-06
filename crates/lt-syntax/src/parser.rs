@@ -605,6 +605,27 @@ impl<'a> Parser<'a> {
             return None;
         }
 
+        if is_api && matches!(self.peek().kind, TokenKind::Ident(ref name) if name == "handle") {
+            self.bump();
+            let (name, _) = self.expect_ident("as handle name")?;
+            if self.at(&TokenKind::LBrace) {
+                self.error_here("a handle has no fields; write `api handle Name`");
+                return None;
+            }
+            return Some(PackageItem::Struct(StructDecl {
+                is_export,
+                is_api: true,
+                is_handle: true,
+                name,
+                generics: Vec::new(),
+                fields: Vec::new(),
+                span: Span::new(start, self.last_end),
+            }));
+        }
+        if !is_api && matches!(self.peek().kind, TokenKind::Ident(ref name) if name == "handle") {
+            self.error_here("a handle must be a contract type: write `api handle Name`");
+            return None;
+        }
         if self.at(&TokenKind::Struct) {
             return self
                 .parse_struct(start, is_export, is_api)
@@ -699,6 +720,7 @@ impl<'a> Parser<'a> {
         Some(StructDecl {
             is_export,
             is_api,
+            is_handle: false,
             name,
             generics,
             fields,
