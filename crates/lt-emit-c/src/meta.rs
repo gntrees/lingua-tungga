@@ -778,7 +778,10 @@ impl<'a> Ctx<'a> {
                 let is_api = self
                     .find_struct(name.module, &name.name)
                     .map(|decl| decl.is_api)
-                    .or_else(|| self.find_enum(name.module, &name.name).map(|decl| decl.is_api))
+                    .or_else(|| {
+                        self.find_enum(name.module, &name.name)
+                            .map(|decl| decl.is_api)
+                    })
                     .unwrap_or(false);
                 let mut out = crate::named_base(&package, &name.name, is_api);
                 for arg in args {
