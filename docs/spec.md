@@ -762,7 +762,7 @@ acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
 utils = { path = "../utils" }
 ```
 
-- Dependency keys follow `[a-z][a-z0-9_]*` and become the first segment of an external specifier.
+- Dependency keys follow `[a-z][a-z0-9_]*` and are used in `from "<key>"`; keys cannot contain `/`.
 - `version` accepts a semver range (`^`, `~`, `=`, `*` in v1), an exact tag, or a 40-hex
   commit. Branches are rejected.
 - `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the
@@ -796,8 +796,10 @@ utils = { path = "../utils" }
   network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`;
   `LT_CACHE_DIR` overrides it.
 - `lt vendor` copies the locked source tree into `vendor/`; path dependencies are not vendored.
-- `lt migrate [--write]` migrates old specifiers, import URLs, and multi-package files.
-  Dry-run is the default.
+- `lt migrate [--write]` migrates local path specifiers, GitHub raw URLs with a
+  tag or commit, and multi-package files. Dry-run is the default. V3 dependency
+  path imports are not migrated yet; update them to `from "<key>"` by hand
+  ([#96](https://github.com/gntrees/lingua-tungga/issues/96)).
 
 ---
 
@@ -876,9 +878,11 @@ as normal flow.
   remain managed-tier and do not promise the C ABI.
   In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
   signatures contain no `lt.Variant`, `lt.List`, or `[]any`. C emits plain structs, tag-plus-payload
-  enums, array wrapper structs, and tagged `Option`/`Result` structs, with no `lt_list`/`lt_map` in
-  an `api` signature. Rust emits idiomatic types for non-api declarations and the same
-  plain shapes for `api`, with `#[no_mangle] extern "C"` functions. TS and Python have no
+  enums, array wrapper structs, and tagged `Option`/`Result` structs, except `Option<fn>` and
+  `Option<handle>`, which are nullable pointers, with no `lt_list`/`lt_map` in an `api`
+  signature. Rust emits idiomatic types for non-api declarations and the same plain shapes for
+  `api`, with `#[no_mangle] extern "C"` functions; its `Option<fn>`/`Option<handle>` are also
+  nullable pointers. TS and Python have no
   ABI and emit their host shapes.
 - Every output tree has one runtime (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`,
   `lt_runtime.c` plus `lt_api.h`, or the inline `lt` module in the Rust crate).

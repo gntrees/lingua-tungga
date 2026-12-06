@@ -1,8 +1,10 @@
 # C
 
-C is the plain-ABI target. Types reachable from `api` are ordinary C
-aggregates; the runtime is only needed for strings, containers, JSON, and the
-generated test harness.
+C is the plain-ABI target. `api` types are ordinary C aggregates. The runtime is
+not only for strings, containers, and JSON: generated scalar code calls
+`lt_iadd`/`lt_isub`/`lt_imul`/`lt_idiv`/`lt_irem`/`lt_ineg`, `lt_fdiv`, the
+`lt_math_*` helpers, `lt_panic` for traps, and the `lt_disp_*` display helpers.
+A scalar `api` that does arithmetic still links `lt_runtime.c`.
 
 ## Layout
 
@@ -11,13 +13,15 @@ generated test harness.
 | `out/c/lt_api.h` | every type definition, metadata prototype, and function declaration |
 | `out/c/lt_gen.c` | metadata functions (equality, ordering, display), user code, tests |
 | `out/c/lt_json.c` | JSON parse/stringify over the `value` prelude, when used |
-| `out/c/lt_runtime.h` / `.c` | arena, strings, containers, numeric helpers |
-| `out/c/gen/<package>/<package>.h` | thin header that includes `lt_api.h` |
+| `out/c/lt_runtime.h` / `.c` | arena, strings, containers, numeric and math helpers |
+| `out/c/Makefile` | build rules for `liblt.a` (`CC ?= cc`, `AR ?= ar`, `CFLAGS ?= -std=c11 -O2 -Wall -Wextra`) |
+| `out/c/gen/<module>/<package>.h` | thin header that includes `lt_api.h`; `<module>` keeps source directories and `_deps/<key>/…` |
 | `out/c/tests.c` | test entry point, when tests are emitted |
 
 The umbrella header keeps declaration order simple: all types are topologically
 sorted and defined once, so a consumer includes `lt_api.h` (or any package
-header) and links `lt_gen.c` plus `lt_runtime.c`.
+header). Link `lt_gen.c`, `lt_runtime.c`, `lt_json.c` when JSON is used, and
+`-lm`; the generated `Makefile` builds `liblt.a`.
 
 ## Types
 
@@ -28,16 +32,18 @@ header) and links `lt_gen.c` plus `lt_runtime.c`.
 | `Str` | `lt_str` (`const char *ptr; size_t bytes`) |
 | `List<T>` | `lt_list` (byte buffer, element size) |
 | `Map<K,V>`, `Dict<V>`, `Set<T>` | `lt_map`, `lt_dict`, `lt_set` |
-| `Option<T>`, `Result<T,E>` | generated tagged structs |
+| `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<fn>` and `Option<handle>`, which are nullable pointers |
 | `struct` | plain `struct` |
 | `enum` | `uint8_t tag` + `union` of payloads |
 | `T[N]` | generated wrapper struct `{ T v[N]; }` |
-| `fn(..) -> ..` | `{ void *env; R (*fn)(void *, ..); }` |
+| `fn(..) -> ..` | non-`api`: `{ void *env; R (*fn)(void *, ..); }`; `api`: thin `typedef R (*Lt_fp_...)(..)` |
+| `api handle` | `void *`; `Option<handle>` is nullable |
 
 Arrays and function values use generated named wrappers so they can be passed
 and returned by value. `Option`/`Result`/enum types are monomorphized: each
 concrete instantiation gets its own C type and its own equality, ordering, and
-display functions.
+display functions. The exception is `Option<fn>` and `Option<handle>`, which are
+emitted as nullable pointers with no generated struct or metadata.
 
 ## Contract names and ownership
 
@@ -45,7 +51,8 @@ display functions.
 Everything else, including an `export` without `api`, is prefixed
 `Lt_<package>_<name>` so it is not mistaken for the contract. Structural types
 keep generated names such as `Lt_o_n_shop_Book` for `Option<Book>`; the mangle
-is deterministic per type.
+is deterministic per type. An `api handle` is emitted as `void *` with no named
+C type.
 
 Values that allocate strings or containers are arena-backed. They stay valid
 until `lt_arena_reset()`; call it between independent batches and only after
@@ -66,6 +73,18 @@ bash scripts/conformance-c.sh
 The script emits every `tests/conformance/*.lt` entry, compiles with
 `cc -std=c11 -Wall -Wextra`, and runs the binary. `LT_BIN` selects a prebuilt
 `lt` binary for CI.
+
+## Limitations
+
+- Duplicate package names across the unified C namespace (including dependency
+  packages) are rejected.
+- Recursive non-`api` structs laid out by value are rejected.
+- Current implementation: `lt build -t c` still lowers test bodies into
+  `lt_gen.c`, and dependency tests are emitted too. Tracked in
+  [#92](https://github.com/gntrees/lingua-tungga/issues/92).
+- Current implementation: `--usage -t c` writes Go example files under
+  `out/c/usage/`. Tracked in
+  [#93](https://github.com/gntrees/lingua-tungga/issues/93).
 
 ## Notes
 
