@@ -38,7 +38,7 @@ See [Install](install.md) for pins and mirrors.
 
 Things to note:
 
-- A file contains exactly one `package` block.
+- A file declares one or more `package` blocks; each block is a module with its own imports.
 - A `struct` is only data. Behavior lives in package-level functions; `b.genre_label()` is sugar for `genre_label(b)`.
 - All fields are immutable. There is no `null`; absence uses `Option<T>`.
 - `match` must be exhaustive.
@@ -54,7 +54,7 @@ Things to note:
 
 Language notes:
 
-- Imports name **packages**, not symbols: `import book { Book } "./book"` imports the package `book` from that file and takes `Book`. Without `{ … }`, the package is bound as a qualifier (`book.Book`).
+- Imports live inside the `package` block and name **packages**, not symbols or files: `import book { Book }` takes `Book` from the package `book` in the same dependency. Without `{ … }`, the package is bound as a qualifier (`book.Book`). A dependency adds `from "<key>"`, for example `import post { Post } from "blog"`.
 - Collections are immutable: `push` and `add` return a new value.
 - A function whose parameters are not struct-typed is an ordinary function: call `empty()`.
 - Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
@@ -110,15 +110,15 @@ out/go/gen/book/book.go, out/go/gen/catalog/catalog.go
 The TypeScript result is roughly:
 
 ```ts
-export class Book {
+export class _lt_book_Book {
   readonly title: string;
   readonly author: string;
-  readonly genre: Genre;
+  readonly genre: _lt_book_Genre;
   readonly year: bigint;
 }
 ```
 
-Names follow the target convention: `snake_case` becomes `camelCase` in TypeScript. Declarations without `export` stay private in LT; the emitters add a `_` prefix (TypeScript, Python) or keep a lowercase initial (Go) so the package's own tests can still call them.
+Only `api` declarations keep a stable target name. A plain `export` declaration is importable from LT, but the emitters mangle its target name by package: `_lt_<package>_<name>` in TypeScript and Python, `Lt_<Package><Name>` in Go. Fields and local names still follow the target convention: `snake_case` becomes `camelCase` in TypeScript. Declarations without `export` stay private in LT.
 
 ## 7. Depend on a git repository
 
@@ -129,10 +129,10 @@ External dependencies are declared in `lt.toml`:
 foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 ```
 
-The import uses the dependency key and the package path inside that repository:
+The import uses the dependency key with `from` and the package name inside that repository:
 
 ```lt
-import user { User } "foo/src/user"
+import user { User } from "foo"
 ```
 
 `lt update` resolves versions and writes `lt.lock` (commit and SHA-256). `lt build` and `lt check` never write the lock; an incomplete lock is an error. Related commands:
@@ -144,7 +144,7 @@ lt update --all
 lt vendor          # copy locked sources into vendor/ for offline CI
 ```
 
-See [Packages and dependencies](package-manager.md) and the [import v3 design note](import-v3.md).
+See [Packages and dependencies](package-manager.md) and the [import v4 design note](import-v4.md).
 
 ## 8. What this language does not do
 
