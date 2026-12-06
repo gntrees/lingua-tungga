@@ -436,3 +436,80 @@ int main(void) {
         );
     }
 }
+
+#[test]
+fn rust_plain_api_lowering_compiles() {
+    let dir = temp_dir("rs-plain");
+    let entry = dir.join("plain.lt");
+    std::fs::write(
+        &entry,
+        r#"package plain_rs {
+  api enum G { A }
+  api struct B { g: G }
+  api enum E { V(Int, Int) }
+
+  api fn ok(x: Bool) -> Bool { x }
+  api fn make() -> E { E.V(1, 2) }
+  api fn len(xs: Int[2]) -> Int { xs.len() }
+  api fn has(x: Option<Int>) -> Bool { x.is_some() }
+  api fn next(x: Option<Int>) -> Option<Int> {
+    let y = x?
+    Some(y + 1)
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build("rs", &entry, &out);
+    let status = Command::new("cargo")
+        .args(["check", "--quiet", "--manifest-path"])
+        .arg(out.join("rs/Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "generated Rust plain api lowering does not compile"
+    );
+
+    #[cfg(unix)]
+    {
+        let consumer = dir.join("consumer.c");
+        std::fs::write(
+            &consumer,
+            "#include \"lt_api.h\"\nint main(void) { return 0; }\n",
+        )
+        .unwrap();
+        let status = Command::new("cc")
+            .args(["-std=c11", "-I"])
+            .arg(out.join("rs"))
+            .arg(&consumer)
+            .args(["-c", "-o"])
+            .arg(dir.join("consumer.o"))
+            .status()
+            .unwrap();
+        assert!(status.success(), "generated lt_api.h does not compile");
+    }
+}
+
+#[test]
+fn api_fn_only_surface_keeps_the_rust_c_contract() {
+    let dir = temp_dir("rs-only-fn");
+    let entry = dir.join("only.lt");
+    std::fs::write(
+        &entry,
+        "package only_fn {\n  api fn add(a: Int, b: Int) -> Int { a + b }\n}\n",
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build("rs", &entry, &out);
+    let cargo = emitted(&out, "rs/Cargo.toml");
+    assert!(
+        cargo.contains("staticlib"),
+        "api fn alone must keep the staticlib: {cargo}"
+    );
+    assert!(
+        out.join("rs/lt_api.h").is_file(),
+        "api fn alone must emit lt_api.h"
+    );
+}

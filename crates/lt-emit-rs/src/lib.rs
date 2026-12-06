@@ -259,11 +259,11 @@ impl<'a> Emitter<'a> {
             self.current = module.id;
             out.push_str(&self.module(module));
         }
-        let has_api = self
-            .program
-            .modules
-            .iter()
-            .any(|m| m.structs.iter().any(|s| s.is_api) || m.enums.iter().any(|e| e.is_api));
+        let has_api = self.program.modules.iter().any(|m| {
+            m.structs.iter().any(|s| s.is_api)
+                || m.enums.iter().any(|e| e.is_api)
+                || m.functions.iter().any(|f| f.is_api)
+        });
         let mut files = vec![EmittedFile {
             path: PathBuf::from("Cargo.toml"),
             contents: cargo_toml(has_api),
@@ -1203,14 +1203,37 @@ impl<'a> Emitter<'a> {
                 value, source_ty, ..
             } => {
                 let value = self.expr(value, plain);
-                match source_ty {
-                    Ty::Option(_) => format!(
-                        "match {value} {{ Some(__value) => __value, None => return None }}"
-                    ),
-                    Ty::Result(_, _) => format!(
-                        "match {value} {{ Ok(__value) => __value, Err(__error) => return Err(__error) }}"
-                    ),
-                    _ => value,
+                if plain {
+                    match source_ty {
+                        Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => format!(
+                            "match {value} {{ Some(__value) => __value, None => return None }}"
+                        ),
+                        Ty::Option(inner) => {
+                            let option = self.plain_name(source_ty);
+                            let zero = self.zero_plain(inner);
+                            format!(
+                                "{{ let __v = {value}; if __v.tag == 0 {{ return {option} {{ tag: 0, _pad: [0; 7], value: {zero} }}; }} __v.value }}"
+                            )
+                        }
+                        Ty::Result(ok, _) => {
+                            let result = self.plain_name(source_ty);
+                            let zero = self.zero_plain(ok);
+                            format!(
+                                "{{ let __v = {value}; if __v.tag == 1 {{ return {result} {{ tag: 1, ok: {zero}, err: __v.err }}; }} __v.ok }}"
+                            )
+                        }
+                        _ => value,
+                    }
+                } else {
+                    match source_ty {
+                        Ty::Option(_) => format!(
+                            "match {value} {{ Some(__value) => __value, None => return None }}"
+                        ),
+                        Ty::Result(_, _) => format!(
+                            "match {value} {{ Ok(__value) => __value, Err(__error) => return Err(__error) }}"
+                        ),
+                        _ => value,
+                    }
                 }
             }
             IrExpr::If {
@@ -1483,10 +1506,9 @@ impl<'a> Emitter<'a> {
                         .collect::<Vec<_>>()
                         .join(", ");
                     format!(
-                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {plain_name}{}_{} {{ {fields} }} }} }}",
+                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {plain_name}{} {{ {fields} }} }} }}",
                         type_ident(variant),
-                        type_ident(variant),
-                        ""
+                        type_ident(variant)
                     )
                 }
             }
@@ -1510,7 +1532,7 @@ impl<'a> Emitter<'a> {
         &mut self,
         kind: Builtin,
         receiver: &IrExpr,
-        _recv_ty: &Ty,
+        recv_ty: &Ty,
         args: &[IrExpr],
         result_ty: &Ty,
         plain: bool,
@@ -1535,7 +1557,13 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseFloat => format!("crate::lt::parse_f64(&{recv})"),
             Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
             Builtin::ListLen => format!("(({recv}).len() as i64)"),
-            Builtin::ArrayLen => format!("(({recv}).len() as i64)"),
+            Builtin::ArrayLen => {
+                if plain {
+                    format!("(({recv}).v.len() as i64)")
+                } else {
+                    format!("(({recv}).len() as i64)")
+                }
+            }
             Builtin::ListGet => format!(
                 "{{ let __v = {recv}; if {} >= 0 {{ __v.get({} as usize).cloned() }} else {{ None }} }}",
                 arg(0), arg(0)
@@ -1669,32 +1697,78 @@ impl<'a> Emitter<'a> {
                     )
                 }
             }
-            Builtin::OptionIsSome => format!("({recv}).is_some()"),
-            Builtin::OptionIsNone => format!("({recv}).is_none()"),
+            Builtin::OptionIsSome => {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
+                    format!("(({recv}).tag == 1)")
+                } else {
+                    format!("({recv}).is_some()")
+                }
+            }
+            Builtin::OptionIsNone => {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
+                    format!("(({recv}).tag == 0)")
+                } else {
+                    format!("({recv}).is_none()")
+                }
+            }
             Builtin::OptionUnwrap => {
-                if plain {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
                     format!("{{ let __v = {recv}; if __v.tag == 0 {{ panic!(\"unwrap on None\") }} __v.value }}")
                 } else {
                     format!("({recv}).unwrap()")
                 }
             }
             Builtin::OptionUnwrapOr => {
-                if plain {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
                     format!("{{ let __v = {recv}; if __v.tag == 1 {{ __v.value }} else {{ {} }} }}", arg(0))
                 } else {
                     format!("({recv}).unwrap_or({})", arg(0))
                 }
             }
-            Builtin::OptionMap => format!(
-                "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
-                arg(0)
-            ),
-            Builtin::OptionAndThen => format!(
-                "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
-                arg(0)
-            ),
-            Builtin::ResultIsOk => format!("({recv}).is_ok()"),
-            Builtin::ResultIsErr => format!("({recv}).is_err()"),
+            Builtin::OptionMap => {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
+                    let option = self.plain_name(result_ty);
+                    let zero = self.zero_plain(&option_inner(result_ty));
+                    format!(
+                        "{{ let __f = {}; let __v = {recv}; if __v.tag == 1 {{ {option} {{ tag: 1, _pad: [0; 7], value: __f(__v.value) }} }} else {{ {option} {{ tag: 0, _pad: [0; 7], value: {zero} }} }} }}",
+                        arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                        arg(0)
+                    )
+                }
+            }
+            Builtin::OptionAndThen => {
+                if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
+                    let option = self.plain_name(result_ty);
+                    let zero = self.zero_plain(&option_inner(result_ty));
+                    format!(
+                        "{{ let __f = {}; let __v = {recv}; if __v.tag == 1 {{ __f(__v.value) }} else {{ {option} {{ tag: 0, _pad: [0; 7], value: {zero} }} }} }}",
+                        arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                        arg(0)
+                    )
+                }
+            }
+            Builtin::ResultIsOk => {
+                if plain {
+                    format!("(({recv}).tag == 0)")
+                } else {
+                    format!("({recv}).is_ok()")
+                }
+            }
+            Builtin::ResultIsErr => {
+                if plain {
+                    format!("(({recv}).tag == 1)")
+                } else {
+                    format!("({recv}).is_err()")
+                }
+            }
             Builtin::ResultUnwrap => {
                 if plain {
                     format!("{{ let __v = {recv}; if __v.tag == 1 {{ panic!(\"unwrap on Err\") }} __v.ok }}")
@@ -1709,18 +1783,53 @@ impl<'a> Emitter<'a> {
                     format!("({recv}).unwrap_or({})", arg(0))
                 }
             }
-            Builtin::ResultMap => format!(
-                "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
-                arg(0)
-            ),
-            Builtin::ResultMapErr => format!(
-                "{{ let __f = {}; ({recv}).map_err(|__e| __f(__e)) }}",
-                arg(0)
-            ),
-            Builtin::ResultAndThen => format!(
-                "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
-                arg(0)
-            ),
+            Builtin::ResultMap => {
+                if plain {
+                    let result = self.plain_name(result_ty);
+                    let ok_zero = self.zero_plain(&result_ok(result_ty));
+                    let err_zero = self.zero_plain(&result_err(result_ty));
+                    format!(
+                        "{{ let __f = {}; let __v = {recv}; if __v.tag == 0 {{ {result} {{ tag: 0, ok: __f(__v.ok), err: {err_zero} }} }} else {{ {result} {{ tag: 1, ok: {ok_zero}, err: __v.err }} }} }}",
+                        arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                        arg(0)
+                    )
+                }
+            }
+            Builtin::ResultMapErr => {
+                if plain {
+                    let result = self.plain_name(result_ty);
+                    let ok_zero = self.zero_plain(&result_ok(result_ty));
+                    let err_zero = self.zero_plain(&result_err(result_ty));
+                    format!(
+                        "{{ let __f = {}; let __v = {recv}; if __v.tag == 0 {{ {result} {{ tag: 0, ok: __v.ok, err: {err_zero} }} }} else {{ {result} {{ tag: 1, ok: {ok_zero}, err: __f(__v.err) }} }} }}",
+                        arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __f = {}; ({recv}).map_err(|__e| __f(__e)) }}",
+                        arg(0)
+                    )
+                }
+            }
+            Builtin::ResultAndThen => {
+                if plain {
+                    let result = self.plain_name(result_ty);
+                    let ok_zero = self.zero_plain(&result_ok(result_ty));
+                    format!(
+                        "{{ let __f = {}; let __v = {recv}; if __v.tag == 0 {{ __f(__v.ok) }} else {{ {result} {{ tag: 1, ok: {ok_zero}, err: __v.err }} }} }}",
+                        arg(0)
+                    )
+                } else {
+                    format!(
+                        "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                        arg(0)
+                    )
+                }
+            }
         }
     }
 
@@ -2257,9 +2366,116 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn api_dependency_order(
+        &self,
+        structs: &[(ModuleId, IrStruct)],
+        enums: &[(ModuleId, IrEnum)],
+    ) -> Vec<(usize, bool)> {
+        let mut index = std::collections::HashMap::new();
+        for (i, (module, strukt)) in structs.iter().enumerate() {
+            index.insert(
+                TypeName {
+                    module: *module,
+                    name: strukt.name.clone(),
+                },
+                i,
+            );
+        }
+        for (i, (module, enumeration)) in enums.iter().enumerate() {
+            index.insert(
+                TypeName {
+                    module: *module,
+                    name: enumeration.name.clone(),
+                },
+                structs.len() + i,
+            );
+        }
+        let mut deps = vec![Vec::new(); structs.len() + enums.len()];
+        for (i, (_, strukt)) in structs.iter().enumerate() {
+            for field in &strukt.fields {
+                self.collect_api_deps(&field.ty, &index, &mut deps[i]);
+            }
+        }
+        for (i, (_, enumeration)) in enums.iter().enumerate() {
+            let node = structs.len() + i;
+            for variant in &enumeration.variants {
+                for ty in &variant.payload {
+                    self.collect_api_deps(ty, &index, &mut deps[node]);
+                }
+            }
+        }
+        let mut order = Vec::new();
+        let mut state = vec![0u8; deps.len()];
+        for node in 0..deps.len() {
+            self.visit_api_node(node, &deps, &mut state, &mut order);
+        }
+        order
+            .into_iter()
+            .map(|node| {
+                if node < structs.len() {
+                    (node, true)
+                } else {
+                    (node - structs.len(), false)
+                }
+            })
+            .collect()
+    }
+
+    fn collect_api_deps(
+        &self,
+        ty: &Ty,
+        index: &std::collections::HashMap<TypeName, usize>,
+        out: &mut Vec<usize>,
+    ) {
+        match ty {
+            Ty::Named(name, args) => {
+                if let Some(node) = index.get(name) {
+                    if !out.contains(node) {
+                        out.push(*node);
+                    }
+                }
+                for arg in args {
+                    self.collect_api_deps(arg, index, out);
+                }
+            }
+            Ty::Option(inner)
+            | Ty::Array(inner, _)
+            | Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Dict(inner) => self.collect_api_deps(inner, index, out),
+            Ty::Result(ok, err) | Ty::Map(ok, err) => {
+                self.collect_api_deps(ok, index, out);
+                self.collect_api_deps(err, index, out);
+            }
+            // A function pointer is a pointer; its parameter/result types do
+            // not need a complete definition at the field.
+            _ => {}
+        }
+    }
+
+    fn visit_api_node(
+        &self,
+        node: usize,
+        deps: &[Vec<usize>],
+        state: &mut [u8],
+        order: &mut Vec<usize>,
+    ) {
+        if state[node] != 0 {
+            return;
+        }
+        state[node] = 1;
+        for dep in &deps[node] {
+            if state[*dep] == 0 {
+                self.visit_api_node(*dep, deps, state, order);
+            }
+        }
+        state[node] = 2;
+        order.push(node);
+    }
+
     fn api_header(&mut self) -> String {
         let mut out = String::from(
-            "/* Generated by Lingua Tungga. Do not edit by hand. */\n#ifndef LT_API_H\n#define LT_API_H\n\n#include <stddef.h>\n#include <stdint.h>\n\ntypedef struct { const uint8_t *ptr; size_t len; } LtStr;
+            "/* Generated by Lingua Tungga. Do not edit by hand. */\n#ifndef LT_API_H\n#define LT_API_H\n\n#include <stddef.h>\n#include <stdint.h>\n#include <stdbool.h>\n\ntypedef struct { const uint8_t *ptr; size_t len; } LtStr;
 typedef LtStr lt_str;\n\n",
         );
         let mut structs = Vec::new();
@@ -2320,49 +2536,52 @@ typedef LtStr lt_str;\n\n",
                 }
             }
         }
-        for (module, strukt) in &structs {
-            self.current = *module;
-            let name = self.plain_name(&Ty::Named(
-                TypeName {
-                    module: *module,
-                    name: strukt.name.clone(),
-                },
-                Vec::new(),
-            ));
-            out.push_str(&format!("struct {name} {{\n"));
-            for f in &strukt.fields {
-                out.push_str(&format!("    {} {};\n", self.c_ty(&f.ty), ident(&f.name)));
-            }
-            out.push_str("};\n\n");
-        }
-        for (module, enumeration) in &enums {
-            self.current = *module;
-            let name = self.plain_name(&Ty::Named(
-                TypeName {
-                    module: *module,
-                    name: enumeration.name.clone(),
-                },
-                Vec::new(),
-            ));
-            out.push_str(&format!(
-                "struct {name} {{\n    uint8_t tag;\n    union {{\n"
-            ));
-            for variant in &enumeration.variants {
-                if variant.payload.len() == 1 {
-                    out.push_str(&format!(
-                        "        {} {};\n",
-                        self.c_ty(&variant.payload[0]),
-                        type_ident(&variant.name)
-                    ));
-                } else if variant.payload.len() > 1 {
-                    out.push_str("        struct { ");
-                    for (index, ty) in variant.payload.iter().enumerate() {
-                        out.push_str(&format!("{} _v{index}; ", self.c_ty(ty)));
-                    }
-                    out.push_str(&format!("}} {};\n", type_ident(&variant.name)));
+        for (index, is_struct) in self.api_dependency_order(&structs, &enums) {
+            if is_struct {
+                let (module, strukt) = &structs[index];
+                self.current = *module;
+                let name = self.plain_name(&Ty::Named(
+                    TypeName {
+                        module: *module,
+                        name: strukt.name.clone(),
+                    },
+                    Vec::new(),
+                ));
+                out.push_str(&format!("struct {name} {{\n"));
+                for f in &strukt.fields {
+                    out.push_str(&format!("    {} {};\n", self.c_ty(&f.ty), ident(&f.name)));
                 }
+                out.push_str("};\n\n");
+            } else {
+                let (module, enumeration) = &enums[index];
+                self.current = *module;
+                let name = self.plain_name(&Ty::Named(
+                    TypeName {
+                        module: *module,
+                        name: enumeration.name.clone(),
+                    },
+                    Vec::new(),
+                ));
+                out.push_str(&format!(
+                    "struct {name} {{\n    uint8_t tag;\n    union {{\n"
+                ));
+                for variant in &enumeration.variants {
+                    if variant.payload.len() == 1 {
+                        out.push_str(&format!(
+                            "        {} {};\n",
+                            self.c_ty(&variant.payload[0]),
+                            type_ident(&variant.name)
+                        ));
+                    } else if variant.payload.len() > 1 {
+                        out.push_str("        struct { ");
+                        for (index, ty) in variant.payload.iter().enumerate() {
+                            out.push_str(&format!("{} _v{index}; ", self.c_ty(ty)));
+                        }
+                        out.push_str(&format!("}} {};\n", type_ident(&variant.name)));
+                    }
+                }
+                out.push_str("    } u;\n};\n\n");
             }
-            out.push_str("    } u;\n};\n\n");
         }
         for (module, function) in &functions {
             self.current = *module;
