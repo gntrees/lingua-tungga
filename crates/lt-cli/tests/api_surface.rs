@@ -513,3 +513,32 @@ fn api_fn_only_surface_keeps_the_rust_c_contract() {
         "api fn alone must emit lt_api.h"
     );
 }
+
+#[test]
+fn rust_plain_str_lowering_compiles() {
+    let dir = temp_dir("rs-str");
+    let entry = dir.join("str.lt");
+    std::fs::write(
+        &entry,
+        r#"package plain_str {
+  api fn up(s: Str) -> Str { s.upper() }
+  api fn has(s: Str, x: Str) -> Bool { s.contains(x) }
+  api fn label(n: Int) -> Str { `n=${n}` }
+  api fn same(a: Str, b: Str) -> Bool { a == b }
+  api fn first(s: Str) -> Str { s.slice(0, 1) }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build("rs", &entry, &out);
+    let status = Command::new("cargo")
+        .args(["check", "--quiet", "--manifest-path"])
+        .arg(out.join("rs/Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "generated Rust plain Str lowering does not compile"
+    );
+}
