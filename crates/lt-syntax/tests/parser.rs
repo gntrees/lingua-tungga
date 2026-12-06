@@ -93,19 +93,19 @@ fn empty_file() {
 
 #[test]
 fn imports() {
-    let file = parse_ok(
-        "import user \"./user\"\n\
-         import post { Post as P } \"https://raw.githubusercontent.com/foo/bar/v1.2.0/src/post\"\n",
-    );
-    assert_eq!(file.imports.len(), 2);
-    assert_eq!(file.imports[0].package, "user");
-    assert_eq!(file.imports[0].path, "./user");
-    assert!(file.imports[0].items.is_empty());
-    assert_eq!(file.imports[0].binding(), "user");
-    assert_eq!(file.imports[1].items.len(), 1);
-    assert_eq!(file.imports[1].items[0].name, "Post");
-    assert_eq!(file.imports[1].items[0].binding(), "P");
-    assert!(file.imports[1].path.starts_with("https://"));
+    let file =
+        parse_ok("package a {\n  import user\n  import post { Post as P } from \"blog\"\n}\n");
+    let imports = &file.packages[0].imports;
+    assert_eq!(imports.len(), 2);
+    assert_eq!(imports[0].package, "user");
+    assert!(imports[0].path.is_empty());
+    assert!(imports[0].from.is_none());
+    assert!(imports[0].items.is_empty());
+    assert_eq!(imports[0].binding(), "user");
+    assert_eq!(imports[1].items.len(), 1);
+    assert_eq!(imports[1].items[0].name, "Post");
+    assert_eq!(imports[1].items[0].binding(), "P");
+    assert_eq!(imports[1].from.as_deref(), Some("blog"));
 }
 
 #[test]
@@ -629,12 +629,12 @@ fn error_unclosed_class_body() {
 }
 
 #[test]
-fn error_missing_from_in_import() {
-    let out = parse("import User from \"x\"");
+fn error_missing_key_after_from() {
+    let out = parse("package a {\n  import User from\n}\n");
     assert!(
-        out.diagnostics
-            .iter()
-            .any(|d| d.message.contains("`from` is no longer used")),
+        out.diagnostics.iter().any(|d| d
+            .message
+            .contains("expected a dependency key string after `from`")),
         "{:#?}",
         out.diagnostics
     );
@@ -654,7 +654,7 @@ fn import_group_entries_share_one_group() {
 
 #[test]
 fn single_imports_have_no_group() {
-    let file = parse_ok("import a \"./a\"\nimport b \"./b\"\n");
+    let file = parse_ok("import a\nimport b\n");
     assert_eq!(file.imports.len(), 2);
     assert!(file.imports[0].group.is_none());
     assert!(file.imports[1].group.is_none());
@@ -674,7 +674,7 @@ fn error_dot_import() {
 
 #[test]
 fn error_blank_import() {
-    let out = parse("import _ \"./a\"");
+    let out = parse("import _");
     assert!(
         out.diagnostics
             .iter()
@@ -686,7 +686,7 @@ fn error_blank_import() {
 
 #[test]
 fn error_empty_import_list() {
-    let out = parse("import a {} \"./a\"");
+    let out = parse("import a {}");
     assert!(
         out.diagnostics
             .iter()
@@ -711,7 +711,7 @@ fn error_empty_import_group() {
 #[test]
 fn soft_keywords_can_name_declarations_and_members() {
     let file = parse_ok(
-        "import from \"./from\"\n\n\
+        "import from\n\n\
          package keys {\n\
          \x20 export struct Range {\n\
          \x20   from: Int\n\
@@ -842,20 +842,22 @@ fn embed_marker_is_distinct_from_a_field_named_embed() {
 
 #[test]
 fn export_import_parses_as_an_exported_entry() {
-    let out = parse("export import money { Price as P } \"./money\"\n\npackage app {}\n");
+    let out = parse("package app {\n  export import money { Price as P } from \"wallet\"\n}\n");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
-    assert_eq!(out.file.imports.len(), 1);
-    let import = &out.file.imports[0];
+    let imports = &out.file.packages[0].imports;
+    assert_eq!(imports.len(), 1);
+    let import = &imports[0];
     assert!(import.is_export);
     assert_eq!(import.package, "money");
-    assert_eq!(import.path, "./money");
+    assert!(import.path.is_empty());
+    assert_eq!(import.from.as_deref(), Some("wallet"));
     assert_eq!(import.items[0].name, "Price");
     assert_eq!(import.items[0].alias.as_deref(), Some("P"));
 }
 
 #[test]
 fn export_import_needs_a_list() {
-    let out = parse("export import money \"./money\"\n\npackage app {}\n");
+    let out = parse("export import money\n\npackage app {}\n");
     assert!(out
         .diagnostics
         .iter()

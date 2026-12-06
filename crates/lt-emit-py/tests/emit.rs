@@ -133,9 +133,8 @@ fn imports_between_modules_are_absolute() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user"
-
 package validator {
+  import user { User }
 
 export fn check(u: User) -> Result<User, Str> {
   if u.age < 0 {
@@ -225,7 +224,7 @@ fn nested_modules_get_init_files() {
             ("models/user.lt", USER),
             (
                 "app.lt",
-                "import user { User } \"./models/user\"\n\npackage app {\n\nexport struct App {\n  user: User\n}\n}\n",
+                "package app {\n  import user { User }\n\n\nexport struct App {\n  user: User\n}\n}\n",
             ),
         ],
         "app.lt",

@@ -1,6 +1,6 @@
-import enums "./enums"
-
 package qualified {
+  import enums
+
   export fn bump(shape: enums.Shape) -> enums.Shape {
     match shape {
       enums.Shape.Point => enums.Shape.Circle(1.0)

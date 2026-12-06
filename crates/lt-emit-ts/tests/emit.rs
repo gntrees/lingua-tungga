@@ -124,9 +124,8 @@ fn imports_between_modules_are_relative() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user"
-
 package validator {
+  import user { User }
 
 export fn check(u: User) -> Result<User, Str> {
   if u.age < 0 {

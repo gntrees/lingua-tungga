@@ -7,9 +7,9 @@ fn pkg(name: &str, body: &str) -> String {
     format!("package {name} {{\n{body}\n}}\n")
 }
 
-/// A file whose imports precede the package block.
+/// A file with imports scoped to its single package block (v4).
 fn file(imports: &str, name: &str, body: &str) -> String {
-    format!("{imports}\n\npackage {name} {{\n{body}\n}}\n")
+    format!("package {name} {{\n{imports}\n\n{body}\n}}\n")
 }
 
 fn run(files: &[(&str, String)], entry: &str) -> Vec<String> {
@@ -371,7 +371,7 @@ fn destructured_import_requires_export() {
         (
             "app.lt",
             file(
-                "import models { User } \"./models\"",
+                "import models { User }",
                 "app",
                 "export fn f(u: User) -> Str {\n  u.name\n}",
             ),
@@ -387,7 +387,7 @@ fn destructured_import_is_enough() {
         (
             "app.lt",
             file(
-                "import models { User, greet } \"./models\"",
+                "import models { User, greet }",
                 "app",
                 "export fn hello(u: User) -> Str {\n  greet(u)\n}",
             ),
@@ -409,7 +409,7 @@ fn qualified_paths_reach_types_functions_and_bindings() {
         (
             "app.lt",
             file(
-                "import models \"./models\"",
+                "import models",
                 "app",
                 "export fn make() -> models.User {\n  models.User(name: models.origin)\n}",
             ),
@@ -425,7 +425,7 @@ fn private_binding_is_not_reachable_by_qualifier() {
         (
             "app.lt",
             file(
-                "import models \"./models\"",
+                "import models",
                 "app",
                 "export fn read() -> Str {\n  models.origin\n}",
             ),
@@ -438,12 +438,9 @@ fn private_binding_is_not_reachable_by_qualifier() {
 fn import_must_name_a_package_that_exists() {
     let files = [
         ("alpha.lt", pkg("alpha", "export fn f() -> Int {\n  1\n}")),
-        (
-            "beta.lt",
-            file("import missing { f } \"./alpha\"", "beta", ""),
-        ),
+        ("beta.lt", file("import missing { f }", "beta", "")),
     ];
-    assert_has(&files, "beta.lt", "does not declare `package missing`");
+    assert_has(&files, "beta.lt", "was not found in the root project");
 }
 
 #[test]
@@ -460,7 +457,7 @@ fn package_names_are_unique_per_build() {
         (
             "app.lt",
             file(
-                "import shared { f } \"./one/shared\"\nimport shared \"./two/shared\"",
+                "import shared { f }\nimport shared",
                 "app",
                 "export fn h() -> Int {\n  f()\n}",
             ),
@@ -476,7 +473,7 @@ fn import_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "import models { User } \"./models\"",
+                "import models { User }",
                 "app",
                 "export struct User {\n  id: Int\n}\n\nexport fn make() -> User {\n  User(id: 1)\n}",
             ),
@@ -496,7 +493,7 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "import models \"./models\"",
+                "import models",
                 "app",
                 "let models: Int = 1\n\nexport fn read() -> Int {\n  models\n}",
             ),
@@ -516,7 +513,7 @@ fn one_name_cannot_be_imported_twice() {
         (
             "beta.lt",
             file(
-                "import alpha { f, f as f } \"./alpha\"",
+                "import alpha { f, f as f }",
                 "beta",
                 "export fn g() -> Int {\n  f()\n}",
             ),
@@ -535,7 +532,7 @@ fn destructured_name_cannot_repeat_the_qualifier() {
         (
             "beta.lt",
             file(
-                "import alpha { alpha } \"./alpha\"",
+                "import alpha { alpha }",
                 "beta",
                 "export fn g() -> Int {\n  alpha()\n}",
             ),
@@ -612,7 +609,7 @@ fn bindings_are_immutable() {
         (
             "app.lt",
             file(
-                "import config { limit } \"./config\"",
+                "import config { limit }",
                 "app",
                 "export fn bump() -> Int {\n  limit = 11\n  limit\n}",
             ),
@@ -753,7 +750,7 @@ fn importing_a_missing_name_is_reported() {
         (
             "app.lt",
             file(
-                "import models { nowhere } \"./models\"",
+                "import models { nowhere }",
                 "app",
                 "export fn g() -> Int {\n  1\n}",
             ),
@@ -775,7 +772,7 @@ fn receiver_sugar_respects_export() {
         (
             "app.lt",
             file(
-                "import geo { Point } \"./geo\"",
+                "import geo { Point }",
                 "app",
                 "export fn peek(p: Point) -> Int {\n  p.secret()\n}",
             ),
@@ -1432,7 +1429,7 @@ fn a_qualified_struct_pattern_must_name_the_matched_struct() {
         (
             "app.lt",
             file(
-                "import models { Point } \"./models\"",
+                "import models { Point }",
                 "app",
                 "export fn good(p: Point) -> Int {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nexport fn bad(p: Point) -> Int {\n  match p {\n    models.Other { x } => x\n  }\n}",
             ),
@@ -1532,7 +1529,7 @@ fn a_package_binding_of_function_type_can_be_called() {
         (
             "app.lt",
             file(
-                "import s12lib \"./s12lib\"",
+                "import s12lib",
                 "app",
                 "export fn run() -> Int {\n  s12lib.bump(1)\n}",
             ),
@@ -1554,7 +1551,7 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
         (
             "app.lt",
             file(
-                "import s12lib \"./s12lib\"",
+                "import s12lib",
                 "app",
                 "export fn run() -> Int {\n  s12lib.bump(1)\n}",
             ),
@@ -1662,7 +1659,7 @@ fn re_export_makes_a_name_part_of_the_facade_api() {
         (
             "facade.lt",
             file(
-                "export import money { Price as P } \"./money\"",
+                "export import money { Price as P }",
                 "facade",
                 "export fn label() -> Str {\n  \"facade\"\n}",
             ),
@@ -1670,7 +1667,7 @@ fn re_export_makes_a_name_part_of_the_facade_api() {
         (
             "app.lt",
             file(
-                "import facade { P } \"./facade\"",
+                "import facade { P }",
                 "app",
                 "export fn make() -> P {\n  P(amount: 1)\n}",
             ),
@@ -1689,7 +1686,7 @@ fn re_export_keeps_the_original_nominal_type() {
         (
             "facade.lt",
             file(
-                "export import money { Price as P } \"./money\"",
+                "export import money { Price as P }",
                 "facade",
                 "export fn id(p: P) -> P {\n  p\n}",
             ),
@@ -1697,7 +1694,7 @@ fn re_export_keeps_the_original_nominal_type() {
         (
             "app.lt",
             file(
-                "import money { Price } \"./money\"\nimport facade { P } \"./facade\"",
+                "import money { Price }\nimport facade { P }",
                 "app",
                 "export fn same(p: Price) -> P {\n  facade.id(p)\n}",
             ),
@@ -1716,7 +1713,7 @@ fn re_export_cannot_expose_a_private_name() {
         (
             "facade.lt",
             file(
-                "export import money { Hidden } \"./money\"",
+                "export import money { Hidden }",
                 "facade",
                 "export fn label() -> Str {\n  \"facade\"\n}",
             ),
@@ -1726,15 +1723,15 @@ fn re_export_cannot_expose_a_private_name() {
 }
 
 #[test]
-fn a_file_must_declare_exactly_one_package() {
+fn a_file_may_declare_several_packages() {
     let files = [(
         "multi.lt",
         "package alpha {\n}\n\npackage beta {\n}\n".to_string(),
     )];
-    assert_has(&files, "multi.lt", "only one `package`");
+    assert_ok(&files, "multi.lt");
 
-    let files = [("empty.lt", "import alpha \"./alpha\"\n".to_string())];
-    assert_has(&files, "empty.lt", "exactly one `package`");
+    let files = [("empty.lt", "".to_string())];
+    assert_has(&files, "empty.lt", "at least one `package`");
 }
 
 #[test]
@@ -1854,4 +1851,25 @@ api fn cell(g: Grid, i: Int) -> Option<Int> {
 }
 "#;
     assert_ok(&one("shop", body), "shop.lt");
+}
+
+#[test]
+fn one_file_may_declare_several_packages() {
+    let body = "package alpha {\n  import beta { tool }\n\n  export fn a() -> Int {\n    tool()\n  }\n}\n\npackage beta {\n  export fn tool() -> Int {\n    1\n  }\n}\n";
+    assert_ok(&[("multi.lt", body.to_string())], "multi.lt");
+}
+
+#[test]
+fn a_package_in_another_file_is_addressed_by_name() {
+    let files = [
+        (
+            "alpha.lt",
+            pkg(
+                "alpha",
+                "import beta { tool }\n\nexport fn a() -> Int {\n  tool()\n}",
+            ),
+        ),
+        ("beta.lt", pkg("beta", "export fn tool() -> Int {\n  1\n}")),
+    ];
+    assert_ok(&files, "alpha.lt");
 }

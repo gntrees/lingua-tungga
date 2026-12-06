@@ -146,9 +146,8 @@ fn imports_between_modules_use_go_import_paths() {
 }
 
 const VALIDATOR: &str = r#"
-import user { User } "./user"
-
 package validator {
+  import user { User }
 
 export fn check(u: User) -> Result<User, Str> {
   if u.age < 0 {
@@ -511,9 +510,8 @@ export let bump: fn(Int) -> Int = inc
 }
 "#;
     let app = r#"
-import s12lib "./s12lib"
-
 package app {
+  import s12lib
 
 export fn run() -> Int {
   s12lib.bump(1)

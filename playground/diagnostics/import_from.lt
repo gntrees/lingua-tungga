@@ -1,6 +1,6 @@
-import user from "./user"
-
 package import_from {
+  import user from "./user"
+
   export struct Account {
     owner: Str
   }

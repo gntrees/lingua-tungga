@@ -14,7 +14,9 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
 
-use lt_hir::{check_entries_with_dependencies, normalize, CheckOutput, Program, SourceLoader};
+use lt_hir::{
+    check_entries_with_dependencies, normalize, CheckOutput, FsLoader, Program, SourceLoader,
+};
 use lt_pkg::{Manager, Mode};
 use lt_syntax::ast;
 use lt_syntax::span::line_col_at;
@@ -417,6 +419,21 @@ impl SourceLoader for Overlay<'_> {
             .get(&path.display().to_string())
             .cloned()
             .or_else(|| std::fs::read_to_string(path).ok())
+    }
+
+    fn list(&mut self, root: &Path) -> Vec<PathBuf> {
+        let mut out = FsLoader.list(root);
+        for path in self.docs.keys() {
+            let path = PathBuf::from(path);
+            if path.extension().and_then(|ext| ext.to_str()) == Some("lt")
+                && (root == Path::new(".") || path.starts_with(root))
+                && !out.contains(&path)
+            {
+                out.push(path);
+            }
+        }
+        out.sort();
+        out
     }
 }
 
@@ -1584,25 +1601,6 @@ fn insertion_edit(source: &str, offset: usize, text: &str) -> Value {
     })
 }
 
-fn relative_import_path(from_file: &Path, to_file: &Path) -> Option<String> {
-    let from = from_file.parent()?;
-    let to_file = to_file.with_extension("");
-    let from_parts: Vec<_> = from.components().collect();
-    let to_parts: Vec<_> = to_file.components().collect();
-    let mut shared = 0;
-    while shared < from_parts.len()
-        && shared < to_parts.len()
-        && from_parts[shared] == to_parts[shared]
-    {
-        shared += 1;
-    }
-    let mut parts: Vec<String> = vec!["..".to_string(); from_parts.len() - shared];
-    for component in &to_parts[shared..] {
-        parts.push(component.as_os_str().to_string_lossy().to_string());
-    }
-    Some(format!("./{}", parts.join("/")))
-}
-
 /// Add `name` to the import of `target`, creating a new import when needed.
 fn import_edit(
     program: &lt_hir::Program,
@@ -1631,19 +1629,18 @@ fn import_edit(
                 &insertion,
             ));
         }
-        // Qualifier import without destructuring: `import lib "./lib"`.
-        let closing_quote = decl.rfind('"')?;
-        let opening_quote = decl[..closing_quote].rfind('"')?;
-        let before = decl[..opening_quote].trim_end();
+        // Qualifier import without destructuring: `import lib` or
+        // `import lib from "key"`.
+        let at = existing.span.start + decl.find(" from ").unwrap_or(decl.len());
         return Some(insertion_edit(
             &module.source,
-            existing.span.start + before.len(),
-            &format!(" {{ {name} }} "),
+            at,
+            &format!(" {{ {name} }}"),
         ));
     }
 
-    let specifier = if target.dependency == module.dependency {
-        relative_import_path(&module.path, &target.path)?
+    let from = if target.dependency == module.dependency {
+        String::new()
     } else {
         let dependency = &program.dependencies[target.dependency];
         // A transitive dependency is not addressable from the root manifest;
@@ -1651,31 +1648,24 @@ fn import_edit(
         if dependency.key.contains('/') {
             return None;
         }
-        let relative = target.path.strip_prefix(&dependency.root).ok()?;
-        format!(
-            "{}/{}",
-            dependency.key,
-            relative.with_extension("").display()
-        )
+        format!(" from \"{}\"", dependency.key)
     };
-    let line = format!("import {} {{ {name} }} \"{specifier}\"", target.name);
-    if module.imports.is_empty() {
-        return Some(insertion_edit(&module.source, 0, &format!("{line}\n\n")));
-    }
-    let last = module
-        .imports
-        .iter()
-        .map(|import| import.span.end)
-        .max()
-        .unwrap_or(0);
+    let line = format!("import {} {{ {name} }}{from}", target.name);
+    let block = module
+        .source
+        .get(module.ast.span.start..module.ast.span.end)?;
+    let open = module.ast.span.start + block.find('{')? + 1;
+    let Some(last) = module.imports.iter().map(|import| import.span.end).max() else {
+        return Some(insertion_edit(&module.source, open, &format!("\n  {line}")));
+    };
     let newline = module.source[last..]
         .find('\n')
-        .map(|index| last + index)
+        .map(|index| last + index + 1)
         .unwrap_or(last);
     Some(insertion_edit(
         &module.source,
         newline,
-        &format!("\n{line}"),
+        &format!("  {line}\n"),
     ))
 }
 

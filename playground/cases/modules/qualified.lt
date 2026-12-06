@@ -1,6 +1,6 @@
-import shapes "./_shapes"
-
 package qualified_case {
+  import shapes
+
   export fn bump(p: shapes.Priority) -> shapes.Priority {
     match p {
       shapes.Priority.Low => shapes.Priority.High(1)

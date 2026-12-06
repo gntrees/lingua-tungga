@@ -22,7 +22,11 @@ pub struct ImportDecl {
     pub items: Vec<ImportItem>,
     /// `export import money { Price } …`: the listed items join this package's API.
     pub is_export: bool,
-    /// Module specifier as written: `./wallet/money` or `acme/blog/post`.
+    /// v4 dependency key after `from "key"`; `None` for a package in the same
+    /// dependency.
+    pub from: Option<String>,
+    /// Legacy v3 path specifier (`./wallet/money`), kept only so `lt migrate`
+    /// can read old files. Empty in v4 syntax.
     pub path: String,
     /// Entries written inside one `import ( … )` block share the same id, so the
     /// formatter can keep the block instead of exploding it into single lines.
@@ -61,6 +65,8 @@ impl ImportItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageDecl {
     pub name: String,
+    /// v4: imports scoped to this package.
+    pub imports: Vec<ImportDecl>,
     pub items: Vec<PackageItem>,
     pub span: Span,
 }

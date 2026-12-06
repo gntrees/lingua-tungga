@@ -1,4 +1,4 @@
-title = "Imports no longer use `from`"
+title = "`from` names a dependency key"
 feature = "diagnostics/strict"
-why = "The path follows the package name directly, Go style."
-expect = "`from` is no longer used"
+why = "A quoted path is not a file address in v4; `from` selects a key declared in lt.toml."
+expect = "`./user`"

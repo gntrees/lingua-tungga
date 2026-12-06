@@ -1,6 +1,6 @@
-import geometry { Point, distance } "./_geometry"
-
 package destructuring {
+  import geometry { Point, distance }
+
   export fn diagonal() -> Float {
     distance(Point(x: 0.0, y: 0.0), Point(x: 3.0, y: 4.0))
   }

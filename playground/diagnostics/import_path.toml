@@ -1,4 +1,4 @@
-title = "Import paths must be relative or a URL"
+title = "Import paths were removed"
 feature = "diagnostics/strict"
-why = "A bare path is ambiguous and not portable."
-expect = "must start with"
+why = "v4 addresses packages by name; a file path is ambiguous with several packages per file."
+expect = "path import `x` was removed in v4"

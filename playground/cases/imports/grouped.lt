@@ -1,9 +1,7 @@
-import (
-  rates { to_idr } "./_rates"
-  units { Price } "./_units"
-)
-
 package grouped {
+  import rates { to_idr }
+  import units { Price }
+
   export fn price(usd: Int) -> Price {
     Price(amount: to_idr(usd))
   }
