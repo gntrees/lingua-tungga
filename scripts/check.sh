@@ -3,7 +3,7 @@
 # when you touched the emitters.
 #
 #   ./scripts/check.sh           fmt + clippy + test
-#   ./scripts/check.sh --full    + conformance (3 targets) + playground
+#   ./scripts/check.sh --full    + conformance (4 targets) + C consumer + playground
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,6 +34,10 @@ if [ "$full" -eq 1 ]; then
   bash scripts/conformance-py.sh
   echo "== conformance (go) =="
   bash scripts/conformance-go.sh
+  echo "== conformance (c) =="
+  bash scripts/conformance-c.sh
+  echo "== C consumer =="
+  bash scripts/example-c.sh
   echo "== playground =="
   bash scripts/playground.sh
 else
