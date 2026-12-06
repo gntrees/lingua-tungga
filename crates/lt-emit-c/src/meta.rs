@@ -635,7 +635,22 @@ impl<'a> Ctx<'a> {
     }
 
     pub(crate) fn makefile(&self) -> String {
-        "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n\t$(AR) rcs $@ lt_runtime.o lt_gen.o\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o\n.PHONY: all clean\n".to_string()
+        let json = self.json_value_ty.is_some();
+        let sources = if json { " lt_json.c" } else { "" };
+        let compile_json = if json {
+            "\t$(CC) $(CFLAGS) -c lt_json.c -o lt_json.o\n"
+        } else {
+            ""
+        };
+        let objects = if json { " lt_json.o" } else { "" };
+        let clean_json = if json { " lt_json.o" } else { "" };
+        format!(
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{json_src}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_json}\n.PHONY: all clean\n",
+            json_src = sources,
+            compile_json = compile_json,
+            objects = objects,
+            clean_json = clean_json,
+        )
     }
 
     fn ordered_nodes(&self) -> Vec<NodeDef> {

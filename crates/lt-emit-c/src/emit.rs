@@ -1259,9 +1259,12 @@ impl<'a> Ctx<'a> {
             }
             Ty::Option(_) => {
                 let ret_name = self.type_ref(&ret);
-                prelude.push(format!(
-                    "if ({src}.tag == 0) return ({ret_name}){{ .tag = 0 }};"
-                ));
+                let none = if nullable_fnptr(&ret) {
+                    "NULL".to_string()
+                } else {
+                    format!("({ret_name}){{ .tag = 0 }}")
+                };
+                prelude.push(format!("if ({src}.tag == 0) return {none};"));
                 Frag {
                     prelude,
                     code: format!("{src}.value"),
@@ -2275,13 +2278,15 @@ impl<'a> Ctx<'a> {
         };
         let elem = self.type_ref(&inner);
         let out = self.temp("get");
+        let idx = self.temp("idx");
+        prelude.push(format!("int64_t {idx} = {index};"));
         prelude.push(format!("{} {out} = ({} ){{ .tag = 0 }};", option, option));
         match kind {
             Builtin::ListGet => {
                 let src = self.temp("src");
                 prelude.push(format!("lt_list {src} = {recv};"));
                 prelude.push(format!(
-                    "if ({index} >= 0 && (size_t){index} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *(const {elem} *)lt_list_at(&{src}, (size_t){index}); }}"
+                    "if ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *(const {elem} *)lt_list_at(&{src}, (size_t){idx}); }}"
                 ));
             }
             _ => {
@@ -2292,7 +2297,7 @@ impl<'a> Ctx<'a> {
                 };
                 prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
                 prelude.push(format!(
-                    "if ({index} >= 0 && {index} < {count}) {{ {out}.tag = 1; {out}.value = {src}.v[{index}]; }}"
+                    "if ({idx} >= 0 && {idx} < {count}) {{ {out}.tag = 1; {out}.value = {src}.v[{idx}]; }}"
                 ));
             }
         }
