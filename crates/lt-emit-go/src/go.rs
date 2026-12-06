@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashSet};
 
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{ModuleId, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -787,7 +787,7 @@ impl<'a> Emitter<'a> {
                 format!("lt.Map[{}, {}]", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("lt.Dict[{}]", self.type_ref(value)),
-            Ty::Fn(params, ret) => {
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> =
                     params.iter().map(|param| self.type_ref(param)).collect();
                 format!("func({}) {}", rendered.join(", "), self.type_ref(ret))
@@ -1066,6 +1066,54 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    fn ty_has_fnptr(&self, ty: &Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.ty_has_fnptr_in(ty, &mut seen)
+    }
+
+    fn ty_has_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
+        match ty {
+            Ty::FnPtr(_, _) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_fnptr_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_fnptr_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_fnptr_in(key, seen) || self.ty_has_fnptr_in(value, seen)
+            }
+            Ty::Fn(params, ret) => {
+                params.iter().any(|param| self.ty_has_fnptr_in(param, seen))
+                    || self.ty_has_fnptr_in(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if args.iter().any(|arg| self.ty_has_fnptr_in(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                        return strukt
+                            .fields
+                            .iter()
+                            .any(|field| self.ty_has_fnptr_in(&field.ty, seen));
+                    }
+                    if let Some(enumeration) = module.enums.iter().find(|e| e.name == name.name) {
+                        return enumeration.variants.iter().any(|variant| {
+                            variant
+                                .payload
+                                .iter()
+                                .any(|payload| self.ty_has_fnptr_in(payload, seen))
+                        });
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     /// The runtime-side struct: fields use the LT runtime types (`lt.Variant`,
     /// `lt.List`, …). Public consumers never see this type for an `api` struct.
     fn internal_struct_decl(&mut self, class: &IrStruct, name: &str) -> String {
@@ -1136,6 +1184,14 @@ impl<'a> Emitter<'a> {
             out.push_str("\t}\n");
         }
         out.push_str("}\n\n");
+
+        if class
+            .fields
+            .iter()
+            .any(|field| self.ty_has_fnptr(&field.ty))
+        {
+            return out;
+        }
 
         let overrides_display = self.module.functions.iter().any(|function| {
             function.name == "to_string"
@@ -1873,6 +1929,7 @@ impl<'a> Emitter<'a> {
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
             },
+            IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.fn_target(*module, name);
                 let code = if *module == self.module.id {
@@ -2676,6 +2733,7 @@ fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
             used.insert(name.clone());
         }
         IrExpr::FnRef { .. } => {}
+        IrExpr::WrapFnPtr { value, .. } => collect_expr(value, used),
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_expr(item, used);

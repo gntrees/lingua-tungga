@@ -271,6 +271,12 @@ impl<'a> Lowerer<'a> {
         if actual == expected {
             return value;
         }
+        if matches!(actual, Ty::FnPtr(_, _)) && matches!(expected, Ty::Fn(_, _)) {
+            return IrExpr::WrapFnPtr {
+                value: Box::new(value),
+                ty: expected.clone(),
+            };
+        }
         if let Some((field, target)) = self.program.embed_target(actual) {
             if &target == expected {
                 return IrExpr::Upcast {
@@ -1243,7 +1249,7 @@ impl<'a> Lowerer<'a> {
                 return IrExpr::Var("undefined".to_string());
             };
             let params: Vec<(String, Ty, Span)> = match &binding.ty {
-                Ty::Fn(params, _) => params
+                Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
                     .iter()
                     .enumerate()
                     .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
@@ -1327,12 +1333,12 @@ impl<'a> Lowerer<'a> {
                     .rev()
                     .find_map(|scope| scope.get(name).cloned())
                     .unwrap_or_else(|| self.ty_of(callee));
-                if matches!(callee_ty, Ty::Fn(_, _)) {
+                if matches!(callee_ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)) {
                     let Some(items) = self.positional(args, span) else {
                         return IrExpr::Var("undefined".to_string());
                     };
                     let params: Vec<(String, Ty, Span)> = match &callee_ty {
-                        Ty::Fn(params, _) => params
+                        Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
                             .iter()
                             .enumerate()
                             .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
@@ -1497,6 +1503,34 @@ impl<'a> Lowerer<'a> {
                     return IrExpr::Var("undefined".to_string());
                 };
 
+                // A function-typed field is called as a value.
+                let field_is_fn = match &receiver_ty {
+                    Ty::Named(type_name, _) => self
+                        .program
+                        .struct_of(type_name)
+                        .and_then(|decl| decl.fields.iter().find(|field| field.name == *name))
+                        .map(|field| matches!(field.ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)))
+                        .unwrap_or(false),
+                    _ => false,
+                };
+                if field_is_fn {
+                    let callee_ty = self.ty_of(callee);
+                    let params: Vec<(String, Ty, Span)> = match &callee_ty {
+                        Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
+                            .iter()
+                            .enumerate()
+                            .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    let lowered = self.lower_args(&items, &params);
+                    return IrExpr::CallValue {
+                        callee: Box::new(self.expr(callee)),
+                        args: lowered,
+                        ty,
+                    };
+                }
+
                 if let Ty::Named(type_name, _) = &receiver_ty {
                     let program = self.program;
                     if let Some(decl) = program.find_fn(type_name.module, name) {
@@ -1565,7 +1599,7 @@ impl<'a> Lowerer<'a> {
                     return IrExpr::Var("undefined".to_string());
                 };
                 let params: Vec<(String, Ty, Span)> = match self.ty_of(callee) {
-                    Ty::Fn(params, _) => params
+                    Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
                         .iter()
                         .enumerate()
                         .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
@@ -1607,7 +1641,7 @@ impl<'a> Lowerer<'a> {
         }
 
         let expected_ret = match self.ty_of(expr) {
-            Ty::Fn(_, ret) => Some(*ret),
+            Ty::Fn(_, ret) | Ty::FnPtr(_, ret) => Some(*ret),
             _ => None,
         };
         let previous_ret_ty = self.ret_ty.clone();

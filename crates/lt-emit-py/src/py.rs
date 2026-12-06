@@ -473,7 +473,7 @@ impl<'a> Emitter<'a> {
                 format!("_lt.LMap[{}, {}]", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("_lt.LDict[{}]", self.type_ref(value)),
-            Ty::Fn(params, ret) => {
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> =
                     params.iter().map(|param| self.type_ref(param)).collect();
                 format!(
@@ -659,6 +659,58 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    fn ty_has_fnptr(&self, ty: &Ty) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.ty_has_fnptr_in(ty, &mut seen)
+    }
+
+    fn ty_has_fnptr_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::FnPtr(_, _) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_fnptr_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_fnptr_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_fnptr_in(key, seen) || self.ty_has_fnptr_in(value, seen)
+            }
+            Ty::Fn(params, ret) => {
+                params.iter().any(|param| self.ty_has_fnptr_in(param, seen))
+                    || self.ty_has_fnptr_in(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if args.iter().any(|arg| self.ty_has_fnptr_in(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                        return strukt
+                            .fields
+                            .iter()
+                            .any(|field| self.ty_has_fnptr_in(&field.ty, seen));
+                    }
+                    if let Some(enumeration) = module.enums.iter().find(|e| e.name == name.name) {
+                        return enumeration.variants.iter().any(|variant| {
+                            variant
+                                .payload
+                                .iter()
+                                .any(|payload| self.ty_has_fnptr_in(payload, seen))
+                        });
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let mut out = String::new();
         let target = self.type_target(self.module.id, &class.name);
@@ -673,6 +725,14 @@ impl<'a> Emitter<'a> {
             out.push('\n');
         } else {
             out.push_str("    pass\n\n");
+        }
+
+        if class
+            .fields
+            .iter()
+            .any(|field| self.ty_has_fnptr(&field.ty))
+        {
+            return out;
         }
 
         let overrides_display = self.module.functions.iter().any(|function| {
@@ -1170,6 +1230,7 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
+            IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let local = *module == self.module.id && !self.tests_mode;
                 let callee = self.value_target(*module, name);
@@ -1832,7 +1893,9 @@ fn bare_generic(ty: &Ty) -> bool {
             bare_generic(inner)
         }
         Ty::Map(key, value) | Ty::Result(key, value) => bare_generic(key) || bare_generic(value),
-        Ty::Fn(params, ret) => params.iter().any(bare_generic) || bare_generic(ret),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(bare_generic) || bare_generic(ret)
+        }
         _ => false,
     }
 }

@@ -58,7 +58,9 @@ fn contains_error(ty: &Ty) -> bool {
         Ty::Map(key, value) | Ty::Result(key, value) => {
             contains_error(key) || contains_error(value)
         }
-        Ty::Fn(params, ret) => params.iter().any(contains_error) || contains_error(ret),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(contains_error) || contains_error(ret)
+        }
         Ty::Named(_, args) => args.iter().any(contains_error),
         _ => false,
     }
@@ -292,8 +294,14 @@ impl ApiCheck<'_, '_> {
             Ty::Fn(_, _) => {
                 self.diag(
                     span,
-                    format!("{where_} uses `{ty}`: a function value is runtime, not contract data"),
+                    format!("{where_} uses `{ty}`: a closure is runtime, not contract data"),
                 );
+            }
+            Ty::FnPtr(params, ret) => {
+                for param in params {
+                    self.check(param, span, where_);
+                }
+                self.check(ret, span, where_);
             }
             Ty::Generic(_) | Ty::Var(_) => {
                 self.diag(
@@ -627,7 +635,7 @@ fn resolve_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                 };
                 let mut info = binding_info.clone();
                 if let Some(ty) = &decl.ty {
-                    info.ty = resolve_type(program, module_id, &[], ty, &mut local);
+                    info.ty = resolve_type(program, module_id, &[], ty, false, &mut local);
                 }
                 bindings.push(info);
             }
@@ -661,7 +669,14 @@ fn resolve_struct(
                 format!("duplicate field `{}` in `{}`", field.name, decl.name),
             );
         }
-        let ty = resolve_type(program, module_id, &decl.generics, &field.ty, diagnostics);
+        let ty = resolve_type(
+            program,
+            module_id,
+            &decl.generics,
+            &field.ty,
+            info.is_api,
+            diagnostics,
+        );
         fields.push(FieldInfo {
             name: field.name.clone(),
             ty,
@@ -800,7 +815,16 @@ fn resolve_enum(
         let payload = variant
             .payload
             .iter()
-            .map(|ty| resolve_type(program, module_id, &decl.generics, ty, diagnostics))
+            .map(|ty| {
+                resolve_type(
+                    program,
+                    module_id,
+                    &decl.generics,
+                    ty,
+                    info.is_api,
+                    diagnostics,
+                )
+            })
             .collect();
         variants.push(VariantInfo {
             name: variant.name.clone(),
@@ -847,14 +871,28 @@ fn resolve_fn(
         .map(|param| {
             (
                 param.name.clone(),
-                resolve_type(program, module_id, &decl.generics, &param.ty, diagnostics),
+                resolve_type(
+                    program,
+                    module_id,
+                    &decl.generics,
+                    &param.ty,
+                    info.is_api,
+                    diagnostics,
+                ),
                 param.span,
             )
         })
         .collect::<Vec<_>>();
 
     let ret = match &decl.ret {
-        Some(ty) => resolve_type(program, module_id, &decl.generics, ty, diagnostics),
+        Some(ty) => resolve_type(
+            program,
+            module_id,
+            &decl.generics,
+            ty,
+            info.is_api,
+            diagnostics,
+        ),
         None => Ty::Unit,
     };
 
@@ -902,6 +940,7 @@ fn resolve_type(
     module_id: ModuleId,
     generics: &[String],
     ty: &ast::Type,
+    in_api: bool,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Ty {
     let source = &program.modules[module_id].source;
@@ -920,12 +959,24 @@ fn resolve_type(
         let params: Vec<Ty> = ty
             .args
             .iter()
-            .map(|arg| resolve_type(program, module_id, generics, arg, diagnostics))
+            .map(|arg| resolve_type(program, module_id, generics, arg, in_api, diagnostics))
             .collect();
         let ret = match &ty.ret {
-            Some(ret) => resolve_type(program, module_id, generics, ret, diagnostics),
+            Some(ret) => resolve_type(program, module_id, generics, ret, in_api, diagnostics),
             None => Ty::Unit,
         };
+        if in_api {
+            // In a contract position `fn` is a thin, environment-free
+            // function pointer. Its parameters and result are themselves
+            // contract types; `ApiCheck` validates that. Fixed arrays and
+            // `?` are ordinary contract structure around the pointer.
+            let base = if ty.array_dims.is_empty() {
+                Ty::fn_ptr(params, ret)
+            } else {
+                Ty::Array(Box::new(Ty::fn_ptr(params, ret)), ty.array_dims.clone())
+            };
+            return if ty.optional { Ty::option(base) } else { base };
+        }
         if params.iter().any(contains_function) || contains_function(&ret) {
             diag(
                 diagnostics,
@@ -955,7 +1006,7 @@ fn resolve_type(
     let args: Vec<Ty> = ty
         .args
         .iter()
-        .map(|arg| resolve_type(program, module_id, generics, arg, diagnostics))
+        .map(|arg| resolve_type(program, module_id, generics, arg, in_api, diagnostics))
         .collect();
 
     let arity_error = |expected: usize, diagnostics: &mut Vec<Diagnostic>| {
@@ -1936,6 +1987,13 @@ fn resolve_vars(vars: &HashMap<u32, Ty>, ty: &Ty) -> Ty {
                 .collect(),
             resolve_vars(vars, ret),
         ),
+        Ty::FnPtr(params, ret) => Ty::fn_ptr(
+            params
+                .iter()
+                .map(|param| resolve_vars(vars, param))
+                .collect(),
+            resolve_vars(vars, ret),
+        ),
         Ty::Named(name, args) => Ty::Named(
             name.clone(),
             args.iter().map(|arg| resolve_vars(vars, arg)).collect(),
@@ -2035,6 +2093,13 @@ impl<'a> Checker<'a> {
                     .collect(),
                 self.resolve_deep(ret),
             ),
+            Ty::FnPtr(params, ret) => Ty::fn_ptr(
+                params
+                    .iter()
+                    .map(|param| self.resolve_deep(param))
+                    .collect(),
+                self.resolve_deep(ret),
+            ),
             Ty::Named(name, args) => Ty::Named(
                 name.clone(),
                 args.iter().map(|arg| self.resolve_deep(arg)).collect(),
@@ -2075,7 +2140,7 @@ impl<'a> Checker<'a> {
             (Ty::Map(a1, a2), Ty::Map(b1, b2)) | (Ty::Result(a1, a2), Ty::Result(b1, b2)) => {
                 self.unify(a1, b1) && self.unify(a2, b2)
             }
-            (Ty::Fn(a1, a2), Ty::Fn(b1, b2)) => {
+            (Ty::Fn(a1, a2), Ty::Fn(b1, b2)) | (Ty::FnPtr(a1, a2), Ty::FnPtr(b1, b2)) => {
                 a1.len() == b1.len()
                     && a1.iter().zip(b1).all(|(x, y)| self.unify(x, y))
                     && self.unify(a2, b2)
@@ -2106,7 +2171,18 @@ impl<'a> Checker<'a> {
     }
 
     fn expect(&mut self, span: Span, expected: &Ty, actual: &Ty, context: &str) {
-        if !self.unify(expected, actual) && !self.embed_widening(actual, expected) {
+        // A thin contract pointer can always be wrapped into a closure: the
+        // wrapper captures the pointer and takes no environment of its own.
+        // The reverse is not implicit; only a direct top-level `fn` reference
+        // becomes an `FnPtr` (checked at that expression).
+        let wraps_into_closure = matches!(
+            (self.resolve_deep(expected), self.resolve_deep(actual)),
+            (Ty::Fn(_, _), Ty::FnPtr(_, _))
+        );
+        if !self.unify(expected, actual)
+            && !self.embed_widening(actual, expected)
+            && !wraps_into_closure
+        {
             let expected = self.display_ty(expected);
             let actual = self.display_ty(actual);
             self.diag(
@@ -2129,12 +2205,71 @@ impl<'a> Checker<'a> {
     /// A collection, `Option`, `Result`, or nominal type that directly holds a
     /// function. Inferred types must obey the same rule as annotations; nested
     /// containers are left to the inner expression that introduced the function.
-    fn container_holds_function(&self, ty: &Ty) -> bool {
-        let direct = |ty: &Ty| matches!(ty, Ty::Fn(_, _));
+    /// Does the type, or any api record/enum reachable from it, contain a
+    /// contract function pointer? Such values have no `Eq`, `Ord`, or
+    /// `Display`, so the checker rejects those operations statically.
+    fn type_contains_fnptr(&self, ty: &Ty) -> bool {
+        let mut seen = HashSet::new();
+        self.type_contains_fnptr_in(ty, &mut seen)
+    }
+
+    fn type_contains_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => direct(inner),
-            Ty::Map(key, value) | Ty::Result(key, value) => direct(key) || direct(value),
-            Ty::Named(_, args) => args.iter().any(direct),
+            Ty::FnPtr(_, _) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.type_contains_fnptr_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.type_contains_fnptr_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.type_contains_fnptr_in(key, seen) || self.type_contains_fnptr_in(value, seen)
+            }
+            Ty::Fn(params, ret) => {
+                params
+                    .iter()
+                    .any(|param| self.type_contains_fnptr_in(param, seen))
+                    || self.type_contains_fnptr_in(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if args
+                    .iter()
+                    .any(|arg| self.type_contains_fnptr_in(arg, seen))
+                {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(decl) = self.program.struct_of(name) {
+                    decl.fields
+                        .iter()
+                        .any(|field| self.type_contains_fnptr_in(&field.ty, seen))
+                } else if let Some(decl) = self.program.enum_of(name) {
+                    decl.variants.iter().any(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .any(|payload| self.type_contains_fnptr_in(payload, seen))
+                    })
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    fn container_holds_function(&self, ty: &Ty) -> bool {
+        let closure = |ty: &Ty| matches!(ty, Ty::Fn(_, _));
+        // `FnPtr` is contract data, so `Option<FnPtr>`, `Result<FnPtr, E>`,
+        // and `FnPtr[N]` are legal. Collections and generic arguments still
+        // cannot hold either kind of function.
+        let any_fn = |ty: &Ty| matches!(ty, Ty::Fn(_, _) | Ty::FnPtr(_, _));
+        match ty {
+            Ty::List(inner) | Ty::Set(inner) | Ty::Dict(inner) => any_fn(inner),
+            Ty::Option(inner) => closure(inner),
+            Ty::Map(key, value) => any_fn(key) || any_fn(value),
+            Ty::Result(key, value) => closure(key) || closure(value),
+            Ty::Named(_, args) => args.iter().any(any_fn),
             _ => false,
         }
     }
@@ -2365,6 +2500,7 @@ impl<'a> Checker<'a> {
                                 self.module,
                                 &self.fn_generics,
                                 ty,
+                                false,
                                 &mut self.diags,
                             );
                             let value_ty = self.check_expr(value, Some(&declared));
@@ -2716,8 +2852,27 @@ impl<'a> Checker<'a> {
                             );
                             Ty::Error
                         } else {
-                            let params = decl.params.iter().map(|(_, ty, _)| ty.clone()).collect();
-                            Ty::function(params, decl.ret.clone())
+                            let params: Vec<Ty> =
+                                decl.params.iter().map(|(_, ty, _)| ty.clone()).collect();
+                            let wants_ptr = matches!(
+                                expected.map(|ty| self.resolve_deep(ty)),
+                                Some(Ty::FnPtr(_, _))
+                            );
+                            if wants_ptr {
+                                if !decl.is_api {
+                                    self.diag(
+                                        *span,
+                                        format!(
+                                            "`{name}` cannot be used as a contract function pointer; declare it `api fn`"
+                                        ),
+                                    );
+                                    Ty::Error
+                                } else {
+                                    Ty::fn_ptr(params, decl.ret.clone())
+                                }
+                            } else {
+                                Ty::function(params, decl.ret.clone())
+                            }
                         }
                     } else {
                         self.diag(*span, format!("unknown variable `{name}`"));
@@ -2728,7 +2883,9 @@ impl<'a> Checker<'a> {
             ast::Expr::List { items, span } => self.check_list(items, *span, expected),
             ast::Expr::Dict { entries, span } => self.check_dict(entries, *span, expected),
             ast::Expr::Index { base, index, span } => self.check_index(base, index, *span),
-            ast::Expr::Call { callee, args, span } => self.check_call(callee, args, *span),
+            ast::Expr::Call { callee, args, span } => {
+                self.check_call(callee, args, *span, expected)
+            }
             ast::Expr::Field { base, name, span } => self.check_field(base, name, *span),
             ast::Expr::Try { value, span } => self.check_try(value, *span),
             ast::Expr::Template { exprs, .. } => {
@@ -2899,8 +3056,15 @@ impl<'a> Checker<'a> {
                 }
             }
             BinOp::Eq | BinOp::Ne => {
-                if contains_function(&left) || contains_function(&right) {
-                    self.diag(span, "functions cannot be compared".to_string());
+                if contains_function(&left)
+                    || contains_function(&right)
+                    || self.type_contains_fnptr(&left)
+                    || self.type_contains_fnptr(&right)
+                {
+                    self.diag(
+                        span,
+                        "values containing a function cannot be compared".to_string(),
+                    );
                     return Ty::Bool;
                 }
                 if !self.unify(&left, &right) {
@@ -2916,8 +3080,15 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                if contains_function(&left) || contains_function(&right) {
-                    self.diag(span, "functions cannot be ordered".to_string());
+                if contains_function(&left)
+                    || contains_function(&right)
+                    || self.type_contains_fnptr(&left)
+                    || self.type_contains_fnptr(&right)
+                {
+                    self.diag(
+                        span,
+                        "values containing a function cannot be ordered".to_string(),
+                    );
                     return Ty::Bool;
                 }
                 let comparable = matches!(left, Ty::Int | Ty::Float | Ty::Str);
@@ -3611,7 +3782,13 @@ impl<'a> Checker<'a> {
         Ty::Named(type_name, args)
     }
 
-    fn check_call(&mut self, callee: &ast::Expr, args: &ast::Args, span: Span) -> Ty {
+    fn check_call(
+        &mut self,
+        callee: &ast::Expr,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         match callee {
             ast::Expr::Ident {
                 name,
@@ -3631,7 +3808,14 @@ impl<'a> Checker<'a> {
                             self.diag(span, "`Some` takes exactly one value".to_string());
                             return Ty::Error;
                         }
-                        let inner = self.check_expr(items[0], None);
+                        let inner_expected =
+                            expected
+                                .map(|ty| self.resolve_deep(ty))
+                                .and_then(|ty| match ty {
+                                    Ty::Option(inner) => Some(*inner),
+                                    _ => None,
+                                });
+                        let inner = self.check_expr(items[0], inner_expected.as_ref());
                         return Ty::option(inner);
                     }
                     "Ok" | "Err" => {
@@ -3643,11 +3827,31 @@ impl<'a> Checker<'a> {
                             self.diag(span, format!("`{name}` takes exactly one value"));
                             return Ty::Error;
                         }
-                        let inner = self.check_expr(items[0], None);
+                        let expected_result =
+                            expected
+                                .map(|ty| self.resolve_deep(ty))
+                                .and_then(|ty| match ty {
+                                    Ty::Result(ok, err) => Some((*ok, *err)),
+                                    _ => None,
+                                });
+                        let inner_expected = expected_result.as_ref().map(|(ok, err)| {
+                            if name == "Ok" {
+                                ok.clone()
+                            } else {
+                                err.clone()
+                            }
+                        });
+                        let inner = self.check_expr(items[0], inner_expected.as_ref());
                         return if name == "Ok" {
-                            Ty::result(inner, self.fresh())
+                            let err = expected_result
+                                .map(|(_, err)| err)
+                                .unwrap_or_else(|| self.fresh());
+                            Ty::result(inner, err)
                         } else {
-                            Ty::result(self.fresh(), inner)
+                            let ok = expected_result
+                                .map(|(ok, _)| ok)
+                                .unwrap_or_else(|| self.fresh());
+                            Ty::result(ok, inner)
                         };
                     }
                     _ => {}
@@ -3662,12 +3866,16 @@ impl<'a> Checker<'a> {
                     self.refs
                         .insert(self.module, *name_span, (self.module, info.span));
                     let ty = info.ty;
+                    // Lowering needs the callee expression's type to choose
+                    // between a closure call and a thin-pointer call.
+                    self.record_type(callee, &ty);
                     return self.call_value(&ty, args, span);
                 }
                 if let Some((module, binding)) = self.binding_ref(name) {
                     self.refs
                         .insert(self.module, *name_span, (module, binding.span));
                     let ty = binding.ty.clone();
+                    self.record_type(callee, &ty);
                     return self.call_value(&ty, args, span);
                 }
                 self.diag(span, format!("unknown function or type `{name}`"));
@@ -3799,7 +4007,7 @@ impl<'a> Checker<'a> {
                             let left = self.check_expr(items[0], None);
                             let right = self.check_expr(items[1], Some(&left));
                             self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
-                            if contains_function(&left) {
+                            if contains_function(&left) || self.type_contains_fnptr(&left) {
                                 self.diag(span, "functions cannot be ordered".to_string());
                                 return Ty::Error;
                             }
@@ -3899,6 +4107,28 @@ impl<'a> Checker<'a> {
                 }
                 let _ = field_span;
                 let receiver_ty = self.check_expr(base, None);
+                // A function-typed field is called like a function value:
+                // `handler.run(x)`, not as a receiver method.
+                if let Ty::Named(type_name, type_args) = self.resolve_deep(&receiver_ty) {
+                    if let Some(decl) = self.program.struct_of(&type_name).cloned() {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(type_args.iter().cloned())
+                            .collect();
+                        if let Some(field) = decl.fields.iter().find(|field| field.name == *name) {
+                            let field_ty = substitute(&field.ty, &subst);
+                            if matches!(field_ty, Ty::Fn(..) | Ty::FnPtr(..)) {
+                                // `check_expr` records the field expression's
+                                // type, which lowering needs to pick the call
+                                // representation (thin pointer vs closure).
+                                let callee_ty = self.check_expr(callee, None);
+                                return self.call_value(&callee_ty, args, span);
+                            }
+                        }
+                    }
+                }
                 self.call_method(&receiver_ty, name, args, span)
             }
             _ => {
@@ -3912,10 +4142,13 @@ impl<'a> Checker<'a> {
     /// Apply a value of function type.
     fn call_value(&mut self, callee_ty: &Ty, args: &ast::Args, span: Span) -> Ty {
         let callee_ty = self.resolve_deep(callee_ty);
-        let Ty::Fn(params, ret) = callee_ty else {
-            let shown = self.display_ty(&callee_ty);
-            self.diag(span, format!("`{shown}` is not a function"));
-            return Ty::Error;
+        let (params, ret) = match callee_ty {
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => (params, *ret),
+            other => {
+                let shown = self.display_ty(&other);
+                self.diag(span, format!("`{shown}` is not a function"));
+                return Ty::Error;
+            }
         };
         let Some(items) = self.positional(args, span, "this call") else {
             return Ty::Error;
@@ -3935,7 +4168,7 @@ impl<'a> Checker<'a> {
             let ty = self.check_expr(item, Some(expected));
             self.expect(item.span(), expected, &ty, " in this argument");
         }
-        *ret
+        ret
     }
 
     fn positional<'e>(
@@ -4348,6 +4581,13 @@ impl<'a> Checker<'a> {
             }
             if matches!(&receiver_ty, Ty::Unit) {
                 self.diag(span, "`Unit` has no value to convert to `Str`");
+                return Ty::Error;
+            }
+            if contains_function(&receiver_ty) || self.type_contains_fnptr(&receiver_ty) {
+                self.diag(
+                    span,
+                    "a value containing a function cannot be converted to `Str`",
+                );
                 return Ty::Error;
             }
             return Ty::Str;
@@ -5299,6 +5539,7 @@ impl<'a> Checker<'a> {
                     self.module,
                     &self.fn_generics,
                     annotation,
+                    false,
                     &mut self.diags,
                 ),
                 (None, Some((expected_params, _))) => {

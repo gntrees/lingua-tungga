@@ -210,6 +210,15 @@ impl<'a> Emitter<'a> {
                 out.push_str(&self.mangle_ty(ret));
                 out
             }
+            Ty::FnPtr(params, ret) => {
+                let mut out = String::from("fp_");
+                for param in params {
+                    out.push_str(&self.mangle_ty(param));
+                    out.push('_');
+                }
+                out.push_str(&self.mangle_ty(ret));
+                out
+            }
             Ty::Named(name, args) => {
                 let package = package_of(self.program, name.module);
                 let mut out = format!("n_{}_{}", sanitize(&package), sanitize(&name.name));
@@ -340,6 +349,54 @@ impl<'a> Emitter<'a> {
             .unwrap_or(false)
     }
 
+    fn ty_has_fnptr(&self, ty: &Ty) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.ty_has_fnptr_in(ty, &mut seen)
+    }
+
+    fn ty_has_fnptr_in(&self, ty: &Ty, seen: &mut std::collections::HashSet<TypeName>) -> bool {
+        match ty {
+            Ty::FnPtr(_, _) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_fnptr_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_fnptr_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_fnptr_in(key, seen) || self.ty_has_fnptr_in(value, seen)
+            }
+            Ty::Fn(params, ret) => {
+                params.iter().any(|param| self.ty_has_fnptr_in(param, seen))
+                    || self.ty_has_fnptr_in(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if args.iter().any(|arg| self.ty_has_fnptr_in(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                        return strukt
+                            .fields
+                            .iter()
+                            .any(|field| self.ty_has_fnptr_in(&field.ty, seen));
+                    }
+                    if let Some(enumeration) = module.enums.iter().find(|e| e.name == name.name) {
+                        return enumeration.variants.iter().any(|variant| {
+                            variant
+                                .payload
+                                .iter()
+                                .any(|payload| self.ty_has_fnptr_in(payload, seen))
+                        });
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn type_ctor(&self, ty: &Ty) -> String {
         match ty {
             Ty::Named(name, _) => {
@@ -371,6 +428,7 @@ impl<'a> Emitter<'a> {
             Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => {
                 format!("Lt_{}", self.mangle_ty(ty))
             }
+            Ty::FnPtr(..) => format!("Lt_{}", self.mangle_ty(ty)),
             _ => "()".to_string(),
         }
     }
@@ -407,6 +465,9 @@ impl<'a> Emitter<'a> {
                     out
                 }
             }
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                format!("Option<{}>", self.ty(inner, plain))
+            }
             Ty::Option(inner) => {
                 if plain {
                     self.plain_name(ty)
@@ -428,6 +489,14 @@ impl<'a> Emitter<'a> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("Box<dyn Fn({args}) -> {}>", self.ty(ret, plain))
+            }
+            Ty::FnPtr(params, ret) => {
+                let args = params
+                    .iter()
+                    .map(|p| self.ty(p, plain))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("extern \"C\" fn({args}) -> {}", self.ty(ret, plain))
             }
             Ty::Named(name, args) => {
                 let root = if self.is_api_named(name) {
@@ -490,7 +559,12 @@ impl<'a> Emitter<'a> {
 
     fn struct_decl(&self, _module: &IrModule, strukt: &IrStruct) -> String {
         let generics = self.generics(&strukt.generics);
-        let mut out = String::from("    #[derive(Clone, PartialEq, Debug)]\n");
+        let derives = if strukt.fields.iter().any(|f| self.ty_has_fnptr(&f.ty)) {
+            "    #[derive(Clone, Debug)]\n"
+        } else {
+            "    #[derive(Clone, PartialEq, Debug)]\n"
+        };
+        let mut out = String::from(derives);
         out.push_str(&format!(
             "    pub struct {}{generics} {{\n",
             type_ident(&strukt.name)
@@ -508,7 +582,16 @@ impl<'a> Emitter<'a> {
 
     fn enum_decl(&self, _module: &IrModule, enumeration: &IrEnum) -> String {
         let generics = self.generics(&enumeration.generics);
-        let mut out = String::from("    #[derive(Clone, PartialEq, Debug)]\n");
+        let derives = if enumeration
+            .variants
+            .iter()
+            .any(|v| v.payload.iter().any(|p| self.ty_has_fnptr(p)))
+        {
+            "    #[derive(Clone, Debug)]\n"
+        } else {
+            "    #[derive(Clone, PartialEq, Debug)]\n"
+        };
+        let mut out = String::from(derives);
         out.push_str(&format!(
             "    pub enum {}{generics} {{\n",
             type_ident(&enumeration.name)
@@ -534,6 +617,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn struct_impls(&self, _module: &IrModule, strukt: &IrStruct) -> String {
+        if strukt.fields.iter().any(|f| self.ty_has_fnptr(&f.ty)) {
+            return String::new();
+        }
         let name = type_ident(&strukt.name);
         let generics = self.generics(&strukt.generics);
         let disp_bounds = self.bounds(&strukt.generics, "LtDisp");
@@ -581,6 +667,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn enum_impls(&self, _module: &IrModule, enumeration: &IrEnum) -> String {
+        if enumeration
+            .variants
+            .iter()
+            .any(|v| v.payload.iter().any(|p| self.ty_has_fnptr(p)))
+        {
+            return String::new();
+        }
         let name = type_ident(&enumeration.name);
         let generics = self.generics(&enumeration.generics);
         let disp_bounds = self.bounds(&enumeration.generics, "LtDisp");
@@ -980,7 +1073,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FnCall {
                 module, name, args, ..
             } => {
-                let target = format!("{}{}", self.module_prefix(*module), ident(name));
+                let target = self.fn_target(*module, name);
                 let rendered = args
                     .iter()
                     .map(|arg| self.expr(arg, plain))
@@ -988,9 +1081,13 @@ impl<'a> Emitter<'a> {
                     .join(", ");
                 format!("{target}({rendered})")
             }
-            IrExpr::FnRef { module, name, .. } => {
-                let target = format!("{}{}", self.module_prefix(*module), ident(name));
-                format!("Box::new({target})")
+            IrExpr::FnRef { module, name, ty } => {
+                let target = self.fn_target(*module, name);
+                if matches!(ty, Ty::FnPtr(_, _)) {
+                    target
+                } else {
+                    format!("Box::new({target})")
+                }
             }
             IrExpr::CallValue { callee, args, .. } => {
                 let callee = self.expr(callee, plain);
@@ -1000,6 +1097,22 @@ impl<'a> Emitter<'a> {
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("({callee})({rendered})")
+            }
+            IrExpr::WrapFnPtr { value, ty } => {
+                let value = self.expr(value, plain);
+                let target = self.ty(ty, plain);
+                let params = match ty {
+                    Ty::Fn(params, _) => params,
+                    _ => return format!("Box::new({value}) as {target}"),
+                };
+                let names: Vec<String> = (0..params.len())
+                    .map(|index| format!("__a{index}"))
+                    .collect();
+                format!(
+                    "Box::new(move |{}| ({value})({})) as {target}",
+                    names.join(", "),
+                    names.join(", ")
+                )
             }
             IrExpr::Lambda { params, body, .. } => self.lambda(params, body, plain),
             IrExpr::Bin {
@@ -1187,6 +1300,34 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Path to a function. `api` functions are emitted once at the crate root
+    /// under their stable `<package>_<name>` symbol, not inside their module.
+    fn fn_target(&self, module: ModuleId, name: &str) -> String {
+        if let Some(decl) = self
+            .program
+            .modules
+            .iter()
+            .find(|m| m.id == module)
+            .and_then(|m| m.functions.iter().find(|f| f.name == name))
+        {
+            if decl.is_api {
+                return format!(
+                    "crate::{}_{}",
+                    sanitize(&package_of(self.program, module)),
+                    ident(name)
+                );
+            }
+            if self.plain {
+                return format!(
+                    "crate::{}::{}",
+                    ident(&package_of(self.program, module)),
+                    ident(name)
+                );
+            }
+        }
+        format!("{}{}", self.module_prefix(module), ident(name))
+    }
+
     fn ordering_path(&self, ty: &Ty, variant: &str) -> String {
         match ty {
             Ty::Named(name, _) => {
@@ -1204,7 +1345,13 @@ impl<'a> Emitter<'a> {
     fn list_literal(&mut self, items: &[IrExpr], ty: &Ty, plain: bool) -> String {
         let rendered: Vec<String> = items.iter().map(|item| self.expr(item, plain)).collect();
         match ty {
-            Ty::Array(..) => format!("[{}]", rendered.join(", ")),
+            Ty::Array(..) => {
+                if plain {
+                    format!("{} {{ v: [{}] }}", self.plain_name(ty), rendered.join(", "))
+                } else {
+                    format!("[{}]", rendered.join(", "))
+                }
+            }
             _ => format!("vec![{}]", rendered.join(", ")),
         }
     }
@@ -1263,6 +1410,13 @@ impl<'a> Emitter<'a> {
         let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
         let name = self.plain_name(ty);
         match target {
+            VariantRef::Option if matches!(option_inner(ty), Ty::FnPtr(..)) => {
+                if variant == "Some" || variant == "some" {
+                    format!("Some({})", rendered[0])
+                } else {
+                    "None".to_string()
+                }
+            }
             VariantRef::Option => {
                 if variant == "Some" || variant == "some" {
                     format!("{name} {{ tag: 1, _pad: [0; 7], value: {} }}", rendered[0])
@@ -1933,6 +2087,12 @@ impl<'a> Emitter<'a> {
                     self.ty(err, true)
                 ));
             }
+            Ty::FnPtr(params, ret) => {
+                for param in params {
+                    self.emit_plain_support(param, out, emitted);
+                }
+                self.emit_plain_support(ret, out, emitted);
+            }
             Ty::Named(name, _) => {
                 let _ = name;
             }
@@ -2104,6 +2264,9 @@ typedef LtStr lt_str;\n\n",
                     ));
                 }
             }
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                self.header_support(inner, out, emitted);
+            }
             Ty::Option(inner) => {
                 self.header_support(inner, out, emitted);
                 let name = self.plain_name(ty);
@@ -2126,6 +2289,26 @@ typedef LtStr lt_str;\n\n",
                     ));
                 }
             }
+            Ty::FnPtr(params, ret) => {
+                for param in params {
+                    self.header_support(param, out, emitted);
+                }
+                self.header_support(ret, out, emitted);
+                let name = self.plain_name(ty);
+                if emitted.insert(name.clone()) {
+                    let ret_ty = self.c_ty(ret);
+                    let args = if params.is_empty() {
+                        "void".to_string()
+                    } else {
+                        params
+                            .iter()
+                            .map(|param| self.c_ty(param))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    };
+                    out.push_str(&format!("typedef {ret_ty} (*{name})({args});\n\n"));
+                }
+            }
             _ => {}
         }
     }
@@ -2146,7 +2329,9 @@ typedef LtStr lt_str;\n\n",
             Ty::Bool => "bool".to_string(),
             Ty::Str => "LtStr".to_string(),
             Ty::Unit => "void".to_string(),
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => self.c_ty(inner),
             Ty::Named(..) | Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => self.plain_name(ty),
+            Ty::FnPtr(..) => self.plain_name(ty),
             _ => "void *".to_string(),
         }
     }
@@ -2205,7 +2390,9 @@ fn contains_generic(ty: &Ty) -> bool {
             contains_generic(key) || contains_generic(value)
         }
         Ty::Array(inner, _) => contains_generic(inner),
-        Ty::Fn(params, ret) => params.iter().any(contains_generic) || contains_generic(ret),
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(contains_generic) || contains_generic(ret)
+        }
         Ty::Named(_, args) => args.iter().any(contains_generic),
         _ => false,
     }
@@ -2239,6 +2426,7 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::BindingRef { ty, .. }
         | IrExpr::Field { ty, .. }
         | IrExpr::Upcast { ty, .. }
+        | IrExpr::WrapFnPtr { ty, .. }
         | IrExpr::StructNew { ty, .. }
         | IrExpr::NewVariant { ty, .. }
         | IrExpr::FnCall { ty, .. }

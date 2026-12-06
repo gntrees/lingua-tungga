@@ -1873,3 +1873,165 @@ fn a_package_in_another_file_is_addressed_by_name() {
     ];
     assert_ok(&files, "alpha.lt");
 }
+
+#[test]
+fn api_structs_accept_runtime_free_function_pointers() {
+    let body = r#"
+api struct Handler {
+  tag: Int
+  run: fn(Int, Int) -> Int
+  maybe: Option<fn(Int) -> Int>
+  many: fn(Int) -> Int[2]
+}
+
+api fn apply(h: Handler, x: Int) -> Int {
+  h.run(h.tag, x)
+}
+
+api fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
+  Handler(tag: tag, run: f, maybe: None, many: zero)
+}
+
+api fn zero(x: Int) -> Int[2] {
+  [x, x]
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}
+
+#[test]
+fn api_function_pointers_allow_option_result_and_fixed_arrays() {
+    let body = r#"
+api struct Callbacks {
+  maybe: Option<fn(Int) -> Int>
+  outcome: Result<fn(Int) -> Int, Str>
+  many: fn(Int) -> Int[2]
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}
+
+#[test]
+fn api_function_pointers_reject_runtime_parameters() {
+    let body = r#"
+api struct Bad {
+  run: fn(List<Int>) -> Int
+}
+"#;
+    assert_has(&one("bad", body), "bad.lt", "runtime-free");
+}
+
+#[test]
+fn api_function_pointers_reject_non_api_named_types() {
+    let body = r#"
+struct Private {
+  value: Int
+}
+
+api struct Bad {
+  run: fn(Private) -> Int
+}
+"#;
+    assert_has(&one("bad", body), "bad.lt", "which is not an `api` type");
+}
+
+#[test]
+fn ordinary_structs_still_reject_function_fields() {
+    let body = "struct Holder {\n  run: fn(Int) -> Int\n}\n";
+    assert_has(&one("plain", body), "plain.lt", "cannot hold a function");
+}
+
+#[test]
+fn contract_function_pointers_need_an_api_function() {
+    let body = r#"
+api struct Handler {
+  run: fn(Int) -> Int
+}
+
+fn helper(x: Int) -> Int {
+  x
+}
+
+api fn make() -> Handler {
+  Handler(run: helper)
+}
+"#;
+    assert_has(&one("ffi", body), "ffi.lt", "declare it `api fn`");
+}
+
+#[test]
+fn contract_function_pointers_cannot_be_compared_or_displayed() {
+    let body = r#"
+api struct Handler {
+  run: fn(Int) -> Int
+}
+
+api fn same(a: Handler, b: Handler) -> Bool {
+  a == b
+}
+
+api fn show(h: Handler) -> Str {
+  h.to_string()
+}
+"#;
+    let messages = run(&one("ffi", body), "ffi.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("cannot be compared")),
+        "expected a comparison diagnostic, got {messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("cannot be converted to `Str`")),
+        "expected a display diagnostic, got {messages:#?}"
+    );
+}
+
+#[test]
+fn api_function_pointers_can_be_enum_payloads_and_called_after_matching() {
+    let body = r#"
+api enum Action {
+  Skip
+  Call(fn(Int) -> Int)
+}
+
+api fn run(a: Action, x: Int) -> Option<Int> {
+  match a {
+    Action.Skip => None
+    Action.Call(f) => Some(f(x))
+  }
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}
+
+#[test]
+fn api_recursion_through_a_function_pointer_is_finite() {
+    let body = r#"
+api struct Node {
+  next: fn() -> Node
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}
+
+#[test]
+fn api_function_pointers_can_be_wrapped_in_some_and_ok() {
+    let body = r#"
+api struct Holder {
+  maybe: Option<fn(Int) -> Int>
+  result: Result<fn(Int) -> Int, Str>
+}
+
+api fn one(x: Int) -> Int {
+  x
+}
+
+api fn make() -> Holder {
+  Holder(maybe: Some(one), result: Ok(one))
+}
+"#;
+    assert_ok(&one("ffi", body), "ffi.lt");
+}

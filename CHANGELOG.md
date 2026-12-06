@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.12.0 — 2026-12-06
+
+### Added
+
+- **Runtime-free function pointers in `api`.** `fn(A, B) -> R` in an `api`
+  position now resolves to a thin C function pointer (`Ty::FnPtr`) instead of
+  a closure. It is allowed in `api struct` fields, `api enum` payloads, fixed
+  arrays, `Option`/`Result`, and `api fn` parameters and results; parameters
+  and result must themselves be `ApiTy`. Only a top-level `api fn` can be used
+  as the value; lambdas are rejected. C emits
+  `typedef R (*Lt_fp_...)(A, B);`, Rust emits `extern "C" fn`, and
+  TypeScript/Python/Go use the host function value. `Option<fn(...) -> R>` is
+  the nullable form (`NULL` = `None` in C and Rust), and any type containing a
+  function pointer loses `Eq`/`Ord`/`Display`. A C consumer now
+  compiles and runs against both the C and Rust `api` surfaces with a callback
+  field.
+
 ## 0.11.0 — 2026-12-06
 
 ### Added

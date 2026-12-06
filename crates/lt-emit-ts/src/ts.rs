@@ -402,7 +402,7 @@ impl<'a> Emitter<'a> {
                 format!("lt.LMap<{}, {}>", self.type_ref(key), self.type_ref(value))
             }
             Ty::Dict(value) => format!("lt.LDict<{}>", self.type_ref(value)),
-            Ty::Fn(params, ret) => {
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> = params
                     .iter()
                     .enumerate()
@@ -570,6 +570,58 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    fn ty_has_fnptr(&self, ty: &Ty) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.ty_has_fnptr_in(ty, &mut seen)
+    }
+
+    fn ty_has_fnptr_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::FnPtr(_, _) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_fnptr_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_fnptr_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_fnptr_in(key, seen) || self.ty_has_fnptr_in(value, seen)
+            }
+            Ty::Fn(params, ret) => {
+                params.iter().any(|param| self.ty_has_fnptr_in(param, seen))
+                    || self.ty_has_fnptr_in(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if args.iter().any(|arg| self.ty_has_fnptr_in(arg, seen)) {
+                    return true;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                        return strukt
+                            .fields
+                            .iter()
+                            .any(|field| self.ty_has_fnptr_in(&field.ty, seen));
+                    }
+                    if let Some(enumeration) = module.enums.iter().find(|e| e.name == name.name) {
+                        return enumeration.variants.iter().any(|variant| {
+                            variant
+                                .payload
+                                .iter()
+                                .any(|payload| self.ty_has_fnptr_in(payload, seen))
+                        });
+                    }
+                }
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let generic_names = class.generics.clone();
         let generics = Self::generics(&generic_names);
@@ -599,6 +651,15 @@ impl<'a> Emitter<'a> {
                 out.push_str(&format!("    this.{name} = fields.{name};\n"));
             }
             out.push_str("  }\n");
+        }
+
+        if class
+            .fields
+            .iter()
+            .any(|field| self.ty_has_fnptr(&field.ty))
+        {
+            out.push_str("}\n");
+            return out;
         }
 
         let overrides_display = self.module.functions.iter().any(|function| {
@@ -1088,6 +1149,7 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: format!("{value}n"),
             },
+            IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.value_target(*module, name);
                 let code = if *module == self.module.id && !self.tests_mode {

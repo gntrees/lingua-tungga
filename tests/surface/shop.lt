@@ -13,6 +13,28 @@ package shop {
     Reference(Int)
   }
 
+  api struct Handler {
+    tag: Int
+    run: fn(Int, Int) -> Int
+    maybe: Option<fn(Int) -> Int>
+  }
+
+  api fn call_handler(h: Handler, x: Int) -> Int {
+    h.run(h.tag, x)
+  }
+
+  api fn make_handler(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
+    Handler(tag: tag, run: f, maybe: None)
+  }
+
+  fn twice(f: fn(Int) -> Int, x: Int) -> Int {
+    f(f(x))
+  }
+
+  api fn apply_twice(f: fn(Int) -> Int, x: Int) -> Int {
+    twice(f, x)
+  }
+
   api export fn parse(s: Str) -> Option<Book> {
     None
   }

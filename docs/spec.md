@@ -290,9 +290,15 @@ can be inferred from context) produces a value of function type, and that value 
 
 Restrictions that keep `Eq`/`Ord` total:
 
-- Functions **must not** be stored in struct fields, enum payloads, or inside
+- Closures **must not** be stored in struct fields, enum payloads, or inside
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
-- Functions cannot be compared (`==`, `<`) or `to_string`-ed.
+- In an `api` position, `fn(A, B) -> R` instead means a **thin C function
+  pointer**: no captured environment, parameters and result are `ApiTy`, and
+  the value crosses the contract boundary as a plain host function pointer.
+  `Option<fn(...) -> R>` is a nullable pointer: `None` is `NULL` and `Some`
+  is the pointer, in both C and Rust. A non-`Option` pointer is never null. Only a top-level `api fn` can be used as such a value.
+- Functions cannot be compared (`==`, `<`) or `to_string`-ed; a struct or
+  enum that contains a function pointer loses `Eq`/`Ord`/`Display`.
 - A lambda captures **values** at the time the lambda is created, including `let mut`: later changes
   are invisible inside the lambda, and mutations inside the lambda do not leak out.
 - Generic functions cannot be used as values; wrap them in a concrete lambda.
@@ -470,13 +476,16 @@ ApiTy ::= Int | Float | Bool | Str | Unit
         | Option<ApiTy>
         | Result<ApiTy, ApiTy>
         | ApiTy[N]
+        | fn(ApiTy, ...) -> ApiTy   (thin C function pointer)
         | api struct name   (no type parameters)
         | api enum name     (no type parameters)
 ```
 
-`List`, `Map`, `Set`, `Dict`, function values, generics, and non-`api` types are
+`List`, `Map`, `Set`, `Dict`, closures, generics, and non-`api` types are
 rejected with an error naming the offending type. An `api` type graph must be
-acyclic: recursion needs a pointer, and a pointer is runtime.
+acyclic: recursion needs a pointer, and a pointer is runtime. A function
+pointer breaks that cycle because only its signature names the recursive type,
+not its by-value layout.
 
 **Pure data.** The contract is stateless: data in, data out. Without an opaque
 handle, a value that stores a `List` (for example a `Catalog`) cannot be `api`
@@ -846,8 +855,11 @@ as normal flow.
   Go helper types for `Option`/`Result` in contract positions are named from the package, never
   from a build-order index.
 - **Contract shape.** For an `api` declaration the emitted signature is runtime-free: scalars,
-  arrays, plain api records, tag-plus-payload api enums, and generated plain `Option`/`Result`
-  types. In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
+  arrays, plain api records, tag-plus-payload api enums, generated plain `Option`/`Result`
+  types, and thin C function pointers (`R (*)(A, B)` in C, `extern "C" fn(...)` in Rust).
+  TypeScript, Python, and Go render a function pointer as their host function value; they
+  remain managed-tier and do not promise the C ABI.
+  In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
   signatures contain no `lt.Variant`, `lt.List`, or `[]any`. C emits plain structs, tag-plus-payload
   enums, array wrapper structs, and tagged `Option`/`Result` structs, with no `lt_list`/`lt_map` in
   an `api` signature. Rust emits idiomatic types for non-api declarations and the same
