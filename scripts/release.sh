@@ -228,7 +228,7 @@ if [ "$finish" -eq 1 ]; then
       echo
       release_notes
       echo
-      echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance tiga target, playground)."
+      echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance empat target, playground)."
       echo
       echo "CI \`main\` berjalan untuk commit ini; statusnya di tab Actions repo, bukan diklaim di sini."
       echo
