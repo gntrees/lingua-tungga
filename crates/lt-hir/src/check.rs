@@ -490,6 +490,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         // One namespace per package; compared case-insensitively because Go
         // exports by capitalisation and two such names would collide there.
         let mut taken: HashSet<String> = HashSet::new();
+        let mut test_titles: HashSet<String> = HashSet::new();
 
         {
             let module = &program.modules[module_id];
@@ -514,6 +515,17 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Fn(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Binding(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Test(decl) => {
+                        if !test_titles.insert(decl.title.clone()) {
+                            diag(
+                                &mut local,
+                                source,
+                                decl.span,
+                                format!(
+                                    "test title `{}` is used more than once in this package",
+                                    decl.title
+                                ),
+                            );
+                        }
                         tests.push(TestInfo {
                             title: decl.title.clone(),
                             span: decl.span,

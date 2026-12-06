@@ -66,7 +66,7 @@ fn module_shadowed(module: &IrModule) -> BTreeSet<String> {
     out
 }
 
-fn test_name(title: &str) -> String {
+pub fn test_name(title: &str) -> String {
     let mut out = String::new();
     for ch in title.chars() {
         if ch.is_ascii_alphanumeric() {
