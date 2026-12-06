@@ -16,3 +16,6 @@ dist/
 /site/public/gallery/
 /site/public/CNAME
 /site/public/grammar.ebnf
+
+# Rust ABI spike build output
+/spikes/rust-abi/target

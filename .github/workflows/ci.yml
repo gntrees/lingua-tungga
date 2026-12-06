@@ -123,6 +123,14 @@ jobs:
           printf '%s\n' "$lines" | sed 's/^/::error::/' || true
           exit 0
 
+  spike-rust-abi:
+    name: spike (rust abi)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: build and run the Rust ABI spike
+        run: bash spikes/rust-abi/build.sh
+
   conformance-c:
     name: conformance (c) + consumer
     needs: build-lt
