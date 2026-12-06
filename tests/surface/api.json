@@ -137,6 +137,17 @@
             }
           ],
           "ret": "Genre"
+        },
+        {
+          "kind": "fn",
+          "name": "genre_rank",
+          "params": [
+            {
+              "name": "g",
+              "type": "Genre"
+            }
+          ],
+          "ret": "Int"
         }
       ],
       "name": "shop"

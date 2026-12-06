@@ -47,6 +47,13 @@ package shop {
     Genre.Fiction
   }
 
+  api fn genre_rank(g: Genre) -> Int {
+    match g {
+      Genre.Fiction => 0
+      Genre.Reference(n) => n
+    }
+  }
+
   export fn internal_helper() -> Int {
     1
   }

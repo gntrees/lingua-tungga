@@ -336,6 +336,10 @@ int main(void) {
     shop_Handler h2 = shop_make_handler(2, add);
     assert(shop_call_handler(h2, 4) == 6);
     assert(shop_apply_twice(one, 3) == 5);
+    shop_Genre fiction = { .tag = 0, .u.Reference = 0 };
+    assert(shop_genre_rank(fiction) == 0);
+    shop_Genre reference = { .tag = 1, .u.Reference = 7 };
+    assert(shop_genre_rank(reference) == 7);
     return 0;
 }
 "#,
@@ -403,6 +407,10 @@ int main(void) {
     shop_Handler h2 = shop_make_handler(2, add);
     assert(shop_call_handler(h2, 4) == 6);
     assert(shop_apply_twice(one, 3) == 5);
+    shop_Genre fiction = { .tag = 0, .u.Reference = 0 };
+    assert(shop_genre_rank(fiction) == 0);
+    shop_Genre reference = { .tag = 1, .u.Reference = 7 };
+    assert(shop_genre_rank(reference) == 7);
     return 0;
 }
 "#,

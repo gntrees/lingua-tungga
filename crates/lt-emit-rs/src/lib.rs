@@ -24,6 +24,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         current: 0,
         plain: false,
         vars: std::collections::HashMap::new(),
+        plain_match_depth: 0,
     };
     emitter.run()
 }
@@ -242,6 +243,7 @@ struct Emitter<'a> {
     current: ModuleId,
     plain: bool,
     vars: std::collections::HashMap<String, Ty>,
+    plain_match_depth: usize,
 }
 
 impl<'a> Emitter<'a> {
@@ -1233,6 +1235,9 @@ impl<'a> Emitter<'a> {
                 scrutinee, arms, ..
             } => {
                 let scrut_ty = self.expr_ty(scrutinee);
+                if plain && self.needs_plain_match(&scrut_ty) {
+                    return self.plain_match(scrutinee, arms, &scrut_ty, plain);
+                }
                 let scrutinee = self.expr(scrutinee, plain);
                 let mut out = format!("match {scrutinee} {{\n");
                 for arm in arms {
@@ -1861,6 +1866,158 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 _ => "_".to_string(),
+            },
+        }
+    }
+
+    /// A `match` in an `api fn` body sees the C-ABI shape: an `api enum` is a
+    /// tag-plus-union struct, and `Option`/`Result` over one is a plain struct.
+    /// Rust patterns cannot destructure those, so compile the arms to tag
+    /// checks plus `let` bindings instead of a native `match`.
+    fn needs_plain_match(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Named(name, _) => {
+                self.is_api_named(name)
+                    && self
+                        .program
+                        .modules
+                        .iter()
+                        .find(|m| m.id == name.module)
+                        .map(|m| m.enums.iter().any(|e| e.name == name.name))
+                        .unwrap_or(false)
+            }
+            Ty::Option(inner) => !matches!(**inner, Ty::FnPtr(..)),
+            Ty::Result(..) => true,
+            _ => false,
+        }
+    }
+
+    fn plain_match(
+        &mut self,
+        scrutinee: &IrExpr,
+        arms: &[IrArm],
+        scrut_ty: &Ty,
+        plain: bool,
+    ) -> String {
+        let scrutinee = self.expr(scrutinee, plain);
+        let label = format!("'__lt_match{}", self.plain_match_depth);
+        self.plain_match_depth += 1;
+        let mut out =
+            format!("{{\n            let __scrut = {scrutinee};\n            {label}: {{\n");
+        for arm in arms {
+            let mut conds = Vec::new();
+            let mut lets = Vec::new();
+            self.plain_pattern(&arm.pattern, scrut_ty, "__scrut", &mut conds, &mut lets);
+            let cond = if conds.is_empty() {
+                "true".to_string()
+            } else {
+                conds.join(" && ")
+            };
+            let guard = arm.guard.as_ref().map(|guard| self.expr(guard, plain));
+            let body = self.block_expr(&arm.body, plain);
+            out.push_str(&format!("                if {cond} {{\n"));
+            for line in &lets {
+                out.push_str("                    ");
+                out.push_str(line);
+                out.push('\n');
+            }
+            match guard {
+                Some(guard) => out.push_str(&format!(
+                    "                    if {guard} {{\n                        break {label} ({body});\n                    }}\n"
+                )),
+                None => out.push_str(&format!(
+                    "                    break {label} ({body});\n"
+                )),
+            }
+            out.push_str("                }\n");
+        }
+        out.push_str("                unreachable!()\n            }\n        }");
+        self.plain_match_depth -= 1;
+        out
+    }
+
+    fn plain_pattern(
+        &mut self,
+        pattern: &IrPattern,
+        ty: &Ty,
+        expr: &str,
+        conds: &mut Vec<String>,
+        lets: &mut Vec<String>,
+    ) {
+        match pattern {
+            IrPattern::Wildcard => {}
+            IrPattern::Binding { name, ty } => {
+                self.vars.insert(name.clone(), ty.clone());
+                if name != "_" {
+                    lets.push(format!("let {} = {expr};", ident(name)));
+                }
+            }
+            IrPattern::Struct { fields, .. } => {
+                for (field_name, field_ty, child) in fields {
+                    let child_expr = format!("({expr}).{}", ident(field_name));
+                    self.plain_pattern(child, field_ty, &child_expr, conds, lets);
+                }
+            }
+            IrPattern::Variant { variant, args } => match ty {
+                Ty::Named(..) => {
+                    let (index, payload) = self.variant_info(ty, variant);
+                    conds.push(format!("({expr}).tag == {index}"));
+                    let union = format!("unsafe {{ ({expr}).u.{} }}", type_ident(variant));
+                    if payload.len() == 1 {
+                        if let Some(child) = args.first() {
+                            self.plain_pattern(child, &payload[0], &union, conds, lets);
+                        }
+                    } else {
+                        for (index, child) in args.iter().enumerate() {
+                            let field = format!("({union})._v{index}");
+                            self.plain_pattern(
+                                child,
+                                payload.get(index).unwrap_or(&Ty::Error),
+                                &field,
+                                conds,
+                                lets,
+                            );
+                        }
+                    }
+                }
+                Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+                    if variant == "Some" || variant == "some" {
+                        conds.push(format!("({expr}).is_some()"));
+                        if let Some(child) = args.first() {
+                            let value = format!("({expr}).unwrap()");
+                            self.plain_pattern(child, inner, &value, conds, lets);
+                        }
+                    } else {
+                        conds.push(format!("({expr}).is_none()"));
+                    }
+                }
+                Ty::Option(inner) => {
+                    if variant == "Some" || variant == "some" {
+                        conds.push(format!("({expr}).tag == 1"));
+                        if let Some(child) = args.first() {
+                            let value = format!("({expr}).value");
+                            self.plain_pattern(child, inner, &value, conds, lets);
+                        }
+                    } else {
+                        conds.push(format!("({expr}).tag == 0"));
+                    }
+                }
+                Ty::Result(ok, err) => {
+                    if variant == "Ok" || variant == "ok" {
+                        conds.push(format!("({expr}).tag == 0"));
+                        if let Some(child) = args.first() {
+                            let value = format!("({expr}).ok");
+                            self.plain_pattern(child, ok, &value, conds, lets);
+                        }
+                    } else {
+                        conds.push(format!("({expr}).tag == 1"));
+                        if let Some(child) = args.first() {
+                            let value = format!("({expr}).err");
+                            self.plain_pattern(child, err, &value, conds, lets);
+                        }
+                    }
+                }
+                _ => {}
             },
         }
     }
