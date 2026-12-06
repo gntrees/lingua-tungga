@@ -991,3 +991,53 @@ fn migrate_split_opt_in_creates_one_file_per_package() {
     assert!(dir.join("src/beta.lt").is_file());
     assert!(!dir.join("src/multi.lt").exists());
 }
+
+#[test]
+fn c_rejects_recursive_non_api_structs() {
+    let dir = temp_dir("c-rec");
+    std::fs::write(
+        dir.join("rec.lt"),
+        "package rec {\n  export struct Node {\n    next: Option<Node>\n  }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "c", "rec.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("recursive non-`api`"), "{stderr}");
+    let ts = run_in(&dir, &["build", "-t", "ts", "rec.lt", "--out", "out"]);
+    assert!(ts.status.success(), "{ts:?}");
+}
+
+#[test]
+fn c_rejects_duplicate_package_names_across_dependencies() {
+    let dir = temp_dir("c-dup");
+    std::fs::create_dir_all(dir.join("dep_a/src")).unwrap();
+    std::fs::create_dir_all(dir.join("dep_b/src")).unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\na = { path = \"dep_a\" }\nb = { path = \"dep_b\" }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("dep_a/lt.toml"), "").unwrap();
+    std::fs::write(dir.join("dep_b/lt.toml"), "").unwrap();
+    std::fs::write(
+        dir.join("dep_a/src/util.lt"),
+        "package util {\n  export fn make() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("dep_b/src/util.lt"),
+        "package util {\n  export fn make() -> Int { 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/app.lt"),
+        "package app {\n  import util as ua from \"a\"\n  import util as ub from \"b\"\n\n  export fn f() -> Int { ua.make() + ub.make() }\n}\n",
+    )
+    .unwrap();
+    let output = run_in(&dir, &["build", "-t", "c", "src/app.lt", "--out", "out"]);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("two packages are named `util`"), "{stderr}");
+}

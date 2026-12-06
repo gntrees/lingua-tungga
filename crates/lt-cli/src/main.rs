@@ -239,6 +239,105 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
     }
 }
 
+fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+    if target != "c" {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    for module in &ir.modules {
+        let package = module.name.rsplit('/').next().unwrap_or(&module.name);
+        if !seen.insert(package) {
+            return Some(format!(
+                "target `c` emits every package into one C namespace, but two packages are named `{package}`; rename one package"
+            ));
+        }
+    }
+
+    let mut by_value: HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>> = HashMap::new();
+    for module in &ir.modules {
+        for strukt in &module.structs {
+            let key = lt_hir::TypeName {
+                module: module.id,
+                name: strukt.name.clone(),
+            };
+            let mut edges = Vec::new();
+            for field in &strukt.fields {
+                collect_by_value(&field.ty, &mut edges);
+            }
+            by_value.insert(key, edges);
+        }
+        for enumeration in &module.enums {
+            let key = lt_hir::TypeName {
+                module: module.id,
+                name: enumeration.name.clone(),
+            };
+            let mut edges = Vec::new();
+            for variant in &enumeration.variants {
+                for payload in &variant.payload {
+                    collect_by_value(payload, &mut edges);
+                }
+            }
+            by_value.insert(key, edges);
+        }
+    }
+    let mut state: HashMap<lt_hir::TypeName, u8> = HashMap::new();
+    let mut path = Vec::new();
+    for name in by_value.keys() {
+        if visit_by_value(name, &by_value, &mut state, &mut path) {
+            return Some(format!(
+                "target `c` lays `{}` out by value; a recursive non-`api` type would be infinite (put it behind a `List`/`Map`, or make it an `api` type with a pointer field)",
+                name.name
+            ));
+        }
+    }
+    None
+}
+
+fn collect_by_value(ty: &Ty, out: &mut Vec<lt_hir::TypeName>) {
+    match ty {
+        Ty::Named(name, args) => {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+            for arg in args {
+                collect_by_value(arg, out);
+            }
+        }
+        Ty::Array(inner, _) => collect_by_value(inner, out),
+        Ty::Option(inner) if !matches!(**inner, Ty::FnPtr(..)) => collect_by_value(inner, out),
+        Ty::Result(ok, err) => {
+            collect_by_value(ok, out);
+            collect_by_value(err, out);
+        }
+        _ => {}
+    }
+}
+
+fn visit_by_value(
+    name: &lt_hir::TypeName,
+    graph: &HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>>,
+    state: &mut HashMap<lt_hir::TypeName, u8>,
+    path: &mut Vec<lt_hir::TypeName>,
+) -> bool {
+    match state.get(name).copied().unwrap_or(0) {
+        1 => return true,
+        2 => return false,
+        _ => {}
+    }
+    state.insert(name.clone(), 1);
+    path.push(name.clone());
+    if let Some(edges) = graph.get(name) {
+        for edge in edges {
+            if graph.contains_key(edge) && visit_by_value(edge, graph, state, path) {
+                return true;
+            }
+        }
+    }
+    path.pop();
+    state.insert(name.clone(), 2);
+    false
+}
+
 fn emitted_files(
     target: &str,
     ir: &IrProgram,
@@ -485,6 +584,11 @@ fn cmd_test(args: &[String]) -> i32 {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
+
+    if let Some(error) = target_validation(&target, &ir) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
 
     let out_dir = out_dir.join(&target);
     let Some(files) = emitted_files(&target, &ir, true, usage) else {
@@ -833,6 +937,11 @@ fn cmd_build(args: &[String]) -> i32 {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
+
+    if let Some(error) = target_validation(&target, &ir) {
+        eprintln!("lt: {error}");
+        return 1;
+    }
 
     let out_dir = out_dir.join(&target);
     let Some(files) = emitted_files(&target, &ir, false, false) else {
