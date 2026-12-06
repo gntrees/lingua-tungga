@@ -1480,9 +1480,13 @@ impl<'a> Lowerer<'a> {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
+                        let lowered: Vec<IrExpr> =
+                            items.iter().map(|item| self.expr(item)).collect();
+                        let tys: Vec<Ty> = items.iter().map(|item| self.ty_of(item)).collect();
                         return IrExpr::Expect {
                             name: name.clone(),
-                            args: items.iter().map(|item| self.expr(item)).collect(),
+                            args: lowered,
+                            tys,
                         };
                     }
                 }

@@ -30,6 +30,7 @@
   - [TypeScript](backends/typescript.md)
   - [Python](backends/python.md)
   - [Go](backends/go.md)
+  - [C](backends/c.md)
 
 # Tools
 

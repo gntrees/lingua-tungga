@@ -1547,7 +1547,7 @@ impl<'a> Emitter<'a> {
                 };
                 Frag { prelude, code }
             }
-            IrExpr::Expect { name, args } => {
+            IrExpr::Expect { name, args, .. } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()

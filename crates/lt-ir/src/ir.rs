@@ -262,6 +262,9 @@ pub enum IrExpr {
     Expect {
         name: String,
         args: Vec<IrExpr>,
+        /// Type of each argument, so emitters without generic equality can
+        /// pick a concrete comparator.
+        tys: Vec<Ty>,
     },
     /// Write a value to standard output using its `Display` implementation.
     ///

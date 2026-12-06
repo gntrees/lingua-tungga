@@ -7,8 +7,8 @@ lt init [dir] [--name <pkg>] [--force]  create a package (cwd by default)
 lt check [--offline] <path>...          resolve imports and type check
 lt fmt [--check] <path>                 format in place, or check formatting
 lt ast <path>                           dump the AST (debugging)
-lt build -t ts|py|go [--offline] <entry>    compile a package
-lt test  -t ts|py|go [--offline] <entry>... emit and optionally run tests
+lt build -t ts|py|go|c [--offline] <entry>    compile a package
+lt test  -t ts|py|go|c [--offline] <entry>... emit and optionally run tests
 lt ir <entry>                           dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]

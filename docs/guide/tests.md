@@ -24,9 +24,9 @@ lt test -t py src/money.lt --out out/test --run
 lt test -t go src/money.lt --out out/test --run
 ```
 
-`--run` uses the native runner: `vitest`, `pytest`, or `go test`. Without it, `lt test` only emits the test files. The generated test project includes the target runtime and a manifest, so a single command is enough.
+`--run` uses the native runner: `vitest`, `pytest`, `go test`, or `cc`. Without it, `lt test` only emits the test files. The generated test project includes the target runtime and a manifest, so a single command is enough.
 
-A target is considered conformant only when its entire test suite passes. The repository's conformance flow runs the same `.lt` tests against all three targets.
+A target is considered conformant only when its entire test suite passes. The repository's conformance flow runs the same `.lt` tests against all four targets.
 
 ## Complete example
 
