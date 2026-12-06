@@ -28,7 +28,19 @@ To run tests you also need the native toolchain:
 
 See [Install](install.md) for pins and mirrors.
 
-## 2. Write the model
+## 2. Create a project
+
+```sh
+lt init library
+cd library
+```
+
+This creates the `library/` project with `lt.toml`, `src/library.lt`, and
+`.gitignore`; the package name is normalized from the directory (`my-app`
+becomes `my_app`). The catalog below uses two ordinary packages, so delete the
+scaffold `src/library.lt` and add the two files shown next.
+
+## 3. Write the model
 
 `examples/library/book.lt`:
 
@@ -44,7 +56,7 @@ Things to note:
 - `match` must be exhaustive.
 - A plain template uses `Display`. `Int`, `Str`, and structs all have it.
 
-## 3. Write the logic
+## 4. Write the logic
 
 `examples/library/catalog.lt`:
 
@@ -60,7 +72,7 @@ Language notes:
 - Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
 - `mut` is only for local variables; struct fields are never mutable.
 
-## 4. Write tests
+## 5. Write tests
 
 `examples/library/catalog_test.lt`:
 
@@ -72,7 +84,7 @@ Language notes:
 - `fn sample()` is a private helper because it has no `export`.
 - Assertions use `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
 
-## 5. Check and format
+## 6. Check and format
 
 ```sh
 lt check examples/library/catalog_test.lt
@@ -81,7 +93,7 @@ lt fmt examples/library
 
 `lt fmt` preserves comments. Inline comments (`x: Int // note`) are rejected; move them to their own line.
 
-## 6. Compile and run
+## 7. Compile and run
 
 ```sh
 lt test -t ts examples/library/catalog_test.lt --out out/lib --run
@@ -120,7 +132,7 @@ export class _lt_book_Book {
 
 Only `api` declarations keep a stable target name. A plain `export` declaration is importable from LT, but the emitters mangle its target name by package: `_lt_<package>_<name>` in TypeScript and Python, `Lt_<Package><Name>` in Go. Fields and local names still follow the target convention: `snake_case` becomes `camelCase` in TypeScript. Declarations without `export` stay private in LT.
 
-## 7. Depend on a git repository
+## 8. Depend on a git repository
 
 External dependencies are declared in `lt.toml`:
 
@@ -146,6 +158,6 @@ lt vendor          # copy locked sources into vendor/ for offline CI
 
 See [Packages and dependencies](package-manager.md) and the [import v4 design note](import-v4.md).
 
-## 8. What this language does not do
+## 9. What this language does not do
 
 There is no IO, async, exceptions, inheritance, `null`, typeclass, or `main`. A Lingua Tungga program is a pure library; side effects (HTTP, files, UI) remain in the host language.
