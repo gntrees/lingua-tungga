@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Rust `api` enum matching.** A `match` on an `api enum` inside an `api fn`
+  body now lowers to tag/union checks instead of native Rust patterns, so the
+  generated crate compiles. The C consumer exercises both variants against the
+  C emitter and the Rust staticlib.
+
 ## 0.12.0 — 2026-12-06
 
 ### Added
