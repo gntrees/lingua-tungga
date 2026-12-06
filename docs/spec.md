@@ -1,10 +1,11 @@
-# Lingua Tungga — Language Specification v2.3
+# Lingua Tungga — Language Specification v2.4
 
-Status: **v2.3 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+Status: **v2.4 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
 fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 0.9.0: package-addressed imports scoped to a package block, and several packages
-per file. The source of truth for the import design is in
+per file. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api
+types and a thread-local arena for runtime values. The source of truth for the import design is in
 [`import-v3.md`](./import-v3.md); the rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
 changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
@@ -588,7 +589,7 @@ Three traits are known to the compiler. All are **derived automatically** for ev
 | `Ord` | Lexicographic over fields in declaration order; enum variants sorted in declaration order. |
 
 - **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all
-  three targets implement them through different paths (`sort.Slice`, `__lt__`, comparator); allowing
+  targets implement them through different paths (`sort.Slice`, `__lt__`, a C comparator); allowing
   them to be overridden would break parity.
 - **`Display` can be overridden** by declaring a receiver function named `to_string` in the
   package where the type is declared:
@@ -597,7 +598,7 @@ Three traits are known to the compiler. All are **derived automatically** for ev
   wins over the built-in version, **including inside `${…}` interpolation**.
 - `Ordering` is used internally by the runtime (`sort`, `Map`, `Set`) but is **not yet available on
   the language surface**: `Ordering` is rejected as a type and `Ordering.Less` is not a value. This is a conscious
-  decision until there is a real need and constants in all three runtimes.
+  decision until there is a real need and constants in every runtime.
 
 Ord is used by `sort`, `Map`, and `Set`:
 - struct: lexicographic over fields in declaration order (compared recursively with `Ord`).
@@ -835,16 +836,19 @@ as normal flow.
   names are converted per the target convention by the emitter (`snake_case` for Python/Go,
   `camelCase` for TypeScript).
 - **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
-  `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; private declarations
+  `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
+  `Lt_<package>_<name>` for both non-api exports and private declarations. Private declarations
   use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). Generated
   Go helper types for `Option`/`Result` in contract positions are named from the package, never
   from a build-order index.
 - **Contract shape.** For an `api` declaration the emitted signature is runtime-free: scalars,
   arrays, plain api records, tag-plus-payload api enums, and generated plain `Option`/`Result`
   types. In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
-  signatures contain no `lt.Variant`, `lt.List`, or `[]any`. TS and Python have no ABI and emit
-  their host shapes.
-- Every output package has one inline runtime file (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`).
+  signatures contain no `lt.Variant`, `lt.List`, or `[]any`. C emits plain structs, tag-plus-payload
+  enums, array wrapper structs, and tagged `Option`/`Result` structs, with no `lt_list`/`lt_map` in
+  an `api` signature. TS and Python have no ABI and emit their host shapes.
+- Every output tree has one runtime (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`,
+  `lt_runtime.c` plus `lt_api.h`).
 - Type & construction mapping table: see [PLAN.md §5](../PLAN.md).
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.
   Canonical formatter: `lt fmt`.

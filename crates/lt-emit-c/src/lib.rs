@@ -104,6 +104,22 @@ pub(crate) fn package_of(program: &IrProgram, module: ModuleId) -> String {
         .unwrap_or_else(|| format!("m{module}"))
 }
 
+pub(crate) fn named_base(package: &str, name: &str, is_api: bool) -> String {
+    if is_api {
+        format!("{}_{}", c_ident(package), c_ident(name))
+    } else {
+        format!("Lt_{}_{}", c_ident(package), c_ident(name))
+    }
+}
+
+pub(crate) fn function_base(package: &str, name: &str, is_api: bool) -> String {
+    if is_api {
+        format!("{}_{}", c_ident(package), c_ident(name))
+    } else {
+        format!("Lt_{}_{}", c_ident(package), c_ident(name))
+    }
+}
+
 pub(crate) fn local(name: &str) -> String {
     format!("l_{}", c_ident(name))
 }
@@ -374,22 +390,32 @@ impl<'a> Ctx<'a> {
                     .unwrap_or(false);
                 if !args.is_empty() || !generic {
                     let cname = if args.is_empty() {
-                        format!(
-                            "{}_{}",
-                            package_of(self.program, name.module),
-                            c_ident(&name.name)
-                        )
+                        let package = package_of(self.program, name.module);
+                        let is_api = self
+                            .find_struct(name.module, &name.name)
+                            .map(|decl| decl.is_api)
+                            .or_else(|| {
+                                self.find_enum(name.module, &name.name)
+                                    .map(|decl| decl.is_api)
+                            })
+                            .unwrap_or(false);
+                        named_base(&package, &name.name, is_api)
                     } else {
                         self.named_instance_name(name, args)
                     };
                     self.ensure_named(name, args, cname);
                 }
                 self.node_name(&ty).unwrap_or_else(|| {
-                    format!(
-                        "{}_{}",
-                        package_of(self.program, name.module),
-                        c_ident(&name.name)
-                    )
+                    let package = package_of(self.program, name.module);
+                    let is_api = self
+                        .find_struct(name.module, &name.name)
+                        .map(|decl| decl.is_api)
+                        .or_else(|| {
+                            self.find_enum(name.module, &name.name)
+                                .map(|decl| decl.is_api)
+                        })
+                        .unwrap_or(false);
+                    named_base(&package, &name.name, is_api)
                 })
             }
             Ty::Generic(name) => c_ident(name),
@@ -414,7 +440,15 @@ impl<'a> Ctx<'a> {
 
     fn named_instance_name(&self, name: &lt_hir::TypeName, args: &[Ty]) -> String {
         let package = package_of(self.program, name.module);
-        let mut out = format!("{}_{}", c_ident(&package), c_ident(&name.name));
+        let is_api = self
+            .find_struct(name.module, &name.name)
+            .map(|decl| decl.is_api)
+            .or_else(|| {
+                self.find_enum(name.module, &name.name)
+                    .map(|decl| decl.is_api)
+            })
+            .unwrap_or(false);
+        let mut out = named_base(&package, &name.name, is_api);
         for arg in args {
             out.push('_');
             out.push_str(&self.mangle(arg));
@@ -602,12 +636,20 @@ impl<'a> Ctx<'a> {
 
     /* --- function instances ------------------------------------------- */
 
+    pub(crate) fn function_symbol(&self, module: ModuleId, function: &IrFn) -> String {
+        function_base(
+            &package_of(self.program, module),
+            &function.name,
+            function.is_api,
+        )
+    }
+
     pub(crate) fn fn_symbol(&mut self, module: ModuleId, name: &str, args: &[IrExpr]) -> String {
         let Some(function) = self.find_fn(module, name) else {
-            return format!("{}_{}", package_of(self.program, module), c_ident(name));
+            return function_base(&package_of(self.program, module), name, false);
         };
         if function.generics.is_empty() {
-            return format!("{}_{}", package_of(self.program, module), c_ident(name));
+            return self.function_symbol(module, function);
         }
         let mut subst: HashMap<String, Ty> = HashMap::new();
         for (param, arg) in function.params.iter().zip(args.iter()) {
@@ -630,7 +672,7 @@ impl<'a> Ctx<'a> {
         function: &IrFn,
     ) -> String {
         let package = package_of(self.program, module);
-        let mut symbol = format!("{}_{}", package, c_ident(name));
+        let mut symbol = function_base(&package, name, function.is_api);
         let mut key = symbol.clone();
         for arg in type_args {
             symbol.push_str("__");

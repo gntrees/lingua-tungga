@@ -469,7 +469,7 @@ fn cmd_test(args: &[String]) -> i32 {
     }
 
     if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go");
+        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c");
         return 2;
     }
     if entries.is_empty() {
@@ -798,7 +798,7 @@ fn cmd_build(args: &[String]) -> i32 {
     }
 
     if !matches!(target.as_str(), "ts" | "py" | "go" | "c") {
-        eprintln!("lt: unknown target `{target}`; available: ts, py, go");
+        eprintln!("lt: unknown target `{target}`; available: ts, py, go, c");
         return 2;
     }
 

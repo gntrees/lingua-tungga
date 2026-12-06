@@ -44,7 +44,7 @@ impl<'a> Ctx<'a> {
             return;
         };
         let package = package_of(self.program, module);
-        let name = format!("{}_bind_{}", c_ident(&package), c_ident(&binding.name));
+        let name = format!("Lt_{}_bind_{}", c_ident(&package), c_ident(&binding.name));
         let ret = self.type_ref(&binding.ty);
         self.add_proto(&format!("{ret} {name}(void);"));
         let saved_ret = self.current_ret.clone();
@@ -80,11 +80,7 @@ impl<'a> Ctx<'a> {
         };
         let symbol = match instance {
             Some((name, _)) => name.to_string(),
-            None => format!(
-                "{}_{}",
-                package_name(self.find_module(module).unwrap()),
-                c_ident(&function.name)
-            ),
+            None => self.function_symbol(module, &function),
         };
         let subst = instance.map(|(_, s)| s.clone()).unwrap_or_default();
         let saved_subst = std::mem::replace(&mut self.subst, subst);
@@ -420,7 +416,7 @@ impl<'a> Ctx<'a> {
             ),
             IrExpr::BindingRef { module, name, .. } => {
                 let package = package_of(self.program, *module);
-                Frag::plain(format!("{}_bind_{}()", c_ident(&package), c_ident(name)))
+                Frag::plain(format!("Lt_{}_bind_{}()", c_ident(&package), c_ident(name)))
             }
             IrExpr::List { items, ty } => self.list_literal(items, ty),
             IrExpr::DictLit { entries, ty } => self.dict_literal(entries, ty),
@@ -1233,8 +1229,7 @@ impl<'a> Ctx<'a> {
         let Some(function) = self.find_fn(module, name).cloned() else {
             return Frag::plain("0");
         };
-        let package = package_of(self.program, module);
-        let symbol = format!("{}_{}", c_ident(&package), c_ident(&function.name));
+        let symbol = self.function_symbol(module, &function);
         let closure_ty = Ty::Fn(
             function
                 .params
@@ -1673,7 +1668,16 @@ impl<'a> Ctx<'a> {
                 }
             }
             Builtin::ListSortBy => {
-                self.list_sort_by(prelude, &recv.code, &recv_ty, &rendered, &result_ty)
+                let key_ty = args
+                    .first()
+                    .map(|expr| match self.expr_ty(expr) {
+                        Ty::Fn(_, ret) => *ret,
+                        _ => Ty::Int,
+                    })
+                    .unwrap_or(Ty::Int);
+                self.list_sort_by(
+                    prelude, &recv.code, &recv_ty, &rendered, &result_ty, &key_ty,
+                )
             }
             Builtin::ListEnumerate => {
                 self.list_enumerate(prelude, &recv.code, &recv_ty, &result_ty)
@@ -2219,19 +2223,12 @@ impl<'a> Ctx<'a> {
         recv_ty: &Ty,
         rendered: &[String],
         _result_ty: &Ty,
+        key_ty: &Ty,
     ) -> Frag {
         let elem_ty = list_elem(recv_ty);
         let elem = self.type_ref(&elem_ty);
-        let key_ty = match rendered.is_empty() {
-            true => Ty::Int,
-            false => {
-                // The key type is the lambda's return type; recovered from the
-                // builtin's argument expression is not available here, so this
-                // is filled by the caller path where possible. Fall back to Int.
-                Ty::Int
-            }
-        };
-        let key = self.type_ref(&key_ty);
+        let key = self.type_ref(key_ty);
+        let key_cmp = self.meta_name(key_ty, MetaKind::Cmp);
         let src = self.temp("src");
         let out = self.temp("out");
         let i = self.temp("i");
@@ -2258,8 +2255,7 @@ impl<'a> Ctx<'a> {
         prelude.push(format!("    {key} {k} = {f}.fn({f}.env, item);"));
         prelude.push(format!("    size_t {j} = {i};"));
         prelude.push(format!(
-            "    while ({j} > 0) {{ {elem} prev = *(const {elem} *)lt_list_at(&{src}, {j} - 1); {key} {k2} = {f}.fn({f}.env, prev); int c = LtCmp_{key_m}({k}, {k2}); if (c >= 0) break; *( {elem} *)lt_list_at(&{src}, {j}) = prev; {j}--; }}",
-            key_m = self.mangle(&key_ty)
+            "    while ({j} > 0) {{ {elem} prev = *(const {elem} *)lt_list_at(&{src}, {j} - 1); {key} {k2} = {f}.fn({f}.env, prev); int c = {key_cmp}({k}, {k2}); if (c >= 0) break; *( {elem} *)lt_list_at(&{src}, {j}) = prev; {j}--; }}"
         ));
         prelude.push(format!("    *( {elem} *)lt_list_at(&{src}, {j}) = item;"));
         prelude.push("}".to_string());

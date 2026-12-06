@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **C target.** `lt build`/`lt test -t c` emit a plain-ABI C11 library:
+  package-prefixed symbols, structs, tag-plus-union enums, monomorphized
+  `Option`/`Result`, fixed-size array wrappers, closures, containers, and JSON
+  over the `value` prelude. Runtime values live in a thread-local arena reset
+  with `lt_arena_reset()`. `scripts/conformance-c.sh` and
+  `scripts/example-c.sh` run in CI; all 98 conformance tests pass on all four
+  targets.
+
 ## 0.9.0 — 2026-12-06
 
 ### Changed
