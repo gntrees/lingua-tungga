@@ -1,44 +1,40 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v2.1
+   Lingua Tungga — Grammar v2.3
    Scope: v2 — `class` removed, replaced by `package` + `struct` + receiver
    functions. See docs/v2-decisions.md for the rationale of each decision.
-   Import v3 amendment (target 0.7.0): exactly one package per file,
-   extension-less specifiers, and `export import`. See docs/import-v3.md.
+   Import v4 amendment (0.9.0): several packages per file, imports scoped to a
+   package block, package-addressed imports, and `from "key"` for dependencies.
+   See docs/import-v4.md.
    Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
            `|` = alternative.
    ===================================================================== *)
 
 (* ---------- Program ---------- *)
 
-Program        = { Import } , PackageDecl , EOF ;
+Program        = { PackageDecl } , EOF ;
 
-(* Import points to a PACKAGE, not a file. Local specifiers start with `./` or
-   `../` without an extension; external specifiers have the form `<key>/<path>`
-   with `key` from `[dependencies]` in lt.toml. The package name is stated
-   explicitly and verified to exist in the target file.
+(* A file may hold several packages. Imports are scoped to the package block.
+   An import names a PACKAGE, never a file: `import shop` resolves inside the
+   same dependency, `import shop from "acme"` resolves dependency key `acme`
+   from lt.toml. The package name is stated explicitly and verified.
    Entries may stand alone or be grouped in one `( ... )` block, one entry per
    line without commas. `export import` stands alone only, must have an item
    list, and may not appear inside a group. *)
-Import         = "import" , ( ImportEntry | ImportGroup )
-               | "export" , "import" , ExportEntry ;
+Import         = [ "export" ] , "import" ,
+                 ( ImportEntry | ImportGroup ) ;
 
 ImportGroup    = "(" , { ImportEntry } , ")" ;
 
 ImportEntry    = Identifier , [ "as" , Identifier ] ,
-                 [ "{" , ImportList , "}" ] , StringLit ;
-
-(* Explicit re-export: the qualifier stays locally bound, but only the items
-   inside `{ ... }` enter the package API. No wildcards. *)
-ExportEntry    = Identifier , [ "as" , Identifier ] ,
-                 "{" , ImportList , "}" , StringLit ;
+                 [ "{" , ImportList , "}" ] , [ "from" , StringLit ] ;
 
 ImportList     = ImportItem , { "," , ImportItem } ;
 
 ImportItem     = Identifier , [ "as" , Identifier ] ;
 
 (* Must wrap every declaration. No bare declarations at top level, no nested
-   packages. Exactly one per file. *)
-PackageDecl    = "package" , Identifier , "{" , { PackageItem } , "}" ;
+   packages. One or more package blocks per file. *)
+PackageDecl    = "package" , Identifier , "{" , { Import | PackageItem } , "}" ;
 
 PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
 

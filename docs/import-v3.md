@@ -1,7 +1,11 @@
 # LT import v3 — Decision Ledger
 
-> **Status: in effect** (0.7.0). This design is implemented.
-> This document is the source of truth for the import design. Related amendments
+> **Status: superseded for import addressing** by
+> [`import-v4.md`](./import-v4.md) (0.9.0). The dependency/manifest and lock
+> design from this document remains in effect; files may no longer be used as
+> package addresses and a file may declare several packages.
+>
+> This document is the source of truth for the dependency design. Related amendments
 > have landed in [`spec.md`](./spec.md) (§1, §6.1, §13, §15, §16) and
 > [`grammar.ebnf`](./grammar.ebnf). [`package-manager.md`](./package-manager.md)
 > is the operational summary. Implementation of phases 0–5 has landed; see
