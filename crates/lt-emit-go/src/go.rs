@@ -97,7 +97,7 @@ fn local_name(name: &str) -> String {
     out
 }
 
-fn test_name(title: &str) -> String {
+pub fn test_name(title: &str) -> String {
     let mut out = String::from("Test");
     let mut upper = true;
     for ch in title.chars() {

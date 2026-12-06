@@ -240,6 +240,27 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
 }
 
 fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+    let mut seen_tests: HashMap<(String, String), String> = HashMap::new();
+    for module in &ir.modules {
+        if !module.is_root {
+            continue;
+        }
+        for test in &module.tests {
+            let name = match target {
+                "go" => lt_emit_go::go::test_name(&test.title),
+                "py" => lt_emit_py::py::test_name(&test.title),
+                _ => continue,
+            };
+            let key = (module.name.clone(), name.clone());
+            if let Some(previous) = seen_tests.insert(key, test.title.clone()) {
+                return Some(format!(
+                    "test titles `{previous}` and `{}` map to the same {target} test name `{name}` in package `{}`; rename one",
+                    test.title, module.name
+                ));
+            }
+        }
+    }
+
     if target != "c" {
         return None;
     }

@@ -2053,3 +2053,21 @@ fn handle_cannot_be_compared() {
     );
     assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
 }
+
+#[test]
+fn duplicate_test_titles_are_rejected() {
+    let body = r#"
+test "same title" {
+  expect.true(true)
+}
+
+test "same title" {
+  expect.true(true)
+}
+"#;
+    assert_has(
+        &one("dup", body),
+        "dup.lt",
+        "test title `same title` is used more than once in this package",
+    );
+}
