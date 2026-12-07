@@ -56,7 +56,25 @@ pub fn render(document: &Document) -> String {
         "stale": document.stale,
     });
 
-    TEMPLATE.replace("__DATA__", &data.to_string())
+    TEMPLATE.replace("__DATA__", &embeddable(&data.to_string()))
+}
+
+/// Escape a serialized JSON blob so it cannot terminate or confuse the
+/// inline `<script>` that carries it. The escapes are valid JSON string
+/// escapes, so the parsed value is unchanged.
+fn embeddable(json: &str) -> String {
+    let mut out = String::with_capacity(json.len());
+    for ch in json.chars() {
+        match ch {
+            '<' => out.push_str("\\u003c"),
+            '>' => out.push_str("\\u003e"),
+            '&' => out.push_str("\\u0026"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 const TEMPLATE: &str = r##"<!doctype html>
