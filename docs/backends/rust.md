@@ -68,11 +68,7 @@ and the generated `lt_api.h`. Both run in CI.
 
 - Single generated crate: packages are modules, not separate Cargo crates.
   Package names are flattened to the final path segment; duplicate names across
-  dependencies are not diagnosed yet. Tracked in
-  [#94](https://github.com/gntrees/lingua-tungga/issues/94).
-- Current implementation: `--usage -t rs` writes Go example files under
-  `out/rs/usage/`. Tracked in
-  [#93](https://github.com/gntrees/lingua-tungga/issues/93).
+  dependencies are rejected.
 
 ## Notes
 

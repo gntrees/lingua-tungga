@@ -1091,8 +1091,8 @@ fn c_rejects_recursive_non_api_structs() {
 }
 
 #[test]
-fn c_rejects_duplicate_package_names_across_dependencies() {
-    let dir = temp_dir("c-dup");
+fn native_targets_reject_duplicate_package_names_across_dependencies() {
+    let dir = temp_dir("native-dup");
     std::fs::create_dir_all(dir.join("dep_a/src")).unwrap();
     std::fs::create_dir_all(dir.join("dep_b/src")).unwrap();
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -1118,8 +1118,39 @@ fn c_rejects_duplicate_package_names_across_dependencies() {
         "package app {\n  import util as ua from \"a\"\n  import util as ub from \"b\"\n\n  export fn f() -> Int { ua.make() + ub.make() }\n}\n",
     )
     .unwrap();
-    let output = run_in(&dir, &["build", "-t", "c", "src/app.lt", "--out", "out"]);
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("two packages are named `util`"), "{stderr}");
+    for target in ["c", "rs"] {
+        let output = run_in(&dir, &["build", "-t", target, "src/app.lt", "--out", "out"]);
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("two packages are named `util`"),
+            "{target}: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn usage_is_rejected_for_c_and_rs() {
+    let dir = temp_dir("usage-native");
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        "package app {\n  test \"ok\" {\n    expect.eq(1, 1)\n  }\n}\n",
+    )
+    .unwrap();
+
+    for target in ["c", "rs"] {
+        let out = dir.join(format!("out-{target}"));
+        let output = Command::new(bin())
+            .args(["test", "-t", target, "--usage"])
+            .arg(&entry)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(2), "{target}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("--usage"), "{target}: {stderr}");
+        assert!(!out.exists(), "{target}: usage wrote output");
+    }
 }
