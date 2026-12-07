@@ -52,13 +52,13 @@ at once, whereas lower layers have the densest tests.
 | 5 `lt-emit-ts` | 2026-12-07 | 22 | all fixed |
 | 6 `lt-cli` | 2026-12-07 | 13 | all fixed |
 | 7 `lt-syntax` | 2026-12-07 | 15 | 6 should fixed, 9 nits open |
-| 8 `lt-pkg` | 2026-12-07 | 16 | 2 should fixed (S1, S2), 2 blockers (S9, S10) open |
-| 9 `lt-playground` | 2026-12-07 | 9 | 1 blocker open, 8 open |
+| 8 `lt-pkg` | 2026-12-07 | 16 | 4 fixed (S1, S2, S9, S10), 12 open |
+| 9 `lt-playground` | 2026-12-07 | 9 | 1 blocker fixed, 8 open |
 | 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
 | 12 `lt-emit-rs` | 2026-12-06 | 8 | all fixed |
 
-Unit 10 (`lt-wasm`) remains. Blockers open: `lt-pkg` S9/S10 and
-`lt-playground` S1. Unit 7 has 9 nits open; unit 8 has 14 should/nit open.
+Unit 10 (`lt-wasm`) is being audited. No blockers are open; the remaining rows
+are `should`/`nit` (unit 7: 9 nits, unit 8: 12, unit 9: 8).
 Rerun an emitter audit after a change to its runtime, ABI, or
 plain `api` lowering: the 2026-12-06 findings were not caught by the gate.
 
