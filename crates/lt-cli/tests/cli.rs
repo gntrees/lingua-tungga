@@ -351,6 +351,88 @@ fn build_does_not_emit_tests() {
 }
 
 #[test]
+fn build_does_not_emit_tests_for_c_and_rust() {
+    let dir = temp_dir("build-no-tests-native");
+    let entry = dir.join("suite.lt");
+    std::fs::write(
+        &entry,
+        "package suite {\n  export fn one() -> Int { 1 }\n\n  test \"ok\" {\n    expect.eq(1, 1)\n  }\n}\n",
+    )
+    .unwrap();
+
+    let out = dir.join("out");
+    for target in ["c", "rs"] {
+        let output = Command::new(bin())
+            .arg("build")
+            .arg("-t")
+            .arg(target)
+            .arg(&entry)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    assert!(!out.join("c/tests.c").exists());
+    let c = std::fs::read_to_string(out.join("c/lt_gen.c")).unwrap();
+    assert!(
+        !c.contains("lt_expect"),
+        "C build emitted a test body:\n{c}"
+    );
+    let rust = std::fs::read_to_string(out.join("rs/src/lib.rs")).unwrap();
+    assert!(
+        !rust.contains("mod tests"),
+        "Rust build emitted tests:\n{rust}"
+    );
+}
+
+#[test]
+fn test_command_emits_c_and_rust_tests() {
+    let dir = temp_dir("test-native");
+    let entry = dir.join("suite.lt");
+    std::fs::write(
+        &entry,
+        "package suite {\n  export fn one() -> Int { 1 }\n\n  test \"ok\" {\n    expect.eq(1, 1)\n  }\n}\n",
+    )
+    .unwrap();
+
+    let out = dir.join("out");
+    for target in ["c", "rs"] {
+        let output = Command::new(bin())
+            .arg("test")
+            .arg("-t")
+            .arg(target)
+            .arg(&entry)
+            .arg("--out")
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    assert!(out.join("c/tests.c").is_file());
+    let c = std::fs::read_to_string(out.join("c/lt_gen.c")).unwrap();
+    assert!(c.contains("lt_expect_eq_i64"), "missing C test body:\n{c}");
+    let rust = std::fs::read_to_string(out.join("rs/src/lib.rs")).unwrap();
+    assert!(
+        rust.contains("mod tests"),
+        "missing Rust test module:\n{rust}"
+    );
+    assert!(rust.contains("#[test]"), "missing Rust test:\n{rust}");
+}
+
+#[test]
 fn build_python_package() {
     let dir = temp_dir("build-py");
     let entry = dir.join("user.lt");

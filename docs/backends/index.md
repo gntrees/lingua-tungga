@@ -10,7 +10,7 @@ Every target receives the same typed IR and emits an ordinary library. The build
 | C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` |
 | Rust | `out/rs/src/lib.rs` + `out/rs/Cargo.toml` | inline `lt` module in `src/lib.rs` |
 
-The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. TypeScript, Python, and Go do not expose dependency tests; C and Rust currently emit them ([#92](https://github.com/gntrees/lingua-tungga/issues/92)).
+The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. Dependency packages do not expose their tests.
 
 ## Shared mapping
 

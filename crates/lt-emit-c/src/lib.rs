@@ -253,10 +253,11 @@ pub(crate) struct Ctx<'a> {
     pub json_used: bool,
     pub json_value_ty: Option<Ty>,
     pub json_result_ty: Option<Ty>,
+    pub with_tests: bool,
 }
 
 impl<'a> Ctx<'a> {
-    fn new(program: &'a IrProgram) -> Self {
+    fn new(program: &'a IrProgram, with_tests: bool) -> Self {
         Ctx {
             program,
             nodes: Vec::new(),
@@ -282,6 +283,7 @@ impl<'a> Ctx<'a> {
             json_used: false,
             json_value_ty: None,
             json_result_ty: None,
+            with_tests,
         }
     }
 
@@ -835,7 +837,17 @@ pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
 /* --- files ------------------------------------------------------------- */
 
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
-    let mut ctx = Ctx::new(program);
+    emit_package_with(program, false)
+}
+
+pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
+    let mut files = emit_package_with(program, true);
+    files.extend(emit_tests(program));
+    files
+}
+
+fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+    let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
 
     let json_file = ctx.json_file();
@@ -887,6 +899,9 @@ pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
     );
     let mut calls = String::new();
     for module in &program.modules {
+        if !module.is_root {
+            continue;
+        }
         let package = package_name(module);
         for (index, test) in module.tests.iter().enumerate() {
             let name = format!(
