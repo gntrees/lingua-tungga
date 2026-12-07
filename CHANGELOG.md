@@ -108,6 +108,11 @@
 - **CLI paths and scans.** `lt build` no longer rejects test-title collisions it
   does not emit, `lt vendor <dir>` vendors that directory, `lt migrate --split`
   keeps comments outside package spans, and `lt fmt` exits 2 on an empty scan.
+- **Manifest integrity.** `lt add` validates and resolves before writing
+  `lt.toml`, so a failed add leaves no key and cannot persist a manifest that
+  later fails to load. `update_key` re-resolves every root that shares the
+  touched dependency and reports a conflict instead of silently overwriting a
+  sibling's pin.
 
 
 ## 0.13.0 — 2026-12-06
