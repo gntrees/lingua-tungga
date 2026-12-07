@@ -1449,7 +1449,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             }
         }
 
-        let used = used_import_bindings(&module.source, &module.imports);
+        let used = used_import_bindings(&module.source, module.ast.span, &module.imports);
         for (index, import) in module.imports.iter().enumerate() {
             if import.is_export || used.contains(&index) {
                 continue;
@@ -1475,10 +1475,13 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
 /// declarations. Comment and string contents are not identifier tokens, so a
 /// lexical scan is precise enough; shadowing is over-approximated (an import is
 /// considered used when its name also names a local).
-fn used_import_bindings(source: &str, imports: &[ImportInfo]) -> HashSet<usize> {
+fn used_import_bindings(source: &str, span: Span, imports: &[ImportInfo]) -> HashSet<usize> {
     let (tokens, _) = lt_syntax::tokenize(source);
     let mut used = HashSet::new();
     for token in tokens {
+        if token.span.start < span.start || token.span.end > span.end {
+            continue;
+        }
         if imports.iter().any(|import| {
             import.span.start <= token.span.start && token.span.end <= import.span.end
         }) {
