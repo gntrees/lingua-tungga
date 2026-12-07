@@ -1,0 +1,98 @@
+package audit_2026_12_py {
+  // Regressions for the Python emitter/runtime findings of the 2026-12 audit
+  // that every target can express: IEEE float results, float remainder, NaN
+  // equality inside containers, trailing JSON, ASCII-only integers and an
+  // empty split separator.
+
+  export fn trailing_is_error() -> Bool {
+    match json.parse("1 x") {
+      Ok(_) => false
+      Err(_) => true
+    }
+  }
+
+  export fn floor_display() -> Str {
+    `${math.floor(2.7)}`
+  }
+
+  export fn ceil_display() -> Str {
+    `${math.ceil(2.2)}`
+  }
+
+  export fn round_display() -> Str {
+    `${math.round(2.2)}`
+  }
+
+  export fn floor_infinite() -> Float {
+    math.floor(1.0 / 0.0)
+  }
+
+  export fn ceil_negative_infinite() -> Float {
+    math.ceil(0.0 - 1.0 / 0.0)
+  }
+
+  export fn floor_nan() -> Float {
+    math.floor(0.0 / 0.0)
+  }
+
+  export fn sqrt_negative() -> Float {
+    math.sqrt(0.0 - 1.0)
+  }
+
+  export fn pow_negative() -> Float {
+    math.pow(0.0 - 1.0, 0.5)
+  }
+
+  export fn remainder_negative() -> Float {
+    (0.0 - 7.0) % 2.0
+  }
+
+  export fn remainder_zero() -> Float {
+    1.0 % 0.0
+  }
+
+  test "floor and ceil stay Float" {
+    expect.eq(floor_display(), "2.0")
+    expect.eq(ceil_display(), "3.0")
+    expect.eq(round_display(), "2.0")
+  }
+
+  test "non-finite floors are unchanged" {
+    let inf = 1.0 / 0.0
+    expect.eq(floor_infinite(), inf)
+    expect.eq(ceil_negative_infinite(), 0.0 - inf)
+    let nan = floor_nan()
+    expect.true(nan != nan)
+  }
+
+  test "math domain errors are NaN" {
+    let root = sqrt_negative()
+    let power = pow_negative()
+    expect.true(root != root)
+    expect.true(power != power)
+  }
+
+  test "float remainder keeps the dividend sign" {
+    expect.eq(remainder_negative(), 0.0 - 1.0)
+    let zero = remainder_zero()
+    expect.true(zero != zero)
+  }
+
+  test "NaN is not equal inside containers" {
+    let nan = 0.0 / 0.0
+    expect.eq(Some(nan) == Some(nan), false)
+  }
+
+  test "json rejects trailing garbage" {
+    expect.eq(trailing_is_error(), true)
+  }
+
+  test "only ASCII digits parse" {
+    expect.eq("١٢٣".parse_int(), None)
+    expect.eq("²".parse_int(), None)
+  }
+
+  test "empty separator splits code points" {
+    expect.eq("abc".split(""), ["a", "b", "c"])
+  }
+}
