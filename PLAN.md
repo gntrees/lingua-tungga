@@ -1,10 +1,10 @@
 # Lingua Tungga — Project Plan
 
-> **Historical.** This document records the plan before v2. The syntax and tables in it
-> (including `Map.empty()` and type sharing) no longer apply; see
+> **Historical, except §9.** This document records the plan before v2. The syntax
+> and tables in it (including `Map.empty()` and type sharing) no longer apply; see
 > [`docs/spec.md`](docs/spec.md) for the current state. The syntax examples (§3) and
-> micro-decision list (§11) were aligned with v2 on 2026-12-02; the milestone
-> history (§9) remains an archive and does not describe the current status.
+> micro-decision list (§11) were aligned with v2 on 2026-12-02. The status table at
+> the top of §9 is maintained; its "v1 history" subsection is the archive.
 
 > This document is the outcome of a design session locked decision by decision. All decisions below are approved; those not yet locked are listed explicitly in the **Unlocked Micro-Decisions** section, so that no assumptions stay hidden.
 
@@ -442,6 +442,11 @@ Milestones M1–M9 below are the **v1 plan** and now have only historical value:
 built, then replaced by the v2 design (`package` + `struct` + receiver functions) which
 changed the declaration layer in all crates. What applies now is the following status table.
 
+**Current snapshot (2026-12-07).** `0.13.0` is the latest release; `main` also
+carries the post-0.13.0 fixes under `## Unreleased`. All five targets pass
+105/105 conformance. The audit has completed units 1, 11, and 12 (43 findings:
+42 fixed, 1 declined); units 2–10 remain. The pilot is the active work item.
+
 | Layer | Condition |
 |---|---|
 | `lt-syntax` — lexer, AST, parser, formatter | done |
@@ -449,6 +454,8 @@ changed the declaration layer in all crates. What applies now is the following s
 | `lt-ir` — struct/function/binding/test | done |
 | `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` | done; emit + golden |
 | `lt-cli` — output naming per package, `api` manifest | done |
+| `lt-pkg` — manifest, dependency resolution, lockfile, vendor | done |
+| `lt-playground` / `lt-wasm` — gallery, browser compiler | done |
 | Corpus — conformance, examples, playground, golden | migrated to v4 |
 | Local gate (`scripts/check.sh --full`) | green: fmt, clippy, workspace tests, five-target conformance, C/Rust consumers, playground + diagnostics |
 
@@ -456,9 +463,13 @@ changed the declaration layer in all crates. What applies now is the following s
 
 1. ~~**Merge decision.**~~ **Decided 2026-11-27:** merged into `main` as v2 (breaking:
    `class` gone, `pub` → `export`, lowercase stdlib, `Ordering` rejected as a type).
-2. **Pilot.** Rewrite the SQL builder in the pilot repo as proof that the
-   `package`/`struct` model is enough for a real library. Pilot findings determine the next features.
-3. **Feature candidates (undecided).** `Ordering` in the surface (needs constants in the three
+2. **Pilot (in progress).** The SQL builder port in the pilot repo is the proof
+   that the `package`/`struct` model is enough for a real library. It currently
+   pins `0.12.2`; re-pin it to `0.13.0` plus the post-release fixes before
+   trusting its findings. Pilot findings determine the next features.
+3. **Audit (in progress).** Finish units 2–10 in [`engineering/audit/README.md`](engineering/audit/README.md).
+   Units 1, 11, and 12 are complete; their findings are fixed or declined.
+4. **Feature candidates (undecided).** `Ordering` in the surface (needs constants in the five
    runtimes), qualified builtin calls (`list.map(xs, …)`), `enum Value` + `json`,
    external schema codegen.
 

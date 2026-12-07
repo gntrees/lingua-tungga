@@ -72,7 +72,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ## Documentation
 
 - [Documentation site](https://lingua-tungga.gntrees.com/) — guide, reference, playground, examples. Most pages are built from `docs/` by the Vite + Solid app in `site/`; the landing page is `site/src/routes/index.tsx`.
-- [`docs/spec.md`](docs/spec.md) — language specification v2.5
+- [`docs/spec.md`](docs/spec.md) — language specification v2.6
 - [`docs/grammar.ebnf`](docs/grammar.ebnf) — formal grammar
 - [`editors/README.md`](editors/README.md) — tree-sitter grammar, VS Code, Zed, Neovim, Helix, Emacs
 - [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks

@@ -1,10 +1,10 @@
-# Portability matrix: LT backends beyond the current four
+# Portability matrix: LT backends beyond the current five
 
-Status: research note, 2026-12-06; Rust shipped in 0.11.0. Companion to the `api` contract in
-[api-surface.md](api-surface.md) and the type semantics in
-[types.md](../guide/types.md). The four shipped targets are TypeScript, Python,
-Go, and C ([backends](../backends/index.md)); this note scores the remaining 16
-plus those four against the same contract.
+Status: research note, 2026-12-06; Rust shipped in 0.11.0, and the five targets
+are TypeScript, Python, Go, C, and Rust ([backends](../backends/index.md)). This
+note scores the remaining 15 plus those five against the same contract. Companion
+to the `api` contract in [api-surface.md](api-surface.md) and the type semantics
+in [types.md](../guide/types.md).
 
 ## Method and definitions
 

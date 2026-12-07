@@ -1,13 +1,15 @@
-# Lingua Tungga — Language Specification v2.5
+# Lingua Tungga — Language Specification v2.6
 
-Status: **v2.5 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+Status: **v2.6 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
 fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 0.9.0: package-addressed imports scoped to a package block, and several packages
 per file. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api
 types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0:
 idiomatic Rust for non-`api` declarations, `#[repr(C)]` tag-plus-union shapes
-for `api`, native generics, and a plain C caller over the generated staticlib. The source of truth for package addressing is
+for `api`, native generics, and a plain C caller over the generated staticlib.
+v2.6 adds runtime-free function pointers in `api` positions (0.12.0) and opaque
+`api handle` values (0.13.0). The source of truth for package addressing is
 [`import-v4.md`](./import-v4.md); the dependency, manifest, and lock design is in
 [`import-v3.md`](./import-v3.md). The rationale for `api` is in
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2

@@ -1,6 +1,6 @@
 # Lingua Tungga
 
-One source for pure logic and data models that behave **identically** in TypeScript, Python, and Go.
+One source for pure logic and data models that behave **identically** in TypeScript, Python, Go, C, and Rust.
 
 ```lt
 package money {

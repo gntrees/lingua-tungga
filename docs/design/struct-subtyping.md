@@ -106,7 +106,7 @@ the checker accepted `D` for `B`. Emitters render it as field access:
 | Python | `from(select(), users)` | `from_(select_(), users.table_info)` |
 | Go | `from(select(), users)` | `From(Select_(), users.TableInfo)` |
 
-The embed field itself is emitted as an ordinary record member in all three
+The embed field itself is emitted as an ordinary record member in all five
 targets; Go does **not** use anonymous embedding. Therefore there is no
 interface, no dynamic dispatch, no type assertion, and `go vet` can see the
 concrete field access. `Eq`/`Ord`/`Display` are derived from the ordinary field
