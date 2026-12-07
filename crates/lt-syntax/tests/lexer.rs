@@ -425,3 +425,31 @@ fn diagnostic_renders_with_caret() {
     assert!(rendered.contains("main.lt:1:9"), "{rendered}");
     assert!(rendered.contains('^'), "{rendered}");
 }
+
+#[test]
+fn jsx_starts_where_an_expression_starts() {
+    for src in [
+        "x = <A/>",
+        "x == <A/>",
+        "k: <A/>",
+        "match <A/> {",
+        "a\n<A/>",
+    ] {
+        let ks = kinds(src);
+        assert!(
+            ks.contains(&TokenKind::JsxTagOpen),
+            "expected JSX in {src:?}, got {ks:?}"
+        );
+    }
+}
+
+#[test]
+fn a_comparison_stays_a_comparison_on_the_same_line() {
+    for src in ["a < b", "a<b", "List<Int>"] {
+        let ks = kinds(src);
+        assert!(
+            !ks.contains(&TokenKind::JsxTagOpen),
+            "expected no JSX in {src:?}, got {ks:?}"
+        );
+    }
+}

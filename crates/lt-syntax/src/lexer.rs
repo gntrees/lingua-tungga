@@ -42,6 +42,8 @@ pub struct Lexer<'a> {
     col: u32,
     modes: Vec<Mode>,
     prev_sig: Option<TokenKind>,
+    /// Line on which the previous significant token ended.
+    prev_end_line: u32,
     errors: Vec<LexError>,
     comments: Vec<Span>,
 }
@@ -62,6 +64,7 @@ impl<'a> Lexer<'a> {
             col: 1,
             modes: Vec::new(),
             prev_sig: None,
+            prev_end_line: 1,
             errors: Vec::new(),
             comments: Vec::new(),
         }
@@ -78,6 +81,8 @@ impl<'a> Lexer<'a> {
             let token = self.next_token();
             let is_eof = token.kind == TokenKind::Eof;
             if !is_eof {
+                self.prev_end_line =
+                    token.line + token.span.text(self.src).matches('\n').count() as u32;
                 self.prev_sig = Some(token.kind.clone());
             }
             tokens.push(token);
@@ -236,21 +241,19 @@ impl<'a> Lexer<'a> {
 
     /// JSX may only start where an expression may start. Without this, `a < b`
     /// and `List<Int>` would be misread as the beginning of an element.
+    ///
+    /// A token that can end an expression only continues with `<` as a
+    /// comparison on the same line; a newline starts a fresh statement, which
+    /// may be a JSX expression. Anything else is already an expression
+    /// position (`=`, `(`, `,`, `:`, an operator, `return`, `match`, …).
     fn jsx_allowed_here(&self) -> bool {
-        match &self.prev_sig {
-            None => true,
-            Some(kind) => matches!(
-                kind,
-                TokenKind::Eq
-                    | TokenKind::FatArrow
-                    | TokenKind::LParen
-                    | TokenKind::LBracket
-                    | TokenKind::LBrace
-                    | TokenKind::Comma
-                    | TokenKind::Return
-                    | TokenKind::InterpStart
-            ),
+        let Some(previous) = &self.prev_sig else {
+            return true;
+        };
+        if self.line > self.prev_end_line {
+            return true;
         }
+        !ends_expression(previous)
     }
 
     fn lex_punct(&mut self, mark: Mark) -> Token {
@@ -762,6 +765,28 @@ impl<'a> Lexer<'a> {
             }
         }
     }
+}
+
+/// Tokens after which an expression must stop: a following `<` can only be a
+/// comparison, not the start of a JSX element.
+fn ends_expression(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::Ident(_)
+            | TokenKind::Int
+            | TokenKind::Float
+            | TokenKind::Str(_)
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::NoneKw
+            | TokenKind::RParen
+            | TokenKind::RBracket
+            | TokenKind::RBrace
+            | TokenKind::Question
+            | TokenKind::TemplateEnd
+            | TokenKind::JsxTagEnd
+            | TokenKind::JsxTagSelfClose
+    )
 }
 
 fn is_ident_start(c: char) -> bool {

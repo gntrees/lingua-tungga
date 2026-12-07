@@ -895,3 +895,39 @@ fn zero_length_arrays_are_rejected() {
         .iter()
         .any(|d| d.message.contains("at least 1")));
 }
+
+#[test]
+fn a_paren_on_the_next_line_starts_a_statement() {
+    let file = parse_ok(
+        "package a {\n  fn twice(n: Int) -> Int { n * 2 }\n  fn f() -> Int {\n    let g = twice\n    g\n    (3)\n  }\n}\n",
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    assert_eq!(stmts.len(), 3, "{stmts:#?}");
+    assert!(matches!(&stmts[1], Stmt::Expr(Expr::Ident { name, .. }) if name == "g"));
+    assert!(matches!(&stmts[2], Stmt::Expr(Expr::Int { raw, .. }) if raw == "3"));
+}
+
+#[test]
+fn indexing_continues_inside_brackets() {
+    let file = parse_ok(
+        "package a {\n  fn f(xs: List<Int>) -> Option<Int> {\n    id(\n      xs\n      [0]\n    )\n  }\n}\n",
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Call {
+        args: Args::Positional(items),
+        ..
+    }) = &stmts[0]
+    else {
+        panic!("expected a call, got {stmts:#?}");
+    };
+    assert!(matches!(&items[0], Expr::Index { .. }), "{items:#?}");
+
+    let file = parse_ok(
+        "package a {\n  fn f(xs: List<Int>) -> List<Int> {\n    [\n      xs\n      [0].unwrap_or(0)\n    ]\n  }\n}\n",
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::List { items, .. }) = &stmts[0] else {
+        panic!("expected a list, got {stmts:#?}");
+    };
+    assert!(matches!(&items[0], Expr::Call { .. }), "{items:#?}");
+}

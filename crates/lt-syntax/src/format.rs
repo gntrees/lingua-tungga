@@ -50,7 +50,10 @@ struct Container {
 
 #[derive(Default)]
 struct Attachment {
-    before: HashMap<usize, Vec<String>>,
+    /// Comments keyed by the source offset of the node they precede. The
+    /// offset is kept so an import group can tell a comment written above the
+    /// opener from one written above the first entry.
+    before: HashMap<usize, Vec<(usize, String)>>,
     trailing: HashMap<usize, Vec<String>>,
 }
 
@@ -81,7 +84,11 @@ impl Attachment {
 
             let next = children.iter().copied().find(|child| *child > offset);
             match next {
-                Some(child) => attachment.before.entry(child).or_default().push(text),
+                Some(child) => attachment
+                    .before
+                    .entry(child)
+                    .or_default()
+                    .push((offset, text)),
                 None => attachment.trailing.entry(end).or_default().push(text),
             }
         }
@@ -104,10 +111,17 @@ fn collect_file(file: &File, out: &mut Vec<Container>) {
     });
 
     for package in &file.packages {
+        let mut children: Vec<usize> = package
+            .imports
+            .iter()
+            .map(|import| import.span.start)
+            .collect();
+        children.extend(package.items.iter().map(|item| item.span().start));
+        children.sort_unstable();
         out.push(Container {
             start: package.span.start,
             end: package.span.end,
-            children: package.items.iter().map(|item| item.span().start).collect(),
+            children,
         });
         for item in &package.items {
             match item {
@@ -125,7 +139,14 @@ fn collect_file(file: &File, out: &mut Vec<Container>) {
                         .map(|variant| variant.span.start)
                         .collect(),
                 }),
-                PackageItem::Fn(decl) => collect_block(&decl.body, out),
+                PackageItem::Fn(decl) => {
+                    out.push(Container {
+                        start: decl.span.start,
+                        end: decl.span.end,
+                        children: decl.params.iter().map(|param| param.span.start).collect(),
+                    });
+                    collect_block(&decl.body, out);
+                }
                 PackageItem::Binding(decl) => collect_expr(&decl.value, out),
                 PackageItem::Test(decl) => collect_block(&decl.body, out),
             }
@@ -184,7 +205,17 @@ fn collect_expr(expr: &Expr, out: &mut Vec<Container>) {
             collect_expr(base, out);
             collect_expr(index, out);
         }
-        Expr::Call { callee, args, .. } => {
+        Expr::Call { callee, args, span } => {
+            let children: Vec<usize> = match args {
+                Args::Positional(items) => items.iter().map(|item| item.span().start).collect(),
+                Args::Named(items) => items.iter().map(|item| item.span.start).collect(),
+                Args::Empty => Vec::new(),
+            };
+            out.push(Container {
+                start: span.start,
+                end: span.end,
+                children,
+            });
             collect_expr(callee, out);
             match args {
                 Args::Positional(items) => {
@@ -214,10 +245,17 @@ fn collect_expr(expr: &Expr, out: &mut Vec<Container>) {
             }
         }
         Expr::Jsx(element) => collect_jsx(element, out),
-        Expr::Lambda { body, .. } => match body {
-            LambdaBody::Expr(inner) => collect_expr(inner, out),
-            LambdaBody::Block(block) => collect_block(block, out),
-        },
+        Expr::Lambda { params, body, span } => {
+            out.push(Container {
+                start: span.start,
+                end: span.end,
+                children: params.iter().map(|param| param.span.start).collect(),
+            });
+            match body {
+                LambdaBody::Expr(inner) => collect_expr(inner, out),
+                LambdaBody::Block(block) => collect_block(block, out),
+            }
+        }
         Expr::If {
             cond,
             then_block,
@@ -418,8 +456,25 @@ struct Formatter {
 
 impl Formatter {
     fn comments(&self, out: &mut String, start: usize, level: usize) {
+        self.comments_between(out, start, level, None, None);
+    }
+
+    /// Emit comments attached to `start`, optionally limited to offsets in
+    /// `[min, max)`, so an import group can separate its opener comment from
+    /// the comments on its first entry.
+    fn comments_between(
+        &self,
+        out: &mut String,
+        start: usize,
+        level: usize,
+        min: Option<usize>,
+        max: Option<usize>,
+    ) {
         if let Some(comments) = self.attachment.before.get(&start) {
-            for comment in comments {
+            for (offset, comment) in comments {
+                if min.is_some_and(|min| *offset < min) || max.is_some_and(|max| *offset >= max) {
+                    continue;
+                }
                 for line in comment.lines() {
                     out.push_str(&pad(level));
                     out.push_str(line);
@@ -427,6 +482,13 @@ impl Formatter {
                 }
             }
         }
+    }
+
+    fn has_comments(&self, start: usize) -> bool {
+        self.attachment
+            .before
+            .get(&start)
+            .is_some_and(|comments| !comments.is_empty())
     }
 
     fn trailing(&self, out: &mut String, start: usize, level: usize) {
@@ -448,7 +510,7 @@ impl Formatter {
             if index > 0 && block.first().is_some_and(|import| import.blank_before) {
                 out.push('\n');
             }
-            self.import_block(&mut out, block);
+            self.import_block(&mut out, block, 0);
         }
         if !file.imports.is_empty() && !file.packages.is_empty() {
             out.push('\n');
@@ -464,36 +526,45 @@ impl Formatter {
             out.push_str(&self.package_text(package));
             out.push('\n');
         }
-        self.trailing(&mut out, file.span.end, 0);
+        // When the last package closes exactly at EOF, a comment before its
+        // `}` is already emitted by `package_text`; the offsets coincide, so
+        // emitting them here too would duplicate the comment.
+        let ends_in_package =
+            file.packages.last().map(|package| package.span.end) == Some(file.span.end);
+        if !ends_in_package {
+            self.trailing(&mut out, file.span.end, 0);
+        }
         out
     }
 
     /// Emit one `import ( … )` block, or a run of single `import` lines. Each
     /// blank-line separated sub-group is sorted by path, so the output is stable
     /// and independent of how the author ordered dependencies.
-    fn import_block(&self, out: &mut String, block: &[&ImportDecl]) {
+    fn import_block(&self, out: &mut String, block: &[&ImportDecl], indent: usize) {
         let grouped = block.first().is_some_and(|import| import.group.is_some())
             && !block.iter().any(|import| import.is_export);
         // A comment written above `import (` belongs to the block, not to the
-        // first entry after sorting. Comments and entries are only known by
-        // source offset, so every comment before the first entry counts as a
-        // block comment and is emitted above the opener.
-        let header = grouped.then(|| block[0].span.start);
-        if let Some(start) = header {
-            self.comments(out, start, 0);
+        // first entry after sorting. The group opener sits after it, so the
+        // attachment offset separates the two cases.
+        let group_start = block
+            .first()
+            .and_then(|import| import.group_span.map(|span| span.start));
+        if grouped {
+            if let (Some(first), Some(group_start)) = (block.first(), group_start) {
+                self.comments_between(out, first.span.start, indent, None, Some(group_start));
+            }
         }
         for (index, subgroup) in ImportBlocks::subgroups(block).iter().enumerate() {
             if grouped {
                 if index == 0 {
+                    out.push_str(&pad(indent));
                     out.push_str("import (\n");
                 } else {
                     out.push('\n');
                 }
                 for import in subgroup {
-                    if Some(import.span.start) != header {
-                        self.comments(out, import.span.start, 1);
-                    }
-                    out.push_str(&pad(1));
+                    self.comments_between(out, import.span.start, indent + 1, group_start, None);
+                    out.push_str(&pad(indent + 1));
                     out.push_str(&self.import_text(import));
                     out.push('\n');
                 }
@@ -502,7 +573,8 @@ impl Formatter {
                     out.push('\n');
                 }
                 for import in subgroup {
-                    self.comments(out, import.span.start, 0);
+                    self.comments(out, import.span.start, indent);
+                    out.push_str(&pad(indent));
                     if import.is_export {
                         out.push_str("export import ");
                     } else {
@@ -514,6 +586,7 @@ impl Formatter {
             }
         }
         if grouped {
+            out.push_str(&pad(indent));
             out.push_str(")\n");
         }
     }
@@ -554,15 +627,11 @@ impl Formatter {
         let head = format!("package {}", package.name);
 
         let mut body = String::new();
-        for import in &package.imports {
-            body.push_str(&pad(1));
-            if import.is_export {
-                body.push_str("export import ");
-            } else {
-                body.push_str("import ");
+        for (index, block) in ImportBlocks::scan(&package.imports).iter().enumerate() {
+            if index > 0 && block.first().is_some_and(|import| import.blank_before) {
+                body.push('\n');
             }
-            body.push_str(&self.import_text(import));
-            body.push('\n');
+            self.import_block(&mut body, block, 1);
         }
         if !package.imports.is_empty() && !package.items.is_empty() {
             body.push('\n');
@@ -648,8 +717,24 @@ impl Formatter {
             .iter()
             .map(|param| format!("{}: {}", param.name, type_text(&param.ty)))
             .collect();
-        out.push_str(&params.join(", "));
-        out.push(')');
+        let commented = decl
+            .params
+            .iter()
+            .any(|param| self.has_comments(param.span.start));
+        if commented {
+            out.push('\n');
+            for (param, rendered) in decl.params.iter().zip(&params) {
+                self.comments(&mut out, param.span.start, indent + 1);
+                out.push_str(&pad(indent + 1));
+                out.push_str(rendered);
+                out.push_str(",\n");
+            }
+            out.push_str(&pad(indent));
+            out.push(')');
+        } else {
+            out.push_str(&params.join(", "));
+            out.push(')');
+        }
 
         if let Some(ret) = &decl.ret {
             out.push_str(" -> ");
@@ -850,7 +935,23 @@ impl Formatter {
                         None => param.name.clone(),
                     })
                     .collect();
-                format!("fn({}) => {body_text}", rendered.join(", "))
+                let commented = params
+                    .iter()
+                    .any(|param| self.has_comments(param.span.start));
+                if commented {
+                    let mut out = String::from("fn(\n");
+                    for (param, rendered) in params.iter().zip(&rendered) {
+                        self.comments(&mut out, param.span.start, indent + 1);
+                        out.push_str(&pad(indent + 1));
+                        out.push_str(rendered);
+                        out.push_str(",\n");
+                    }
+                    out.push_str(&pad(indent));
+                    out.push_str(&format!(") => {body_text}"));
+                    out
+                } else {
+                    format!("fn({}) => {body_text}", rendered.join(", "))
+                }
             }
             Expr::If {
                 cond,
@@ -979,28 +1080,36 @@ impl Formatter {
 
     fn call_text(&self, callee: &Expr, args: &Args, indent: usize) -> String {
         let head = self.expr_with_min(callee, indent, 8);
-        let rendered: Vec<String> = match args {
-            Args::Empty => Vec::new(),
-            Args::Positional(items) => items
-                .iter()
-                .map(|item| self.expr(item, indent + 1))
-                .collect(),
-            Args::Named(items) => items
-                .iter()
-                .map(|item| format!("{}: {}", item.name, self.expr(&item.value, indent + 1)))
-                .collect(),
+        let (rendered, starts): (Vec<String>, Vec<usize>) = match args {
+            Args::Empty => (Vec::new(), Vec::new()),
+            Args::Positional(items) => (
+                items
+                    .iter()
+                    .map(|item| self.expr(item, indent + 1))
+                    .collect(),
+                items.iter().map(|item| item.span().start).collect(),
+            ),
+            Args::Named(items) => (
+                items
+                    .iter()
+                    .map(|item| format!("{}: {}", item.name, self.expr(&item.value, indent + 1)))
+                    .collect(),
+                items.iter().map(|item| item.span.start).collect(),
+            ),
         };
 
         if rendered.is_empty() {
             return format!("{head}()");
         }
+        let commented = starts.iter().any(|start| self.has_comments(*start));
         let single = format!("{head}({})", rendered.join(", "));
-        if fits_at(indent, &single) {
+        if !commented && fits_at(indent, &single) {
             return single;
         }
 
         let mut out = format!("{head}(\n");
-        for item in &rendered {
+        for (item, start) in rendered.iter().zip(&starts) {
+            self.comments(&mut out, *start, indent + 1);
             out.push_str(&pad(indent + 1));
             out.push_str(item);
             out.push_str(",\n");

@@ -496,3 +496,89 @@ package a {
     assert_eq!(fmt(src), expected);
     assert_stable(src);
 }
+
+#[test]
+fn a_comment_before_the_final_package_brace_is_not_duplicated() {
+    let src = "package a {\n // c\n}";
+    let once = fmt_comments(src);
+    assert_eq!(once, "package a {\n  // c\n}\n");
+    assert_eq!(once.matches("// c").count(), 1, "{once}");
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn package_import_groups_stay_grouped_and_sorted() {
+    let src = "\
+package a {
+  import (
+    c { z }
+    b { y }
+  )
+}
+";
+    let expected = "\
+package a {
+  import (
+    b { y }
+    c { z }
+  )
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn comments_inside_a_call_stay_on_their_argument() {
+    let src = "\
+package a {
+  fn f() {
+    expect.eq(
+      // first
+      1,
+      // second
+      1,
+    )
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn comments_inside_a_parameter_list_stay_on_their_parameter() {
+    let src = "\
+package a {
+  fn f(
+    // first
+    x: Int,
+    // second
+    y: Int,
+  ) -> Int {
+    x + y
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn comments_inside_a_package_import_group_stay_on_their_entry() {
+    let src = "\
+package a {
+  import (
+    // first
+    b { y }
+    // second
+    c { z }
+  )
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
