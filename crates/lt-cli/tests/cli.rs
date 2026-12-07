@@ -1220,7 +1220,8 @@ fn vendor_resolves_a_directory_argument_as_the_project() {
         .output()
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
-    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Windows prints path separators as `\`.
+    let stdout = String::from_utf8_lossy(&output.stdout).replace('\\', "/");
     assert!(
         stdout.contains("packages/app/vendor"),
         "vendored the enclosing project instead: {stdout}"
