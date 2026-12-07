@@ -105,7 +105,8 @@ fn emits_a_typed_package() {
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
-    assert!(user.contains("switch (__match1.tag)"));
+    assert!(user.contains("if (!__matched"));
+    assert!(user.contains(".tag === \"Admin\""));
     assert!(user.contains("import * as lt from \"../_lingua_rt\";"));
 }
 
@@ -159,15 +160,18 @@ fn option_and_result_use_runtime_tags() {
         validator.contains("return lt.Err(\"age must be >= 0\");"),
         "{validator}"
     );
-    assert!(validator.contains("case \"ok\": {"), "{validator}");
-    assert!(validator.contains("case \"err\": {"), "{validator}");
+    assert!(validator.contains(".tag === \"ok\""), "{validator}");
+    assert!(validator.contains(".tag === \"err\""), "{validator}");
     assert!(
         validator.contains("return m1._lt_user_greet(valid);"),
         "{validator}"
     );
     assert!(validator.contains("users.map((u: m1._lt_user_User)"));
     assert!(validator.contains("=> _lt_validator_check(u))"));
-    assert!(validator.contains("default:"));
+    assert!(
+        validator.contains("throw new Error(\"unreachable\")"),
+        "{validator}"
+    );
 }
 
 #[test]
@@ -327,11 +331,11 @@ package guard {
     let snapshot = module
         .find("let Capture1: bigint = k;")
         .unwrap_or_else(|| panic!("missing guard capture:\n{module}"));
-    let switch = module
-        .find("switch (__match1.tag)")
-        .unwrap_or_else(|| panic!("missing match switch:\n{module}"));
+    let scrutinee = module
+        .find("const __match")
+        .unwrap_or_else(|| panic!("missing match scrutinee:\n{module}"));
     assert!(
-        snapshot < switch,
+        snapshot < scrutinee,
         "capture declared after the match:\n{module}"
     );
     assert_eq!(

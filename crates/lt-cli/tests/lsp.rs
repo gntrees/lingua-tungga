@@ -941,3 +941,45 @@ fn unused_import_fix_keeps_an_unresolved_group_sibling() {
     assert_eq!(edit["range"]["end"]["line"], json!(4), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_request_reads_the_analysis_of_its_own_document() {
+    let dir = temp_dir("two-docs");
+    let a_text = "package a {\n  export fn fa(x: Int) -> Int {\n    x\n  }\n}\n";
+    let b_text = "package b {\n  export fn fb(x: Str) -> Str {\n    x\n  }\n}\n";
+    let a_path = dir.join("a.lt");
+    let b_path = dir.join("b.lt");
+    std::fs::write(&a_path, a_text).unwrap();
+    std::fs::write(&b_path, b_text).unwrap();
+    let a_uri = file_uri(&a_path);
+    let b_uri = file_uri(&b_path);
+    let messages = vec![
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "processId": null, "rootUri": null, "capabilities": {}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": a_uri, "languageId": "lingua-tungga", "version": 1, "text": a_text}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": b_uri, "languageId": "lingua-tungga", "version": 1, "text": b_text}
+        }}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+            "textDocument": {"uri": a_uri},
+            "position": {"line": 2, "character": 4}
+        }}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {
+            "textDocument": {"uri": b_uri},
+            "position": {"line": 2, "character": 4}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "exit"}),
+    ];
+    let responses = lsp(&messages);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        response(&responses, 2)["contents"]["value"],
+        json!("Int"),
+        "hover in the first document was answered from the second: {responses:?}"
+    );
+    assert_eq!(response(&responses, 3)["contents"]["value"], json!("Str"));
+}

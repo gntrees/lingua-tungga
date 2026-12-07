@@ -540,7 +540,10 @@ impl<'a> Emitter<'a> {
                 let value_ty = if generic_names.is_empty() {
                     applied.clone()
                 } else {
-                    format!("{target}<never>")
+                    // `never` fits every parameter; a generic enum may declare
+                    // more than one.
+                    let never_args = vec!["never"; generic_names.len()].join(", ");
+                    format!("{target}<{never_args}>")
                 };
                 out.push_str(&format!(
                     "  {}: {{ tag: {}, values: [], __lt_meta: {}_variant.{} }} as {value_ty},\n",
@@ -976,146 +979,81 @@ impl<'a> Emitter<'a> {
             scrutinee, arms, ..
         } = expr
         else {
-            unreachable!("match_stmt expects a `match`")
+            unreachable!("match_stmt expects `match`")
         };
         let pad = indent(level);
         let scrutinee_frag = self.expr(scrutinee, level);
         let binding = self.temp("match");
+        let done = self.temp("matched");
         let mut lines = scrutinee_frag.prelude;
         lines.push(format!("{pad}const {binding} = {};", scrutinee_frag.code));
-        // A struct scrutinee has no tag: arms are plain guards.
-        if !arms
-            .iter()
-            .any(|arm| matches!(arm.pattern, IrPattern::Variant { .. }))
-        {
-            let done = self.temp("matched");
-            lines.push(format!("{pad}let {done} = false;"));
-            let needs_break = !matches!(tail, Tail::Return);
-            for arm in arms {
-                let depth = pattern_depth(&arm.pattern);
-                let guard_level = level + 1 + usize::from(arm.guard.is_some());
-                let body_level = guard_level + depth;
-                let mut core = self.block_lines(&arm.body, body_level, tail);
-                if needs_break {
-                    core.push(format!("{}{done} = true;", indent(body_level)));
-                }
-                if let Some(guard) = &arm.guard {
-                    let frag = self.expr(guard, guard_level - 1);
-                    let mut wrapped = frag.prelude;
-                    wrapped.push(format!("{}if ({}) {{", indent(guard_level), frag.code));
-                    wrapped.extend(core);
-                    wrapped.push(format!("{}}}", indent(guard_level)));
-                    core = wrapped;
-                }
-                let mut inner = core;
-                // Struct/binding arms only; recurse from the outermost field.
-                inner = self.pattern_block(&arm.pattern, &binding, level + 1, inner);
-                lines.push(format!("{pad}if (!{done}) {{"));
-                lines.extend(inner);
-                lines.push(format!("{pad}}}"));
-            }
-            lines.push(format!("{pad}if (!{done}) {{"));
-            lines.push(format!(
-                "{}throw new Error(\"unreachable\");",
-                indent(level + 1)
-            ));
-            lines.push(format!("{pad}}}"));
-            if matches!(tail, Tail::Return) {
-                lines.push(format!("{pad}throw new Error(\"unreachable\");"));
-            }
-            return lines;
-        }
-        lines.push(format!("{pad}switch ({binding}.tag) {{"));
+        // Arms are tried in order behind a "matched" flag. A `switch` cannot
+        // express this: a guard-false arm would fall through into a case with
+        // a different tag and run the wrong body.
+        lines.push(format!("{pad}let {done} = false;"));
+        let needs_done = !matches!(tail, Tail::Return);
 
-        let needs_break = !matches!(tail, Tail::Return);
-        let mut catch_all = false;
         for arm in arms {
+            let depth = pattern_depth(&arm.pattern);
+            let guard_level = level + 1 + usize::from(arm.guard.is_some());
+            let body_level = guard_level + depth;
+            let mut core = self.block_lines(&arm.body, body_level, tail);
+            if needs_done {
+                core.push(format!("{}{done} = true;", indent(body_level)));
+            }
+            if let Some(guard) = &arm.guard {
+                let frag = self.expr(guard, guard_level - 1);
+                let mut wrapped = frag.prelude;
+                wrapped.push(format!("{}if ({}) {{", indent(guard_level), frag.code));
+                wrapped.extend(core);
+                wrapped.push(format!("{}}}", indent(guard_level)));
+                core = wrapped;
+            }
+            let mut inner = core;
             match &arm.pattern {
-                IrPattern::Variant { variant, args } => {
-                    lines.push(format!("{pad}  case {}: {{", quote(variant)));
-                    let depth = args.iter().map(pattern_depth).max().unwrap_or(0);
-                    let guard_level = level + 2 + depth;
-                    let body_level = guard_level + usize::from(arm.guard.is_some());
-                    let mut core = self.block_lines(&arm.body, body_level, tail);
-                    if needs_break {
-                        core.push(format!("{}break;", indent(body_level)));
-                    }
-                    if let Some(guard) = &arm.guard {
-                        let frag = self.expr(guard, guard_level);
-                        let mut wrapped = frag.prelude;
-                        wrapped.push(format!("{}if ({}) {{", indent(guard_level), frag.code));
-                        wrapped.extend(core);
-                        wrapped.push(format!("{}}}", indent(guard_level)));
-                        core = wrapped;
-                    }
-                    let mut inner = core;
+                IrPattern::Variant { args, .. } => {
                     for index in (0..args.len()).rev() {
                         inner = self.pattern_block(
                             &args[index],
                             &format!("{binding}.values[{index}]"),
-                            level + 2,
+                            level + 1,
                             inner,
                         );
                     }
-                    lines.extend(inner);
-                    // No `break` outside the guard: an inner pattern that does not
-                    // match falls through to the next case.
-                    lines.push(format!("{pad}  }}"));
                 }
-                IrPattern::Binding { name, ty } => {
-                    catch_all = true;
-                    lines.push(format!("{pad}  default: {{"));
-                    lines.push(format!(
-                        "{pad}    const {}: {} = {binding};",
-                        camel(name),
-                        self.type_ref(ty)
-                    ));
-                    let body_level = level + 2 + usize::from(arm.guard.is_some());
-                    let mut core = self.block_lines(&arm.body, body_level, tail);
-                    if needs_break {
-                        core.push(format!("{}break;", indent(body_level)));
-                    }
-                    if let Some(guard) = &arm.guard {
-                        let frag = self.expr(guard, level + 2);
-                        lines.extend(frag.prelude);
-                        lines.push(format!("{pad}    if ({}) {{", frag.code));
-                        core = {
-                            let mut wrapped = core;
-                            wrapped.push(format!("{pad}    }}"));
-                            wrapped
-                        };
-                    }
-                    lines.extend(core);
-                    lines.push(format!("{pad}  }}"));
+                IrPattern::Struct { .. } => {
+                    inner = self.pattern_block(&arm.pattern, &binding, level + 1, inner);
                 }
-                IrPattern::Struct { .. } => {}
-                IrPattern::Wildcard => {
-                    catch_all = true;
-                    lines.push(format!("{pad}  default: {{"));
-                    let body_level = level + 2 + usize::from(arm.guard.is_some());
-                    let mut core = self.block_lines(&arm.body, body_level, tail);
-                    if needs_break {
-                        core.push(format!("{}break;", indent(body_level)));
-                    }
-                    if let Some(guard) = &arm.guard {
-                        let frag = self.expr(guard, level + 2);
-                        lines.extend(frag.prelude);
-                        lines.push(format!("{pad}    if ({}) {{", frag.code));
-                        core.push(format!("{pad}    }}"));
-                    }
-                    lines.extend(core);
-                    lines.push(format!("{pad}  }}"));
-                }
+                IrPattern::Binding { .. } | IrPattern::Wildcard => {}
             }
+            let condition = match &arm.pattern {
+                IrPattern::Variant { variant, .. } => {
+                    format!("!{done} && {binding}.tag === {}", quote(variant))
+                }
+                _ => format!("!{done}"),
+            };
+            lines.push(format!("{pad}if ({condition}) {{"));
+            if let IrPattern::Binding { name, ty } = &arm.pattern {
+                lines.push(format!(
+                    "{}const {}: {} = {binding};",
+                    indent(level + 1),
+                    camel(name),
+                    self.type_ref(ty)
+                ));
+            }
+            lines.extend(inner);
+            lines.push(format!("{pad}}}"));
         }
 
-        if !catch_all {
-            lines.push(format!(
-                "{pad}  default:\n{pad}    throw new Error(\"unreachable\");"
-            ));
-        }
-
+        lines.push(format!("{pad}if (!{done}) {{"));
+        lines.push(format!(
+            "{}throw new Error(\"unreachable\");",
+            indent(level + 1)
+        ));
         lines.push(format!("{pad}}}"));
+        if matches!(tail, Tail::Return) {
+            lines.push(format!("{pad}throw new Error(\"unreachable\");"));
+        }
         lines
     }
 
@@ -1618,7 +1556,9 @@ impl<'a> Emitter<'a> {
             IrExpr::If { ty, .. } => {
                 let target = self.temp("if");
                 let pad = indent(level);
-                let mut prelude = vec![format!("{pad}let {target}: {};", self.type_ref(ty))];
+                // The arm chain ends in a throw, so tsc cannot prove the
+                // assignment; the definite-assignment assertion states it.
+                let mut prelude = vec![format!("{pad}let {target}!: {};", self.type_ref(ty))];
                 prelude.extend(self.if_stmt(expr, level, &Tail::Assign(target.clone())));
                 Frag {
                     prelude,
@@ -1628,7 +1568,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Match { ty, .. } => {
                 let target = self.temp("match");
                 let pad = indent(level);
-                let mut prelude = vec![format!("{pad}let {target}: {};", self.type_ref(ty))];
+                let mut prelude = vec![format!("{pad}let {target}!: {};", self.type_ref(ty))];
                 prelude.extend(self.match_stmt(expr, level, &Tail::Assign(target.clone())));
                 Frag {
                     prelude,
@@ -1636,6 +1576,35 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Bin { op, lhs, rhs, ty } => {
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let left = self.expr(lhs, level);
+                    let right = self.expr(rhs, level + 1);
+                    if right.prelude.is_empty() {
+                        let mut prelude = left.prelude;
+                        prelude.extend(right.prelude);
+                        let code = self.binary(*op, &left.code, &right.code, ty);
+                        return Frag { prelude, code };
+                    }
+                    let is_and = matches!(op, BinOp::And);
+                    let temp = self.temp(if is_and { "and" } else { "or" });
+                    let pad = indent(level);
+                    let inner = indent(level + 1);
+                    let mut prelude = left.prelude;
+                    if is_and {
+                        prelude.push(format!("{pad}let {temp} = false;"));
+                        prelude.push(format!("{pad}if ({}) {{", left.code));
+                    } else {
+                        prelude.push(format!("{pad}let {temp} = {};", left.code));
+                        prelude.push(format!("{pad}if (!{temp}) {{"));
+                    }
+                    prelude.extend(right.prelude);
+                    prelude.push(format!("{inner}{temp} = {};", right.code));
+                    prelude.push(format!("{pad}}}"));
+                    return Frag {
+                        prelude,
+                        code: temp,
+                    };
+                }
                 let left = self.expr(lhs, level);
                 let right = self.expr(rhs, level);
                 let mut prelude = left.prelude;

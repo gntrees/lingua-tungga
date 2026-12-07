@@ -1886,13 +1886,17 @@ impl<'a> Emitter<'a> {
                 let mut prelude = frag.prelude;
                 let temp = self.temp("try");
                 let pad = indent(level);
-                let error_tag = match source_ty {
-                    Ty::Option(_) => "none",
-                    _ => "err",
-                };
+                let option = matches!(source_ty, Ty::Option(_));
+                let error_tag = if option { "none" } else { "err" };
                 prelude.push(format!("{pad}{temp} = {}", frag.code));
                 prelude.push(format!("{pad}if {temp}.tag == {}:", quote(error_tag)));
-                prelude.push(format!("{}return {temp}", indent(level + 1)));
+                if option {
+                    // The function may return `Opt` of another element type;
+                    // `None` carries no value, so return the shared empty one.
+                    prelude.push(format!("{}return _lt.None_()", indent(level + 1)));
+                } else {
+                    prelude.push(format!("{}return {temp}", indent(level + 1)));
+                }
                 Frag {
                     prelude,
                     code: format!("{temp}.values[0]"),

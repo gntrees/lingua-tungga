@@ -184,7 +184,14 @@ fn run() -> Result<Int, Str> {
     let files = emit(&[("main.lt", src)], "main.lt", false);
     let main = find(&files, "gen/main.py");
     assert!(main.contains("if __try1.tag == \"none\":"), "{main}");
-    assert!(main.contains("return __try1"), "{main}");
+    // `Option` carries no error payload, so the early return is the shared
+    // empty value; a `Result` returns the whole variant.
+    assert!(main.contains("return _lt.None_()"), "{main}");
+    assert_eq!(
+        main.matches("return __try").count(),
+        1,
+        "only a Result early-return carries its payload: {main}"
+    );
     assert!(main.contains(".tag == \"err\":"), "{main}");
     assert!(main.contains(".values[0]"), "{main}");
 }

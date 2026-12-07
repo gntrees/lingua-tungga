@@ -50,7 +50,10 @@ pub fn run() -> i32 {
     // write its diagnostics without deadlocking against the main loop.
     let mut out = std::io::stdout();
     let mut docs: HashMap<String, String> = HashMap::new();
-    let mut last: Option<(String, CheckOutput)> = None;
+    // One completed check per document: a request must read the analysis of
+    // its own `textDocument.uri`, not whichever file finished last.
+    let mut analyses: HashMap<String, CheckOutput> = HashMap::new();
+    let mut last_path: Option<String> = None;
     let mut generations: HashMap<String, u32> = HashMap::new();
     let results: Results = Arc::new(Mutex::new(HashMap::new()));
     let (sender, receiver) = mpsc::channel::<Message>();
@@ -60,7 +63,7 @@ pub fn run() -> i32 {
     };
 
     while let Some(message) = read_message(&mut reader) {
-        drain_results(&results, &generations, &mut last);
+        drain_results(&results, &generations, &mut analyses, &mut last_path);
         let Ok(request) = serde_json::from_slice::<Value>(&message) else {
             continue;
         };
@@ -118,47 +121,57 @@ pub fn run() -> i32 {
                         json!({"uri": target, "diagnostics": items}),
                     );
                 }
-                last = Some((path, output));
+                last_path = Some(path.clone());
+                analyses.insert(path, output);
             }
             "textDocument/hover" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        let offset = offset_at(&text, line, character);
-                        match hover(output, path, offset) {
-                            Some(ty) => json!({
-                                "contents": {"kind": "plaintext", "value": ty}
-                            }),
-                            None => Value::Null,
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            let offset = offset_at(&text, line, character);
+                            match hover(output, &path, offset) {
+                                Some(ty) => json!({
+                                    "contents": {"kind": "plaintext", "value": ty}
+                                }),
+                                None => Value::Null,
+                            }
                         }
-                    }
+                        None => Value::Null,
+                    },
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
             }
             "textDocument/definition" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        let offset = offset_at(&text, line, character);
-                        match definition(output, path, &text, offset) {
-                            Some((file, line, col)) => json!({
-                                "uri": uri(&file),
-                                "range": range(line, col)
-                            }),
-                            None => Value::Null,
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            let offset = offset_at(&text, line, character);
+                            match definition(output, &path, &text, offset) {
+                                Some((file, line, col)) => json!({
+                                    "uri": uri(&file),
+                                    "range": range(line, col)
+                                }),
+                                None => Value::Null,
+                            }
                         }
-                    }
+                        None => Value::Null,
+                    },
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
             }
             "textDocument/completion" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        completions(output, path, &text, offset_at(&text, line, character))
-                    }
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            completions(output, &path, &text, offset_at(&text, line, character))
+                        }
+                        None => Vec::new(),
+                    },
                     _ => Vec::new(),
                 };
                 reply(
@@ -168,21 +181,27 @@ pub fn run() -> i32 {
                 );
             }
             "textDocument/signatureHelp" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        signature_help(output, path, &text, offset_at(&text, line, character))
-                    }
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            signature_help(output, &path, &text, offset_at(&text, line, character))
+                        }
+                        None => Value::Null,
+                    },
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
             }
             "textDocument/references" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        references(output, path, &text, offset_at(&text, line, character))
-                    }
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            references(output, &path, &text, offset_at(&text, line, character))
+                        }
+                        None => Vec::new(),
+                    },
                     _ => Vec::new(),
                 };
                 reply(&mut out, id, json!(result));
@@ -193,27 +212,34 @@ pub fn run() -> i32 {
                     .and_then(|params| params.get("query"))
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let result = match &last {
-                    Some((_, output)) => workspace_symbols(output, query),
-                    None => Vec::new(),
+                let result = match last_path.as_ref().and_then(|path| analyses.get(path)) {
+                    Some(output) => workspace_symbols(output, query),
+                    None => analyses
+                        .values()
+                        .next()
+                        .map(|output| workspace_symbols(output, query))
+                        .unwrap_or_default(),
                 };
                 reply(&mut out, id, json!(result));
             }
             "textDocument/documentHighlight" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        let offset = offset_at(&text, line, character);
-                        highlights(output, path, &text, offset)
-                    }
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            let offset = offset_at(&text, line, character);
+                            highlights(output, &path, &text, offset)
+                        }
+                        None => Vec::new(),
+                    },
                     _ => Vec::new(),
                 };
                 reply(&mut out, id, json!(result));
             }
             "textDocument/formatting" => {
-                let result = match &last {
-                    Some((path, _)) => docs
-                        .get(path)
+                let result = match request_path(&request) {
+                    Some(path) => docs
+                        .get(&path)
                         .map(|text| formatting_edits(text))
                         .unwrap_or_default(),
                     None => Vec::new(),
@@ -221,25 +247,31 @@ pub fn run() -> i32 {
                 reply(&mut out, id, json!(result));
             }
             "textDocument/documentSymbol" => {
-                let result = match &last {
-                    Some((path, output)) => symbols(output, path),
+                let result = match request_path(&request) {
+                    Some(path) => match analyses.get(&path) {
+                        Some(output) => symbols(output, &path),
+                        None => Vec::new(),
+                    },
                     None => Vec::new(),
                 };
                 reply(&mut out, id, json!(result));
             }
             "textDocument/prepareRename" => {
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        let offset = offset_at(&text, line, character);
-                        match rename_target(output, path, &text, offset) {
-                            Some(target) => json!({
-                                "range": span_range(&text, cursor_span(&text, offset)),
-                                "placeholder": target.name
-                            }),
-                            None => Value::Null,
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            let offset = offset_at(&text, line, character);
+                            match rename_target(output, &path, &text, offset) {
+                                Some(target) => json!({
+                                    "range": span_range(&text, cursor_span(&text, offset)),
+                                    "placeholder": target.name
+                                }),
+                                None => Value::Null,
+                            }
                         }
-                    }
+                        None => Value::Null,
+                    },
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
@@ -250,41 +282,50 @@ pub fn run() -> i32 {
                     .and_then(|params| params.get("newName"))
                     .and_then(Value::as_str)
                     .unwrap_or_default();
-                let result = match (&last, position(&request)) {
-                    (Some((path, output)), Some((line, character))) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        let offset = offset_at(&text, line, character);
-                        match rename_target(output, path, &text, offset) {
-                            Some(target) => match rename_edits(output, &target, new_name) {
-                                Ok(edit) => {
-                                    reply(&mut out, id, edit);
-                                    continue;
-                                }
-                                Err(message) => {
-                                    error(&mut out, id, -32602, &message);
-                                    continue;
-                                }
-                            },
-                            None => Value::Null,
+                let result = match (request_path(&request), position(&request)) {
+                    (Some(path), Some((line, character))) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            let offset = offset_at(&text, line, character);
+                            match rename_target(output, &path, &text, offset) {
+                                Some(target) => match rename_edits(output, &target, new_name) {
+                                    Ok(edit) => {
+                                        reply(&mut out, id, edit);
+                                        continue;
+                                    }
+                                    Err(message) => {
+                                        error(&mut out, id, -32602, &message);
+                                        continue;
+                                    }
+                                },
+                                None => Value::Null,
+                            }
                         }
-                    }
+                        None => Value::Null,
+                    },
                     _ => Value::Null,
                 };
                 reply(&mut out, id, result);
             }
             "textDocument/documentLink" => {
-                let result = match &last {
-                    Some((path, output)) => document_links(output, path),
+                let result = match request_path(&request) {
+                    Some(path) => match analyses.get(&path) {
+                        Some(output) => document_links(output, &path),
+                        None => Vec::new(),
+                    },
                     None => Vec::new(),
                 };
                 reply(&mut out, id, json!(result));
             }
             "textDocument/codeAction" => {
-                let result = match (&last, position_of(&request)) {
-                    (Some((path, output)), Some(_)) => {
-                        let text = docs.get(path).cloned().unwrap_or_default();
-                        code_actions(output, path, &text, &request)
-                    }
+                let result = match (request_path(&request), position_of(&request)) {
+                    (Some(path), Some(_)) => match analyses.get(&path) {
+                        Some(output) => {
+                            let text = docs.get(&path).cloned().unwrap_or_default();
+                            code_actions(output, &path, &text, &request)
+                        }
+                        None => Vec::new(),
+                    },
                     _ => Vec::new(),
                 };
                 reply(&mut out, id, json!(result));
@@ -378,6 +419,16 @@ fn document(request: &Value) -> Option<(String, String)> {
         .or_else(|| params.get("text").and_then(Value::as_str))
         .or_else(|| params.get("contentChanges")?.get(0)?.get("text")?.as_str())?;
     Some((path_of(uri), text.to_string()))
+}
+
+/// The document a request is about, as a filesystem path.
+fn request_path(request: &Value) -> Option<String> {
+    let uri = request
+        .get("params")?
+        .get("textDocument")?
+        .get("uri")?
+        .as_str()?;
+    Some(path_of(uri))
 }
 
 fn position(request: &Value) -> Option<(u32, u32)> {
@@ -1774,7 +1825,8 @@ fn publish(job: Job, results: &Results) {
 fn drain_results(
     results: &Results,
     generations: &HashMap<String, u32>,
-    last: &mut Option<(String, CheckOutput)>,
+    analyses: &mut HashMap<String, CheckOutput>,
+    last_path: &mut Option<String>,
 ) {
     let Ok(mut map) = results.lock() else {
         return;
@@ -1784,7 +1836,8 @@ fn drain_results(
             continue;
         }
         if let Ok(output) = Arc::try_unwrap(output) {
-            *last = Some((path, output));
+            *last_path = Some(path.clone());
+            analyses.insert(path, output);
         }
     }
 }

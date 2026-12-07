@@ -185,3 +185,116 @@ package audit_2026_12 {
     expect.eq(nested_callback([10, 20]), [11, 21])
   }
 }
+
+package ts2 {
+  export fn count(xs: List<Option<Int>>) -> Int {
+    let mut total = 0
+    for x in xs {
+      match x {
+        Some(v) => {
+          if v == 0 {
+            break
+          }
+          total = total + v
+        }
+        None => {
+          total = total + 1
+        }
+      }
+    }
+    total
+  }
+
+  test "break inside a match arm exits the loop" {
+    expect.eq(count([Some(1), Some(0), Some(2)]), 1)
+  }
+}
+
+package ts3 {
+  enum Pair<A, B> {
+    Both(A, B)
+    Empty
+  }
+
+  export fn empty() -> Pair<Int, Str> {
+    Pair.Empty
+  }
+
+  test "nullary variant of a two-parameter enum" {
+    match empty() {
+      Pair.Empty => expect.eq(true, true)
+      Pair.Both(_, _) => expect.eq(true, false)
+    }
+  }
+}
+
+package ts15 {
+  export fn guard(flag: Bool, o: Option<Int>) -> Option<Bool> {
+    Some(flag && o? == 1)
+  }
+
+  test "right operand of && is lazy" {
+    expect.eq(guard(false, None), Some(false))
+  }
+}
+
+package ts16 {
+  enum V {
+    Int(Int)
+    Other
+  }
+
+  export fn pick(v: V) -> Int {
+    match v {
+      V.Int(i) if i > 100 => 7
+      V.Other => 0
+      _ => 100
+    }
+  }
+
+  test "guard-false arm does not run another tag's body" {
+    expect.eq(pick(V.Int(5)), 100)
+    expect.eq(pick(V.Int(500)), 7)
+    expect.eq(pick(V.Other), 0)
+  }
+}
+
+package ts16b {
+  enum V {
+    Int(Int)
+    Other
+  }
+
+  export fn expr_pick(v: V) -> Int {
+    let y = match v {
+      V.Int(i) if i > 100 => 7
+      _ => 100
+    }
+    y
+  }
+
+  test "match expression with a guard" {
+    expect.eq(expr_pick(V.Int(5)), 100)
+    expect.eq(expr_pick(V.Int(500)), 7)
+  }
+}
+
+package ts16exact {
+  enum E {
+    A(Int)
+    B
+  }
+
+  fn f(e: E) -> Int {
+    match e {
+      E.A(n) if n > 5 => 1
+      _ => 100
+    }
+  }
+
+  test "guard false then default" {
+    expect.eq(f(E.A(1)), 100)
+    expect.eq(f(E.A(9)), 1)
+    expect.eq(f(E.B), 100)
+  }
+}
