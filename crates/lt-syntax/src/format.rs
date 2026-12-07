@@ -39,7 +39,11 @@ pub fn format_file_with_comments(
     comments: &[Span],
 ) -> Result<String, CommentError> {
     let attachment = Attachment::build(file, src, comments)?;
-    Ok(Formatter { attachment }.file(file))
+    Ok(Formatter {
+        attachment,
+        src: Some(src),
+    }
+    .file(file))
 }
 
 struct Container {
@@ -450,11 +454,14 @@ impl ImportBlocks {
 }
 
 #[derive(Default)]
-struct Formatter {
+struct Formatter<'a> {
     attachment: Attachment,
+    /// Present when formatting from source, so blank lines between statements
+    /// can be kept. `format_file` has no source and cannot see them.
+    src: Option<&'a str>,
 }
 
-impl Formatter {
+impl Formatter<'_> {
     fn comments(&self, out: &mut String, start: usize, level: usize) {
         self.comments_between(out, start, level, None, None);
     }
@@ -804,17 +811,52 @@ impl Formatter {
     }
 
     fn block(&self, block: &Block, indent: usize) -> String {
+        let has_trailing = self
+            .attachment
+            .trailing
+            .get(&block.span.end)
+            .is_some_and(|comments| !comments.is_empty());
+        if block.stmts.is_empty() && !has_trailing {
+            return "{}".to_string();
+        }
         let mut out = String::from("{\n");
+        let mut previous_end: Option<usize> = None;
         for stmt in &block.stmts {
+            if previous_end.is_some_and(|end| self.blank_line_between(end, stmt.span().start)) {
+                out.push('\n');
+            }
             self.comments(&mut out, stmt.span().start, indent + 1);
             out.push_str(&pad(indent + 1));
             out.push_str(&self.stmt_text(stmt, indent + 1));
             out.push('\n');
+            previous_end = Some(stmt.span().end);
         }
         self.trailing(&mut out, block.span.end, indent + 1);
         out.push_str(&pad(indent));
         out.push('}');
         out
+    }
+
+    /// Did the source keep a blank line between two statements? A blank line
+    /// collapses to one, and excess blank lines are already ignored because
+    /// this only asks whether one exists.
+    fn blank_line_between(&self, start: usize, end: usize) -> bool {
+        let Some(src) = self.src else {
+            return false;
+        };
+        let end = end.min(src.len());
+        let start = start.min(end);
+        let mut lines = src[start..end].split('\n');
+        // The first piece is the rest of the previous statement's line.
+        lines.next();
+        let mut previous = None;
+        for line in lines {
+            if previous.is_some_and(|line: &str| line.trim().is_empty()) {
+                return true;
+            }
+            previous = Some(line);
+        }
+        false
     }
 
     fn stmt_text(&self, stmt: &Stmt, indent: usize) -> String {
@@ -1275,6 +1317,9 @@ fn pattern_text(pattern: &Pattern) -> String {
         Pattern::Wildcard { .. } => "_".to_string(),
         Pattern::NoneLit { .. } => "None".to_string(),
         Pattern::Struct { path, fields, .. } => {
+            if fields.is_empty() {
+                return format!("{} {{}}", path.join("."));
+            }
             let rendered: Vec<String> = fields
                 .iter()
                 .map(|(field, pattern)| match pattern {

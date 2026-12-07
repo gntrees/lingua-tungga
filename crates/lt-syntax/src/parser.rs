@@ -267,15 +267,28 @@ impl<'a> Parser<'a> {
             .is_none_or(|text| text.trim().is_empty())
     }
 
+    /// The 1-based line and column of a byte offset in the source.
+    fn position(&self, offset: usize) -> (u32, u32) {
+        let offset = offset.min(self.src.len());
+        let before = &self.src[..offset];
+        let line = before.matches('\n').count() as u32 + 1;
+        let rest = before.rsplit_once('\n').map_or(before, |(_, rest)| rest);
+        (line, rest.chars().count() as u32 + 1)
+    }
+
     // ------------------------------------------------------------- file
 
     fn parse_file(&mut self) -> File {
         let mut imports = Vec::new();
+        let mut last_import_line: Option<u32> = None;
         while self.at(&TokenKind::Import)
             || (self.at(&TokenKind::Export) && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
         {
             let before = self.pos;
-            let mut parsed = self.parse_import();
+            let mut parsed = self.parse_import(last_import_line);
+            if !parsed.is_empty() {
+                last_import_line = Some(self.last_end_line);
+            }
             imports.append(&mut parsed);
             if self.at_eof() {
                 break;
@@ -334,7 +347,7 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn parse_import(&mut self) -> Vec<ImportDecl> {
+    fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
         let export = self.eat(&TokenKind::Export);
         let export_start = export.as_ref().map(|token| token.span.start);
         if self.expect(TokenKind::Import, "").is_none() {
@@ -350,7 +363,7 @@ impl<'a> Parser<'a> {
                 return Vec::new();
             }
             return self
-                .parse_import_entry(None, None, true, export_start)
+                .parse_import_entry(None, previous_line, true, export_start)
                 .into_iter()
                 .collect();
         }
@@ -360,7 +373,7 @@ impl<'a> Parser<'a> {
             let group = self.next_group;
             self.next_group += 1;
             let mut out = Vec::new();
-            let mut last_line: Option<u32> = None;
+            let mut last_line = previous_line;
             while !self.at(&TokenKind::RParen) && !self.at_eof() {
                 let before = self.pos;
                 match self.parse_import_entry(Some(group), last_line, false, None) {
@@ -398,7 +411,7 @@ impl<'a> Parser<'a> {
             return out;
         }
 
-        self.parse_import_entry(None, None, false, None)
+        self.parse_import_entry(None, previous_line, false, None)
             .into_iter()
             .collect()
     }
@@ -566,6 +579,7 @@ impl<'a> Parser<'a> {
 
         let mut imports = Vec::new();
         let mut items = Vec::new();
+        let mut last_import_line: Option<u32> = None;
         loop {
             if self.at(&TokenKind::RBrace) {
                 self.bump();
@@ -581,7 +595,11 @@ impl<'a> Parser<'a> {
                 || (self.at(&TokenKind::Export)
                     && same_kind(&self.peek_at(1).kind, &TokenKind::Import));
             if is_import {
-                imports.extend(self.parse_import());
+                let parsed = self.parse_import(last_import_line);
+                if !parsed.is_empty() {
+                    last_import_line = Some(self.last_end_line);
+                }
+                imports.extend(parsed);
             } else if let Some(item) = self.parse_package_item() {
                 items.push(item);
             }
@@ -978,7 +996,7 @@ impl<'a> Parser<'a> {
                 span: Span::new(fn_token.span.start, self.last_end),
             });
         }
-        let (first, fspan) = self.expect_ident("as a type name")?;
+        let (first, fspan) = self.expect_soft_name("as a type name")?;
         let mut path = vec![first];
         while self.eat(&TokenKind::Dot).is_some() {
             let (segment, _) = self.expect_ident("after `.` in a type path")?;
@@ -1009,7 +1027,7 @@ impl<'a> Parser<'a> {
             }
             self.bump();
             let raw = token.span.text(self.src);
-            match raw.parse::<u64>() {
+            match raw.replace('_', "").parse::<u64>() {
                 Ok(0) => self.error(
                     "an array length must be at least 1".to_string(),
                     token.span,
@@ -1804,9 +1822,23 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Parse `{ expression }` inside a JSX attribute or child. The brace is not
+    /// tracked by `bump`, so raise `bracket_depth` by hand: a continuation on
+    /// the next line inside the braces belongs to the same expression, exactly
+    /// as inside `(` or a template interpolation.
+    fn parse_braced_expr(&mut self, ctx: &str) -> Option<Expr> {
+        self.expect(TokenKind::LBrace, "to start an expression")?;
+        self.bracket_depth += 1;
+        let expr = self.parse_expr();
+        self.bracket_depth -= 1;
+        let expr = expr?;
+        self.expect(TokenKind::RBrace, ctx)?;
+        Some(expr)
+    }
+
     fn parse_jsx(&mut self) -> Option<JsxElement> {
         let open = self.expect(TokenKind::JsxTagOpen, "to start a JSX element")?;
-        let mut path = vec![self.expect_ident("as JSX tag name")?.0];
+        let mut path = vec![self.expect_soft_name("as JSX tag name")?.0];
         while self.eat(&TokenKind::Dot).is_some() {
             path.push(self.expect_ident("after `.` in a JSX tag")?.0);
         }
@@ -1840,12 +1872,9 @@ impl<'a> Parser<'a> {
                     self.bump();
                     JsxAttrValue::Str(value)
                 }
-                TokenKind::LBrace => {
-                    self.bump();
-                    let expr = self.parse_expr()?;
-                    self.expect(TokenKind::RBrace, "to close a JSX attribute expression")?;
-                    JsxAttrValue::Expr(expr)
-                }
+                TokenKind::LBrace => JsxAttrValue::Expr(
+                    self.parse_braced_expr("to close a JSX attribute expression")?,
+                ),
                 _ => {
                     self.error(
                         format!(
@@ -1877,9 +1906,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 TokenKind::LBrace => {
-                    self.bump();
-                    let expr = self.parse_expr()?;
-                    self.expect(TokenKind::RBrace, "to close a JSX child expression")?;
+                    let expr = self.parse_braced_expr("to close a JSX child expression")?;
                     children.push(JsxChild::Expr(expr));
                 }
                 TokenKind::JsxTagOpen => {
@@ -1893,6 +1920,7 @@ impl<'a> Parser<'a> {
                         close_path.push(self.expect_ident("after `.` in a JSX closing tag")?.0);
                     }
                     if close_path != path {
+                        let (line, col) = self.position(cspan.start);
                         self.error(
                             format!(
                                 "JSX closing tag `{}` does not match opening tag `{}`",
@@ -1900,8 +1928,8 @@ impl<'a> Parser<'a> {
                                 path.join(".")
                             ),
                             cspan,
-                            token.line,
-                            token.col,
+                            line,
+                            col,
                         );
                     }
                     self.expect(TokenKind::JsxTagEnd, "to close a JSX tag")?;

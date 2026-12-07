@@ -582,3 +582,79 @@ package a {
     assert_eq!(once, src);
     assert_eq!(once, fmt_comments(&once));
 }
+
+#[test]
+fn a_blank_line_between_single_imports_is_kept() {
+    let src = "import b\n\nimport a\n\npackage c { let x: Int = 1 }\n";
+    let expected = "\
+import b
+
+import a
+
+package c {
+  let x: Int = 1
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn empty_function_test_and_control_bodies_are_compact() {
+    let src = "\
+package a {
+  fn f() {}
+
+  test \"t\" {}
+
+  fn g(x: Int) {
+    if x > 0 {} else {}
+    for i in [1] {}
+    while false {}
+    let h = fn() => {}
+    h()
+  }
+}
+";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}
+
+#[test]
+fn one_blank_line_between_statements_is_kept() {
+    let src = "package a {\n  fn f() {\n    let x = 1\n\n\n    let y = 2\n  }\n}\n";
+    let expected = "package a {\n  fn f() {\n    let x = 1\n\n    let y = 2\n  }\n}\n";
+    let once = fmt_comments(src);
+    assert_eq!(once, expected);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn a_comment_on_the_line_after_a_statement_gains_no_blank_line() {
+    let src = "\
+package a {
+  fn f() {
+    let x = 1
+    // c
+    let y = 2
+  }
+}
+";
+    assert_eq!(fmt_comments(src), src);
+}
+
+#[test]
+fn empty_struct_patterns_are_compact() {
+    let src = "package a {\n  fn f(x: P) {\n    match x {\n      P { } => None\n    }\n  }\n}\n";
+    let expected = "\
+package a {
+  fn f(x: P) {
+    match x {
+      P {} => None
+    }
+  }
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
