@@ -373,6 +373,16 @@ impl<'a> Ctx<'a> {
         };
         let head = meta_signature(kind, &ctype, name);
         match (&node.kind, kind) {
+            (NodeKind::Struct { .. }, MetaKind::Disp) => {
+                if let Some(symbol) = self.display_override(&node.ty) {
+                    // `to_string` replaces the generated `Type(field: …)`.
+                    return format!("{head} {{ return {symbol}(a); }}\n");
+                }
+                let NodeKind::Struct { fields } = &node.kind else {
+                    unreachable!("matched a struct")
+                };
+                self.struct_meta(&ctype, &display_name, fields, kind, &head)
+            }
             (NodeKind::Struct { fields }, _) => {
                 self.struct_meta(&ctype, &display_name, fields, kind, &head)
             }
@@ -447,6 +457,25 @@ impl<'a> Ctx<'a> {
                 unsupported_meta(kind, &ctype, name)
             }
         }
+    }
+
+    /// The C symbol of a `to_string` receiver override on this struct, if any.
+    fn display_override(&self, ty: &Ty) -> Option<String> {
+        let Ty::Named(name, _) = ty else {
+            return None;
+        };
+        let function = self.program.modules[name.module]
+            .functions
+            .iter()
+            .find(|function| {
+                function.name == "to_string"
+                    && function.is_receiver
+                    && matches!(
+                        function.params.first().map(|param| &param.ty),
+                        Some(Ty::Named(owner, _)) if owner.name == name.name
+                    )
+            })?;
+        Some(self.function_symbol(name.module, function))
     }
 
     fn struct_meta(

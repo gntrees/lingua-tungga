@@ -33,6 +33,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             temps: 0,
             lambda_floors: Vec::new(),
             captures: Vec::new(),
+            capture_stmts: Vec::new(),
             pending: Vec::new(),
             bound_names: Vec::new(),
         };
@@ -98,6 +99,41 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
     }
 }
 
+/// Collect the type parameters of `declared` from a concrete `actual` type.
+fn unify_ty(declared: &Ty, actual: &Ty, subst: &mut HashMap<String, Ty>) {
+    if matches!(actual, Ty::Error) {
+        return;
+    }
+    match (declared, actual) {
+        (Ty::Generic(name), ty) => {
+            subst.entry(name.clone()).or_insert_with(|| ty.clone());
+        }
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::Dict(a), Ty::Dict(b)) => unify_ty(a, b, subst),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+            unify_ty(ak, bk, subst);
+            unify_ty(av, bv, subst);
+        }
+        (Ty::Array(a, da), Ty::Array(b, db)) if da == db => unify_ty(a, b, subst),
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br))
+            if ap.len() == bp.len() =>
+        {
+            for (a, b) in ap.iter().zip(bp.iter()) {
+                unify_ty(a, b, subst);
+            }
+            unify_ty(ar, br, subst);
+        }
+        (Ty::Named(a, aa), Ty::Named(b, ba)) if a == b && aa.len() == ba.len() => {
+            for (a, b) in aa.iter().zip(ba.iter()) {
+                unify_ty(a, b, subst);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Option/Result use lower-case runtime tags; user enums keep their variant name.
 fn runtime_tag(scrutinee: &Ty, variant: &str) -> String {
     match (scrutinee, variant) {
@@ -140,6 +176,10 @@ struct Lowerer<'a> {
     lambda_floors: Vec<usize>,
     /// Captured name -> snapshot name, innermost lambda last.
     captures: Vec<HashMap<String, String>>,
+    /// Snapshot declarations for a lambda lowered here. They run at the
+    /// lambda's creation point, so they become the enclosing statement's
+    /// prelude rather than part of the lambda body.
+    capture_stmts: Vec<IrStmt>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
     /// Match-arm binding names currently in scope. A binding shadows a package
@@ -717,10 +757,12 @@ impl<'a> Lowerer<'a> {
             .find_map(|captures| captures.get(name).cloned())
             .unwrap_or_else(|| name.to_string());
         let snapshot = self.temp("capture");
-        self.pending.push(IrStmt::Let {
+        // The snapshot is written inside the lambda when the captured binding
+        // is reassigned there; the write must not leak to the outer binding.
+        self.capture_stmts.push(IrStmt::Let {
             name: snapshot.clone(),
             ty,
-            mutable: false,
+            mutable: true,
             value: IrExpr::Var(source),
         });
         if let Some(captures) = self.captures.last_mut() {
@@ -732,6 +774,42 @@ impl<'a> Lowerer<'a> {
     fn temp(&mut self, prefix: &str) -> String {
         self.temps += 1;
         format!("__{prefix}{}", self.temps)
+    }
+
+    /// Move this lambda's snapshots into the enclosing pending prelude: they
+    /// run once when the lambda is created, never per call.
+    fn flush_captures(&mut self) {
+        let captures = std::mem::take(&mut self.capture_stmts);
+        self.pending.extend(captures);
+    }
+
+    /// Lower an expression that feeds a nested block (`if`/`for`/`while`
+    /// condition, `for` iterable, `match` scrutinee). Statements produced by
+    /// the expression belong before the construct, not inside the block that
+    /// happens to be lowered next.
+    fn take_prelude(&mut self) -> Vec<IrStmt> {
+        std::mem::take(&mut self.pending)
+    }
+
+    /// Type arguments of a generic callee, unified from its declared parameter
+    /// types and the actual argument types.
+    fn fn_type_args(
+        &self,
+        params: &[(String, Ty, Span)],
+        generics: &[String],
+        actual: &[Ty],
+    ) -> Vec<Ty> {
+        if generics.is_empty() {
+            return Vec::new();
+        }
+        let mut subst: HashMap<String, Ty> = HashMap::new();
+        for (param, actual) in params.iter().zip(actual.iter()) {
+            unify_ty(&param.1, actual, &mut subst);
+        }
+        generics
+            .iter()
+            .map(|generic| subst.get(generic).cloned().unwrap_or(Ty::Error))
+            .collect()
     }
 
     /// Statements that expand to several IR statements.
@@ -821,8 +899,12 @@ impl<'a> Lowerer<'a> {
                     Some(expected) => self.coerce(value_ir, &actual, &expected),
                     None => value_ir,
                 };
+                // Inside a lambda, a write to an outer binding goes to the
+                // snapshot, exactly like a read: mutations must not leak out
+                // (docs/spec.md, "Closures").
+                let target = self.capture_reference(name);
                 IrStmt::Assign {
-                    name: name.clone(),
+                    name: target,
                     value: value_ir,
                 }
             }
@@ -878,10 +960,12 @@ impl<'a> Lowerer<'a> {
                     }
                     _ => (Ty::Error, self.expr(iter)),
                 };
+                let iter_prelude = self.take_prelude();
                 self.scopes.push(HashMap::new());
                 self.declare(var, element.clone());
                 let body_ir = self.block(body);
                 self.scopes.pop();
+                self.pending.extend(iter_prelude);
                 IrStmt::For {
                     var: var.clone(),
                     ty: element,
@@ -895,10 +979,13 @@ impl<'a> Lowerer<'a> {
             }
             ast::Stmt::Break { .. } => IrStmt::Break,
             ast::Stmt::Continue { .. } => IrStmt::Continue,
-            ast::Stmt::While { cond, body, .. } => IrStmt::While {
-                cond: self.expr(cond),
-                body: self.block(body),
-            },
+            ast::Stmt::While { cond, body, .. } => {
+                let cond = self.expr(cond);
+                let cond_prelude = self.take_prelude();
+                let body = self.block(body);
+                self.pending.extend(cond_prelude);
+                IrStmt::While { cond, body }
+            }
             ast::Stmt::Expr(expr) => IrStmt::Expr(self.expr(expr)),
         }
     }
@@ -1015,6 +1102,7 @@ impl<'a> Lowerer<'a> {
             ast::Expr::Call { callee, args, span } => self.call(callee, args, *span, expr),
             ast::Expr::Lambda { params, body, .. } => {
                 let ty = self.ty_of(expr);
+                let has_ret = matches!(ty, Ty::Fn(_, _));
                 let (param_tys, ret) = match ty {
                     Ty::Fn(params, ret) => (params, *ret),
                     _ => (Vec::new(), Ty::Error),
@@ -1030,10 +1118,55 @@ impl<'a> Lowerer<'a> {
                         ty,
                     });
                 }
-                let body = match body {
-                    LambdaBody::Expr(inner) => IrLambdaBody::Expr(Box::new(self.expr(inner))),
-                    LambdaBody::Block(block) => IrLambdaBody::Block(self.block(block)),
+                // A lambda body is checked against the lambda's own return
+                // type, not the enclosing function's: `?` and `return` inside
+                // it must not resolve to the outer signature, and a widened
+                // result needs the same coercion the builtin-callback path
+                // applies.
+                let previous_ret = self.ret_ty.clone();
+                if has_ret {
+                    self.ret_ty = ret.clone();
+                }
+                let body_base = self.pending.len();
+                let (body, body_ty) = match body {
+                    LambdaBody::Expr(inner) => {
+                        let actual = self.ty_of(inner);
+                        let lowered = self.expr(inner);
+                        (
+                            IrLambdaBody::Expr(Box::new(self.coerce(lowered, &actual, &ret))),
+                            actual,
+                        )
+                    }
+                    LambdaBody::Block(block) => {
+                        let actual = match block.stmts.last() {
+                            Some(ast::Stmt::Expr(inner)) => self.ty_of(inner),
+                            _ => Ty::Unit,
+                        };
+                        let lowered = self.block(block);
+                        (
+                            IrLambdaBody::Block(self.coerce_tail(lowered, &actual, &ret)),
+                            actual,
+                        )
+                    }
                 };
+                // A nested lambda's snapshot is created when it is *created*,
+                // which is inside this body: it must run per call, so an
+                // expression body becomes a block that carries the prelude.
+                let body = match body {
+                    IrLambdaBody::Expr(value) => {
+                        let prelude = self.pending.split_off(body_base);
+                        if prelude.is_empty() {
+                            IrLambdaBody::Expr(value)
+                        } else {
+                            let mut stmts = prelude;
+                            stmts.push(IrStmt::Expr(*value));
+                            IrLambdaBody::Block(IrBlock { stmts, ty: body_ty })
+                        }
+                    }
+                    other => other,
+                };
+                self.ret_ty = previous_ret;
+                self.flush_captures();
                 self.captures.pop();
                 self.lambda_floors.pop();
                 self.scopes.pop();
@@ -1131,15 +1264,24 @@ impl<'a> Lowerer<'a> {
                 then_block,
                 else_branch,
                 ..
-            } => IrExpr::If {
-                cond: Box::new(self.expr(cond)),
-                then_block: self.block(then_block),
-                else_branch: else_branch.as_ref().map(|branch| match branch {
+            } => {
+                let cond = Box::new(self.expr(cond));
+                // Statements from the condition run before the `if`, never
+                // inside the branch that is lowered next.
+                let cond_prelude = self.take_prelude();
+                let then_block = self.block(then_block);
+                let else_branch = else_branch.as_ref().map(|branch| match branch {
                     ast::ElseBranch::Block(block) => IrElse::Block(self.block(block)),
                     ast::ElseBranch::If(nested) => IrElse::If(Box::new(self.expr(nested))),
-                }),
-                ty: self.ty_of(expr),
-            },
+                });
+                self.pending.extend(cond_prelude);
+                IrExpr::If {
+                    cond,
+                    then_block,
+                    else_branch,
+                    ty: self.ty_of(expr),
+                }
+            }
             ast::Expr::Match {
                 scrutinee, arms, ..
             } => self.match_expr(scrutinee, arms, expr),
@@ -1217,16 +1359,19 @@ impl<'a> Lowerer<'a> {
         let Some(items) = self.positional(args, span) else {
             return IrExpr::Var("undefined".to_string());
         };
-        let params = self
+        let (params, generics) = self
             .program
             .find_fn(module, name)
-            .map(|decl| decl.params.clone())
+            .map(|decl| (decl.params.clone(), decl.generics.clone()))
             .unwrap_or_default();
+        let actual: Vec<Ty> = items.iter().map(|item| self.ty_of(item)).collect();
         let args = self.lower_args(&items, &params);
+        let type_args = self.fn_type_args(&params, &generics, &actual);
         IrExpr::FnCall {
             module,
             name: name.to_string(),
             args,
+            type_args,
             ty,
         }
     }
@@ -1543,13 +1688,18 @@ impl<'a> Lowerer<'a> {
                             let module = type_name.module;
                             let fn_name = decl.name.clone();
                             let params = decl.params.clone();
+                            let generics = decl.generics.clone();
                             let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
                             let mut lowered = vec![receiver];
                             lowered.extend(self.lower_args(&items, &params[1..]));
+                            let mut actual = vec![params[0].1.clone()];
+                            actual.extend(items.iter().map(|item| self.ty_of(item)));
+                            let type_args = self.fn_type_args(&params, &generics, &actual);
                             return IrExpr::FnCall {
                                 module,
                                 name: fn_name,
                                 args: lowered,
+                                type_args,
                                 ty,
                             };
                         }
@@ -1632,6 +1782,10 @@ impl<'a> Lowerer<'a> {
         }
 
         self.scopes.push(HashMap::new());
+        // A callback lambda is a lambda like any other: its parameters are a
+        // capture floor, and names it reads from outside are snapshotted.
+        self.lambda_floors.push(self.scopes.len() - 1);
+        self.captures.push(HashMap::new());
         let mut params = Vec::new();
         for (param, ty) in names.iter().zip(param_types) {
             self.declare(&param.name, ty.clone());
@@ -1649,7 +1803,8 @@ impl<'a> Lowerer<'a> {
         if let Some(ret) = &expected_ret {
             self.ret_ty = ret.clone();
         }
-        let body = match body {
+        let body_base = self.pending.len();
+        let (body, body_ty) = match body {
             LambdaBody::Expr(inner) => {
                 let value = self.expr(inner);
                 let actual = self.ty_of(inner);
@@ -1657,7 +1812,7 @@ impl<'a> Lowerer<'a> {
                     Some(expected) => self.coerce(value, &actual, expected),
                     None => value,
                 };
-                IrLambdaBody::Expr(Box::new(value))
+                (IrLambdaBody::Expr(Box::new(value)), actual)
             }
             LambdaBody::Block(block) => {
                 let actual = match block.stmts.last() {
@@ -1665,16 +1820,32 @@ impl<'a> Lowerer<'a> {
                     _ => Ty::Unit,
                 };
                 let lowered = self.block(block);
-                match &expected_ret {
+                let body = match &expected_ret {
                     Some(expected) => {
                         IrLambdaBody::Block(self.coerce_tail(lowered, &actual, expected))
                     }
                     None => IrLambdaBody::Block(lowered),
-                }
+                };
+                (body, actual)
             }
         };
+        let body = match body {
+            IrLambdaBody::Expr(value) => {
+                let prelude = self.pending.split_off(body_base);
+                if prelude.is_empty() {
+                    IrLambdaBody::Expr(value)
+                } else {
+                    let mut stmts = prelude;
+                    stmts.push(IrStmt::Expr(*value));
+                    IrLambdaBody::Block(IrBlock { stmts, ty: body_ty })
+                }
+            }
+            other => other,
+        };
         self.ret_ty = previous_ret_ty;
-
+        self.flush_captures();
+        self.captures.pop();
+        self.lambda_floors.pop();
         self.scopes.pop();
         let ret = self.ty_of(expr);
         IrExpr::Lambda { params, ret, body }
@@ -1689,6 +1860,9 @@ impl<'a> Lowerer<'a> {
         let scrutinee_ty = self.ty_of(scrutinee);
         let variants = self.variants_of(&scrutinee_ty).unwrap_or_default();
         let scrutinee_ir = self.expr(scrutinee);
+        // Statements from the scrutinee run before the match, not inside the
+        // first arm body.
+        let scrutinee_prelude = self.take_prelude();
 
         let mut lowered = Vec::new();
         let mut hoisted = Vec::new();
@@ -1735,6 +1909,7 @@ impl<'a> Lowerer<'a> {
                 });
             }
         }
+        self.pending.extend(scrutinee_prelude);
         self.pending.extend(hoisted);
 
         IrExpr::Match {
@@ -1834,14 +2009,22 @@ impl<'a> Lowerer<'a> {
                                 span: inner_span,
                             } => {
                                 let inner_name = inner.last().cloned().unwrap_or_default();
-                                if inner.len() == 1 && inner_args.is_empty() {
+                                let inner_variants =
+                                    self.variants_of(payload_ty).unwrap_or_default();
+                                // A bare name is a variant when the payload type
+                                // declares it; only then is it a binding. The
+                                // checker resolved it the same way, so a nullary
+                                // variant such as `One(Red)` must not match every
+                                // payload.
+                                let known = inner_variants
+                                    .iter()
+                                    .any(|(variant, _)| *variant == inner_name);
+                                if inner.len() == 1 && inner_args.is_empty() && !known {
                                     IrPattern::Binding {
                                         name: inner_name,
                                         ty: payload_ty.clone(),
                                     }
                                 } else {
-                                    let inner_variants =
-                                        self.variants_of(payload_ty).unwrap_or_default();
                                     let lowered = self.pattern(arg, payload_ty, &inner_variants);
                                     if matches!(lowered, IrPattern::Wildcard)
                                         && inner_variants.is_empty()
@@ -1913,9 +2096,15 @@ impl<'a> Lowerer<'a> {
             .map(|(_, ty, _)| ty.clone())
             .unwrap_or_else(|| Ty::list(Ty::Str));
 
+        let type_args = self.fn_type_args(
+            &decl.params,
+            &decl.generics,
+            &[Ty::list(Ty::Str), Ty::list(Ty::Str)],
+        );
         IrExpr::FnCall {
             module,
             name: decl.name.clone(),
+            type_args,
             args: vec![
                 IrExpr::List {
                     items: parts.iter().map(|part| IrExpr::Str(part.clone())).collect(),

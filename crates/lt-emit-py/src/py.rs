@@ -143,6 +143,175 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
 }
 
 /// Every name a pattern binds, in source order.
+/// Bindings in dependency order: a binding that reads another must follow it.
+fn ordered_bindings(module: &IrModule) -> Vec<&IrBinding> {
+    let names: BTreeSet<&str> = module.bindings.iter().map(|b| b.name.as_str()).collect();
+    let mut pending: Vec<&IrBinding> = module.bindings.iter().collect();
+    let mut emitted: BTreeSet<&str> = BTreeSet::new();
+    let mut order: Vec<&IrBinding> = Vec::new();
+    while !pending.is_empty() {
+        let mut rest = Vec::new();
+        let mut progressed = false;
+        for binding in std::mem::take(&mut pending) {
+            let mut deps = Vec::new();
+            binding_deps(&binding.value, module.id, &mut deps);
+            let ready = deps
+                .iter()
+                .all(|dep| !names.contains(dep.as_str()) || emitted.contains(dep.as_str()));
+            if ready {
+                emitted.insert(binding.name.as_str());
+                order.push(binding);
+                progressed = true;
+            } else {
+                rest.push(binding);
+            }
+        }
+        if !progressed {
+            // A cycle is a checker error; keep source order rather than loop.
+            order.extend(rest);
+            break;
+        }
+        pending = rest;
+    }
+    order
+}
+
+fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
+    match expr {
+        IrExpr::BindingRef {
+            module: target,
+            name,
+            ..
+        } => {
+            if *target == module {
+                out.push(name.clone());
+            }
+        }
+        IrExpr::List { items, .. }
+        | IrExpr::Math { args: items, .. }
+        | IrExpr::Expect { args: items, .. }
+        | IrExpr::Json { args: items, .. }
+        | IrExpr::NewVariant { args: items, .. }
+        | IrExpr::FnCall { args: items, .. }
+        | IrExpr::CallValue { args: items, .. }
+        | IrExpr::Template { exprs: items, .. } => {
+            for item in items {
+                binding_deps(item, module, out);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => binding_deps(entries, module, out),
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            binding_deps(left, module, out);
+            binding_deps(right, module, out);
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                binding_deps(key, module, out);
+                binding_deps(value, module, out);
+            }
+        }
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                binding_deps(value, module, out);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            binding_deps(receiver, module, out);
+            for arg in args {
+                binding_deps(arg, module, out);
+            }
+        }
+        IrExpr::Print { value }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Field { base: value, .. }
+        | IrExpr::Upcast { value, .. }
+        | IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Un { value, .. } => binding_deps(value, module, out),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            binding_deps(cond, module, out);
+            block_deps(then_block, module, out);
+            match else_branch {
+                Some(IrElse::Block(block)) => block_deps(block, module, out),
+                Some(IrElse::If(expr)) => binding_deps(expr, module, out),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            binding_deps(scrutinee, module, out);
+            for arm in arms {
+                block_deps(&arm.body, module, out);
+                if let Some(guard) = &arm.guard {
+                    binding_deps(guard, module, out);
+                }
+            }
+        }
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => binding_deps(expr, module, out),
+            IrLambdaBody::Block(block) => block_deps(block, module, out),
+        },
+        _ => {}
+    }
+}
+
+fn block_deps(block: &IrBlock, module: ModuleId, out: &mut Vec<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
+                binding_deps(value, module, out)
+            }
+            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => binding_deps(value, module, out),
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                binding_deps(iter, module, out);
+                block_deps(body, module, out);
+            }
+            IrStmt::While { cond, body } => {
+                binding_deps(cond, module, out);
+                block_deps(body, module, out);
+            }
+        }
+    }
+}
+
+/// Names assigned by `Assign` statements in the block, ignoring nested lambdas.
+fn assigned_names(block: &IrBlock, out: &mut Vec<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Assign { name, .. } => out.push(name.clone()),
+            IrStmt::For { body, .. } | IrStmt::While { body, .. } => assigned_names(body, out),
+            _ => {}
+        }
+    }
+}
+
+/// Names bound by `let`/`for` at this function level, ignoring nested lambdas.
+fn declared_names(block: &IrBlock, out: &mut Vec<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { name, .. } => out.push(name.clone()),
+            IrStmt::For { var, body, .. } => {
+                out.push(var.clone());
+                declared_names(body, out);
+            }
+            IrStmt::While { body, .. } => declared_names(body, out),
+            _ => {}
+        }
+    }
+}
+
 fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
     match pattern {
         IrPattern::Binding { name, ty } => vec![(name.clone(), ty.clone())],
@@ -196,12 +365,14 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
-    for binding in &module.bindings {
-        body.push_str(&emitter.binding_decl(binding));
-        body.push('\n');
-    }
+    // A binding may call a function or read another binding; emit functions
+    // first and bindings in dependency order (the checker forbids cycles).
     for function in &module.functions {
         body.push_str(&emitter.fn_decl(function));
+        body.push('\n');
+    }
+    for binding in ordered_bindings(module) {
+        body.push_str(&emitter.binding_decl(binding));
         body.push('\n');
     }
 
@@ -760,7 +931,8 @@ impl<'a> Emitter<'a> {
         let display_ret = self.primitive("str");
         out.push_str(&format!("    def to_display(self) -> {display_ret}:\n"));
         if overrides_display {
-            out.push_str("        return to_string(self)\n");
+            let target = self.value_target(self.module.id, "to_string");
+            out.push_str(&format!("        return {target}(self)\n"));
         } else if class.fields.is_empty() {
             out.push_str(&format!("        return {}\n", quote(&class.name)));
         } else {
@@ -904,9 +1076,18 @@ impl<'a> Emitter<'a> {
                 lines
             }
             IrStmt::While { cond, body } => {
-                let frag = self.expr(cond, level);
-                let mut lines = frag.prelude;
-                lines.push(format!("{pad}while {}:", frag.code));
+                let frag = self.expr(cond, level + 1);
+                let mut lines = Vec::new();
+                if frag.prelude.is_empty() {
+                    lines.push(format!("{pad}while {}:", frag.code));
+                } else {
+                    // The condition may need statements; they belong inside
+                    // the loop so it is re-evaluated.
+                    lines.push(format!("{pad}while True:"));
+                    lines.extend(frag.prelude);
+                    lines.push(format!("{}if not ({}):", indent(level + 1), frag.code));
+                    lines.push(format!("{}break", indent(level + 2)));
+                }
                 lines.extend(self.indented_block(body, level + 1, &Tail::Plain));
                 lines
             }
@@ -949,19 +1130,20 @@ impl<'a> Emitter<'a> {
         else {
             unreachable!("if_stmt expects `if`")
         };
-        let pad = indent(level);
         let cond_frag = self.expr(cond, level);
         let mut lines = cond_frag.prelude;
-        lines.push(format!("{pad}if {}:", cond_frag.code));
+        lines.push(format!("{}if {}:", indent(level), cond_frag.code));
         lines.extend(self.indented_block(then_block, level + 1, tail));
 
+        let mut depth = level;
         let mut current = else_branch;
         loop {
+            let pad = indent(depth);
             match current {
                 None => break,
                 Some(IrElse::Block(block)) => {
                     lines.push(format!("{pad}else:"));
-                    lines.extend(self.indented_block(block, level + 1, tail));
+                    lines.extend(self.indented_block(block, depth + 1, tail));
                     break;
                 }
                 Some(IrElse::If(nested)) => {
@@ -972,10 +1154,18 @@ impl<'a> Emitter<'a> {
                         ..
                     } = nested.as_ref()
                     {
-                        let cond_frag = self.expr(cond, level);
-                        lines.extend(cond_frag.prelude);
-                        lines.push(format!("{pad}elif {}:", cond_frag.code));
-                        lines.extend(self.indented_block(then_block, level + 1, tail));
+                        let cond_frag = self.expr(cond, depth + 1);
+                        if cond_frag.prelude.is_empty() {
+                            lines.push(format!("{pad}elif {}:", cond_frag.code));
+                        } else {
+                            // Statements cannot sit between `else:` and `if`;
+                            // open the else suite and nest the if in it.
+                            lines.push(format!("{pad}else:"));
+                            lines.extend(cond_frag.prelude);
+                            depth += 1;
+                            lines.push(format!("{}if {}:", indent(depth), cond_frag.code));
+                        }
+                        lines.extend(self.indented_block(then_block, depth + 1, tail));
                         current = else_branch;
                     } else {
                         break;
@@ -1334,6 +1524,29 @@ impl<'a> Emitter<'a> {
                     indent(level),
                     rendered.join(", ")
                 )];
+                if let IrLambdaBody::Block(block) = body {
+                    // A snapshot of an outer binding lives in the enclosing
+                    // function; writing it here needs `nonlocal` (Python
+                    // otherwise rebinds it as a local of this lambda).
+                    let params: Vec<String> =
+                        params.iter().map(|param| member(&param.name)).collect();
+                    let mut assigned = Vec::new();
+                    assigned_names(block, &mut assigned);
+                    let mut local = Vec::new();
+                    declared_names(block, &mut local);
+                    let renames: Vec<String> = assigned
+                        .into_iter()
+                        .map(|name| member(&name))
+                        .filter(|name| !params.contains(name) && !local.contains(name))
+                        .collect();
+                    if !renames.is_empty() {
+                        prelude.push(format!(
+                            "{}nonlocal {}",
+                            indent(level + 1),
+                            renames.join(", ")
+                        ));
+                    }
+                }
                 let inner = match body {
                     IrLambdaBody::Expr(expr) => {
                         let frag = self.expr(expr, level + 1);
@@ -1608,6 +1821,9 @@ impl<'a> Emitter<'a> {
                     "pi" => "math.pi".to_string(),
                     "pow" => format!("math.pow({})", rendered.join(", ")),
                     "abs" | "min" | "max" => format!("{}({})", name, rendered.join(", ")),
+                    // Python has `round` as a builtin returning `int`; the
+                    // spec keeps every `math` result a Float.
+                    "round" => format!("float(round({}))", rendered.join(", ")),
                     other => format!("math.{other}({})", rendered.join(", ")),
                 };
                 Frag { prelude, code }
@@ -1705,6 +1921,34 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Bin { op, lhs, rhs, ty } => {
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let left = self.expr(lhs, level);
+                    let right = self.expr(rhs, level + 1);
+                    if right.prelude.is_empty() {
+                        let mut prelude = left.prelude;
+                        prelude.extend(right.prelude);
+                        let code = self.binary(*op, &left.code, &right.code, ty);
+                        return Frag { prelude, code };
+                    }
+                    let is_and = matches!(op, BinOp::And);
+                    let temp = self.temp(if is_and { "and" } else { "or" });
+                    let pad = indent(level);
+                    let inner = indent(level + 1);
+                    let mut prelude = left.prelude;
+                    if is_and {
+                        prelude.push(format!("{pad}{temp} = False"));
+                        prelude.push(format!("{pad}if {}:", left.code));
+                    } else {
+                        prelude.push(format!("{pad}{temp} = {}", left.code));
+                        prelude.push(format!("{pad}if not {temp}:"));
+                    }
+                    prelude.extend(right.prelude);
+                    prelude.push(format!("{inner}{temp} = {}", right.code));
+                    return Frag {
+                        prelude,
+                        code: temp,
+                    };
+                }
                 let left = self.expr(lhs, level);
                 let right = self.expr(rhs, level);
                 let mut prelude = left.prelude;

@@ -758,7 +758,24 @@ class _JsonReader:
             if len(hexdigits) != 4 or not all(c in "0123456789abcdefABCDEF" for c in hexdigits):
                 self.fail("invalid escape")
             self.pos += 4
-            out.append(chr(int(hexdigits, 16)))
+            unit = int(hexdigits, 16)
+            if 0xD800 <= unit <= 0xDBFF and self.text[self.pos : self.pos + 2] == "\\u":
+                save = self.pos
+                self.pos += 2
+                low_digits = self.text[self.pos : self.pos + 4]
+                low_ok = len(low_digits) == 4 and all(
+                    c in "0123456789abcdefABCDEF" for c in low_digits
+                )
+                if low_ok:
+                    self.pos += 4
+                    low = int(low_digits, 16)
+                    if 0xDC00 <= low <= 0xDFFF:
+                        unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
+                    else:
+                        self.pos = save
+                else:
+                    self.pos = save
+            out.append(chr(unit))
             continue
 
 
