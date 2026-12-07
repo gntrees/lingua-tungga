@@ -796,10 +796,9 @@ utils = { path = "../utils" }
   network entirely. The default cache is `$XDG_CACHE_HOME/lt` or `~/.cache/lt`;
   `LT_CACHE_DIR` overrides it.
 - `lt vendor` copies the locked source tree into `vendor/`; path dependencies are not vendored.
-- `lt migrate [--write]` migrates local path specifiers, GitHub raw URLs with a
-  tag or commit, and multi-package files. Dry-run is the default. V3 dependency
-  path imports are not migrated yet; update them to `from "<key>"` by hand
-  ([#96](https://github.com/gntrees/lingua-tungga/issues/96)).
+- `lt migrate [--write]` migrates local path specifiers, v3 dependency paths
+  whose first segment is a manifest key, GitHub raw URLs with a tag or commit,
+  and multi-package files. Dry-run is the default.
 
 ---
 

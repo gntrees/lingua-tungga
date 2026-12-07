@@ -86,6 +86,8 @@ value identity remains per module. Go still gets one directory per package.
 
 - moves each file-level import into every package block that references it;
 - rewrites a local path import (`"./wallet/money"`) to `import money`;
+- rewrites a v3 dependency path import (`"acme/blog/post"`) to
+  `import post from "acme"` when `acme` is a manifest key;
 - rewrites a GitHub raw URL import with a tag or commit
   (`https://raw.githubusercontent.com/<owner>/<repo>/<tag-or-commit>/<path>`)
   by adding the dependency to `lt.toml` and emitting `from "<key>"`;
@@ -93,9 +95,6 @@ value identity remains per module. Go still gets one directory per package.
 
 Current migration limitations:
 
-- A v3 dependency path import (`"acme/blog/post"`) is not rewritten yet; update
-  it to `from "acme"` by hand. Tracked in
-  [#96](https://github.com/gntrees/lingua-tungga/issues/96).
 - Plain `github.com/...` URLs and branch refs are not migrated; update the
   manifest and import by hand.
 
