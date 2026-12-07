@@ -21,7 +21,7 @@ not runs tests. A clean audit is not proof that the code is correct.
 
 ## Unit order
 
-The order follows the cost of a mistake: a bug in an upper layer escapes to all three targets
+The order follows the cost of a mistake: a bug in an upper layer escapes to all targets
 at once, whereas lower layers have the densest tests.
 
 | # | Unit | Path | ± LOC | Why it is risky | Check |
@@ -36,12 +36,21 @@ at once, whereas lower layers have the densest tests.
 | 8 | `lt-pkg` | `crates/lt-pkg/src/lib.rs` | 0.4k | Lockfile and cache: a mistake here means a non-reproducible build, not a compilation error. | `cargo test -p lt-pkg` |
 | 9 | `lt-playground` | `crates/lt-playground/src/{lib,html}.rs` | 1.0k | Generates the static example gallery; HTML escaping and stale-evidence handling are surfaces rarely tested from Rust. | `cargo test -p lt-playground` |
 | 10 | `lt-wasm` | `crates/lt-wasm/src/lib.rs` | 0.3k | The browser entry point: a panic or a wrong diagnostic range breaks the public playground without touching the CLI. | `cargo test -p lt-wasm` |
-| 11 | `lt-emit-c` | `crates/lt-emit-c/src/{emit,lib,meta}.rs` | 3.1k | The newest emitter; closures, `Option`/`Result`, arrays, and the api ABI are hand-rolled C with no unit tests, so a mistake compiles on one input and breaks on another. Audited 2026-12-06: 9 blockers. | `cargo test -p lt-emit-c`, `scripts/conformance-c.sh` |
-| 12 | `lt-emit-rs` | `crates/lt-emit-rs/src/lib.rs`, `runtimes/rs/lt.rs` | 2.7k | Mirrors every LT construct twice: the idiomatic module path and the plain `extern "C"` path. Plain api-body lowering is untested by conformance. Audited 2026-12-06: 8 blockers. | `cargo test -p lt-emit-rs`, `scripts/conformance-rs.sh` |
+| 11 | `lt-emit-c` | `crates/lt-emit-c/src/{emit,lib,meta}.rs` | 3.1k | The newest emitter; closures, `Option`/`Result`, arrays, and the api ABI are hand-rolled C with no unit tests, so a mistake compiles on one input and breaks on another. | `cargo test -p lt-emit-c`, `scripts/conformance-c.sh` |
+| 12 | `lt-emit-rs` | `crates/lt-emit-rs/src/lib.rs`, `runtimes/rs/lt.rs` | 2.7k | Mirrors every LT construct twice: the idiomatic module path and the plain `extern "C"` path. Plain api-body lowering is untested by conformance. | `cargo test -p lt-emit-rs`, `scripts/conformance-rs.sh` |
 
-> Units 11 and 12 were added after the C and Rust targets shipped. Despite their
-> number they are the highest priority: their findings are open and the gate
-> cannot catch them.
+`± LOC` is approximate and measured when the unit was queued, not a current count.
+
+### Completed audits
+
+| Unit | Date | Findings | Status |
+|---|---|---|---|
+| 1 `lt-hir` | 2026-12-02 | 18 | all fixed |
+| 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
+| 12 `lt-emit-rs` | 2026-12-06 | 8 | all fixed |
+
+Units 2–10 remain. Rerun an emitter audit after a change to its runtime, ABI, or
+plain `api` lowering: the 2026-12-06 findings were not caught by the gate.
 
 ## Severity
 

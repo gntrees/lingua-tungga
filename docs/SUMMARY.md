@@ -44,4 +44,6 @@
 # Project
 
 - [Design notes](design/struct-subtyping.md)
+  - [API surface](design/api-surface.md)
+  - [Portability matrix](design/portability-matrix.md)
 - [Changelog](changelog.md)

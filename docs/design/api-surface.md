@@ -1,6 +1,9 @@
 # Design note: `api` — the target-facing contract surface
 
-Status: implemented through P3 (syntax, checker, manifest, TS/Python/Go snapshots, Go plain types, target-name mangling). Target: spec v2.2.
+Status: shipped. The initial design landed through P3 (syntax, checker,
+manifest, TS/Python/Go snapshots, Go plain types, target-name mangling); C and
+Rust followed in 0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and
+opaque handles in 0.13.0. Target: spec v2.6.
 
 ## Problem
 
@@ -189,7 +192,7 @@ P0 — syntax, checker rules, manifest, failing snapshot (done):
    non-api type reference).
 
 P0.5 — fixed-size array (done): `T[N]` parses, resolves to `Ty::Array`, is
-validated like any other `ApiTy`, and emits in all three targets with runtime
+validated like any other `ApiTy`, and emits in all five targets with runtime
 `Eq`/`Ord`/`Display`, length, and bounds-checked indexing.
 
 P1/P2/P3 — snapshots (done): `crates/lt-cli/tests/api_surface.rs` runs
@@ -212,12 +215,7 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 
 ## Deferred
 
-- **Opaque handle**: `api struct` with fields hidden from the target. Needs a
-  rule deriving field visibility from the field type, per-target hiding, and a
-  separate manifest entry. Revisit when an FFI consumer needs it.
 - **`api export import`**: facade packages for the contract.
-- **C backend**: `Str` as `{ptr, len}` and `Option`/`Result`/enum as tag+union —
-  plain, with helper functions still linked.
 - **FFI profile**: a stricter subset (`Int`/`Float`/`Bool` and structs of them)
   for consumers that need trivially copyable layout. Separate profile, not the
   default contract.
