@@ -48,6 +48,15 @@
   runtimes; `math.round` exists in Python and returns a `Float`.
 - **Python bindings follow their dependencies.** Package functions are emitted
   before bindings and bindings are ordered by the binding they read.
+- **TypeScript match arms are tried in order.** A guard that fails no longer
+  falls through into another variant's arm, and a `break` inside an arm exits
+  the surrounding loop. A nullary variant of an enum with several type
+  parameters type-checks, and `&&`/`||` no longer evaluate the right operand's
+  statements when the left side decides the result.
+- **The LSP answers from the requested document.** Hover, definition,
+  references, rename, formatting and the other position requests use the
+  analysis of their own `textDocument.uri` instead of whichever file was
+  checked last.
 
 ## 0.13.0 — 2026-12-06
 

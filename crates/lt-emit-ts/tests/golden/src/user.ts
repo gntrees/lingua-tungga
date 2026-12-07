@@ -46,16 +46,17 @@ export class _lt_user_User {
 
 export function _lt_user_label(u: _lt_user_User): string {
   const __match1 = u.role;
-  switch (__match1.tag) {
-    case "Admin": {
+  let __matched2 = false;
+  if (!__matched2 && __match1.tag === "Admin") {
       return "admin";
-    }
-    case "Member": {
-      const level: bigint = __match1.values[0];
-      return "member-" + lt.disp(level);
-    }
-    default:
-      throw new Error("unreachable");
   }
+  if (!__matched2 && __match1.tag === "Member") {
+    const level: bigint = __match1.values[0];
+      return "member-" + lt.disp(level);
+  }
+  if (!__matched2) {
+    throw new Error("unreachable");
+  }
+  throw new Error("unreachable");
 }
 
