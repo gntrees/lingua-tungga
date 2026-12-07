@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **C and Rust builds no longer emit tests.** `lt build` writes the library
+  only, dependency output excludes tests, and `lt test -t c`/`-t rs` uses a
+  separate emission path that includes them.
+- **The playground records all five targets.** `scripts/playground.sh` runs the
+  five conformance suites once and records `c` and `rs` in
+  `playground/evidence.json`; `--usage` stays managed-tier only (`ts`, `py`,
+  `go`).
+- **Unsupported native usage is rejected.** `lt test --usage` fails for C and
+  Rust instead of writing Go example files, and duplicate flattened package
+  names are diagnosed for Rust as well as C.
+
+### Fixed
+
+- **Duplicate or colliding test names are rejected.** Test titles must be unique
+  per package, and colliding mangled Go/Python test names are reported before
+  emission.
+- **Unused imports are checked per package.** A name used by a sibling package
+  in the same file no longer hides an unused import.
+- **`lt migrate` rewrites v3 dependency-path imports** to the package form
+  (`from "<key>"`) instead of leaving an unresolvable path.
+
 ## 0.13.0 — 2026-12-06
 
 ### Added
