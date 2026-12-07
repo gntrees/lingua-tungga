@@ -50,10 +50,12 @@ at once, whereas lower layers have the densest tests.
 | 3 `lt-emit-go` | 2026-12-07 | 26 | 16 blockers fixed, 10 open |
 | 4 `lt-emit-py` | 2026-12-07 | 22 | 7 fixed, 15 open |
 | 5 `lt-emit-ts` | 2026-12-07 | 22 | 3 fixed (S1, S13, S14), 19 open |
+| 6 `lt-cli` | 2026-12-07 | 13 | 1 blocker (S1) open, 12 open |
 | 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
 | 12 `lt-emit-rs` | 2026-12-06 | 8 | all fixed |
 
-Units 6–10 remain. Blockers still open: `lt-emit-ts` S2, S3, S15, S16.
+Units 7–10 remain. Blockers still open: `lt-emit-ts` S2, S3, S15, S16 and
+`lt-cli` S1.
 Rerun an emitter audit after a change to its runtime, ABI, or
 plain `api` lowering: the 2026-12-06 findings were not caught by the gate.
 
