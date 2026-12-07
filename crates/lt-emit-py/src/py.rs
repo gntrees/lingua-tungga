@@ -143,149 +143,6 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
 }
 
 /// Every name a pattern binds, in source order.
-/// Bindings in dependency order: a binding that reads another must follow it.
-fn ordered_bindings(module: &IrModule) -> Vec<&IrBinding> {
-    let names: BTreeSet<&str> = module.bindings.iter().map(|b| b.name.as_str()).collect();
-    let mut pending: Vec<&IrBinding> = module.bindings.iter().collect();
-    let mut emitted: BTreeSet<&str> = BTreeSet::new();
-    let mut order: Vec<&IrBinding> = Vec::new();
-    while !pending.is_empty() {
-        let mut rest = Vec::new();
-        let mut progressed = false;
-        for binding in std::mem::take(&mut pending) {
-            let mut deps = Vec::new();
-            binding_deps(&binding.value, module.id, &mut deps);
-            let ready = deps
-                .iter()
-                .all(|dep| !names.contains(dep.as_str()) || emitted.contains(dep.as_str()));
-            if ready {
-                emitted.insert(binding.name.as_str());
-                order.push(binding);
-                progressed = true;
-            } else {
-                rest.push(binding);
-            }
-        }
-        if !progressed {
-            // A cycle is a checker error; keep source order rather than loop.
-            order.extend(rest);
-            break;
-        }
-        pending = rest;
-    }
-    order
-}
-
-fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
-    match expr {
-        IrExpr::BindingRef {
-            module: target,
-            name,
-            ..
-        } => {
-            if *target == module {
-                out.push(name.clone());
-            }
-        }
-        IrExpr::List { items, .. }
-        | IrExpr::Math { args: items, .. }
-        | IrExpr::Expect { args: items, .. }
-        | IrExpr::Json { args: items, .. }
-        | IrExpr::NewVariant { args: items, .. }
-        | IrExpr::FnCall { args: items, .. }
-        | IrExpr::CallValue { args: items, .. }
-        | IrExpr::Template { exprs: items, .. } => {
-            for item in items {
-                binding_deps(item, module, out);
-            }
-        }
-        IrExpr::MapFrom { entries, .. } => binding_deps(entries, module, out),
-        IrExpr::OrdCmp { left, right, .. }
-        | IrExpr::Bin {
-            lhs: left,
-            rhs: right,
-            ..
-        } => {
-            binding_deps(left, module, out);
-            binding_deps(right, module, out);
-        }
-        IrExpr::DictLit { entries, .. } => {
-            for (key, value) in entries {
-                binding_deps(key, module, out);
-                binding_deps(value, module, out);
-            }
-        }
-        IrExpr::StructNew { args, .. } => {
-            for (_, value) in args {
-                binding_deps(value, module, out);
-            }
-        }
-        IrExpr::Builtin { receiver, args, .. } => {
-            binding_deps(receiver, module, out);
-            for arg in args {
-                binding_deps(arg, module, out);
-            }
-        }
-        IrExpr::Print { value }
-        | IrExpr::ToStr { value, .. }
-        | IrExpr::Try { value, .. }
-        | IrExpr::Field { base: value, .. }
-        | IrExpr::Upcast { value, .. }
-        | IrExpr::WrapFnPtr { value, .. }
-        | IrExpr::Un { value, .. } => binding_deps(value, module, out),
-        IrExpr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            binding_deps(cond, module, out);
-            block_deps(then_block, module, out);
-            match else_branch {
-                Some(IrElse::Block(block)) => block_deps(block, module, out),
-                Some(IrElse::If(expr)) => binding_deps(expr, module, out),
-                None => {}
-            }
-        }
-        IrExpr::Match {
-            scrutinee, arms, ..
-        } => {
-            binding_deps(scrutinee, module, out);
-            for arm in arms {
-                block_deps(&arm.body, module, out);
-                if let Some(guard) = &arm.guard {
-                    binding_deps(guard, module, out);
-                }
-            }
-        }
-        IrExpr::Lambda { body, .. } => match body {
-            IrLambdaBody::Expr(expr) => binding_deps(expr, module, out),
-            IrLambdaBody::Block(block) => block_deps(block, module, out),
-        },
-        _ => {}
-    }
-}
-
-fn block_deps(block: &IrBlock, module: ModuleId, out: &mut Vec<String>) {
-    for stmt in &block.stmts {
-        match stmt {
-            IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
-                binding_deps(value, module, out)
-            }
-            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => binding_deps(value, module, out),
-            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
-            IrStmt::For { iter, body, .. } => {
-                binding_deps(iter, module, out);
-                block_deps(body, module, out);
-            }
-            IrStmt::While { cond, body } => {
-                binding_deps(cond, module, out);
-                block_deps(body, module, out);
-            }
-        }
-    }
-}
-
 /// Names assigned by `Assign` statements in the block, ignoring nested lambdas.
 fn assigned_names(block: &IrBlock, out: &mut Vec<String>) {
     for stmt in &block.stmts {
@@ -371,7 +228,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
     }
-    for binding in ordered_bindings(module) {
+    for binding in &module.bindings {
         body.push_str(&emitter.binding_decl(binding));
         body.push('\n');
     }
@@ -416,7 +273,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     header.push_str("# Generated by Lingua Tungga. Do not edit by hand.\n");
     header.push_str("from __future__ import annotations\n\n");
     if emitter.uses_math {
-        header.push_str("import math\n");
+        header.push_str("import math as _lt_math\n");
     }
     if body.contains("builtins.") {
         header.push_str("import builtins\n");
@@ -476,7 +333,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     header.push_str("# Generated by Lingua Tungga. Do not edit by hand.\n");
     header.push_str("from __future__ import annotations\n\n");
     if emitter.uses_math {
-        header.push_str("import math\n");
+        header.push_str("import math as _lt_math\n");
     }
     if body.contains("builtins.") {
         header.push_str("import builtins\n");
@@ -531,7 +388,7 @@ impl<'a> Emitter<'a> {
         out.push_str("# Generated by Lingua Tungga. Do not edit by hand.\n");
         out.push_str("from __future__ import annotations\n\n");
         if self.uses_math {
-            out.push_str("import math\n");
+            out.push_str("import math as _lt_math\n");
         }
         if body.contains("builtins.") {
             out.push_str("import builtins\n");
@@ -1818,13 +1675,15 @@ impl<'a> Emitter<'a> {
                     .collect();
                 self.uses_math = true;
                 let code = match name.as_str() {
-                    "pi" => "math.pi".to_string(),
-                    "pow" => format!("math.pow({})", rendered.join(", ")),
-                    "abs" | "min" | "max" => format!("{}({})", name, rendered.join(", ")),
+                    "pi" => "_lt_math.pi".to_string(),
+                    "pow" => format!("_lt_math.pow({})", rendered.join(", ")),
+                    // A local or parameter may shadow these builtins, so the
+                    // generated call always goes through the module.
+                    "abs" | "min" | "max" => format!("builtins.{name}({})", rendered.join(", ")),
                     // Python has `round` as a builtin returning `int`; the
                     // spec keeps every `math` result a Float.
-                    "round" => format!("float(round({}))", rendered.join(", ")),
-                    other => format!("math.{other}({})", rendered.join(", ")),
+                    "round" => format!("builtins.float(builtins.round({}))", rendered.join(", ")),
+                    other => format!("_lt_math.{other}({})", rendered.join(", ")),
                 };
                 Frag { prelude, code }
             }
@@ -2031,7 +1890,7 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
             Builtin::StrParseFloat => format!("_lt.str_parse_float({recv})"),
             Builtin::ListLen => format!("{recv}.len()"),
-            Builtin::ArrayLen => format!("len({recv})"),
+            Builtin::ArrayLen => format!("builtins.len({recv})"),
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
             Builtin::ListGet => call("get"),
             Builtin::ListPush => call("push"),

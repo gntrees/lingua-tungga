@@ -298,3 +298,46 @@ package ts16exact {
     expect.eq(f(E.B), 100)
   }
 }
+
+package wave3_ir {
+  struct Pair {
+    left: Int
+    right: Int
+  }
+
+  export fn mk() -> Pair {
+    Pair(left: 1, right: 2)
+  }
+
+  export fn sum(p: Pair) -> Int {
+    p.left + p.right
+  }
+
+  let a: Int = b + 1
+  let b: Int = base() * 2
+
+  fn base() -> Int {
+    21
+  }
+
+  test "a local Pair shadows the prelude and bindings are ordered" {
+    expect.eq(sum(mk()), 3)
+    expect.eq(a, 43)
+    expect.eq(b, 42)
+  }
+}
+
+package wave3_names {
+  export fn shadow(xs: Int[2], len: Int, string: Int) -> Int {
+    xs.len() + len + string
+  }
+
+  export fn escaped_json() -> Str {
+    json.stringify(Value.Str("<&>"))
+  }
+
+  test "predeclared names and JSON escaping" {
+    expect.eq(shadow([1, 2], 10, 100), 112)
+    expect.eq(escaped_json(), "\"<&>\"")
+  }
+}

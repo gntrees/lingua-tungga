@@ -46,8 +46,9 @@
   targets, matching TypeScript and Python.
 - **JSON surrogate pairs decode to one code point** in the Go and Python
   runtimes; `math.round` exists in Python and returns a `Float`.
-- **Python bindings follow their dependencies.** Package functions are emitted
-  before bindings and bindings are ordered by the binding they read.
+- **Package bindings follow their dependencies.** The IR orders bindings after
+  the bindings they read, so no target evaluates one before it is defined;
+  Python emits package functions before bindings.
 - **TypeScript match arms are tried in order.** A guard that fails no longer
   falls through into another variant's arm, and a `break` inside an arm exits
   the surrounding loop. A nullary variant of an enum with several type
@@ -57,6 +58,12 @@
   references, rename, formatting and the other position requests use the
   analysis of their own `textDocument.uri` instead of whichever file was
   checked last.
+- **Locally shadowed builtins no longer break generated code.** Go escapes
+  predeclared identifiers in local names (`len`, `string`, `int64`, ...), and
+  Python calls `len`/`abs`/`min`/`max`/`round` and the `math` module through a
+  module alias, so a local or parameter of that name cannot shadow them.
+- **`json.stringify` does not HTML-escape.** The Go runtime writes `<`, `>`,
+  `&`, U+2028 and U+2029 raw, matching the other targets.
 
 ## 0.13.0 — 2026-12-06
 
