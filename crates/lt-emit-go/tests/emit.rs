@@ -1,10 +1,10 @@
 use std::path::{Path, PathBuf};
 
-use lt_emit_go::{emit_package, emit_package_with_tests, EmittedFile};
+use lt_emit_go::{emit_package, emit_package_with_tests, emit_usage, EmittedFile};
 use lt_hir::{check_entries, MapLoader};
-use lt_ir::lower_program;
+use lt_ir::{lower_program, IrProgram};
 
-fn emit(files: &[(&str, &str)], entry: &str, with_tests: bool) -> Vec<EmittedFile> {
+fn lower(files: &[(&str, &str)], entry: &str) -> IrProgram {
     let mut loader = MapLoader::new();
     for (path, source) in files {
         loader.add(path, source);
@@ -31,6 +31,11 @@ fn emit(files: &[(&str, &str)], entry: &str, with_tests: bool) -> Vec<EmittedFil
 
     let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    ir
+}
+
+fn emit(files: &[(&str, &str)], entry: &str, with_tests: bool) -> Vec<EmittedFile> {
+    let ir = lower(files, entry);
     if with_tests {
         emit_package_with_tests(&ir)
     } else {
@@ -529,5 +534,280 @@ export fn run() -> Int {
     assert!(
         library.contains("var Lt_S12libBump func(int64) int64 = Lt_S12libInc"),
         "{library}"
+    );
+}
+
+#[test]
+fn a_guarded_irrefutable_arm_keeps_the_match_fallback() {
+    let src = r#"
+package a {
+
+struct P {
+  x: Int
+}
+
+fn f(p: P) -> Int {
+  match p {
+    P { x } if x > 0 => x
+  }
+  100
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("panic(\"unreachable\")"),
+        "a guarded arm is not exhaustive: {module}"
+    );
+}
+
+#[test]
+fn a_shadowed_binding_is_tracked_per_scope() {
+    let outer_unused = r#"
+package a {
+
+export fn f(c: Bool) -> Int {
+  let x = 1
+  if c {
+    let x = 2
+    let y = x
+    y
+  } else {
+    0
+  }
+  0
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", outer_unused)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("\tx := int64(1)\n\t_ = x\n"),
+        "the unused outer binding needs the blank assignment: {module}"
+    );
+    assert!(
+        module.contains("x := int64(2)\n\t\ty := x"),
+        "the used inner shadow must not get a blank assignment: {module}"
+    );
+
+    let inner_unused = r#"
+package a {
+
+export fn f(c: Bool) -> Int {
+  let x = 1
+  if c {
+    let x = 2
+    let y = 1
+    y
+  } else {
+    0
+  }
+  x
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", inner_unused)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("x := int64(2)\n\t\t_ = x\n"),
+        "the unused inner shadow needs the blank assignment: {module}"
+    );
+    assert!(module.contains("\treturn x\n"), "{module}");
+}
+
+#[test]
+fn locals_do_not_shadow_the_runtime_or_a_type() {
+    let runtime = r#"
+package a {
+
+export fn f() -> Option<Int> {
+  let lt = 3
+  Some(1)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", runtime)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("lt_ := int64(3)"), "{module}");
+    assert!(module.contains("lt.Some(int64(1))"), "{module}");
+
+    let type_name = r#"
+package a {
+
+struct Price {
+  value: Int
+}
+
+export fn f() -> Int {
+  let _price = Price(value: 1)
+  let xs: Price[1] = [_price]
+  xs.len()
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", type_name)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("Price_ := NewPrice(int64(1))"), "{module}");
+    assert!(module.contains("[1]Price{Price_}"), "{module}");
+}
+
+#[test]
+fn a_user_init_is_not_go_special_init() {
+    let src = r#"
+package a {
+
+fn init(x: Int) -> Int {
+  x + 1
+}
+
+export fn run() -> Int {
+  init(1)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("func init_(x int64) int64"), "{module}");
+    assert!(module.contains("init_(int64(1))"), "{module}");
+}
+
+#[test]
+fn a_field_named_after_a_generated_method_is_renamed() {
+    let src = r#"
+package a {
+
+struct S {
+  lt_eq: Int
+}
+
+export fn f() -> Int {
+  1
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("LtEq_ int64"), "{module}");
+    assert!(
+        module.contains("func (self S) LtEq(other any) bool"),
+        "{module}"
+    );
+}
+
+#[test]
+fn public_struct_names_use_the_exported_spelling() {
+    let src = r#"
+package a {
+
+api struct Foo_Bar {
+  x: Int
+}
+
+api fn make() -> Foo_Bar {
+  Foo_Bar(x: 1)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("type FooBar struct"), "{module}");
+    assert!(
+        module.contains("func NewFooBar(x int64) FooBar"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func LtToFooBar(v FooBarImpl) FooBar"),
+        "{module}"
+    );
+    assert!(!module.contains("type Foo_Bar struct"), "{module}");
+    assert!(!module.contains("NewFoo_Bar("), "{module}");
+}
+
+#[test]
+fn a_package_named_main_is_a_library() {
+    let src = r#"
+package main {
+
+export fn f() -> Int {
+  1
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/main/main.go");
+    assert!(module.contains("package main_"), "{module}");
+}
+
+#[test]
+fn usage_names_private_helpers_through_a_bridge() {
+    let src = r#"
+package a {
+
+fn helper(x: Int) -> Int {
+  x + 1
+}
+
+export fn run() -> Int {
+  1
+}
+
+test "call helper" {
+  expect.eq(helper(1), 2)
+}
+
+}
+"#;
+    let ir = lower(&[("a.lt", src)], "a.lt");
+    let files = emit_usage(&ir);
+    let usage = files
+        .iter()
+        .find(|file| file.path == Path::new("usage/a/main.go"))
+        .expect("usage program");
+    assert!(
+        usage.contents.contains("LtUsageHelper(int64(1))"),
+        "{}",
+        usage.contents
+    );
+    let bridge = files
+        .iter()
+        .find(|file| file.path == Path::new("gen/a/a_usage_bridge.go"))
+        .expect("usage bridge");
+    assert!(
+        bridge.contents.contains("var LtUsageHelper = helper"),
+        "{}",
+        bridge.contents
+    );
+}
+
+#[test]
+fn usage_does_not_import_a_module_it_never_mentions() {
+    let src = r#"
+package a {
+
+test "constant" {
+  expect.eq(1, 1)
+}
+
+}
+"#;
+    let ir = lower(&[("a.lt", src)], "a.lt");
+    let files = emit_usage(&ir);
+    assert_eq!(files.len(), 1);
+    let usage = &files[0];
+    assert_eq!(usage.path, Path::new("usage/a/main.go"));
+    assert!(
+        !usage.contents.contains(". \"linguatungga/gen/a\""),
+        "{}",
+        usage.contents
     );
 }

@@ -86,7 +86,14 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         if !module.is_root {
             continue;
         }
-        if let Some(contents) = go::emit_usage(program, module) {
+        if let Some((bridge, contents)) = go::emit_usage(program, module) {
+            if !bridge.is_empty() {
+                let base = module_base(&module.name);
+                files.push(EmittedFile {
+                    path: PathBuf::from(format!("gen/{}/{base}_usage_bridge.go", module.name)),
+                    contents: bridge,
+                });
+            }
             files.push(EmittedFile {
                 path: PathBuf::from(format!("usage/{}/main.go", module.name)),
                 contents,
