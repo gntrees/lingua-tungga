@@ -894,8 +894,12 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
         .as_array()
         .unwrap();
     let edit = &edits[0];
+    // The whole `import ( … )` statement goes, not just the parenthesised
+    // group: removing `group_span` alone would leave a bare `import`.
     assert_eq!(edit["range"]["start"]["line"], json!(1), "{edit}");
-    assert_eq!(edit["range"]["end"]["line"], json!(4), "{edit}");
+    assert_eq!(edit["range"]["start"]["character"], json!(0), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(5), "{edit}");
+    assert_eq!(edit["range"]["end"]["character"], json!(0), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -982,4 +986,275 @@ fn a_request_reads_the_analysis_of_its_own_document() {
         "hover in the first document was answered from the second: {responses:?}"
     );
     assert_eq!(response(&responses, 3)["contents"]["value"], json!("Str"));
+}
+
+#[test]
+fn positions_count_utf16_code_units() {
+    let text = "package demo {\n  export fn pick(name: Str) -> Int {\n    \"😀\".len() + name.len()\n  }\n}\n";
+    let uri = "file:///tmp/demo-utf16.lt";
+    let use_line = 2usize;
+    let line = text.lines().nth(use_line).unwrap();
+    let byte_index = line.find("name").unwrap();
+    let character = line[..byte_index].encode_utf16().count();
+    assert_ne!(
+        byte_index, character,
+        "the fixture must differ between bytes and UTF-16 code units"
+    );
+    let responses = open(
+        uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": use_line, "character": character}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/documentHighlight", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": use_line, "character": character}
+            }}),
+        ],
+    );
+    let param_line = text
+        .lines()
+        .position(|line| line.contains("fn pick"))
+        .unwrap();
+    let param_character = text.lines().nth(param_line).unwrap().find("name").unwrap();
+    let definition = response(&responses, 2);
+    assert_eq!(
+        definition["range"]["start"]["line"],
+        json!(param_line),
+        "{definition}"
+    );
+    assert_eq!(
+        definition["range"]["start"]["character"],
+        json!(param_character),
+        "{definition}"
+    );
+    let highlights = response(&responses, 3).as_array().unwrap().clone();
+    let use_range = highlights
+        .iter()
+        .find(|highlight| highlight["range"]["start"]["line"] == json!(use_line))
+        .unwrap_or_else(|| panic!("no highlight on the use line: {highlights:?}"));
+    assert_eq!(
+        use_range["range"]["start"]["character"],
+        json!(character),
+        "{highlights:?}"
+    );
+    assert_eq!(
+        use_range["range"]["end"]["character"],
+        json!(character + 4),
+        "{highlights:?}"
+    );
+}
+
+#[test]
+fn percent_encoded_uris_resolve_to_real_paths() {
+    let dir = temp_dir("percent-uri");
+    let project = dir.join("My Project");
+    std::fs::create_dir_all(&project).unwrap();
+    let lib = project.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+    )
+    .unwrap();
+    let main = project.join("main.lt");
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = format!("file://{}", main.display()).replace(' ', "%20");
+    let call_line = text
+        .lines()
+        .position(|line| line.contains("double(n)"))
+        .unwrap();
+    let call_character = text.lines().nth(call_line).unwrap().find("double").unwrap();
+    let responses = open(
+        &uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": call_line, "character": call_character}
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        diagnostics(&responses).is_empty(),
+        "{:?}",
+        diagnostics(&responses)
+    );
+    let expected = format!("file://{}", lib.display()).replace(' ', "%20");
+    assert_eq!(response(&responses, 2)["uri"], json!(expected));
+}
+
+#[test]
+fn code_actions_target_the_package_at_the_diagnostic() {
+    let dir = temp_dir("multi-package-action");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "package a {\n  import lib { double }\n\n  export fn fa(n: Int) -> Int { double(n) }\n}\n\npackage b {\n  import lib { triple }\n\n  export fn fb(n: Int) -> Int { n }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let diagnostic = json!({
+        "range": {"start": {"line": 7, "character": 2}, "end": {"line": 7, "character": 23}},
+        "message": "import `lib` is never used; remove it or reference one of its names",
+        "severity": 1
+    });
+    let responses = open(
+        &uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
+                "textDocument": {"uri": uri.clone()},
+                "range": diagnostic["range"].clone(),
+                "context": {"diagnostics": [diagnostic]}
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let actions = response(&responses, 2).as_array().unwrap().clone();
+    assert_eq!(actions.len(), 1, "{actions:?}");
+    let edits = actions[0]["edit"]["changes"][&uri].as_array().unwrap();
+    assert_eq!(
+        edits[0]["range"]["start"]["line"],
+        json!(7),
+        "removed the first package's import: {edits:?}"
+    );
+}
+
+#[test]
+fn symbols_include_every_package_in_a_file() {
+    let text = "package alpha {\n  export fn a() -> Int { 1 }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n";
+    let uri = "file:///tmp/demo-symbols.lt";
+    let responses = open(
+        uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentSymbol", "params": {
+                "textDocument": {"uri": uri}
+            }}),
+        ],
+    );
+    let names: Vec<&str> = response(&responses, 2)
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|symbol| symbol["name"].as_str())
+        .collect();
+    assert!(names.contains(&"a"), "{names:?}");
+    assert!(names.contains(&"b"), "{names:?}");
+}
+
+#[test]
+fn renaming_an_alias_stays_inside_its_package() {
+    let dir = temp_dir("alias-package");
+    let lib = dir.join("lib.lt");
+    std::fs::write(
+        &lib,
+        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+    )
+    .unwrap();
+    let main = dir.join("main.lt");
+    let text = "package a {\n  import lib as l { double }\n\n  export fn fa(n: Int) -> Int { l.double(n) }\n}\n\npackage b {\n  import lib as l { triple }\n\n  export fn fb(n: Int) -> Int { l.triple(n) }\n}\n";
+    std::fs::write(&main, text).unwrap();
+    let uri = file_uri(&main);
+    let line = text
+        .lines()
+        .position(|line| line.contains("l.double"))
+        .unwrap();
+    let character = text.lines().nth(line).unwrap().find("l.double").unwrap();
+    let responses = open(
+        &uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri.clone()},
+                "position": {"line": line, "character": character},
+                "newName": "m"
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let edits = response(&responses, 2)["changes"][&uri]
+        .as_array()
+        .unwrap()
+        .clone();
+    let lines: Vec<u64> = edits
+        .iter()
+        .map(|edit| edit["range"]["start"]["line"].as_u64().unwrap())
+        .collect();
+    assert!(lines.contains(&1), "alias declaration: {lines:?}");
+    assert!(lines.contains(&3), "qualifier use: {lines:?}");
+    assert!(!lines.contains(&9), "second package rewritten: {lines:?}");
+}
+
+#[test]
+fn highlights_and_references_use_the_declaration_name() {
+    let text = "package demo {\n  export fn double(n: Int) -> Int {\n    n * 2\n  }\n\n  export fn run() -> Int {\n    double(2)\n  }\n}\n";
+    let uri = "file:///tmp/demo-name-span.lt";
+    let call_line = text
+        .lines()
+        .position(|line| line.contains("double(2)"))
+        .unwrap();
+    let call_character = text.lines().nth(call_line).unwrap().find("double").unwrap();
+    let declaration_line = text
+        .lines()
+        .position(|line| line.contains("fn double"))
+        .unwrap();
+    let declaration_character = text
+        .lines()
+        .nth(declaration_line)
+        .unwrap()
+        .find("double")
+        .unwrap();
+    let responses = open(
+        uri,
+        text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentHighlight", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": call_line, "character": call_character}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": call_line, "character": call_character},
+                "context": {"includeDeclaration": true}
+            }}),
+        ],
+    );
+    let highlights = response(&responses, 2).as_array().unwrap().clone();
+    let declaration = highlights
+        .iter()
+        .find(|highlight| highlight["range"]["start"]["line"] == json!(declaration_line))
+        .unwrap_or_else(|| panic!("no declaration highlight: {highlights:?}"));
+    assert_eq!(
+        declaration["range"]["start"]["character"],
+        json!(declaration_character),
+        "{highlights:?}"
+    );
+    assert_eq!(
+        declaration["range"]["end"]["character"],
+        json!(declaration_character + 6),
+        "{highlights:?}"
+    );
+    let references = response(&responses, 3).as_array().unwrap().clone();
+    let declaration = references
+        .iter()
+        .find(|reference| reference["range"]["start"]["line"] == json!(declaration_line))
+        .unwrap_or_else(|| panic!("no declaration reference: {references:?}"));
+    assert_eq!(
+        declaration["range"]["start"]["character"],
+        json!(declaration_character),
+        "{references:?}"
+    );
+    assert_eq!(
+        declaration["range"]["end"]["character"],
+        json!(declaration_character + 6),
+        "{references:?}"
+    );
 }
