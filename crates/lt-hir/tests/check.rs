@@ -2055,6 +2055,12 @@ fn handle_cannot_be_compared() {
 }
 
 #[test]
+fn unused_imports_are_checked_per_package() {
+    let source = "package a {\n  import b { helper }\n\n  export fn one() -> Int { 1 }\n}\n\npackage b {\n  export fn helper() -> Int { 2 }\n}\n";
+    assert_has(&[("two.lt", source.to_string())], "two.lt", "is never used");
+}
+
+#[test]
 fn duplicate_test_titles_are_rejected() {
     let body = r#"
 test "same title" {
