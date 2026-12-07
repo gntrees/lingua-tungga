@@ -33,6 +33,54 @@ const RESERVED: &[&str] = &[
     "var",
 ];
 
+/// Go's predeclared identifiers: a local with one of these names shadows the
+/// builtin the runtime or generated code calls (`len`, `string`, `any`, ...).
+const PREDECLARED: &[&str] = &[
+    "any",
+    "append",
+    "bool",
+    "byte",
+    "cap",
+    "clear",
+    "close",
+    "comparable",
+    "complex",
+    "complex64",
+    "complex128",
+    "copy",
+    "delete",
+    "error",
+    "false",
+    "float32",
+    "float64",
+    "imag",
+    "int",
+    "int8",
+    "int16",
+    "int32",
+    "int64",
+    "iota",
+    "len",
+    "make",
+    "max",
+    "min",
+    "new",
+    "nil",
+    "panic",
+    "print",
+    "println",
+    "real",
+    "recover",
+    "rune",
+    "string",
+    "true",
+    "uint",
+    "uint8",
+    "uint16",
+    "uint32",
+    "uint64",
+    "uintptr",
+];
 fn export_name(name: &str) -> String {
     let mut out = String::new();
     let mut upper = true;
@@ -91,7 +139,7 @@ fn local_name(name: &str) -> String {
     if out.is_empty() {
         out.push('_');
     }
-    if RESERVED.contains(&out.as_str()) {
+    if RESERVED.contains(&out.as_str()) || PREDECLARED.contains(&out.as_str()) {
         out.push('_');
     }
     out

@@ -80,6 +80,10 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
         }
 
         diagnostics.extend(lowerer.diags.into_iter().map(|d| (module_id, d)));
+        // Bindings are eager and order-independent in the language, but target
+        // runtimes evaluate in file order: emit a binding after the bindings it
+        // reads (the checker rejects cycles).
+        let bindings = order_bindings(bindings, module_id);
 
         modules.push(IrModule {
             id: module_id,
@@ -96,6 +100,149 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
     LowerOutput {
         program: IrProgram { modules, names },
         diagnostics,
+    }
+}
+
+/// Bindings in dependency order: a binding that reads another follows it.
+fn order_bindings(bindings: Vec<IrBinding>, module: ModuleId) -> Vec<IrBinding> {
+    let names: HashSet<String> = bindings.iter().map(|b| b.name.clone()).collect();
+    let mut pending: Vec<IrBinding> = bindings;
+    let mut emitted: HashSet<String> = HashSet::new();
+    let mut order: Vec<IrBinding> = Vec::new();
+    while !pending.is_empty() {
+        let mut rest = Vec::new();
+        let mut progressed = false;
+        for binding in pending {
+            let mut deps = Vec::new();
+            binding_deps(&binding.value, module, &mut deps);
+            let ready = deps
+                .iter()
+                .all(|dep| !names.contains(dep) || emitted.contains(dep));
+            if ready {
+                emitted.insert(binding.name.clone());
+                order.push(binding);
+                progressed = true;
+            } else {
+                rest.push(binding);
+            }
+        }
+        if !progressed {
+            // A cycle is a checker error; keep the remaining source order.
+            order.extend(rest);
+            break;
+        }
+        pending = rest;
+    }
+    order
+}
+
+fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
+    match expr {
+        IrExpr::BindingRef {
+            module: target,
+            name,
+            ..
+        } => {
+            if *target == module {
+                out.push(name.clone());
+            }
+        }
+        IrExpr::List { items, .. }
+        | IrExpr::Math { args: items, .. }
+        | IrExpr::Expect { args: items, .. }
+        | IrExpr::Json { args: items, .. }
+        | IrExpr::NewVariant { args: items, .. }
+        | IrExpr::FnCall { args: items, .. }
+        | IrExpr::CallValue { args: items, .. }
+        | IrExpr::Template { exprs: items, .. } => {
+            for item in items {
+                binding_deps(item, module, out);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => binding_deps(entries, module, out),
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            binding_deps(left, module, out);
+            binding_deps(right, module, out);
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                binding_deps(key, module, out);
+                binding_deps(value, module, out);
+            }
+        }
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                binding_deps(value, module, out);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            binding_deps(receiver, module, out);
+            for arg in args {
+                binding_deps(arg, module, out);
+            }
+        }
+        IrExpr::Print { value }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Field { base: value, .. }
+        | IrExpr::Upcast { value, .. }
+        | IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Un { value, .. } => binding_deps(value, module, out),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            binding_deps(cond, module, out);
+            block_deps(then_block, module, out);
+            match else_branch {
+                Some(IrElse::Block(block)) => block_deps(block, module, out),
+                Some(IrElse::If(expr)) => binding_deps(expr, module, out),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            binding_deps(scrutinee, module, out);
+            for arm in arms {
+                block_deps(&arm.body, module, out);
+                if let Some(guard) = &arm.guard {
+                    binding_deps(guard, module, out);
+                }
+            }
+        }
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => binding_deps(expr, module, out),
+            IrLambdaBody::Block(block) => block_deps(block, module, out),
+        },
+        _ => {}
+    }
+}
+
+fn block_deps(block: &IrBlock, module: ModuleId, out: &mut Vec<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
+                binding_deps(value, module, out)
+            }
+            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => binding_deps(value, module, out),
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                binding_deps(iter, module, out);
+                block_deps(body, module, out);
+            }
+            IrStmt::While { cond, body } => {
+                binding_deps(cond, module, out);
+                block_deps(body, module, out);
+            }
+        }
     }
 }
 
@@ -460,18 +607,10 @@ impl<'a> Lowerer<'a> {
     }
 
     fn struct_ref(&self, name: &str) -> Option<(&'a StructInfo, TypeName)> {
-        if let Some(module) = self.program.prelude() {
-            if let Some((owner, decl)) = find_public_struct(self.program, module, name) {
-                return Some((
-                    decl,
-                    TypeName {
-                        module: owner,
-                        name: decl.name.clone(),
-                    },
-                ));
-            }
-        }
         let program = self.program;
+        // The checker resolves local first, then a destructured import, then
+        // the prelude; lowering must agree or a shadowing name lands on the
+        // prelude type.
         if let Some(decl) = program.find_struct(self.module, name) {
             return Some((
                 decl,
@@ -481,8 +620,19 @@ impl<'a> Lowerer<'a> {
                 },
             ));
         }
-        let (module, target_name) = destructured_import(program, self.module, name)?;
-        let (owner, decl) = find_public_struct(program, module, &target_name)?;
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
+            }
+        }
+        let module = program.prelude()?;
+        let (owner, decl) = find_public_struct(program, module, name)?;
         Some((
             decl,
             TypeName {
@@ -520,19 +670,6 @@ impl<'a> Lowerer<'a> {
 
     fn enum_ref(&self, name: &str) -> Option<(&'a EnumInfo, TypeName)> {
         let program = self.program;
-        if let Some(module) = program.prelude() {
-            if let Some(decl) = program.find_enum(module, name) {
-                if decl.is_export {
-                    return Some((
-                        decl,
-                        TypeName {
-                            module,
-                            name: name.to_string(),
-                        },
-                    ));
-                }
-            }
-        }
         if let Some(decl) = program.find_enum(self.module, name) {
             return Some((
                 decl,
@@ -542,13 +679,27 @@ impl<'a> Lowerer<'a> {
                 },
             ));
         }
-        let (module, target_name) = destructured_import(program, self.module, name)?;
-        let (owner, decl) = find_public_enum(program, module, &target_name)?;
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
+                return Some((
+                    decl,
+                    TypeName {
+                        module: owner,
+                        name: decl.name.clone(),
+                    },
+                ));
+            }
+        }
+        let module = program.prelude()?;
+        let decl = program.find_enum(module, name)?;
+        if !decl.is_export {
+            return None;
+        }
         Some((
             decl,
             TypeName {
-                module: owner,
-                name: decl.name.clone(),
+                module,
+                name: name.to_string(),
             },
         ))
     }

@@ -2,7 +2,6 @@
 package lt
 
 import (
-	"encoding/json"
 	"fmt"
 	"math"
 	"reflect"
@@ -1395,6 +1394,43 @@ func JSONParse(text string, make ValueFactory) Variant {
 	return Ok(value)
 }
 
+// jsonQuote escapes a string for JSON the way the other targets do: only the
+// characters JSON requires, never `<`, `>`, `&`, U+2028 or U+2029.
+func jsonQuote(value string) string {
+	const digits = "0123456789abcdef"
+	var out strings.Builder
+	out.WriteByte('"')
+	for index := 0; index < len(value); index++ {
+		ch := value[index]
+		switch ch {
+		case '"':
+			out.WriteString("\\\"")
+		case '\\':
+			out.WriteString("\\\\")
+		case '\b':
+			out.WriteString("\\b")
+		case '\f':
+			out.WriteString("\\f")
+		case '\n':
+			out.WriteString("\\n")
+		case '\r':
+			out.WriteString("\\r")
+		case '\t':
+			out.WriteString("\\t")
+		default:
+			if ch < 0x20 {
+				out.WriteString("\\u00")
+				out.WriteByte(digits[ch>>4])
+				out.WriteByte(digits[ch&0xF])
+				continue
+			}
+			out.WriteByte(ch)
+		}
+	}
+	out.WriteByte('"')
+	return out.String()
+}
+
 func JSONStringify(value Variant) string {
 	switch value.Tag {
 	case "Null":
@@ -1416,11 +1452,7 @@ func JSONStringify(value Variant) string {
 		}
 		return strconv.FormatFloat(number, 'g', -1, 64)
 	case "Str":
-		encoded, err := json.Marshal(value.Values[0].(string))
-		if err != nil {
-			return "\"\""
-		}
-		return string(encoded)
+		return jsonQuote(value.Values[0].(string))
 	case "Array":
 		items := value.Values[0].(List[Variant]).Items
 		parts := make([]string, len(items))
@@ -1432,8 +1464,7 @@ func JSONStringify(value Variant) string {
 		entries := value.Values[0].(Dict[Variant]).Entries
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			encoded, _ := json.Marshal(entry.Key)
-			parts[index] = string(encoded) + ":" + JSONStringify(entry.Value)
+			parts[index] = jsonQuote(entry.Key) + ":" + JSONStringify(entry.Value)
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	}
@@ -1470,8 +1501,7 @@ func jsonPrettyAt(value Variant, unit string, depth int) string {
 		}
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			encoded, _ := json.Marshal(entry.Key)
-			parts[index] = inner + string(encoded) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
+			parts[index] = inner + jsonQuote(entry.Key) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
 		}
 		return "{\n" + strings.Join(parts, ",\n") + "\n" + outer + "}"
 	}
