@@ -400,8 +400,14 @@ fn uri(path: &str) -> String {
     if path.starts_with("file://") {
         return path.to_string();
     }
-    let mut encoded = String::with_capacity(path.len());
-    for byte in path.bytes() {
+    // A file URI uses forward slashes and an absolute path (`file:///C:/…`),
+    // while Windows hands us `C:\…`.
+    let mut normalized = path.replace('\\', "/");
+    if !normalized.starts_with('/') {
+        normalized.insert(0, '/');
+    }
+    let mut encoded = String::with_capacity(normalized.len());
+    for byte in normalized.bytes() {
         match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
                 encoded.push(byte as char);
@@ -413,7 +419,20 @@ fn uri(path: &str) -> String {
 }
 
 fn path_of(uri: &str) -> String {
-    percent_decode(uri.strip_prefix("file://").unwrap_or(uri))
+    let decoded = percent_decode(uri.strip_prefix("file://").unwrap_or(uri));
+    // `file:///C:/dir` names `C:/dir` on Windows; the leading slash belongs to
+    // the URI, not to a rooted POSIX path.
+    if cfg!(windows) {
+        if let Some(rest) = decoded.strip_prefix('/') {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                // Keep native separators so overlay keys match the loader's
+                // normalized `Path` display.
+                return rest.replace('/', "\\");
+            }
+        }
+    }
+    decoded
 }
 
 fn percent_decode(text: &str) -> String {

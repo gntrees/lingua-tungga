@@ -100,8 +100,23 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// A file URI as an editor sends it: `file:///` plus forward slashes plus
+/// percent-encoding, on every platform.
 fn file_uri(path: &Path) -> String {
-    format!("file://{}", path.display())
+    let mut path = path.display().to_string().replace('\\', "/");
+    if !path.starts_with('/') {
+        path.insert(0, '/');
+    }
+    let mut encoded = String::with_capacity(path.len());
+    for byte in path.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                encoded.push(byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    format!("file://{encoded}")
 }
 
 /// Write `text` to a real file and open it, so URIs and paths behave the same
@@ -991,7 +1006,6 @@ fn a_request_reads_the_analysis_of_its_own_document() {
 #[test]
 fn positions_count_utf16_code_units() {
     let text = "package demo {\n  export fn pick(name: Str) -> Int {\n    \"😀\".len() + name.len()\n  }\n}\n";
-    let uri = "file:///tmp/demo-utf16.lt";
     let use_line = 2usize;
     let line = text.lines().nth(use_line).unwrap();
     let byte_index = line.find("name").unwrap();
@@ -1000,9 +1014,7 @@ fn positions_count_utf16_code_units() {
         byte_index, character,
         "the fixture must differ between bytes and UTF-16 code units"
     );
-    let responses = open(
-        uri,
-        text,
+    let responses = open_text("utf16-position", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
                 "textDocument": {"uri": uri},
@@ -1012,8 +1024,8 @@ fn positions_count_utf16_code_units() {
                 "textDocument": {"uri": uri},
                 "position": {"line": use_line, "character": character}
             }}),
-        ],
-    );
+        ]
+    });
     let param_line = text
         .lines()
         .position(|line| line.contains("fn pick"))
@@ -1061,7 +1073,7 @@ fn percent_encoded_uris_resolve_to_real_paths() {
     let main = project.join("main.lt");
     let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
-    let uri = format!("file://{}", main.display()).replace(' ', "%20");
+    let uri = file_uri(&main);
     let call_line = text
         .lines()
         .position(|line| line.contains("double(n)"))
@@ -1083,7 +1095,7 @@ fn percent_encoded_uris_resolve_to_real_paths() {
         "{:?}",
         diagnostics(&responses)
     );
-    let expected = format!("file://{}", lib.display()).replace(' ', "%20");
+    let expected = file_uri(&lib);
     assert_eq!(response(&responses, 2)["uri"], json!(expected));
 }
 
@@ -1130,16 +1142,13 @@ fn code_actions_target_the_package_at_the_diagnostic() {
 #[test]
 fn symbols_include_every_package_in_a_file() {
     let text = "package alpha {\n  export fn a() -> Int { 1 }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n";
-    let uri = "file:///tmp/demo-symbols.lt";
-    let responses = open(
-        uri,
-        text,
+    let responses = open_text("symbols-packages", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentSymbol", "params": {
                 "textDocument": {"uri": uri}
             }}),
-        ],
-    );
+        ]
+    });
     let names: Vec<&str> = response(&responses, 2)
         .as_array()
         .unwrap()
@@ -1196,7 +1205,6 @@ fn renaming_an_alias_stays_inside_its_package() {
 #[test]
 fn highlights_and_references_use_the_declaration_name() {
     let text = "package demo {\n  export fn double(n: Int) -> Int {\n    n * 2\n  }\n\n  export fn run() -> Int {\n    double(2)\n  }\n}\n";
-    let uri = "file:///tmp/demo-name-span.lt";
     let call_line = text
         .lines()
         .position(|line| line.contains("double(2)"))
@@ -1212,9 +1220,7 @@ fn highlights_and_references_use_the_declaration_name() {
         .unwrap()
         .find("double")
         .unwrap();
-    let responses = open(
-        uri,
-        text,
+    let responses = open_text("declaration-name", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentHighlight", "params": {
                 "textDocument": {"uri": uri},
@@ -1225,8 +1231,8 @@ fn highlights_and_references_use_the_declaration_name() {
                 "position": {"line": call_line, "character": call_character},
                 "context": {"includeDeclaration": true}
             }}),
-        ],
-    );
+        ]
+    });
     let highlights = response(&responses, 2).as_array().unwrap().clone();
     let declaration = highlights
         .iter()
