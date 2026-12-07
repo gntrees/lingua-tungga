@@ -19,7 +19,6 @@ use lt_hir::{
 };
 use lt_pkg::{Manager, Mode};
 use lt_syntax::ast;
-use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Span};
 use serde_json::{json, Value};
 
@@ -152,7 +151,10 @@ pub fn run() -> i32 {
                             match definition(output, &path, &text, offset) {
                                 Some((file, line, col)) => json!({
                                     "uri": uri(&file),
-                                    "range": range(line, col)
+                                    "range": {
+                                        "start": {"line": line, "character": col},
+                                        "end": {"line": line, "character": col + 1}
+                                    }
                                 }),
                                 None => Value::Null,
                             }
@@ -396,14 +398,70 @@ fn error(out: &mut impl Write, id: Option<Value>, code: i64, message: &str) {
 
 fn uri(path: &str) -> String {
     if path.starts_with("file://") {
-        path.to_string()
-    } else {
-        format!("file://{path}")
+        return path.to_string();
     }
+    // A file URI uses forward slashes and an absolute path (`file:///C:/…`),
+    // while Windows hands us `C:\…`.
+    let mut normalized = path.replace('\\', "/");
+    if !normalized.starts_with('/') {
+        normalized.insert(0, '/');
+    }
+    let mut encoded = String::with_capacity(normalized.len());
+    for byte in normalized.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
+                encoded.push(byte as char);
+            }
+            _ => encoded.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    format!("file://{encoded}")
 }
 
 fn path_of(uri: &str) -> String {
-    uri.strip_prefix("file://").unwrap_or(uri).to_string()
+    let decoded = percent_decode(uri.strip_prefix("file://").unwrap_or(uri));
+    // `file:///C:/dir` names `C:/dir` on Windows; the leading slash belongs to
+    // the URI, not to a rooted POSIX path.
+    if cfg!(windows) {
+        if let Some(rest) = decoded.strip_prefix('/') {
+            let bytes = rest.as_bytes();
+            if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+                // Keep native separators so overlay keys match the loader's
+                // normalized `Path` display.
+                return rest.replace('/', "\\");
+            }
+        }
+    }
+    decoded
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(high), Some(low)) =
+                (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
+            {
+                out.push(high * 16 + low);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn document(request: &Value) -> Option<(String, String)> {
@@ -451,11 +509,19 @@ fn position_of(request: &Value) -> Option<(u32, u32)> {
     ))
 }
 
-fn range(line: u32, col: u32) -> Value {
-    json!({
-        "start": {"line": line.saturating_sub(1), "character": col.saturating_sub(1)},
-        "end": {"line": line.saturating_sub(1), "character": col}
-    })
+/// 0-based line and UTF-16 column of a byte offset, as LSP positions use.
+fn lsp_position(source: &str, offset: usize) -> (u32, u32) {
+    let offset = offset.min(source.len());
+    let line_start = source[..offset]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line = source[..line_start].matches('\n').count() as u32;
+    let character = source[line_start..offset]
+        .chars()
+        .map(char::len_utf16)
+        .sum::<usize>() as u32;
+    (line, character)
 }
 
 /// Loader used for every check: buffers the editor has open win over disk, and
@@ -519,17 +585,11 @@ fn lsp_project_root(entry: &Path) -> PathBuf {
 }
 
 fn span_range(source: &str, span: Span) -> Value {
-    let start = line_col_at(source, span.start);
-    let end = line_col_at(source, span.end);
+    let (start_line, start_character) = lsp_position(source, span.start);
+    let (end_line, end_character) = lsp_position(source, span.end);
     json!({
-        "start": {
-            "line": start.line.saturating_sub(1),
-            "character": start.col.saturating_sub(1)
-        },
-        "end": {
-            "line": end.line.saturating_sub(1),
-            "character": end.col.saturating_sub(1)
-        }
+        "start": {"line": start_line, "character": start_character},
+        "end": {"line": end_line, "character": end_character}
     })
 }
 
@@ -556,24 +616,13 @@ fn diagnostics(
 fn diagnostic_json(source: Option<&str>, diagnostic: &lt_syntax::Diagnostic) -> Value {
     let (start, end) = match source {
         Some(text) => {
-            let start_at = line_col_at(text, diagnostic.span.start);
-            let end_at = line_col_at(text, diagnostic.span.end);
-            let (start_line, start_col) = (start_at.line, start_at.col);
-            let (end_line, end_col) = (end_at.line, end_at.col);
-            let start = json!({
-                "line": start_line.saturating_sub(1),
-                "character": start_col.saturating_sub(1)
-            });
-            let mut end = json!({
-                "line": end_line.saturating_sub(1),
-                "character": end_col.saturating_sub(1)
-            });
+            let (start_line, start_character) = lsp_position(text, diagnostic.span.start);
+            let (end_line, end_character) = lsp_position(text, diagnostic.span.end);
+            let start = json!({"line": start_line, "character": start_character});
+            let mut end = json!({"line": end_line, "character": end_character});
             if end == start {
                 // A zero-width span would draw nothing; underline one column.
-                end = json!({
-                    "line": start_line.saturating_sub(1),
-                    "character": start_col
-                });
+                end = json!({"line": start_line, "character": start_character + 1});
             }
             (start, end)
         }
@@ -600,7 +649,14 @@ fn offset_at(text: &str, line: u32, character: u32) -> usize {
     let mut offset = 0;
     for (index, current) in text.split_inclusive('\n').enumerate() {
         if index as u32 == line {
-            return offset + character as usize;
+            let mut units = 0u32;
+            for (at, ch) in current.char_indices() {
+                if units >= character {
+                    return offset + at;
+                }
+                units += ch.len_utf16() as u32;
+            }
+            return offset + current.len();
         }
         offset += current.len();
     }
@@ -698,8 +754,8 @@ fn definition(
     if let Some(module_id) = module_at(&output.program, path, offset) {
         if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
             let module = &output.program.modules[decl_module];
-            let loc = line_col_at(&module.source, decl.start);
-            return Some((module.path.display().to_string(), loc.line, loc.col));
+            let (line, character) = lsp_position(&module.source, decl.start);
+            return Some((module.path.display().to_string(), line, character));
         }
     }
     let word = word_at(text, offset)?;
@@ -732,8 +788,8 @@ fn definition(
         );
         for (name, span) in spans {
             if name == word {
-                let loc = line_col_at(&module.source, span.start);
-                return Some((module.path.display().to_string(), loc.line, loc.col));
+                let (line, character) = lsp_position(&module.source, span.start);
+                return Some((module.path.display().to_string(), line, character));
             }
         }
     }
@@ -748,7 +804,21 @@ fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Ve
     };
     let module = &output.program.modules[module_id];
     let mut spans = match output.refs.at(module_id, offset) {
-        Some(decl) => output.refs.occurrences(module_id, decl),
+        Some((decl_module, decl)) => {
+            let name_span = declaration_name_span(output, decl_module, decl);
+            output
+                .refs
+                .occurrences(module_id, (decl_module, decl))
+                .into_iter()
+                .map(|span| {
+                    if decl_module == module_id && span == decl {
+                        name_span
+                    } else {
+                        span
+                    }
+                })
+                .collect()
+        }
         None => Vec::new(),
     };
     if spans.is_empty() {
@@ -805,44 +875,43 @@ fn formatting_edits(text: &str) -> Vec<Value> {
     if formatted == text {
         return Vec::new();
     }
-    let end = line_col_at(text, text.len());
+    let (end_line, end_character) = lsp_position(text, text.len());
     vec![json!({
         "range": {
             "start": {"line": 0, "character": 0},
-            "end": {
-                "line": end.line.saturating_sub(1),
-                "character": end.col.saturating_sub(1)
-            }
+            "end": {"line": end_line, "character": end_character}
         },
         "newText": formatted
     })]
 }
 
 fn symbols(output: &CheckOutput, path: &str) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path) else {
-        return Vec::new();
-    };
-    let module = &output.program.modules[module_id];
-    let mut entries: Vec<(&str, String, u32, Span)> = Vec::new();
-    for strukt in &module.structs {
-        entries.push(("struct", strukt.name.clone(), 23, strukt.span));
-    }
-    for enumeration in &module.enums {
-        entries.push(("enum", enumeration.name.clone(), 10, enumeration.span));
-    }
-    for function in &module.functions {
-        entries.push(("function", function.name.clone(), 12, function.span));
-    }
-    for binding in &module.bindings {
-        entries.push(("variable", binding.name.clone(), 13, binding.span));
-    }
-    for test in &module.tests {
-        entries.push(("test", test.title.clone(), 12, test.span));
+    // A file may declare several packages, so every module at `path` must
+    // contribute its symbols.
+    let mut entries: Vec<(usize, String, u32, Span)> = Vec::new();
+    for module_id in modules_at_path(&output.program, path) {
+        let module = &output.program.modules[module_id];
+        for strukt in &module.structs {
+            entries.push((module_id, strukt.name.clone(), 23, strukt.span));
+        }
+        for enumeration in &module.enums {
+            entries.push((module_id, enumeration.name.clone(), 10, enumeration.span));
+        }
+        for function in &module.functions {
+            entries.push((module_id, function.name.clone(), 12, function.span));
+        }
+        for binding in &module.bindings {
+            entries.push((module_id, binding.name.clone(), 13, binding.span));
+        }
+        for test in &module.tests {
+            entries.push((module_id, test.title.clone(), 12, test.span));
+        }
     }
     entries.sort_by_key(|(_, _, _, span)| span.start);
     entries
         .into_iter()
-        .map(|(_, name, kind, span)| {
+        .map(|(module_id, name, kind, span)| {
+            let module = &output.program.modules[module_id];
             let range = span_range(&module.source, span);
             json!({
                 "name": name,
@@ -1056,15 +1125,21 @@ fn references(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Ve
     let Some(declaration) = declaration_at(output, path, text, offset) else {
         return Vec::new();
     };
+    let name_span = declaration_name_span(output, declaration.0, declaration.1);
     output
         .refs
         .references(declaration)
         .into_iter()
         .map(|(module_id, span)| {
             let module = &output.program.modules[module_id];
+            let replaced = if module_id == declaration.0 && span == declaration.1 {
+                name_span
+            } else {
+                span
+            };
             json!({
                 "uri": uri(&module.path.display().to_string()),
-                "range": span_range(&module.source, span)
+                "range": span_range(&module.source, replaced)
             })
         })
         .collect()
@@ -1234,6 +1309,14 @@ fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(Stri
     Some((name, name_span, is_type))
 }
 
+/// The identifier span of a declaration: package items store the whole item,
+/// so highlights and references must point at the name, not the body.
+fn declaration_name_span(output: &CheckOutput, module_id: usize, decl: Span) -> Span {
+    decl_name(output, module_id, decl)
+        .map(|(_, name_span, _)| name_span)
+        .unwrap_or(decl)
+}
+
 fn rename_target(
     output: &CheckOutput,
     path: &str,
@@ -1246,10 +1329,6 @@ fn rename_target(
     }
     let module_id = module_at(&output.program, path, offset)
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
-
-    if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
-        return Some(target);
-    }
 
     if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
         let (name, name_span, is_type) = decl_name(output, decl_module, decl)?;
@@ -1266,6 +1345,12 @@ fn rename_target(
             is_type,
             explicit: None,
         });
+    }
+
+    // Only a cursor on the alias itself or on a qualifier use may rename it;
+    // otherwise a shadowing local with the same name would be rewritten.
+    if let Some(target) = import_alias_target(&output.program.modules[module_id], &word, cursor) {
+        return Some(target);
     }
 
     let module = &output.program.modules[module_id];
@@ -1366,9 +1451,24 @@ fn rename_target(
     None
 }
 
+/// True when the cursor sits on a name immediately followed by `.`, i.e. a
+/// package-qualifier use such as `l.double`.
+fn is_qualifier_use(source: &str, cursor: Span) -> bool {
+    let mut next = cursor.end;
+    let bytes = source.as_bytes();
+    while next < bytes.len() && bytes[next] == b' ' {
+        next += 1;
+    }
+    source[next..].starts_with('.')
+}
+
 /// `import lib as l …`: renaming `l` is file-local, and the checker does not
 /// record qualifier uses, so collect them from the source instead.
 fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Option<RenameTarget> {
+    let region = module.ast.span;
+    if cursor.start < region.start || cursor.end > region.end {
+        return None;
+    }
     for import in &module.imports {
         if import.binding == import.package {
             continue;
@@ -1385,15 +1485,18 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
             import.span.start + binding_at + import.binding.len(),
         );
         let on_alias = alias_span.start <= cursor.start && cursor.end <= alias_span.end;
-        if !on_alias && word != import.binding {
+        if word != import.binding || (!on_alias && !is_qualifier_use(&module.source, cursor)) {
             continue;
         }
         let mut spans = vec![alias_span];
         let bytes = module.source.as_bytes();
         let name = import.binding.as_bytes();
+        // Stay inside this package: another package in the same file may use
+        // the same alias for a different import.
+        let text = &module.source[region.start..region.end];
         let mut from = 0;
-        while let Some(index) = module.source[from..].find(&import.binding) {
-            let start = from + index;
+        while let Some(index) = text[from..].find(&import.binding) {
+            let start = region.start + from + index;
             let end = start + import.binding.len();
             let before = module.source[..start].chars().next_back();
             let after = module.source[end..].chars().next();
@@ -1409,7 +1512,7 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
             {
                 spans.push(Span::new(start, end));
             }
-            from = end;
+            from += index + import.binding.len();
             if name.is_empty() {
                 break;
             }
@@ -1430,38 +1533,35 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
 
 /// `textDocument/documentLink`: URL imports become clickable.
 fn document_links(output: &CheckOutput, path: &str) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path)
-        .or_else(|| output.program.modules.iter().position(|m| m.source == path))
-    else {
-        return Vec::new();
-    };
-    let module = &output.program.modules[module_id];
     let mut links = Vec::new();
-    for import in &module.imports {
-        let Some(decl) = module.source.get(import.span.start..import.span.end) else {
-            continue;
-        };
-        let Some(url) = decl.rfind('"').and_then(|close| {
-            let open = decl[..close].rfind('"')?;
-            let value = &decl[open + 1..close];
-            value
-                .starts_with("http://")
-                .then_some((open + 1, close, value))
-                .or_else(|| {
-                    value
-                        .starts_with("https://")
-                        .then_some((open + 1, close, value))
-                })
-        }) else {
-            continue;
-        };
-        links.push(json!({
-            "range": span_range(
-                &module.source,
-                Span::new(import.span.start + url.0, import.span.start + url.1)
-            ),
-            "target": url.2
-        }));
+    for module_id in modules_at_path(&output.program, path) {
+        let module = &output.program.modules[module_id];
+        for import in &module.imports {
+            let Some(decl) = module.source.get(import.span.start..import.span.end) else {
+                continue;
+            };
+            let Some(url) = decl.rfind('"').and_then(|close| {
+                let open = decl[..close].rfind('"')?;
+                let value = &decl[open + 1..close];
+                value
+                    .starts_with("http://")
+                    .then_some((open + 1, close, value))
+                    .or_else(|| {
+                        value
+                            .starts_with("https://")
+                            .then_some((open + 1, close, value))
+                    })
+            }) else {
+                continue;
+            };
+            links.push(json!({
+                "range": span_range(
+                    &module.source,
+                    Span::new(import.span.start + url.0, import.span.start + url.1)
+                ),
+                "target": url.2
+            }));
+        }
     }
     links
 }
@@ -1533,6 +1633,19 @@ fn unused_import_name(message: &str) -> Option<String> {
     )
 }
 
+/// Byte range of the lines touched by `span`, including the trailing newline.
+fn line_bounds(source: &str, span: Span) -> (usize, usize) {
+    let start = source[..span.start]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let end = source[span.end..]
+        .find('\n')
+        .map(|index| span.end + index + 1)
+        .unwrap_or(source.len());
+    (start, end)
+}
+
 fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
     let import = module
         .imports
@@ -1542,8 +1655,13 @@ fn remove_import_edit(module: &lt_hir::Module, name: &str) -> Option<Value> {
 
     if import.group_size == 1 {
         if let Some(span) = import.group_span {
+            // `group_span` starts at `(`; deleting only that would leave a
+            // bare `import`. Remove the whole statement instead.
+            let keyword_end = source[..span.start].trim_end().len();
+            let keyword_start = source[..keyword_end].rfind("import").unwrap_or(span.start);
+            let (start, end) = line_bounds(source, Span::new(keyword_start, span.end));
             return Some(json!({
-                "range": span_range(source, span),
+                "range": span_range(source, Span::new(start, end)),
                 "newText": ""
             }));
         }
@@ -1641,11 +1759,8 @@ fn find_export(
 }
 
 fn insertion_edit(source: &str, offset: usize, text: &str) -> Value {
-    let location = line_col_at(source, offset);
-    let position = json!({
-        "line": location.line.saturating_sub(1),
-        "character": location.col.saturating_sub(1)
-    });
+    let (line, character) = lsp_position(source, offset);
+    let position = json!({"line": line, "character": character});
     json!({
         "range": {"start": position.clone(), "end": position},
         "newText": text
@@ -1721,12 +1836,11 @@ fn import_edit(
 }
 
 fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -> Vec<Value> {
-    let Some(module_id) = module_of(&output.program, path)
-        .or_else(|| output.program.modules.iter().position(|m| m.source == text))
-    else {
-        return Vec::new();
-    };
-    let module = &output.program.modules[module_id];
+    let requested_module = position_of(request)
+        .map(|(line, character)| offset_at(text, line, character))
+        .and_then(|offset| module_at(&output.program, path, offset))
+        .or_else(|| module_of(&output.program, path))
+        .or_else(|| output.program.modules.iter().position(|m| m.source == text));
     let diagnostics = request
         .get("params")
         .and_then(|params| params.get("context"))
@@ -1735,11 +1849,29 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
         .cloned()
         .unwrap_or_default();
     let mut actions = Vec::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut seen: HashSet<(usize, String)> = HashSet::new();
     for diagnostic in diagnostics {
         let Some(message) = diagnostic.get("message").and_then(Value::as_str) else {
             continue;
         };
+        // A file may hold several packages: act on the one that owns the
+        // diagnostic, falling back to the requested position.
+        let module_id = diagnostic
+            .get("range")
+            .and_then(|range| range.get("start"))
+            .and_then(|start| {
+                Some((
+                    start.get("line")?.as_u64()? as u32,
+                    start.get("character")?.as_u64()? as u32,
+                ))
+            })
+            .map(|(line, character)| offset_at(text, line, character))
+            .and_then(|offset| module_at(&output.program, path, offset))
+            .or(requested_module);
+        let Some(module_id) = module_id else {
+            continue;
+        };
+        let module = &output.program.modules[module_id];
         if let Some(name) = unused_import_name(message) {
             if let Some(edit) = remove_import_edit(module, &name) {
                 actions.push(json!({
@@ -1754,7 +1886,7 @@ fn code_actions(output: &CheckOutput, path: &str, text: &str, request: &Value) -
         let Some((name, want_type)) = unknown_name(message) else {
             continue;
         };
-        if !seen.insert(name.clone()) {
+        if !seen.insert((module_id, name.clone())) {
             continue;
         }
         let Some((target_id, _)) = find_export(&output.program, module_id, &name, want_type) else {

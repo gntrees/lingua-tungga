@@ -1182,3 +1182,87 @@ fn usage_is_rejected_for_c_and_rs() {
         assert!(!out.exists(), "{target}: usage wrote output");
     }
 }
+
+#[test]
+fn build_ignores_test_title_collisions_it_does_not_emit() {
+    let dir = temp_dir("build-test-titles");
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        "package app {\n  export fn f() -> Int { 1 }\n  test \"add one\" { expect.eq(f(), 1) }\n  test \"add-one\" { expect.eq(f(), 1) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .args(["build", "-t", "py"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(dir.join("out"))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+}
+
+#[test]
+fn vendor_resolves_a_directory_argument_as_the_project() {
+    let dir = temp_dir("vendor-dir");
+    std::fs::create_dir_all(dir.join("packages/app")).unwrap();
+    std::fs::write(dir.join("lt.toml"), "[package]\nname = \"root\"\n").unwrap();
+    std::fs::write(
+        dir.join("packages/app/lt.toml"),
+        "[package]\nname = \"app\"\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["vendor", "packages/app"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+    // Windows prints path separators as `\`.
+    let stdout = String::from_utf8_lossy(&output.stdout).replace('\\', "/");
+    assert!(
+        stdout.contains("packages/app/vendor"),
+        "vendored the enclosing project instead: {stdout}"
+    );
+}
+
+#[test]
+fn migrate_split_preserves_text_outside_package_spans() {
+    let dir = temp_dir("migrate-split-comments");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(
+        dir.join("src/multi.lt"),
+        "// license header\npackage alpha {\n  export fn a() -> Int { 1 }\n}\n\n// between packages\npackage beta {\n  export fn b() -> Int { 2 }\n}\n\n// trailing note\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "--split", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let alpha = std::fs::read_to_string(dir.join("src/alpha.lt")).unwrap();
+    let beta = std::fs::read_to_string(dir.join("src/beta.lt")).unwrap();
+    assert!(alpha.contains("// license header"), "{alpha}");
+    assert!(beta.contains("// between packages"), "{beta}");
+    assert!(beta.contains("// trailing note"), "{beta}");
+}
+
+#[test]
+fn fmt_rejects_an_empty_scan() {
+    let dir = temp_dir("fmt-empty");
+    let empty = dir.join("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+
+    let output = Command::new(bin()).arg("fmt").arg(&empty).output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{:?}", output);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("no .lt files found"),
+        "{:?}",
+        output
+    );
+}

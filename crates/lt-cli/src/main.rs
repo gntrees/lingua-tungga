@@ -239,7 +239,8 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
     }
 }
 
-fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
+/// Test titles are only validated when a target emits them.
+fn test_name_validation(target: &str, ir: &IrProgram) -> Option<String> {
     let mut seen_tests: HashMap<(String, String), String> = HashMap::new();
     for module in &ir.modules {
         if !module.is_root {
@@ -260,7 +261,12 @@ fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
             }
         }
     }
+    None
+}
 
+/// Checks every target needs before emitting code (not test names: `build`
+/// emits no tests).
+fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     if target != "c" && target != "rs" {
         return None;
     }
@@ -620,7 +626,9 @@ fn cmd_test(args: &[String]) -> i32 {
         Err(code) => return code,
     };
 
-    if let Some(error) = target_validation(&target, &ir) {
+    if let Some(error) =
+        target_validation(&target, &ir).or_else(|| test_name_validation(&target, &ir))
+    {
         eprintln!("lt: {error}");
         return 1;
     }
@@ -978,6 +986,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 1;
     }
 
+    // `build` emits no tests, so test-name collisions are not its concern.
     let out_dir = out_dir.join(&target);
     let Some(files) = emitted_files(&target, &ir, false, false) else {
         eprintln!("lt: unknown target `{target}`");
@@ -1221,7 +1230,19 @@ fn cmd_vendor(args: &[String]) -> i32 {
     let root = if paths.is_empty() {
         cwd_project_root()
     } else {
-        project_root(&paths)
+        // A directory argument names the project itself, while a file names
+        // its parent; `project_root` starts from an entry's parent.
+        let entries: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| {
+                if path.is_dir() {
+                    path.join("lt.toml")
+                } else {
+                    path.clone()
+                }
+            })
+            .collect();
+        project_root(&entries)
     };
     let mut manager = Manager::new(&root, Mode::Locked);
     manager.offline = offline;
@@ -1488,6 +1509,10 @@ fn cmd_fmt(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if paths.is_empty() {
+        eprintln!("lt: no .lt files found");
+        return 2;
+    }
 
     let mut failed = false;
     for path in &paths {
@@ -1847,7 +1872,41 @@ fn migrate_multi_package(
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut names: Vec<String> = Vec::new();
 
-    for package in &file.packages {
+    // Bytes outside the package spans (license headers, comments between
+    // packages, trailing notes) must survive the split. Assign each gap to the
+    // package that follows it, and the tail to the last package. File-level
+    // imports are dropped here because they are re-rendered per package.
+    let mut import_spans: Vec<lt_syntax::Span> = file
+        .imports
+        .iter()
+        .map(|import| {
+            let (start, end) = line_bounds(source, import.group_span.unwrap_or(import.span));
+            lt_syntax::Span::new(start, end)
+        })
+        .collect();
+    import_spans.sort_by_key(|span| span.start);
+    import_spans.dedup();
+    let trivia = |start: usize, end: usize| -> String {
+        let mut text = String::new();
+        let mut cursor = start;
+        for span in &import_spans {
+            if span.end <= start || span.start >= end {
+                continue;
+            }
+            let from = span.start.max(start);
+            let to = span.end.min(end);
+            if from > cursor {
+                text.push_str(&source[cursor..from]);
+            }
+            cursor = cursor.max(to);
+        }
+        if cursor < end {
+            text.push_str(&source[cursor..end]);
+        }
+        text
+    };
+
+    for (index, package) in file.packages.iter().enumerate() {
         if names.contains(&package.name) {
             return Err(format!(
                 "{}: package `{}` is declared more than once",
@@ -1860,6 +1919,17 @@ fn migrate_multi_package(
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
         let mut out = String::new();
+        let gap_start = if index == 0 {
+            0
+        } else {
+            file.packages[index - 1].span.end
+        };
+        let prefix = trivia(gap_start, package.span.start);
+        let prefix = prefix.trim();
+        if !prefix.is_empty() {
+            out.push_str(prefix);
+            out.push('\n');
+        }
         let mut kept = 0;
         for import in &file.imports {
             let keep = import.is_export
@@ -1881,6 +1951,15 @@ fn migrate_multi_package(
         }
         out.push_str(slice);
         out.push('\n');
+        if index + 1 == file.packages.len() {
+            let tail = trivia(package.span.end, source.len());
+            let tail = tail.trim();
+            if !tail.is_empty() {
+                out.push('\n');
+                out.push_str(tail);
+                out.push('\n');
+            }
+        }
 
         let target = directory.join(format!("{}.lt", package.name));
         if target != path && target.exists() {
