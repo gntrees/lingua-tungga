@@ -45,18 +45,18 @@ export class _lt_user_User {
 }
 
 export function _lt_user_label(u: _lt_user_User): string {
-  const __match1 = u.role;
-  let __matched2 = false;
-  if (!__matched2 && __match1.tag === "Admin") {
+  const __Match1 = u.role;
+  let __Matched2 = false;
+  if (!__Matched2 && __Match1.tag === "Admin") {
       return "admin";
   }
-  if (!__matched2 && __match1.tag === "Member") {
-    const level: bigint = __match1.values[0];
+  if (!__Matched2 && __Match1.tag === "Member") {
+    const level: bigint = __Match1.values[0];
       return "member-" + lt.disp(level);
   }
-  if (!__matched2) {
-    throw new Error("unreachable");
+  if (!__Matched2) {
+    lt.unreachable();
   }
-  throw new Error("unreachable");
+  lt.unreachable();
 }
 

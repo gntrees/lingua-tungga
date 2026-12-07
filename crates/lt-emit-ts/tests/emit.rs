@@ -105,7 +105,7 @@ fn emits_a_typed_package() {
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
-    assert!(user.contains("if (!__matched"));
+    assert!(user.contains("if (!__Matched"));
     assert!(user.contains(".tag === \"Admin\""));
     assert!(user.contains("import * as lt from \"../_lingua_rt\";"));
 }
@@ -168,10 +168,7 @@ fn option_and_result_use_runtime_tags() {
     );
     assert!(validator.contains("users.map((u: m1._lt_user_User)"));
     assert!(validator.contains("=> _lt_validator_check(u))"));
-    assert!(
-        validator.contains("throw new Error(\"unreachable\")"),
-        "{validator}"
-    );
+    assert!(validator.contains("lt.unreachable()"), "{validator}");
 }
 
 #[test]
@@ -189,10 +186,10 @@ fn go(x: Option<Int>) -> Option<Int> {
     let files = emit(&[("main.lt", src)], "main.lt");
     let main = find(&files, "src/main.ts");
     assert!(
-        main.contains("if (__try1.tag === \"none\") return __try1;"),
+        main.contains("if (__Try1.tag === \"none\") return __Try1;"),
         "{main}"
     );
-    assert!(main.contains("__try1.values[0]"), "{main}");
+    assert!(main.contains("__Try1.values[0]"), "{main}");
 }
 
 #[test]
@@ -329,18 +326,327 @@ package guard {
     let files = emit(&[("guard.lt", source)], "guard.lt");
     let module = find(&files, "src/guard.ts");
     let snapshot = module
-        .find("let Capture1: bigint = k;")
+        .find("let __capture1: bigint = k;")
         .unwrap_or_else(|| panic!("missing guard capture:\n{module}"));
     let scrutinee = module
-        .find("const __match")
+        .find("const __Match")
         .unwrap_or_else(|| panic!("missing match scrutinee:\n{module}"));
     assert!(
         snapshot < scrutinee,
         "capture declared after the match:\n{module}"
     );
     assert_eq!(
-        module.matches("let Capture1: bigint = k;").count(),
+        module.matches("let __capture1: bigint = k;").count(),
         1,
         "{module}"
     );
+}
+
+#[test]
+fn unit_functions_and_lambdas_use_void() {
+    // S4/S22: a Unit-returning declaration, function value and lambda must all
+    // agree, so a block body without an explicit return and a Unit function
+    // passed as a value both type-check.
+    let source = r#"
+package unit {
+  fn tick(x: Int) {
+    let y = x + 1
+  }
+
+  export fn apply(f: fn(Int)) -> Int {
+    f(1)
+    0
+  }
+
+  export fn by_ref() -> Int {
+    apply(tick)
+  }
+
+  export fn by_lambda() -> Int {
+    let f = fn(x: Int) => tick(x)
+    f(1)
+    0
+  }
+
+  export fn by_block() -> Int {
+    let f = fn(x: Int) => { tick(x) }
+    f(1)
+    0
+  }
+}
+"#;
+    let files = emit(&[("unit.lt", source)], "unit.lt");
+    let module = find(&files, "src/unit.ts");
+    assert!(module.contains("(_p0: bigint) => void"), "{module}");
+    assert!(module.contains("(x: bigint): void => _tick(x)"), "{module}");
+    assert!(module.contains("return _tick(x);"), "{module}");
+    assert!(!module.contains("lt.Unit"), "{module}");
+}
+
+#[test]
+fn distinct_spellings_stay_distinct() {
+    // S17: `foo`/`foo_`, `_foo`/`__foo` and `a_1`/`a1` are different source
+    // names and must not collapse to one TypeScript identifier.
+    let source = r#"
+package names {
+  export struct Pair {
+    foo: Int
+    foo_: Int
+  }
+
+  export fn pick(_foo: Int, __foo: Int) -> Int {
+    _foo + __foo
+  }
+
+  fn foo() -> Int {
+    1
+  }
+
+  let foo_: Int = 2
+
+  export fn tails() -> Int {
+    let a_1 = 1
+    let a1 = 2
+    a_1 + a1 + foo() + foo_
+  }
+}
+"#;
+    let files = emit(&[("names.lt", source)], "names.lt");
+    let module = find(&files, "src/names.ts");
+    assert!(module.contains("readonly foo: bigint;"), "{module}");
+    assert!(module.contains("readonly foo_: bigint;"), "{module}");
+    assert!(module.contains("(_foo: bigint, __foo: bigint)"), "{module}");
+    assert!(module.contains("const a_1: bigint = 1n;"), "{module}");
+    assert!(module.contains("const a1: bigint = 2n;"), "{module}");
+    assert!(
+        module.contains("export function _foo(): bigint"),
+        "{module}"
+    );
+    assert!(
+        module.contains("export const _foo_: bigint = 2n;"),
+        "{module}"
+    );
+}
+
+#[test]
+fn a_local_named_lt_does_not_shadow_the_runtime() {
+    // S6: `lt` is the runtime import, so a parameter of that name is escaped.
+    let source = r#"
+package shadow {
+  export fn f(lt: Int) -> Int {
+    lt + 1
+  }
+}
+"#;
+    let files = emit(&[("shadow.lt", source)], "shadow.lt");
+    let module = find(&files, "src/shadow.ts");
+    assert!(module.contains("(lt$: bigint): bigint"), "{module}");
+    assert!(module.contains("lt.iadd(lt$, 1n)"), "{module}");
+}
+
+#[test]
+fn a_let_may_shadow_a_parameter() {
+    // S18: TypeScript rejects a `const` that repeats a parameter's name.
+    let source = r#"
+package shadow {
+  export fn f(x: Int) -> Int {
+    let x = x + 1
+    x
+  }
+}
+"#;
+    let files = emit(&[("shadow.lt", source)], "shadow.lt");
+    let module = find(&files, "src/shadow.ts");
+    assert!(
+        module.contains("const x_2: bigint = lt.iadd(x, 1n);"),
+        "{module}"
+    );
+    assert!(module.contains("return x_2;"), "{module}");
+}
+
+#[test]
+fn globals_are_reached_through_the_runtime() {
+    // S19: a user `Math`, `BigInt` or `Error` shadows the global in its own
+    // module, so generated code goes through the runtime instead.
+    let source = r#"
+package globals {
+  struct Math {
+    x: Int
+  }
+
+  struct BigInt {
+    x: Int
+  }
+
+  struct Error {
+    x: Int
+  }
+
+  export fn rounded() -> Float {
+    math.round(1.5)
+  }
+
+  export fn size(xs: Int[3]) -> Int {
+    xs.len()
+  }
+
+  export fn pick(o: Option<Int>) -> Int {
+    match o {
+      Some(n) => n
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("globals.lt", source)], "globals.lt");
+    let module = find(&files, "src/globals.ts");
+    assert!(module.contains("lt.mathRound(1.5)"), "{module}");
+    assert!(module.contains("lt.intOf(xs.length)"), "{module}");
+    assert!(module.contains("lt.unreachable()"), "{module}");
+    assert!(!module.contains("Math.round"), "{module}");
+    assert!(!module.contains("BigInt(xs.length)"), "{module}");
+    assert!(!module.contains("new Error("), "{module}");
+}
+
+#[test]
+fn an_empty_enum_is_never() {
+    // S12: an enum with no variants would emit an empty union.
+    let source = r#"
+package empty {
+  export enum Nothing {
+  }
+
+  export fn count(value: Nothing) -> Int {
+    match value {
+    }
+  }
+}
+"#;
+    let files = emit(&[("empty.lt", source)], "empty.lt");
+    let module = find(&files, "src/empty.ts");
+    assert!(
+        module.contains("export type _lt_empty_Nothing = never;"),
+        "{module}"
+    );
+    assert!(
+        module.contains("export const _lt_empty_Nothing = {} as const;"),
+        "{module}"
+    );
+}
+
+#[test]
+fn an_overflowing_float_literal_is_infinity() {
+    // S8: `{:.1}` would print `inf`, which is not a TypeScript identifier.
+    let source = r#"
+package big {
+  export fn huge() -> Float {
+    1.0e400
+  }
+}
+"#;
+    let files = emit(&[("big.lt", source)], "big.lt");
+    let module = find(&files, "src/big.ts");
+    assert!(module.contains("return Infinity;"), "{module}");
+    assert!(!module.contains("return inf;"), "{module}");
+}
+
+#[test]
+fn ordering_operators_use_the_runtime() {
+    // S20: raw `<` orders UTF-16 code units; the runtime orders code points
+    // and keeps `NaN` unordered.
+    let source = r#"
+package cmp {
+  export fn before(a: Str, b: Str) -> Bool {
+    a < b
+  }
+
+  export fn after(a: Str, b: Str) -> Bool {
+    a >= b
+  }
+}
+"#;
+    let files = emit(&[("cmp.lt", source)], "cmp.lt");
+    let module = find(&files, "src/cmp.ts");
+    assert!(module.contains("lt.order(a, b) < 0"), "{module}");
+    assert!(module.contains("lt.order(a, b) >= 0"), "{module}");
+}
+
+#[test]
+fn runtime_helpers_cover_the_audit_edges() {
+    // S7, S9/S21, S10, S11 and S20 live in the inlined runtime.
+    let files = emit(&[("a.lt", "package a {\n}\n")], "a.lt");
+    let runtime = find(&files, "_lingua_rt.ts");
+    assert!(runtime.contains("parsed > (1n << 63n) - 1n"), "{runtime}");
+    assert!(runtime.contains("const DECIMAL_FLOAT ="), "{runtime}");
+    assert!(
+        runtime.contains("separator === \"\" ? [...value] : value.split(separator)"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("function floatText(value: number): string"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("export function strCmp(left: string, right: string): number"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("export function order(a: unknown, b: unknown): number"),
+        "{runtime}"
+    );
+}
+
+#[test]
+fn a_let_may_shadow_a_match_binding() {
+    // The pattern binding and a `let` of the same name in the arm body need
+    // distinct TypeScript declarations, and the body reads the `let`.
+    let source = r#"
+package shadow {
+  enum E {
+    A(Int)
+    B
+  }
+
+  export fn f(e: E) -> Int {
+    match e {
+      E.A(x) => {
+        let x = x + 1
+        x
+      }
+      E.B => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow.lt", source)], "shadow.lt");
+    let module = find(&files, "src/shadow.ts");
+    assert!(module.contains("const x: bigint = __Match"), "{module}");
+    assert!(
+        module.contains("const x_2: bigint = lt.iadd(x, 1n);"),
+        "{module}"
+    );
+    assert!(module.contains("return x_2;"), "{module}");
+}
+
+#[test]
+fn generated_temps_do_not_collide_with_source_names() {
+    // A local may be spelled like a lower-case temp; generated temps use a
+    // capitalised prefix that `snake_case` cannot reach.
+    let source = r#"
+package temps {
+  export fn f(o: Option<Int>) -> Int {
+    let __match1 = 9
+    let y = match o {
+      Some(n) => n
+      None => 0
+    }
+    __match1 + y
+  }
+}
+"#;
+    let files = emit(&[("temps.lt", source)], "temps.lt");
+    let module = find(&files, "src/temps.ts");
+    assert!(module.contains("const __match1: bigint = 9n;"), "{module}");
+    assert!(module.contains("const __Match2"), "{module}");
+    assert!(module.contains("lt.iadd(__match1, y)"), "{module}");
 }
