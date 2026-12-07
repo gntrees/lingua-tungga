@@ -50,7 +50,7 @@ at once, whereas lower layers have the densest tests.
 | 3 `lt-emit-go` | 2026-12-07 | 26 | all fixed |
 | 4 `lt-emit-py` | 2026-12-07 | 22 | all fixed |
 | 5 `lt-emit-ts` | 2026-12-07 | 22 | all fixed |
-| 6 `lt-cli` | 2026-12-07 | 13 | 1 fixed (S1), 12 open |
+| 6 `lt-cli` | 2026-12-07 | 13 | all fixed |
 | 7 `lt-syntax` | 2026-12-07 | 15 | 6 should fixed, 9 nits open |
 | 8 `lt-pkg` | 2026-12-07 | 16 | 2 blockers open, 14 open |
 | 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
