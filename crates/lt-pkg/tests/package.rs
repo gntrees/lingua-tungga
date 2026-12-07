@@ -1,4 +1,8 @@
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use lt_hir::DependencyResolver;
 use lt_pkg::{sha256_hex, DepSpec, Lockfile, Manager, Manifest, Mode};
@@ -999,4 +1003,354 @@ fn add_rejects_two_sources_before_writing_the_manifest() {
     let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
     assert!(!manifest.dependencies.contains_key("bad"), "{manifest:?}");
     assert!(!manager.manifest.dependencies.contains_key("bad"));
+}
+
+/// Serve a directory of files over HTTP. Git's dumb HTTP transport only needs
+/// static files, which lets the tests exercise a `.git`-suffixed repository
+/// path without a smart server.
+struct StaticHttpServer {
+    base: String,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl StaticHttpServer {
+    fn serve(root: PathBuf) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop);
+        let thread = std::thread::spawn(move || {
+            while !thread_stop.load(Ordering::Relaxed) {
+                match listener.accept() {
+                    Ok((stream, _)) => {
+                        let root = root.clone();
+                        std::thread::spawn(move || serve_static(stream, &root));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
+                    Err(_) => break,
+                }
+            }
+        });
+        Self {
+            base: format!("http://127.0.0.1:{}", address.port()),
+            stop,
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for StaticHttpServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn serve_static(mut stream: TcpStream, root: &Path) {
+    let Ok(reader) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(reader);
+    let mut request = String::new();
+    if reader.read_line(&mut request).is_err() {
+        return;
+    }
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+            break;
+        }
+    }
+    let path = request
+        .split_whitespace()
+        .nth(1)
+        .unwrap_or("/")
+        .split('?')
+        .next()
+        .unwrap_or("/");
+    let file = root.join(path.trim_start_matches('/'));
+    match std::fs::read(&file) {
+        Ok(bytes) => {
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(&bytes);
+        }
+        Err(_) => {
+            let _ = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            );
+        }
+    }
+}
+
+/// A bare repository reachable only at `<base>/repo.git`.
+fn http_bare_repo(tag: &str) -> (PathBuf, StaticHttpServer, String) {
+    let source = git_project(tag);
+    let server_root = temp_project(&format!("{tag}-http"));
+    let bare = server_root.join("repo.git");
+    let status = std::process::Command::new("git")
+        .args(["clone", "--quiet", "--bare"])
+        .arg(&source)
+        .arg(&bare)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let status = std::process::Command::new("git")
+        .arg("update-server-info")
+        .current_dir(&bare)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let server = StaticHttpServer::serve(server_root.clone());
+    let url = format!("{}/repo.git", server.base);
+    (server_root, server, url)
+}
+
+#[test]
+fn a_lock_commit_must_be_a_full_hash() {
+    let root = temp_project("bad-commit");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\nutil = { git = \"https://example.test/repo\", version = \"*\" }\n",
+    );
+    let lock_path = root.join("lt.lock");
+    for commit in ["/tmp/evil", "../../evil"] {
+        write(
+            &lock_path,
+            &format!(
+                "version = 1\n\n[[root]]\nkey = \"util\"\nsource = \"git+example.test/repo\"\n\n[[package]]\nsource = \"git+example.test/repo\"\nversion = \"v1.0.0\"\ncommit = \"{commit}\"\nfiles = []\n"
+            ),
+        );
+        let error = Lockfile::load(&lock_path).unwrap_err();
+        assert!(error.contains("invalid commit"), "{commit}: {error}");
+    }
+
+    // The crafted directory must never become a package root: the manager
+    // discards the lock instead of using its commit as a path.
+    let mut manager = Manager::new(&root, Mode::Locked);
+    manager.cache_dir = root.join("cache");
+    assert!(manager.load_error.is_some());
+    let error = manager.resolve(&root, "util").unwrap_err();
+    assert!(error.contains("not locked"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_vendor_does_not_poison_the_target() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = git_project("vendor-retry");
+    let url = file_url(&repo);
+    let root = temp_project("vendor-retry-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let (source, package) = lock
+        .packages
+        .iter()
+        .find(|(source, _)| source.starts_with("git+"))
+        .unwrap();
+    let commit = package.commit.clone().unwrap();
+    let checkout = cache
+        .join("checkouts")
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(&commit)
+        .join("util.lt");
+    std::fs::set_permissions(&checkout, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&checkout).is_ok() {
+        // Running as root ignores the mode; the injected failure is impossible.
+        std::fs::set_permissions(&checkout, std::fs::Permissions::from_mode(0o644)).unwrap();
+        return;
+    }
+
+    let error = manager.vendor().unwrap_err();
+    assert!(!error.is_empty());
+    std::fs::set_permissions(&checkout, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+    // A retry must copy again: a partial target must not be mistaken for a
+    // finished one.
+    assert_eq!(manager.vendor().unwrap(), 1);
+    let vendored = cache
+        .parent()
+        .unwrap()
+        .join("vendor")
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(&commit)
+        .join("util.lt");
+    assert!(vendored.is_file(), "{}", vendored.display());
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_do_not_pull_outside_content_into_the_lock() {
+    use std::os::unix::fs::symlink;
+
+    let outside = temp_project("symlink-outside");
+    write(&outside.join("x.lt"), "package x {}\n");
+    let repo = temp_project("symlink-repo");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "package util {}\n");
+    symlink(&outside, repo.join("extra")).unwrap();
+    symlink(outside.join("x.lt"), repo.join("linked.lt")).unwrap();
+    git_init(&repo);
+    git_commit(&repo, "with links");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("symlink-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let (source, package) = lock
+        .packages
+        .iter()
+        .find(|(source, _)| source.starts_with("git+"))
+        .unwrap();
+    let paths: Vec<&str> = package
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(paths, ["util.lt"], "only real files are hashed");
+
+    // Content behind the link may disappear without invalidating the lock.
+    std::fs::remove_file(outside.join("x.lt")).unwrap();
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "util").unwrap();
+
+    // Vendoring preserves the link instead of copying outside content.
+    manager.vendor().unwrap();
+    let vendored = manager
+        .vendor_dir
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(package.commit.as_deref().unwrap())
+        .join("extra");
+    let metadata = std::fs::symlink_metadata(&vendored).unwrap();
+    assert!(metadata.file_type().is_symlink(), "{}", vendored.display());
+}
+
+#[test]
+fn lock_paths_are_slash_separated_on_every_platform() {
+    let repo = temp_project("slash-paths");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "package util {}\n");
+    write(&repo.join("src").join("util.lt"), "package util {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("slash-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock_path = root.join("lt.lock");
+    let text = std::fs::read_to_string(&lock_path).unwrap();
+    assert!(text.contains("path = \"src/util.lt\""), "{text}");
+
+    // A lock written by an older Windows checkout stored `\`; it must still
+    // verify against an unchanged checkout.
+    let windows = text.replace("src/util.lt", "src\\\\util.lt");
+    std::fs::write(&lock_path, windows).unwrap();
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "util").unwrap();
+}
+
+#[test]
+fn carets_and_tildes_follow_semver_precision() {
+    let repo = temp_project("zero-versions");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "package util {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    for tag in ["v0.0.3", "v0.0.9", "v0.9.0"] {
+        git_tag(&repo, tag);
+    }
+
+    let url = file_url(&repo);
+    let root = temp_project("zero-app");
+    let cache = root.join("cache");
+    for (requirement, expected) in [("^0.0.3", "v0.0.3"), ("^0", "v0.9.0"), ("~0", "v0.9.0")] {
+        write(
+            &root.join("lt.toml"),
+            &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"{requirement}\" }}\n"),
+        );
+        let mut manager = open_manager(&root, Mode::Update, &cache);
+        manager
+            .update_all()
+            .unwrap_or_else(|error| panic!("`{requirement}`: {error}"));
+        manager.save().unwrap();
+        let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+        let package = lock.packages.values().next().unwrap();
+        assert_eq!(
+            package.version.as_deref(),
+            Some(expected),
+            "`{requirement}` picked the wrong tag"
+        );
+        let mut locked = open_manager(&root, Mode::Locked, &cache);
+        locked.resolve(&root, "util").unwrap();
+    }
+}
+
+#[test]
+fn http_sources_keep_git_suffix_and_drop_credentials() {
+    let (_server_root, _server, url) = http_bare_repo("http-git-suffix");
+    let credential_url = url.replace("http://", "http://user:secret@");
+    let root = temp_project("http-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{credential_url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager
+        .update_all()
+        .unwrap_or_else(|error| panic!("bare `.git` repository rejected: {error}"));
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let (source, package) = lock
+        .packages
+        .iter()
+        .find(|(source, _)| source.starts_with("git+"))
+        .unwrap();
+    assert!(source.ends_with("/repo"), "{source}");
+    assert!(!source.contains("secret"), "{source}");
+    assert!(!source.contains("user"), "{source}");
+    let stored = package.url.as_deref().unwrap();
+    assert!(stored.ends_with("/repo.git"), "{stored}");
+    assert!(!stored.contains("secret"), "{stored}");
+    assert!(!stored.contains("user"), "{stored}");
+
+    // The stripped clone URL is still what vendor uses.
+    assert_eq!(manager.vendor().unwrap(), 1);
 }

@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use lt_hir::{normalize, DependencyResolver, ResolvedDependency};
 use serde::{Deserialize, Serialize};
@@ -213,6 +214,19 @@ impl Lockfile {
                 path.display(),
                 file.version
             ));
+        }
+        // The commit becomes a path component and a git revision. A lock is
+        // reviewed data, so anything but a full hash must not reach either use.
+        for package in &file.package {
+            if let Some(commit) = &package.commit {
+                if !is_commit(commit) {
+                    return Err(format!(
+                        "{}: package `{}` has invalid commit `{commit}`; run `lt update --all`",
+                        path.display(),
+                        package.source
+                    ));
+                }
+            }
         }
         Ok(Self {
             version: 1,
@@ -562,7 +576,7 @@ impl Manager {
             if !target.is_dir() {
                 let url = package_clone_url(&package);
                 let checkout = self.ensure_checkout(&package.source, &url, &commit)?;
-                copy_dir(&checkout, &target)?;
+                copy_dir_atomic(&checkout, &target)?;
             }
             self.verify_files(&target.join(&package.root), &package.source, &package.files)?;
             count += 1;
@@ -815,39 +829,48 @@ impl Manager {
         let parent = target.parent().expect("checkout has a parent");
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("{}: {error}", parent.display()))?;
-        let temporary = parent.join(format!(".tmp-{}", std::process::id()));
+        let temporary = parent.join(format!(".{}", temporary_name()));
         let _ = std::fs::remove_dir_all(&temporary);
-        run_git(
-            parent,
-            &[
-                "clone",
-                "--quiet",
-                "--no-checkout",
-                url,
-                temporary
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .unwrap_or(".tmp"),
-            ],
-        )?;
-        run_git(&temporary, &["fetch", "--quiet", "origin", commit])?;
-        // Lock checksums must be byte-identical on every platform. Without
-        // this, a Windows checkout with `core.autocrlf=true` writes CRLF and a
-        // lock written on Linux no longer verifies.
-        run_git(
-            &temporary,
-            &[
-                "-c",
-                "core.autocrlf=false",
-                "-c",
-                "core.eol=lf",
-                "checkout",
-                "--quiet",
-                commit,
-            ],
-        )?;
-        std::fs::rename(&temporary, &target)
-            .map_err(|error| format!("{}: {error}", target.display()))?;
+        let prepared = (|| {
+            run_git(
+                parent,
+                &[
+                    "clone",
+                    "--quiet",
+                    "--no-checkout",
+                    url,
+                    temporary
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or(".tmp"),
+                ],
+            )?;
+            run_git(&temporary, &["fetch", "--quiet", "origin", commit])?;
+            // Lock checksums must be byte-identical on every platform. Without
+            // this, a Windows checkout with `core.autocrlf=true` writes CRLF and a
+            // lock written on Linux no longer verifies.
+            run_git(
+                &temporary,
+                &[
+                    "-c",
+                    "core.autocrlf=false",
+                    "-c",
+                    "core.eol=lf",
+                    "checkout",
+                    "--quiet",
+                    commit,
+                ],
+            )?;
+            Ok::<(), String>(())
+        })();
+        if let Err(error) = prepared {
+            let _ = std::fs::remove_dir_all(&temporary);
+            return Err(error);
+        }
+        // Two processes may race to populate the same checkout. The loser's
+        // target already exists and is complete, so accept it instead of
+        // failing the build on `Directory not empty`.
+        finish_move(&temporary, &target)?;
         self.fetched.push(source.to_string());
         Ok(target)
     }
@@ -943,7 +966,22 @@ impl Manager {
         files: &[LockFileHash],
     ) -> Result<(), String> {
         for file in files {
-            let path = root.join(&file.path);
+            // Lock paths are `/`-separated on every platform. A lock written on
+            // Windows historically stored `\`; read both forms so it verifies
+            // on Unix and vice versa.
+            let relative = file.path.replace('\\', "/");
+            let relative = Path::new(&relative);
+            if relative.is_absolute()
+                || relative
+                    .components()
+                    .any(|component| matches!(component, std::path::Component::ParentDir))
+            {
+                return Err(format!(
+                    "lock path `{}` escapes the package root; run `lt update`",
+                    file.path
+                ));
+            }
+            let path = root.join(relative);
             let bytes = std::fs::read(&path)
                 .map_err(|error| format!("{}: {error} (source {source})", path.display()))?;
             let sum = sha256_hex(&bytes);
@@ -1283,44 +1321,75 @@ fn canonical_git_source(url: &str) -> Result<(String, String), String> {
 
     let (clone, identity) = if let Some(rest) = url.strip_prefix("git@") {
         match rest.split_once(':') {
-            Some((host, path)) => (
-                format!("ssh://git@{host}/{}", path.trim_end_matches('/')),
-                format!("{host}/{}", path.trim_end_matches('/')),
-            ),
+            Some((host, path)) => {
+                let path = path.trim_end_matches('/');
+                (format!("ssh://git@{host}/{path}"), format!("{host}/{path}"))
+            }
             None => return Err(format!("invalid git source `{url}`")),
         }
     } else if let Some(rest) = url.strip_prefix("ssh://") {
         let (authority, path) = rest
             .split_once('/')
             .ok_or_else(|| format!("invalid git source `{url}`"))?;
-        let host = authority.strip_prefix("git@").unwrap_or(authority);
+        let path = path.trim_end_matches('/');
+        // The identity is transport-independent; the ssh user stays on the
+        // clone URL because the server may need it. A password never belongs
+        // in either.
+        let host = host_without_user(authority);
+        let clone_authority = authority_without_password(authority);
         (
-            format!("ssh://{authority}/{}", path.trim_end_matches('/')),
-            format!("{host}/{}", path.trim_end_matches('/')),
+            format!("ssh://{clone_authority}/{path}"),
+            format!("{host}/{path}"),
         )
     } else if let Some(rest) = url.strip_prefix("https://") {
-        let (host, path) = rest
+        let (authority, path) = rest
             .split_once('/')
             .ok_or_else(|| format!("invalid git source `{url}`"))?;
-        (
-            format!("https://{host}/{}", path.trim_end_matches('/')),
-            format!("{host}/{}", path.trim_end_matches('/')),
-        )
+        let path = path.trim_end_matches('/');
+        // Credentials are not part of the source identity and must not be
+        // committed; `https://user@host/x` and `https://host/x` are one repo.
+        let host = host_without_user(authority);
+        (format!("https://{host}/{path}"), format!("{host}/{path}"))
     } else if let Some(rest) = url.strip_prefix("http://") {
-        let (host, path) = rest
+        let (authority, path) = rest
             .split_once('/')
             .ok_or_else(|| format!("invalid git source `{url}`"))?;
+        let path = path.trim_end_matches('/');
+        let host = host_without_user(authority);
         (
-            format!("http://{host}/{}", path.trim_end_matches('/')),
-            format!("http://{host}/{}", path.trim_end_matches('/')),
+            format!("http://{host}/{path}"),
+            format!("http://{host}/{path}"),
         )
     } else {
         (url.to_string(), url.to_string())
     };
 
-    let clone = clone.trim_end_matches(".git").to_string();
+    // Only the identity loses `.git`: a bare host may serve the repository at
+    // `…/repo.git` exclusively, so the clone URL stays as written.
     let identity = identity.trim_end_matches(".git").to_string();
     Ok((format!("git+{identity}"), clone))
+}
+
+fn host_without_user(authority: &str) -> &str {
+    authority
+        .rsplit_once('@')
+        .map(|(_, host)| host)
+        .unwrap_or(authority)
+}
+
+/// Keep the ssh user (the server may require it) and drop any password.
+fn authority_without_password(authority: &str) -> String {
+    match authority.rsplit_once('@') {
+        Some((userinfo, host)) => {
+            let user = userinfo.split(':').next().unwrap_or("");
+            if user.is_empty() {
+                host.to_string()
+            } else {
+                format!("{user}@{host}")
+            }
+        }
+        None => authority.to_string(),
+    }
 }
 
 fn is_loopback_http(url: &str) -> bool {
@@ -1420,7 +1489,7 @@ fn relative_source(root: &Path, target: &Path) -> String {
     let root = normalize(root.to_path_buf());
     let target = normalize(target.to_path_buf());
     if root == Path::new(".") {
-        return target.display().to_string();
+        return lock_path(&target);
     }
     if target == Path::new(".") {
         return ".".to_string();
@@ -1482,23 +1551,86 @@ fn walk(base: &Path, directory: &Path, files: &mut Vec<LockFileHash>) -> Result<
         if name.starts_with('.') || name == "target" || name == "vendor" {
             continue;
         }
-        if path.is_dir() {
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if file_type.is_symlink() {
+            // A link is not part of the package's content: hashing through it
+            // pulls outside files into the lock and makes the lock depend on
+            // state the dependency commit does not contain.
+            continue;
+        }
+        if file_type.is_dir() {
             walk(base, &path, files)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
             let bytes =
                 std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-            let relative = path
-                .strip_prefix(base)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .to_string();
+            let relative = path.strip_prefix(base).unwrap_or(&path);
             files.push(LockFileHash {
-                path: relative,
+                path: lock_path(relative),
                 sha256: sha256_hex(&bytes),
             });
         }
     }
     Ok(())
+}
+
+/// Paths inside the lock always use `/`, so a lock written on Windows reads
+/// back identically on Unix.
+fn lock_path(path: &Path) -> String {
+    path.components()
+        .map(|component| component.as_os_str().to_string_lossy().to_string())
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn temporary_nonce() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0)
+}
+
+/// Unique even for threads of one process that start in the same clock tick.
+fn temporary_name() -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
+    format!(
+        "tmp-{}-{}-{}",
+        std::process::id(),
+        temporary_nonce(),
+        SEQUENCE.fetch_add(1, Ordering::Relaxed)
+    )
+}
+
+/// Rename a finished temporary tree onto its final path. If another process
+/// won the race and the target already exists, the existing tree is complete,
+/// so drop the temporary copy and succeed.
+fn finish_move(temporary: &Path, target: &Path) -> Result<(), String> {
+    match std::fs::rename(temporary, target) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(temporary);
+            if target.is_dir() {
+                Ok(())
+            } else {
+                Err(format!("{}: {error}", target.display()))
+            }
+        }
+    }
+}
+
+fn copy_dir_atomic(from: &Path, to: &Path) -> Result<(), String> {
+    let parent = to
+        .parent()
+        .ok_or_else(|| format!("{}: no parent directory", to.display()))?;
+    std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+    let temporary = parent.join(format!(".{}", temporary_name()));
+    let _ = std::fs::remove_dir_all(&temporary);
+    let result = copy_dir(from, &temporary).and_then(|()| finish_move(&temporary, to));
+    if result.is_err() {
+        let _ = std::fs::remove_dir_all(&temporary);
+    }
+    result
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
@@ -1510,14 +1642,45 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
             continue;
         }
         let target = to.join(entry.file_name());
-        if path.is_dir() {
+        let file_type = entry
+            .file_type()
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if file_type.is_dir() {
             copy_dir(&path, &target)?;
+        } else if file_type.is_symlink() {
+            copy_symlink(&path, &target)?;
         } else {
             std::fs::copy(&path, &target)
                 .map_err(|error| format!("{}: {error}", target.display()))?;
         }
     }
     Ok(())
+}
+
+/// Preserve a link instead of following it, so vendoring never copies content
+/// from outside the dependency checkout.
+fn copy_symlink(from: &Path, to: &Path) -> Result<(), String> {
+    let destination =
+        std::fs::read_link(from).map_err(|error| format!("{}: {error}", from.display()))?;
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(&destination, to);
+    #[cfg(windows)]
+    let result = {
+        let is_dir = std::fs::metadata(from)
+            .map(|metadata| metadata.is_dir())
+            .unwrap_or(false);
+        if is_dir {
+            std::os::windows::fs::symlink_dir(&destination, to)
+        } else {
+            std::os::windows::fs::symlink_file(&destination, to)
+        }
+    };
+    #[cfg(not(any(unix, windows)))]
+    let result = Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "symlinks are not supported on this platform",
+    ));
+    result.map_err(|error| format!("{}: {error}", to.display()))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -1529,25 +1692,37 @@ struct Version {
 
 impl Version {
     fn parse_tag(tag: &str) -> Option<Self> {
+        Self::parse_components(tag).map(|(version, _)| version)
+    }
+
+    /// Parse a tag or requirement operand, also reporting how many components
+    /// were written: `0`, `0.2` and `0.0.3` are different requirements.
+    fn parse_components(tag: &str) -> Option<(Self, u8)> {
         let tag = tag.trim().trim_start_matches('v');
         let mut parts = tag.split('.');
         let major = parts.next()?.parse().ok()?;
-        let minor = parts
-            .next()
-            .map(|part| part.parse().ok())
-            .unwrap_or(Some(0))?;
-        let patch = parts
-            .next()
-            .map(|part| part.parse().ok())
-            .unwrap_or(Some(0))?;
-        if parts.next().is_some() {
-            return None;
+        let mut minor = 0;
+        let mut patch = 0;
+        let mut precision = 1;
+        if let Some(part) = parts.next() {
+            minor = part.parse().ok()?;
+            precision = 2;
+            if let Some(part) = parts.next() {
+                patch = part.parse().ok()?;
+                precision = 3;
+                if parts.next().is_some() {
+                    return None;
+                }
+            }
         }
-        Some(Self {
-            major,
-            minor,
-            patch,
-        })
+        Some((
+            Self {
+                major,
+                minor,
+                patch,
+            },
+            precision,
+        ))
     }
 }
 
@@ -1563,8 +1738,14 @@ enum VersionReq {
     Exact(Version),
     /// A non-semver tag used verbatim.
     ExactTag(String),
-    Caret(Version),
-    Tilde(Version),
+    Caret {
+        base: Version,
+        precision: u8,
+    },
+    Tilde {
+        base: Version,
+        precision: u8,
+    },
 }
 
 impl VersionReq {
@@ -1574,14 +1755,14 @@ impl VersionReq {
             return Ok(Self::Any);
         }
         if let Some(rest) = value.strip_prefix('^') {
-            return Version::parse_tag(rest)
-                .map(Self::Caret)
-                .ok_or_else(|| format!("invalid version requirement `{value}`"));
+            let (base, precision) = Version::parse_components(rest)
+                .ok_or_else(|| format!("invalid version requirement `{value}`"))?;
+            return Ok(Self::Caret { base, precision });
         }
         if let Some(rest) = value.strip_prefix('~') {
-            return Version::parse_tag(rest)
-                .map(Self::Tilde)
-                .ok_or_else(|| format!("invalid version requirement `{value}`"));
+            let (base, precision) = Version::parse_components(rest)
+                .ok_or_else(|| format!("invalid version requirement `{value}`"))?;
+            return Ok(Self::Tilde { base, precision });
         }
         if let Some(rest) = value.strip_prefix('=') {
             return Version::parse_tag(rest)
@@ -1599,17 +1780,24 @@ impl VersionReq {
             Self::Any => true,
             Self::Exact(expected) => version == expected,
             Self::ExactTag(_) => false,
-            Self::Caret(base) => {
-                if base.major == 0 {
-                    version.major == 0 && version.minor == base.minor && version.patch >= base.patch
-                } else {
+            Self::Caret { base, precision } => {
+                if base.major > 0 || *precision == 1 {
+                    // `^1`/`^1.2`/`^1.2.3` allow any 1.x, as does `^0`.
                     version.major == base.major && version >= base
+                } else if base.minor == 0 && *precision == 3 {
+                    // `^0.0.3` allows 0.0.3 only (>=0.0.3, <0.0.4).
+                    version == base
+                } else {
+                    // `^0.2`/`^0.2.3`/`^0.0` allow the same 0.x minor.
+                    version.major == 0 && version.minor == base.minor && version >= base
                 }
             }
-            Self::Tilde(base) => {
-                version.major == base.major
-                    && version.minor == base.minor
-                    && version.patch >= base.patch
+            Self::Tilde { base, precision } => {
+                if *precision == 1 {
+                    version.major == base.major && version >= base
+                } else {
+                    version.major == base.major && version.minor == base.minor && version >= base
+                }
             }
         }
     }
@@ -1625,8 +1813,62 @@ mod unit {
         let (ssh, ssh_clone) = canonical_git_source("git@github.com:acme/lib").unwrap();
         assert_eq!(https, "git+github.com/acme/lib");
         assert_eq!(ssh, https);
-        assert_eq!(https_clone, "https://github.com/acme/lib");
+        // The clone URL keeps the suffix the host actually serves; only the
+        // identity is normalized.
+        assert_eq!(https_clone, "https://github.com/acme/lib.git");
         assert_eq!(ssh_clone, "ssh://git@github.com/acme/lib");
+    }
+
+    #[test]
+    fn credentials_never_reach_the_source_or_clone_url() {
+        let (https, https_clone) =
+            canonical_git_source("https://user:secret@example.test/a.git").unwrap();
+        assert_eq!(
+            https,
+            canonical_git_source("https://example.test/a").unwrap().0
+        );
+        assert_eq!(https_clone, "https://example.test/a.git");
+        assert!(!https_clone.contains("secret"));
+        assert!(!https.contains("user"));
+
+        let (ssh, ssh_clone) = canonical_git_source("ssh://alice:secret@example.test/a").unwrap();
+        assert_eq!(ssh, "git+example.test/a");
+        assert_eq!(ssh_clone, "ssh://alice@example.test/a");
+    }
+
+    #[test]
+    fn caret_and_tilde_respect_written_precision() {
+        let matches = |requirement: &str, version: &str| {
+            let requirement = VersionReq::parse(requirement).unwrap();
+            let version = Version::parse_tag(version).unwrap();
+            requirement.matches(&version)
+        };
+        assert!(matches("^0.0.3", "0.0.3"));
+        assert!(!matches("^0.0.3", "0.0.9"));
+        assert!(!matches("^0.0.3", "0.0.4"));
+        assert!(matches("^0.2.3", "0.2.9"));
+        assert!(!matches("^0.2.3", "0.3.0"));
+        assert!(matches("^0", "0.9.0"));
+        assert!(matches("~0", "0.9.0"));
+        assert!(!matches("^1", "2.0.0"));
+        assert!(matches("~1", "1.9.0"));
+        assert!(!matches("~1.2", "1.3.0"));
+    }
+
+    #[test]
+    fn finishing_a_raced_move_accepts_an_existing_target() {
+        let directory = std::env::temp_dir().join(temporary_name());
+        let temporary = directory.join("temporary");
+        let target = directory.join("target");
+        std::fs::create_dir_all(&temporary).unwrap();
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(temporary.join("loser"), "loser").unwrap();
+        std::fs::write(target.join("winner"), "winner").unwrap();
+
+        finish_move(&temporary, &target).unwrap();
+        assert!(!temporary.exists());
+        assert!(target.join("winner").is_file());
+        std::fs::remove_dir_all(&directory).unwrap();
     }
 
     #[test]
