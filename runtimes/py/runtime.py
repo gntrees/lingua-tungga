@@ -6,7 +6,7 @@ import json
 import math
 import re
 import textwrap
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from functools import cmp_to_key
 from typing import Any, Callable, Generic, Iterable, Sequence, TypeVar, cast
 
@@ -90,6 +90,50 @@ def fdiv(a: float, b: float) -> float:
     return float("inf") if positive else float("-inf")
 
 
+def frem(a: float, b: float) -> float:
+    """IEEE remainder (sign of the dividend), not Python's floored `%`."""
+    if b == 0.0 or math.isnan(a) or math.isnan(b) or math.isinf(a):
+        return float("nan")
+    return math.fmod(a, b)
+
+
+def math_floor(value: float) -> float:
+    if not math.isfinite(value):
+        return value
+    return float(math.floor(value))
+
+
+def math_ceil(value: float) -> float:
+    if not math.isfinite(value):
+        return value
+    return float(math.ceil(value))
+
+
+def math_round(value: float) -> float:
+    if not math.isfinite(value):
+        return value
+    return float(round(value))
+
+
+def math_sqrt(value: float) -> float:
+    # IEEE: the square root of a negative number is NaN, not an exception.
+    if value < 0.0:
+        return float("nan")
+    return math.sqrt(value)
+
+
+def math_pow(base: float, exponent: float) -> float:
+    if base == 0.0 and exponent < 0.0:
+        # IEEE pole: signed infinity, unlike Python's ValueError.
+        negative = math.copysign(1.0, base) < 0.0
+        odd = math.fmod(abs(exponent), 2.0) == 1.0
+        return float("-inf") if negative and odd else float("inf")
+    try:
+        return math.pow(base, exponent)
+    except ValueError:
+        return float("nan")
+
+
 # --- Display, equality, ordering -------------------------------------------
 
 
@@ -123,8 +167,30 @@ def disp(value: Any) -> str:
 
 
 def eq(a: Any, b: Any) -> bool:
-    if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
-        return False
+    # Structural equality with IEEE float rules: `a == b` has an identity
+    # shortcut in tuples and dataclasses, so the same NaN object would compare
+    # equal inside a list, set, map, option or result.
+    if isinstance(a, float) and isinstance(b, float):
+        if math.isnan(a) or math.isnan(b):
+            return False
+        return a == b
+    if isinstance(a, bool) or isinstance(b, bool):
+        return isinstance(a, bool) and isinstance(b, bool) and a == b
+    if a is None or b is None:
+        return a is None and b is None
+    if isinstance(a, str) or isinstance(b, str):
+        return isinstance(a, str) and isinstance(b, str) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    if isinstance(a, tuple) and isinstance(b, tuple):
+        return len(a) == len(b) and all(eq(left, right) for left, right in zip(a, b))
+    if isinstance(a, LDict) or isinstance(b, LDict):
+        # A dict ignores entry order and defines its own structural equality.
+        return isinstance(a, LDict) and isinstance(b, LDict) and a == b
+    if is_dataclass(a) and is_dataclass(b) and type(a) is type(b):
+        return all(
+            eq(getattr(a, field.name), getattr(b, field.name)) for field in fields(a)
+        )
     return bool(a == b)
 
 
@@ -582,6 +648,8 @@ def str_trim_indent(value: str) -> str:
 
 
 def str_split(value: str, separator: str) -> LList[str]:
+    if separator == "":
+        return LList(tuple(value))
     return LList(tuple(value.split(separator)))
 
 
@@ -592,7 +660,9 @@ def str_replace(value: str, old: str, new: str) -> str:
 def str_parse_int(value: str) -> Opt[int]:
     text = value.strip()
     digits = text[1:] if text[:1] in ("+", "-") else text
-    if not digits.isdigit():
+    # ASCII only: `isdigit()` also accepts other scripts' digits, which `int()`
+    # then reads as a different number (or rejects outright).
+    if not digits or not all(char in "0123456789" for char in digits):
         return None_()
     parsed = int(text)
     if parsed < -(1 << 63) or parsed > (1 << 63) - 1:
@@ -602,7 +672,9 @@ def str_parse_int(value: str) -> Opt[int]:
 
 def str_parse_float(value: str) -> Opt[float]:
     text = value.strip()
-    if not text:
+    # Python's `float()` accepts underscores between digits; the other targets'
+    # parsers do not.
+    if not text or "_" in text:
         return None_()
     try:
         return Some(float(text))
@@ -781,7 +853,12 @@ class _JsonReader:
 
 def json_parse(text: str, make: Any) -> "Res[Any, str]":
     try:
-        return Ok(_JsonReader(text, make).value())
+        reader = _JsonReader(text, make)
+        value = reader.value()
+        reader.space()
+        if reader.pos != len(reader.text):
+            reader.fail("trailing input")
+        return Ok(value)
     except _JsonError as error:
         return Err(str(error))
 

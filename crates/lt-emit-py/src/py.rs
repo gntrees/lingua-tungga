@@ -12,6 +12,10 @@ const RESERVED: &[&str] = &[
     "with", "yield", "match", "case",
 ];
 
+/// The name the runtime module is imported under. A private package-level
+/// declaration whose generated name would equal this one is renamed instead.
+const RUNTIME_ALIAS: &str = "_lt";
+
 fn snake(name: &str) -> String {
     let mut out = String::new();
     for (index, ch) in name.chars().enumerate() {
@@ -24,7 +28,6 @@ fn snake(name: &str) -> String {
             out.push(ch);
         }
     }
-    let mut out = out.trim_start_matches('_').to_string();
     if out.is_empty() {
         out.push('_');
     }
@@ -84,6 +87,31 @@ fn member(name: &str) -> String {
         out.push('_');
     }
     out
+}
+
+/// Names a generated struct class already uses for a method. A field with one
+/// of these names gets a trailing `_` so the instance attribute cannot shadow
+/// the method.
+const STRUCT_MEMBERS: &[&str] = &["lt_cmp", "to_display"];
+
+fn field_member(name: &str) -> String {
+    let out = member(name);
+    if STRUCT_MEMBERS.contains(&out.as_str()) {
+        format!("{out}_")
+    } else {
+        out
+    }
+}
+
+/// The top-level Python name a package function or binding is emitted under.
+fn top_name(package_slug: &str, name: &str, is_export: bool, is_api: bool) -> String {
+    if is_api {
+        snake(name)
+    } else if is_export {
+        format!("_lt_{package_slug}_{}", snake(name))
+    } else {
+        format!("_{}", snake(name))
+    }
 }
 
 /// Names already taken on the generated enum class (`tag`/`values`/`order` are
@@ -543,12 +571,32 @@ impl<'a> Emitter<'a> {
     }
 
     fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
-        if is_api {
-            snake(name)
-        } else if is_export {
-            format!("_lt_{}_{}", self.package_slug(module), snake(name))
+        if is_api || is_export {
+            top_name(&self.package_slug(module), name, is_export, is_api)
         } else {
-            format!("_{}", snake(name))
+            self.private_name(module, name)
+        }
+    }
+
+    /// A private top-level name must not overwrite `import lt_runtime as _lt`.
+    fn private_name(&self, module: ModuleId, name: &str) -> String {
+        let mut candidate = format!("_{}", snake(name));
+        if candidate != RUNTIME_ALIAS {
+            return candidate;
+        }
+        let slug = self.package_slug(module);
+        let mut suffix = 2;
+        loop {
+            candidate = format!("{RUNTIME_ALIAS}_{suffix}");
+            let taken = self.program.modules[module].functions.iter().any(|f| {
+                f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+            }) || self.program.modules[module].bindings.iter().any(|b| {
+                b.name != name && top_name(&slug, &b.name, b.is_export, false) == candidate
+            });
+            if !taken {
+                return candidate;
+            }
+            suffix += 1;
         }
     }
 
@@ -752,7 +800,7 @@ impl<'a> Emitter<'a> {
         if !class.fields.is_empty() {
             for field in &class.fields {
                 let ty = self.type_ref(&field.ty);
-                out.push_str(&format!("    {}: {}\n", member(&field.name), ty));
+                out.push_str(&format!("    {}: {}\n", field_member(&field.name), ty));
             }
             out.push('\n');
         } else {
@@ -778,7 +826,7 @@ impl<'a> Emitter<'a> {
             "    def lt_cmp(self, other: \"{target}\") -> {cmp_ret}:\n"
         ));
         for field in &class.fields {
-            let name = member(&field.name);
+            let name = field_member(&field.name);
             out.push_str(&format!(
                 "        step = _lt.cmp(self.{name}, other.{name})\n        if step != 0:\n            return step\n"
             ));
@@ -801,7 +849,7 @@ impl<'a> Emitter<'a> {
                 expression.push_str(&format!(
                     " + {} + _lt.disp(self.{})",
                     quote(&format!("{}: ", field.name)),
-                    member(&field.name)
+                    field_member(&field.name)
                 ));
             }
             expression.push_str(" + \")\"");
@@ -862,7 +910,7 @@ impl<'a> Emitter<'a> {
                 snake(&binding.name)
             )
         } else {
-            format!("_{}", snake(&binding.name))
+            self.private_name(self.module.id, &binding.name)
         };
         out.push_str(&format!("{name} = {}\n", frag.code));
         out
@@ -1106,7 +1154,8 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                 }
                 IrPattern::Struct { fields, .. } => {
-                    catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
+                    catch_all = arm.guard.is_none()
+                        && fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
                     lines.push(format!("{pad}if not {done}:"));
                     let mut scope = std::collections::HashMap::new();
                     for (name, _) in pattern_bindings(&arm.pattern) {
@@ -1143,7 +1192,7 @@ impl<'a> Emitter<'a> {
                         before -= depths[index];
                         inner = self.pattern_block(
                             pattern,
-                            &format!("{binding}.{}", member(name)),
+                            &format!("{binding}.{}", field_member(name)),
                             level + 1 + before,
                             &scope,
                             inner,
@@ -1152,7 +1201,7 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                 }
                 IrPattern::Binding { name, ty } => {
-                    catch_all = true;
+                    catch_all = arm.guard.is_none();
                     let declared = self.type_ref(ty);
                     lines.push(format!("{pad}if not {done}:"));
                     let local = self.declare(name);
@@ -1178,7 +1227,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 IrPattern::Wildcard => {
-                    catch_all = true;
+                    catch_all = arm.guard.is_none();
                     lines.push(format!("{pad}if not {done}:"));
                     if let Some(guard) = &arm.guard {
                         let frag = self.expr(guard, level + 1);
@@ -1241,7 +1290,7 @@ impl<'a> Emitter<'a> {
                     before -= depths[index];
                     inner = self.pattern_block(
                         pattern,
-                        &format!("{value}.{}", member(name)),
+                        &format!("{value}.{}", field_member(name)),
                         level + before,
                         scope,
                         inner,
@@ -1322,7 +1371,7 @@ impl<'a> Emitter<'a> {
                     {
                         format!("_lt_{}_{}", self.package_slug(self.module.id), snake(name))
                     } else {
-                        format!("_{}", snake(name))
+                        self.private_name(self.module.id, name)
                     }
                 } else {
                     self.use_module(*module);
@@ -1333,7 +1382,7 @@ impl<'a> Emitter<'a> {
                     let name = if exported {
                         format!("_lt_{}_{}", self.package_slug(*module), snake(name))
                     } else {
-                        format!("_{}", snake(name))
+                        self.private_name(*module, name)
                     };
                     format!("m{}.{}", module, name)
                 };
@@ -1366,9 +1415,12 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::Lambda { params, ret, body } => {
                 let name = self.temp("lambda");
+                let param_names: Vec<String> =
+                    params.iter().map(|param| member(&param.name)).collect();
                 let rendered: Vec<String> = params
                     .iter()
-                    .map(|param| format!("{}: {}", member(&param.name), self.annotation(&param.ty)))
+                    .zip(&param_names)
+                    .map(|(param, local)| format!("{local}: {}", self.annotation(&param.ty)))
                     .collect();
                 let any_param = params.iter().any(|param| bare_generic(&param.ty));
                 let ret_ty = if any_param {
@@ -1385,8 +1437,7 @@ impl<'a> Emitter<'a> {
                     // A snapshot of an outer binding lives in the enclosing
                     // function; writing it here needs `nonlocal` (Python
                     // otherwise rebinds it as a local of this lambda).
-                    let params: Vec<String> =
-                        params.iter().map(|param| member(&param.name)).collect();
+                    let params: Vec<String> = param_names.clone();
                     let mut assigned = Vec::new();
                     assigned_names(block, &mut assigned);
                     let mut local = Vec::new();
@@ -1404,6 +1455,13 @@ impl<'a> Emitter<'a> {
                         ));
                     }
                 }
+                // A parameter shadows any `match` arm binding of the same name;
+                // without this scope the body would resolve to the outer name.
+                let mut scope = std::collections::HashMap::new();
+                for (param, local) in params.iter().zip(&param_names) {
+                    scope.insert(param.name.clone(), local.clone());
+                }
+                self.aliases.push(scope);
                 let inner = match body {
                     IrLambdaBody::Expr(expr) => {
                         let frag = self.expr(expr, level + 1);
@@ -1412,6 +1470,7 @@ impl<'a> Emitter<'a> {
                     }
                     IrLambdaBody::Block(block) => self.block_lines(block, level + 1, &Tail::Return),
                 };
+                self.aliases.pop();
                 if inner.is_empty() {
                     prelude.push(format!("{}pass", indent(level + 1)));
                 }
@@ -1552,7 +1611,7 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(base, level);
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{}.{}", frag.code, member(name)),
+                    code: format!("{}.{}", frag.code, field_member(name)),
                 }
             }
             IrExpr::StructNew {
@@ -1568,7 +1627,7 @@ impl<'a> Emitter<'a> {
                     .map(|(name, value)| {
                         let frag = self.expr(value, level);
                         prelude.extend(frag.prelude);
-                        format!("{}={}", member(name), frag.code)
+                        format!("{}={}", field_member(name), frag.code)
                     })
                     .collect();
                 Frag {
@@ -1676,13 +1735,14 @@ impl<'a> Emitter<'a> {
                 self.uses_math = true;
                 let code = match name.as_str() {
                     "pi" => "_lt_math.pi".to_string(),
-                    "pow" => format!("_lt_math.pow({})", rendered.join(", ")),
+                    // IEEE functions: keep the result a Float and return NaN
+                    // (or Inf) where Python's `math` raises.
+                    "floor" | "ceil" | "round" | "sqrt" | "pow" => {
+                        format!("_lt.math_{name}({})", rendered.join(", "))
+                    }
                     // A local or parameter may shadow these builtins, so the
                     // generated call always goes through the module.
                     "abs" | "min" | "max" => format!("builtins.{name}({})", rendered.join(", ")),
-                    // Python has `round` as a builtin returning `int`; the
-                    // spec keeps every `math` result a Float.
-                    "round" => format!("builtins.float(builtins.round({}))", rendered.join(", ")),
                     other => format!("_lt_math.{other}({})", rendered.join(", ")),
                 };
                 Frag { prelude, code }
@@ -1762,6 +1822,14 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::If { ty, .. } => {
+                if matches!(ty, Ty::Unit) {
+                    // An empty branch emits `pass`, so there is no value to
+                    // assign; Unit is `None` and needs no temp.
+                    return Frag {
+                        prelude: self.if_stmt(expr, level, &Tail::Plain),
+                        code: "None".to_string(),
+                    };
+                }
                 let target = self.temp("if");
                 let pad = indent(level);
                 let declared = self.type_ref(ty);
@@ -1773,6 +1841,12 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Match { ty, .. } => {
+                if matches!(ty, Ty::Unit) {
+                    return Frag {
+                        prelude: self.match_stmt(expr, level, &Tail::Plain),
+                        code: "None".to_string(),
+                    };
+                }
                 let target = self.temp("match");
                 let pad = indent(level);
                 let declared = self.type_ref(ty);
@@ -1855,6 +1929,10 @@ impl<'a> Emitter<'a> {
                     format!("_lt.{function}({left}, {right})")
                 } else if matches!(op, BinOp::Div) {
                     format!("_lt.fdiv({left}, {right})")
+                } else if matches!(op, BinOp::Rem) {
+                    // IEEE remainder (sign of the dividend), not Python's
+                    // floored `%`; a zero divisor is NaN, not an exception.
+                    format!("_lt.frem({left}, {right})")
                 } else {
                     format!("({left} {symbol} {right})")
                 }

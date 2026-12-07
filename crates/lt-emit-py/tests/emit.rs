@@ -310,3 +310,244 @@ export fn pick(c: Color) -> Int {
         "the arm body must sit at the binding's level: {module}"
     );
 }
+
+#[test]
+fn float_math_and_remainder_use_the_runtime() {
+    let src = r#"
+package a {
+
+export fn run(x: Float, y: Float) -> Str {
+  let floor: Float = math.floor(x)
+  let ceil: Float = math.ceil(x)
+  let round: Float = math.round(x)
+  let root: Float = math.sqrt(x)
+  let power: Float = math.pow(x, y)
+  `${floor + ceil + round + root + power + (x % y)}`
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    for helper in [
+        "math_floor",
+        "math_ceil",
+        "math_round",
+        "math_sqrt",
+        "math_pow",
+    ] {
+        assert!(
+            module.contains(&format!("_lt.{helper}(")),
+            "missing `{helper}`: {module}"
+        );
+    }
+    assert!(
+        module.contains("_lt.frem(x, y)"),
+        "float remainder must not use Python `%`: {module}"
+    );
+}
+
+#[test]
+fn a_lambda_parameter_shadows_an_arm_binding() {
+    let src = r#"
+package a {
+
+enum E { B(Int) }
+
+export fn run(x: Int, e: E) -> List<Int> {
+  match e {
+    E.B(x) => [1, 2].map(fn(x: Int) => x)
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("def __lambda3(x: int) -> int:\n            return x\n"),
+        "the lambda body must read its own parameter: {module}"
+    );
+    assert!(
+        !module.contains("return x_2"),
+        "the lambda body must not resolve the outer binding: {module}"
+    );
+}
+
+#[test]
+fn a_private_name_does_not_overwrite_the_runtime_import() {
+    let src = r#"
+package a {
+
+struct T {
+  y: Int
+}
+
+fn lt() -> Int { 1 }
+
+export fn run() -> Str {
+  T(y: 1).to_string()
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("import lt_runtime as _lt"),
+        "the runtime import must stay: {module}"
+    );
+    assert!(
+        module.contains("def _lt_2() -> int:"),
+        "a private `lt` must be renamed: {module}"
+    );
+    assert!(
+        !module.contains("\ndef _lt()"),
+        "a private `lt` must not shadow the runtime: {module}"
+    );
+}
+
+#[test]
+fn leading_underscores_keep_names_distinct() {
+    let src = r#"
+package a {
+
+struct F {
+  _z: Int
+  z: Int
+}
+
+fn _foo() -> Int { 1 }
+
+fn foo() -> Int { 2 }
+
+let _bar: Int = 1
+
+let bar: Int = 2
+
+export fn fns() -> Int { _foo() + foo() }
+
+export fn binds() -> Int { _bar + bar }
+
+export fn params(_x: Int, x: Int) -> Int { _x + x }
+
+export fn fields() -> Int {
+  let f = F(_z: 1, z: 2)
+  f._z + f.z
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    for expected in [
+        "def __foo() -> int:",
+        "\ndef _foo() -> int:",
+        "__bar = 1",
+        "\n_bar = 2",
+        "def _lt_a_params(_x: int, x: int) -> int:",
+        "    _z: int\n    z: int\n",
+        "F(_z=1, z=2)",
+    ] {
+        assert!(module.contains(expected), "missing `{expected}`: {module}");
+    }
+}
+
+#[test]
+fn a_guarded_irrefutable_struct_arm_keeps_the_fallback() {
+    let src = r#"
+package a {
+
+struct P {
+  x: Int
+}
+
+export fn run(p: P) -> Int {
+  let y = match p {
+    P { x } if x > 0 => x
+  }
+  y
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("    if not __matched"),
+        "the guarded arm must not swallow the fallback: {module}"
+    );
+    assert!(
+        module.contains("        raise AssertionError(\"unreachable\")"),
+        "an unmatched guarded arm must raise: {module}"
+    );
+}
+
+#[test]
+fn a_field_named_lt_cmp_is_renamed() {
+    let src = r#"
+package a {
+
+struct S {
+  lt_cmp: Int
+}
+
+export fn run() -> List<S> {
+  [S(lt_cmp: 2), S(lt_cmp: 10)].sort()
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("    lt_cmp_: int\n"),
+        "the field must be renamed: {module}"
+    );
+    assert!(
+        module.contains("def lt_cmp(self, other: \"S\") -> int:"),
+        "the comparator must keep its name: {module}"
+    );
+    assert!(
+        module.contains("S(lt_cmp_=2)"),
+        "the constructor keyword must follow the field: {module}"
+    );
+}
+
+#[test]
+fn a_unit_if_and_match_bind_none() {
+    let src = r#"
+package a {
+
+enum E { A B }
+
+export fn if_value(flag: Bool) -> Bool {
+  let x = if flag { } else { }
+  x == x
+}
+
+export fn match_value(e: E) -> Bool {
+  let y = match e {
+    E.A => { }
+    E.B => { }
+  }
+  y == y
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("x: None = None"),
+        "a Unit if must bind its target: {module}"
+    );
+    assert!(
+        module.contains("y: None = None"),
+        "a Unit match must bind its target: {module}"
+    );
+    assert!(
+        !module.contains("__if"),
+        "a Unit if must not use a value temp: {module}"
+    );
+}
