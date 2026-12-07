@@ -341,3 +341,33 @@ package wave3_names {
     expect.eq(escaped_json(), "\"<&>\"")
   }
 }
+
+package wave3_ir_nits {
+  struct Base {
+    id: Int
+  }
+
+  struct Derived {
+    embed b: Base
+    extra: Int
+  }
+
+  struct Boxed {
+    children: List<Base>
+  }
+
+  export fn build() -> Boxed {
+    <Boxed><Derived b={Base(id: 1)} extra={2} /></Boxed>
+  }
+
+  export fn collide() -> Int {
+    let __capture1 = 5
+    let add = fn(x: Int) => x + __capture1
+    add(1)
+  }
+
+  test "jsx child widening and temporary hygiene" {
+    expect.eq(build().children.len(), 1)
+    expect.eq(collide(), 6)
+  }
+}

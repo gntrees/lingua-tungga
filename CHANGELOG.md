@@ -64,6 +64,10 @@
   module alias, so a local or parameter of that name cannot shadow them.
 - **`json.stringify` does not HTML-escape.** The Go runtime writes `<`, `>`,
   `&`, U+2028 and U+2029 raw, matching the other targets.
+- **A nested JSX element keeps its own type**, so an embedded child widens into
+  a `children: List<Base>` field instead of being constructed as `Base`.
+- **Generated temporaries never collide with user names.** Snapshot, destructure
+  and match temps skip any identifier the module source already uses.
 
 ## 0.13.0 — 2026-12-06
 

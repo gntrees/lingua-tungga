@@ -35,6 +35,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             captures: Vec::new(),
             capture_stmts: Vec::new(),
             pending: Vec::new(),
+            names: source_identifiers(&module.source),
             bound_names: Vec::new(),
         };
 
@@ -101,6 +102,24 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
         program: IrProgram { modules, names },
         diagnostics,
     }
+}
+
+/// Every identifier-looking token in the module source. Generated temporaries
+/// must not reuse one of them.
+fn source_identifiers(source: &str) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let mut current = String::new();
+    for ch in source.chars() {
+        if ch.is_alphanumeric() || ch == '_' {
+            current.push(ch);
+        } else if !current.is_empty() {
+            names.insert(std::mem::take(&mut current));
+        }
+    }
+    if !current.is_empty() {
+        names.insert(current);
+    }
+    names
 }
 
 /// Bindings in dependency order: a binding that reads another follows it.
@@ -329,6 +348,9 @@ struct Lowerer<'a> {
     capture_stmts: Vec<IrStmt>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
+    /// Identifiers the source already uses, so generated temporaries never
+    /// collide with a user name.
+    names: HashSet<String>,
     /// Match-arm binding names currently in scope. A binding shadows a package
     /// function with the same name; it is not a function value.
     bound_names: Vec<HashSet<String>>,
@@ -446,6 +468,7 @@ impl<'a> Lowerer<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty) {
+        self.names.insert(name.to_string());
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), ty);
         }
@@ -923,8 +946,14 @@ impl<'a> Lowerer<'a> {
     }
 
     fn temp(&mut self, prefix: &str) -> String {
-        self.temps += 1;
-        format!("__{prefix}{}", self.temps)
+        loop {
+            self.temps += 1;
+            let name = format!("__{prefix}{}", self.temps);
+            if !self.names.contains(&name) {
+                self.names.insert(name.clone());
+                return name;
+            }
+        }
     }
 
     /// Move this lambda's snapshots into the enclosing pending prelude: they
@@ -2318,9 +2347,16 @@ impl<'a> Lowerer<'a> {
                 .iter()
                 .map(|child| {
                     let (value, actual) = match child {
-                        ast::JsxChild::Element(nested) => {
-                            (self.jsx(nested, element_ty.clone()), element_ty.clone())
-                        }
+                        ast::JsxChild::Element(nested) => match self.jsx_struct(&nested.path) {
+                            Some((_, type_name)) => {
+                                // The child keeps its own type; the coercion
+                                // below adds the `embed` upcast into the
+                                // parent's `children` element type.
+                                let own = Ty::Named(type_name, Vec::new());
+                                (self.jsx(nested, own.clone()), own)
+                            }
+                            None => (self.jsx(nested, element_ty.clone()), element_ty.clone()),
+                        },
                         ast::JsxChild::Text(text) => (IrExpr::Str(text.clone()), Ty::Str),
                         ast::JsxChild::Expr(expr) => (self.expr(expr), self.ty_of(expr)),
                     };
