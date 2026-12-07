@@ -46,7 +46,7 @@ at once, whereas lower layers have the densest tests.
 | Unit | Date | Findings | Status |
 |---|---|---|---|
 | 1 `lt-hir` | 2026-12-02 | 18 | all fixed |
-| 2 `lt-ir` | 2026-12-07 | 12 | 10 fixed, 2 nits open |
+| 2 `lt-ir` | 2026-12-07 | 12 | all fixed |
 | 3 `lt-emit-go` | 2026-12-07 | 26 | 18 fixed, 8 open |
 | 4 `lt-emit-py` | 2026-12-07 | 22 | 8 fixed, 14 open |
 | 5 `lt-emit-ts` | 2026-12-07 | 22 | 7 fixed (all blockers), 15 open |
