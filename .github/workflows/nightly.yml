@@ -1,8 +1,8 @@
 name: nightly
 
-# The playground verifies every documented language rule on all three targets,
-# plus the three conformance suites: minutes of work that does not belong on
-# every push. Run it by hand with:
+# The playground verifies every documented language rule on all three managed
+# targets, plus the five conformance suites: minutes of work that does not belong
+# on every push. Run it by hand with:
 #   ./scripts/playground.sh
 on:
   schedule:

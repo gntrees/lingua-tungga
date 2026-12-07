@@ -152,6 +152,10 @@ lt playground --allow-stale
 
 Generates the static gallery at `out/playground/index.html`. `--allow-stale` permits generation when `evidence.json` does not match the current cases.
 
+Per-case status and usage output cover TypeScript, Python, and Go; `--usage` is
+managed-tier only. `evidence.json` also records the conformance counts for C and Rust,
+so the page reports the full five-target state.
+
 ## Exit codes
 
 | Code | Meaning |

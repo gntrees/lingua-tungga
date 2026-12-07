@@ -71,6 +71,8 @@ echo "== conformance suites =="
 bash scripts/conformance.sh
 bash scripts/conformance-py.sh
 bash scripts/conformance-go.sh
+bash scripts/conformance-c.sh
+bash scripts/conformance-rs.sh
 
 echo "== usage programs =="
 python3 - <<'PY'
@@ -172,20 +174,45 @@ evidence = {
     "git": {"commit": commit, "dirty": dirty},
     "tools": {
         "rustc": version(["rustc", "--version"]),
+        "cc": version(["cc", "--version"]),
         "node": version(["node", "--version"]),
         "python": version(["python3", "--version"]),
         "go": version(["go", "version"]),
     },
     "targets": {
-        t: {
-            "suite": suite,
+        "ts": {
+            "suite": "vitest",
             "cases": case_count,
             "passed": case_count,
             "conformance": conformance,
             "conformance_passed": conformance,
-        }
-        for t, suite in (("ts", "vitest"), ("py", "pytest+mypy"), ("go", "go test+vet"))
+        },
+        "py": {
+            "suite": "pytest+mypy",
+            "cases": case_count,
+            "passed": case_count,
+            "conformance": conformance,
+            "conformance_passed": conformance,
+        },
+        "go": {
+            "suite": "go test+vet",
+            "cases": case_count,
+            "passed": case_count,
+            "conformance": conformance,
+            "conformance_passed": conformance,
+        },
+        "c": {
+            "suite": "cc+run",
+            "conformance": conformance,
+            "conformance_passed": conformance,
+        },
+        "rs": {
+            "suite": "cargo test",
+            "conformance": conformance,
+            "conformance_passed": conformance,
+        },
     },
+    "case_targets": ["ts", "py", "go"],
     "cases": {case: {"ts": True, "py": True, "go": True} for case in ids},
 }
 (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")

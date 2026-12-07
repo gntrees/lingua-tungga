@@ -1,15 +1,16 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-06T13:12:40Z",
+  "generated_at": "2026-12-07T05:23:20Z",
   "git": {
-    "commit": "3266f8a",
+    "commit": "a7bf5c1",
     "dirty": true
   },
   "tools": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-    "node": "v22.23.5",
-    "python": "Python 3.13.5",
-    "go": "go version go1.24.4 linux/amd64"
+    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0",
+    "node": "v22.23.2",
+    "python": "Python 3.12.3",
+    "go": "go version go1.27.4 linux/amd64"
   },
   "targets": {
     "ts": {
@@ -32,8 +33,23 @@
       "passed": 60,
       "conformance": 105,
       "conformance_passed": 105
+    },
+    "c": {
+      "suite": "cc+run",
+      "conformance": 105,
+      "conformance_passed": 105
+    },
+    "rs": {
+      "suite": "cargo test",
+      "conformance": 105,
+      "conformance_passed": 105
     }
   },
+  "case_targets": [
+    "ts",
+    "py",
+    "go"
+  ],
   "cases": {
     "bindings/export_let": {
       "ts": true,
