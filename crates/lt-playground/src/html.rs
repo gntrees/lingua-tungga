@@ -285,9 +285,11 @@ function block(title, html, raw) {
   head.appendChild(label);
   if (raw !== undefined) head.appendChild(copyButton(raw));
   wrapper.appendChild(head);
-  const pre = document.createElement("pre");
-  pre.innerHTML = html;
-  wrapper.appendChild(pre);
+  if (html !== undefined) {
+    const pre = document.createElement("pre");
+    pre.innerHTML = html;
+    wrapper.appendChild(pre);
+  }
   return wrapper;
 }
 
