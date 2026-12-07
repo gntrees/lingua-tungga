@@ -79,9 +79,6 @@ The script emits every `tests/conformance/*.lt` entry, compiles with
 - Duplicate package names across the unified C namespace (including dependency
   packages) are rejected.
 - Recursive non-`api` structs laid out by value are rejected.
-- Current implementation: `--usage -t c` writes Go example files under
-  `out/c/usage/`. Tracked in
-  [#93](https://github.com/gntrees/lingua-tungga/issues/93).
 
 ## Notes
 

@@ -261,17 +261,25 @@ fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
         }
     }
 
-    if target != "c" {
+    if target != "c" && target != "rs" {
         return None;
     }
     let mut seen = std::collections::HashSet::new();
     for module in &ir.modules {
         let package = module.name.rsplit('/').next().unwrap_or(&module.name);
         if !seen.insert(package) {
+            let namespace = if target == "c" {
+                "C namespace"
+            } else {
+                "Rust crate"
+            };
             return Some(format!(
-                "target `c` emits every package into one C namespace, but two packages are named `{package}`; rename one package"
+                "target `{target}` emits every package into one {namespace}, but two packages are named `{package}`; rename one package"
             ));
         }
+    }
+    if target != "c" {
+        return None;
     }
 
     let mut by_value: HashMap<lt_hir::TypeName, Vec<lt_hir::TypeName>> = HashMap::new();
@@ -600,6 +608,10 @@ fn cmd_test(args: &[String]) -> i32 {
     }
     if entries.is_empty() {
         eprintln!("lt: `test` needs at least one entry file");
+        return 2;
+    }
+    if usage && matches!(target.as_str(), "c" | "rs") {
+        eprintln!("lt: `--usage` is not supported for target `{target}`");
         return 2;
     }
 
