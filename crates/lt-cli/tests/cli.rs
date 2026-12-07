@@ -635,6 +635,34 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
 }
 
 #[test]
+fn migrate_rewrites_v3_dependency_path_imports() {
+    let dir = temp_dir("migrate-dep-path");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nacme = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("app.lt"),
+        "import post { Post } \"acme/blog/post\"\n\npackage app {\n  export fn keep(p: Post) -> Post { p }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{:?}", output);
+
+    let app = std::fs::read_to_string(src.join("app.lt")).unwrap();
+    assert!(app.contains("import post { Post } from \"acme\""), "{app}");
+    assert!(!app.contains("acme/blog/post"), "{app}");
+}
+
+#[test]
 fn build_is_read_only_and_update_writes_the_lock() {
     let dir = temp_dir("readonly");
     let app = dir.join("app");

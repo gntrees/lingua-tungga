@@ -1818,6 +1818,15 @@ fn legacy_target(
         if import.path.starts_with("./") || import.path.starts_with("../") {
             return Ok((None, import.package.clone()));
         }
+        if !import
+            .path
+            .starts_with("https://raw.githubusercontent.com/")
+        {
+            let key = import.path.split('/').next().unwrap_or_default();
+            if !key.is_empty() && manifest.dependencies.contains_key(key) {
+                return Ok((Some(key.to_string()), import.package.clone()));
+            }
+        }
         let specifier = migrate_specifier(&import.path, manifest)?;
         let key = specifier.split('/').next().unwrap_or_default().to_string();
         if key.is_empty() {
