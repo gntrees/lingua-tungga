@@ -671,3 +671,214 @@ fn update_key_drops_edges_removed_from_that_dependency_manifest() {
         lock.packages.keys().collect::<Vec<_>>()
     );
 }
+
+fn git_commit(repo: &Path, message: &str) {
+    std::process::Command::new("git")
+        .args(["add", "."])
+        .current_dir(repo)
+        .status()
+        .unwrap();
+    std::process::Command::new("git")
+        .args([
+            "-c",
+            "user.email=lt@example.test",
+            "-c",
+            "user.name=lt",
+            "commit",
+            "--quiet",
+            "-m",
+            message,
+        ])
+        .current_dir(repo)
+        .status()
+        .unwrap();
+}
+
+fn git_tag(repo: &Path, tag: &str) {
+    std::process::Command::new("git")
+        .args(["tag", tag])
+        .current_dir(repo)
+        .status()
+        .unwrap();
+}
+
+#[test]
+fn update_key_reports_a_shared_dependency_conflict() {
+    let root = temp_project("update-key-shared-conflict");
+    let common = temp_project("update-key-shared-common");
+    write(&common.join("lt.toml"), "[dependencies]\n");
+    write(&common.join("common.lt"), "package common {}\n");
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    git_commit(&common, "v1");
+    git_tag(&common, "v1.0.0");
+
+    let url = file_url(&common);
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+
+    write(&common.join("common.lt"), "package common {  }\n");
+    git_commit(&common, "v2");
+    git_tag(&common, "v2.0.0");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^2.0\" }}\n"),
+    );
+
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    let error = second.update_key("a").unwrap_err();
+    assert!(error.contains("^2.0"), "{error}");
+    assert!(error.contains("^1.0"), "{error}");
+}
+
+#[test]
+fn update_key_rewalks_roots_sharing_an_updated_dependency() {
+    let root = temp_project("update-key-shared-rewalk");
+    let common = temp_project("update-key-rewalk-common");
+    write(&common.join("lt.toml"), "[dependencies]\n");
+    write(&common.join("common.lt"), "package common {}\n");
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(&common)
+        .status()
+        .unwrap();
+    git_commit(&common, "v1");
+    git_tag(&common, "v1.0.0");
+
+    let url = file_url(&common);
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+
+    write(&common.join("common.lt"), "package common {  }\n");
+    git_commit(&common, "v2");
+    git_tag(&common, "v2.0.0");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^2.0\" }}\n"),
+    );
+
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    second.update_key("a").unwrap();
+    second.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let common_package = lock
+        .packages
+        .values()
+        .find(|package| package.source.starts_with("git+"))
+        .unwrap();
+    assert_eq!(common_package.version.as_deref(), Some("v2.0.0"));
+    let b_source = lock.roots.get("b").unwrap();
+    let b_package = lock.packages.get(b_source).unwrap();
+    let edge = b_package.dependencies.first().unwrap();
+    assert_eq!(
+        edge.commit.as_deref(),
+        common_package.commit.as_deref(),
+        "shared root must be re-walked after the shared dependency moved"
+    );
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "b").unwrap();
+}
+
+#[test]
+fn failed_add_leaves_the_manifest_unchanged() {
+    let root = temp_project("add-failure");
+    let keep = root.join("keep");
+    write(&keep.join("lt.toml"), "[dependencies]\n");
+    write(&keep.join("keep.lt"), "package keep {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\nkeep = { path = \"keep\" }\n",
+    );
+
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager
+        .add(
+            "bad",
+            DepSpec {
+                git: Some("file:///nonexistent/repo".to_string()),
+                version: Some("*".to_string()),
+                ..DepSpec::default()
+            },
+        )
+        .unwrap_err();
+    assert!(!error.is_empty());
+
+    let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+    assert!(!manifest.dependencies.contains_key("bad"), "{manifest:?}");
+    assert!(manifest.dependencies.contains_key("keep"), "{manifest:?}");
+    assert!(!manager.manifest.dependencies.contains_key("bad"));
+    assert!(!manager.lock.roots.contains_key("bad"));
+    assert!(!Lockfile::load(&root.join("lt.lock"))
+        .unwrap()
+        .roots
+        .contains_key("bad"));
+}
+
+#[test]
+fn add_rejects_two_sources_before_writing_the_manifest() {
+    let root = temp_project("add-ambiguous");
+    write(&root.join("lt.toml"), "[dependencies]\n");
+
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager
+        .add(
+            "bad",
+            DepSpec {
+                git: Some("https://example.test/a".to_string()),
+                path: Some("a".to_string()),
+                version: Some("^1.0".to_string()),
+                ..DepSpec::default()
+            },
+        )
+        .unwrap_err();
+    assert!(error.contains("both"), "{error}");
+
+    let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+    assert!(!manifest.dependencies.contains_key("bad"), "{manifest:?}");
+    assert!(!manager.manifest.dependencies.contains_key("bad"));
+}
