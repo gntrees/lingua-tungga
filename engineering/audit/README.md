@@ -52,7 +52,7 @@ at once, whereas lower layers have the densest tests.
 | 5 `lt-emit-ts` | 2026-12-07 | 22 | all fixed |
 | 6 `lt-cli` | 2026-12-07 | 13 | all fixed |
 | 7 `lt-syntax` | 2026-12-07 | 15 | 6 should fixed, 9 nits open |
-| 8 `lt-pkg` | 2026-12-07 | 16 | 2 blockers open, 14 open |
+| 8 `lt-pkg` | 2026-12-07 | 16 | 2 blockers fixed, 14 open |
 | 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
 | 12 `lt-emit-rs` | 2026-12-06 | 8 | all fixed |
 
