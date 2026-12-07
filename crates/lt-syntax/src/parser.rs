@@ -259,6 +259,14 @@ impl<'a> Parser<'a> {
         self.bracket_depth > 0 || line == self.last_end_line
     }
 
+    /// Is the given 1-based source line empty or whitespace only?
+    fn line_is_blank(&self, line: u32) -> bool {
+        self.src
+            .lines()
+            .nth(line.saturating_sub(1) as usize)
+            .is_none_or(|text| text.trim().is_empty())
+    }
+
     // ------------------------------------------------------------- file
 
     fn parse_file(&mut self) -> File {
@@ -429,7 +437,11 @@ impl<'a> Parser<'a> {
         let start = start.unwrap_or_else(|| self.peek().span.start);
         let mut blank_before = false;
         if let Some(previous) = previous_line {
-            blank_before = self.peek().line > previous + 1;
+            // Only a whitespace-only line separates subgroups; a comment
+            // between two entries does not, or every commented entry would be
+            // pushed into its own group with a spurious blank line.
+            let current = self.peek().line;
+            blank_before = (previous + 1..current).any(|line| self.line_is_blank(line));
         }
 
         let (package, _) = self.expect_soft_name("after `import`")?;
@@ -1315,7 +1327,7 @@ impl<'a> Parser<'a> {
                         span,
                     };
                 }
-                TokenKind::LParen => {
+                TokenKind::LParen if self.continuation_ok(token.line) => {
                     self.bump();
                     let args = self.parse_args()?;
                     let span = Span::new(expr.span().start, self.last_end);
@@ -1333,9 +1345,9 @@ impl<'a> Parser<'a> {
                         span,
                     };
                 }
-                // `xs[0]` only continues the line it starts on; a `[` on the
-                // next line begins a fresh statement.
-                TokenKind::LBracket if token.line == self.last_end_line => {
+                // `xs[0]` continues the previous line, or any line inside
+                // brackets; a `[` elsewhere begins a fresh statement.
+                TokenKind::LBracket if self.continuation_ok(token.line) => {
                     self.bump();
                     let index = self.parse_expr()?;
                     self.expect(TokenKind::RBracket, "to close the index")?;
