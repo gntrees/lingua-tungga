@@ -3,7 +3,7 @@
 # when you touched the emitters.
 #
 #   ./scripts/check.sh           fmt + clippy + test
-#   ./scripts/check.sh --full    + conformance (5 targets) + C consumer + playground
+#   ./scripts/check.sh --full    + C consumer + five-target conformance via playground
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,21 +28,11 @@ echo "== test =="
 cargo test --workspace
 
 if [ "$full" -eq 1 ]; then
-  echo "== conformance (ts) =="
-  bash scripts/conformance.sh
-  echo "== conformance (py) =="
-  bash scripts/conformance-py.sh
-  echo "== conformance (go) =="
-  bash scripts/conformance-go.sh
-  echo "== conformance (c) =="
-  bash scripts/conformance-c.sh
-  echo "== conformance (rs) =="
-  bash scripts/conformance-rs.sh
   echo "== C consumer (c) =="
   bash scripts/example-c.sh
   echo "== C consumer (rs) =="
   bash scripts/example-rs.sh
-  echo "== playground =="
+  echo "== playground (five conformance suites + cases) =="
   bash scripts/playground.sh
 else
   echo

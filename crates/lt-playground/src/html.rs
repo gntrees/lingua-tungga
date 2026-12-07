@@ -7,6 +7,7 @@ pub struct Document {
     pub cases: Vec<Case>,
     pub evidence_generated_at: String,
     pub evidence_targets: serde_json::Value,
+    pub evidence_case_targets: Vec<String>,
     pub evidence_git: serde_json::Value,
     pub stale: bool,
 }
@@ -50,6 +51,7 @@ pub fn render(document: &Document) -> String {
         "cases": cases,
         "evidenceGeneratedAt": document.evidence_generated_at,
         "evidenceTargets": document.evidence_targets,
+        "evidenceCaseTargets": document.evidence_case_targets,
         "evidenceGit": document.evidence_git,
         "stale": document.stale,
     });
@@ -181,8 +183,15 @@ let evidence = DATA.evidenceGeneratedAt ? ` · evidence ${DATA.evidenceGenerated
 if (DATA.evidenceGit && DATA.evidenceGit.commit) evidence += ` @ ${DATA.evidenceGit.commit}${DATA.evidenceGit.dirty ? " (dirty)" : ""}`;
 meta.textContent = `${runCases} executable cases · ${diagCases} diagnostic cases · ${DATA.features.length} features` + evidence;
 const t = DATA.evidenceTargets || {};
-const summaries = ["ts", "py", "go"].filter(k => t[k]).map(k => `${k}: ${t[k].passed}/${t[k].cases}` + (t[k].conformance ? ` (+${t[k].conformance_passed}/${t[k].conformance} conformance)` : ""));
+const summaries = ["ts", "py", "go", "c", "rs"].filter(k => t[k]).map(k => {
+  const parts = [];
+  if (typeof t[k].cases === "number") parts.push(`${t[k].passed}/${t[k].cases}`);
+  if (t[k].conformance) parts.push(`+${t[k].conformance_passed}/${t[k].conformance} conformance`);
+  return `${k}: ${parts.join(" ")}`;
+});
 if (summaries.length) meta.textContent += " · " + summaries.join(" · ");
+const caseTargets = DATA.evidenceCaseTargets || [];
+if (caseTargets.length) meta.textContent += ` · per-case status: ${caseTargets.join("/")}`;
 if (DATA.stale) {
   const el = document.getElementById("stale");
   el.className = "banner stale";

@@ -10,7 +10,8 @@ export default function ExamplesPage() {
         The gallery is generated from the repository's cases. Each one is compiled to
         TypeScript, Python, and Go; the page shows the generated code, a calling program,
         and the stdout that program produced. A case is listed only after all three
-        targets pass.
+        targets pass. The full conformance suite runs the same tests on all five targets,
+        including C and Rust.
       </p>
       <p>
         <a class="button ghost" href="/gallery/index.html" target="_blank" rel="noopener">

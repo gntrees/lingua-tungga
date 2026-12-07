@@ -86,6 +86,8 @@ struct Evidence {
     #[serde(default)]
     targets: serde_json::Map<String, serde_json::Value>,
     #[serde(default)]
+    case_targets: Vec<String>,
+    #[serde(default)]
     cases: BTreeMap<String, BTreeMap<String, bool>>,
 }
 
@@ -231,6 +233,10 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
             .as_ref()
             .map(|evidence| serde_json::Value::Object(evidence.targets.clone()))
             .unwrap_or(serde_json::Value::Null),
+        evidence_case_targets: evidence
+            .as_ref()
+            .map(|evidence| evidence.case_targets.clone())
+            .unwrap_or_default(),
         evidence_git: evidence
             .as_ref()
             .and_then(|evidence| evidence.git.clone())
