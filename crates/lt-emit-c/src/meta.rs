@@ -58,12 +58,15 @@ impl<'a> Ctx<'a> {
                     self.emit_function_by_index(module_id, index, None);
                 }
             }
-            let test_count = self
-                .find_module(module_id)
-                .map(|m| m.tests.len())
-                .unwrap_or(0);
-            for index in 0..test_count {
-                self.emit_test(module_id, index);
+            if self.with_tests {
+                let test_count = self
+                    .find_module(module_id)
+                    .filter(|module| module.is_root)
+                    .map(|module| module.tests.len())
+                    .unwrap_or(0);
+                for index in 0..test_count {
+                    self.emit_test(module_id, index);
+                }
             }
         }
         self.drain_instances();

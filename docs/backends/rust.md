@@ -13,9 +13,8 @@ generated staticlib.
 | `out/rs/lt_api.h` | C header for the `api` surface, when `api` declarations exist |
 
 The crate has no external dependencies. `lt test -t rs --run` runs
-`cargo test`. `lt build -t rs` currently emits the crate, its tests, and the
-header; test emission from `build` and from dependency modules is tracked in
-[#92](https://github.com/gntrees/lingua-tungga/issues/92).
+`cargo test`. `lt build -t rs` emits the library crate and header; tests are
+only emitted by `lt test`.
 
 ## Types
 
@@ -71,9 +70,6 @@ and the generated `lt_api.h`. Both run in CI.
   Package names are flattened to the final path segment; duplicate names across
   dependencies are not diagnosed yet. Tracked in
   [#94](https://github.com/gntrees/lingua-tungga/issues/94).
-- Current implementation: `lt build -t rs` includes test modules, and
-  dependency tests are emitted too. Tracked in
-  [#92](https://github.com/gntrees/lingua-tungga/issues/92).
 - Current implementation: `--usage -t rs` writes Go example files under
   `out/rs/usage/`. Tracked in
   [#93](https://github.com/gntrees/lingua-tungga/issues/93).

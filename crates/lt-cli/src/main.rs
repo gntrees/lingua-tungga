@@ -390,20 +390,22 @@ fn emitted_files(
         .into_iter()
         .map(|file| (file.path, file.contents))
         .collect(),
-        "c" => {
-            let mut files = lt_emit_c::emit_package(ir);
-            if with_tests {
-                files.extend(lt_emit_c::emit_tests(ir));
-            }
-            files
-                .into_iter()
-                .map(|file| (file.path, file.contents))
-                .collect()
+        "c" => if with_tests {
+            lt_emit_c::emit_package_with_tests(ir)
+        } else {
+            lt_emit_c::emit_package(ir)
         }
-        "rs" => lt_emit_rs::emit_package(ir)
-            .into_iter()
-            .map(|file| (file.path, file.contents))
-            .collect(),
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
+        "rs" => if with_tests {
+            lt_emit_rs::emit_package_with_tests(ir)
+        } else {
+            lt_emit_rs::emit_package(ir)
+        }
+        .into_iter()
+        .map(|file| (file.path, file.contents))
+        .collect(),
         _ => return None,
     };
     if with_usage {

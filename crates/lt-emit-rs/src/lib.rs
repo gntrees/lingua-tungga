@@ -19,18 +19,23 @@ pub struct EmittedFile {
 }
 
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_with(program, false)
+}
+
+pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_with(program, true)
+}
+
+fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
     let mut emitter = Emitter {
         program,
         current: 0,
         plain: false,
         vars: std::collections::HashMap::new(),
         plain_match_depth: 0,
+        with_tests,
     };
     emitter.run()
-}
-
-pub fn emit_tests(_program: &IrProgram) -> Vec<EmittedFile> {
-    Vec::new()
 }
 
 pub fn emit_usage(_program: &IrProgram) -> Vec<EmittedFile> {
@@ -245,6 +250,7 @@ struct Emitter<'a> {
     plain: bool,
     vars: std::collections::HashMap<String, Ty>,
     plain_match_depth: usize,
+    with_tests: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -322,7 +328,7 @@ impl<'a> Emitter<'a> {
         if module.name == "value" {
             out.push_str(&self.json_module());
         }
-        if !module.tests.is_empty() {
+        if self.with_tests && module.is_root && !module.tests.is_empty() {
             out.push_str(&self.tests_module(module));
         }
         out.push_str("}\n\n");
