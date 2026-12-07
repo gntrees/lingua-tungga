@@ -68,6 +68,39 @@
   a `children: List<Base>` field instead of being constructed as `Base`.
 - **Generated temporaries never collide with user names.** Snapshot, destructure
   and match temps skip any identifier the module source already uses.
+- **Python math and parsing match the other targets.** `floor`/`ceil`/`round`
+  stay `Float` (Inf/NaN pass through), `sqrt`/`pow` return IEEE NaN on domain
+  errors, `%` on floats keeps remainder semantics, and NaN never compares equal
+  inside collections. `json.parse` rejects trailing text, `parse_int` accepts
+  ASCII digits only, `parse_float` rejects underscores, and `split("")`
+  returns code points.
+- **Python names stay distinct.** Leading underscores are preserved in emitted
+  functions, bindings, parameters and fields; a private `lt` no longer
+  overwrites the runtime import; a `lt_cmp` field no longer hides the
+  comparator; lambda parameters shadow correctly; a Unit `if`/`match` binds its
+  result; a guarded irrefutable arm no longer leaves the result unbound.
+- **Go name hygiene and structure.** Local names escape predeclared identifiers;
+  user `init`, colliding field/method names, `api` type names containing `_`,
+  and a package named `main` are emitted in a form Go accepts. A shadowed
+  variable no longer suppresses the unused-declaration check, and `--usage`
+  no longer copies private helpers or leaves an unused dot-import.
+- **Go match guards.** A guarded irrefutable arm no longer suppresses the
+  fallback, and a guarded arm in statement position uses the same fallback.
+- **TypeScript types and names agree.** `Unit` is `void` in every type position
+  (declarations, function values, lambdas), result temps pass definite
+  assignment, and an empty enum emits a valid union. `camel` is injective and
+  escapes `lt`; parameter/`let` collisions, and user `Math`/`BigInt`/`Error`,
+  no longer break emitted code.
+- **Syntax edge cases.** JSX is lexed in any expression position and at
+  statement start, a leading `(` on a new line starts a statement, indexing
+  continues across lines, a trailing comment is not duplicated at EOF, package
+  imports stay grouped and sorted, and comments survive on arguments,
+  parameters, lambdas and import entries.
+- **TypeScript parsing and ordering.** `parse_int` rejects values outside i64,
+  `parse_float` accepts decimal forms only, `split("")` returns code points,
+  strings compare by code point, and `disp`/`json.stringify` format floats and
+  `-0.0` like the other targets.
+
 
 ## 0.13.0 — 2026-12-06
 
