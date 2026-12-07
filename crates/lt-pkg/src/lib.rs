@@ -57,23 +57,7 @@ impl Manifest {
         let file: ManifestFile =
             toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
         for (key, spec) in &file.dependencies {
-            if !is_dependency_key(key) {
-                return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
-            }
-            match (&spec.git, &spec.path) {
-                (Some(_), Some(_)) => {
-                    return Err(format!(
-                        "dependency `{key}` may not have both `git` and `path`"
-                    ))
-                }
-                (None, None) => return Err(format!("dependency `{key}` needs `git` or `path`")),
-                _ => {}
-            }
-            if spec.git.is_some() && spec.version.is_none() {
-                return Err(format!(
-                    "dependency `{key}` needs `version` when it uses `git`"
-                ));
-            }
+            validate_spec(key, spec)?;
         }
         Ok(Self {
             dependencies: file.dependencies,
@@ -117,6 +101,30 @@ fn is_dependency_key(key: &str) -> bool {
         _ => return false,
     }
     chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Rules every dependency spec must satisfy, wherever it enters the manager
+/// (parsed manifest or `add` call). Nothing may be written for a spec that
+/// fails here.
+fn validate_spec(key: &str, spec: &DepSpec) -> Result<(), String> {
+    if !is_dependency_key(key) {
+        return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
+    }
+    match (&spec.git, &spec.path) {
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "dependency `{key}` may not have both `git` and `path`"
+            ))
+        }
+        (None, None) => return Err(format!("dependency `{key}` needs `git` or `path`")),
+        _ => {}
+    }
+    if spec.git.is_some() && spec.version.is_none() {
+        return Err(format!(
+            "dependency `{key}` needs `version` when it uses `git`"
+        ));
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -269,6 +277,9 @@ pub struct Manager {
     clone_urls: HashMap<String, String>,
     /// Sources whose outgoing edges were already cleared in this pass.
     cleared_edges: HashSet<String>,
+    /// Sources this `update_key` call is allowed to move. Sources reached from
+    /// one of these are movable too; everything else keeps its locked version.
+    movable_sources: HashSet<String>,
     /// Semver tags for a git URL, cached.
     tags: HashMap<String, Vec<(Version, String, String)>>,
     /// Every tag name -> commit, including non-semver tags.
@@ -333,6 +344,7 @@ impl Manager {
             resolved_roots: HashMap::new(),
             clone_urls: HashMap::new(),
             cleared_edges: HashSet::new(),
+            movable_sources: HashSet::new(),
             tags: HashMap::new(),
             tag_commits: HashMap::new(),
             chosen: HashMap::new(),
@@ -349,16 +361,22 @@ impl Manager {
         Ok(())
     }
 
-    /// Resolve a root dependency and its transitive manifest dependencies.
+    /// Resolve one root dependency and its closure, then re-walk every other
+    /// root so a shared source that moved is either recorded everywhere or
+    /// reported as a conflict. Restoring stale roots would leave a lock that
+    /// its own build rejects.
     pub fn update_key(&mut self, key: &str) -> Result<(), String> {
-        let saved = self.lock.roots.clone();
-        let result = self.resolve_with_requirements(&[key.to_string()], false);
-        for (other, source) in saved {
-            if other != key {
-                self.lock.roots.entry(other).or_insert(source);
-            }
+        if !self.manifest.dependencies.contains_key(key) {
+            return Err(format!(
+                "dependency `{key}` is not declared in `{}/lt.toml`",
+                self.root.display()
+            ));
         }
-        result?;
+        let mut keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
+        keys.retain(|other| other != key);
+        keys.insert(0, key.to_string());
+        let movable: HashSet<String> = [key.to_string()].into_iter().collect();
+        self.resolve_with_requirements(&keys, false, Some(&movable))?;
         self.prune_lock();
         self.dirty = true;
         Ok(())
@@ -366,7 +384,7 @@ impl Manager {
 
     pub fn update_all(&mut self) -> Result<(), String> {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
-        self.resolve_with_requirements(&keys, true)?;
+        self.resolve_with_requirements(&keys, true, None)?;
         self.prune_lock();
         self.dirty = true;
         Ok(())
@@ -374,19 +392,24 @@ impl Manager {
 
     /// Repeat resolution until every source keeps the same version across two
     /// passes. The first pass discovers requirements; later passes pick the
-    /// highest tag that satisfies all of them.
+    /// highest tag that satisfies all of them. With `movable_roots`, only
+    /// sources reachable from those roots may change version; every other
+    /// locked source is pinned and its requirement re-verified.
     fn resolve_with_requirements(
         &mut self,
         keys: &[String],
         clear_edges: bool,
+        movable_roots: Option<&HashSet<String>>,
     ) -> Result<(), String> {
         self.exploring = true;
+        self.requirements.clear();
         let result = (|| {
             for _ in 0..8 {
                 let previous = self.chosen.clone();
                 self.chosen.clear();
                 self.resolved_keys.clear();
                 self.cleared_edges.clear();
+                self.movable_sources.clear();
                 self.lock.roots.clear();
                 if clear_edges {
                     for package in self.lock.packages.values_mut() {
@@ -395,8 +418,9 @@ impl Manager {
                 }
                 let mut seen = HashSet::new();
                 for key in keys {
+                    let movable = movable_roots.is_none_or(|roots| roots.contains(key));
                     let root = self.root.clone();
-                    self.resolve_deep(&root, key, &mut seen)?;
+                    self.resolve_deep(&root, key, &mut seen, movable)?;
                 }
                 if self.chosen == previous {
                     return Ok(());
@@ -413,29 +437,65 @@ impl Manager {
         from: &Path,
         key: &str,
         seen: &mut HashSet<String>,
+        movable: bool,
     ) -> Result<(), String> {
-        let dependency = self.resolve(from, key)?;
+        let dependency = self.resolve_dependency(from, key, movable)?;
+        let movable = movable || self.movable_sources.contains(&dependency.source);
         if !seen.insert(dependency.source.clone()) {
             return Ok(());
         }
         let manifest = self.manifest_at(&dependency.root, true)?;
         for child in manifest.dependencies.keys() {
             let root = dependency.root.clone();
-            self.resolve_deep(&root, child, seen)?;
+            self.resolve_deep(&root, child, seen, movable)?;
         }
         Ok(())
     }
 
     pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
-        if !is_dependency_key(key) {
-            return Err(format!("dependency key `{key}` must match [a-z][a-z0-9_]*"));
-        }
+        validate_spec(key, &spec)?;
+        let manifest_path = self.root.join("lt.toml");
+        let previous_manifest = self.manifest.clone();
+        let previous_cached = self.manifests.get(&self.root).cloned();
+        let previous_lock = self.lock.clone();
+        let previous_dirty = self.dirty;
+        let previous_mode = self.mode;
+
         self.mode = Mode::Update;
         self.manifest.dependencies.insert(key.to_string(), spec);
-        self.manifest
-            .save(&self.root.join("lt.toml"))
-            .map_err(|error| format!("cannot write lt.toml: {error}"))?;
-        self.update_key(key)
+        // Resolution reads the root manifest through the cache, so seeding it
+        // keeps `lt.toml` untouched until the spec resolves and validates.
+        self.manifests
+            .insert(self.root.clone(), self.manifest.clone());
+        let written = self.update_key(key).and_then(|()| {
+            self.manifest
+                .save(&manifest_path)
+                .map_err(|error| format!("cannot write lt.toml: {error}"))
+        });
+        if let Err(error) = written {
+            self.manifest = previous_manifest;
+            match previous_cached {
+                Some(manifest) => {
+                    self.manifests.insert(self.root.clone(), manifest);
+                }
+                None => {
+                    self.manifests.remove(&self.root);
+                }
+            }
+            self.lock = previous_lock;
+            self.dirty = previous_dirty;
+            self.mode = previous_mode;
+            self.resolved_keys.clear();
+            self.requirements.clear();
+            self.root_sources.clear();
+            self.package_keys.clear();
+            self.resolved_roots.clear();
+            self.cleared_edges.clear();
+            self.movable_sources.clear();
+            self.chosen.clear();
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn remove(&mut self, key: &str) -> Result<(), String> {
@@ -893,6 +953,20 @@ impl DependencyResolver for Manager {
     }
 
     fn resolve(&mut self, from: &Path, key: &str) -> Result<ResolvedDependency, String> {
+        self.resolve_dependency(from, key, false)
+    }
+}
+
+impl Manager {
+    /// Resolve a key, optionally constraining it to keep its locked version.
+    /// `movable` is true while walking a root that `update_key` was asked to
+    /// re-resolve; it propagates to everything that root depends on.
+    fn resolve_dependency(
+        &mut self,
+        from: &Path,
+        key: &str,
+        movable: bool,
+    ) -> Result<ResolvedDependency, String> {
         let from = normalize(from.to_path_buf());
         if let Some(cached) = self
             .resolved_keys
@@ -948,6 +1022,10 @@ impl DependencyResolver for Manager {
             };
             self.package_keys.insert(root.clone(), own_key);
             let source = format!("path+{}", relative_source(&self.root, &root));
+            let movable = movable || self.movable_sources.contains(&source);
+            if movable {
+                self.movable_sources.insert(source.clone());
+            }
             self.clear_edges_once(&source);
             self.record_package(&source, None, None, None, &root, &subdir)?;
             self.record_edge(&from, key, &source, None, "");
@@ -958,6 +1036,10 @@ impl DependencyResolver for Manager {
             }
         } else if let Some(git) = &spec.git {
             let (source, clone_url) = canonical_git_source(git)?;
+            let movable = movable || self.movable_sources.contains(&source);
+            if movable {
+                self.movable_sources.insert(source.clone());
+            }
             self.clone_urls
                 .entry(source.clone())
                 .or_insert_with(|| clone_url.clone());
@@ -967,10 +1049,48 @@ impl DependencyResolver for Manager {
                 .or_default()
                 .push((parent_key.clone(), requirement.clone()));
 
-            let (commit, version, locked_files, locked_url) = if let Some((commit, version)) =
-                (!self.exploring)
-                    .then(|| self.chosen.get(&source))
-                    .flatten()
+            let (commit, version, locked_files, locked_url) = if self.mode == Mode::Update
+                && self.exploring
+                && !movable
+            {
+                let pinned = self
+                    .lock
+                    .packages
+                    .get(&source)
+                    .filter(|package| package.commit.is_some())
+                    .cloned();
+                match pinned {
+                    Some(package) => {
+                        let commit = package.commit.clone().expect("filtered to commits");
+                        if let Some(requirements) = self.requirements.get(&source) {
+                            for (_, requirement) in requirements {
+                                verify_requirement(
+                                    requirement,
+                                    package.version.as_deref(),
+                                    &commit,
+                                )
+                                .map_err(|error| format!("{error} (source `{source}`)"))?;
+                            }
+                        }
+                        self.chosen
+                            .insert(source.clone(), (commit.clone(), package.version.clone()));
+                        (
+                            commit,
+                            package.version.clone(),
+                            Vec::new(),
+                            package.url.clone(),
+                        )
+                    }
+                    None => {
+                        let (commit, version) = self.resolve_fresh(&clone_url, &source)?;
+                        self.chosen
+                            .insert(source.clone(), (commit.clone(), version.clone()));
+                        (commit, version, Vec::new(), None)
+                    }
+                }
+            } else if let Some((commit, version)) = (!self.exploring)
+                .then(|| self.chosen.get(&source))
+                .flatten()
             {
                 verify_requirement(&requirement, version.as_deref(), commit)
                     .map_err(|error| format!("{error} (source `{source}`)"))?;
