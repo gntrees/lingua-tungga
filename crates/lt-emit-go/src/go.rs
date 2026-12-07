@@ -1,6 +1,7 @@
 //! Go emitter: renders the typed IR as Go 1.22+.
 
-use std::collections::{BTreeSet, HashSet};
+use std::cell::Cell;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lt_hir::{ModuleId, Ty, TypeName};
 use lt_ir::*;
@@ -123,6 +124,11 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
     }
 }
 
+/// Names the emitter itself introduces at package scope. A user declaration
+/// with one of these names would shadow the runtime import (`lt`) or turn a
+/// plain function into Go's special `init`.
+const GENERATED: &[&str] = &["init", "lt"];
+
 fn local_name(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
@@ -139,10 +145,27 @@ fn local_name(name: &str) -> String {
     if out.is_empty() {
         out.push('_');
     }
-    if RESERVED.contains(&out.as_str()) || PREDECLARED.contains(&out.as_str()) {
+    // `_price` becomes `Price`, which would shadow the type of the same name.
+    if out.starts_with(|ch: char| ch.is_uppercase()) {
+        out.push('_');
+    }
+    if RESERVED.contains(&out.as_str())
+        || PREDECLARED.contains(&out.as_str())
+        || GENERATED.contains(&out.as_str())
+    {
         out.push('_');
     }
     out
+}
+
+/// A struct field is exported, but must not collide with the generated
+/// comparison/display methods of the same Go type.
+fn field_name(name: &str) -> String {
+    let out = export_name(name);
+    match out.as_str() {
+        "LtEq" | "LtCmp" | "LtDisplay" => format!("{out}_"),
+        _ => out,
+    }
 }
 
 pub fn test_name(title: &str) -> String {
@@ -179,7 +202,7 @@ fn package_name(module_name: &str) -> String {
     if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         out.insert(0, 'p');
     }
-    if RESERVED.contains(&out.as_str()) {
+    if RESERVED.contains(&out.as_str()) || out == "main" {
         out.push('_');
     }
     // Go reserves the `_test` suffix for external test packages; a real package
@@ -211,6 +234,19 @@ fn indent(level: usize) -> String {
     "\t".repeat(level)
 }
 
+/// The arm body and guard that a pattern binding is visible in.
+struct ArmScope<'a> {
+    body: &'a IrBlock,
+    guard: Option<&'a IrExpr>,
+}
+
+impl ArmScope<'_> {
+    fn uses(&self, name: &str) -> bool {
+        block_reads_name(self.body, name)
+            || self.guard.is_some_and(|guard| expr_reads_name(guard, name))
+    }
+}
+
 #[derive(Clone)]
 enum Tail {
     Plain,
@@ -230,7 +266,8 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         temps: 0,
         used: BTreeSet::new(),
         uses_math: false,
-        used_vars: HashSet::new(),
+        bridge_names: HashMap::new(),
+        uses_self: Cell::new(false),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
     };
@@ -280,14 +317,14 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         temps: 0,
         used: BTreeSet::new(),
         uses_math: false,
-        used_vars: HashSet::new(),
+        bridge_names: HashMap::new(),
+        uses_self: Cell::new(false),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
     };
 
     let mut body = String::new();
     for test in &module.tests {
-        emitter.used_vars = collect_used(&test.body);
         body.push_str(&format!(
             "func {}(t *testing.T) {{\n",
             test_name(&test.title)
@@ -329,8 +366,9 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     Some(trim_end(out))
 }
 
-/// Emit a runnable `main` package that calls this module from Go.
-pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
+/// Emit a runnable `main` package that calls this module from Go, plus the
+/// bridge file that makes private helpers reachable from it.
+pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, String)> {
     let block = lt_ir::usage_block(module)?;
 
     let mut emitter = Emitter {
@@ -339,10 +377,13 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         temps: 0,
         used: BTreeSet::new(),
         uses_math: false,
-        used_vars: HashSet::new(),
+        bridge_names: HashMap::new(),
+        uses_self: Cell::new(false),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
     };
+    emitter.bridge_names = emitter.usage_bridge_names();
+    emitter.uses_self.set(false);
 
     let mut body = String::new();
     let mut offset = 0;
@@ -353,7 +394,6 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
             ty: Ty::Unit,
         };
         offset = end;
-        emitter.used_vars = collect_used(&test_block);
         body.push_str("\tfunc() {\n");
         for line in emitter.block_lines(&test_block, 2, &Tail::Plain) {
             body.push_str(&line);
@@ -375,22 +415,28 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     if emitter.uses_math || mentions_ident(&body, "math.") {
         imports.push(("math".to_string(), "\t\"math\"\n".to_string()));
     }
-    let self_path = format!("linguatungga/gen/{}", module.name);
-    imports.push((self_path.clone(), format!("\t. \"{self_path}\"\n")));
+    if emitter.uses_self.get() {
+        let self_path = format!("linguatungga/gen/{}", module.name);
+        imports.push((self_path.clone(), format!("\t. \"{self_path}\"\n")));
+    }
     for id in &emitter.used {
         let path = format!("linguatungga/gen/{}", program.names[*id]);
         imports.push((path.clone(), format!("\tm{} \"{path}\"\n", id)));
     }
     imports.sort_by(|a, b| a.0.cmp(&b.0));
-    out.push_str("import (\n");
-    for (_, line) in &imports {
-        out.push_str(line);
+    if !imports.is_empty() {
+        out.push_str("import (\n");
+        for (_, line) in &imports {
+            out.push_str(line);
+        }
+        out.push_str(")\n\n");
     }
-    out.push_str(")\n\n");
     out.push_str("func main() {\n");
     out.push_str(&body);
     out.push_str("}\n");
-    Some(trim_end(out))
+
+    let bridge = emitter.usage_bridge_file();
+    Some((bridge, trim_end(out)))
 }
 
 struct Emitter<'a> {
@@ -399,7 +445,12 @@ struct Emitter<'a> {
     temps: usize,
     used: BTreeSet<ModuleId>,
     uses_math: bool,
-    used_vars: HashSet<String>,
+    /// Private package-level functions/bindings under an exported name so the
+    /// generated `usage` program can reach them through a dot import.
+    bridge_names: HashMap<String, String>,
+    /// Did rendering mention a symbol from this module? Decides the self import
+    /// in the usage program.
+    uses_self: Cell<bool>,
     /// Public api helpers generated while rendering (array conversions).
     api_extra: String,
     api_extra_names: HashSet<String>,
@@ -608,17 +659,30 @@ impl<'a> Emitter<'a> {
             .find(|decl| decl.name == name)
     }
 
+    /// Records that generated code mentions a symbol from this module.
+    fn note_self(&self) {
+        if self.is_local(self.module.id) {
+            self.uses_self.set(true);
+        }
+    }
+
     /// The runtime-side name of a struct: `XImpl` for api, mangled for
     /// `export` without api, source name otherwise.
     fn struct_target(&self, module: ModuleId, name: &str) -> String {
+        if module == self.module.id {
+            self.note_self();
+        }
         match self.struct_info(module, name) {
-            Some(decl) if decl.is_api => format!("{name}Impl"),
+            Some(decl) if decl.is_api => format!("{}Impl", export_name(name)),
             Some(decl) if decl.is_export => self.mangle_export(module, name),
             _ => name.to_string(),
         }
     }
 
     fn variant_target(&self, module: ModuleId, enum_name: &str, variant: &str) -> String {
+        if module == self.module.id {
+            self.note_self();
+        }
         match self.enum_info(module, enum_name) {
             Some(decl) if decl.is_export && !decl.is_api => format!(
                 "Lt_{}{}{}",
@@ -636,8 +700,21 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|decl| decl.name == name)
         {
-            Some(decl) if decl.is_export => self.mangle_export(module, name),
-            _ => local_name(name),
+            Some(decl) if decl.is_export => {
+                if module == self.module.id {
+                    self.note_self();
+                }
+                self.mangle_export(module, name)
+            }
+            _ => {
+                if module == self.module.id {
+                    self.note_self();
+                    if let Some(bridge) = self.bridge_names.get(name) {
+                        return bridge.clone();
+                    }
+                }
+                local_name(name)
+            }
         }
     }
 
@@ -649,9 +726,27 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|decl| decl.name == name)
         {
-            Some(decl) if decl.is_api => format!("{}Impl", export_name(name)),
-            Some(decl) if decl.is_export => self.mangle_export(module, name),
-            _ => local_name(name),
+            Some(decl) if decl.is_api => {
+                if module == self.module.id {
+                    self.note_self();
+                }
+                format!("{}Impl", export_name(name))
+            }
+            Some(decl) if decl.is_export => {
+                if module == self.module.id {
+                    self.note_self();
+                }
+                self.mangle_export(module, name)
+            }
+            _ => {
+                if module == self.module.id {
+                    self.note_self();
+                    if let Some(bridge) = self.bridge_names.get(name) {
+                        return bridge.clone();
+                    }
+                }
+                local_name(name)
+            }
         }
     }
 
@@ -662,6 +757,7 @@ impl<'a> Emitter<'a> {
         self.use_module(owner);
         let name = format!("Lt{}", mangle_ty(self.program, ty));
         if owner == self.module.id {
+            self.note_self();
             name
         } else {
             format!("m{owner}.{name}")
@@ -852,6 +948,140 @@ impl<'a> Emitter<'a> {
 
     fn prelude_id(&self) -> ModuleId {
         program_prelude(self.program)
+    }
+
+    /// Exported aliases for this module's private functions and bindings, so
+    /// the generated usage program can reach them through a dot import.
+    fn usage_bridge_names(&self) -> HashMap<String, String> {
+        let module = self.module.id;
+        let mut declared = HashSet::new();
+        for function in &self.module.functions {
+            declared.insert(self.fn_target(module, &function.name));
+            if function.is_api {
+                declared.insert(export_name(&function.name));
+            }
+        }
+        for binding in &self.module.bindings {
+            declared.insert(self.binding_target(module, &binding.name));
+        }
+        for strukt in &self.module.structs {
+            declared.insert(self.struct_target(module, &strukt.name));
+            if strukt.is_api {
+                declared.insert(export_name(&strukt.name));
+            }
+        }
+        for enumeration in &self.module.enums {
+            for variant in &enumeration.variants {
+                declared.insert(self.variant_target(module, &enumeration.name, &variant.name));
+            }
+            if enumeration.is_api {
+                declared.insert(export_name(&enumeration.name));
+            }
+        }
+
+        let mut names = HashMap::new();
+        let private = self
+            .module
+            .functions
+            .iter()
+            .filter(|function| !function.is_export && !function.is_api)
+            .map(|function| function.name.as_str())
+            .chain(
+                self.module
+                    .bindings
+                    .iter()
+                    .filter(|binding| !binding.is_export)
+                    .map(|binding| binding.name.as_str()),
+            );
+        for name in private {
+            let mut candidate = format!("LtUsage{}", export_name(name));
+            while declared.contains(&candidate) || names.values().any(|used| used == &candidate) {
+                candidate.push('_');
+            }
+            names.insert(name.to_string(), candidate);
+        }
+        names
+    }
+
+    fn usage_bridge_decl(&mut self, name: &str) -> String {
+        let Some(bridge) = self.bridge_names.get(name).cloned() else {
+            return String::new();
+        };
+        let target = local_name(name);
+        if let Some(function) = self
+            .module
+            .functions
+            .iter()
+            .find(|function| function.name == name)
+            .cloned()
+        {
+            if function.generics.is_empty() {
+                return format!("var {bridge} = {target}\n\n");
+            }
+            let decl_generics = format!("[{} any]", function.generics.join(", "));
+            let use_generics = format!("[{}]", function.generics.join(", "));
+            let params: Vec<String> = function
+                .params
+                .iter()
+                .map(|param| format!("{} {}", local_name(&param.name), self.type_ref(&param.ty)))
+                .collect();
+            let args: Vec<String> = function
+                .params
+                .iter()
+                .map(|param| local_name(&param.name))
+                .collect();
+            let ret = self.ret_type(&function.ret);
+            let mut out = format!(
+                "func {bridge}{decl_generics}({}){} {{\n",
+                params.join(", "),
+                render_return(&ret)
+            );
+            if matches!(function.ret, Ty::Unit) {
+                out.push_str(&format!("\t{target}{use_generics}({})\n", args.join(", ")));
+            } else {
+                out.push_str(&format!(
+                    "\treturn {target}{use_generics}({})\n",
+                    args.join(", ")
+                ));
+            }
+            out.push_str("}\n\n");
+            return out;
+        }
+        if self
+            .module
+            .bindings
+            .iter()
+            .any(|binding| binding.name == name)
+        {
+            return format!("var {bridge} = {target}\n\n");
+        }
+        String::new()
+    }
+
+    fn usage_bridge_file(&mut self) -> String {
+        if self.bridge_names.is_empty() {
+            return String::new();
+        }
+        let functions: Vec<String> = self
+            .module
+            .functions
+            .iter()
+            .map(|function| function.name.clone())
+            .collect();
+        let bindings: Vec<String> = self
+            .module
+            .bindings
+            .iter()
+            .map(|binding| binding.name.clone())
+            .collect();
+        let mut body = String::new();
+        for name in functions.iter().chain(bindings.iter()) {
+            body.push_str(&self.usage_bridge_decl(name));
+        }
+        if body.is_empty() {
+            return String::new();
+        }
+        trim_end(self.header(&body))
     }
 
     fn type_ref(&mut self, ty: &Ty) -> String {
@@ -1221,7 +1451,7 @@ impl<'a> Emitter<'a> {
         let field_names: Vec<String> = class
             .fields
             .iter()
-            .map(|field| export_name(&field.name))
+            .map(|field| field_name(&field.name))
             .collect();
         let field_types: Vec<String> = class
             .fields
@@ -1262,10 +1492,10 @@ impl<'a> Emitter<'a> {
                 .max()
                 .unwrap_or(0);
             for field in &class.fields {
-                let field_name = export_name(&field.name);
+                let field_ident = field_name(&field.name);
                 out.push_str(&format!(
-                    "\t\t{field_name}:{}{},\n",
-                    " ".repeat(key_width - field_name.len() - 1 + 1),
+                    "\t\t{field_ident}:{}{},\n",
+                    " ".repeat(key_width - field_ident.len() - 1 + 1),
                     local_name(&field.name)
                 ));
             }
@@ -1301,8 +1531,8 @@ impl<'a> Emitter<'a> {
                 .map(|field| {
                     format!(
                         "lt.Eq(self.{}, peer.{})",
-                        export_name(&field.name),
-                        export_name(&field.name)
+                        field_name(&field.name),
+                        field_name(&field.name)
                     )
                 })
                 .collect();
@@ -1317,9 +1547,9 @@ impl<'a> Emitter<'a> {
             out.push_str(&format!("\tpeer, ok := other.({name}{use_generics})\n"));
             out.push_str("\tif !ok {\n\t\treturn 0\n\t}\n");
             for field in &class.fields {
-                let field_name = export_name(&field.name);
+                let field_ident = field_name(&field.name);
                 out.push_str(&format!(
-                    "\tif step := lt.Cmp(self.{field_name}, peer.{field_name}); step != 0 {{\n\t\treturn step\n\t}}\n"
+                    "\tif step := lt.Cmp(self.{field_ident}, peer.{field_ident}); step != 0 {{\n\t\treturn step\n\t}}\n"
                 ));
             }
             out.push_str("\treturn 0\n");
@@ -1341,7 +1571,7 @@ impl<'a> Emitter<'a> {
                 expression.push_str(&format!(
                     " + {} + lt.Disp(self.{})",
                     quote(&format!("{}: ", field.name)),
-                    export_name(&field.name)
+                    field_name(&field.name)
                 ));
             }
             expression.push_str(" + \")\"");
@@ -1388,10 +1618,12 @@ impl<'a> Emitter<'a> {
     /// The plain contract struct: every field is a host or generated plain
     /// type. `LtTo*`/`LtFrom*` convert to and from the runtime representation.
     fn public_struct_decl(&mut self, class: &IrStruct) -> String {
+        let public = export_name(&class.name);
+        let internal = format!("{public}Impl");
         let field_names: Vec<String> = class
             .fields
             .iter()
-            .map(|field| export_name(&field.name))
+            .map(|field| field_name(&field.name))
             .collect();
         let field_types: Vec<String> = class
             .fields
@@ -1401,7 +1633,7 @@ impl<'a> Emitter<'a> {
         let width = field_names.iter().map(String::len).max().unwrap_or(0);
 
         let mut out = String::new();
-        out.push_str(&format!("type {} struct {{\n", class.name));
+        out.push_str(&format!("type {public} struct {{\n"));
         for (field, ty) in field_names.iter().zip(&field_types) {
             out.push_str(&format!(
                 "\t{field}{}{ty}\n",
@@ -1417,25 +1649,23 @@ impl<'a> Emitter<'a> {
             .map(|(field, ty)| format!("{} {ty}", local_name(&field.name)))
             .collect();
         out.push_str(&format!(
-            "func New{}({}) {} {{\n",
-            class.name,
-            params.join(", "),
-            class.name
+            "func New{public}({}) {public} {{\n",
+            params.join(", ")
         ));
         if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {}{{}}\n", class.name));
+            out.push_str(&format!("\treturn {public}{{}}\n"));
         } else {
-            out.push_str(&format!("\treturn {}{{\n", class.name));
+            out.push_str(&format!("\treturn {public}{{\n"));
             let key_width = field_names
                 .iter()
                 .map(|name| name.len() + 1)
                 .max()
                 .unwrap_or(0);
             for field in &class.fields {
-                let field_name = export_name(&field.name);
+                let field_ident = field_name(&field.name);
                 out.push_str(&format!(
-                    "\t\t{field_name}:{}{},\n",
-                    " ".repeat(key_width - field_name.len() - 1 + 1),
+                    "\t\t{field_ident}:{}{},\n",
+                    " ".repeat(key_width - field_ident.len() - 1 + 1),
                     local_name(&field.name)
                 ));
             }
@@ -1447,7 +1677,7 @@ impl<'a> Emitter<'a> {
             .fields
             .iter()
             .map(|field| {
-                let name = export_name(&field.name);
+                let name = field_name(&field.name);
                 (
                     self.convert_to_public(&field.ty, &format!("v.{name}")),
                     self.convert_from_public(&field.ty, &format!("v.{name}")),
@@ -1455,22 +1685,19 @@ impl<'a> Emitter<'a> {
             })
             .collect();
 
-        out.push_str(&format!(
-            "func LtTo{}(v {}Impl) {} {{\n",
-            class.name, class.name, class.name
-        ));
+        out.push_str(&format!("func LtTo{public}(v {internal}) {public} {{\n"));
         if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {}{{}}\n", class.name));
+            out.push_str(&format!("\treturn {public}{{}}\n"));
         } else {
             let key_width = class
                 .fields
                 .iter()
-                .map(|field| export_name(&field.name).len())
+                .map(|field| field_name(&field.name).len())
                 .max()
                 .unwrap_or(0);
-            out.push_str(&format!("\treturn {}{{\n", class.name));
+            out.push_str(&format!("\treturn {public}{{\n"));
             for (field, (to, _)) in class.fields.iter().zip(&conversions) {
-                let name = export_name(&field.name);
+                let name = field_name(&field.name);
                 out.push_str(&format!(
                     "\t\t{name}:{} {to},\n",
                     " ".repeat(key_width.saturating_sub(name.len()))
@@ -1480,22 +1707,19 @@ impl<'a> Emitter<'a> {
         }
         out.push_str("}\n\n");
 
-        out.push_str(&format!(
-            "func LtFrom{}(v {}) {}Impl {{\n",
-            class.name, class.name, class.name
-        ));
+        out.push_str(&format!("func LtFrom{public}(v {public}) {internal} {{\n"));
         if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {}Impl{{}}\n", class.name));
+            out.push_str(&format!("\treturn {internal}{{}}\n"));
         } else {
             let key_width = class
                 .fields
                 .iter()
-                .map(|field| export_name(&field.name).len())
+                .map(|field| field_name(&field.name).len())
                 .max()
                 .unwrap_or(0);
-            out.push_str(&format!("\treturn {}Impl{{\n", class.name));
+            out.push_str(&format!("\treturn {internal}{{\n"));
             for (field, (_, from)) in class.fields.iter().zip(&conversions) {
-                let name = export_name(&field.name);
+                let name = field_name(&field.name);
                 out.push_str(&format!(
                     "\t\t{name}:{} {from},\n",
                     " ".repeat(key_width.saturating_sub(name.len()))
@@ -1564,7 +1788,6 @@ impl<'a> Emitter<'a> {
             })
             .collect();
         let ret = self.ret_type(&function.ret);
-        self.used_vars = collect_used(&function.body);
         let name = if function.is_api {
             format!("{}Impl", export_name(&function.name))
         } else if function.is_export {
@@ -1640,12 +1863,16 @@ impl<'a> Emitter<'a> {
         for (index, stmt) in block.stmts.iter().enumerate() {
             let is_last = index + 1 == count;
             let stmt_tail = if is_last { tail.clone() } else { Tail::Plain };
-            lines.extend(self.stmt(stmt, level, &stmt_tail));
+            let let_used = match stmt {
+                IrStmt::Let { name, .. } => block_uses_after(block, index, name),
+                _ => false,
+            };
+            lines.extend(self.stmt(stmt, level, &stmt_tail, let_used));
         }
         lines
     }
 
-    fn stmt(&mut self, stmt: &IrStmt, level: usize, tail: &Tail) -> Vec<String> {
+    fn stmt(&mut self, stmt: &IrStmt, level: usize, tail: &Tail, let_used: bool) -> Vec<String> {
         let pad = indent(level);
         match stmt {
             IrStmt::Break => vec![format!("{pad}break")],
@@ -1661,7 +1888,7 @@ impl<'a> Emitter<'a> {
                 let local = local_name(name);
                 let mut lines = frag.prelude;
                 lines.push(format!("{pad}{} := {}", local, frag.code));
-                if !self.used_vars.contains(name) {
+                if !let_used {
                     lines.push(format!("{pad}_ = {}", local));
                 }
                 lines
@@ -1698,7 +1925,7 @@ impl<'a> Emitter<'a> {
                     local_name(var),
                     frag.code
                 ));
-                if !self.used_vars.contains(var) {
+                if !block_reads_name(body, var) {
                     lines.push(format!("{}_ = {}", indent(level + 1), local_name(var)));
                 }
                 lines.extend(self.block_lines(body, level + 1, &Tail::Plain));
@@ -1879,7 +2106,6 @@ impl<'a> Emitter<'a> {
                         "{pad}if !{done} && {binding}.Tag == {} {{",
                         quote(variant)
                     ));
-                    let arm_vars = collect_used(&arm.body);
                     let mut core = self.block_lines(&arm.body, body_level, tail);
                     if !matches!(tail, Tail::Return) {
                         core.push(format!("{}{done} = true", indent(body_level)));
@@ -1892,13 +2118,17 @@ impl<'a> Emitter<'a> {
                         wrapped.push(format!("{}}}", indent(guard_level)));
                         core = wrapped;
                     }
+                    let scope = ArmScope {
+                        body: &arm.body,
+                        guard: arm.guard.as_ref(),
+                    };
                     let mut inner = core;
                     for index in (0..args.len()).rev() {
                         inner = self.pattern_block(
                             &args[index],
                             &format!("{binding}.Values[{index}]"),
                             level + 1,
-                            &arm_vars,
+                            &scope,
                             inner,
                         );
                     }
@@ -1906,9 +2136,11 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{pad}}}"));
                 }
                 IrPattern::Struct { fields, .. } => {
-                    catch_all = fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
+                    // A guard can reject an otherwise irrefutable arm, so the
+                    // fallback must stay for the next arm.
+                    catch_all |= arm.guard.is_none()
+                        && fields.iter().all(|(_, _, pattern)| irrefutable(pattern));
                     lines.push(format!("{pad}if !{done} {{"));
-                    let arm_vars = collect_used(&arm.body);
                     let guard_level = level + 1;
                     let body_level = guard_level + usize::from(arm.guard.is_some());
                     let mut core = self.block_lines(&arm.body, body_level, tail);
@@ -1923,13 +2155,17 @@ impl<'a> Emitter<'a> {
                         wrapped.push(format!("{}}}", indent(guard_level)));
                         core = wrapped;
                     }
+                    let scope = ArmScope {
+                        body: &arm.body,
+                        guard: arm.guard.as_ref(),
+                    };
                     let mut inner = core;
                     for (name, _, pattern) in fields.iter().rev() {
                         inner = self.pattern_block_at(
                             pattern,
-                            &format!("{binding}.{}", export_name(name)),
+                            &format!("{binding}.{}", field_name(name)),
                             level + 1,
-                            &arm_vars,
+                            &scope,
                             inner,
                             false,
                         );
@@ -1938,12 +2174,15 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{pad}}}"));
                 }
                 IrPattern::Binding { name, .. } => {
-                    catch_all = true;
+                    catch_all |= arm.guard.is_none();
                     lines.push(format!("{pad}if !{done} {{"));
                     let local = local_name(name);
-                    let arm_vars = collect_used(&arm.body);
                     lines.push(format!("{}{} := {}", indent(level + 1), local, binding));
-                    if !arm_vars.contains(name) {
+                    let scope = ArmScope {
+                        body: &arm.body,
+                        guard: arm.guard.as_ref(),
+                    };
+                    if !scope.uses(name) {
                         lines.push(format!("{}_ = {}", indent(level + 1), local));
                     }
                     if let Some(guard) = &arm.guard {
@@ -1964,7 +2203,7 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{pad}}}"));
                 }
                 IrPattern::Wildcard => {
-                    catch_all = true;
+                    catch_all |= arm.guard.is_none();
                     lines.push(format!("{pad}if !{done} {{"));
                     if let Some(guard) = &arm.guard {
                         let frag = self.expr(guard, level + 2);
@@ -2005,10 +2244,10 @@ impl<'a> Emitter<'a> {
         pattern: &IrPattern,
         value: &str,
         level: usize,
-        used: &HashSet<String>,
+        scope: &ArmScope<'_>,
         core: Vec<String>,
     ) -> Vec<String> {
-        self.pattern_block_at(pattern, value, level, used, core, true)
+        self.pattern_block_at(pattern, value, level, scope, core, true)
     }
 
     fn pattern_block_at(
@@ -2016,7 +2255,7 @@ impl<'a> Emitter<'a> {
         pattern: &IrPattern,
         value: &str,
         level: usize,
-        used: &HashSet<String>,
+        scope: &ArmScope<'_>,
         core: Vec<String>,
         from_any: bool,
     ) -> Vec<String> {
@@ -2031,7 +2270,7 @@ impl<'a> Emitter<'a> {
                 };
                 let local = local_name(name);
                 let mut lines = vec![format!("{pad}{local} := {cast}")];
-                if !used.contains(name) {
+                if !scope.uses(name) {
                     lines.push(format!("{pad}_ = {local}"));
                 }
                 lines.extend(core);
@@ -2049,9 +2288,9 @@ impl<'a> Emitter<'a> {
                 for (name, _, pattern) in fields.iter().rev() {
                     inner = self.pattern_block_at(
                         pattern,
-                        &format!("{base}.{}", export_name(name)),
+                        &format!("{base}.{}", field_name(name)),
                         level,
-                        used,
+                        scope,
                         inner,
                         false,
                     );
@@ -2073,7 +2312,7 @@ impl<'a> Emitter<'a> {
                         &args[index],
                         &format!("{scrutinee}.Values[{index}]"),
                         level + 1,
-                        used,
+                        scope,
                         inner,
                         true,
                     );
@@ -2274,7 +2513,7 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(base, level);
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{}.{}", frag.code, export_name(name)),
+                    code: format!("{}.{}", frag.code, field_name(name)),
                 }
             }
             IrExpr::StructNew {
@@ -2929,160 +3168,190 @@ fn render_return(ret: &str) -> String {
     }
 }
 
-fn collect_used(block: &IrBlock) -> HashSet<String> {
-    let mut used = HashSet::new();
+/// Does the pattern bind `name` for the arm body/guard?
+fn pattern_binds(pattern: &IrPattern, name: &str) -> bool {
+    match pattern {
+        IrPattern::Binding { name: bound, .. } => bound == name,
+        IrPattern::Struct { fields, .. } => fields
+            .iter()
+            .any(|(_, _, pattern)| pattern_binds(pattern, name)),
+        IrPattern::Variant { args, .. } => args.iter().any(|arg| pattern_binds(arg, name)),
+        IrPattern::Wildcard => false,
+    }
+}
+
+/// Is `name` read in `block` from an enclosing scope (not shadowed first)?
+fn block_reads_name(block: &IrBlock, name: &str) -> bool {
     for stmt in &block.stmts {
-        collect_stmt(stmt, &mut used);
+        match stmt {
+            IrStmt::Let {
+                name: declared,
+                value,
+                ..
+            } => {
+                if expr_reads_name(value, name) {
+                    return true;
+                }
+                // The declaration shadows the outer name for the rest of the
+                // block, so later reads cannot refer to it.
+                if declared == name {
+                    return false;
+                }
+            }
+            IrStmt::For {
+                var, iter, body, ..
+            } => {
+                if expr_reads_name(iter, name) {
+                    return true;
+                }
+                if var != name && block_reads_name(body, name) {
+                    return true;
+                }
+            }
+            IrStmt::While { cond, body } => {
+                if expr_reads_name(cond, name) || block_reads_name(body, name) {
+                    return true;
+                }
+            }
+            IrStmt::Break | IrStmt::Continue => {}
+            other => {
+                if stmt_reads_name(other, name) {
+                    return true;
+                }
+            }
+        }
     }
-    used
+    false
 }
 
-fn collect_stmt(stmt: &IrStmt, used: &mut HashSet<String>) {
+/// Does a declaration at `index` in `block` see a read of its name in the rest
+/// of the block? A later declaration in the same block shadows it.
+fn block_uses_after(block: &IrBlock, index: usize, name: &str) -> bool {
+    for stmt in &block.stmts[index + 1..] {
+        match stmt {
+            IrStmt::Let {
+                name: declared,
+                value,
+                ..
+            } => {
+                if expr_reads_name(value, name) {
+                    return true;
+                }
+                if declared == name {
+                    return false;
+                }
+            }
+            IrStmt::For {
+                var, iter, body, ..
+            } => {
+                if expr_reads_name(iter, name) {
+                    return true;
+                }
+                if var != name && block_reads_name(body, name) {
+                    return true;
+                }
+            }
+            other => {
+                if stmt_reads_name(other, name) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn stmt_reads_name(stmt: &IrStmt, name: &str) -> bool {
     match stmt {
-        IrStmt::Let { value, .. } => collect_expr(value, used),
-        IrStmt::Assign { value, .. } => collect_expr(value, used),
-        IrStmt::Return(Some(value)) => collect_expr(value, used),
-        IrStmt::Return(None) => {}
-        IrStmt::For { iter, body, .. } => {
-            collect_expr(iter, used);
-            for name in collect_used(body) {
-                used.insert(name);
-            }
-        }
-        IrStmt::While { cond, body } => {
-            collect_expr(cond, used);
-            for name in collect_used(body) {
-                used.insert(name);
-            }
-        }
-        IrStmt::Break | IrStmt::Continue => {}
-        IrStmt::Expr(expr) => collect_expr(expr, used),
+        IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => expr_reads_name(value, name),
+        IrStmt::Return(Some(value)) => expr_reads_name(value, name),
+        IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => false,
+        IrStmt::For {
+            var, iter, body, ..
+        } => expr_reads_name(iter, name) || (var != name && block_reads_name(body, name)),
+        IrStmt::While { cond, body } => expr_reads_name(cond, name) || block_reads_name(body, name),
+        IrStmt::Expr(expr) => expr_reads_name(expr, name),
     }
 }
 
-fn collect_expr(expr: &IrExpr, used: &mut HashSet<String>) {
+fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
     match expr {
-        IrExpr::Var(name) => {
-            used.insert(name.clone());
-        }
-        IrExpr::FnRef { .. } => {}
-        IrExpr::WrapFnPtr { value, .. } => collect_expr(value, used),
-        IrExpr::List { items, .. } => {
-            for item in items {
-                collect_expr(item, used);
-            }
-        }
-        IrExpr::DictLit { entries, .. } => {
-            for (key, value) in entries {
-                collect_expr(key, used);
-                collect_expr(value, used);
-            }
-        }
-        IrExpr::MapFrom { entries, .. } => collect_expr(entries, used),
-        IrExpr::OrdCmp { left, right, .. } => {
-            collect_expr(left, used);
-            collect_expr(right, used);
-        }
+        IrExpr::Var(found) => found == name,
+        IrExpr::FnRef { .. } | IrExpr::BindingRef { .. } => false,
+        IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Upcast { value, .. }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Un { value, .. } => expr_reads_name(value, name),
+        IrExpr::Field { base, .. } => expr_reads_name(base, name),
+        IrExpr::List { items, .. } => items.iter().any(|item| expr_reads_name(item, name)),
+        IrExpr::DictLit { entries, .. } => entries
+            .iter()
+            .any(|(key, value)| expr_reads_name(key, name) || expr_reads_name(value, name)),
+        IrExpr::MapFrom { entries, .. } => expr_reads_name(entries, name),
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => expr_reads_name(left, name) || expr_reads_name(right, name),
         IrExpr::CallValue { callee, args, .. } => {
-            collect_expr(callee, used);
-            for arg in args {
-                collect_expr(arg, used);
-            }
+            expr_reads_name(callee, name) || args.iter().any(|arg| expr_reads_name(arg, name))
         }
-        IrExpr::Json { args, .. } => {
-            for arg in args {
-                collect_expr(arg, used);
-            }
-        }
-        IrExpr::Field { base, .. } | IrExpr::Upcast { value: base, .. } => collect_expr(base, used),
+        IrExpr::Json { args, .. }
+        | IrExpr::NewVariant { args, .. }
+        | IrExpr::FnCall { args, .. }
+        | IrExpr::Math { args, .. }
+        | IrExpr::Expect { args, .. } => args.iter().any(|arg| expr_reads_name(arg, name)),
         IrExpr::StructNew { args, .. } => {
-            for (_, value) in args {
-                collect_expr(value, used);
-            }
-        }
-        IrExpr::BindingRef { .. } => {}
-        IrExpr::NewVariant { args, .. } => {
-            for arg in args {
-                collect_expr(arg, used);
-            }
-        }
-        IrExpr::FnCall { args, .. } => {
-            for arg in args {
-                collect_expr(arg, used);
-            }
+            args.iter().any(|(_, value)| expr_reads_name(value, name))
         }
         IrExpr::Builtin { receiver, args, .. } => {
-            collect_expr(receiver, used);
-            for arg in args {
-                collect_expr(arg, used);
-            }
+            expr_reads_name(receiver, name) || args.iter().any(|arg| expr_reads_name(arg, name))
         }
-        IrExpr::Math { args, .. } => {
-            for arg in args {
-                collect_expr(arg, used);
-            }
-        }
-        IrExpr::Expect { args, .. } => {
-            for arg in args {
-                collect_expr(arg, used);
-            }
-        }
-        IrExpr::Print { value } => collect_expr(value, used),
-        IrExpr::ToStr { value, .. } => collect_expr(value, used),
-        IrExpr::Template { exprs, .. } => {
-            for inner in exprs {
-                collect_expr(inner, used);
-            }
-        }
-        IrExpr::Try { value, .. } => collect_expr(value, used),
+        IrExpr::Print { value } => expr_reads_name(value, name),
+        IrExpr::Template { exprs, .. } => exprs.iter().any(|expr| expr_reads_name(expr, name)),
         IrExpr::If {
             cond,
             then_block,
             else_branch,
             ..
         } => {
-            collect_expr(cond, used);
-            for name in collect_used(then_block) {
-                used.insert(name);
-            }
-            match else_branch {
-                Some(IrElse::Block(block)) => {
-                    for name in collect_used(block) {
-                        used.insert(name);
-                    }
+            expr_reads_name(cond, name)
+                || block_reads_name(then_block, name)
+                || match else_branch {
+                    Some(IrElse::Block(block)) => block_reads_name(block, name),
+                    Some(IrElse::If(inner)) => expr_reads_name(inner, name),
+                    None => false,
                 }
-                Some(IrElse::If(inner)) => collect_expr(inner, used),
-                None => {}
-            }
         }
         IrExpr::Match {
             scrutinee, arms, ..
         } => {
-            collect_expr(scrutinee, used);
-            for arm in arms {
-                for name in collect_used(&arm.body) {
-                    used.insert(name);
-                }
+            expr_reads_name(scrutinee, name)
+                || arms.iter().any(|arm| {
+                    !pattern_binds(&arm.pattern, name)
+                        && (arm
+                            .guard
+                            .as_ref()
+                            .is_some_and(|guard| expr_reads_name(guard, name))
+                            || block_reads_name(&arm.body, name))
+                })
+        }
+        IrExpr::Lambda { params, body, .. } => {
+            if params.iter().any(|param| param.name == name) {
+                return false;
+            }
+            match body {
+                IrLambdaBody::Expr(expr) => expr_reads_name(expr, name),
+                IrLambdaBody::Block(block) => block_reads_name(block, name),
             }
         }
-        IrExpr::Bin { lhs, rhs, .. } => {
-            collect_expr(lhs, used);
-            collect_expr(rhs, used);
-        }
-        IrExpr::Un { value, .. } => collect_expr(value, used),
-        IrExpr::Lambda { body, .. } => match body {
-            IrLambdaBody::Expr(expr) => collect_expr(expr, used),
-            IrLambdaBody::Block(block) => {
-                for name in collect_used(block) {
-                    used.insert(name);
-                }
-            }
-        },
         IrExpr::Int(_)
         | IrExpr::Float(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
-        | IrExpr::EmptyCollection { .. } => {}
+        | IrExpr::EmptyCollection { .. } => false,
     }
 }
 
