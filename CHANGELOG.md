@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Lockfile and vendoring hardening.** Full-hash validation for lock commits,
+  atomic vendor copies, unique checkout temporaries, symlink-safe hashing and
+  vendoring, `/`-separated lock paths, correct 0.x caret/tilde precision,
+  credentials stripped from source identity and clone URL, and `.git` kept in
+  clone URLs.
+- **Gallery generation rejects bad input.** Corrupt or unreadable evidence and
+  usage files are reported instead of treated as absent, a missing emitter
+  output fails generation instead of shipping an empty pane, a case file with
+  more than one package is rejected, and a diagnostic block no longer renders a
+  literal `undefined`.
+
 ## 0.13.2 — 2026-12-08
 
 ### Fixed
