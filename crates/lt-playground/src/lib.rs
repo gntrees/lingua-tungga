@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use lt_hir::{check_entries, MapLoader, Program};
 use lt_ir::lower_program;
 use lt_syntax::{tokenize_full, TokenKind};
+use serde::de::DeserializeOwned;
 use serde::Deserialize;
 
 mod html;
@@ -147,14 +148,9 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
     }
 
     let evidence_path = options.root.join("evidence.json");
-    let evidence: Option<Evidence> = std::fs::read_to_string(&evidence_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok());
+    let evidence: Option<Evidence> = read_json(&evidence_path)?;
     let usage_path = options.root.join("usage.json");
-    let usage: UsageFile = std::fs::read_to_string(&usage_path)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default();
+    let usage: UsageFile = read_json(&usage_path)?.unwrap_or_default();
 
     let run_ids: BTreeSet<String> = cases
         .iter()
@@ -249,6 +245,17 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
     std::fs::write(&summary.output, html::render(&document))
         .map_err(|error| format!("{}: {error}", summary.output.display()))?;
     Ok(summary)
+}
+
+fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(format!("{}: {error}", path.display())),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn load_dir(dir: &Path, prefix: &str, kind: &str, cases: &mut Vec<Case>) -> Result<(), String> {
@@ -390,6 +397,23 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
                 .collect();
             return Err(format!("{}: does not type check: {:?}", id, messages));
         }
+        // `module_names` renames the case's module to the file stem, so two
+        // packages in one file would both become that module: the emitters
+        // overwrite each other's files and `pick` sees only one of them.
+        let case_path = Path::new(&case_file);
+        if checked
+            .program
+            .modules
+            .iter()
+            .filter(|module| module.path == case_path)
+            .count()
+            > 1
+        {
+            return Err(format!(
+                "{}: the case file declares more than one package; keep one package per file",
+                id
+            ));
+        }
         let (ir, lower_diagnostics) = lower_program(
             &checked.program,
             &checked.types,
@@ -401,9 +425,18 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         let ts = lt_emit_ts::emit_package(&ir);
         let py = lt_emit_py::emit_package(&ir);
         let go = lt_emit_go::emit_package(&ir);
-        outputs.insert("ts".to_string(), pick(ts, &stems("src", stem, "ts")));
-        outputs.insert("py".to_string(), pick(py, &stems("gen", stem, "py")));
-        outputs.insert("go".to_string(), pick(go, &format!("gen/{stem}/{stem}.go")));
+        outputs.insert(
+            "ts".to_string(),
+            pick_output(id, "ts", ts, &stems("src", stem, "ts"))?,
+        );
+        outputs.insert(
+            "py".to_string(),
+            pick_output(id, "py", py, &stems("gen", stem, "py"))?,
+        );
+        outputs.insert(
+            "go".to_string(),
+            pick_output(id, "go", go, &format!("gen/{stem}/{stem}.go"))?,
+        );
 
         let module = ir
             .modules
@@ -429,18 +462,19 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         }
         usage.insert(
             "ts".to_string(),
-            pick(lt_emit_ts::emit_usage(&ir), &format!("src/{stem}.usage.ts")),
+            pick(lt_emit_ts::emit_usage(&ir), &format!("src/{stem}.usage.ts")).unwrap_or_default(),
         );
         usage.insert(
             "py".to_string(),
-            pick(lt_emit_py::emit_usage(&ir), &format!("usage/{stem}.py")),
+            pick(lt_emit_py::emit_usage(&ir), &format!("usage/{stem}.py")).unwrap_or_default(),
         );
         usage.insert(
             "go".to_string(),
             pick(
                 lt_emit_go::emit_usage(&ir),
                 &format!("usage/{stem}/main.go"),
-            ),
+            )
+            .unwrap_or_default(),
         );
         for (target, code) in &usage {
             if code.is_empty() {
@@ -491,12 +525,20 @@ fn stems(dir: &str, stem: &str, ext: &str) -> String {
     format!("{dir}/{stem}.{ext}")
 }
 
-fn pick(files: Vec<impl EmittedLike>, path: &str) -> String {
+fn pick(files: Vec<impl EmittedLike>, path: &str) -> Option<String> {
     files
         .into_iter()
         .find(|file| file.path_string() == path)
         .map(|file| file.contents_string())
-        .unwrap_or_default()
+}
+
+fn pick_output<T: EmittedLike>(
+    id: &str,
+    target: &str,
+    files: Vec<T>,
+    path: &str,
+) -> Result<String, String> {
+    pick(files, path).ok_or_else(|| format!("{id}: no {target} output emitted for `{path}`"))
 }
 
 trait EmittedLike {

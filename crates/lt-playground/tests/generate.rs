@@ -206,6 +206,62 @@ fn data_blob_cannot_close_the_script() {
 }
 
 #[test]
+fn rejects_a_case_whose_module_is_skipped() {
+    let root = temp_root("value");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/value.lt",
+        "package case_value {\n\n  export fn identity(n: Int) -> Int {\n    n\n  }\n\n  test \"passes\" {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/value.toml",
+        "title = \"value\"\nfeature = \"demo/run\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("no ts output emitted"), "{error}");
+    assert!(error.contains("demo/value"), "{error}");
+}
+
+#[test]
+fn rejects_a_case_file_with_two_packages() {
+    let root = temp_root("multi");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/multi.lt",
+        "package multi {\n\n  import helper { twice }\n\n  export fn quadruple(n: Int) -> Int {\n    twice(twice(n))\n  }\n\n  test \"doubles twice\" {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\npackage helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/multi.toml",
+        "title = \"multi\"\nfeature = \"demo/run\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("more than one package"), "{error}");
+    assert!(error.contains("demo/multi"), "{error}");
+}
+
+#[test]
+fn corrupt_evidence_is_reported() {
+    let root = temp_root("corrupt-evidence");
+    fixture(&root);
+    write(&root, "evidence.json", r#"{"schema":1,"cases":{"demo/ok":"#);
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("evidence.json"), "{error}");
+}
+
+#[test]
+fn corrupt_usage_is_reported() {
+    let root = temp_root("corrupt-usage");
+    fixture(&root);
+    write(&root, "usage.json", r#"{"schema":1,"cases":{"demo/ok":"#);
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("usage.json"), "{error}");
+}
+
+#[test]
 fn wrong_diagnostic_expectation_fails_generation() {
     let root = temp_root("diag");
     fixture(&root);
