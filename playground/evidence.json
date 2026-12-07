@@ -1,48 +1,48 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-07T05:23:20Z",
+  "generated_at": "2026-12-07T15:24:52Z",
   "git": {
-    "commit": "a7bf5c1",
+    "commit": "5ea91c2",
     "dirty": true
   },
   "tools": {
     "rustc": "rustc 1.96.0 (ac68faa20 2026-05-25)",
-    "cc": "cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0",
-    "node": "v22.23.2",
-    "python": "Python 3.12.3",
-    "go": "go version go1.27.4 linux/amd64"
+    "cc": "cc (Debian 14.2.0-19) 14.2.0",
+    "node": "v22.23.5",
+    "python": "Python 3.13.5",
+    "go": "go version go1.24.4 linux/amd64"
   },
   "targets": {
     "ts": {
       "suite": "vitest",
       "cases": 60,
       "passed": 60,
-      "conformance": 105,
-      "conformance_passed": 105
+      "conformance": 133,
+      "conformance_passed": 133
     },
     "py": {
       "suite": "pytest+mypy",
       "cases": 60,
       "passed": 60,
-      "conformance": 105,
-      "conformance_passed": 105
+      "conformance": 133,
+      "conformance_passed": 133
     },
     "go": {
       "suite": "go test+vet",
       "cases": 60,
       "passed": 60,
-      "conformance": 105,
-      "conformance_passed": 105
+      "conformance": 133,
+      "conformance_passed": 133
     },
     "c": {
       "suite": "cc+run",
-      "conformance": 105,
-      "conformance_passed": 105
+      "conformance": 133,
+      "conformance_passed": 133
     },
     "rs": {
       "suite": "cargo test",
-      "conformance": 105,
-      "conformance_passed": 105
+      "conformance": 133,
+      "conformance_passed": 133
     }
   },
   "case_targets": [
