@@ -100,6 +100,14 @@
   `parse_float` accepts decimal forms only, `split("")` returns code points,
   strings compare by code point, and `disp`/`json.stringify` format floats and
   `-0.0` like the other targets.
+- **LSP positions and files.** Positions are UTF-16 and URIs are
+  percent-encoded/decoded (including Windows paths); code actions, symbols and
+  document links use the requested package; rename and unused-import fixes stay
+  inside the current package; highlights use the precise declaration span; the
+  single-entry import edit keeps the package name.
+- **CLI paths and scans.** `lt build` no longer rejects test-title collisions it
+  does not emit, `lt vendor <dir>` vendors that directory, `lt migrate --split`
+  keeps comments outside package spans, and `lt fmt` exits 2 on an empty scan.
 
 
 ## 0.13.0 — 2026-12-06
