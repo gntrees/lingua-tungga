@@ -118,6 +118,9 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
 
     let mut cases = Vec::new();
     load_dir(&options.root.join("cases"), "", "run", &mut cases)?;
+    // `scripts/playground.sh` records every non-underscore `.lt` under `cases/`
+    // whatever its sidecar `kind`, so freshness must use that same set.
+    let recorded_case_ids: BTreeSet<String> = cases.iter().map(|case| case.id.clone()).collect();
     load_dir(
         &options.root.join("diagnostics"),
         "diag/",
@@ -161,13 +164,13 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
     let mut stale = false;
     if let Some(evidence) = &evidence {
         let recorded: BTreeSet<String> = evidence.cases.keys().cloned().collect();
-        if recorded != run_ids {
+        if recorded != recorded_case_ids {
             stale = true;
             if !options.allow_stale {
                 return Err(format!(
                     "evidence.json does not match the current cases ({} recorded, {} current); run scripts/playground.sh",
                     recorded.len(),
-                    run_ids.len()
+                    recorded_case_ids.len()
                 ));
             }
         }
@@ -185,10 +188,12 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         if let Some(evidence) = &evidence {
             if let Some(recorded) = evidence.cases.get(&case.id) {
                 for target in ["ts", "py", "go"] {
-                    let status = if *recorded.get(target).unwrap_or(&false) {
-                        "pass"
-                    } else {
-                        "fail"
+                    // A target absent from the entry was never recorded, which is
+                    // `not run`, not `fail`.
+                    let status = match recorded.get(target).copied() {
+                        Some(true) => "pass",
+                        Some(false) => "fail",
+                        None => continue,
                     };
                     case.status.insert(target.to_string(), status.to_string());
                 }
@@ -377,14 +382,9 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             .find(|message| message.contains(expect))
             .cloned();
         let Some(message) = found else {
-            let actual: Vec<String> = checked
-                .diagnostics
-                .iter()
-                .map(|file| file.diagnostic.message.clone())
-                .collect();
             return Err(format!(
                 "{}: no diagnostic contains `{expect}`; got {:?}",
-                id, actual
+                id, messages
             ));
         };
         diagnostic = Some(message);
@@ -588,7 +588,7 @@ fn highlight(source: &str) -> String {
             TokenKind::Ident(name) if name.chars().next().is_some_and(|c| c.is_uppercase()) => {
                 Some("type")
             }
-            kind if !kind.spelling().is_empty() => Some("kw"),
+            kind if kind.is_keyword() => Some("kw"),
             _ => None,
         };
         if let Some(class) = class {
