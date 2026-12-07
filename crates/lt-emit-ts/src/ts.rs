@@ -55,21 +55,43 @@ const RESERVED: &[&str] = &[
     "constructor",
 ];
 
+/// Convert a `snake_case` source name to `camelCase`, keeping the mapping
+/// injective: a single interior underscore before a letter marks the case
+/// boundary and disappears, every other underscore (leading, trailing, doubled,
+/// or before a digit) is preserved, and escapes end in `$`, which no source
+/// name can contain. `lt` is escaped because it is the runtime import.
 fn camel(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
     let mut out = String::new();
-    let mut upper = false;
-    for ch in name.chars() {
-        if ch == '_' {
-            upper = true;
-        } else if upper {
-            out.extend(ch.to_uppercase());
-            upper = false;
-        } else {
-            out.push(ch);
+    let mut index = 0;
+    while index < chars.len() {
+        if chars[index] != '_' {
+            out.push(chars[index]);
+            index += 1;
+            continue;
+        }
+        let start = index;
+        while index < chars.len() && chars[index] == '_' {
+            index += 1;
+        }
+        if index - start == 1 && start > 0 {
+            if let Some(next) = chars.get(index) {
+                if next.is_ascii_lowercase() {
+                    out.extend(next.to_uppercase());
+                    index += 1;
+                    continue;
+                }
+            }
+        }
+        for _ in start..index {
+            out.push('_');
         }
     }
-    if RESERVED.contains(&out.as_str()) {
+    if out.is_empty() {
         out.push('_');
+    }
+    if RESERVED.contains(&out.as_str()) || out == "lt" {
+        out.push('$');
     }
     out
 }
@@ -148,6 +170,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         program,
         module,
         temps: 0,
+        scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: false,
     };
@@ -201,6 +224,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         program,
         module,
         temps: 0,
+        scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: true,
     };
@@ -211,10 +235,12 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
             body.push('\n');
         }
         body.push_str(&format!("it({}, () => {{\n", quote(&test.title)));
+        emitter.push_scope();
         for line in emitter.block_lines(&test.body, 1, &Tail::Plain) {
             body.push_str(&line);
             body.push('\n');
         }
+        emitter.pop_scope();
         body.push_str("});\n");
     }
 
@@ -245,6 +271,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         program,
         module,
         temps: 0,
+        scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: true,
     };
@@ -260,10 +287,12 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         };
         offset = end;
         body.push_str("  {\n");
+        emitter.push_scope();
         for line in emitter.block_lines(&test_block, 2, &Tail::Plain) {
             body.push_str(&line);
             body.push('\n');
         }
+        emitter.pop_scope();
         body.push_str("  }\n");
     }
 
@@ -289,6 +318,7 @@ struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
     temps: usize,
+    scopes: Vec<std::collections::BTreeMap<String, String>>,
     used: BTreeSet<ModuleId>,
     tests_mode: bool,
 }
@@ -298,7 +328,68 @@ impl<'a> Emitter<'a> {
 
     fn temp(&mut self, prefix: &str) -> String {
         self.temps += 1;
-        format!("__{prefix}{}", self.temps)
+        // Capitalising the prefix keeps generated temps out of the namespace a
+        // `snake_case` source name can reach.
+        let mut chars = prefix.chars();
+        let first = chars.next().unwrap_or('t').to_ascii_uppercase();
+        format!("__{first}{}{}", chars.as_str(), self.temps)
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(std::collections::BTreeMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    /// Bind a source name in the innermost scope. A name already bound there
+    /// (a parameter shadowed by a `let`) gets a fresh suffix, and later reads
+    /// resolve to the new binding.
+    fn declare(&mut self, name: &str) -> String {
+        let base = camel(name);
+        let mut candidate = base.clone();
+        let mut index = 2;
+        let scope = self
+            .scopes
+            .last_mut()
+            .expect("a declaration needs an enclosing scope");
+        while scope.values().any(|existing| existing == &candidate) {
+            candidate = format!("{base}_{index}");
+            index += 1;
+        }
+        scope.insert(name.to_string(), candidate.clone());
+        candidate
+    }
+
+    /// The innermost emitted name for a source binding, falling back to the
+    /// plain conversion for module-level and unrecognised names.
+    fn resolve(&self, name: &str) -> String {
+        for scope in self.scopes.iter().rev() {
+            if let Some(mapped) = scope.get(name) {
+                return mapped.clone();
+            }
+        }
+        camel(name)
+    }
+
+    fn declare_pattern(&mut self, pattern: &IrPattern) {
+        match pattern {
+            IrPattern::Binding { name, .. } => {
+                self.declare(name);
+            }
+            IrPattern::Variant { args, .. } => {
+                for arg in args {
+                    self.declare_pattern(arg);
+                }
+            }
+            IrPattern::Struct { fields, .. } => {
+                for (_, _, field) in fields {
+                    self.declare_pattern(field);
+                }
+            }
+            IrPattern::Wildcard => {}
+        }
     }
 
     fn package_slug(&self, module: ModuleId) -> String {
@@ -315,18 +406,13 @@ impl<'a> Emitter<'a> {
     /// `api` keeps the stable name; `export` without `api` leaves the contract
     /// namespace but stays reachable from generated test files.
     fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
-        let mut out = if is_api {
+        if is_api {
             camel(name)
         } else if is_export {
             format!("_lt_{}_{}", self.package_slug(module), camel(name))
         } else {
             format!("_{}", camel(name))
-        };
-        // `lt` is the runtime namespace in every emitted module.
-        if out == "lt" {
-            out.push('_');
         }
-        out
     }
 
     fn value_target(&self, module: ModuleId, name: &str) -> String {
@@ -390,7 +476,9 @@ impl<'a> Emitter<'a> {
             Ty::Float => "number".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str => "string".to_string(),
-            Ty::Unit => "lt.Unit".to_string(),
+            // Unit is the "no value" type; `void` is the TypeScript spelling
+            // that both declarations and function values agree on.
+            Ty::Unit => "void".to_string(),
             Ty::List(inner) => format!("lt.LList<{}>", self.type_ref(inner)),
             Ty::Array(inner, dims) => {
                 let mut text = self.type_ref(inner);
@@ -492,6 +580,14 @@ impl<'a> Emitter<'a> {
         } else {
             format!("{}<{}>", target, generic_names.join(", "))
         };
+
+        // An enum with no variants has no values, so its type is `never`; an
+        // empty union would not parse.
+        if decl.variants.is_empty() {
+            return format!(
+                "export type {target}{generics} = never;\n\nexport const {target} = {{}} as const;\n"
+            );
+        }
 
         // Ordering and display are structural, so they live in one table shared
         // by every value of the enum instead of being copied into each value.
@@ -755,11 +851,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
-        let params: Vec<String> = function
-            .params
-            .iter()
-            .map(|param| format!("{}: {}", camel(&param.name), self.type_ref(&param.ty)))
-            .collect();
+        self.push_scope();
+        let mut params: Vec<String> = Vec::new();
+        for param in &function.params {
+            let name = self.declare(&param.name);
+            let ty = self.type_ref(&param.ty);
+            params.push(format!("{name}: {ty}"));
+        }
         let ret = self.return_type(&function.ret);
         let name = self.value_name(
             self.module.id,
@@ -783,6 +881,7 @@ impl<'a> Emitter<'a> {
             out.push_str(&line);
             out.push('\n');
         }
+        self.pop_scope();
         out.push_str("}\n");
         out
     }
@@ -831,9 +930,9 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(value, level);
                 let mut lines = frag.prelude;
                 let keyword = if *mutable { "let" } else { "const" };
+                let target = self.declare(name);
                 lines.push(format!(
-                    "{pad}{keyword} {}: {} = {};",
-                    camel(name),
+                    "{pad}{keyword} {target}: {} = {};",
                     self.type_ref(ty),
                     frag.code
                 ));
@@ -842,7 +941,7 @@ impl<'a> Emitter<'a> {
             IrStmt::Assign { name, value } => {
                 let frag = self.expr(value, level);
                 let mut lines = frag.prelude;
-                lines.push(format!("{pad}{} = {};", camel(name), frag.code));
+                lines.push(format!("{pad}{} = {};", self.resolve(name), frag.code));
                 lines
             }
             IrStmt::Return(value) => {
@@ -862,12 +961,11 @@ impl<'a> Emitter<'a> {
             } => {
                 let frag = self.expr(iter, level);
                 let mut lines = frag.prelude;
-                lines.push(format!(
-                    "{pad}for (const {} of {}.items) {{",
-                    camel(var),
-                    frag.code
-                ));
+                self.push_scope();
+                let var = self.declare(var);
+                lines.push(format!("{pad}for (const {var} of {}.items) {{", frag.code));
                 lines.extend(self.block_lines(body, level + 1, &Tail::Plain));
+                self.pop_scope();
                 lines.push(format!("{pad}}}"));
                 lines
             }
@@ -885,7 +983,9 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{}break;", indent(level + 2)));
                     lines.push(format!("{}}}", indent(level + 1)));
                 }
+                self.push_scope();
                 lines.extend(self.block_lines(body, level + 1, &Tail::Plain));
+                self.pop_scope();
                 lines.push(format!("{pad}}}"));
                 lines
             }
@@ -921,7 +1021,9 @@ impl<'a> Emitter<'a> {
         let cond_frag = self.expr(cond, level);
         let mut lines = cond_frag.prelude;
         lines.push(format!("{}if ({}) {{", indent(level), cond_frag.code));
+        self.push_scope();
         lines.extend(self.block_lines(then_block, level + 1, tail));
+        self.pop_scope();
 
         let mut depth = level;
         let mut closes: Vec<usize> = Vec::new();
@@ -935,7 +1037,9 @@ impl<'a> Emitter<'a> {
                 }
                 Some(IrElse::Block(block)) => {
                     lines.push(format!("{pad}}} else {{"));
+                    self.push_scope();
                     lines.extend(self.block_lines(block, depth + 1, tail));
+                    self.pop_scope();
                     lines.push(format!("{pad}}}"));
                     break;
                 }
@@ -959,7 +1063,9 @@ impl<'a> Emitter<'a> {
                             closes.push(depth);
                             lines.push(format!("{}if ({}) {{", indent(depth), cond_frag.code));
                         }
+                        self.push_scope();
                         lines.extend(self.block_lines(then_block, depth + 1, tail));
+                        self.pop_scope();
                         current = else_branch;
                     } else {
                         lines.push(format!("{pad}}}"));
@@ -997,6 +1103,10 @@ impl<'a> Emitter<'a> {
             let depth = pattern_depth(&arm.pattern);
             let guard_level = level + 1 + usize::from(arm.guard.is_some());
             let body_level = guard_level + depth;
+            self.push_scope();
+            // Register every binding before the guard and body so their reads
+            // resolve to the same (possibly renamed) declarations.
+            self.declare_pattern(&arm.pattern);
             let mut core = self.block_lines(&arm.body, body_level, tail);
             if needs_done {
                 core.push(format!("{}{done} = true;", indent(body_level)));
@@ -1043,16 +1153,14 @@ impl<'a> Emitter<'a> {
             }
             lines.extend(inner);
             lines.push(format!("{pad}}}"));
+            self.pop_scope();
         }
 
         lines.push(format!("{pad}if (!{done}) {{"));
-        lines.push(format!(
-            "{}throw new Error(\"unreachable\");",
-            indent(level + 1)
-        ));
+        lines.push(format!("{}lt.unreachable();", indent(level + 1)));
         lines.push(format!("{pad}}}"));
         if matches!(tail, Tail::Return) {
-            lines.push(format!("{pad}throw new Error(\"unreachable\");"));
+            lines.push(format!("{pad}lt.unreachable();"));
         }
         lines
     }
@@ -1144,7 +1252,7 @@ impl<'a> Emitter<'a> {
             },
             IrExpr::Var(name) => Frag {
                 prelude: Vec::new(),
-                code: camel(name),
+                code: self.resolve(name),
             },
             IrExpr::BindingRef { module, name, .. } => {
                 let exported = self.binding_exported(*module, name);
@@ -1183,10 +1291,13 @@ impl<'a> Emitter<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Lambda { params, ret, body } => {
-                let rendered: Vec<String> = params
-                    .iter()
-                    .map(|param| format!("{}: {}", camel(&param.name), self.type_ref(&param.ty)))
-                    .collect();
+                self.push_scope();
+                let mut rendered: Vec<String> = Vec::new();
+                for param in params {
+                    let name = self.declare(&param.name);
+                    let ty = self.type_ref(&param.ty);
+                    rendered.push(format!("{name}: {ty}"));
+                }
                 let ret_ty = self.type_ref(ret);
                 let code = match body {
                     IrLambdaBody::Expr(expr) => {
@@ -1214,6 +1325,7 @@ impl<'a> Emitter<'a> {
                         )
                     }
                 };
+                self.pop_scope();
                 Frag {
                     prelude: Vec::new(),
                     code,
@@ -1476,8 +1588,16 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let code = match name.as_str() {
-                    "pi" => "Math.PI".to_string(),
-                    other => format!("Math.{other}({})", rendered.join(", ")),
+                    "pi" => "lt.mathPi".to_string(),
+                    "abs" => format!("lt.mathAbs({})", rendered.join(", ")),
+                    "min" => format!("lt.mathMin({})", rendered.join(", ")),
+                    "max" => format!("lt.mathMax({})", rendered.join(", ")),
+                    "floor" => format!("lt.mathFloor({})", rendered.join(", ")),
+                    "ceil" => format!("lt.mathCeil({})", rendered.join(", ")),
+                    "round" => format!("lt.mathRound({})", rendered.join(", ")),
+                    "sqrt" => format!("lt.mathSqrt({})", rendered.join(", ")),
+                    "pow" => format!("lt.mathPow({})", rendered.join(", ")),
+                    other => format!("lt.math{other}({})", rendered.join(", ")),
                 };
                 Frag { prelude, code }
             }
@@ -1652,10 +1772,12 @@ impl<'a> Emitter<'a> {
             }
             BinOp::Eq => format!("lt.eq({left}, {right})"),
             BinOp::Ne => format!("!lt.eq({left}, {right})"),
-            BinOp::Lt => format!("({left} < {right})"),
-            BinOp::Le => format!("({left} <= {right})"),
-            BinOp::Gt => format!("({left} > {right})"),
-            BinOp::Ge => format!("({left} >= {right})"),
+            // `order` keeps `NaN` unordered and compares strings by code
+            // point; the raw operators compare UTF-16 code units.
+            BinOp::Lt => format!("(lt.order({left}, {right}) < 0)"),
+            BinOp::Le => format!("(lt.order({left}, {right}) <= 0)"),
+            BinOp::Gt => format!("(lt.order({left}, {right}) > 0)"),
+            BinOp::Ge => format!("(lt.order({left}, {right}) >= 0)"),
             BinOp::And => format!("({left} && {right})"),
             BinOp::Or => format!("({left} || {right})"),
         }
@@ -1681,7 +1803,7 @@ impl<'a> Emitter<'a> {
             Builtin::StrParseInt => format!("lt.strParseInt({recv})"),
             Builtin::StrParseFloat => format!("lt.strParseFloat({recv})"),
             Builtin::ListLen => format!("{recv}.len()"),
-            Builtin::ArrayLen => format!("BigInt({recv}.length)"),
+            Builtin::ArrayLen => format!("lt.intOf({recv}.length)"),
             Builtin::ArrayGet => format!("lt.arrayGet({recv}, {})", args.join(", ")),
             Builtin::ListGet => call("get"),
             Builtin::ListPush => call("push"),
@@ -1765,7 +1887,13 @@ impl<'a> Emitter<'a> {
 }
 
 fn format_float(value: f64) -> String {
-    if value.is_finite() && value.fract() == 0.0 {
+    if value.is_nan() {
+        "NaN".to_string()
+    } else if value == f64::INFINITY {
+        "Infinity".to_string()
+    } else if value == f64::NEG_INFINITY {
+        "-Infinity".to_string()
+    } else if value.fract() == 0.0 {
         format!("{value:.1}")
     } else {
         format!("{value:?}")
