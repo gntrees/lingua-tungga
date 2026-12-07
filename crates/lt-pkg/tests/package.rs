@@ -702,6 +702,124 @@ fn git_tag(repo: &Path, tag: &str) {
         .unwrap();
 }
 
+fn git_init(repo: &Path) {
+    std::process::Command::new("git")
+        .args(["init", "--quiet"])
+        .current_dir(repo)
+        .status()
+        .unwrap();
+}
+
+fn package_for<'a>(lock: &'a Lockfile, url: &str) -> &'a lt_pkg::LockPackage {
+    let source = format!("git+{url}");
+    lock.packages
+        .get(&source)
+        .unwrap_or_else(|| panic!("no lock entry for {source}: {:?}", lock.packages.keys()))
+}
+
+/// Root declares `a` and `b`; `b` pins `a` to `^1.0`, so the `a` 2.0 branch
+/// (and the requirement it puts on `d`) must not survive into the final pass.
+fn diamond_fixture(tag: &str, a_v1_d: &str, a_v2_d: &str) -> (PathBuf, String, String) {
+    let root = temp_project(tag);
+    let d = temp_project(&format!("{tag}-d"));
+    write(&d.join("lt.toml"), "[dependencies]\n");
+    write(&d.join("d.lt"), "package d {}\n");
+    git_init(&d);
+    git_commit(&d, "d v1");
+    git_tag(&d, "v1.0.0");
+    write(&d.join("d.lt"), "package d {  }\n");
+    git_commit(&d, "d v2");
+    git_tag(&d, "v2.0.0");
+    let d_url = file_url(&d);
+
+    let a = temp_project(&format!("{tag}-a"));
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"{a_v1_d}\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {}\n");
+    git_init(&a);
+    git_commit(&a, "a v1");
+    git_tag(&a, "v1.0.0");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"{a_v2_d}\" }}\n"),
+    );
+    write(&a.join("a.lt"), "package a {  }\n");
+    git_commit(&a, "a v2");
+    git_tag(&a, "v2.0.0");
+    let a_url = file_url(&a);
+
+    let b = temp_project(&format!("{tag}-b"));
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\na = {{ git = \"{a_url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&b.join("b.lt"), "package b {}\n");
+    git_init(&b);
+    git_commit(&b, "b v1");
+    git_tag(&b, "v1.0.0");
+    let b_url = file_url(&b);
+
+    write(
+        &root.join("lt.toml"),
+        &format!(
+            "[dependencies]\na = {{ git = \"{a_url}\", version = \"*\" }}\nb = {{ git = \"{b_url}\", version = \"*\" }}\n"
+        ),
+    );
+    (root, a_url, d_url)
+}
+
+#[test]
+fn abandoned_version_requirements_do_not_conflict() {
+    let (root, a_url, d_url) = diamond_fixture("s9-diamond", "^1.0", "^2.0");
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager
+        .update_all()
+        .unwrap_or_else(|error| panic!("resolvable diamond rejected: {error}"));
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert_eq!(
+        package_for(&lock, &a_url).version.as_deref(),
+        Some("v1.0.0")
+    );
+    assert_eq!(
+        package_for(&lock, &d_url).version.as_deref(),
+        Some("v1.0.0")
+    );
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "a").unwrap();
+    locked.resolve(&root, "b").unwrap();
+}
+
+#[test]
+fn requirement_from_the_final_chosen_version_is_rebuilt() {
+    let (root, a_url, d_url) = diamond_fixture("s10-diamond", "*", "^1.0");
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert_eq!(
+        package_for(&lock, &a_url).version.as_deref(),
+        Some("v1.0.0")
+    );
+    // a 1.0's only requirement on d is `*`, so the documented pick is the
+    // highest tag; `^1.0` from the abandoned a 2.0 must not pin it down.
+    assert_eq!(
+        package_for(&lock, &d_url).version.as_deref(),
+        Some("v2.0.0")
+    );
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "a").unwrap();
+    locked.resolve(&root, "b").unwrap();
+}
+
 #[test]
 fn update_key_reports_a_shared_dependency_conflict() {
     let root = temp_project("update-key-shared-conflict");

@@ -267,8 +267,13 @@ pub struct Manager {
     resolved_keys: HashMap<(PathBuf, String), ResolvedDependency>,
     /// Package root -> canonical source identity.
     root_sources: HashMap<PathBuf, String>,
-    /// Source -> (parent key, requirement) seen in this build.
+    /// Source -> (parent key, requirement) collected while walking the graph
+    /// of the current resolution pass.
     requirements: HashMap<String, Vec<(String, String)>>,
+    /// Source -> (parent key, requirement) rebuilt by the previous pass; the
+    /// selection constraints for the current pass. Kept separate so a
+    /// requirement from a superseded version cannot constrain the next pick.
+    selecting_requirements: HashMap<String, Vec<(String, String)>>,
     /// Package root -> full dependency key path, for diagnostics.
     package_keys: HashMap<PathBuf, String>,
     /// Source -> the one package root selected in this build.
@@ -340,6 +345,7 @@ impl Manager {
             resolved_keys: HashMap::new(),
             root_sources: HashMap::new(),
             requirements: HashMap::new(),
+            selecting_requirements: HashMap::new(),
             package_keys: HashMap::new(),
             resolved_roots: HashMap::new(),
             clone_urls: HashMap::new(),
@@ -391,10 +397,12 @@ impl Manager {
     }
 
     /// Repeat resolution until every source keeps the same version across two
-    /// passes. The first pass discovers requirements; later passes pick the
-    /// highest tag that satisfies all of them. With `movable_roots`, only
-    /// sources reachable from those roots may change version; every other
-    /// locked source is pinned and its requirement re-verified.
+    /// passes and the requirement set rebuilt from the final graph matches the
+    /// set that picked those versions. Requirements belong to one pass: each
+    /// pass selects from the previous pass's set and rebuilds the set by
+    /// walking the versions it chose. With `movable_roots`, only sources
+    /// reachable from those roots may change version; every other locked
+    /// source is pinned and its requirement re-verified.
     fn resolve_with_requirements(
         &mut self,
         keys: &[String],
@@ -403,9 +411,17 @@ impl Manager {
     ) -> Result<(), String> {
         self.exploring = true;
         self.requirements.clear();
+        self.selecting_requirements.clear();
         let result = (|| {
             for _ in 0..8 {
                 let previous = self.chosen.clone();
+                // Every pass rebuilds the requirement set from the graph it
+                // walks and selects versions from the previous set. A source
+                // whose pin changes therefore re-reads the new version's
+                // manifest on the next pass instead of keeping the abandoned
+                // version's requirements alive.
+                std::mem::swap(&mut self.selecting_requirements, &mut self.requirements);
+                self.requirements.clear();
                 self.chosen.clear();
                 self.resolved_keys.clear();
                 self.cleared_edges.clear();
@@ -422,7 +438,9 @@ impl Manager {
                     let root = self.root.clone();
                     self.resolve_deep(&root, key, &mut seen, movable)?;
                 }
-                if self.chosen == previous {
+                if self.chosen == previous
+                    && same_requirements(&self.requirements, &self.selecting_requirements)
+                {
                     return Ok(());
                 }
             }
@@ -441,6 +459,10 @@ impl Manager {
     ) -> Result<(), String> {
         let dependency = self.resolve_dependency(from, key, movable)?;
         let movable = movable || self.movable_sources.contains(&dependency.source);
+        // Selection is fixed within a pass (it only reads the previous pass's
+        // requirements), so a repeated source is the same version and needs no
+        // second manifest read here. A changed pin is picked up by the next
+        // pass, which selects the new version before walking its manifest.
         if !seen.insert(dependency.source.clone()) {
             return Ok(());
         }
@@ -487,6 +509,7 @@ impl Manager {
             self.mode = previous_mode;
             self.resolved_keys.clear();
             self.requirements.clear();
+            self.selecting_requirements.clear();
             self.root_sources.clear();
             self.package_keys.clear();
             self.resolved_roots.clear();
@@ -576,11 +599,20 @@ impl Manager {
         url: &str,
         source: &str,
     ) -> Result<(String, Option<String>), String> {
-        let requirements = self
-            .requirements
-            .get(source)
-            .cloned()
-            .unwrap_or_else(|| vec![("root".to_string(), "*".to_string())]);
+        // While exploring, versions are picked from the requirement set the
+        // previous pass rebuilt. A source first reached in this pass (no
+        // previous entry) falls back to what this pass has learned so far, so
+        // exact non-semver tags still resolve before the set is rebuilt.
+        // Outside exploration, use the last resolved set.
+        let requirements = if self.exploring {
+            self.selecting_requirements
+                .get(source)
+                .cloned()
+                .or_else(|| self.requirements.get(source).cloned())
+        } else {
+            self.requirements.get(source).cloned()
+        }
+        .unwrap_or_else(|| vec![("root".to_string(), "*".to_string())]);
         let req_strings: Vec<String> = requirements
             .iter()
             .map(|(_, requirement)| requirement.trim().to_string())
@@ -1338,6 +1370,26 @@ fn describe_requirements(requirements: &[(String, String)]) -> String {
         .map(|(parent, requirement)| format!("{parent}: {requirement}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Requirement sets are multisets per source; traversal order is not part of
+/// the fixpoint, so compare them normalized.
+fn same_requirements(
+    left: &HashMap<String, Vec<(String, String)>>,
+    right: &HashMap<String, Vec<(String, String)>>,
+) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    left.iter().all(|(source, expected)| {
+        right.get(source).is_some_and(|actual| {
+            let mut expected = expected.clone();
+            let mut actual = actual.clone();
+            expected.sort();
+            actual.sort();
+            expected == actual
+        })
+    })
 }
 
 fn normalize_subdir(value: &str) -> String {
