@@ -161,6 +161,50 @@ fn stale_evidence_is_rejected_unless_allowed() {
     assert!(html.contains("\"stale\":true"), "stale flag missing");
 }
 
+fn data_blob(html: &str) -> &str {
+    let start = html.find("const DATA = ").expect("data missing") + "const DATA = ".len();
+    let end = html[start..].find(";\n").expect("data terminator missing") + start;
+    &html[start..end]
+}
+
+#[test]
+fn data_blob_cannot_close_the_script() {
+    let root = temp_root("script");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "package ok {\n\n  // </script><script>alert(1)</script>\n  export fn identity(n: Int) -> Int {\n    n\n  }\n\n  test \"passes\" {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "usage.json",
+        "{\"schema\":1,\"cases\":{\"demo/ok\":{\"ts\":{\"status\":\"pass\",\"lines\":[\"</script>\"]},\"py\":{\"status\":\"pass\",\"lines\":[\"</script>\"]},\"go\":{\"status\":\"pass\",\"lines\":[\"</script>\"]}}}}",
+    );
+    generate(&options(&root, true)).unwrap();
+
+    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
+    let blob = data_blob(&html);
+    assert!(
+        !blob.contains("</script>"),
+        "raw </script> inside the data blob"
+    );
+
+    let data: serde_json::Value = serde_json::from_str(blob).expect("data blob is not JSON");
+    let case = &data["cases"][0];
+    assert!(
+        case["source"]
+            .as_str()
+            .unwrap()
+            .contains("// </script><script>alert(1)</script>"),
+        "source did not round-trip: {}",
+        case["source"]
+    );
+    assert_eq!(case["usageOutput"]["ts"][0], "</script>");
+    assert_eq!(case["usageOutput"]["py"][0], "</script>");
+    assert_eq!(case["usageOutput"]["go"][0], "</script>");
+}
+
 #[test]
 fn wrong_diagnostic_expectation_fails_generation() {
     let root = temp_root("diag");
