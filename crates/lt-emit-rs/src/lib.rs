@@ -628,7 +628,7 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn struct_impls(&self, _module: &IrModule, strukt: &IrStruct) -> String {
+    fn struct_impls(&self, module: &IrModule, strukt: &IrStruct) -> String {
         if strukt.fields.iter().any(|f| self.ty_has_fnptr(&f.ty)) {
             return String::new();
         }
@@ -639,21 +639,37 @@ impl<'a> Emitter<'a> {
         let eq_bounds = self.bounds(&strukt.generics, "Eq");
         let mut out = String::new();
 
-        out.push_str(&format!(
-            "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            let mut out = String::new();\n            out.push_str({});\n",
-            rust_string(&format!("{name}("))
-        ));
-        for (index, f) in strukt.fields.iter().enumerate() {
-            if index > 0 {
-                out.push_str("            out.push_str(\", \");\n");
-            }
+        let display_override = strukt.generics.is_empty()
+            && module.functions.iter().any(|function| {
+                function.name == "to_string"
+                    && function.is_receiver
+                    && matches!(
+                        function.params.first().map(|param| &param.ty),
+                        Some(Ty::Named(owner, _)) if owner.name == strukt.name
+                    )
+            });
+        if display_override {
+            let target = self.fn_target(module.id, "to_string");
             out.push_str(&format!(
-                "            out.push_str({});\n            out.push_str(&self.{}.lt_disp());\n",
-                rust_string(&format!("{}: ", f.name)),
-                ident(&f.name)
+                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone())\n        }}\n    }}\n\n"
             ));
+        } else {
+            out.push_str(&format!(
+                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            let mut out = String::new();\n            out.push_str({});\n",
+                rust_string(&format!("{name}("))
+            ));
+            for (index, f) in strukt.fields.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("            out.push_str(\", \");\n");
+                }
+                out.push_str(&format!(
+                    "            out.push_str({});\n            out.push_str(&self.{}.lt_disp());\n",
+                    rust_string(&format!("{}: ", f.name)),
+                    ident(&f.name)
+                ));
+            }
+            out.push_str("            out.push(')');\n            out\n        }\n    }\n\n");
         }
-        out.push_str("            out.push(')');\n            out\n        }\n    }\n\n");
 
         out.push_str(&format!(
             "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"

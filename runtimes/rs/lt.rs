@@ -83,6 +83,9 @@ pub fn disp_f64(value: f64) -> String {
 pub fn str_slice(value: &str, start: i64, end: i64) -> String {
     let chars: Vec<char> = value.chars().collect();
     let len = chars.len() as i64;
+    // A negative index counts from the end, as the managed targets do.
+    let start = if start < 0 { start + len } else { start };
+    let end = if end < 0 { end + len } else { end };
     let from = start.clamp(0, len);
     let to = end.clamp(0, len);
     if from >= to {

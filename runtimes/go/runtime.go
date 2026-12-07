@@ -953,11 +953,22 @@ func StrContains(value string, needle string) bool { return strings.Contains(val
 
 func StrSlice(value string, start int64, end int64) string {
 	runes := []rune(value)
+	length := int64(len(runes))
+	// A negative index counts from the end, as the other targets do.
+	if start < 0 {
+		start += length
+	}
+	if end < 0 {
+		end += length
+	}
 	if start < 0 {
 		start = 0
 	}
-	if end > int64(len(runes)) {
-		end = int64(len(runes))
+	if end > length {
+		end = length
+	}
+	if end < 0 {
+		end = 0
 	}
 	if start > end {
 		start = end
@@ -1313,7 +1324,20 @@ func (r *jsonReader) str() string {
 		case 't':
 			out = append(out, '\t')
 		case 'u':
-			out = append(out, r.hex4())
+			unit := r.hex4()
+			// A surrogate pair is one code point; two lone surrogates are not.
+			if unit >= 0xD800 && unit <= 0xDBFF &&
+				r.pos+2 <= len(r.text) && r.text[r.pos] == '\\' && r.text[r.pos+1] == 'u' {
+				save := r.pos
+				r.pos += 2
+				low := r.hex4()
+				if low >= 0xDC00 && low <= 0xDFFF {
+					unit = 0x10000 + (unit-0xD800)<<10 + (low - 0xDC00)
+				} else {
+					r.pos = save
+				}
+			}
+			out = append(out, unit)
 		default:
 			r.fail("invalid escape")
 		}

@@ -729,7 +729,8 @@ impl<'a> Emitter<'a> {
 
         out.push_str("\n  __lt_to_string(): string {\n");
         if overrides_display {
-            out.push_str("    return to_string(this);\n");
+            let target = self.value_target(self.module.id, "to_string");
+            out.push_str(&format!("    return {target}(this);\n"));
         } else if class.fields.is_empty() {
             out.push_str(&format!("    return {};\n", quote(&class.name)));
         } else {
@@ -868,9 +869,19 @@ impl<'a> Emitter<'a> {
                 lines
             }
             IrStmt::While { cond, body } => {
-                let frag = self.expr(cond, level);
-                let mut lines = frag.prelude;
-                lines.push(format!("{pad}while ({}) {{", frag.code));
+                let frag = self.expr(cond, level + 1);
+                let mut lines = Vec::new();
+                if frag.prelude.is_empty() {
+                    lines.push(format!("{pad}while ({}) {{", frag.code));
+                } else {
+                    // The condition may need statements; they belong inside
+                    // the loop so it is re-evaluated.
+                    lines.push(format!("{pad}while (true) {{"));
+                    lines.extend(frag.prelude);
+                    lines.push(format!("{}if (!({})) {{", indent(level + 1), frag.code));
+                    lines.push(format!("{}break;", indent(level + 2)));
+                    lines.push(format!("{}}}", indent(level + 1)));
+                }
                 lines.extend(self.block_lines(body, level + 1, &Tail::Plain));
                 lines.push(format!("{pad}}}"));
                 lines
@@ -904,14 +915,16 @@ impl<'a> Emitter<'a> {
         else {
             unreachable!("if_stmt expects an `if`")
         };
-        let pad = indent(level);
         let cond_frag = self.expr(cond, level);
         let mut lines = cond_frag.prelude;
-        lines.push(format!("{pad}if ({}) {{", cond_frag.code));
+        lines.push(format!("{}if ({}) {{", indent(level), cond_frag.code));
         lines.extend(self.block_lines(then_block, level + 1, tail));
 
+        let mut depth = level;
+        let mut closes: Vec<usize> = Vec::new();
         let mut current = else_branch;
         loop {
+            let pad = indent(depth);
             match current {
                 None => {
                     lines.push(format!("{pad}}}"));
@@ -919,7 +932,7 @@ impl<'a> Emitter<'a> {
                 }
                 Some(IrElse::Block(block)) => {
                     lines.push(format!("{pad}}} else {{"));
-                    lines.extend(self.block_lines(block, level + 1, tail));
+                    lines.extend(self.block_lines(block, depth + 1, tail));
                     lines.push(format!("{pad}}}"));
                     break;
                 }
@@ -931,10 +944,19 @@ impl<'a> Emitter<'a> {
                         ..
                     } = nested.as_ref()
                     {
-                        let cond_frag = self.expr(cond, level);
-                        lines.extend(cond_frag.prelude);
-                        lines.push(format!("{pad}}} else if ({}) {{", cond_frag.code));
-                        lines.extend(self.block_lines(then_block, level + 1, tail));
+                        let cond_frag = self.expr(cond, depth + 1);
+                        if cond_frag.prelude.is_empty() {
+                            lines.push(format!("{pad}}} else if ({}) {{", cond_frag.code));
+                        } else {
+                            // Statements cannot sit between `else` and `if`;
+                            // open an else block and nest the `if` in it.
+                            lines.push(format!("{pad}}} else {{"));
+                            lines.extend(cond_frag.prelude);
+                            depth += 1;
+                            closes.push(depth);
+                            lines.push(format!("{}if ({}) {{", indent(depth), cond_frag.code));
+                        }
+                        lines.extend(self.block_lines(then_block, depth + 1, tail));
                         current = else_branch;
                     } else {
                         lines.push(format!("{pad}}}"));
@@ -942,6 +964,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+        }
+        for d in closes.iter().rev() {
+            lines.push(format!("{}}}", indent(d - 1)));
         }
         lines
     }

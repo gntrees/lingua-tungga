@@ -24,6 +24,30 @@
   in the same file no longer hides an unused import.
 - **`lt migrate` rewrites v3 dependency-path imports** to the package form
   (`from "<key>"`) instead of leaving an unresolvable path.
+- **Closure captures are taken at creation.** A block-bodied lambda no longer
+  re-snapshots its captures on every call, a write to a captured `let mut`
+  stays inside the lambda, and a capture used by an `if`, `match`, `while` or
+  `for` condition is declared before the construct.
+- **Conditions keep their statements.** `else if`, `while`, and `&&`/`||`
+  evaluate any prelude (a nested `if`, `?`, or `match`) in the right place on
+  the Go, Python and TypeScript targets, so a loop condition is re-evaluated
+  and a short-circuited right operand is not evaluated at all.
+- **Go generics and Unit values.** Generic constructors and calls emit explicit
+  type arguments when an argument erases the type parameter, and a `Unit`
+  value in `let`/`return`/lambda position is emitted as a statement.
+- **Go package structure.** A string that merely contains `lt.` or `math.` no
+  longer adds an import, a package binding whose value needs statements is
+  wrapped in an initializer function, and a `to_string` override is used for
+  `Display`.
+- **Display overrides are used on every target.** `${...}` interpolation and
+  `Display` call the `to_string` receiver instead of a generated default on
+  Go, Python, TypeScript, C and Rust.
+- **Negative `str.slice` indices count from the end** on the Go, C and Rust
+  targets, matching TypeScript and Python.
+- **JSON surrogate pairs decode to one code point** in the Go and Python
+  runtimes; `math.round` exists in Python and returns a `Float`.
+- **Python bindings follow their dependencies.** Package functions are emitted
+  before bindings and bindings are ordered by the binding they read.
 
 ## 0.13.0 — 2026-12-06
 

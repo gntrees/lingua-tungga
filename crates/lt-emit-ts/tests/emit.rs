@@ -325,7 +325,7 @@ package guard {
     let files = emit(&[("guard.lt", source)], "guard.lt");
     let module = find(&files, "src/guard.ts");
     let snapshot = module
-        .find("const Capture1: bigint = k;")
+        .find("let Capture1: bigint = k;")
         .unwrap_or_else(|| panic!("missing guard capture:\n{module}"));
     let switch = module
         .find("switch (__match1.tag)")
@@ -335,7 +335,7 @@ package guard {
         "capture declared after the match:\n{module}"
     );
     assert_eq!(
-        module.matches("const Capture1: bigint = k;").count(),
+        module.matches("let Capture1: bigint = k;").count(),
         1,
         "{module}"
     );

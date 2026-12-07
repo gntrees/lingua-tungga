@@ -246,6 +246,10 @@ pub enum IrExpr {
         module: ModuleId,
         name: String,
         args: Vec<IrExpr>,
+        /// Resolved type arguments of a generic callee, in declaration order.
+        /// Targets with explicit instantiation need them when an argument
+        /// erases the type parameter (`unwrap(Some(1))`).
+        type_args: Vec<Ty>,
         ty: Ty,
     },
     /// A function used as a value: `call(inc)`.

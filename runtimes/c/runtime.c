@@ -112,8 +112,12 @@ size_t lt_str_len(lt_str value) {
 
 lt_str lt_str_slice(lt_str value, int64_t start, int64_t end) {
     int64_t chars = (int64_t)lt_str_len(value);
+    // A negative index counts from the end, as the managed targets do.
+    if (start < 0) start += chars;
+    if (end < 0) end += chars;
     if (start < 0) start = 0;
     if (end > chars) end = chars;
+    if (end < 0) end = 0;
     if (start > end) start = end;
     size_t from = lt_utf8_offset(value, (size_t)start);
     size_t to = lt_utf8_offset(value, (size_t)end);

@@ -452,7 +452,10 @@ export fn main() -> Int {
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(module.contains("Lt_AApply(Lt_AInc, int64(1))"), "{module}");
+    assert!(
+        module.contains("Lt_AApply[int64](Lt_AInc, int64(1))"),
+        "{module}"
+    );
 }
 
 #[test]

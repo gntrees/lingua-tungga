@@ -96,11 +96,16 @@ fn type_mentions(ty: &Ty, module: ModuleId) -> bool {
         Ty::Named(name, args) => {
             name.module == module || args.iter().any(|arg| type_mentions(arg, module))
         }
+        Ty::Handle(name) => name.module == module,
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             type_mentions(inner, module)
         }
+        Ty::Array(inner, _) => type_mentions(inner, module),
         Ty::Map(key, value) | Ty::Result(key, value) => {
             type_mentions(key, module) || type_mentions(value, module)
+        }
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(|param| type_mentions(param, module)) || type_mentions(ret, module)
         }
         _ => false,
     }
@@ -149,6 +154,16 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
         IrExpr::Json { args, prelude, .. } => {
             *prelude == module || args.iter().any(|arg| expr_mentions(arg, module))
         }
+        IrExpr::OrdCmp {
+            left,
+            right,
+            prelude,
+            ..
+        } => *prelude == module || expr_mentions(left, module) || expr_mentions(right, module),
+        IrExpr::CallValue { callee, args, .. } => {
+            expr_mentions(callee, module) || args.iter().any(|arg| expr_mentions(arg, module))
+        }
+        IrExpr::WrapFnPtr { value, .. } => expr_mentions(value, module),
         IrExpr::BindingRef { module: target, .. } => *target == module,
         IrExpr::StructNew {
             module: target,
