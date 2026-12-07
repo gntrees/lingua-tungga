@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.13.2 — 2026-12-08
+
+### Fixed
+
+- **The resolver converges on the real graph.** Requirements are reset for each
+  resolution pass, and a source pinned lower by a later root has its manifest
+  re-read before convergence. A resolvable diamond is no longer rejected with a
+  bogus conflict, and the lock no longer keeps a version chosen from an
+  abandoned candidate.
+- **The playground escapes its data blob.** `<`, `>`, `&`, U+2028 and U+2029
+  are written as `\u` escapes, so a case whose source, output or metadata
+  contains `</script>` no longer blanks the gallery.
+
 ## 0.13.1 — 2026-12-07
 
 ### Changed
@@ -113,14 +126,6 @@
   later fails to load. `update_key` re-resolves every root that shares the
   touched dependency and reports a conflict instead of silently overwriting a
   sibling's pin.
-- **The resolver converges on the real graph.** Requirements are reset for each
-  resolution pass, and a source pinned lower by a later root has its manifest
-  re-read before convergence. A resolvable diamond is no longer rejected with a
-  bogus conflict, and the lock no longer keeps a version chosen from an
-  abandoned candidate.
-- **The playground escapes its data blob.** `<`, `>`, `&`, U+2028 and U+2029
-  are written as `\u` escapes, so a case whose source, output or metadata
-  contains `</script>` no longer blanks the gallery.
 
 
 ## 0.13.0 — 2026-12-06
