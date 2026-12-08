@@ -120,6 +120,13 @@ fn validate_spec(key: &str, spec: &DepSpec) -> Result<(), String> {
         (None, None) => return Err(format!("dependency `{key}` needs `git` or `path`")),
         _ => {}
     }
+    if let Some(version) = &spec.version {
+        if version.trim().is_empty() {
+            return Err(format!(
+                "dependency `{key}` has an empty version requirement"
+            ));
+        }
+    }
     if spec.git.is_some() && spec.version.is_none() {
         return Err(format!(
             "dependency `{key}` needs `version` when it uses `git`"
@@ -191,11 +198,18 @@ pub struct Lockfile {
 
 impl Lockfile {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let Ok(text) = std::fs::read_to_string(path) else {
-            return Ok(Self {
-                version: 1,
-                ..Self::default()
-            });
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => text,
+            // No lock is the only state that means "not locked yet". Any
+            // other read failure is a real error and must not masquerade as
+            // a missing lock.
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self {
+                    version: 1,
+                    ..Self::default()
+                });
+            }
+            Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let file: LockFile = toml::from_str(&text).map_err(|error| {
             let message = error.to_string();
@@ -217,7 +231,17 @@ impl Lockfile {
         }
         // The commit becomes a path component and a git revision. A lock is
         // reviewed data, so anything but a full hash must not reach either use.
+        let mut sources = HashSet::new();
         for package in &file.package {
+            // One source has one row: a duplicate would silently drop the
+            // first pin when the later one is applied.
+            if !sources.insert(package.source.as_str()) {
+                return Err(format!(
+                    "{}: duplicate package source `{}`; run `lt update --all`",
+                    path.display(),
+                    package.source
+                ));
+            }
             if let Some(commit) = &package.commit {
                 if !is_commit(commit) {
                     return Err(format!(
@@ -1360,8 +1384,13 @@ fn canonical_git_source(url: &str) -> Result<(String, String), String> {
             format!("http://{host}/{path}"),
             format!("http://{host}/{path}"),
         )
-    } else {
+    } else if url.starts_with("file://") {
+        // A local `file://` URL is a local repository, not a network transport.
         (url.to_string(), url.to_string())
+    } else {
+        return Err(format!(
+            "`{url}` is not a supported git source; git dependencies must use https or ssh"
+        ));
     };
 
     // Only the identity loses `.git`: a bare host may serve the repository at
@@ -1751,7 +1780,10 @@ enum VersionReq {
 impl VersionReq {
     fn parse(value: &str) -> Result<Self, String> {
         let value = value.trim();
-        if value.is_empty() || value == "*" {
+        if value.is_empty() {
+            return Err("version requirement is empty".to_string());
+        }
+        if value == "*" {
             return Ok(Self::Any);
         }
         if let Some(rest) = value.strip_prefix('^') {
@@ -1885,5 +1917,15 @@ mod unit {
         assert!(canonical_git_source("http://localhost.evil/repo").is_err());
         assert!(canonical_git_source("http://evil/?x=localhost").is_err());
         assert!(canonical_git_source("http://127.0.0.1.evil/repo").is_err());
+        assert!(canonical_git_source("git://127.0.0.1/repo").is_err());
+        assert!(canonical_git_source("alice@example.test:repo").is_err());
+        assert!(canonical_git_source("file:///tmp/repo").is_ok());
+    }
+
+    #[test]
+    fn empty_version_requirements_are_rejected() {
+        assert!(VersionReq::parse("").is_err());
+        assert!(VersionReq::parse("   ").is_err());
+        assert!(matches!(VersionReq::parse("*").unwrap(), VersionReq::Any));
     }
 }

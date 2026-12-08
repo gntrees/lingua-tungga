@@ -1354,3 +1354,55 @@ fn http_sources_keep_git_suffix_and_drop_credentials() {
     // The stripped clone URL is still what vendor uses.
     assert_eq!(manager.vendor().unwrap(), 1);
 }
+
+#[test]
+fn a_lock_with_duplicate_package_sources_is_rejected() {
+    let dir = temp_project("lock-duplicate");
+    let path = dir.join("lt.lock");
+    write(
+        &path,
+        "version = 1\n\n[[package]]\nsource = \"git+https://example.test/a\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\n\n[[package]]\nsource = \"git+https://example.test/a\"\ncommit = \"89abcdef0123456789abcdef0123456789abcdef\"\n",
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("duplicate"), "{error}");
+    assert!(error.contains("git+https://example.test/a"), "{error}");
+}
+
+#[test]
+fn an_unreadable_lock_is_an_error_not_an_empty_lock() {
+    let dir = temp_project("lock-unreadable");
+    let path = dir.join("lt.lock");
+    std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("lt.lock"), "{error}");
+    assert!(error.to_lowercase().contains("utf-8"), "{error}");
+
+    write(&dir.join("lt.toml"), "[dependencies]\n");
+    let manager = Manager::new(&dir, Mode::Locked);
+    let load_error = manager.load_error.expect("lock read error");
+    assert!(load_error.to_lowercase().contains("utf-8"), "{load_error}");
+}
+
+#[test]
+fn git_sources_reject_unknown_transports() {
+    let root = temp_project("git-transport");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\nutil = { git = \"git://127.0.0.1:1/repo\", version = \"*\" }\n",
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("https or ssh"), "{error}");
+}
+
+#[test]
+fn an_empty_version_requirement_is_rejected() {
+    for text in [
+        "[dependencies]\nutil = { git = \"https://example.test/a\", version = \"\" }\n",
+        "[dependencies]\nutil = { git = \"https://example.test/a\", version = \"   \" }\n",
+    ] {
+        let error = Manifest::parse(text).unwrap_err();
+        assert!(error.contains("version"), "{text}: {error}");
+    }
+}
