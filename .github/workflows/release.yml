@@ -60,6 +60,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.96.0"
+          # Install the target's std: the Intel macOS runner cross-builds the
+          # arm64 artifact, and a native runner installs its own default.
+          targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.target }}
