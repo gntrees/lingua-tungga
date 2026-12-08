@@ -14,6 +14,10 @@
   output fails generation instead of shipping an empty pane, a case file with
   more than one package is rejected, and a diagnostic block no longer renders a
   literal `undefined`.
+- **Polish across the toolchain.** Syntax: JSX/formatter/comment edge cases from
+  the audit nits. Package manager: cache and lock edge cases. Playground:
+  remaining gallery-edge nits. WASM: the browser entry point's diagnostic range
+  and four small edge cases.
 
 ## 0.13.2 — 2026-12-08
 
