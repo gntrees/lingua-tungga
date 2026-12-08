@@ -5,6 +5,7 @@
 //! declarations use the C-compatible shape (`#[repr(C)]`, explicit tag+union)
 //! so a plain C caller can link the generated staticlib.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::{ModuleId, Ty, TypeName};
@@ -32,6 +33,8 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
         current: 0,
         plain: false,
         vars: std::collections::HashMap::new(),
+        wrapped: collect_wrapped(program),
+        lambda_depth: 0,
         plain_match_depth: 0,
         with_tests,
     };
@@ -249,6 +252,11 @@ struct Emitter<'a> {
     current: ModuleId,
     plain: bool,
     vars: std::collections::HashMap<String, Ty>,
+    /// Capture snapshots assigned inside a lambda, per module. Those are
+    /// stored in `Rc<RefCell<T>>` so a `Fn` closure can write them.
+    wrapped: HashMap<ModuleId, HashSet<String>>,
+    /// Nesting depth of the lambda currently being emitted.
+    lambda_depth: usize,
     plain_match_depth: usize,
     with_tests: bool,
 }
@@ -907,15 +915,30 @@ impl<'a> Emitter<'a> {
             } => {
                 let value = self.expr(value, plain);
                 self.vars.insert(name.clone(), ty.clone());
-                format!(
-                    "        let mut {}: {} = {value};\n",
-                    ident(name),
-                    self.ty(ty, plain)
-                )
+                if self.wraps_capture(name, ty) {
+                    format!(
+                        "        let mut {}: std::rc::Rc<std::cell::RefCell<{}>> = std::rc::Rc::new(std::cell::RefCell::new({value}));\n",
+                        ident(name),
+                        self.ty(ty, plain)
+                    )
+                } else {
+                    format!(
+                        "        let mut {}: {} = {value};\n",
+                        ident(name),
+                        self.ty(ty, plain)
+                    )
+                }
             }
             IrStmt::Assign { name, value } => {
                 let value = self.expr(value, plain);
-                format!("        {} = {value};\n", ident(name))
+                if self.is_wrapped(name) {
+                    format!(
+                        "        {{ let __lt_assign = {value}; *{}.borrow_mut() = __lt_assign; }}\n",
+                        ident(name)
+                    )
+                } else {
+                    format!("        {} = {value};\n", ident(name))
+                }
             }
             IrStmt::Return(value) => match value {
                 Some(value) => {
@@ -1023,6 +1046,9 @@ impl<'a> Emitter<'a> {
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
                 let code = ident(name);
+                if self.is_wrapped(name) {
+                    return format!("{code}.borrow().clone()");
+                }
                 match self.vars.get(name) {
                     Some(Ty::Fn(_, _)) | None => code,
                     Some(Ty::Error) => code,
@@ -2005,16 +2031,46 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// True when `name` is a capture snapshot that some lambda assigns.
+    fn is_wrapped(&self, name: &str) -> bool {
+        self.wrapped
+            .get(&self.current)
+            .is_some_and(|names| names.contains(name))
+            && self.vars.get(name).is_some_and(|ty| !contains_fn_trait(ty))
+    }
+
+    /// Whether this `let` declares a capture snapshot that must be wrapped.
+    fn wraps_capture(&self, name: &str, ty: &Ty) -> bool {
+        !contains_fn_trait(ty)
+            && self
+                .wrapped
+                .get(&self.current)
+                .is_some_and(|names| names.contains(name))
+    }
+
     fn lambda(&mut self, params: &[IrParam], body: &IrLambdaBody, plain: bool) -> String {
         let rendered = params
             .iter()
             .map(|param| format!("{}: {}", ident(&param.name), self.ty(&param.ty, plain)))
             .collect::<Vec<_>>()
             .join(", ");
+        // A nested closure must not move a wrapped snapshot out of the
+        // enclosing `Fn` closure's environment: clone the `Rc` first.
+        let clones = if self.lambda_depth > 0 {
+            let mut names: Vec<String> = body_refs(body)
+                .into_iter()
+                .filter(|name| self.is_wrapped(name))
+                .collect();
+            names.sort();
+            names
+        } else {
+            Vec::new()
+        };
         let saved = self.vars.clone();
         for param in params {
             self.vars.insert(param.name.clone(), param.ty.clone());
         }
+        self.lambda_depth += 1;
         let result = match body {
             IrLambdaBody::Expr(expr) => {
                 let value = self.expr(expr, plain);
@@ -2025,8 +2081,21 @@ impl<'a> Emitter<'a> {
                 format!("Box::new(move |{rendered}| {body})")
             }
         };
+        self.lambda_depth -= 1;
         self.vars = saved;
-        result
+        if clones.is_empty() {
+            result
+        } else {
+            let mut prelude = String::from("{ ");
+            for name in clones {
+                prelude.push_str(&format!(
+                    "let {} = std::rc::Rc::clone(&{}); ",
+                    ident(&name),
+                    ident(&name)
+                ));
+            }
+            format!("{prelude}{result} }}")
+        }
     }
 
     fn pattern(&mut self, pattern: &IrPattern, ty: &Ty, plain: bool) -> String {
@@ -2898,6 +2967,219 @@ fn option_inner(ty: &Ty) -> Ty {
         Ty::Option(inner) => inner.as_ref().clone(),
         _ => Ty::Error,
     }
+}
+
+/// A lowering-generated capture snapshot, `__captureN`.
+fn is_capture_snapshot(name: &str) -> bool {
+    name.strip_prefix("__capture")
+        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()))
+}
+
+/// Function values (`Box<dyn Fn>`) are not `Clone`, so a snapshot of one
+/// cannot be read back out of a `RefCell` by value.
+fn contains_fn_trait(ty: &Ty) -> bool {
+    match ty {
+        Ty::Fn(_, _) => true,
+        Ty::FnPtr(params, ret) => params.iter().any(contains_fn_trait) || contains_fn_trait(ret),
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            contains_fn_trait(inner)
+        }
+        Ty::Array(inner, _) => contains_fn_trait(inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            contains_fn_trait(key) || contains_fn_trait(value)
+        }
+        Ty::Named(_, args) => args.iter().any(contains_fn_trait),
+        _ => false,
+    }
+}
+
+/// Capture snapshots that a lambda body writes, per module. The snapshot is
+/// declared in the enclosing function, so the write set spans both the lambda
+/// and any nested lambda sharing the same snapshot.
+fn collect_wrapped(program: &IrProgram) -> HashMap<ModuleId, HashSet<String>> {
+    let mut out = HashMap::new();
+    for module in &program.modules {
+        let mut captures = HashSet::new();
+        let mut refs = HashSet::new();
+        for function in &module.functions {
+            walk_block(&function.body, 0, &mut captures, &mut refs);
+        }
+        for test in &module.tests {
+            walk_block(&test.body, 0, &mut captures, &mut refs);
+        }
+        for binding in &module.bindings {
+            walk_expr(&binding.value, 0, &mut captures, &mut refs);
+        }
+        out.insert(module.id, captures);
+    }
+    out
+}
+
+fn walk_block(
+    block: &IrBlock,
+    depth: usize,
+    captures: &mut HashSet<String>,
+    refs: &mut HashSet<String>,
+) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } => walk_expr(value, depth, captures, refs),
+            IrStmt::Assign { name, value } => {
+                refs.insert(name.clone());
+                if depth > 0 && is_capture_snapshot(name) {
+                    captures.insert(name.clone());
+                }
+                walk_expr(value, depth, captures, refs);
+            }
+            IrStmt::Return(Some(value)) => walk_expr(value, depth, captures, refs),
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                walk_expr(iter, depth, captures, refs);
+                walk_block(body, depth, captures, refs);
+            }
+            IrStmt::While { cond, body } => {
+                walk_expr(cond, depth, captures, refs);
+                walk_block(body, depth, captures, refs);
+            }
+            IrStmt::Expr(expr) => walk_expr(expr, depth, captures, refs),
+        }
+    }
+}
+
+fn walk_expr(
+    expr: &IrExpr,
+    depth: usize,
+    captures: &mut HashSet<String>,
+    refs: &mut HashSet<String>,
+) {
+    match expr {
+        IrExpr::Var(name) => {
+            refs.insert(name.clone());
+        }
+        IrExpr::List { items, .. } => {
+            for item in items {
+                walk_expr(item, depth, captures, refs);
+            }
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                walk_expr(key, depth, captures, refs);
+                walk_expr(value, depth, captures, refs);
+            }
+        }
+        IrExpr::OrdCmp { left, right, .. } => {
+            walk_expr(left, depth, captures, refs);
+            walk_expr(right, depth, captures, refs);
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            walk_expr(callee, depth, captures, refs);
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => walk_expr(entries, depth, captures, refs),
+        IrExpr::Json { args, .. } => {
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::Field { base, .. } => walk_expr(base, depth, captures, refs),
+        IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => {
+            walk_expr(value, depth, captures, refs)
+        }
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                walk_expr(value, depth, captures, refs);
+            }
+        }
+        IrExpr::NewVariant { args, .. } => {
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::FnCall { args, .. } => {
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            walk_expr(receiver, depth, captures, refs);
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::Math { args, .. } => {
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::Expect { args, .. } => {
+            for arg in args {
+                walk_expr(arg, depth, captures, refs);
+            }
+        }
+        IrExpr::Print { value } | IrExpr::ToStr { value, .. } => {
+            walk_expr(value, depth, captures, refs)
+        }
+        IrExpr::Template { exprs, .. } => {
+            for expr in exprs {
+                walk_expr(expr, depth, captures, refs);
+            }
+        }
+        IrExpr::Try { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            walk_expr(cond, depth, captures, refs);
+            walk_block(then_block, depth, captures, refs);
+            match else_branch {
+                Some(IrElse::Block(block)) => walk_block(block, depth, captures, refs),
+                Some(IrElse::If(expr)) => walk_expr(expr, depth, captures, refs),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            walk_expr(scrutinee, depth, captures, refs);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    walk_expr(guard, depth, captures, refs);
+                }
+                walk_block(&arm.body, depth, captures, refs);
+            }
+        }
+        IrExpr::Bin { lhs, rhs, .. } => {
+            walk_expr(lhs, depth, captures, refs);
+            walk_expr(rhs, depth, captures, refs);
+        }
+        IrExpr::Un { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => walk_expr(expr, depth + 1, captures, refs),
+            IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
+        },
+        IrExpr::Int(_)
+        | IrExpr::Float(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_)
+        | IrExpr::EmptyCollection { .. }
+        | IrExpr::BindingRef { .. }
+        | IrExpr::FnRef { .. } => {}
+    }
+}
+
+/// Names a lambda body mentions, nested lambdas included.
+fn body_refs(body: &IrLambdaBody) -> HashSet<String> {
+    let mut refs = HashSet::new();
+    let mut ignored = HashSet::new();
+    match body {
+        IrLambdaBody::Expr(expr) => walk_expr(expr, 0, &mut ignored, &mut refs),
+        IrLambdaBody::Block(block) => walk_block(block, 0, &mut ignored, &mut refs),
+    }
+    refs
 }
 
 fn result_ok(ty: &Ty) -> Ty {
