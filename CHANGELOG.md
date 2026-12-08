@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0 — 2026-12-08
+
+### Fixed
+
+- **Rust closures can write a captured `let mut`.** A snapshot that the closure
+  body assigns is stored in `Rc<RefCell<T>>` (reads borrow-clone, writes
+  borrow-mut, nested closures share the same `Rc`), so `let mut total` captured
+  by a lambda compiles and keeps the language's snapshot semantics. Snapshots
+  that are never assigned keep the plain representation; `api`/plain and
+  function-pointer paths are unchanged.
+
 ## 0.13.3 — 2026-12-08
 
 ### Fixed
