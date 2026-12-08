@@ -1,13 +1,47 @@
 # Releasing `lt`
 
-Releases are built **locally**, not in CI. The reasons:
+A pushed `v*` tag is the normal release path. `.github/workflows/release.yml`
+builds every published target, then attaches the archives and their `.sha256`
+files to the GitHub Release for the tag, creating the release when it is absent.
+`scripts/release.sh --finish` still builds and uploads from the machine you are
+on; it is the fallback when Actions is unavailable or when you need to rebuild a
+single host target without re-running the whole matrix.
 
-- Building a release `lt` on your own machine finishes in seconds to about 1.5
-  minutes (first full build), with no runner queue.
-- It uses no Actions minutes and does not depend on runner quota.
-- The uploaded artifact is exactly what you tested on that machine.
+## Published targets
 
-## Commands
+| Target | Runner | Archive |
+|---|---|---|
+| `x86_64-unknown-linux-gnu` | `ubuntu-latest` | `lt-<target>.tar.gz` |
+| `aarch64-unknown-linux-gnu` | `ubuntu-24.04-arm` (native) | `lt-<target>.tar.gz` |
+| `x86_64-pc-windows-msvc` | `windows-latest` | `lt-<target>.zip` |
+| `aarch64-apple-darwin` | `macos-14` | `lt-<target>.tar.gz` |
+| `x86_64-apple-darwin` | `macos-15-intel` | `lt-<target>.tar.gz` |
+
+Each archive contains the `lt` binary (`lt.exe` on Windows), `README.md`, and
+`LICENSE`. The adjacent `.sha256` file holds the digest of the archive. The file
+name is `lt-<target>.<ext>`, the same naming `scripts/release.sh` and
+`scripts/install.sh` use, so the installer needs no special case.
+
+The arm64 Linux job runs natively on GitHub's arm64 runner. This repository is
+public, where that runner is free, so no `cross`, `cargo-zigbuild`, Docker, or
+cross linker is involved, and the binary links against the runner's own glibc.
+If the repository moves to a plan without arm64 runners, remove that matrix entry
+until a reproducible cross toolchain exists. Shipping a Darwin-built or
+glibc-mismatched binary is worse than omitting the target.
+
+## Workflow triggers
+
+- **Tag push** (`v*`) — the normal path. Phase two of `scripts/release.sh`
+  pushes the tag, which starts this workflow.
+- **Manual dispatch** — rebuilds the full matrix for an existing tag, for
+  example after a runner outage or a failed upload. The tag must already exist.
+
+The `attach` job downloads all build artifacts and then either uploads them with
+`gh release upload --clobber` or creates the release with `gh release create`,
+taking notes from the matching `CHANGELOG.md` section. A failed build prevents
+the release step, so a partial matrix is not published silently.
+
+## Commands (local fallback)
 
 ```sh
 ./scripts/release.sh v0.14.0              # bump on a branch, open a PR
@@ -20,21 +54,27 @@ LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.14.0 --finish
 
 ## Two phases
 
-`main` only accepts changes through PRs, so a version bump cannot be a direct push.
-A release is split in two:
+`main` only accepts changes through PRs, so a version bump cannot be a direct
+push. A release is split in two:
 
 1. **Phase one** (no flag) — runs on a clean `main` identical to
    `origin/main`. The script moves `## Unreleased` in `CHANGELOG.md` to
-   `## X.Y.Z — date`, bumps the version in `Cargo.toml`, updates the command examples
-   in `README.md` and `engineering/release.md`, runs the local gate,
+   `## X.Y.Z — date`, bumps the version in `Cargo.toml`, updates the command
+   examples in `README.md` and `engineering/release.md`, runs the local gate,
    commits on the `chore/release-vX.Y.Z` branch, then opens a PR.
 2. **Phase two** (`--finish`) — runs on `main` after that PR merges. The script
-   verifies `Cargo.toml` is already `X.Y.Z`, creates an annotated tag at the merge
-   commit, builds the artifacts, pushes the tag, then creates or updates the GitHub release.
+   verifies `Cargo.toml` is already `X.Y.Z`, creates an annotated tag at the
+   merge commit, builds the artifact for the local host target, pushes the tag,
+   then creates or updates the GitHub release.
+
+Pushing a new tag also starts the CI workflow, which builds the full matrix and
+uploads with `--clobber`; both paths converge on the same asset names. To
+rebuild an existing tag without triggering CI, pass `--no-bump`: the tag is
+already on the remote, so the push is a no-op.
 
 `--no-bump` only applies to phase two: it skips the version check and rebuilds
-artifacts for an existing tag. `--skip-checks` is also only for rebuilds; phase one
-always runs the gate unless `--dry-run`.
+artifacts for an existing tag. `--skip-checks` is also only for rebuilds; phase
+one always runs the gate unless `--dry-run`.
 `--publish` is still accepted as the old alias for `--finish`.
 
 The output in `dist/`:
@@ -56,27 +96,17 @@ LT_BASE_URL=http://127.0.0.1:8765 LT_PREFIX=/tmp/lt-prefix \
   ./scripts/install.sh
 ```
 
-## Cross-compile limits
+## Local cross-compile limits
 
-| Target | Can be built on | Notes |
+CI builds every published target natively, so cross-compiling is only relevant
+if you are rebuilding by hand with `LT_TARGET`.
+
+| Target | Local `--finish` | CI |
 |---|---|---|
-| `x86_64-unknown-linux-gnu` | Any Linux | default on the developer machine |
-| `aarch64-unknown-linux-gnu` | Linux + cross linker | needs `gcc-aarch64-linux-gnu`; not yet proven in CI |
-| `x86_64-pc-windows-msvc` | Windows, or Linux with `cargo-xwin`/mingw | not tried automatically |
-| `aarch64-apple-darwin`, `x86_64-apple-darwin` | macOS | the Apple SDK may not be redistributed, so a Mac is required |
+| `x86_64-unknown-linux-gnu` | Any Linux | `ubuntu-latest` |
+| `aarch64-unknown-linux-gnu` | Linux + cross linker (`gcc-aarch64-linux-gnu`) | native `ubuntu-24.04-arm` |
+| `x86_64-pc-windows-msvc` | Windows, or Linux with `cargo-xwin`/mingw | native `windows-latest` |
+| `aarch64-apple-darwin`, `x86_64-apple-darwin` | macOS only; the Apple SDK may not be redistributed | `macos-14`, `macos-15-intel` |
 
-So "moving fully to local" means **Linux is released from your machine, macOS
-must come from a Mac**. If there is no Mac, `.github/workflows/release.yml` can be
-run manually (`workflow_dispatch`) for the Apple targets; that workflow no longer
-runs automatically on tags.
-
-## If you need aarch64 Linux
-
-It needs a deterministic cross toolchain. Two common options:
-
-- `cargo-zigbuild` + `zig` (`pip install ziglang`), then
-  `cargo zigbuild --target aarch64-unknown-linux-gnu`, or
-- `cross` (needs Docker).
-
-Until that is installed, aarch64 Linux releases are deliberately skipped and
-`scripts/install.sh` gives a clear message on that architecture.
+The local script never cross-compiles on its own. Set `LT_TARGET` only when the
+toolchain for that target is installed.
