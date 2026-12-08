@@ -6,11 +6,10 @@
 //! an in-memory [`MapLoader`], so URL imports are rejected by the loader.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use lt_hir::{check_entries, FileDiagnostic, MapLoader, ModuleId, Program};
+use lt_hir::{check_entries, normalize, FileDiagnostic, MapLoader, ModuleId, Program};
 use lt_ir::lower_program;
-use lt_syntax::span::line_col_at;
 use serde::{Deserialize, Serialize};
 
 /// One diagnostic, with a 1-based range suitable for editor gutters.
@@ -76,12 +75,26 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
         loader.add(path, source);
     }
 
+    // Diagnostics carry loader-normalized paths, but the editor keys files by
+    // the request key, and files that fail to parse never become modules, so
+    // keep the request's source and key indexed by the normalized path.
+    let sources: Sources<'_> = request
+        .files
+        .iter()
+        .map(|(key, source)| {
+            (
+                normalize(PathBuf::from(key)),
+                (key.as_str(), source.as_str()),
+            )
+        })
+        .collect();
+
     let entry = PathBuf::from(&request.entry);
     let checked = check_entries(&[entry], &mut loader);
     if !checked.diagnostics.is_empty() {
         return CompileResponse {
             ok: false,
-            diagnostics: collect_diagnostics(&checked.program, &checked.diagnostics),
+            diagnostics: collect_diagnostics(&checked.diagnostics, &sources),
             outputs: BTreeMap::new(),
         };
     }
@@ -100,7 +113,9 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
             ok: false,
             diagnostics: lower_diagnostics
                 .iter()
-                .map(|(module, diagnostic)| diagnostic_for(&checked.program, *module, diagnostic))
+                .map(|(module, diagnostic)| {
+                    diagnostic_for(&checked.program, *module, diagnostic, &sources)
+                })
                 .collect(),
             outputs: BTreeMap::new(),
         };
@@ -149,27 +164,13 @@ impl From<lt_emit_go::EmittedFile> for EmittedFile {
     }
 }
 
-fn collect_diagnostics(program: &Program, diagnostics: &[FileDiagnostic]) -> Vec<Diagnostic> {
+/// Request key and source text, keyed by loader-normalized path.
+type Sources<'a> = BTreeMap<PathBuf, (&'a str, &'a str)>;
+
+fn collect_diagnostics(diagnostics: &[FileDiagnostic], sources: &Sources<'_>) -> Vec<Diagnostic> {
     diagnostics
         .iter()
-        .map(|file| {
-            let module = program
-                .modules
-                .iter()
-                .find(|module| module.path == file.path);
-            match module {
-                Some(module) => diagnostic_for(program, module.id, &file.diagnostic),
-                None => Diagnostic {
-                    file: file.path.to_string_lossy().into_owned(),
-                    line: file.diagnostic.line,
-                    col: file.diagnostic.col,
-                    end_line: file.diagnostic.line,
-                    end_col: file.diagnostic.col,
-                    message: file.diagnostic.message.clone(),
-                    severity: "error",
-                },
-            }
-        })
+        .map(|file| diagnostic_at(&file.path, &file.diagnostic, sources))
         .collect()
 }
 
@@ -177,19 +178,67 @@ fn diagnostic_for(
     program: &Program,
     module: ModuleId,
     diagnostic: &lt_syntax::Diagnostic,
+    sources: &Sources<'_>,
 ) -> Diagnostic {
-    let module = &program.modules[module];
-    let source = module.source.as_str();
-    let end = line_col_at(source, diagnostic.span.end);
+    diagnostic_at(&program.modules[module].path, diagnostic, sources)
+}
+
+/// Convert a syntax diagnostic to the 1-based, UTF-16 range editors expect.
+///
+/// Both ends come from the byte span, not from `Diagnostic.line/col`: a
+/// producer can disagree with its own span (the JSX closing-tag diagnostic
+/// reports the `</` token's column for a span starting at the tag name).
+fn diagnostic_at(
+    path: &Path,
+    diagnostic: &lt_syntax::Diagnostic,
+    sources: &Sources<'_>,
+) -> Diagnostic {
+    let (file, start, mut end) = match sources.get(path) {
+        Some((key, source)) => (
+            (*key).to_string(),
+            position_at(source, diagnostic.span.start),
+            position_at(source, diagnostic.span.end),
+        ),
+        // The diagnostic is about a file that was never submitted, so there is
+        // no source to measure; keep the producer's position.
+        None => (
+            path.to_string_lossy().into_owned(),
+            (diagnostic.line, diagnostic.col),
+            (diagnostic.line, diagnostic.col),
+        ),
+    };
+    if end == start {
+        // A zero-width span would draw nothing; underline one column.
+        end = (start.0, start.1 + 1);
+    }
     Diagnostic {
-        file: module.path.to_string_lossy().into_owned(),
-        line: diagnostic.line,
-        col: diagnostic.col,
-        end_line: end.line,
-        end_col: end.col,
+        file,
+        line: start.0,
+        col: start.1,
+        end_line: end.0,
+        end_col: end.1,
         message: diagnostic.message.clone(),
         severity: "error",
     }
+}
+
+/// 1-based line and UTF-16 column of a byte offset.
+fn position_at(source: &str, offset: usize) -> (u32, u32) {
+    let mut offset = offset.min(source.len());
+    while !source.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let line_start = source[..offset]
+        .rfind('\n')
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    let line = source[..line_start].matches('\n').count() as u32 + 1;
+    let col = source[line_start..offset]
+        .chars()
+        .map(char::len_utf16)
+        .sum::<usize>() as u32
+        + 1;
+    (line, col)
 }
 
 fn encode_error(message: String) -> String {
@@ -303,5 +352,114 @@ mod tests {
         ));
         assert!(!response.ok);
         assert!(!response.diagnostics.is_empty());
+    }
+
+    #[test]
+    fn counts_columns_in_utf16_code_units() {
+        let response = compile_graph(request(
+            &[(
+                "main.lt",
+                "package p {\n  export fn f() -> Int { \"😀\" @ }\n}\n",
+            )],
+            "main.lt",
+        ));
+        let diagnostic = response.diagnostics.first().expect("diagnostic");
+        // `@` is the 30th char but the 31st UTF-16 code unit of line 2.
+        assert_eq!(
+            (diagnostic.line, diagnostic.col, diagnostic.end_col),
+            (2, 31, 32)
+        );
+    }
+
+    #[test]
+    fn ranges_a_parse_error_that_never_became_a_module() {
+        // No `{`: the diagnostic has no module, but the request still holds the
+        // source and the span covers `export` on line 2.
+        let response = compile_graph(request(
+            &[("main.lt", "package p\n  export fn f() -> Int { 1 }\n")],
+            "main.lt",
+        ));
+        let diagnostic = response
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.message.contains("to start the package body"))
+            .expect("package body diagnostic");
+        assert_eq!(
+            (
+                diagnostic.line,
+                diagnostic.col,
+                diagnostic.end_line,
+                diagnostic.end_col
+            ),
+            (2, 3, 2, 9)
+        );
+    }
+
+    #[test]
+    fn widens_an_empty_range_to_one_column() {
+        let response = compile_graph(request(
+            &[(
+                "main.lt",
+                "package p {\n  export fn f() -> Int {\n    map.empty()\n  }\n}\n",
+            )],
+            "main.lt",
+        ));
+        let diagnostic = response
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.message.contains("cannot infer"))
+            .expect("type diagnostic");
+        assert_eq!(
+            (
+                diagnostic.line,
+                diagnostic.col,
+                diagnostic.end_line,
+                diagnostic.end_col
+            ),
+            (3, 5, 3, 6)
+        );
+    }
+
+    #[test]
+    fn keys_diagnostics_by_the_request_key() {
+        let response = compile_graph(request(
+            &[(
+                "./main.lt",
+                "package p {\n  export fn f() -> Int {\n    \"text\"\n  }\n}\n",
+            )],
+            "./main.lt",
+        ));
+        assert!(!response.ok);
+        assert!(!response.diagnostics.is_empty());
+        for diagnostic in &response.diagnostics {
+            assert_eq!(diagnostic.file, "./main.lt");
+        }
+    }
+
+    #[test]
+    fn starts_a_range_at_the_span_start() {
+        // The JSX closing-tag diagnostic reports the `</` column but spans the
+        // tag name `B`, so the start must come from the span.
+        let response = compile_graph(request(
+            &[(
+                "main.lt",
+                "package p {\n  export fn f() -> Int {\n    <A></B>\n  }\n}\n",
+            )],
+            "main.lt",
+        ));
+        let diagnostic = response
+            .diagnostics
+            .iter()
+            .find(|diagnostic| diagnostic.message.contains("JSX closing tag"))
+            .expect("jsx diagnostic");
+        assert_eq!(
+            (
+                diagnostic.line,
+                diagnostic.col,
+                diagnostic.end_line,
+                diagnostic.end_col
+            ),
+            (3, 10, 3, 11)
+        );
     }
 }
