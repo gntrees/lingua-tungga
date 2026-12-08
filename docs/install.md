@@ -8,15 +8,24 @@ The installer downloads the release for your platform, verifies its SHA-256 chec
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 
-Supported release targets:
+Published release targets:
 
-| OS | Architecture | Target |
-|---|---|---|
-| Linux | x86_64 | `x86_64-unknown-linux-gnu` |
-| macOS | x86_64 | `x86_64-apple-darwin` |
-| macOS | arm64 | `aarch64-apple-darwin` |
+| OS | Architecture | Target | Archive |
+|---|---|---|---|
+| Linux | x86_64 | `x86_64-unknown-linux-gnu` | `.tar.gz` |
+| Linux | arm64 | `aarch64-unknown-linux-gnu` | `.tar.gz` |
+| macOS | x86_64 | `x86_64-apple-darwin` | `.tar.gz` |
+| macOS | arm64 | `aarch64-apple-darwin` | `.tar.gz` |
+| Windows | x86_64 | `x86_64-pc-windows-msvc` | `.zip` |
 
-Linux arm64 is not built yet; other OS and architecture combinations must download a release manually.
+The installer handles Linux (x86_64 and arm64) and macOS. On Windows, download
+`lt-x86_64-pc-windows-msvc.zip` from the release page manually. Every archive
+contains `lt` (`lt.exe` on Windows), `README.md`, and `LICENSE`, and every
+release asset has a matching `.sha256` file.
+
+CI builds these targets when a `v*` tag is pushed. See
+[engineering/release.md](../engineering/release.md) for the target matrix and
+the local fallback.
 
 Pin a version with `LT_VERSION`:
 

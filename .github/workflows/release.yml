@@ -1,19 +1,19 @@
-name: release (manual)
+name: release
 
-# Releases are built locally with scripts/release.sh. This workflow exists only
-# for targets you cannot build on your own machine (notably macOS: the SDK
-# cannot be redistributed). It never runs on a tag push, so it costs nothing
-# unless you dispatch it on purpose.
+# A pushed `v*` tag builds every published target and attaches the archives to
+# its GitHub Release. `scripts/release.sh --finish` remains the local fallback:
+# it builds only the machine's host target and uploads it the same way. The
+# workflow can also be dispatched by hand against an existing tag, e.g. to
+# rebuild after a runner outage.
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Version to publish, e.g. v0.2.0 (must already exist as a tag)"
+        description: "Existing tag to publish, e.g. v0.14.0"
         required: true
-      targets:
-        description: "Comma-separated matrix targets"
-        required: false
-        default: "aarch64-apple-darwin,x86_64-apple-darwin,x86_64-pc-windows-msvc"
 
 permissions:
   contents: write
@@ -33,6 +33,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: tar.gz
+          # GitHub-hosted arm64 Linux runner. The repository is public, so this
+          # runner is free; a native build needs no cross linker or Docker.
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive: tar.gz
           - os: macos-14
             target: aarch64-apple-darwin
             archive: tar.gz
@@ -45,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: "1.96.0"
@@ -68,7 +76,11 @@ jobs:
           cp "target/${{ matrix.target }}/release/lt" "dist/$name/lt"
           cp README.md LICENSE "dist/$name/"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
-          (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          else
+            (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
+          fi
       - name: package (zip)
         if: matrix.archive == 'zip'
         shell: pwsh
@@ -87,20 +99,47 @@ jobs:
           path: dist/lt-${{ matrix.target }}.${{ matrix.archive }}*
 
   attach:
+    name: publish release
     needs: build
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
-      - env:
-          GH_TOKEN: ${{ github.token }}
+      - name: release notes
         run: |
-          tag="${{ inputs.tag }}"
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" dist/* --clobber
+          version="${TAG#v}"
+          changes="$(mktemp)"
+          if [ -f CHANGELOG.md ]; then
+            awk -v v="## $version " 'index($0, v) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > "$changes"
+          fi
+          notes="release-notes.md"
+          {
+            echo "# Lingua Tungga $version"
+            echo
+            cat "$changes"
+            echo
+            echo "Targets: \`x86_64-unknown-linux-gnu\` and \`aarch64-unknown-linux-gnu\`"
+            echo "(tar.gz), \`x86_64-pc-windows-msvc\` (zip), and"
+            echo "\`aarch64-apple-darwin\` / \`x86_64-apple-darwin\` (tar.gz)."
+            echo
+            echo "Each archive contains \`lt\` (Windows: \`lt.exe\`), \`README.md\`, and"
+            echo "\`LICENSE\`; every archive has a matching \`.sha256\` file."
+          } > "$notes"
+          rm -f "$changes"
+      - name: create or update the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/lt-* --clobber
           else
-            gh release create "$tag" dist/* --title "$tag" --notes "Targets built by the manual release workflow."
+            gh release create "$TAG" dist/lt-* \
+              --title "Lingua Tungga ${TAG#v}" \
+              --notes-file release-notes.md
           fi
