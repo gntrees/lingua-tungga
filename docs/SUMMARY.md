@@ -37,7 +37,6 @@
 # Tools
 
 - [Playground](/playground)
-- [Examples](/examples)
 - [Editor support](editors.md)
 - [Benchmark](bench.md)
 

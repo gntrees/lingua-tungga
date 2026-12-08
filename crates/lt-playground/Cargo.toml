@@ -1,6 +1,6 @@
 [package]
 name = "lt-playground"
-description = "Static playground generator for Lingua Tungga"
+description = "Playground corpus exporter for Lingua Tungga"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

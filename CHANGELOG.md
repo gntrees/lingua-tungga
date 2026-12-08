@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The playground lives only on the docs site.** `lt playground` now writes
+  `out/corpus.json` — case sources, feature coverage, per-target status, and recorded
+  stdout — instead of a static `out/playground/index.html`. The site renders the case
+  catalog natively beside the WebAssembly editor, `/examples` redirects to
+  `/playground`, and `scripts/docs-examples.py` is gone.
+
+### Removed
+
+- **Static gallery generator and iframe.** `crates/lt-playground/src/html.rs`, the
+  `site/public/gallery` copy, and the `examples.json` manifest are removed; generated
+  code is compiled on demand in the browser, so the corpus carries sources only.
+
 ## 0.14.1 — 2026-12-08
 
 ### Changed

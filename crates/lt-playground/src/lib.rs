@@ -1,21 +1,19 @@
-//! Static playground generator.
+//! Playground corpus exporter.
 //!
 //! Cases live in `playground/cases/<group>/<id>.lt` with a sibling
 //! `<id>.toml`; diagnostic cases live in `playground/diagnostics/`.
-//! The output is a single self-contained `index.html`.
+//! The output is one JSON document for the docs site: case sources, metadata,
+//! feature coverage, and recorded status/stdout. The site compiles sources
+//! itself with the WebAssembly build, so no generated code is exported here.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use lt_hir::{check_entries, MapLoader, Program};
 use lt_ir::lower_program;
-use lt_syntax::{tokenize_full, TokenKind};
-use serde::de::DeserializeOwned;
-use serde::Deserialize;
-
-mod html;
-
 use lt_ir::usage_block;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Feature {
@@ -45,22 +43,42 @@ struct CaseMeta {
     expect: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Case {
     pub id: String,
     pub title: String,
     pub why: String,
     pub feature: String,
+    pub spec: String,
     pub kind: String,
-    pub source: String,
-    pub source_html: String,
-    pub outputs: BTreeMap<String, String>,
-    /// Per-target runnable program that calls the emitted library.
-    pub usage: BTreeMap<String, String>,
-    /// Per-target standard output of [`usage`], recorded by `scripts/playground.sh`.
-    pub usage_output: BTreeMap<String, Vec<String>>,
+    /// File the site compiles as the build root, relative to [`files`].
+    pub entry: String,
+    /// Every source the case needs, including `_name.lt` import helpers.
+    pub files: BTreeMap<String, String>,
+    /// Per-target standard output recorded by `scripts/playground.sh`.
+    pub stdout: BTreeMap<String, Vec<String>>,
     pub diagnostic: Option<String>,
     pub status: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct FeatureOutput {
+    id: String,
+    title: String,
+    spec: String,
+    cases: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Corpus {
+    schema: u32,
+    generated_at: String,
+    git: serde_json::Value,
+    stale: bool,
+    targets: serde_json::Value,
+    case_targets: Vec<String>,
+    features: Vec<FeatureOutput>,
+    cases: Vec<Case>,
 }
 
 pub struct Options {
@@ -150,6 +168,19 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         return Err(format!("features without a case: {}", missing.join(", ")));
     }
 
+    let specs: BTreeMap<&str, &str> = feature_file
+        .feature
+        .iter()
+        .map(|feature| (feature.id.as_str(), feature.spec.as_str()))
+        .collect();
+    for case in &mut cases {
+        case.spec = specs
+            .get(case.feature.as_str())
+            .copied()
+            .unwrap_or_default()
+            .to_string();
+    }
+
     let evidence_path = options.root.join("evidence.json");
     let evidence: Option<Evidence> = read_json(&evidence_path)?;
     let usage_path = options.root.join("usage.json");
@@ -176,13 +207,11 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         }
     }
 
-    let mut outputs = Vec::new();
     let mut diagnostics = 0;
     for case in &mut cases {
         if case.kind == "diagnostic" {
             diagnostics += 1;
             case.status.insert("diag".to_string(), "ok".to_string());
-            outputs.push(case.clone());
             continue;
         }
         if let Some(evidence) = &evidence {
@@ -206,48 +235,70 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         }
         if let Some(recorded) = usage.cases.get(&case.id) {
             for (target, run) in recorded {
-                case.usage_output.insert(target.clone(), run.lines.clone());
+                case.stdout.insert(target.clone(), run.lines.clone());
                 if run.status == "fail" {
                     case.status.insert(target.clone(), "fail".to_string());
                 }
             }
         }
-        outputs.push(case.clone());
     }
+
+    let features: Vec<FeatureOutput> = feature_file
+        .feature
+        .iter()
+        .map(|feature| FeatureOutput {
+            id: feature.id.clone(),
+            title: feature.title.clone(),
+            spec: feature.spec.clone(),
+            cases: cases
+                .iter()
+                .filter(|case| case.feature == feature.id)
+                .map(|case| case.id.clone())
+                .collect(),
+        })
+        .collect();
 
     let summary = Summary {
         cases: run_ids.len(),
         diagnostics,
         features: feature_file.feature.len(),
         stale_evidence: stale,
-        output: options.out.join("index.html"),
+        output: options.out.clone(),
     };
 
-    let document = html::Document {
-        features: feature_file.feature.clone(),
-        cases: outputs,
-        evidence_generated_at: evidence
+    let corpus = Corpus {
+        schema: 1,
+        generated_at: evidence
             .as_ref()
             .map(|evidence| evidence.generated_at.clone())
             .unwrap_or_default(),
-        evidence_targets: evidence
-            .as_ref()
-            .map(|evidence| serde_json::Value::Object(evidence.targets.clone()))
-            .unwrap_or(serde_json::Value::Null),
-        evidence_case_targets: evidence
-            .as_ref()
-            .map(|evidence| evidence.case_targets.clone())
-            .unwrap_or_default(),
-        evidence_git: evidence
+        git: evidence
             .as_ref()
             .and_then(|evidence| evidence.git.clone())
             .unwrap_or(serde_json::Value::Null),
         stale,
+        targets: evidence
+            .as_ref()
+            .map(|evidence| serde_json::Value::Object(evidence.targets.clone()))
+            .unwrap_or(serde_json::Value::Null),
+        case_targets: evidence
+            .as_ref()
+            .map(|evidence| evidence.case_targets.clone())
+            .unwrap_or_default(),
+        features,
+        cases,
     };
 
-    std::fs::create_dir_all(&options.out)
-        .map_err(|error| format!("{}: {error}", options.out.display()))?;
-    std::fs::write(&summary.output, html::render(&document))
+    let mut text = serde_json::to_string(&corpus)
+        .map_err(|error| format!("corpus serialization failed: {error}"))?;
+    text.push('\n');
+    if let Some(parent) = summary.output.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+    }
+    std::fs::write(&summary.output, text)
         .map_err(|error| format!("{}: {error}", summary.output.display()))?;
     Ok(summary)
 }
@@ -320,6 +371,8 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
     };
 
     let case_file = format!("{stem}.lt");
+    let mut files = BTreeMap::new();
+    files.insert(case_file.clone(), source.clone());
     let mut loader = MapLoader::new();
     loader.add(&case_file, &source);
     // Sibling `_name.lt` files exist only as import targets for this case.
@@ -340,6 +393,7 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             }
             let text = std::fs::read_to_string(&helper)
                 .map_err(|error| format!("{}: {error}", helper.display()))?;
+            files.insert(name.to_string(), text.clone());
             loader.add(name, &text);
         }
     }
@@ -492,12 +546,11 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
         },
         why: meta.why.clone(),
         feature: meta.feature.clone(),
+        spec: String::new(),
         kind: effective_kind.to_string(),
-        source_html: highlight(&source),
-        source,
-        outputs,
-        usage,
-        usage_output: BTreeMap::new(),
+        entry: case_file,
+        files,
+        stdout: BTreeMap::new(),
         diagnostic,
         status: BTreeMap::new(),
     })
@@ -571,59 +624,4 @@ impl EmittedLike for lt_emit_go::EmittedFile {
     fn contents_string(&self) -> String {
         self.contents.clone()
     }
-}
-
-/// Minimal HTML highlighting from the real lexer.
-fn highlight(source: &str) -> String {
-    let lexed = tokenize_full(source);
-    let mut marks: Vec<(usize, usize, &'static str)> = Vec::new();
-    for comment in &lexed.comments {
-        marks.push((comment.start, comment.end, "comment"));
-    }
-    for token in &lexed.tokens {
-        let class = match &token.kind {
-            TokenKind::Str(_) => Some("str"),
-            TokenKind::TemplateText(_) | TokenKind::JsxText(_) => Some("str"),
-            TokenKind::Int | TokenKind::Float => Some("num"),
-            TokenKind::Ident(name) if name.chars().next().is_some_and(|c| c.is_uppercase()) => {
-                Some("type")
-            }
-            kind if kind.is_keyword() => Some("kw"),
-            _ => None,
-        };
-        if let Some(class) = class {
-            marks.push((token.span.start, token.span.end, class));
-        }
-    }
-    marks.sort_by_key(|(start, _, _)| *start);
-
-    let mut out = String::new();
-    let mut cursor = 0;
-    for (start, end, class) in marks {
-        if start < cursor {
-            continue;
-        }
-        out.push_str(&escape_html(&source[cursor..start]));
-        out.push_str(&format!(
-            "<span class=\"tok-{class}\">{}</span>",
-            escape_html(&source[start..end])
-        ));
-        cursor = end;
-    }
-    out.push_str(&escape_html(&source[cursor..]));
-    out
-}
-
-fn escape_html(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            other => out.push(other),
-        }
-    }
-    out
 }

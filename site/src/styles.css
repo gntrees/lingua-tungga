@@ -1084,9 +1084,209 @@ kbd {
 }
 
 .playground-grid {
+  display: grid;
+  grid-template-columns: 216px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.playground-main {
   display: flex;
   flex-direction: column;
-  min-height: 0;
+  min-width: 0;
+}
+
+.catalog-panel {
+  min-width: 0;
+  max-height: 760px;
+  overflow: auto;
+  border-right: 1px solid var(--line);
+  background: var(--surface-2);
+  padding-bottom: 10px;
+}
+
+.catalog-search {
+  width: calc(100% - 16px);
+  margin: 9px 8px 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.catalog-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.catalog-group {
+  border-top: 1px solid var(--line);
+}
+
+.catalog-group summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 8px;
+  cursor: pointer;
+  list-style: none;
+}
+
+.catalog-group summary::-webkit-details-marker {
+  display: none;
+}
+
+.catalog-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.catalog-spec {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--faint);
+}
+
+.catalog-case {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  padding: 3px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.catalog-case:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.catalog-case.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.case-dots {
+  display: inline-flex;
+  gap: 2px;
+  flex: none;
+}
+
+.case-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.case-dot.pass {
+  background: var(--accent);
+}
+
+.case-dot.fail {
+  background: var(--warn);
+}
+
+.case-dot.diag {
+  border-radius: 1px;
+}
+
+.case-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playground-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.playground-stale {
+  color: var(--warn);
+}
+
+.case-note {
+  display: flex;
+  gap: 10px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.case-note-id {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.recorded {
+  border-top: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+
+.recorded-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.recorded-status {
+  margin-right: 10px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+
+.recorded-status.pass {
+  color: var(--accent);
+}
+
+.recorded-status.fail {
+  color: var(--warn);
+}
+
+.recorded-lines,
+.recorded-diagnostic {
+  margin: 0;
+  padding: 4px 10px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recorded-diagnostic {
+  color: var(--warn);
 }
 
 .editor-panel {
@@ -1387,23 +1587,6 @@ kbd {
   gap: 20px;
 }
 
-/* ---------------------------------------------------------------- examples */
-
-.examples-page h1 {
-  margin: 0 0 16px;
-  font-size: clamp(2rem, 4vw, 3rem);
-  letter-spacing: -0.05em;
-}
-
-.gallery-frame {
-  width: 100%;
-  height: 760px;
-  margin-top: 24px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface);
-}
-
 /* ---------------------------------------------------------------- responsive */
 
 @media (max-width: 1120px) {
@@ -1458,6 +1641,13 @@ kbd {
 
   .playground-grid {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, auto) minmax(0, 1fr);
+  }
+
+  .catalog-panel {
+    max-height: 200px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
   }
 
   .editor-panel {

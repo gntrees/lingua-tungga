@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "content": "node scripts/content.mjs",
+    "content": "cargo run -q --manifest-path ../Cargo.toml --bin lt -- playground --root ../playground --out public/assets/playground/corpus.json --allow-stale && node scripts/content.mjs",
     "dev": "npm run content && vite",
     "build": "npm run content && vite build && node scripts/after-build.mjs",
     "serve": "vite preview"

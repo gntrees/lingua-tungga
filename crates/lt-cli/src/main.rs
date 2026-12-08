@@ -73,7 +73,7 @@ usage:
   lt vendor [--offline]     copy locked sources into vendor/
   lt migrate [--write] [--split]  migrate v3 imports to v4
   lt lsp                    LSP server over stdio (diagnostics, hover, definition)
-  lt playground             generate the static playground (out/playground)
+  lt playground             write the playground corpus JSON (out/corpus.json)
 
 paths may be files or directories (searched recursively for *.lt)"
     );
@@ -1398,7 +1398,7 @@ fn cwd_project_root() -> PathBuf {
 
 fn cmd_playground(args: &[String]) -> i32 {
     let mut root = PathBuf::from("playground");
-    let mut out = PathBuf::from("out/playground");
+    let mut out = PathBuf::from("out/corpus.json");
     let mut allow_stale = false;
     let mut index = 0;
     while index < args.len() {
@@ -1418,7 +1418,7 @@ fn cmd_playground(args: &[String]) -> i32 {
                 match args.get(index) {
                     Some(value) => out = PathBuf::from(value),
                     None => {
-                        eprintln!("lt: `--out` needs a directory");
+                        eprintln!("lt: `--out` needs a file");
                         return 2;
                     }
                 }

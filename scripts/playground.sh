@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Verify every playground case on all targets, then regenerate the site.
+# Verify every playground case on all targets, then regenerate the corpus.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"

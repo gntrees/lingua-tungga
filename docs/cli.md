@@ -19,7 +19,7 @@ lt update <key>|--all                   re-resolve dependencies, rewrite lt.lock
 lt vendor [--offline] [path]...         copy locked sources into vendor/
 lt migrate [--write] [--split] [path]...  migrate v3 imports to v4
 lt lsp                                  LSP server over stdio
-lt playground                           generate the static example gallery
+lt playground                           write the playground corpus JSON
 ```
 
 ## `lt init`
@@ -91,7 +91,7 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `--usage` | off | emit a calling example per package (TypeScript and Python) |
 | `--offline` | off | forbid network access |
 
-Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the documentation gallery; C and Rust reject it.
+Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus; C and Rust reject it.
 
 ## Dependencies
 
@@ -146,15 +146,20 @@ An LSP server over stdio: diagnostics, hover, definition, references, completion
 
 ```sh
 lt playground
-lt playground --root playground --out out/playground
+lt playground --root playground --out out/corpus.json
 lt playground --allow-stale
 ```
 
-Generates the static gallery at `out/playground/index.html`. `--allow-stale` permits generation when `evidence.json` does not match the current cases.
+Writes the playground corpus as one JSON document at `out/corpus.json`: every case's
+sources and metadata, feature coverage, per-target status, and recorded stdout. The
+documentation site consumes it from `site/public/assets/playground/corpus.json`; the
+`content` script in `site/package.json` refreshes it with `--allow-stale`. `--allow-stale`
+permits writing when `evidence.json` does not match the current cases.
 
 Per-case status and usage output cover TypeScript, Python, and Go; `--usage` is
 managed-tier only. `evidence.json` also records the conformance counts for C and Rust,
-so the page reports the full five-target state.
+so the site reports the full five-target state. The site compiles sources itself with
+`lt-wasm`, so the corpus carries no generated code.
 
 ## Exit codes
 
