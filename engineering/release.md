@@ -44,12 +44,12 @@ the release step, so a partial matrix is not published silently.
 ## Commands (local fallback)
 
 ```sh
-./scripts/release.sh v0.14.0              # bump on a branch, open a PR
-./scripts/release.sh v0.14.0 --dry-run    # print the plan, touch nothing
-./scripts/release.sh v0.14.0 --finish     # after the PR merges: tag, build, upload
-./scripts/release.sh v0.14.0 --finish --no-bump   # rebuild artifacts for a tag
-./scripts/release.sh v0.14.0 --quick      # phase one, gate without --full
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.14.0 --finish
+./scripts/release.sh v0.14.1              # bump on a branch, open a PR
+./scripts/release.sh v0.14.1 --dry-run    # print the plan, touch nothing
+./scripts/release.sh v0.14.1 --finish     # after the PR merges: tag, build, upload
+./scripts/release.sh v0.14.1 --finish --no-bump   # rebuild artifacts for a tag
+./scripts/release.sh v0.14.1 --quick      # phase one, gate without --full
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.14.1 --finish
 ```
 
 ## Two phases
