@@ -14,14 +14,6 @@ wasm-pack build crates/lt-wasm \
   --out-dir "$root/site/public/assets/playground/pkg" \
   --out-name lt_wasm
 
-echo "== examples manifest =="
-python3 scripts/docs-examples.py
-
-echo "== example gallery =="
-cargo run -q --bin lt -- playground
-mkdir -p site/public/gallery
-cp out/playground/index.html site/public/gallery/index.html
-
 echo "== content checks =="
 python3 scripts/docs-check.py
 

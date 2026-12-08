@@ -55,8 +55,6 @@ function slugify(text) {
 function routeForSource(source) {
   const rel = toPosix(relative(DOCS, source));
   if (rel === "index.md") return "/";
-  if (rel === "playground.md") return "/playground";
-  if (rel === "examples.md") return "/examples";
   if (rel === "guide/README.md") return "/guide";
   if (rel === "backends/index.md") return "/backends";
   return "/" + rel.replace(/\.md$/, "");

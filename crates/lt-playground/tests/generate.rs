@@ -63,13 +63,18 @@ spec = "#15"
 fn options(root: &Path, allow_stale: bool) -> Options {
     Options {
         root: root.to_path_buf(),
-        out: root.join("out"),
+        out: root.join("out/corpus.json"),
         allow_stale,
     }
 }
 
+fn corpus(root: &Path) -> serde_json::Value {
+    let text = std::fs::read_to_string(root.join("out/corpus.json")).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
 #[test]
-fn generates_a_page_from_cases() {
+fn writes_a_corpus_from_cases() {
     let root = temp_root("ok");
     fixture(&root);
     let summary = generate(&options(&root, true)).unwrap();
@@ -77,19 +82,47 @@ fn generates_a_page_from_cases() {
     assert_eq!(summary.diagnostics, 1);
     assert_eq!(summary.features, 2);
     assert!(!summary.stale_evidence);
+    assert!(summary.output.ends_with("out/corpus.json"));
 
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    assert!(html.contains("A runnable case"), "case missing from page");
+    let data = corpus(&root);
+    assert_eq!(data["schema"], 1);
+    let run = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    assert_eq!(run["title"], "A runnable case");
+    assert_eq!(run["why"], "because");
+    assert_eq!(run["feature"], "demo/run");
+    assert_eq!(run["spec"], "#1");
+    assert_eq!(run["kind"], "run");
+    assert_eq!(run["entry"], "ok.lt");
+    assert!(run["files"]["ok.lt"].as_str().unwrap().contains("identity"));
+    let diagnostic = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "diag/bad")
+        .unwrap();
     assert!(
-        html.contains("A failing case"),
-        "diagnostic missing from page"
+        diagnostic["diagnostic"]
+            .as_str()
+            .unwrap()
+            .contains("unknown type"),
+        "recorded diagnostic missing"
     );
-    assert!(html.contains("unknown type"), "diagnostic message missing");
-    assert!(html.contains("const DATA ="), "data missing");
+    let feature = data["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|feature| feature["id"] == "demo/run")
+        .unwrap();
+    assert_eq!(feature["cases"][0], "demo/ok");
 }
 
 #[test]
-fn page_carries_usage_programs_and_recorded_output() {
+fn corpus_carries_recorded_status_and_stdout() {
     let root = temp_root("usage");
     fixture(&root);
     write(
@@ -99,19 +132,47 @@ fn page_carries_usage_programs_and_recorded_output() {
     );
     generate(&options(&root, true)).unwrap();
 
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    assert!(
-        html.contains("m0._lt_ok_identity(1"),
-        "usage program missing from page"
+    let data = corpus(&root);
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    assert_eq!(case["stdout"]["ts"][0], "1");
+    assert_eq!(case["stdout"]["py"][0], "1");
+    assert_eq!(case["status"]["go"], "fail");
+    // Recorded `pass`/`fail` lives in evidence.json; usage.json only marks failures.
+    assert_eq!(case["status"]["ts"], "not-run");
+}
+
+#[test]
+fn corpus_includes_import_helpers_as_files() {
+    let root = temp_root("helpers");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/_helper.lt",
+        "package helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
     );
-    assert!(
-        html.contains("lt.print("),
-        "usage program should print instead of assert"
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "package ok {\n\n  import helper { twice }\n\n  export fn identity(n: Int) -> Int {\n    twice(n) / 2\n  }\n\n  test \"passes\" {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
-    assert!(html.contains("\"usageOutput\""), "usage output missing");
-    assert!(
-        html.contains("\"go\":\"fail\""),
-        "usage failure should mark go"
+    generate(&options(&root, true)).unwrap();
+
+    let data = corpus(&root);
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    assert_eq!(case["entry"], "ok.lt");
+    assert_eq!(
+        case["files"]["_helper.lt"].as_str().unwrap(),
+        "package helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n"
     );
 }
 
@@ -157,52 +218,7 @@ fn stale_evidence_is_rejected_unless_allowed() {
 
     let summary = generate(&options(&root, true)).unwrap();
     assert!(summary.stale_evidence);
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    assert!(html.contains("\"stale\":true"), "stale flag missing");
-}
-
-fn data_blob(html: &str) -> &str {
-    let start = html.find("const DATA = ").expect("data missing") + "const DATA = ".len();
-    let end = html[start..].find(";\n").expect("data terminator missing") + start;
-    &html[start..end]
-}
-
-#[test]
-fn data_blob_cannot_close_the_script() {
-    let root = temp_root("script");
-    fixture(&root);
-    write(
-        &root,
-        "cases/demo/ok.lt",
-        "package ok {\n\n  // </script><script>alert(1)</script>\n  export fn identity(n: Int) -> Int {\n    n\n  }\n\n  test \"passes\" {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
-    );
-    write(
-        &root,
-        "usage.json",
-        "{\"schema\":1,\"cases\":{\"demo/ok\":{\"ts\":{\"status\":\"pass\",\"lines\":[\"</script>\"]},\"py\":{\"status\":\"pass\",\"lines\":[\"</script>\"]},\"go\":{\"status\":\"pass\",\"lines\":[\"</script>\"]}}}}",
-    );
-    generate(&options(&root, true)).unwrap();
-
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    let blob = data_blob(&html);
-    assert!(
-        !blob.contains("</script>"),
-        "raw </script> inside the data blob"
-    );
-
-    let data: serde_json::Value = serde_json::from_str(blob).expect("data blob is not JSON");
-    let case = &data["cases"][0];
-    assert!(
-        case["source"]
-            .as_str()
-            .unwrap()
-            .contains("// </script><script>alert(1)</script>"),
-        "source did not round-trip: {}",
-        case["source"]
-    );
-    assert_eq!(case["usageOutput"]["ts"][0], "</script>");
-    assert_eq!(case["usageOutput"]["py"][0], "</script>");
-    assert_eq!(case["usageOutput"]["go"][0], "</script>");
+    assert_eq!(corpus(&root)["stale"], true);
 }
 
 #[test]
@@ -305,8 +321,7 @@ fn unrecorded_targets_are_not_run() {
     let summary = generate(&options(&root, false)).unwrap();
     assert!(!summary.stale_evidence);
 
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    let data: serde_json::Value = serde_json::from_str(data_blob(&html)).unwrap();
+    let data = corpus(&root);
     let case = data["cases"]
         .as_array()
         .unwrap()
@@ -316,27 +331,6 @@ fn unrecorded_targets_are_not_run() {
     assert_eq!(case["status"]["ts"], "pass");
     assert_eq!(case["status"]["py"], "not-run");
     assert_eq!(case["status"]["go"], "not-run");
-}
-
-#[test]
-fn punctuation_is_not_highlighted_as_a_keyword() {
-    let root = temp_root("highlight");
-    fixture(&root);
-    generate(&options(&root, true)).unwrap();
-
-    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
-    let data: serde_json::Value = serde_json::from_str(data_blob(&html)).unwrap();
-    let source_html = data["cases"][0]["sourceHtml"].as_str().unwrap();
-    assert!(
-        source_html.contains("class=\"tok-kw\">package</span>"),
-        "keywords should still be highlighted: {source_html}"
-    );
-    for punctuation in ["{", "(", ":", ".", "-&gt;"] {
-        assert!(
-            !source_html.contains(&format!("class=\"tok-kw\">{punctuation}</span>")),
-            "`{punctuation}` highlighted as a keyword: {source_html}"
-        );
-    }
 }
 
 #[test]

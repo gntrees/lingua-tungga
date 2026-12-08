@@ -6,14 +6,13 @@ import "monaco-editor/languages/definitions/go/register";
 import { For, Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button } from "@ui-sdk/solid/button";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@ui-sdk/solid/select";
 import { registerLinguaTungga } from "../playground/textmate";
+import {
+  loadCorpus,
+  type Corpus,
+  type CorpusCase,
+  type CorpusFeature,
+} from "../playground/corpus";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
@@ -34,15 +33,6 @@ type CompileResponse = {
   ok: boolean;
   diagnostics: Diagnostic[];
   outputs: Record<string, CompiledFile[]>;
-};
-
-type Example = {
-  id: string;
-  group: string;
-  title: string;
-  entry: string;
-  files: Record<string, string>;
-  kind: string;
 };
 
 type TreeItem = {
@@ -205,19 +195,33 @@ function encodeState(files: Record<string, string>, entry: string, target: strin
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+function statusOf(item: CorpusCase | undefined, which: string) {
+  if (!item) return "";
+  if (item.kind === "diagnostic") return item.status.diag ?? "diagnostic";
+  return item.status[which] ?? "not-run";
+}
+
 export default function Playground() {
   const initial = readInitial();
+  const params = new URLSearchParams(location.search);
+  const requestedTarget = params.get("target");
+  const startTarget =
+    requestedTarget && (TARGETS as readonly string[]).includes(requestedTarget)
+      ? requestedTarget
+      : (initial?.target ?? "ts");
   const [files, setFiles] = createSignal<Record<string, string>>(initial?.files ?? defaultFiles);
   const [entry, setEntry] = createSignal(initial?.entry ?? "main.lt");
   const [active, setActive] = createSignal(initial?.entry ?? "main.lt");
-  const [target, setTarget] = createSignal(initial?.target ?? "ts");
-  const [examples, setExamples] = createSignal<Example[]>([]);
-  const [exampleId, setExampleId] = createSignal("");
+  const [target, setTarget] = createSignal(startTarget);
+  const [corpus, setCorpus] = createSignal<Corpus | null>(null);
+  const [caseId, setCaseId] = createSignal("");
+  const [query, setQuery] = createSignal("");
   const [response, setResponse] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
   let host: HTMLDivElement | undefined;
   let outputHost: HTMLDivElement | undefined;
+  let searchHost: HTMLInputElement | undefined;
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
   let outputEditor: monaco.editor.IStandaloneCodeEditor | undefined;
   let worker: Worker | undefined;
@@ -246,6 +250,31 @@ export default function Playground() {
     outputEditor?.setModel(null);
     for (const model of outputModels.values()) model.dispose();
     outputModels.clear();
+  }
+
+  function selectedCase() {
+    return corpus()?.cases.find((item) => item.id === caseId());
+  }
+
+  function visibleFeatures() {
+    const all = corpus();
+    if (!all) return [];
+    const needle = query().trim().toLowerCase();
+    const byId = new Map(all.cases.map((item) => [item.id, item]));
+    const groups: Array<CorpusFeature & { items: CorpusCase[] }> = [];
+    for (const feature of all.features) {
+      const items = feature.cases
+        .map((id) => byId.get(id))
+        .filter((item): item is CorpusCase => item !== undefined)
+        .filter((item) => {
+          if (!needle) return true;
+          return [item.id, item.title, item.why, item.feature].some((value) =>
+            value.toLowerCase().includes(needle),
+          );
+        });
+      if (items.length) groups.push({ ...feature, items });
+    }
+    return groups;
   }
 
   function outputFiles(which = target()) {
@@ -319,10 +348,19 @@ export default function Playground() {
     return preferredOutput(files) ?? "";
   }
 
+  function syncQuery(caseValue = caseId(), targetValue = target()) {
+    const next = new URLSearchParams();
+    if (caseValue) next.set("case", caseValue);
+    if (targetValue) next.set("target", targetValue);
+    const suffix = next.toString();
+    window.history.replaceState(null, "", `${location.pathname}${suffix ? `?${suffix}` : ""}`);
+  }
+
   function switchTarget(which: string) {
     if (which === target()) return;
     setTarget(which);
     selectOutput(which);
+    syncQuery(caseId(), which);
     scheduleSave();
   }
 
@@ -425,21 +463,23 @@ export default function Playground() {
     scheduleSave();
   }
 
-  function loadExample(id: string) {
-    if (!editor) return;
-    const example = examples().find((item) => item.id === id);
-    if (!example) return;
-    setExampleId(id);
+  function selectCase(id: string, source = corpus()) {
+    const item = source?.cases.find((entry) => entry.id === id);
+    if (!item) return;
+    setCaseId(id);
     disposeModels();
-    setFiles(example.files);
+    setFiles(item.files);
     setOutputPath({});
     setResponse(null);
-    const nextEntry = example.entry || Object.keys(example.files)[0];
+    const nextEntry = item.files[item.entry] ? item.entry : Object.keys(item.files)[0];
     setEntry(nextEntry);
     setActive(nextEntry);
-    for (const [path, source] of Object.entries(example.files)) modelFor(path, source);
-    editor.setModel(modelFor(nextEntry));
-    queueMicrotask(compileNow);
+    for (const [path, source] of Object.entries(item.files)) modelFor(path, source);
+    if (editor) {
+      editor.setModel(modelFor(nextEntry));
+      queueMicrotask(compileNow);
+    }
+    syncQuery(id);
   }
 
   function share() {
@@ -449,8 +489,8 @@ export default function Playground() {
         : files();
       setFiles(next);
       const encoded = encodeState(next, entry(), target());
-      window.history.replaceState(null, "", `${location.pathname}${location.search}#${encoded}`);
-      const url = `${location.origin}${location.pathname}${location.search}#${encoded}`;
+      window.history.replaceState(null, "", `${location.pathname}#${encoded}`);
+      const url = `${location.origin}${location.pathname}#${encoded}`;
       navigator.clipboard?.writeText(url).catch(() => {});
       setStatus("link copied");
     } catch (error) {
@@ -499,6 +539,35 @@ export default function Playground() {
 
   onSettled(() => {
     let disposed = false;
+
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const tag = (event.target as HTMLElement | null)?.tagName ?? "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      event.preventDefault();
+      searchHost?.focus();
+    };
+    window.addEventListener("keydown", focusSearch);
+
+    const loadCases = async () => {
+      try {
+        const value = await loadCorpus();
+        setCorpus(value);
+        const wanted = params.get("case");
+        if (wanted && value.cases.some((item) => item.id === wanted)) {
+          selectCase(wanted, value);
+          return;
+        }
+        if (initial) return;
+        const fallback =
+          value.cases.find((item) => item.kind === "run")?.id ?? value.cases[0]?.id ?? "";
+        if (fallback) selectCase(fallback, value);
+      } catch (error) {
+        setStatus(`cases unavailable: ${error}`);
+      }
+    };
+    void loadCases();
+
     const init = async () => {
       try {
         await registerLinguaTungga();
@@ -584,16 +653,12 @@ export default function Playground() {
       });
       worker.addEventListener("error", () => setStatus("compiler failed to load"));
       compileNow();
-
-      fetch("/assets/playground/examples.json")
-        .then((res) => (res.ok ? res.json() : []))
-        .then((list) => setExamples(Array.isArray(list) ? list : []))
-        .catch(() => setStatus("examples unavailable"));
     };
     void init();
 
     return () => {
       disposed = true;
+      window.removeEventListener("keydown", focusSearch);
       worker?.terminate();
       disposeModels();
       editor?.dispose();
@@ -608,132 +673,248 @@ export default function Playground() {
           <p class="eyebrow">Monaco + TextMate + WebAssembly</p>
           <h1>Compile it here.</h1>
           <p>
-            The release compiler, built for the browser. The editor uses the same
-            TextMate grammar as the VS Code extension; the compiler emits TypeScript,
-            Python, and Go. Source files and every generated file open from their own
-            tree, in an editor. Nothing is sent to a server.
+            The release compiler, built for the browser. Every case below comes from the
+            repository's playground corpus: pick one to load its sources, compile it with
+            the same WebAssembly build the site ships, and compare the generated
+            TypeScript, Python, and Go with the output recorded by the nightly suite.
           </p>
         </div>
         <div class="playground-actions">
-          <Select
-            items={examples().map((example) => ({ value: example.id, label: example.title }))}
-            value={exampleId()}
-            onValueChange={(value) => {
-              if (typeof value === "string") loadExample(value);
-            }}
-          >
-            <SelectTrigger aria-label="Load an example">
-              <SelectValue placeholder="Load an example" />
-            </SelectTrigger>
-            <SelectContent>
-              <For each={examples()}>
-                {(example) => <SelectItem value={example.id}>{example.title}</SelectItem>}
-              </For>
-            </SelectContent>
-          </Select>
           <Button class="button primary" onClick={compileNow}>
             Compile
           </Button>
         </div>
       </div>
 
-      <div class="playground-shell">
-        <div class="playground-toolbar">
-          <div class="toolbar-file">
-            <span class="toolbar-label">source</span>
-            <span class="toolbar-path">{active()}</span>
-            <Show when={entry() !== active()}>
-              <span class="toolbar-note">entry: {entry()}</span>
-            </Show>
-          </div>
-          <div class="file-actions">
-            <Button class="button small" onClick={addFile}>New file</Button>
-            <Button class="button small" onClick={() => { setEntry(active()); queueMicrotask(compileNow); }}>Set entry</Button>
-            <Button class="button small" onClick={deleteFile}>Delete</Button>
-            <Button class="button small" onClick={share}>Share</Button>
-            <a
-              class="button small"
-              href="https://vscode.dev/github/gntrees/lingua-tungga"
-              target="_blank"
-              rel="noopener"
-              title="Open the repository in VS Code for the Web. Compile stays in this playground."
-            >
-              Open in VS Code Web
-            </a>
-          </div>
-        </div>
+      <Show when={corpus()}>
+        <p class="playground-meta">
+          <span>
+            {corpus()!.cases.filter((item) => item.kind === "run").length} cases ·{" "}
+            {corpus()!.cases.filter((item) => item.kind === "diagnostic").length} diagnostics ·{" "}
+            {corpus()!.features.length} features
+          </span>
+          <Show when={corpus()!.git?.commit}>
+            <span>
+              commit {corpus()!.git!.commit}
+              {corpus()!.git!.dirty ? " (dirty)" : ""}
+            </span>
+          </Show>
+          <Show when={corpus()!.generated_at}>
+            <span>recorded {corpus()!.generated_at}</span>
+          </Show>
+          <For each={Object.entries(corpus()!.targets ?? {})}>
+            {([name, evidence]) => (
+              <span>
+                {name.toUpperCase()} {evidence.passed ?? 0}/{evidence.cases ?? 0}
+                <Show when={evidence.conformance}>
+                  {" "}· {evidence.conformance_passed ?? 0}/{evidence.conformance} conformance
+                </Show>
+              </span>
+            )}
+          </For>
+          <Show when={corpus()!.stale}>
+            <span class="playground-stale">evidence stale — run scripts/playground.sh</span>
+          </Show>
+        </p>
+      </Show>
 
+      <div class="playground-shell">
         <div class="playground-grid">
-          <div class="editor-panel">
-            <div class="source-sidebar">
-              <p class="panel-label">Files</p>
-              <FileTree
-                paths={Object.keys(files())}
-                active={active()}
-                entry={entry()}
-                onPick={switchFile}
-                onRename={renameFile}
-              />
-            </div>
-            <div ref={host} class="editor-host" />
-          </div>
-          <div class="output-panel">
-            <div class="output-toolbar">
-              <div class="target-tabs" role="tablist" aria-label="Output target">
-                <For each={TARGETS}>
-                  {(which) => (
-                    <button
-                      type="button"
-                      role="tab"
-                      class={"target-tab" + (target() === which ? " active" : "")}
-                      aria-selected={target() === which ? "true" : "false"}
-                      onClick={() => switchTarget(which)}
-                    >
-                      {TARGET_LABEL[which]}
-                    </button>
-                  )}
-                </For>
-              </div>
-              <span class="playground-status" aria-live="polite">{status()}</span>
-            </div>
-            <div class="output-body">
-              <div class="output-sidebar">
-                <p class="panel-label">Generated</p>
-                <Show
-                  when={outputFiles().length > 0}
-                  fallback={
-                    <p class="tree-empty">
-                      {response() ? "No generated files for this target." : "Compile to see generated files."}
-                    </p>
-                  }
-                >
-                  <FileTree
-                    paths={outputFiles().map((file) => file.path)}
-                    active={activeOutputPath()}
-                    onPick={pickOutput}
-                  />
+          <aside class="catalog-panel" aria-label="Playground cases">
+            <input
+              ref={searchHost}
+              class="catalog-search"
+              type="search"
+              placeholder="Search cases… (press /)"
+              value={query()}
+              onInput={(event) => setQuery(event.currentTarget.value)}
+            />
+            <Show
+              when={corpus()}
+              fallback={<p class="tree-empty">loading cases…</p>}
+            >
+              <For each={visibleFeatures()}>
+                {(feature) => (
+                  <details class="catalog-group" open>
+                    <summary>
+                      <span class="catalog-title">{feature.title}</span>
+                      <span class="catalog-spec">{feature.spec}</span>
+                    </summary>
+                    <For each={feature.items}>
+                      {(item) => (
+                        <button
+                          type="button"
+                          class={"catalog-case" + (caseId() === item.id ? " active" : "")}
+                          title={item.why || item.id}
+                          onClick={() => selectCase(item.id)}
+                        >
+                          <span class="case-dots">
+                            <Show
+                              when={item.kind !== "diagnostic"}
+                              fallback={<span class="case-dot diag" title="diagnostic" />}
+                            >
+                              <For each={TARGETS}>
+                                {(which) => (
+                                  <span
+                                    class={"case-dot " + statusOf(item, which)}
+                                    title={`${which}: ${statusOf(item, which)}`}
+                                  />
+                                )}
+                              </For>
+                            </Show>
+                          </span>
+                          <span class="case-name">{item.title}</span>
+                        </button>
+                      )}
+                    </For>
+                  </details>
+                )}
+              </For>
+              <Show when={!visibleFeatures().length}>
+                <p class="tree-empty">No case matches that search.</p>
+              </Show>
+            </Show>
+          </aside>
+
+          <div class="playground-main">
+            <div class="playground-toolbar">
+              <div class="toolbar-file">
+                <span class="toolbar-label">case</span>
+                <span class="toolbar-path">{selectedCase()?.title ?? active()}</span>
+                <Show when={selectedCase()}>
+                  <span class="toolbar-note">{selectedCase()!.id}</span>
+                </Show>
+                <Show when={entry() !== active()}>
+                  <span class="toolbar-note">entry: {entry()}</span>
                 </Show>
               </div>
-              <div ref={outputHost} class="editor-host output-host" />
+              <div class="file-actions">
+                <Button class="button small" onClick={addFile}>New file</Button>
+                <Button class="button small" onClick={() => { setEntry(active()); queueMicrotask(compileNow); }}>Set entry</Button>
+                <Button class="button small" onClick={deleteFile}>Delete</Button>
+                <Button class="button small" onClick={share}>Share</Button>
+                <a
+                  class="button small"
+                  href="https://vscode.dev/github/gntrees/lingua-tungga"
+                  target="_blank"
+                  rel="noopener"
+                  title="Open the repository in VS Code for the Web. Compile stays in this playground."
+                >
+                  Open in VS Code Web
+                </a>
+              </div>
             </div>
-            <div class="diagnostics" aria-live="polite">
-              <Show when={response()?.diagnostics?.length}>
-                <For each={response()!.diagnostics}>
-                  {(diagnostic) => (
-                    <button type="button" class="diagnostic" onClick={() => jumpTo(diagnostic)}>
-                      <span>{diagnostic.file}:{diagnostic.line}:{diagnostic.col}</span>
-                      {diagnostic.message}
-                    </button>
-                  )}
-                </For>
+
+            <Show when={selectedCase()}>
+              <div class="case-note">
+                <span class="case-note-id">{selectedCase()!.spec || "spec"}</span>
+                <Show when={selectedCase()!.why}>
+                  <span>{selectedCase()!.why}</span>
+                </Show>
+              </div>
+            </Show>
+
+            <div class="editor-panel">
+              <div class="source-sidebar">
+                <p class="panel-label">Files</p>
+                <FileTree
+                  paths={Object.keys(files())}
+                  active={active()}
+                  entry={entry()}
+                  onPick={switchFile}
+                  onRename={renameFile}
+                />
+              </div>
+              <div ref={host} class="editor-host" />
+            </div>
+            <div class="output-panel">
+              <div class="output-toolbar">
+                <div class="target-tabs" role="tablist" aria-label="Output target">
+                  <For each={TARGETS}>
+                    {(which) => (
+                      <button
+                        type="button"
+                        role="tab"
+                        class={"target-tab" + (target() === which ? " active" : "")}
+                        aria-selected={target() === which ? "true" : "false"}
+                        onClick={() => switchTarget(which)}
+                      >
+                        {TARGET_LABEL[which]}
+                      </button>
+                    )}
+                  </For>
+                </div>
+                <span class="playground-status" aria-live="polite">{status()}</span>
+              </div>
+              <div class="output-body">
+                <div class="output-sidebar">
+                  <p class="panel-label">Generated</p>
+                  <Show
+                    when={outputFiles().length > 0}
+                    fallback={
+                      <p class="tree-empty">
+                        {response() ? "No generated files for this target." : "Compile to see generated files."}
+                      </p>
+                    }
+                  >
+                    <FileTree
+                      paths={outputFiles().map((file) => file.path)}
+                      active={activeOutputPath()}
+                      onPick={pickOutput}
+                    />
+                  </Show>
+                </div>
+                <div ref={outputHost} class="editor-host output-host" />
+              </div>
+              <Show when={selectedCase()}>
+                <div class="recorded" aria-live="polite">
+                  <div class="recorded-head">
+                    <span class="panel-label">Recorded · {TARGET_LABEL[target()] ?? target()}</span>
+                    <span class={"recorded-status " + statusOf(selectedCase(), target())}>
+                      {statusOf(selectedCase(), target())}
+                    </span>
+                  </div>
+                  <Show
+                    when={selectedCase()!.diagnostic}
+                    fallback={
+                      <Show
+                        when={(selectedCase()?.stdout?.[target()] ?? []).length}
+                        fallback={
+                          <p class="tree-empty">
+                            No recorded stdout for this target; recorded output covers
+                            TypeScript, Python, and Go.
+                          </p>
+                        }
+                      >
+                        <pre class="recorded-lines">
+                          {(selectedCase()?.stdout?.[target()] ?? []).join("\n")}
+                        </pre>
+                      </Show>
+                    }
+                  >
+                    <p class="recorded-diagnostic">{selectedCase()!.diagnostic}</p>
+                  </Show>
+                </div>
               </Show>
+              <div class="diagnostics" aria-live="polite">
+                <Show when={response()?.diagnostics?.length}>
+                  <For each={response()!.diagnostics}>
+                    {(diagnostic) => (
+                      <button type="button" class="diagnostic" onClick={() => jumpTo(diagnostic)}>
+                        <span>{diagnostic.file}:{diagnostic.line}:{diagnostic.col}</span>
+                        {diagnostic.message}
+                      </button>
+                    )}
+                  </For>
+                </Show>
+              </div>
             </div>
           </div>
         </div>
       </div>
       <p class="playground-hint">
-        <kbd>⌘↵</kbd> compile · <kbd>⌘S</kbd> share · imports between files work; external
-        dependencies do not.
+        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <kbd>⌘S</kbd> share · imports between
+        files work; external dependencies do not.
       </p>
     </div>
   );

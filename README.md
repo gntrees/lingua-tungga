@@ -49,7 +49,7 @@ lt update --all                    # re-resolve the whole graph
 lt vendor                          # copy locked sources into vendor/
 lt migrate --write                 # migrate v3 imports to v4
 lt lsp                             # LSP over stdio
-lt playground                      # static example gallery -> out/playground
+lt playground                      # write the corpus JSON for the docs site -> out/corpus.json
 ```
 
 The interactive playground compiles in the browser, without installing anything: **<https://lingua-tungga.gntrees.com/playground>**
@@ -94,4 +94,4 @@ CI runs Ubuntu and Windows on every push and pull request; TypeScript, C, and Ru
 
 Builds use the [Kache](engineering/kache.md) compiler cache. `cargo build` and `cargo test` need no extra step.
 
-Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (static gallery), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, a five-target conformance suite in `tests/conformance/`, and playground and diagnostic cases under `playground/`.
+Repository structure: `lt-syntax` (lexer, AST, parser, formatter), `lt-hir` (module loader, symbol tables, type checker), `lt-ir` (typed IR and lowering), `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` (backends and inline runtimes), `lt-pkg` (manifest, dependency resolution, lockfile, vendor), `lt-playground` (playground corpus exporter), `lt-wasm` (browser compiler), and `lt-cli` (binary `lt`). The workspace has Rust tests across all crates, a five-target conformance suite in `tests/conformance/`, and playground and diagnostic cases under `playground/`.

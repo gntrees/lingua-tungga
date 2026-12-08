@@ -27,6 +27,10 @@ for (const line of summary.split("\n")) {
   }
 }
 
+// Legacy routes that redirect to /playground get a shell so the host answers
+// them with 200 instead of falling through to 404.html.
+for (const route of ["/examples", "/gallery"]) routes.add(route);
+
 for (const route of routes) {
   const dir = resolve(CLIENT, route.slice(1));
   mkdirSync(dir, { recursive: true });
