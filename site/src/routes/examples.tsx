@@ -1,8 +1,5 @@
-import { onSettled } from "solid-js";
+import Redirect from "../components/Redirect";
 
 export default function ExamplesRedirect() {
-  onSettled(() => {
-    window.location.replace("/playground");
-  });
-  return null;
+  return <Redirect to="/playground" />;
 }
