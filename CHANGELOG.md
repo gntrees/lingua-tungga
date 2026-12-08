@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.14.1 — 2026-12-08
+
+### Changed
+
+- **Release artifacts come from CI for five targets.** A `v*` tag now builds and
+  uploads `x86_64`/`aarch64` Linux, `x86_64` Windows, and `aarch64`/`x86_64`
+  macOS archives with a matching `.sha256`; `scripts/install.sh` accepts the
+  aarch64 Linux archive. The local `scripts/release.sh --finish` remains the
+  fallback.
+
+### Fixed
+
+- **The Emacs mode loads on Emacs 30.1.** `treesit` is required explicitly, so
+  `treesit-font-lock-rules` is defined when the mode is loaded.
+
 ## 0.14.0 — 2026-12-08
 
 ### Fixed
