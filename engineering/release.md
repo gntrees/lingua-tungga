@@ -10,12 +10,12 @@ Releases are built **locally**, not in CI. The reasons:
 ## Commands
 
 ```sh
-./scripts/release.sh v0.13.3              # bump on a branch, open a PR
-./scripts/release.sh v0.13.3 --dry-run    # print the plan, touch nothing
-./scripts/release.sh v0.13.3 --finish     # after the PR merges: tag, build, upload
-./scripts/release.sh v0.13.3 --finish --no-bump   # rebuild artifacts for a tag
-./scripts/release.sh v0.13.3 --quick      # phase one, gate without --full
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.13.3 --finish
+./scripts/release.sh v0.14.0              # bump on a branch, open a PR
+./scripts/release.sh v0.14.0 --dry-run    # print the plan, touch nothing
+./scripts/release.sh v0.14.0 --finish     # after the PR merges: tag, build, upload
+./scripts/release.sh v0.14.0 --finish --no-bump   # rebuild artifacts for a tag
+./scripts/release.sh v0.14.0 --quick      # phase one, gate without --full
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.14.0 --finish
 ```
 
 ## Two phases
