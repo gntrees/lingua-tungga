@@ -1,0 +1,27 @@
+package embed_widen {
+  export struct Base {
+    name: Str
+    size: Int
+  }
+
+  export struct Derived {
+    embed base: Base
+    extra: Str
+  }
+
+  export fn describe(b: Base) -> Str {
+    `${b.name}:${b.size}`
+  }
+
+  export fn widen(d: Derived) -> Base {
+    d
+  }
+
+  test "embed widens one step through its field" {
+    let d = Derived(base: Base(name: "row", size: 3), extra: "x")
+    expect.eq(describe(d), "row:3")
+    expect.eq(widen(d).name, "row")
+    expect.eq(d.base.size, 3)
+    expect.eq(d.extra, "x")
+  }
+}

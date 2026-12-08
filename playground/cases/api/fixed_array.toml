@@ -1,0 +1,3 @@
+title = "Fixed arrays cross the contract"
+feature = "api/fixed-array"
+why = "T[N] in an api field is a plain host array on every target while indexing stays Option."

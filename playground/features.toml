@@ -21,6 +21,16 @@ title = "Bool is strictly true/false"
 spec = "#5.1"
 
 [[feature]]
+id = "types/fixed-array"
+title = "Fixed-size arrays carry their length"
+spec = "#5.2a"
+
+[[feature]]
+id = "types/embed"
+title = "Embed widens one struct into another"
+spec = "#5.4a"
+
+[[feature]]
 id = "ops/division"
 title = "Int division truncates toward zero"
 spec = "#8"
@@ -119,6 +129,21 @@ spec = "#10"
 id = "enums/generic"
 title = "Generic enums"
 spec = "#6.2"
+
+[[feature]]
+id = "api/struct"
+title = "api structs are the contract shape"
+spec = "#6.7"
+
+[[feature]]
+id = "api/function-pointer"
+title = "Runtime-free function pointers"
+spec = "#6.7"
+
+[[feature]]
+id = "api/fixed-array"
+title = "Fixed arrays cross the contract"
+spec = "#5.2a"
 
 [[feature]]
 id = "generics/inference"

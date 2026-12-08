@@ -1,0 +1,28 @@
+package fixed_array {
+  export struct Point {
+    coords: Int[2]
+  }
+
+  export fn total(p: Point) -> Int {
+    p.coords[0].unwrap() + p.coords[1].unwrap()
+  }
+
+  export fn get(xs: Int[3], i: Int) -> Option<Int> {
+    xs[i]
+  }
+
+  test "literals, len, and indexing" {
+    let p = Point(coords: [3, 4])
+    expect.eq(p.coords.len(), 2)
+    expect.eq(total(p), 7)
+    expect.eq(get([1, 2, 3], 1), Some(2))
+    expect.eq(get([1, 2, 3], 3), None)
+    expect.eq(p.to_string(), "Point(coords: Array(3, 4))")
+  }
+
+  test "nested dimensions are part of the type" {
+    let grid: Int[2][2] = [[1, 2], [3, 4]]
+    expect.eq(grid[1].unwrap()[0].unwrap(), 3)
+    expect.eq(grid.to_string(), "Array(Array(1, 2), Array(3, 4))")
+  }
+}

@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-08T06:07:13Z",
+  "generated_at": "2026-12-08T13:36:49Z",
   "git": {
-    "commit": "cf462fe",
+    "commit": "12e2a59",
     "dirty": true
   },
   "tools": {
@@ -15,22 +15,22 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 60,
-      "passed": 60,
+      "cases": 65,
+      "passed": 65,
       "conformance": 135,
       "conformance_passed": 135
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 60,
-      "passed": 60,
+      "cases": 65,
+      "passed": 65,
       "conformance": 135,
       "conformance_passed": 135
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 60,
-      "passed": 60,
+      "cases": 65,
+      "passed": 65,
       "conformance": 135,
       "conformance_passed": 135
     },
@@ -51,6 +51,21 @@
     "go"
   ],
   "cases": {
+    "api/fixed_array": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "api/function_pointer": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "api/struct": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "bindings/export_let": {
       "ts": true,
       "py": true,
@@ -322,6 +337,16 @@
       "go": true
     },
     "types/bool": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "types/embed": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "types/fixed_array": {
       "ts": true,
       "py": true,
       "go": true
