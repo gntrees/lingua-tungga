@@ -273,3 +273,93 @@ fn wrong_diagnostic_expectation_fails_generation() {
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("no diagnostic contains"), "{error}");
 }
+
+#[test]
+fn wrong_expect_reports_lowering_diagnostics() {
+    let root = temp_root("lowering-expect");
+    fixture(&root);
+    write(
+        &root,
+        "diagnostics/bad.lt",
+        "package bad {\n\n  export fn big() -> Int {\n    99999999999999999999\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "diagnostics/bad.toml",
+        "title = \"oversized literal\"\nfeature = \"demo/diag\"\nexpect = \"pesan yang tidak ada\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("no diagnostic contains"), "{error}");
+    assert!(error.contains("does not fit"), "{error}");
+}
+
+#[test]
+fn unrecorded_targets_are_not_run() {
+    let root = temp_root("partial-evidence");
+    fixture(&root);
+    write(
+        &root,
+        "evidence.json",
+        r#"{"schema":1,"generated_at":"now","targets":{},"case_targets":["ts"],"cases":{"demo/ok":{"ts":true}}}"#,
+    );
+    let summary = generate(&options(&root, false)).unwrap();
+    assert!(!summary.stale_evidence);
+
+    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
+    let data: serde_json::Value = serde_json::from_str(data_blob(&html)).unwrap();
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    assert_eq!(case["status"]["ts"], "pass");
+    assert_eq!(case["status"]["py"], "not-run");
+    assert_eq!(case["status"]["go"], "not-run");
+}
+
+#[test]
+fn punctuation_is_not_highlighted_as_a_keyword() {
+    let root = temp_root("highlight");
+    fixture(&root);
+    generate(&options(&root, true)).unwrap();
+
+    let html = std::fs::read_to_string(root.join("out/index.html")).unwrap();
+    let data: serde_json::Value = serde_json::from_str(data_blob(&html)).unwrap();
+    let source_html = data["cases"][0]["sourceHtml"].as_str().unwrap();
+    assert!(
+        source_html.contains("class=\"tok-kw\">package</span>"),
+        "keywords should still be highlighted: {source_html}"
+    );
+    for punctuation in ["{", "(", ":", ".", "-&gt;"] {
+        assert!(
+            !source_html.contains(&format!("class=\"tok-kw\">{punctuation}</span>")),
+            "`{punctuation}` highlighted as a keyword: {source_html}"
+        );
+    }
+}
+
+#[test]
+fn diagnostic_cases_under_cases_count_as_recorded() {
+    let root = temp_root("case-diagnostic");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/bad.lt",
+        "package bad {\n\n  export struct A {\n    field: Missing\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/bad.toml",
+        "title = \"bad under cases\"\nfeature = \"demo/run\"\nkind = \"diagnostic\"\nexpect = \"unknown type\"\n",
+    );
+    write(
+        &root,
+        "evidence.json",
+        r#"{"schema":1,"generated_at":"now","targets":{},"case_targets":["ts"],"cases":{"demo/ok":{"ts":true},"demo/bad":{"ts":true}}}"#,
+    );
+    let summary = generate(&options(&root, false)).unwrap();
+    assert!(!summary.stale_evidence);
+    assert_eq!(summary.cases, 1);
+    assert_eq!(summary.diagnostics, 2);
+}
