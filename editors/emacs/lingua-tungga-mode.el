@@ -44,8 +44,12 @@
      :language 'lingua-tungga
      :feature 'keyword
      '(["package" "import" "export" "struct" "enum" "fn" "test" "let" "mut"
-        "return" "if" "else" "for" "in" "while" "match" "as" "from"
-        "break" "continue"] @font-lock-keyword-face)
+        "return" "if" "else" "for" "in" "while" "match" "as" "from"]
+       @font-lock-keyword-face
+       ;; `break` and `continue` are the whole statement node, not visible
+       ;; anonymous tokens, so they cannot be listed as strings above.
+       (break_statement) @font-lock-keyword-face
+       (continue_statement) @font-lock-keyword-face)
 
      :language 'lingua-tungga
      :feature 'definition
