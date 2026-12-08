@@ -931,3 +931,61 @@ fn indexing_continues_inside_brackets() {
     };
     assert!(matches!(&items[0], Expr::Call { .. }), "{items:#?}");
 }
+
+#[test]
+fn a_soft_keyword_package_can_qualify_a_type_and_jsx_tag() {
+    let file = parse_ok(
+        "import from\n\npackage a {\n  fn f(x: from.T) -> from.T {\n    <from.Widget value={x} />\n  }\n}\n",
+    );
+    let package = first_package(&file);
+    let decl = package_fn(package, "f");
+    let qualified = vec!["from".to_string(), "T".to_string()];
+    assert_eq!(decl.params[0].ty.path, qualified);
+    assert_eq!(decl.ret.as_ref().expect("return type").path, qualified);
+    let stmts = body_stmts(package, "f");
+    let Stmt::Expr(Expr::Jsx(element)) = &stmts[0] else {
+        panic!("expected jsx, got {stmts:#?}");
+    };
+    assert_eq!(element.path, vec!["from".to_string(), "Widget".to_string()]);
+}
+
+#[test]
+fn jsx_closing_tag_mismatch_points_at_the_closing_name() {
+    let src = "package a {\n  fn f() -> Element {\n    <A></B>\n  }\n}\n";
+    let out = parse(src);
+    let diagnostic = out
+        .diagnostics
+        .iter()
+        .find(|diagnostic| diagnostic.message.contains("does not match"))
+        .unwrap_or_else(|| panic!("expected a mismatch diagnostic, got {:#?}", out.diagnostics));
+    assert_eq!((diagnostic.line, diagnostic.col), (3, 10), "{diagnostic:?}");
+    assert_eq!(
+        diagnostic.span.start,
+        src.find("</B>").expect("closing tag") + 2
+    );
+}
+
+#[test]
+fn array_lengths_accept_digit_separators() {
+    let file = parse_ok("package a {\n  struct S {\n    xs: Int[1_0]\n  }\n}\n");
+    assert_eq!(first_struct(&file).fields[0].ty.array_dims, vec![10]);
+}
+
+#[test]
+fn jsx_braces_continue_expressions_across_lines() {
+    let file = parse_ok(
+        "package a {\n  fn f(a: Bool, b: Bool) -> Element {\n    <B value={a\n      && b}>{a\n      && b}</B>\n  }\n}\n",
+    );
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Jsx(element)) = &stmts[0] else {
+        panic!("expected jsx, got {stmts:#?}");
+    };
+    assert!(matches!(
+        &element.attrs[0].value,
+        JsxAttrValue::Expr(Expr::Binary { .. })
+    ));
+    assert!(matches!(
+        &element.children[0],
+        JsxChild::Expr(Expr::Binary { .. })
+    ));
+}
