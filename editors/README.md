@@ -11,22 +11,24 @@ Everything here is built on two things that already exist in the compiler:
 The grammar lives in this workspace so the same corpus the conformance suite
 runs can be parsed by it (`scripts/grammar-drift.sh`).
 
-> **Verification status (2026-12-08).** The verification machine had no editor
-> binaries (`nvim`, `hx`, `emacs`, `code` and `zed` are all missing), so only
-> the non-editor halves were exercised here: manifests, generated parser, wasm
-> builds, the VS Code package, and static checks of the Lua/Emacs files. The
-> per-editor checklist from issue #2 still needs a real editor session. This
-> directory therefore documents editor **packages**, not verified editor
-> support.
+> **Verification status (2026-12-08).** Neovim, Helix and Emacs ran headless on
+> the verification machine. VS Code and Zed have no binary there and stay in
+> the manual column.
 >
-> Environment: Linux x64, Node 22.23.5, npm 10.9.9, Cargo 1.96.0, tree-sitter
-> CLI 0.27.2, `wasm32-wasip2` target.
+> Environment: Linux x64, Neovim 0.10.4, Helix 25.07.1, Emacs 30.1 (no GUI),
+> Node 22.23.5, npm 10.9.9, Cargo 1.96.0, tree-sitter CLI 0.27.2,
+> `wasm32-wasip2`. `lt` 0.14.0 was built with
+> `cargo build --release -p lt-cli` and `target/release` was on `PATH`.
+>
+> The parser was generated with `tree-sitter generate --abi 14`: Neovim 0.10
+> accepts ABI 13–14 and refuses the CLI 0.27 default (15). Emacs 30.1 and
+> Helix 25.07 load the ABI 14 parser.
 >
 > | Editor | Verified here | Needs a real editor run |
 > | --- | --- | --- |
-> | Neovim | `luaparse` (Lua 5.3) parses both Lua files; `tree-sitter query` compiles every query copy | `:set ft?` → `lingua-tungga`, `:Inspect`, `:checkhealth vim.lsp` lists `lingua_tungga`, `K` (issue #2) |
-> | Helix | `languages.toml` parses with `tomllib`; query copies match the canonical queries; `tree-sitter query` compiles them | `hx examples/words.lt`, `space k`, `gd` (issue #2) |
-> | Emacs | `.el` parentheses balance; every treesit font-lock rule compiles against the grammar via `tree-sitter query` | `treesit-explore-mode`, `eldoc`, `xref-find-definitions` (issue #2) |
+> | Neovim 0.10.4 | `:set ft?` → `lingua-tungga`; `:Inspect` on a type shows `@variable`/`@type` captures (541 highlight captures in `examples/words.lt`); `:checkhealth vim.lsp` lists `lingua_tungga`; `K` on `counts` floats `Dict<Int>`; `gd` on the `count(text)` call jumps to line 4 `export fn count` | visual colours (captures were inspected programmatically); everything else from issue #2 passed |
+> | Helix 25.07.1 | `hx --health lingua-tungga` → server `lt lsp`, parser ✓, highlight queries ✓; a PTY session of `examples/words.lt` opened with zero diagnostics; `space k` on `taken` showed `Int`; `gd` on `count(text)` moved the cursor to `4:3` | visual colours; generic hover popups (`Dict<Int>`) are blank — see the Helix section |
+> | Emacs 30.1 | `emacs -Q --batch` loads the mode and reports `lingua-tungga-mode` with parser `(lingua-tungga)`; `treesit-explore-mode` opens `*tree-sitter explorer for words.lt*` starting `(source_file (comment) (comment) (package_declaration …`; Eglot connects to `lt lsp`; eldoc returns `Dict<Int>`; `xref-find-definitions "count"` lands on line 4 | interactive font-lock appearance and the echo-area popup; everything from issue #2 was observed programmatically |
 > | Zed | `scripts/zed-extension-wasm.sh` and `scripts/zed-dev-extension.sh`; `cargo build --release --target wasm32-wasip2`; extension component exports `language-server-command`; `scripts/grammar-wasm.sh` exports `tree_sitter_lingua_tungga`; `extension.toml` and `config.toml` parse; `out/zed-extension` points at the snapshot repo and SHA | `zed: install dev extension` on `out/zed-extension`, then confirm `lt lsp` starts (issue #2) |
 > | VS Code | `npm ci`, `npm run compile`, `npm run package`; contribution paths exist; TextMate grammar tokenizes `examples/words.lt` (25 scopes); `extension.js` exports `activate`/`deactivate` | open `examples/`, colours, hover, `F12`, *Format Document* (issue #2) |
 >
@@ -201,22 +203,25 @@ The ftplugin file is `ftplugin/lingua-tungga.lua`, matching the **filetype**.
 It used to be `lingua_tungga.lua`, which Neovim never loads for a dashed
 filetype, so the server silently never started.
 
-Static check here: both Lua files parse with `luaparse` (Lua 5.3), the query
-copies compile with `tree-sitter query`, and the ftplugin name matches the
-filetype. The headless check below still needs a Neovim binary.
+Static check: both Lua files parse with `luaparse` (Lua 5.3), the query copies
+compile with `tree-sitter query`, and the ftplugin name matches the filetype.
 
-Headless check (no parser needed, proves the LSP half):
+Headless LSP check (no parser needed, proves the LSP half). `-u NONE` disables
+plugins and filetype detection in Neovim, so load the plugin and turn filetype
+detection on explicitly:
 
 ```sh
 nvim --headless -u NONE \
-  -c 'set rtp+=path/to/lingua-tungga/editors/neovim' \
-  -c 'edit main.lt' \
-  -c 'lua vim.wait(15000, function() return #vim.lsp.get_clients({bufnr=0}) > 0 end, 100)' \
+  --cmd 'set rtp+=path/to/lingua-tungga/editors/neovim' \
+  --cmd 'runtime plugin/lingua_tungga.lua' \
+  --cmd 'filetype plugin indent on' \
+  -c 'edit examples/words.lt' \
+  -c 'lua vim.wait(20000, function() return #vim.lsp.get_clients({bufnr=0}) > 0 end, 100)' \
   -c 'lua print(vim.bo.filetype, #vim.lsp.get_clients({bufnr=0}))' \
   -c 'qa!'
 ```
 
-`lingua-tungga 1` means the filetype was detected and the client attached.
+Observed: `lingua-tungga 1` — filetype detected and client attached.
 
 Highlighting needs a parser built from the grammar. With nvim-treesitter:
 
@@ -229,27 +234,85 @@ require("nvim-treesitter.parsers").lingua_tungga = {
 }
 ```
 
-Verify: `:set ft?` shows `lingua-tungga`, `:Inspect` shows treesitter captures,
-`:checkhealth vim.lsp` lists `lingua_tungga`, `K` on a binding shows its type.
+Neovim 0.10 loads language ABI 13–14. tree-sitter CLI 0.27 generates ABI 15 by
+default, so build a standalone parser with `--abi 14` when not using a
+nvim-treesitter version that pins an older CLI:
+
+```sh
+cd editors/tree-sitter-lingua-tungga
+npm install
+npx tree-sitter generate --abi 14
+mkdir -p /some/rtp/parser
+cc -O2 -shared -fPIC -I src src/parser.c -o /some/rtp/parser/lingua_tungga.so
+```
+
+Add `/some/rtp` to `runtimepath`; `examples/words.lt` then parses as
+`source_file` with no ERROR nodes and the highlight query yields 541 captures.
+
+Observed in 0.10.4:
+
+- `vim.bo.filetype` → `lingua-tungga`.
+- `:Inspect` with the cursor on `Dict` in `-> Dict<Int>` →
+  `@variable.lingua_tungga links to @variable` and
+  `@type.lingua_tungga links to Type`.
+- `:checkhealth vim.lsp` →
+  `- lingua_tungga (id: 1)`, `Command: lt lsp`, `Attached buffers: 1`.
+- `K` on `counts` opens a float containing `Dict<Int>`.
+- `gd` on the `count(text)` call moves the cursor to `4:2`, line
+  `  export fn count(text: Str) -> Dict<Int> {`.
 
 ## Helix
 
 Append `editors/helix/languages.toml` to `~/.config/helix/languages.toml`,
 copy `editors/helix/runtime/queries/lingua-tungga` to
-`~/.config/helix/runtime/queries/lingua-tungga`, and build the grammar:
+`~/.config/helix/runtime/queries/lingua-tungga`, and build the grammar. Helix
+loads `<config>/runtime/grammars/lingua-tungga.so`; compiling that file directly
+is faster and more predictable than `hx --grammar build`, which walks every
+grammar in Helix's default language set (245 of them in 25.07) and reports a
+failure for each source directory that was not fetched:
 
 ```sh
-cd editors/tree-sitter-lingua-tungga && npm install && npx tree-sitter generate
-hx --grammar build editors/tree-sitter-lingua-tungga
+cd editors/tree-sitter-lingua-tungga
+npm install
+npx tree-sitter generate --abi 14
+mkdir -p ~/.config/helix/runtime/grammars
+cc -O2 -shared -fPIC -I src src/parser.c \
+  -o ~/.config/helix/runtime/grammars/lingua-tungga.so
 ```
 
-Static check here: `languages.toml` parses, the three query copies are
+Static check: `languages.toml` parses, the three query copies are
 byte-identical to `editors/tree-sitter-lingua-tungga/queries`, and they compile
-with `tree-sitter query` against `examples/words.lt`. `hx` was not available,
-so the `Verify` line is still a checklist.
+with `tree-sitter query` against `examples/words.lt`.
 
-Verify: `hx examples/words.lt`, then `:lsp-workspace-symbol`/hover (`space k`)
-and `gd`.
+Observed in 25.07.1 with the grammar and `lt` on `PATH`:
+
+- `hx --health lingua-tungga` →
+
+  ```text
+  Configured language servers:
+    ✓ lingua-tungga-lsp: .../target/release/lt
+  Tree-sitter parser: ✓
+  Highlight queries: ✓
+  ```
+
+  Textobject and indent queries are absent (the language defines neither).
+- A PTY session with `hx examples/words.lt`: the LSP opened the document and
+  published zero diagnostics; there was no
+  `Skipping syntax config ... parser's shared library does not exist` line in
+  the Helix log.
+- `space k` on `taken` (`let mut taken = 0`) sent
+  `textDocument/hover` at `31:17` and drew `Int` in the popup.
+- `gd` on the `count(text)` call in `ranked` sent
+  `textDocument/definition` at `26:5`; the server answered with `words.lt`
+  `4:3`, and the editor moved the cursor to line 4 (status `4:3`).
+
+Known gap: hovering a generic type such as `counts: Dict<Int>` returns
+`` Dict<Int> `` from the server, but Helix 25.07 parses hover contents as
+markdown, treats `<Int>` as inline HTML, and draws an empty popup. Its log says
+`unhandled markdown event InlineHtml(Borrowed("<Int>"))` twice. Hovering a
+non-generic type (`Int`, `Str`, …) works. The server keeps returning plain
+text because wrapping the type in markdown backticks would leak backticks into
+Neovim's and Eglot's hover/eldoc text.
 
 ## Emacs
 
@@ -269,22 +332,45 @@ M-x treesit-install-language-grammar RET lingua-tungga RET
 
 `eglot-server-programs` is extended with `("lt" "lsp")` when Eglot loads.
 
-Static check here: the file's parentheses balance and the
-`treesit-font-lock-rules` pattern list compiles against the generated grammar
-(run through `tree-sitter query`). That check caught `"break"`/`"continue"`
-being listed as anonymous tokens although the grammar exposes them only as the
-named `break_statement`/`continue_statement` nodes; they are now captured as
-nodes. An Emacs binary was not available, so `Verify` still needs a real run.
+Real checks here (Emacs 30.1, `-Q --batch`, grammar built from this repo):
 
-Verify: open a `.lt` file, `M-x treesit-explore-mode`, hover with `eldoc`,
-`M-x xref-find-definitions`.
+```sh
+emacs -Q --batch -L editors/emacs \
+  -l editors/emacs/lingua-tungga-mode-tests.el \
+  -f ert-run-tests-batch-and-exit
+```
+
+The mode used to fail on load with `void-function treesit-font-lock-rules`:
+`treesit-available-p` is autoloaded but `treesit.el` is not, so the call that
+builds `lingua-tungga--font-lock-rules` ran before its definition existed. The
+mode now starts with `(require 'treesit nil t)`; the ERT file above is the
+regression test and passes on this machine.
+
+Observed with `examples/words.lt` open and Eglot connected to `lt lsp`:
+
+- `major-mode` → `lingua-tungga-mode`; `treesit-parser-list` → `(lingua-tungga)`.
+- `treesit-explore-mode` is a command; it opens
+  `*tree-sitter explorer for words.lt*` whose text starts
+  `(source_file (comment) (comment) (package_declaration package (identifier) {`.
+  In batch it prompts `Language:` and reads the language name from stdin; an
+  interactive frame selects it without a prompt.
+- Eglot's hover hook (`eglot-hover-eldoc-function`) on the `counts` binding
+  returns `Dict<Int>` — this is the string eldoc displays.
+- `xref-find-definitions "count"` moves to `words.lt` line 4:
+  `export fn count(text: Str) -> Dict<Int> {`.
+
+What still needs an interactive frame: the visual font-lock result and the
+eldoc echo-area rendering itself, as opposed to the string its hook returns.
 
 ## What is missing
 
-- **None of the five editors has been launched here.** Manifests, generated
-  parser, wasm builds, the VS Code package and static Lua/Emacs checks passed,
-  but every "Verify" line is a checklist, not a claim. See the status table
-  above.
+- **Two of the five editors have not been launched.** Neovim 0.10.4, Helix
+  25.07.1 and Emacs 30.1 were driven headless as recorded above; no VS Code or
+  Zed binary exists on this machine, so their *Verify* lines remain checklists.
+- Helix 25.07 draws an empty hover popup for generic types (`Dict<Int>`,
+  `List<Str>`) because it renders hover text as markdown and drops `<…>` as
+  inline HTML. Plain types work. The fix belongs in Helix's hover renderer or
+  in a client capability the server can honour without hurting Neovim/Eglot.
 - `lt lsp` analyses the graph reachable from the file the editor opened. A file
   that nothing imports, and that imports nothing, is checked on its own, so a
   name living in a module outside that graph has no quick fix to offer.

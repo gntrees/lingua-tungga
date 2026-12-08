@@ -20,6 +20,8 @@
 
 ;;; Code:
 
+(require 'treesit nil t)
+
 (defgroup lingua-tungga nil
   "Support for the Lingua Tungga language."
   :group 'languages)
