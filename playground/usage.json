@@ -1,7 +1,88 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-08T06:07:13Z",
+  "generated_at": "2026-12-08T13:36:49Z",
   "cases": {
+    "api/fixed_array": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "Some(3)",
+          "Some(4)",
+          "Some(3)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "Some(3)",
+          "Some(4)",
+          "Some(3)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "Some(3)",
+          "Some(4)",
+          "Some(3)"
+        ]
+      }
+    },
+    "api/function_pointer": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "2"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "2"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "2"
+        ]
+      }
+    },
+    "api/struct": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "1250 IDR",
+          "1300",
+          "2",
+          "0"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "1250 IDR",
+          "1300",
+          "2",
+          "0"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "1250 IDR",
+          "1300",
+          "2",
+          "0"
+        ]
+      }
+    },
     "bindings/export_let": {
       "ts": {
         "status": "pass",
@@ -1342,6 +1423,73 @@
           "false",
           "true",
           "false"
+        ]
+      }
+    },
+    "types/embed": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "row:3",
+          "row",
+          "3",
+          "x"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "row:3",
+          "row",
+          "3",
+          "x"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "row:3",
+          "row",
+          "3",
+          "x"
+        ]
+      }
+    },
+    "types/fixed_array": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "7",
+          "Some(2)",
+          "None",
+          "Point(coords: Array(3, 4))",
+          "3",
+          "Array(Array(1, 2), Array(3, 4))"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "7",
+          "Some(2)",
+          "None",
+          "Point(coords: Array(3, 4))",
+          "3",
+          "Array(Array(1, 2), Array(3, 4))"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "7",
+          "Some(2)",
+          "None",
+          "Point(coords: Array(3, 4))",
+          "3",
+          "Array(Array(1, 2), Array(3, 4))"
         ]
       }
     },

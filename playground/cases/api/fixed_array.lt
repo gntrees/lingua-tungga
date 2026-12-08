@@ -1,0 +1,25 @@
+package api_array {
+  api struct Grid {
+    cells: Int[2]
+  }
+
+  api export fn make(a: Int, b: Int) -> Grid {
+    Grid(cells: [a, b])
+  }
+
+  api export fn first(g: Grid) -> Option<Int> {
+    g.cells[0]
+  }
+
+  api export fn last(g: Grid) -> Option<Int> {
+    g.cells[1]
+  }
+
+  test "fixed arrays cross the contract" {
+    let g = make(3, 4)
+    expect.eq(g.cells.len(), 2)
+    expect.eq(first(g), Some(3))
+    expect.eq(last(g), Some(4))
+    expect.eq(first(make(3, 4)), Some(3))
+  }
+}

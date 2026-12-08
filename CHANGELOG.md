@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **The playground covers the contract surface.** New cases exercise `api struct`,
+  `api enum`, runtime-free function pointers, fixed-size arrays, and `embed` widening,
+  so rules shipped between 0.6.0 and 0.12.0 appear in the site catalog with recorded
+  output on TypeScript, Python, and Go.
+
 ### Changed
 
 - **The playground lives only on the docs site.** `lt playground` now writes

@@ -1,0 +1,3 @@
+title = "Runtime-free function pointers"
+feature = "api/function-pointer"
+why = "A top-level api fn used as a value is a thin pointer in the contract, not a closure."

@@ -1,0 +1,3 @@
+title = "api structs are the contract shape"
+feature = "api/struct"
+why = "Fields stay runtime-free, so C and Rust consumers see plain layouts, not runtime types."

@@ -1,0 +1,3 @@
+title = "Embed widens one struct into another"
+feature = "types/embed"
+why = "A struct with exactly one embed field is accepted where the embedded struct is expected."

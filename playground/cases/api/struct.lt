@@ -1,0 +1,34 @@
+package api_struct {
+  api struct Price {
+    amount: Int
+    currency: Str
+  }
+
+  api enum Rounding {
+    Exact
+    Up(Int)
+  }
+
+  api export fn format(p: Price) -> Str {
+    `${p.amount} ${p.currency}`
+  }
+
+  api export fn bump(p: Price, step: Int) -> Price {
+    Price(amount: p.amount + step, currency: p.currency)
+  }
+
+  api export fn rank(r: Rounding) -> Int {
+    match r {
+      Rounding.Exact => 0
+      Rounding.Up(n) => n
+    }
+  }
+
+  test "api declarations keep a plain contract shape" {
+    let p = Price(amount: 1250, currency: "IDR")
+    expect.eq(format(p), "1250 IDR")
+    expect.eq(bump(p, 50).amount, 1300)
+    expect.eq(rank(Rounding.Up(2)), 2)
+    expect.eq(rank(Rounding.Exact), 0)
+  }
+}

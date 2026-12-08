@@ -1,0 +1,3 @@
+title = "Fixed-size arrays carry their length"
+feature = "types/fixed-array"
+why = "The length is part of the type; indexing returns Option and out-of-range yields None."
