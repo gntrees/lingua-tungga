@@ -37,6 +37,35 @@ fn snake(name: &str) -> String {
     out
 }
 
+/// Turn a free-form test title into a readable Python function name for a
+/// usage example. Titles are human text, so anything outside `[a-z0-9_]`
+/// becomes a separator.
+fn usage_unit_name(title: &str, index: usize, used: &mut BTreeSet<String>) -> String {
+    let mut base = String::new();
+    for ch in title.chars() {
+        if ch.is_ascii_alphanumeric() {
+            base.push(ch.to_ascii_lowercase());
+        } else if !base.ends_with('_') {
+            base.push('_');
+        }
+    }
+    let base = base.trim_matches('_');
+    let mut candidate = if base.is_empty() {
+        format!("example_{}", index + 1)
+    } else if base.starts_with(|ch: char| ch.is_ascii_digit()) {
+        format!("example_{base}")
+    } else {
+        base.to_string()
+    };
+    if RESERVED.contains(&candidate.as_str()) {
+        candidate.push('_');
+    }
+    while !used.insert(candidate.clone()) {
+        candidate.push('_');
+    }
+    candidate
+}
+
 /// Turn a free-form test title into a valid Python function name.
 /// Package-level functions and bindings that shadow a Python builtin, so type
 /// annotations in the same module must be qualified (`builtins.int`).
@@ -232,6 +261,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         temps: 0,
         used: BTreeSet::new(),
         tests_mode: false,
+        usage_mode: false,
         uses_math: false,
         aliases: Vec::new(),
         declared: std::collections::BTreeSet::new(),
@@ -275,6 +305,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         temps: 0,
         used: BTreeSet::new(),
         tests_mode: true,
+        usage_mode: false,
         uses_math: false,
         aliases: Vec::new(),
         declared: std::collections::BTreeSet::new(),
@@ -329,6 +360,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         temps: 0,
         used: BTreeSet::new(),
         tests_mode: true,
+        usage_mode: true,
         uses_math: false,
         aliases: Vec::new(),
         declared: std::collections::BTreeSet::new(),
@@ -337,6 +369,35 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
 
     let mut body = String::new();
     let mut offset = 0;
+    // A test title may equal an imported alias; renaming the unit keeps the
+    // alias visible inside the example.
+    let mut unit_names: BTreeSet<String> = BTreeSet::new();
+    unit_names.insert("main".to_string());
+    for function in module
+        .functions
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        unit_names.insert(snake(&function.name));
+    }
+    for binding in module.bindings.iter().filter(|decl| decl.is_export) {
+        unit_names.insert(snake(&binding.name));
+    }
+    for strukt in module
+        .structs
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        unit_names.insert(strukt.name.clone());
+    }
+    for enumeration in module
+        .enums
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        unit_names.insert(enumeration.name.clone());
+    }
+    let mut units: Vec<String> = Vec::new();
     for (index, test) in module.tests.iter().enumerate() {
         let end = (offset + test.body.stmts.len()).min(block.stmts.len());
         let test_block = IrBlock {
@@ -344,7 +405,10 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
             ty: Ty::Unit,
         };
         offset = end;
-        body.push_str(&format!("def _usage{index}() -> None:\n"));
+        let unit = usage_unit_name(&test.title, index, &mut unit_names);
+        body.push_str(&format!("# {}\n", test.title.replace('\n', " ")));
+        body.push_str(&format!("def {unit}() -> None:\n"));
+        units.push(unit);
         emitter.declared.clear();
         let lines = emitter.block_lines(&test_block, 1, &Tail::Plain);
         if lines.is_empty() {
@@ -369,19 +433,67 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     header.push_str("import sys\nfrom pathlib import Path\n\n");
     header.push_str("sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\n");
     header.push_str("import lt_runtime as _lt\n");
-    header.push_str("from typing import Any, Callable\n");
     for id in &emitter.used {
+        if *id == module.id && !body.contains(&format!("m{id}.")) {
+            continue;
+        }
         header.push_str(&format!(
             "import gen.{} as m{}\n",
             program.names[*id].replace('/', "."),
             id
         ));
     }
+    let slug = emitter.package_slug(module.id);
+    let module_path = module.name.replace('/', ".");
+    let mut aliases = String::new();
+    for function in module
+        .functions
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        aliases.push_str(&format!(
+            "from gen.{module_path} import {} as {}\n",
+            top_name(&slug, &function.name, true, false),
+            snake(&function.name)
+        ));
+    }
+    for binding in module.bindings.iter().filter(|decl| decl.is_export) {
+        aliases.push_str(&format!(
+            "from gen.{module_path} import {} as {}\n",
+            top_name(&slug, &binding.name, true, false),
+            snake(&binding.name)
+        ));
+    }
+    for strukt in module
+        .structs
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        let old = format!("_lt_{slug}_{}", strukt.name);
+        aliases.push_str(&format!(
+            "from gen.{module_path} import {old} as {}\n",
+            strukt.name
+        ));
+    }
+    for enumeration in module
+        .enums
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        let old = format!("_lt_{slug}_{}", enumeration.name);
+        aliases.push_str(&format!(
+            "from gen.{module_path} import {old} as {}\n",
+            enumeration.name
+        ));
+    }
+    if !aliases.is_empty() {
+        header.push_str(&aliases);
+    }
     header.push('\n');
 
     let mut main = String::from("def main() -> None:\n");
-    for index in 0..module.tests.len() {
-        main.push_str(&format!("    _usage{index}()\n"));
+    for unit in &units {
+        main.push_str(&format!("    {unit}()\n"));
     }
     main.push('\n');
     main.push_str("if __name__ == \"__main__\":\n    main()\n");
@@ -394,6 +506,8 @@ struct Emitter<'a> {
     temps: usize,
     used: BTreeSet<ModuleId>,
     tests_mode: bool,
+    /// Rendering the runnable usage example (not package or test output).
+    usage_mode: bool,
     uses_math: bool,
     /// Renames for `match` pattern bindings. Python has no block scope, so two
     /// arms binding the same name would collide (`mypy --strict` rejects the
@@ -490,6 +604,44 @@ impl<'a> Emitter<'a> {
         module == self.module.id && !self.tests_mode
     }
 
+    fn usage_value_local(&self, module: ModuleId, name: &str) -> bool {
+        if !self.usage_mode || module != self.module.id {
+            return false;
+        }
+        self.program.modules[module]
+            .functions
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| decl.is_export && !decl.is_api)
+            .or_else(|| {
+                self.program.modules[module]
+                    .bindings
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| decl.is_export)
+            })
+            .unwrap_or(false)
+    }
+
+    fn usage_type_local(&self, module: ModuleId, name: &str) -> bool {
+        if !self.usage_mode || module != self.module.id {
+            return false;
+        }
+        let decl = self.program.modules[module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| (decl.is_export, decl.is_api))
+            .or_else(|| {
+                self.program.modules[module]
+                    .enums
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| (decl.is_export, decl.is_api))
+            });
+        matches!(decl, Some((true, false)))
+    }
+
     fn primitive(&self, name: &str) -> String {
         if self.shadowed.contains(name) {
             format!("builtins.{name}")
@@ -549,7 +701,7 @@ impl<'a> Emitter<'a> {
             Ty::Named(name, _) => {
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);
-                if self.is_local(name.module) {
+                if self.is_local(name.module) || self.usage_type_local(name.module, &name.name) {
                     target
                 } else {
                     format!("m{}.{}", name.module, target)
@@ -571,7 +723,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn value_name(&self, module: ModuleId, name: &str, is_export: bool, is_api: bool) -> String {
-        if is_api || is_export {
+        if is_export && !is_api && self.usage_mode && module == self.module.id {
+            snake(name)
+        } else if is_api || is_export {
             top_name(&self.package_slug(module), name, is_export, is_api)
         } else {
             self.private_name(module, name)
@@ -626,6 +780,7 @@ impl<'a> Emitter<'a> {
             });
         match decl {
             Some((_, true)) | None => name.to_string(),
+            Some((true, false)) if self.usage_mode && module == self.module.id => name.to_string(),
             Some((true, false)) => format!("_lt_{}_{}", self.package_slug(module), name),
             Some((false, false)) => name.to_string(),
         }
@@ -634,7 +789,7 @@ impl<'a> Emitter<'a> {
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
         self.use_module(module);
         let target = self.type_target(module, name);
-        if self.is_local(module) {
+        if self.is_local(module) || self.usage_type_local(module, name) {
             target
         } else {
             format!("m{}.{}", module, target)
@@ -648,7 +803,7 @@ impl<'a> Emitter<'a> {
             self.type_target(module, enum_name),
             variant_member(variant)
         );
-        if self.is_local(module) {
+        if self.is_local(module) || self.usage_type_local(module, enum_name) {
             local
         } else {
             format!("m{}.{}", module, local)
@@ -1334,7 +1489,7 @@ impl<'a> Emitter<'a> {
             IrExpr::FnRef { module, name, .. } => {
                 let local = *module == self.module.id && !self.tests_mode;
                 let callee = self.value_target(*module, name);
-                let code = if local {
+                let code = if local || self.usage_value_local(*module, name) {
                     callee
                 } else {
                     self.use_module(*module);
@@ -1362,7 +1517,9 @@ impl<'a> Emitter<'a> {
                 code: self.alias(name),
             },
             IrExpr::BindingRef { module, name, .. } => {
-                let code = if *module == self.module.id && !self.tests_mode {
+                let code = if self.usage_value_local(*module, name) {
+                    self.value_name(*module, name, true, false)
+                } else if *module == self.module.id && !self.tests_mode {
                     if self
                         .module
                         .bindings
@@ -1690,7 +1847,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let local = *module == self.module.id && !self.tests_mode;
                 let callee = self.value_target(*module, name);
-                let target = if local {
+                let target = if local || self.usage_value_local(*module, name) {
                     callee
                 } else {
                     self.use_module(*module);

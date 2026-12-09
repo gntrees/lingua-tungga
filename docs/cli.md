@@ -161,7 +161,8 @@ managed-tier only. `evidence.json` also records the conformance counts for C and
 so the site reports the full five-target state. The site compiles sources itself with
 `lt-wasm`, so the corpus carries no generated code. Its target menu offers all five
 backends; C and Rust show the generated package only because they have no usage
-program yet.
+program yet. Usage examples appear under `usage/<target>/`, outside the `[build] out`
+tree.
 
 In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
 displayed output root, and `[dependencies]` resolves `path` entries from the same file
