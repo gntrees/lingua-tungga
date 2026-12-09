@@ -159,7 +159,9 @@ permits writing when `evidence.json` does not match the current cases.
 Per-case status and usage output cover TypeScript, Python, and Go; `--usage` is
 managed-tier only. `evidence.json` also records the conformance counts for C and Rust,
 so the site reports the full five-target state. The site compiles sources itself with
-`lt-wasm`, so the corpus carries no generated code.
+`lt-wasm`, so the corpus carries no generated code. Its target menu offers all five
+backends; C and Rust show the generated package only because they have no usage
+program yet.
 
 In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
 displayed output root, and `[dependencies]` resolves `path` entries from the same file

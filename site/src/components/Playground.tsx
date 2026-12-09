@@ -3,6 +3,10 @@ import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import "monaco-editor/languages/definitions/typescript/register";
 import "monaco-editor/languages/definitions/python/register";
 import "monaco-editor/languages/definitions/go/register";
+import "monaco-editor/languages/definitions/cpp/register";
+import "monaco-editor/languages/definitions/rust/register";
+import "monaco-editor/languages/definitions/ini/register";
+import "monaco-editor/languages/features/json/register";
 import { For, Show, createSignal, onSettled } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { Button } from "@ui-sdk/solid/button";
@@ -43,11 +47,13 @@ type TreeItem = {
   children: TreeItem[];
 };
 
-const TARGETS = ["ts", "py", "go"] as const;
+const TARGETS = ["ts", "py", "go", "c", "rs"] as const;
 const TARGET_LABEL: Record<string, string> = {
   ts: "TypeScript",
   py: "Python",
   go: "Go",
+  c: "C",
+  rs: "Rust",
 };
 
 function buildTree(paths: string[]): TreeItem[] {
@@ -82,14 +88,21 @@ function buildTree(paths: string[]): TreeItem[] {
 }
 
 function fileLanguage(path: string): string {
+  const name = path.split("/").pop() ?? "";
+  if (name === "Makefile") return "plaintext";
   if (path.endsWith(".ts")) return "typescript";
   if (path.endsWith(".py")) return "python";
   if (path.endsWith(".go")) return "go";
+  if (path.endsWith(".c") || path.endsWith(".h")) return "c";
+  if (path.endsWith(".rs")) return "rust";
+  if (path.endsWith(".json")) return "json";
+  if (path.endsWith(".toml")) return "ini";
   return "plaintext";
 }
 
 function sourceLanguage(path: string): string {
-  return path.endsWith(".lt") ? "lingua-tungga" : "plaintext";
+  if (path.endsWith(".lt")) return "lingua-tungga";
+  return fileLanguage(path);
 }
 
 const DEFAULT_MANIFEST = `[build]
@@ -110,17 +123,11 @@ function firstSource(files: Record<string, string>): string {
 
 /// `deps/util/util.lt` is allowed so `[dependencies]` path entries can be
 /// written in the playground; `..` and absolute paths are not.
-function validSourceName(name: string): boolean {
-  if (!name.endsWith(".lt") || name.startsWith("/") || name.includes("\\")) return false;
-  return name.split("/").every((part) => part !== "" && part !== "." && part !== "..");
-}
-
 function FileTree(props: {
   paths: string[];
   active: string;
   entry?: string;
   onPick: (path: string) => void;
-  onRename?: (path: string) => void;
 }) {
   const [closed, setClosed] = createSignal<Record<string, boolean>>({});
   const toggle = (path: string) => setClosed({ ...closed(), [path]: !closed()[path] });
@@ -148,7 +155,6 @@ function FileTree(props: {
             class={"tree-row tree-file" + (props.active === item.path ? " active" : "")}
             title={item.path}
             onClick={() => props.onPick(item.path)}
-            onDblClick={() => props.onRename?.(item.path)}
           >
             <span class={"tree-dot dot-" + (item.name.split(".").pop() ?? "")} />
             <span class="tree-name">{item.name}</span>
@@ -163,6 +169,69 @@ function FileTree(props: {
   return (
     <div class="file-tree" role="tree">
       {render(buildTree(props.paths))}
+    </div>
+  );
+}
+
+function CaseTree(props: {
+  groups: Array<CorpusFeature & { items: CorpusCase[] }>;
+  active: string;
+  targets: string[];
+  onPick: (id: string) => void;
+}) {
+  const [closed, setClosed] = createSignal<Record<string, boolean>>({});
+  const toggle = (id: string) => setClosed({ ...closed(), [id]: !closed()[id] });
+  return (
+    <div class="file-tree case-tree" role="tree">
+      <For each={props.groups}>
+        {(group) => (
+          <div class="tree-folder">
+            <button
+              type="button"
+              class="tree-row tree-folder-row"
+              aria-expanded={closed()[group.id] ? "false" : "true"}
+              onClick={() => toggle(group.id)}
+            >
+              <span class="tree-caret">{closed()[group.id] ? "▸" : "▾"}</span>
+              <span class="tree-name">{group.title}</span>
+              <Show when={group.spec}>
+                <span class="catalog-spec">{group.spec}</span>
+              </Show>
+            </button>
+            <Show when={!closed()[group.id]}>
+              <div class="tree-children">
+                <For each={group.items}>
+                  {(item) => (
+                    <button
+                      type="button"
+                      class={"tree-row tree-file case-row" + (props.active === item.id ? " active" : "")}
+                      title={item.why || item.id}
+                      onClick={() => props.onPick(item.id)}
+                    >
+                      <Show
+                        when={item.kind !== "diagnostic"}
+                        fallback={<span class="case-dot diag" title="diagnostic" />}
+                      >
+                        <span class="case-dots">
+                          <For each={props.targets}>
+                            {(which) => (
+                              <span
+                                class={"case-dot " + statusOf(item, which)}
+                                title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
+                              />
+                            )}
+                          </For>
+                        </span>
+                      </Show>
+                      <span class="tree-name">{item.title}</span>
+                    </button>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </div>
+        )}
+      </For>
     </div>
   );
 }
@@ -192,7 +261,7 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
         return {
           files: withManifest(state.files),
           entry: state.files[state.entry] ? state.entry : firstSource(state.files),
-          target: ["ts", "py", "go"].includes(state.target) ? state.target : "ts",
+          target: (TARGETS as readonly string[]).includes(state.target) ? state.target : "ts",
         };
       }
     }
@@ -207,7 +276,7 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
         return {
           files: withManifest(state.files),
           entry: state.files[state.entry] ? state.entry : firstSource(state.files),
-          target: ["ts", "py", "go"].includes(state.target) ? state.target : "ts",
+          target: (TARGETS as readonly string[]).includes(state.target) ? state.target : "ts",
         };
       }
     }
@@ -215,13 +284,6 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
     /* ignore */
   }
   return null;
-}
-
-function encodeState(files: Record<string, string>, entry: string, target: string) {
-  const bytes = new TextEncoder().encode(JSON.stringify({ files, entry, target }));
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function statusOf(item: CorpusCase | undefined, which: string) {
@@ -251,7 +313,6 @@ export default function Playground() {
   const [lastGood, setLastGood] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
-  const [view, setView] = createSignal<"usage" | "package">("usage");
   let host: HTMLDivElement | undefined;
   let outputHost: HTMLDivElement | undefined;
   let searchHost: HTMLInputElement | undefined;
@@ -315,16 +376,14 @@ export default function Playground() {
     return result?.ok ? result : lastGood();
   }
 
-  function viewFiles(which = target(), kind = view()) {
-    return currentResult()?.[kind === "usage" ? "usage" : "outputs"]?.[which] ?? [];
+  function recordedTargets() {
+    const targets = corpus()?.case_targets ?? [];
+    return targets.length ? targets : ["ts", "py", "go"];
   }
 
   function outputFiles(which = target()) {
-    return viewFiles(which);
-  }
-
-  function outputKey(which = target()) {
-    return `${view()}:${which}`;
+    const base = currentResult();
+    return [...(base?.usage?.[which] ?? []), ...(base?.outputs?.[which] ?? [])];
   }
 
   function displayPath(which: string, path: string) {
@@ -336,26 +395,31 @@ export default function Playground() {
     return display.startsWith(prefix) ? display.slice(prefix.length) : display;
   }
 
+  function isUsage(path: string) {
+    return /\.usage\.(?:ts|c|rs)$/.test(path) || /(?:^|\/)usage\//.test(path);
+  }
+
   function outputRank(file: CompiledFile) {
-    if (/(?:^|\/)(?:_lingua_rt|lt_runtime|runtime)\.(?:ts|py|go)$/.test(file.path)) return 2;
-    if (/(?:^|\/)(?:src|gen)\//.test(file.path) && /\.(?:ts|py|go)$/.test(file.path)) {
-      return /(?:^|\/)__init__\.py$/.test(file.path) || file.contents.trim() === "" ? 3 : 0;
+    if (isUsage(file.path)) return 0;
+    if (/(?:^|\/)(?:_lingua_rt|lt_runtime|runtime)\.(?:ts|py|go|c|h)$/.test(file.path)) return 3;
+    if (/(?:^|\/)(?:src|gen)\//.test(file.path) && /\.(?:ts|py|go|c|h|rs)$/.test(file.path)) {
+      return /(?:^|\/)__init__\.py$/.test(file.path) || file.contents.trim() === "" ? 4 : 1;
     }
-    return 1;
+    return 2;
   }
 
   function preferredOutput(files: CompiledFile[]) {
     return [...files].sort((a, b) => outputRank(a) - outputRank(b) || a.path.localeCompare(b.path))[0]?.path;
   }
 
-  function outputModelFor(which: string, kind: string, file: CompiledFile) {
-    const key = `${kind}:${which}:${file.path}`;
+  function outputModelFor(which: string, file: CompiledFile) {
+    const key = `${which}:${file.path}`;
     let model = outputModels.get(key);
     if (!model) {
       model = monaco.editor.createModel(
         file.contents,
         fileLanguage(file.path),
-        monaco.Uri.from({ scheme: "output", path: `/${kind}/${which}/${file.path}` }),
+        monaco.Uri.from({ scheme: "output", path: `/${which}/${file.path}` }),
       );
       outputModels.set(key, model);
     } else if (model.getValue() !== file.contents) {
@@ -367,7 +431,7 @@ export default function Playground() {
   function showOutputFiles(which: string, files: CompiledFile[], path: string | undefined) {
     if (!outputEditor) return;
     const file = files.find((item) => item.path === path);
-    outputEditor.setModel(file ? outputModelFor(which, view(), file) : null);
+    outputEditor.setModel(file ? outputModelFor(which, file) : null);
     requestAnimationFrame(() => outputEditor?.layout());
   }
 
@@ -375,14 +439,16 @@ export default function Playground() {
   // `response()` read is safe, so callers must not rely on the signal here.
   function syncOutput(result: CompileResponse | null, which: string) {
     const base = result?.ok ? result : lastGood();
-    const candidates = base?.[view() === "usage" ? "usage" : "outputs"]?.[which] ?? [];
-    const key = outputKey(which);
+    const candidates = [
+      ...(base?.usage?.[which] ?? []),
+      ...(base?.outputs?.[which] ?? []),
+    ];
     const map = outputPath();
-    let path = map[key];
+    let path = map[which];
     if (!path || !candidates.some((file) => file.path === path)) {
       path = preferredOutput(candidates) ?? "";
     }
-    if (path !== map[key]) setOutputPath({ ...map, [key]: path });
+    if (path !== map[which]) setOutputPath({ ...map, [which]: path });
     showOutputFiles(which, candidates, path || undefined);
   }
 
@@ -392,14 +458,8 @@ export default function Playground() {
 
   function pickOutput(display: string) {
     const path = rawPath(target(), display);
-    setOutputPath({ ...outputPath(), [outputKey()]: path });
+    setOutputPath({ ...outputPath(), [target()]: path });
     showOutputFiles(target(), outputFiles(target()), path);
-  }
-
-  function switchView(kind: "usage" | "package") {
-    if (kind === view()) return;
-    setView(kind);
-    syncOutput(response(), target());
   }
 
   // The signal update that records the picked output can lag the render that
@@ -407,7 +467,7 @@ export default function Playground() {
   // highlighted on the first compile too.
   function activeOutputPath() {
     const files = outputFiles();
-    const chosen = outputPath()[outputKey()];
+    const chosen = outputPath()[target()];
     if (chosen && files.some((file) => file.path === chosen)) return chosen;
     return preferredOutput(files) ?? "";
   }
@@ -465,76 +525,6 @@ export default function Playground() {
     scheduleCompile();
   }
 
-  function addFile() {
-    if (!editor) return;
-    const name = window.prompt("New file name", "extra.lt")?.trim();
-    if (!name) return;
-    if (!validSourceName(name) || name in files()) {
-      setStatus("file names must be new .lt paths without `..`");
-      return;
-    }
-    const next = { ...files(), [active()]: editor.getValue(), [name]: "\n" };
-    setFiles(next);
-    modelFor(name, next[name]);
-    setActive(name);
-    editor.setModel(modelFor(name));
-    queueMicrotask(compileNow);
-    scheduleSave();
-  }
-
-  function renameFile(path: string) {
-    if (!editor) return;
-    if (path === MANIFEST) {
-      setStatus("lt.toml is the project manifest and keeps its name");
-      return;
-    }
-    const name = window.prompt("File name", path)?.trim();
-    if (!name || name === path) return;
-    if (!validSourceName(name) || name in files()) {
-      setStatus("file names must be new .lt paths without `..`");
-      return;
-    }
-    const source = path === active() ? editor.getValue() : files()[path];
-    const next: Record<string, string> = {};
-    for (const [key, value] of Object.entries(files())) next[key === path ? name : key] = value;
-    next[name] = source;
-    models.get(path)?.dispose();
-    models.delete(path);
-    setFiles(next);
-    if (entry() === path) setEntry(name);
-    if (active() === path) {
-      setActive(name);
-      const model = modelFor(name, source);
-      editor.setModel(model);
-    }
-    scheduleCompile();
-    scheduleSave();
-  }
-
-  function deleteFile() {
-    if (!editor) return;
-    const names = Object.keys(files());
-    if (active() === MANIFEST) {
-      setStatus("the manifest is always present");
-      return;
-    }
-    if (names.length === 1 || active() === entry()) {
-      setStatus(names.length === 1 ? "one file is required" : "switch entry before deleting it");
-      return;
-    }
-    if (!window.confirm(`Delete ${active()}?`)) return;
-    const next = { ...files() };
-    delete next[active()];
-    models.get(active())?.dispose();
-    models.delete(active());
-    setFiles(next);
-    const first = Object.keys(next)[0];
-    setActive(first);
-    editor.setModel(modelFor(first, next[first]));
-    queueMicrotask(compileNow);
-    scheduleSave();
-  }
-
   function selectCase(id: string, source = corpus()) {
     const item = source?.cases.find((entry) => entry.id === id);
     if (!item) return;
@@ -545,7 +535,6 @@ export default function Playground() {
     setOutputPath({});
     setResponse(null);
     setLastGood(null);
-    setView("usage");
     const nextEntry = caseFiles[item.entry] ? item.entry : firstSource(caseFiles);
     setEntry(nextEntry);
     setActive(nextEntry);
@@ -555,22 +544,6 @@ export default function Playground() {
       queueMicrotask(compileNow);
     }
     syncQuery(id);
-  }
-
-  function share() {
-    try {
-      const next = editor
-        ? { ...files(), [active()]: editor.getValue() }
-        : files();
-      setFiles(next);
-      const encoded = encodeState(next, entry(), target());
-      window.history.replaceState(null, "", `${location.pathname}#${encoded}`);
-      const url = `${location.origin}${location.pathname}#${encoded}`;
-      navigator.clipboard?.writeText(url).catch(() => {});
-      setStatus("link copied");
-    } catch (error) {
-      setStatus(`share failed: ${error}`);
-    }
   }
 
   function applyMarkers(result: CompileResponse) {
@@ -687,7 +660,6 @@ export default function Playground() {
       for (const [path, source] of Object.entries(files())) modelFor(path, source);
       editor.setModel(modelFor(active()));
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, compileNow);
-      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, share);
       editor.onDidChangeModelContent(() => {
         if (!editor) return;
         setFiles((current) => ({ ...current, [active()]: editor!.getValue() }));
@@ -753,8 +725,8 @@ export default function Playground() {
           <p>
             The release compiler, built for the browser. Every case below comes from the
             repository's playground corpus: pick one to load its sources, compile it with
-            the same WebAssembly build the site ships, and compare the generated
-            TypeScript, Python, and Go with the output recorded by the nightly suite.
+            the same WebAssembly build the site ships, and read the generated call example
+            next to the full package for TypeScript, Python, Go, C, or Rust.
           </p>
         </div>
         <div class="playground-actions">
@@ -811,43 +783,12 @@ export default function Playground() {
               when={corpus()}
               fallback={<p class="tree-empty">loading cases…</p>}
             >
-              <For each={visibleFeatures()}>
-                {(feature) => (
-                  <details class="catalog-group" open>
-                    <summary>
-                      <span class="catalog-title">{feature.title}</span>
-                      <span class="catalog-spec">{feature.spec}</span>
-                    </summary>
-                    <For each={feature.items}>
-                      {(item) => (
-                        <button
-                          type="button"
-                          class={"catalog-case" + (caseId() === item.id ? " active" : "")}
-                          title={item.why || item.id}
-                          onClick={() => selectCase(item.id)}
-                        >
-                          <span class="case-dots">
-                            <Show
-                              when={item.kind !== "diagnostic"}
-                              fallback={<span class="case-dot diag" title="diagnostic" />}
-                            >
-                              <For each={TARGETS}>
-                                {(which) => (
-                                  <span
-                                    class={"case-dot " + statusOf(item, which)}
-                                    title={`${which}: ${statusOf(item, which)}`}
-                                  />
-                                )}
-                              </For>
-                            </Show>
-                          </span>
-                          <span class="case-name">{item.title}</span>
-                        </button>
-                      )}
-                    </For>
-                  </details>
-                )}
-              </For>
+              <CaseTree
+                groups={visibleFeatures()}
+                active={caseId()}
+                targets={recordedTargets()}
+                onPick={selectCase}
+              />
               <Show when={!visibleFeatures().length}>
                 <p class="tree-empty">No case matches that search.</p>
               </Show>
@@ -865,33 +806,6 @@ export default function Playground() {
                 <Show when={entry() !== active()}>
                   <span class="toolbar-note">entry: {entry()}</span>
                 </Show>
-              </div>
-              <div class="file-actions">
-                <Button class="button small" onClick={addFile}>New file</Button>
-                <Button
-                  class="button small"
-                  onClick={() => {
-                    if (active() === MANIFEST) {
-                      setStatus("lt.toml cannot be the entry");
-                      return;
-                    }
-                    setEntry(active());
-                    queueMicrotask(compileNow);
-                  }}
-                >
-                  Set entry
-                </Button>
-                <Button class="button small" onClick={deleteFile}>Delete</Button>
-                <Button class="button small" onClick={share}>Share</Button>
-                <a
-                  class="button small"
-                  href="https://vscode.dev/github/gntrees/lingua-tungga"
-                  target="_blank"
-                  rel="noopener"
-                  title="Open the repository in VS Code for the Web. Compile stays in this playground."
-                >
-                  Open in VS Code Web
-                </a>
               </div>
             </div>
 
@@ -912,56 +826,30 @@ export default function Playground() {
                   active={active()}
                   entry={entry()}
                   onPick={switchFile}
-                  onRename={renameFile}
                 />
               </div>
               <div ref={host} class="editor-host" />
             </div>
             <div class="output-panel">
               <div class="output-toolbar">
-                <div class="target-tabs" role="tablist" aria-label="Output target">
-                  <For each={TARGETS}>
-                    {(which) => (
-                      <button
-                        type="button"
-                        role="tab"
-                        class={"target-tab" + (target() === which ? " active" : "")}
-                        aria-selected={target() === which ? "true" : "false"}
-                        onClick={() => switchTarget(which)}
-                      >
-                        {TARGET_LABEL[which]}
-                      </button>
-                    )}
-                  </For>
-                </div>
-                <div class="view-tabs" role="tablist" aria-label="Output view">
-                  <button
-                    type="button"
-                    role="tab"
-                    class={"view-tab" + (view() === "usage" ? " active" : "")}
-                    aria-selected={view() === "usage" ? "true" : "false"}
-                    title="How to call the exported functions and values from this target"
-                    onClick={() => switchView("usage")}
+                <label class="target-picker">
+                  <span class="toolbar-label">target</span>
+                  <select
+                    aria-label="Output target"
+                    value={target()}
+                    onChange={(event) => switchTarget(event.currentTarget.value)}
                   >
-                    Usage
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    class={"view-tab" + (view() === "package" ? " active" : "")}
-                    aria-selected={view() === "package" ? "true" : "false"}
-                    title="The generated package, including its runtime"
-                    onClick={() => switchView("package")}
-                  >
-                    Package
-                  </button>
-                </div>
+                    <For each={TARGETS}>
+                      {(which) => <option value={which}>{TARGET_LABEL[which]}</option>}
+                    </For>
+                  </select>
+                </label>
                 <span class="playground-status" aria-live="polite">{status()}</span>
               </div>
               <div class="output-body">
                 <div class="output-sidebar">
                   <p class="panel-label">
-                    {view() === "usage" ? "Usage" : "Generated"}
+                    Output
                     <Show when={response() && !response()!.ok && lastGood()}>
                       <span class="stale-output">last successful build</span>
                     </Show>
@@ -971,10 +859,8 @@ export default function Playground() {
                     fallback={
                       <p class="tree-empty">
                         {!response()
-                          ? "Compile to see this view."
-                          : view() === "usage"
-                            ? "No usage example for this target — examples are derived from `test` blocks."
-                            : "No generated files for this target."}
+                          ? "Compile to see the generated files."
+                          : "No output for this target."}
                       </p>
                     }
                   >
@@ -1034,9 +920,9 @@ export default function Playground() {
         </div>
       </div>
       <p class="playground-hint">
-        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <kbd>⌘S</kbd> share · <code>lt.toml</code>{" "}
-        sets <code>[build] out</code>; <code>[dependencies]</code> resolves{" "}
-        <code>path</code> entries from these files, not <code>git</code>.
+        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <code>lt.toml</code> sets{" "}
+        <code>[build] out</code>; <code>[dependencies]</code> resolves <code>path</code>{" "}
+        entries from these files, not <code>git</code>.
       </p>
     </div>
   );

@@ -212,8 +212,10 @@ name = "lt-wasm"
 version = "0.14.1"
 dependencies = [
  "console_error_panic_hook",
+ "lt-emit-c",
  "lt-emit-go",
  "lt-emit-py",
+ "lt-emit-rs",
  "lt-emit-ts",
  "lt-hir",
  "lt-ir",

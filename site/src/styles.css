@@ -1121,63 +1121,20 @@ kbd {
   border-color: var(--accent);
 }
 
-.catalog-group {
-  border-top: 1px solid var(--line);
-}
-
-.catalog-group summary {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  padding: 6px 8px;
-  cursor: pointer;
-  list-style: none;
-}
-
-.catalog-group summary::-webkit-details-marker {
-  display: none;
-}
-
-.catalog-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
 .catalog-spec {
+  margin-left: auto;
   font-family: var(--mono);
   font-size: 9px;
   color: var(--faint);
 }
 
-.catalog-case {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  padding: 3px 8px;
-  font-family: var(--mono);
-  font-size: 10.5px;
-  text-align: left;
-  cursor: pointer;
+.case-row {
+  padding-left: 14px;
 }
 
-.catalog-case:hover {
-  background: var(--surface);
-  color: var(--ink);
-}
-
-.catalog-case.active {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  color: var(--accent);
+.case-row .tree-name {
+  flex: 1;
+  white-space: nowrap;
 }
 
 .case-dots {
@@ -1203,12 +1160,6 @@ kbd {
 
 .case-dot.diag {
   border-radius: 1px;
-}
-
-.case-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .playground-meta {
@@ -1403,41 +1354,21 @@ kbd {
   background: var(--surface-2);
 }
 
-.target-tabs {
+.target-picker {
   display: flex;
-  gap: 3px;
+  align-items: center;
+  gap: 6px;
 }
 
-.view-tabs {
-  display: flex;
-  gap: 3px;
-  margin-left: 4px;
-  padding-left: 9px;
-  border-left: 1px solid var(--line);
-}
-
-.target-tab,
-.view-tab {
-  border: 0;
+.target-picker select {
+  border: 1px solid var(--line);
   border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  padding: 3px 8px;
+  background: var(--surface);
+  color: var(--ink);
+  padding: 3px 6px;
   font-family: var(--mono);
   font-size: 10.5px;
   cursor: pointer;
-}
-
-.target-tab:hover,
-.view-tab:hover {
-  color: var(--ink);
-}
-
-.target-tab.active,
-.view-tab.active {
-  background: var(--surface);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 .stale-output {
