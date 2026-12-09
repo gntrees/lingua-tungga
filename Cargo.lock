@@ -217,6 +217,7 @@ dependencies = [
  "lt-emit-ts",
  "lt-hir",
  "lt-ir",
+ "lt-pkg",
  "lt-syntax",
  "serde",
  "serde_json",

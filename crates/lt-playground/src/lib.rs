@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use lt_hir::{check_entries, MapLoader, Program};
 use lt_ir::lower_program;
 use lt_ir::usage_block;
+use lt_ir::{IrBlock, IrElse, IrExpr, IrLambdaBody, IrStmt};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -514,6 +515,32 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
                 id
             ));
         }
+        // The generated usage program is a replay of the test bodies, so an
+        // export no test mentions has no target-language example at all.
+        let mut used = BTreeSet::new();
+        for test in &module.tests {
+            collect_block(&test.body, &mut used);
+        }
+        for function in module
+            .functions
+            .iter()
+            .filter(|function| function.is_export)
+        {
+            if !used.contains(&function.name) {
+                return Err(format!(
+                    "{}: exported function `{}` is never called in a `test` block; add a call so the target-language usage example covers it",
+                    id, function.name
+                ));
+            }
+        }
+        for binding in module.bindings.iter().filter(|binding| binding.is_export) {
+            if !used.contains(&binding.name) {
+                return Err(format!(
+                    "{}: exported value `{}` is never used in a `test` block; add a call so the target-language usage example covers it",
+                    id, binding.name
+                ));
+            }
+        }
         usage.insert(
             "ts".to_string(),
             pick(lt_emit_ts::emit_usage(&ir), &format!("src/{stem}.usage.ts")).unwrap_or_default(),
@@ -576,6 +603,147 @@ fn module_names(program: &Program, stem: &str) -> Vec<String> {
 
 fn stems(dir: &str, stem: &str, ext: &str) -> String {
     format!("{dir}/{stem}.{ext}")
+}
+
+/// Names of package-level functions and bindings mentioned by a block.
+fn collect_block(block: &IrBlock, used: &mut BTreeSet<String>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { value, .. } => collect_expr(value, used),
+            IrStmt::Assign { value, .. } => collect_expr(value, used),
+            IrStmt::Return(value) => {
+                if let Some(value) = value {
+                    collect_expr(value, used);
+                }
+            }
+            IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { iter, body, .. } => {
+                collect_expr(iter, used);
+                collect_block(body, used);
+            }
+            IrStmt::While { cond, body } => {
+                collect_expr(cond, used);
+                collect_block(body, used);
+            }
+            IrStmt::Expr(expr) => collect_expr(expr, used),
+        }
+    }
+}
+
+fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
+    match expr {
+        IrExpr::Int(_) | IrExpr::Float(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::List { items, .. } => {
+            for item in items {
+                collect_expr(item, used);
+            }
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                collect_expr(key, used);
+                collect_expr(value, used);
+            }
+        }
+        IrExpr::OrdCmp { left, right, .. } => {
+            collect_expr(left, used);
+            collect_expr(right, used);
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            collect_expr(callee, used);
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => collect_expr(entries, used),
+        IrExpr::Json { args, .. } => {
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::EmptyCollection { .. } | IrExpr::Var(_) => {}
+        IrExpr::BindingRef { name, .. } => {
+            used.insert(name.clone());
+        }
+        IrExpr::Field { base, .. } => collect_expr(base, used),
+        IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => collect_expr(value, used),
+        IrExpr::StructNew { args, .. } => {
+            for (_, arg) in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::NewVariant { args, .. } => {
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::FnCall { name, args, .. } => {
+            used.insert(name.clone());
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::FnRef { name, .. } => {
+            used.insert(name.clone());
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            collect_expr(receiver, used);
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::Math { args, .. } => {
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::Expect { args, .. } => {
+            for arg in args {
+                collect_expr(arg, used);
+            }
+        }
+        IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
+            collect_expr(value, used)
+        }
+        IrExpr::Template { exprs, .. } => {
+            for expr in exprs {
+                collect_expr(expr, used);
+            }
+        }
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_expr(cond, used);
+            collect_block(then_block, used);
+            match else_branch {
+                Some(IrElse::Block(block)) => collect_block(block, used),
+                Some(IrElse::If(expr)) => collect_expr(expr, used),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr(scrutinee, used);
+            for arm in arms {
+                if let Some(guard) = &arm.guard {
+                    collect_expr(guard, used);
+                }
+                collect_block(&arm.body, used);
+            }
+        }
+        IrExpr::Bin { lhs, rhs, .. } => {
+            collect_expr(lhs, used);
+            collect_expr(rhs, used);
+        }
+        IrExpr::Un { value, .. } => collect_expr(value, used),
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => collect_expr(expr, used),
+            IrLambdaBody::Block(block) => collect_block(block, used),
+        },
+    }
 }
 
 fn pick(files: Vec<impl EmittedLike>, path: &str) -> Option<String> {

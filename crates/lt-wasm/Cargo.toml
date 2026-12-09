@@ -17,6 +17,7 @@ lt-ir = { path = "../lt-ir" }
 lt-emit-ts = { path = "../lt-emit-ts" }
 lt-emit-py = { path = "../lt-emit-py" }
 lt-emit-go = { path = "../lt-emit-go" }
+lt-pkg = { path = "../lt-pkg" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 wasm-bindgen = "0.2"

@@ -1408,7 +1408,16 @@ kbd {
   gap: 3px;
 }
 
-.target-tab {
+.view-tabs {
+  display: flex;
+  gap: 3px;
+  margin-left: 4px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+
+.target-tab,
+.view-tab {
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -1419,14 +1428,27 @@ kbd {
   cursor: pointer;
 }
 
-.target-tab:hover {
+.target-tab:hover,
+.view-tab:hover {
   color: var(--ink);
 }
 
-.target-tab.active {
+.target-tab.active,
+.view-tab.active {
   background: var(--surface);
   color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.stale-output {
+  margin-left: 6px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--warn, #d29922) 18%, transparent);
+  color: var(--warn, #d29922);
+  font-family: var(--mono);
+  font-size: 9px;
+  text-transform: none;
 }
 
 .playground-status {

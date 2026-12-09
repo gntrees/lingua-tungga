@@ -759,6 +759,9 @@ package app {
 External dependencies are declared in `lt.toml` at the project root:
 
 ```toml
+[build]
+out = "dist"
+
 [dependencies]
 acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2", root = "." }
 utils = { path = "../utils" }
@@ -769,8 +772,10 @@ utils = { path = "../utils" }
   commit. Branches are rejected.
 - `root` is optional (default `"."`): the subdirectory inside the checkout that becomes the
   dependency's package root and must contain that dependency's `lt.toml`.
-- The v1 manifest only contains `[dependencies]`; `[package]`, workspaces, and publishing metadata
-  are deferred.
+- `[build] out` is optional and relative to the project root; it sets the default output root
+  for `lt build`/`lt test`, and `--out` overrides it. Absolute paths and `..` are rejected.
+- Otherwise the v1 manifest only contains `[dependencies]`; `[package]`, workspaces, and publishing
+  metadata are deferred.
 - The project root = the nearest ancestor of the entry that has an `lt.toml`. Without `lt.toml`, only
   local imports are allowed.
 

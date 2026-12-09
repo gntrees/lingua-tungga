@@ -11,6 +11,10 @@ package question {
     Ok(value * 2)
   }
 
+  test "parses" {
+    expect.eq(number("7"), Ok(7))
+  }
+
   test "success" {
     expect.eq(double("21"), Ok(42))
   }

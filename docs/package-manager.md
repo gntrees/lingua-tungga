@@ -3,7 +3,7 @@
 The dependency, manifest, and lock design is in [`import-v3.md`](import-v3.md); package addressing is in [`import-v4.md`](import-v4.md). Summary:
 
 - External dependencies are declared in `lt.toml` (`[dependencies]`), not on
-  import lines. Imports name packages, not files: a local import names the
+  import lines. An optional `[build] out` sets the default output root. Imports name packages, not files: a local import names the
   package directly, and an external import adds `from "<key>"` (for example
   `import post { Post } from "blog"`).
 - v1 sources: git (`https`/`ssh`) and local paths. No registry.
