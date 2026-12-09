@@ -33,14 +33,9 @@ pub fn usage_block(module: &IrModule) -> Option<IrBlock> {
     let mut stmts = Vec::new();
     for test in &module.tests {
         for stmt in &test.body.stmts {
-            stmts.push(match stmt {
-                IrStmt::Expr(IrExpr::Expect { args, .. }) if !args.is_empty() => {
-                    IrStmt::Expr(IrExpr::Print {
-                        value: Box::new(args[0].clone()),
-                    })
-                }
-                other => other.clone(),
-            });
+            let mut stmt = stmt.clone();
+            rewrite_expect(&mut stmt);
+            stmts.push(stmt);
         }
     }
     if stmts.is_empty() {
@@ -50,6 +45,151 @@ pub fn usage_block(module: &IrModule) -> Option<IrBlock> {
         stmts,
         ty: lt_hir::Ty::Unit,
     })
+}
+
+/// Replace every `expect.*` with a print of its first argument, including
+/// expectations nested in matches, loops, and lambdas. A top-level rewrite is
+/// not enough: an expectation in a match arm would abort the example.
+fn rewrite_expect(stmt: &mut IrStmt) {
+    match stmt {
+        IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => rewrite_expr(value),
+        IrStmt::Return(Some(value)) | IrStmt::Expr(value) => rewrite_expr(value),
+        IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+        IrStmt::For { iter, body, .. } => {
+            rewrite_expr(iter);
+            rewrite_block(body);
+        }
+        IrStmt::While { cond, body } => {
+            rewrite_expr(cond);
+            rewrite_block(body);
+        }
+    }
+}
+
+fn rewrite_block(block: &mut IrBlock) {
+    for stmt in &mut block.stmts {
+        rewrite_expect(stmt);
+    }
+}
+
+fn rewrite_expr(expr: &mut IrExpr) {
+    if let IrExpr::Expect { args, .. } = expr {
+        if let Some(first) = args.first().cloned() {
+            let mut value = first;
+            rewrite_expr(&mut value);
+            *expr = IrExpr::Print {
+                value: Box::new(value),
+            };
+        }
+        return;
+    }
+    match expr {
+        IrExpr::Int(_) | IrExpr::Float(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::List { items, .. } => {
+            for item in items {
+                rewrite_expr(item);
+            }
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                rewrite_expr(key);
+                rewrite_expr(value);
+            }
+        }
+        IrExpr::OrdCmp { left, right, .. } => {
+            rewrite_expr(left);
+            rewrite_expr(right);
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            rewrite_expr(callee);
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => rewrite_expr(entries),
+        IrExpr::Json { args, .. } => {
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::EmptyCollection { .. } | IrExpr::Var(_) | IrExpr::BindingRef { .. } => {}
+        IrExpr::Field { base, .. } => rewrite_expr(base),
+        IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => rewrite_expr(value),
+        IrExpr::StructNew { args, .. } => {
+            for (_, arg) in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::NewVariant { args, .. } => {
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::FnCall { args, .. } => {
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::FnRef { .. } => {}
+        IrExpr::Builtin { receiver, args, .. } => {
+            rewrite_expr(receiver);
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::Math { args, .. } => {
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::Expect { args, .. } => {
+            for arg in args {
+                rewrite_expr(arg);
+            }
+        }
+        IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
+            rewrite_expr(value)
+        }
+        IrExpr::Template { exprs, .. } => {
+            for expr in exprs {
+                rewrite_expr(expr);
+            }
+        }
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            rewrite_expr(cond);
+            rewrite_block(then_block);
+            match else_branch {
+                Some(IrElse::Block(block)) => rewrite_block(block),
+                Some(IrElse::If(expr)) => rewrite_expr(expr),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            rewrite_expr(scrutinee);
+            for arm in arms {
+                if let Some(guard) = &mut arm.guard {
+                    rewrite_expr(guard);
+                }
+                rewrite_block(&mut arm.body);
+            }
+        }
+        IrExpr::Bin { lhs, rhs, .. } => {
+            rewrite_expr(lhs);
+            rewrite_expr(rhs);
+        }
+        IrExpr::Un { value, .. } => rewrite_expr(value),
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => rewrite_expr(expr),
+            IrLambdaBody::Block(block) => rewrite_block(block),
+        },
+    }
 }
 
 /// Does any module (other than the prelude itself) mention the prelude?

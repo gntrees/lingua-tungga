@@ -173,6 +173,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: false,
+        usage_mode: false,
     };
 
     let mut body = String::new();
@@ -227,6 +228,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: true,
+        usage_mode: false,
     };
 
     let mut body = String::new();
@@ -274,6 +276,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         scopes: Vec::new(),
         used: BTreeSet::new(),
         tests_mode: true,
+        usage_mode: true,
     };
 
     let block = lt_ir::usage_block(module)?;
@@ -286,6 +289,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
             ty: Ty::Unit,
         };
         offset = end;
+        body.push_str(&format!("  // {}\n", test.title.replace('\n', " ")));
         body.push_str("  {\n");
         emitter.push_scope();
         for line in emitter.block_lines(&test_block, 2, &Tail::Plain) {
@@ -301,12 +305,96 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         "import * as lt from \"{}\";\n",
         runtime_path(&module.name)
     ));
+    let has_aliases = module
+        .functions
+        .iter()
+        .any(|decl| decl.is_export && !decl.is_api)
+        || module.bindings.iter().any(|decl| decl.is_export)
+        || module
+            .structs
+            .iter()
+            .any(|decl| decl.is_export && !decl.is_api)
+        || module
+            .enums
+            .iter()
+            .any(|decl| decl.is_export && !decl.is_api);
+    if has_aliases {
+        emitter.used.insert(module.id);
+    }
     for id in &emitter.used {
         out.push_str(&format!(
             "import * as m{} from \"{}\";\n",
             id,
             module_import_path(&module.name, &program.names[*id])
         ));
+    }
+    let mut aliases = String::new();
+    let slug = emitter.package_slug(module.id);
+    for function in module
+        .functions
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        let old = format!("_lt_{}_{}", slug, camel(&function.name));
+        aliases.push_str(&format!(
+            "const {} = m{}.{};\n",
+            camel(&function.name),
+            module.id,
+            old
+        ));
+    }
+    for binding in module.bindings.iter().filter(|decl| decl.is_export) {
+        let old = format!("_lt_{}_{}", slug, camel(&binding.name));
+        aliases.push_str(&format!(
+            "const {} = m{}.{};\n",
+            camel(&binding.name),
+            module.id,
+            old
+        ));
+    }
+    for strukt in module
+        .structs
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        let old = format!("_lt_{}_{}", slug, strukt.name);
+        let generics = if strukt.generics.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", strukt.generics.join(", "))
+        };
+        aliases.push_str(&format!(
+            "const {0} = m{1}.{2};\n",
+            strukt.name, module.id, old
+        ));
+        aliases.push_str(&format!(
+            "type {0}{3} = m{1}.{2}{3};\n",
+            strukt.name, module.id, old, generics
+        ));
+    }
+    for enumeration in module
+        .enums
+        .iter()
+        .filter(|decl| decl.is_export && !decl.is_api)
+    {
+        let old = format!("_lt_{}_{}", slug, enumeration.name);
+        let generics = if enumeration.generics.is_empty() {
+            String::new()
+        } else {
+            format!("<{}>", enumeration.generics.join(", "))
+        };
+        aliases.push_str(&format!(
+            "const {0} = m{1}.{2};\n",
+            enumeration.name, module.id, old
+        ));
+        aliases.push_str(&format!(
+            "type {0}{3} = m{1}.{2}{3};\n",
+            enumeration.name, module.id, old, generics
+        ));
+    }
+    if !aliases.is_empty() {
+        out.push('\n');
+        out.push_str(&aliases);
     }
     out.push_str("\nfunction main(): void {\n");
     out.push_str(&body);
@@ -321,6 +409,8 @@ struct Emitter<'a> {
     scopes: Vec<std::collections::BTreeMap<String, String>>,
     used: BTreeSet<ModuleId>,
     tests_mode: bool,
+    /// Rendering the runnable usage example (not package or test output).
+    usage_mode: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -409,7 +499,11 @@ impl<'a> Emitter<'a> {
         if is_api {
             camel(name)
         } else if is_export {
-            format!("_lt_{}_{}", self.package_slug(module), camel(name))
+            if self.usage_mode && module == self.module.id {
+                camel(name)
+            } else {
+                format!("_lt_{}_{}", self.package_slug(module), camel(name))
+            }
         } else {
             format!("_{}", camel(name))
         }
@@ -441,6 +535,7 @@ impl<'a> Emitter<'a> {
             });
         match decl {
             Some((_, true)) | None => name.to_string(),
+            Some((true, false)) if self.usage_mode && module == self.module.id => name.to_string(),
             Some((true, false)) => {
                 format!("_lt_{}_{}", self.package_slug(module), name)
             }
@@ -464,6 +559,46 @@ impl<'a> Emitter<'a> {
     /// Is this module rendered with local names (not through an `mN` alias)?
     fn is_local(&self, module: ModuleId) -> bool {
         module == self.module.id && !self.tests_mode
+    }
+
+    /// A usage program aliases every exported non-api value of its own module,
+    /// so calls read like the source instead of `m0._lt_pkg_name`.
+    fn usage_value_local(&self, module: ModuleId, name: &str) -> bool {
+        if !self.usage_mode || module != self.module.id {
+            return false;
+        }
+        self.program.modules[module]
+            .functions
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| decl.is_export && !decl.is_api)
+            .or_else(|| {
+                self.program.modules[module]
+                    .bindings
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| decl.is_export)
+            })
+            .unwrap_or(false)
+    }
+
+    fn usage_type_local(&self, module: ModuleId, name: &str) -> bool {
+        if !self.usage_mode || module != self.module.id {
+            return false;
+        }
+        let decl = self.program.modules[module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| (decl.is_export, decl.is_api))
+            .or_else(|| {
+                self.program.modules[module]
+                    .enums
+                    .iter()
+                    .find(|decl| decl.name == name)
+                    .map(|decl| (decl.is_export, decl.is_api))
+            });
+        matches!(decl, Some((true, false)))
     }
 
     fn prelude_id(&self) -> ModuleId {
@@ -508,7 +643,9 @@ impl<'a> Emitter<'a> {
             Ty::Named(name, args) => {
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);
-                let base = if self.is_local(name.module) {
+                let base = if self.is_local(name.module)
+                    || self.usage_type_local(name.module, &name.name)
+                {
                     target
                 } else {
                     format!("m{}.{}", name.module, target)
@@ -536,7 +673,7 @@ impl<'a> Emitter<'a> {
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
         self.use_module(module);
         let target = self.type_target(module, name);
-        if self.is_local(module) {
+        if self.is_local(module) || self.usage_type_local(module, name) {
             target
         } else {
             format!("m{}.{}", module, target)
@@ -546,7 +683,7 @@ impl<'a> Emitter<'a> {
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
         self.use_module(module);
         let local = format!("{}.{variant}", self.type_target(module, enum_name));
-        if self.is_local(module) {
+        if self.is_local(module) || self.usage_type_local(module, enum_name) {
             local
         } else {
             format!("m{}.{}", module, local)
@@ -1227,7 +1364,9 @@ impl<'a> Emitter<'a> {
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.value_target(*module, name);
-                let code = if *module == self.module.id && !self.tests_mode {
+                let code = if self.usage_value_local(*module, name)
+                    || (*module == self.module.id && !self.tests_mode)
+                {
                     callee
                 } else {
                     self.use_module(*module);
@@ -1257,7 +1396,9 @@ impl<'a> Emitter<'a> {
             IrExpr::BindingRef { module, name, .. } => {
                 let exported = self.binding_exported(*module, name);
                 let rendered = self.value_name(*module, name, exported, false);
-                let code = if *module == self.module.id && !self.tests_mode {
+                let code = if self.usage_value_local(*module, name)
+                    || (*module == self.module.id && !self.tests_mode)
+                {
                     rendered
                 } else {
                     self.use_module(*module);
@@ -1545,7 +1686,9 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let callee = self.value_target(*module, name);
-                let target = if *module == self.module.id && !self.tests_mode {
+                let target = if self.usage_value_local(*module, name)
+                    || (*module == self.module.id && !self.tests_mode)
+                {
                     callee
                 } else {
                     self.use_module(*module);

@@ -386,13 +386,22 @@ export default function Playground() {
     return [...(base?.usage?.[which] ?? []), ...(base?.outputs?.[which] ?? [])];
   }
 
+  // Usage programs are examples, not build output: show them under their own
+  // root so `[build] out` never claims them.
+  function displayRoot(which: string, path: string) {
+    return isUsage(path)
+      ? `usage/${which}`
+      : `${currentResult()?.out || "out"}/${which}`;
+  }
+
   function displayPath(which: string, path: string) {
-    return `${currentResult()?.out || "out"}/${which}/${path}`;
+    return `${displayRoot(which, path)}/${path}`;
   }
 
   function rawPath(which: string, display: string) {
-    const prefix = `${currentResult()?.out || "out"}/${which}/`;
-    return display.startsWith(prefix) ? display.slice(prefix.length) : display;
+    const prefixes = [`usage/${which}/`, `${currentResult()?.out || "out"}/${which}/`];
+    const prefix = prefixes.find((candidate) => display.startsWith(candidate));
+    return prefix ? display.slice(prefix.length) : display;
   }
 
   function isUsage(path: string) {
