@@ -63,7 +63,7 @@ lt build -t rs src/money.lt --offline
 | Flag | Default | Meaning |
 |---|---|---|
 | `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
-| `--out` | `out` | output root; the target name is appended |
+| `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--offline` | off | forbid network access |
 
 `build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`.
@@ -86,7 +86,7 @@ lt test -t ts tests/*.lt --out out/conf --run
 | Flag | Default | Meaning |
 |---|---|---|
 | `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
-| `--out` | `out` | output root; the target name is appended |
+| `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
 | `--usage` | off | emit a calling example per package (TypeScript and Python) |
 | `--offline` | off | forbid network access |
@@ -160,6 +160,10 @@ Per-case status and usage output cover TypeScript, Python, and Go; `--usage` is
 managed-tier only. `evidence.json` also records the conformance counts for C and Rust,
 so the site reports the full five-target state. The site compiles sources itself with
 `lt-wasm`, so the corpus carries no generated code.
+
+In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
+displayed output root, and `[dependencies]` resolves `path` entries from the same file
+set. Git dependencies stay offline-only.
 
 ## Exit codes
 

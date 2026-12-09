@@ -1,14 +1,19 @@
 //! WebAssembly entry point for the Lingua Tungga compiler.
 //!
 //! The browser playground sends a source graph as JSON and receives
-//! diagnostics plus generated TypeScript, Python, and Go modules. Nothing in
-//! this crate touches the filesystem or the network: modules are resolved from
-//! an in-memory [`MapLoader`], so URL imports are rejected by the loader.
+//! diagnostics, generated TypeScript/Python/Go packages, and runnable
+//! target-language usage examples. Nothing in this crate touches the
+//! filesystem or the network: modules are resolved from an in-memory
+//! [`MapLoader`], an optional virtual `lt.toml` supplies `[build] out` and
+//! `path` dependencies, and URL imports are rejected.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use lt_hir::{check_entries, normalize, FileDiagnostic, MapLoader, ModuleId, Program};
+use lt_hir::{
+    check_entries, check_entries_with_dependencies, normalize, DependencyResolver, FileDiagnostic,
+    MapLoader, ModuleId, Program, ResolvedDependency,
+};
 use lt_ir::lower_program;
 use serde::{Deserialize, Serialize};
 
@@ -31,12 +36,18 @@ pub struct EmittedFile {
     pub contents: String,
 }
 
-/// The compiler response. `outputs` is empty when `ok` is false.
+/// The compiler response. `outputs` and `usage` are empty when `ok` is false.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct CompileResponse {
     pub ok: bool,
     pub diagnostics: Vec<Diagnostic>,
+    /// Generated package per target. Paths are relative to the target root.
     pub outputs: BTreeMap<String, Vec<EmittedFile>>,
+    /// Runnable "call it from the target language" example per target,
+    /// derived from the package's `test` statements.
+    pub usage: BTreeMap<String, Vec<EmittedFile>>,
+    /// Resolved `[build] out` from `lt.toml`, without the target segment.
+    pub out: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,9 +58,10 @@ pub struct CompileRequest {
 
 /// Compile a source graph and return a JSON [`CompileResponse`].
 ///
-/// `files_json` is a JSON object mapping relative paths to source text.
-/// `entry` names the file whose packages are the build roots. Local imports
-/// are resolved against that map; `https://` imports fail with a diagnostic.
+/// `files_json` is a JSON object mapping relative paths to source text. A
+/// virtual `lt.toml` at or above the entry is read for `[build] out` and
+/// `[dependencies]` (`path` only). Local imports are resolved against the map;
+/// `https://` and `git` imports fail with a diagnostic.
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen::prelude::wasm_bindgen)]
 pub fn compile(files_json: &str, entry: &str) -> String {
     let files: BTreeMap<String, String> = match serde_json::from_str(files_json) {
@@ -62,7 +74,7 @@ pub fn compile(files_json: &str, entry: &str) -> String {
     };
     serde_json::to_string(&compile_graph(request)).unwrap_or_else(|error| {
         format!(
-            "{{\"ok\":false,\"diagnostics\":[{{\"file\":\"\",\"line\":1,\"col\":1,\"end_line\":1,\"end_col\":1,\"message\":\"serialization failed: {}\",\"severity\":\"error\"}}],\"outputs\":{{}}}}",
+            "{{\"ok\":false,\"diagnostics\":[{{\"file\":\"\",\"line\":1,\"col\":1,\"end_line\":1,\"end_col\":1,\"message\":\"serialization failed: {}\",\"severity\":\"error\"}}],\"outputs\":{{}},\"usage\":{{}},\"out\":\"out\"}}",
             escape_json(&error.to_string())
         )
     })
@@ -74,6 +86,23 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     for (path, source) in &request.files {
         loader.add(path, source);
     }
+
+    let (manifest, manifest_root) = match manifest_for(&request) {
+        Ok(found) => found,
+        Err((key, message)) => {
+            return CompileResponse {
+                ok: false,
+                diagnostics: vec![plain_diagnostic(key, message)],
+                outputs: BTreeMap::new(),
+                usage: BTreeMap::new(),
+                out: "out".to_string(),
+            };
+        }
+    };
+    let out = manifest
+        .as_ref()
+        .and_then(|manifest| manifest.build.out.clone())
+        .unwrap_or_else(|| "out".to_string());
 
     // Diagnostics carry loader-normalized paths, but the editor keys files by
     // the request key, and files that fail to parse never become modules, so
@@ -90,12 +119,23 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
         .collect();
 
     let entry = PathBuf::from(&request.entry);
-    let checked = check_entries(&[entry], &mut loader);
+    let checked = match manifest {
+        Some(manifest) => {
+            let mut dependencies = MapDependencies {
+                manifest,
+                root: manifest_root,
+            };
+            check_entries_with_dependencies(&[entry], &mut loader, &mut dependencies)
+        }
+        None => check_entries(&[entry], &mut loader),
+    };
     if !checked.diagnostics.is_empty() {
         return CompileResponse {
             ok: false,
             diagnostics: collect_diagnostics(&checked.diagnostics, &sources),
             outputs: BTreeMap::new(),
+            usage: BTreeMap::new(),
+            out,
         };
     }
 
@@ -118,6 +158,8 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
                 })
                 .collect(),
             outputs: BTreeMap::new(),
+            usage: BTreeMap::new(),
+            out,
         };
     }
 
@@ -126,10 +168,105 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     outputs.insert("py".to_string(), emitted(lt_emit_py::emit_package(&ir)));
     outputs.insert("go".to_string(), emitted(lt_emit_go::emit_package(&ir)));
 
+    let mut usage = BTreeMap::new();
+    usage.insert("ts".to_string(), emitted(lt_emit_ts::emit_usage(&ir)));
+    usage.insert("py".to_string(), emitted(lt_emit_py::emit_usage(&ir)));
+    usage.insert("go".to_string(), emitted(lt_emit_go::emit_usage(&ir)));
+
     CompileResponse {
         ok: true,
         diagnostics: Vec::new(),
         outputs,
+        usage,
+        out,
+    }
+}
+
+/// The playground ships `lt.toml` as another virtual file. Like the CLI, the
+/// manifest is looked up from the entry's directory upwards; the virtual file
+/// map has no filesystem, so the search stops at the request root.
+fn manifest_for(
+    request: &CompileRequest,
+) -> Result<(Option<lt_pkg::Manifest>, PathBuf), (String, String)> {
+    let files: BTreeMap<PathBuf, (&str, &str)> = request
+        .files
+        .iter()
+        .map(|(key, source)| {
+            (
+                normalize(PathBuf::from(key)),
+                (key.as_str(), source.as_str()),
+            )
+        })
+        .collect();
+    let entry = normalize(PathBuf::from(&request.entry));
+    let mut dir = entry
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    loop {
+        let key = normalize(dir.join("lt.toml"));
+        if let Some((key, text)) = files.get(&key) {
+            return match lt_pkg::Manifest::parse(text) {
+                Ok(manifest) => Ok((Some(manifest), dir)),
+                Err(message) => Err(((*key).to_string(), message)),
+            };
+        }
+        if dir.as_os_str().is_empty() || dir == Path::new(".") {
+            break;
+        }
+        dir = dir
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from(""));
+    }
+    Ok((None, PathBuf::from(".")))
+}
+
+/// `[dependencies]` resolved against the same in-memory file map as the
+/// sources. Git dependencies have no checkout in the browser.
+struct MapDependencies {
+    manifest: lt_pkg::Manifest,
+    /// Directory that owns `lt.toml`; `[dependencies]` paths resolve from it.
+    root: PathBuf,
+}
+
+impl DependencyResolver for MapDependencies {
+    fn project_root(&mut self, _entry: &Path) -> Result<PathBuf, String> {
+        Ok(self.root.clone())
+    }
+
+    fn resolve(&mut self, from: &Path, key: &str) -> Result<ResolvedDependency, String> {
+        let spec = self
+            .manifest
+            .dependencies
+            .get(key)
+            .ok_or_else(|| format!("dependency `{key}` is not declared in lt.toml"))?;
+        if spec.git.is_some() {
+            return Err(format!(
+                "dependency `{key}` uses `git`; the playground only resolves `path` dependencies"
+            ));
+        }
+        let Some(path) = &spec.path else {
+            return Err(format!("dependency `{key}` needs `path`"));
+        };
+        let root = normalize(from.join(path));
+        Ok(ResolvedDependency {
+            key: key.to_string(),
+            source: format!("path:{}", root.display()),
+            root,
+        })
+    }
+}
+
+fn plain_diagnostic(file: String, message: String) -> Diagnostic {
+    Diagnostic {
+        file,
+        line: 1,
+        col: 1,
+        end_line: 1,
+        end_col: 1,
+        message,
+        severity: "error",
     }
 }
 
@@ -254,9 +391,12 @@ fn encode_error(message: String) -> String {
             severity: "error",
         }],
         outputs: BTreeMap::new(),
+        usage: BTreeMap::new(),
+        out: "out".to_string(),
     };
-    serde_json::to_string(&response)
-        .unwrap_or_else(|_| "{\"ok\":false,\"diagnostics\":[],\"outputs\":{}}".to_string())
+    serde_json::to_string(&response).unwrap_or_else(|_| {
+        "{\"ok\":false,\"diagnostics\":[],\"outputs\":{},\"usage\":{},\"out\":\"out\"}".to_string()
+    })
 }
 
 fn escape_json(value: &str) -> String {
@@ -303,6 +443,103 @@ mod tests {
                 .iter()
                 .any(|file| file.contents.to_lowercase().contains("double")));
         }
+    }
+
+    #[test]
+    fn reads_build_out_and_emits_usage() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "package main {\n  export fn double(n: Int) -> Int { n * 2 }\n  test \"doubles\" { expect.eq(double(2), 4) }\n}\n",
+                ),
+                ("lt.toml", "[build]\nout = \"dist\"\n"),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        assert_eq!(response.out, "dist");
+        let usage = response.usage.get("ts").expect("ts usage");
+        assert!(usage.iter().any(|file| file.path.ends_with(".usage.ts")));
+        assert!(usage.iter().any(|file| file.contents.contains("double")));
+    }
+
+    #[test]
+    fn reports_an_invalid_manifest_on_the_manifest_file() {
+        let response = compile_graph(request(
+            &[
+                ("main.lt", "package main { export fn f() -> Int { 1 } }\n"),
+                ("lt.toml", "[build]\nout = \"../escape\"\n"),
+            ],
+            "main.lt",
+        ));
+        assert!(!response.ok);
+        assert_eq!(response.diagnostics[0].file, "lt.toml");
+        assert!(response.diagnostics[0].message.contains("build.out"));
+    }
+
+    #[test]
+    fn resolves_a_path_dependency_from_the_file_map() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "package main {\n  import util from \"util\"\n  export fn run() -> Int { util.answer() }\n}\n",
+                ),
+                ("deps/util/util.lt", "package util {\n  export fn answer() -> Int { 42 }\n}\n"),
+                (
+                    "lt.toml",
+                    "[dependencies]\nutil = { path = \"deps/util\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let ts = response.outputs.get("ts").expect("ts");
+        assert!(ts.iter().any(|file| file.contents.contains("answer")));
+    }
+
+    #[test]
+    fn finds_the_manifest_above_a_nested_entry() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "src/main.lt",
+                    "package main {\n  import util from \"util\"\n  export fn run() -> Int { util.answer() }\n}\n",
+                ),
+                ("deps/util/util.lt", "package util {\n  export fn answer() -> Int { 42 }\n}\n"),
+                (
+                    "lt.toml",
+                    "[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
+                ),
+            ],
+            "src/main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        assert_eq!(response.out, "dist");
+    }
+
+    #[test]
+    fn rejects_a_git_dependency_in_the_playground() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "package main {\n  import util from \"util\"\n  export fn run() -> Int { util.answer() }\n}\n",
+                ),
+                ("lt.toml", "[dependencies]\nutil = { git = \"https://example.com/util\", version = \"1\" }\n"),
+            ],
+            "main.lt",
+        ));
+        assert!(!response.ok);
+        assert!(
+            response
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("path")),
+            "{:?}",
+            response.diagnostics
+        );
     }
 
     #[test]

@@ -44,9 +44,13 @@ Rules that matter here:
 - `export` makes a declaration part of the package API. Without it, the declaration is private.
 - Local imports name the package directly: `import money`.
 
-`lt.toml` starts empty and holds external dependencies:
+`lt.toml` starts empty and holds external dependencies. It can also set the default
+output root used by `lt build` and `lt test`:
 
 ```toml
+[build]
+out = "out"
+
 [dependencies]
 ```
 

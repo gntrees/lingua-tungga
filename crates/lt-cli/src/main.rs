@@ -442,6 +442,16 @@ fn emitted_files(
     Some(files)
 }
 
+/// Default output directory: `[build] out` from the owning `lt.toml`, else
+/// `out`. A `--out` flag overrides it at the call site.
+fn configured_out(manager: &Manager) -> PathBuf {
+    match manager.manifest.build.out.as_deref() {
+        Some(out) if manager.root == Path::new(".") => PathBuf::from(out),
+        Some(out) => manager.root.join(out),
+        None => PathBuf::from("out"),
+    }
+}
+
 fn prepare(
     entries: &[PathBuf],
     mode: Mode,
@@ -567,7 +577,7 @@ fn cmd_ir(args: &[String]) -> i32 {
 
 fn cmd_test(args: &[String]) -> i32 {
     let mut target = "ts".to_string();
-    let mut out_dir = PathBuf::from("out");
+    let mut out_dir: Option<PathBuf> = None;
     let mut run = false;
     let mut usage = false;
     let mut offline = false;
@@ -589,7 +599,7 @@ fn cmd_test(args: &[String]) -> i32 {
             "--out" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => out_dir = PathBuf::from(value),
+                    Some(value) => out_dir = Some(PathBuf::from(value)),
                     None => {
                         eprintln!("lt: `--out` needs a directory");
                         return 2;
@@ -621,7 +631,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (_checked, ir, _manager) = match prepare(&entries, Mode::Locked, offline) {
+    let (_checked, ir, manager) = match prepare(&entries, Mode::Locked, offline) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -633,6 +643,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 1;
     }
 
+    let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
     let Some(files) = emitted_files(&target, &ir, true, usage) else {
         eprintln!("lt: unknown target `{target}`");
@@ -923,7 +934,7 @@ fn is_package_name(name: &str) -> bool {
 
 fn cmd_build(args: &[String]) -> i32 {
     let mut target = "ts".to_string();
-    let mut out_dir = PathBuf::from("out");
+    let mut out_dir: Option<PathBuf> = None;
     let mut entry: Option<PathBuf> = None;
     let mut offline = false;
 
@@ -943,7 +954,7 @@ fn cmd_build(args: &[String]) -> i32 {
             "--out" => {
                 index += 1;
                 match args.get(index) {
-                    Some(value) => out_dir = PathBuf::from(value),
+                    Some(value) => out_dir = Some(PathBuf::from(value)),
                     None => {
                         eprintln!("lt: `--out` needs a directory");
                         return 2;
@@ -976,7 +987,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, ir, _manager) = match prepare(&[entry], Mode::Locked, offline) {
+    let (checked, ir, manager) = match prepare(&[entry], Mode::Locked, offline) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -987,6 +998,7 @@ fn cmd_build(args: &[String]) -> i32 {
     }
 
     // `build` emits no tests, so test-name collisions are not its concern.
+    let out_dir = out_dir.unwrap_or_else(|| configured_out(&manager));
     let out_dir = out_dir.join(&target);
     let Some(files) = emitted_files(&target, &ir, false, false) else {
         eprintln!("lt: unknown target `{target}`");

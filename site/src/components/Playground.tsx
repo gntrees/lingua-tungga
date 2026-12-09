@@ -33,6 +33,8 @@ type CompileResponse = {
   ok: boolean;
   diagnostics: Diagnostic[];
   outputs: Record<string, CompiledFile[]>;
+  usage: Record<string, CompiledFile[]>;
+  out: string;
 };
 
 type TreeItem = {
@@ -84,6 +86,33 @@ function fileLanguage(path: string): string {
   if (path.endsWith(".py")) return "python";
   if (path.endsWith(".go")) return "go";
   return "plaintext";
+}
+
+function sourceLanguage(path: string): string {
+  return path.endsWith(".lt") ? "lingua-tungga" : "plaintext";
+}
+
+const DEFAULT_MANIFEST = `[build]
+out = "out"
+
+[dependencies]
+`;
+
+const MANIFEST = "lt.toml";
+
+function withManifest(files: Record<string, string>): Record<string, string> {
+  return MANIFEST in files ? files : { ...files, [MANIFEST]: DEFAULT_MANIFEST };
+}
+
+function firstSource(files: Record<string, string>): string {
+  return Object.keys(files).find((path) => path !== MANIFEST) ?? MANIFEST;
+}
+
+/// `deps/util/util.lt` is allowed so `[dependencies]` path entries can be
+/// written in the playground; `..` and absolute paths are not.
+function validSourceName(name: string): boolean {
+  if (!name.endsWith(".lt") || name.startsWith("/") || name.includes("\\")) return false;
+  return name.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 function FileTree(props: {
@@ -149,7 +178,7 @@ const defaultSource = `package playground {
 }
 `;
 
-const defaultFiles = { "main.lt": defaultSource };
+const defaultFiles = withManifest({ "main.lt": defaultSource });
 
 function readInitial(): { files: Record<string, string>; entry: string; target: string } | null {
   try {
@@ -161,8 +190,8 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
       const state = JSON.parse(new TextDecoder().decode(bytes));
       if (state && typeof state.files === "object" && Object.keys(state.files).length) {
         return {
-          files: state.files,
-          entry: state.files[state.entry] ? state.entry : Object.keys(state.files)[0],
+          files: withManifest(state.files),
+          entry: state.files[state.entry] ? state.entry : firstSource(state.files),
           target: ["ts", "py", "go"].includes(state.target) ? state.target : "ts",
         };
       }
@@ -176,8 +205,8 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
       const state = JSON.parse(raw);
       if (state && typeof state.files === "object" && Object.keys(state.files).length) {
         return {
-          files: state.files,
-          entry: state.files[state.entry] ? state.entry : Object.keys(state.files)[0],
+          files: withManifest(state.files),
+          entry: state.files[state.entry] ? state.entry : firstSource(state.files),
           target: ["ts", "py", "go"].includes(state.target) ? state.target : "ts",
         };
       }
@@ -217,8 +246,12 @@ export default function Playground() {
   const [caseId, setCaseId] = createSignal("");
   const [query, setQuery] = createSignal("");
   const [response, setResponse] = createSignal<CompileResponse | null>(null);
+  // Last successful response: a broken edit must not blank the output that
+  // already explained the API.
+  const [lastGood, setLastGood] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
+  const [view, setView] = createSignal<"usage" | "package">("usage");
   let host: HTMLDivElement | undefined;
   let outputHost: HTMLDivElement | undefined;
   let searchHost: HTMLInputElement | undefined;
@@ -236,7 +269,7 @@ export default function Playground() {
     if (!model) {
       model = monaco.editor.createModel(
         source ?? files()[path] ?? "",
-        "lingua-tungga",
+        sourceLanguage(path),
         monaco.Uri.from({ scheme: "inmemory", path: `/${path}` }),
       );
       models.set(path, model);
@@ -277,8 +310,30 @@ export default function Playground() {
     return groups;
   }
 
+  function currentResult() {
+    const result = response();
+    return result?.ok ? result : lastGood();
+  }
+
+  function viewFiles(which = target(), kind = view()) {
+    return currentResult()?.[kind === "usage" ? "usage" : "outputs"]?.[which] ?? [];
+  }
+
   function outputFiles(which = target()) {
-    return response()?.outputs?.[which] ?? [];
+    return viewFiles(which);
+  }
+
+  function outputKey(which = target()) {
+    return `${view()}:${which}`;
+  }
+
+  function displayPath(which: string, path: string) {
+    return `${currentResult()?.out || "out"}/${which}/${path}`;
+  }
+
+  function rawPath(which: string, display: string) {
+    const prefix = `${currentResult()?.out || "out"}/${which}/`;
+    return display.startsWith(prefix) ? display.slice(prefix.length) : display;
   }
 
   function outputRank(file: CompiledFile) {
@@ -293,14 +348,14 @@ export default function Playground() {
     return [...files].sort((a, b) => outputRank(a) - outputRank(b) || a.path.localeCompare(b.path))[0]?.path;
   }
 
-  function outputModelFor(which: string, file: CompiledFile) {
-    const key = `${which}:${file.path}`;
+  function outputModelFor(which: string, kind: string, file: CompiledFile) {
+    const key = `${kind}:${which}:${file.path}`;
     let model = outputModels.get(key);
     if (!model) {
       model = monaco.editor.createModel(
         file.contents,
         fileLanguage(file.path),
-        monaco.Uri.from({ scheme: "output", path: `/${which}/${file.path}` }),
+        monaco.Uri.from({ scheme: "output", path: `/${kind}/${which}/${file.path}` }),
       );
       outputModels.set(key, model);
     } else if (model.getValue() !== file.contents) {
@@ -312,20 +367,22 @@ export default function Playground() {
   function showOutputFiles(which: string, files: CompiledFile[], path: string | undefined) {
     if (!outputEditor) return;
     const file = files.find((item) => item.path === path);
-    outputEditor.setModel(file ? outputModelFor(which, file) : null);
+    outputEditor.setModel(file ? outputModelFor(which, view(), file) : null);
     requestAnimationFrame(() => outputEditor?.layout());
   }
 
   // `result` is passed in: a compile response arrives before the reactive
   // `response()` read is safe, so callers must not rely on the signal here.
   function syncOutput(result: CompileResponse | null, which: string) {
-    const candidates = result?.outputs?.[which] ?? [];
+    const base = result?.ok ? result : lastGood();
+    const candidates = base?.[view() === "usage" ? "usage" : "outputs"]?.[which] ?? [];
+    const key = outputKey(which);
     const map = outputPath();
-    let path = map[which];
+    let path = map[key];
     if (!path || !candidates.some((file) => file.path === path)) {
       path = preferredOutput(candidates) ?? "";
     }
-    if (path !== map[which]) setOutputPath({ ...map, [which]: path });
+    if (path !== map[key]) setOutputPath({ ...map, [key]: path });
     showOutputFiles(which, candidates, path || undefined);
   }
 
@@ -333,9 +390,16 @@ export default function Playground() {
     syncOutput(response(), which);
   }
 
-  function pickOutput(path: string) {
-    setOutputPath({ ...outputPath(), [target()]: path });
+  function pickOutput(display: string) {
+    const path = rawPath(target(), display);
+    setOutputPath({ ...outputPath(), [outputKey()]: path });
     showOutputFiles(target(), outputFiles(target()), path);
+  }
+
+  function switchView(kind: "usage" | "package") {
+    if (kind === view()) return;
+    setView(kind);
+    syncOutput(response(), target());
   }
 
   // The signal update that records the picked output can lag the render that
@@ -343,7 +407,7 @@ export default function Playground() {
   // highlighted on the first compile too.
   function activeOutputPath() {
     const files = outputFiles();
-    const chosen = outputPath()[target()];
+    const chosen = outputPath()[outputKey()];
     if (chosen && files.some((file) => file.path === chosen)) return chosen;
     return preferredOutput(files) ?? "";
   }
@@ -405,8 +469,8 @@ export default function Playground() {
     if (!editor) return;
     const name = window.prompt("New file name", "extra.lt")?.trim();
     if (!name) return;
-    if (!/^[A-Za-z0-9_.-]+\.lt$/.test(name) || name in files()) {
-      setStatus("file names must be new and end in .lt");
+    if (!validSourceName(name) || name in files()) {
+      setStatus("file names must be new .lt paths without `..`");
       return;
     }
     const next = { ...files(), [active()]: editor.getValue(), [name]: "\n" };
@@ -420,10 +484,14 @@ export default function Playground() {
 
   function renameFile(path: string) {
     if (!editor) return;
+    if (path === MANIFEST) {
+      setStatus("lt.toml is the project manifest and keeps its name");
+      return;
+    }
     const name = window.prompt("File name", path)?.trim();
     if (!name || name === path) return;
-    if (!/^[A-Za-z0-9_.-]+\.lt$/.test(name) || name in files()) {
-      setStatus("file names must be new and end in .lt");
+    if (!validSourceName(name) || name in files()) {
+      setStatus("file names must be new .lt paths without `..`");
       return;
     }
     const source = path === active() ? editor.getValue() : files()[path];
@@ -446,6 +514,10 @@ export default function Playground() {
   function deleteFile() {
     if (!editor) return;
     const names = Object.keys(files());
+    if (active() === MANIFEST) {
+      setStatus("the manifest is always present");
+      return;
+    }
     if (names.length === 1 || active() === entry()) {
       setStatus(names.length === 1 ? "one file is required" : "switch entry before deleting it");
       return;
@@ -468,13 +540,16 @@ export default function Playground() {
     if (!item) return;
     setCaseId(id);
     disposeModels();
-    setFiles(item.files);
+    const caseFiles = withManifest(item.files);
+    setFiles(caseFiles);
     setOutputPath({});
     setResponse(null);
-    const nextEntry = item.files[item.entry] ? item.entry : Object.keys(item.files)[0];
+    setLastGood(null);
+    setView("usage");
+    const nextEntry = caseFiles[item.entry] ? item.entry : firstSource(caseFiles);
     setEntry(nextEntry);
     setActive(nextEntry);
-    for (const [path, source] of Object.entries(item.files)) modelFor(path, source);
+    for (const [path, source] of Object.entries(caseFiles)) modelFor(path, source);
     if (editor) {
       editor.setModel(modelFor(nextEntry));
       queueMicrotask(compileNow);
@@ -627,6 +702,8 @@ export default function Playground() {
           setStatus("compiler failed to load");
           const result: CompileResponse = {
             ok: false,
+            usage: {},
+            out: "out",
             diagnostics: [
               {
                 file: "",
@@ -645,6 +722,7 @@ export default function Playground() {
           return;
         }
         const result = JSON.parse(event.data.json) as CompileResponse;
+        if (result.ok) setLastGood(result);
         setResponse(result);
         applyMarkers(result);
         syncOutput(result, target());
@@ -790,7 +868,19 @@ export default function Playground() {
               </div>
               <div class="file-actions">
                 <Button class="button small" onClick={addFile}>New file</Button>
-                <Button class="button small" onClick={() => { setEntry(active()); queueMicrotask(compileNow); }}>Set entry</Button>
+                <Button
+                  class="button small"
+                  onClick={() => {
+                    if (active() === MANIFEST) {
+                      setStatus("lt.toml cannot be the entry");
+                      return;
+                    }
+                    setEntry(active());
+                    queueMicrotask(compileNow);
+                  }}
+                >
+                  Set entry
+                </Button>
                 <Button class="button small" onClick={deleteFile}>Delete</Button>
                 <Button class="button small" onClick={share}>Share</Button>
                 <a
@@ -844,22 +934,53 @@ export default function Playground() {
                     )}
                   </For>
                 </div>
+                <div class="view-tabs" role="tablist" aria-label="Output view">
+                  <button
+                    type="button"
+                    role="tab"
+                    class={"view-tab" + (view() === "usage" ? " active" : "")}
+                    aria-selected={view() === "usage" ? "true" : "false"}
+                    title="How to call the exported functions and values from this target"
+                    onClick={() => switchView("usage")}
+                  >
+                    Usage
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    class={"view-tab" + (view() === "package" ? " active" : "")}
+                    aria-selected={view() === "package" ? "true" : "false"}
+                    title="The generated package, including its runtime"
+                    onClick={() => switchView("package")}
+                  >
+                    Package
+                  </button>
+                </div>
                 <span class="playground-status" aria-live="polite">{status()}</span>
               </div>
               <div class="output-body">
                 <div class="output-sidebar">
-                  <p class="panel-label">Generated</p>
+                  <p class="panel-label">
+                    {view() === "usage" ? "Usage" : "Generated"}
+                    <Show when={response() && !response()!.ok && lastGood()}>
+                      <span class="stale-output">last successful build</span>
+                    </Show>
+                  </p>
                   <Show
                     when={outputFiles().length > 0}
                     fallback={
                       <p class="tree-empty">
-                        {response() ? "No generated files for this target." : "Compile to see generated files."}
+                        {!response()
+                          ? "Compile to see this view."
+                          : view() === "usage"
+                            ? "No usage example for this target — examples are derived from `test` blocks."
+                            : "No generated files for this target."}
                       </p>
                     }
                   >
                     <FileTree
-                      paths={outputFiles().map((file) => file.path)}
-                      active={activeOutputPath()}
+                      paths={outputFiles().map((file) => displayPath(target(), file.path))}
+                      active={activeOutputPath() ? displayPath(target(), activeOutputPath()) : ""}
                       onPick={pickOutput}
                     />
                   </Show>
@@ -913,8 +1034,9 @@ export default function Playground() {
         </div>
       </div>
       <p class="playground-hint">
-        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <kbd>⌘S</kbd> share · imports between
-        files work; external dependencies do not.
+        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <kbd>⌘S</kbd> share · <code>lt.toml</code>{" "}
+        sets <code>[build] out</code>; <code>[dependencies]</code> resolves{" "}
+        <code>path</code> entries from these files, not <code>git</code>.
       </p>
     </div>
   );
