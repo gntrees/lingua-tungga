@@ -167,11 +167,16 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     outputs.insert("ts".to_string(), emitted(lt_emit_ts::emit_package(&ir)));
     outputs.insert("py".to_string(), emitted(lt_emit_py::emit_package(&ir)));
     outputs.insert("go".to_string(), emitted(lt_emit_go::emit_package(&ir)));
+    outputs.insert("c".to_string(), emitted(lt_emit_c::emit_package(&ir)));
+    outputs.insert("rs".to_string(), emitted(lt_emit_rs::emit_package(&ir)));
 
     let mut usage = BTreeMap::new();
     usage.insert("ts".to_string(), emitted(lt_emit_ts::emit_usage(&ir)));
     usage.insert("py".to_string(), emitted(lt_emit_py::emit_usage(&ir)));
     usage.insert("go".to_string(), emitted(lt_emit_go::emit_usage(&ir)));
+    // C and Rust have no "call this from the host language" program yet.
+    usage.insert("c".to_string(), Vec::new());
+    usage.insert("rs".to_string(), Vec::new());
 
     CompileResponse {
         ok: true,
@@ -294,6 +299,24 @@ impl From<lt_emit_py::EmittedFile> for EmittedFile {
 
 impl From<lt_emit_go::EmittedFile> for EmittedFile {
     fn from(file: lt_emit_go::EmittedFile) -> Self {
+        Self {
+            path: file.path.to_string_lossy().into_owned(),
+            contents: file.contents,
+        }
+    }
+}
+
+impl From<lt_emit_c::EmittedFile> for EmittedFile {
+    fn from(file: lt_emit_c::EmittedFile) -> Self {
+        Self {
+            path: file.path.to_string_lossy().into_owned(),
+            contents: file.contents,
+        }
+    }
+}
+
+impl From<lt_emit_rs::EmittedFile> for EmittedFile {
+    fn from(file: lt_emit_rs::EmittedFile) -> Self {
         Self {
             path: file.path.to_string_lossy().into_owned(),
             contents: file.contents,
@@ -436,13 +459,14 @@ mod tests {
             "main.lt",
         ));
         assert!(response.ok, "{:?}", response.diagnostics);
-        for target in ["ts", "py", "go"] {
+        for target in ["ts", "py", "go", "c", "rs"] {
             let files = response.outputs.get(target).expect(target);
             assert!(!files.is_empty());
             assert!(files
                 .iter()
                 .any(|file| file.contents.to_lowercase().contains("double")));
         }
+        assert!(response.usage.get("c").expect("c usage").is_empty());
     }
 
     #[test]
