@@ -190,6 +190,19 @@ fn rejects_cases_that_export_nothing() {
 }
 
 #[test]
+fn rejects_a_usage_test_that_calls_a_private_declaration() {
+    let root = temp_root("privateusage");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "package ok {\n\n  fn hidden() -> Int {\n    1\n  }\n\n  export fn identity(n: Int) -> Int {\n    hidden() + n\n  }\n\n  test \"passes\" {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `hidden`"), "{error}");
+}
+
+#[test]
 fn refuses_features_without_cases() {
     let root = temp_root("coverage");
     fixture(&root);

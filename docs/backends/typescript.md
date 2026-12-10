@@ -22,9 +22,9 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | `enum` | a single identifier: `export type Enum` + `export const Enum`, variants called as `Enum.Variant(...)`; variant order & display live in the shared `Enum_variant` |
 | `struct` | `class` with `readonly` fields, object constructor `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; `embed` fields remain regular fields and widens to `users.tableInfo` |
 | package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for `export` without `api` |
-| private functions | `export function _name(...)` — still exported so test files can call them, but marked `_` as internal |
+| private functions | `function _name(...)` in `lt build`; the `lt test` tree adds `export` so the separate test files can call it |
 | `export` types without `api` | renamed to `_lt_<pkg>_<Name>`; only `api` keeps the stable name |
-| package bindings | `export const name: T = …` (private: `_name`) |
+| package bindings | `export const name: T = …` (private: `_name`, not exported by `lt build`) |
 | `package` | one module file: `src/<package>.ts` |
 | receiver functions | remain module functions; `p.len()` is lowered to `len(p)` |
 | `Display` | `lt.disp(value)`; the owning package's `to_string` is called by `__lt_to_string` |
@@ -51,6 +51,12 @@ out/ts/
 Cross-package imports use the namespace `m<id>` (`import * as m1 from "./user"`), so
 names never collide. The runtime alias is always `lt`, and a user declaration named `lt` is
 mangled to `lt_`.
+
+`lt build` emits `export` only for declarations that carry `export` in the source.
+Declarations without it stay module-local: no `import` can name them. `lt test` emits
+the same modules with `export` on every declaration, because generated tests live in
+`tests/<package>.test.ts` and the language allows tests to call private declarations.
+That test tree is an artifact, not the publishable package.
 
 ## Naming
 
