@@ -1,0 +1,46 @@
+package map_api {
+  export fn make(first_key: Str, first_value: Int, second_key: Str, second_value: Int) -> Map<Str, Int> {
+    let empty: Map<Str, Int> = map.empty()
+    empty.insert(second_key, second_value).insert(first_key, first_value)
+  }
+
+  export fn keys(m: Map<Str, Int>) -> List<Str> {
+    m.keys()
+  }
+
+  export fn values(m: Map<Str, Int>) -> List<Int> {
+    m.values()
+  }
+
+  export fn entries_text(m: Map<Str, Int>) -> List<Str> {
+    m.entries().map(fn(pair) => `${pair.first}=${pair.second}`)
+  }
+
+  export fn has_key(m: Map<Str, Int>, key: Str) -> Bool {
+    m.contains_key(key)
+  }
+
+  export fn without(m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
+    m.remove(key)
+  }
+
+  export fn length(m: Map<Str, Int>) -> Int {
+    m.len()
+  }
+
+  test "insert keeps keys sorted" {
+    let m = make("b", 2, "a", 1)
+    expect.eq(keys(m), ["a", "b"])
+    expect.eq(values(m), [1, 2])
+    expect.eq(length(m), 2)
+  }
+
+  test "entries and removal" {
+    let m = make("b", 2, "a", 1)
+    expect.eq(entries_text(m), ["a=1", "b=2"])
+    expect.true(has_key(m, "a"))
+    expect.false(has_key(m, "z"))
+    expect.eq(length(without(m, "a")), 1)
+    expect.eq(keys(without(m, "a")), ["b"])
+  }
+}

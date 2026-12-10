@@ -1,0 +1,3 @@
+title = "The four expectation forms"
+feature = "tests/expect"
+why = "Tests assert with `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`."

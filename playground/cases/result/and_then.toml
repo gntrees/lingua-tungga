@@ -1,0 +1,3 @@
+title = "Result.and_then chains fallible steps"
+feature = "result/and-then"
+why = "A fallible step runs only after success, and the first error short circuits the chain."

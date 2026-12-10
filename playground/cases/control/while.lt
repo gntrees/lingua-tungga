@@ -1,0 +1,50 @@
+package while_case {
+  export fn count_to(limit: Int) -> Int {
+    let mut index = 0
+    let mut total = 0
+    while index < limit {
+      total = total + index
+      index = index + 1
+    }
+    total
+  }
+
+  fn positive(n: Int) -> Bool {
+    n > 0
+  }
+
+  export fn steps_until_zero(start: Int) -> Int {
+    let mut n = start
+    let mut steps = 0
+    while positive(n) {
+      n = n - 2
+      steps = steps + 1
+    }
+    steps
+  }
+
+  export fn first_square_over(limit: Int) -> Int {
+    let mut n = 0
+    while n < 100 {
+      if n * n > limit {
+        break
+      }
+      n = n + 1
+    }
+    n
+  }
+
+  test "counter loop accumulates" {
+    expect.eq(count_to(4), 6)
+    expect.eq(count_to(0), 0)
+  }
+
+  test "condition function is re-evaluated" {
+    expect.eq(steps_until_zero(5), 3)
+    expect.eq(steps_until_zero(0), 0)
+  }
+
+  test "break leaves the while" {
+    expect.eq(first_square_over(10), 4)
+  }
+}

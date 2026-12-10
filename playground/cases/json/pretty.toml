@@ -1,0 +1,3 @@
+title = "json.pretty formats with an indent"
+feature = "json/pretty"
+why = "A parsed document can be printed compactly or with a chosen indentation."

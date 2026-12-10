@@ -1,0 +1,3 @@
+title = "ord.cmp returns Ordering"
+feature = "ord/cmp"
+why = "One comparison covers Int, Str, and struct values through the same Ordering result."

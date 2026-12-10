@@ -1,0 +1,5 @@
+title = "A List cannot cross the api boundary"
+feature = "diagnostics/strict"
+why = "Contract types must be runtime-free, so a List is rejected at the boundary."
+kind = "diagnostic"
+expect = "`api` types must be runtime-free"

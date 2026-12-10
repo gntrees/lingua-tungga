@@ -1,0 +1,3 @@
+title = "Lambdas capture values when created"
+feature = "functions/capture"
+why = "A lambda snapshots its environment at creation, so later mutation stays invisible even in nested and returned closures."

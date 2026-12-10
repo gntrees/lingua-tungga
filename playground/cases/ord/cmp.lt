@@ -1,0 +1,51 @@
+package ord_cmp {
+  export struct Size {
+    width: Int
+    height: Int
+  }
+
+  export fn ints(a: Int, b: Int) -> Str {
+    match ord.cmp(a, b) {
+      Ordering.Less => "less"
+      Ordering.Equal => "equal"
+      Ordering.Greater => "greater"
+    }
+  }
+
+  export fn texts(a: Str, b: Str) -> Str {
+    match ord.cmp(a, b) {
+      Ordering.Less => "less"
+      Ordering.Equal => "equal"
+      Ordering.Greater => "greater"
+    }
+  }
+
+  export fn sizes(a: Size, b: Size) -> Str {
+    match ord.cmp(a, b) {
+      Ordering.Less => "less"
+      Ordering.Equal => "equal"
+      Ordering.Greater => "greater"
+    }
+  }
+
+  test "orders ints" {
+    expect.eq(ints(1, 2), "less")
+    expect.eq(ints(2, 2), "equal")
+    expect.eq(ints(3, 2), "greater")
+  }
+
+  test "orders strings" {
+    expect.eq(texts("apple", "banana"), "less")
+    expect.eq(texts("same", "same"), "equal")
+    expect.eq(texts("zebra", "apple"), "greater")
+  }
+
+  test "orders structs by fields" {
+    let small = Size(width: 1, height: 2)
+    let same = Size(width: 1, height: 2)
+    let large = Size(width: 1, height: 3)
+    expect.eq(sizes(small, large), "less")
+    expect.eq(sizes(small, same), "equal")
+    expect.eq(sizes(large, small), "greater")
+  }
+}

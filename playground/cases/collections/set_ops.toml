@@ -1,0 +1,3 @@
+title = "Set union, intersect, and difference"
+feature = "collections/set-ops"
+why = "Set algebra returns fresh sorted sets, and a for loop visits each value once."

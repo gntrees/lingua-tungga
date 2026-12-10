@@ -1,0 +1,5 @@
+title = "Two structs with the same fields stay distinct"
+feature = "diagnostics/strict"
+why = "Nominal typing rejects returning a Price where a Cost is promised."
+kind = "diagnostic"
+expect = "expected `Cost` as the function result"

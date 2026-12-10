@@ -1,0 +1,3 @@
+title = "Map keys, values, entries, and removal"
+feature = "collections/map-api"
+why = "A Map iterates keys in sorted order and never mutates when a key is removed."

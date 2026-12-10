@@ -1,0 +1,3 @@
+title = "Struct patterns bind fields at let"
+feature = "bindings/destructuring"
+why = "A let pattern binds struct fields directly, renames them with `as`, and can rebind a nested struct."

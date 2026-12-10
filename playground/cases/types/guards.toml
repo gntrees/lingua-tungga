@@ -1,0 +1,3 @@
+title = "A guard refines a match arm"
+feature = "types/guards"
+why = "A guard runs after the payload binds and falls through to the next arm, so an unguarded arm still closes exhaustiveness."

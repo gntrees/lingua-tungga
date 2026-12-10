@@ -1,0 +1,28 @@
+package handle_case {
+  api handle Catalog
+
+  export api fn present(c: Option<Catalog>) -> Bool {
+    match c {
+      None => false
+      Some(_) => true
+    }
+  }
+
+  export api fn or_else(a: Option<Catalog>, b: Option<Catalog>) -> Option<Catalog> {
+    match a {
+      Some(_) => a
+      None => b
+    }
+  }
+
+  test "None is the empty handle" {
+    expect.eq(present(None), false)
+  }
+
+  test "a nullable handle round-trips as null" {
+    match or_else(None, None) {
+      None => expect.true(true)
+      Some(_) => expect.true(false)
+    }
+  }
+}

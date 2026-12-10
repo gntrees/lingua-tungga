@@ -1,0 +1,44 @@
+package result_and_then {
+  export fn halve(value: Result<Int, Str>) -> Result<Int, Str> {
+    value.and_then(fn(x) =>
+      if x % 2 == 0 {
+        Ok(x / 2)
+      } else {
+        Err("odd")
+      }
+    )
+  }
+
+  export fn status(value: Result<Int, Str>) -> Str {
+    if value.is_ok() {
+      "ok"
+    } else if value.is_err() {
+      "err"
+    } else {
+      "unknown"
+    }
+  }
+
+  export fn fallback(value: Result<Int, Str>) -> Int {
+    value.unwrap_or(0)
+  }
+
+  test "and_then continues from ok" {
+    expect.eq(halve(Ok(8)), Ok(4))
+  }
+
+  test "and_then short circuits an err" {
+    expect.eq(halve(Err("bad")), Err("bad"))
+  }
+
+  test "and_then turns ok into err" {
+    expect.eq(halve(Ok(7)), Err("odd"))
+  }
+
+  test "is_ok, is_err, and unwrap_or" {
+    expect.eq(status(Ok(2)), "ok")
+    expect.eq(status(Err("bad")), "err")
+    expect.eq(fallback(Ok(5)), 5)
+    expect.eq(fallback(Err("bad")), 0)
+  }
+}

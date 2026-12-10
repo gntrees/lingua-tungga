@@ -1,0 +1,5 @@
+package api_shape {
+  export api fn total(xs: List<Int>) -> Int {
+    xs.len()
+  }
+}

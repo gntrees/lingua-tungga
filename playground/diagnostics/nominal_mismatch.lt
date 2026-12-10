@@ -1,0 +1,13 @@
+package nominal_mismatch {
+  export struct Cost {
+    amount: Int
+  }
+
+  export struct Price {
+    amount: Int
+  }
+
+  export fn total(p: Price) -> Cost {
+    p
+  }
+}

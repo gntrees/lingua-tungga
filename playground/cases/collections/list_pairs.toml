@@ -1,0 +1,3 @@
+title = "enumerate and zip build pairs"
+feature = "collections/list-pairs"
+why = "Pairs expose `first` and `second`, and zip silently stops at the shorter list."

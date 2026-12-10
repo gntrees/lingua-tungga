@@ -1,0 +1,3 @@
+title = "while re-evaluates its condition"
+feature = "control/while"
+why = "Each pass re-checks the condition, so a loop can stop on its own or through `break`."

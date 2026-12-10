@@ -1,0 +1,22 @@
+package expect_case {
+  export fn clamp(n: Int) -> Int {
+    if n < 0 {
+      0
+    } else if n > 10 {
+      10
+    } else {
+      n
+    }
+  }
+
+  test "the four expectation forms" {
+    expect.eq(clamp(-3), 0)
+    expect.not_equal(clamp(4), 5)
+    expect.true(clamp(50) == 10)
+    expect.false(clamp(-1) == 1)
+  }
+
+  test "clamping keeps the bounds" {
+    expect.eq(clamp(7), 7)
+  }
+}

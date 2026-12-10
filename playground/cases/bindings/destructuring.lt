@@ -1,0 +1,33 @@
+package destructuring_case {
+  struct Point {
+    x: Int
+    y: Int
+  }
+
+  struct Inner {
+    value: Int
+  }
+
+  struct Outer {
+    inner: Inner
+    label: Str
+  }
+
+  export fn sum_coords(horizontal: Int, vertical: Int) -> Int {
+    let p = Point(x: horizontal, y: vertical)
+    let Point { x, y as py } = p
+    x + py
+  }
+
+  export fn nested_label(amount: Int) -> Str {
+    let outer = Outer(inner: Inner(value: amount), label: "box")
+    let Outer { inner, label } = outer
+    let Inner { value } = inner
+    `${label}:${value}`
+  }
+
+  test "renames fields and binds a nested struct" {
+    expect.eq(sum_coords(3, 4), 7)
+    expect.eq(nested_label(5), "box:5")
+  }
+}

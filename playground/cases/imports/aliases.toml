@@ -1,0 +1,3 @@
+title = "Aliases rename qualifiers and names"
+feature = "imports/aliases"
+why = "One `as` renames the package qualifier, and another renames an imported name."
