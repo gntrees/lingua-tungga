@@ -874,7 +874,9 @@ as normal flow.
   `Lt_<package>_<name>` for both non-api exports and private declarations, while Rust
   keeps ordinary Rust item names for non-api declarations and package-prefixed
   `extern "C"` symbols for `api`. Private declarations
-  use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). Generated
+  use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). In the
+  TypeScript `lt test` tree private declarations are exported so generated tests can call them;
+  `lt build` keeps them module-local. Generated
   Go helper types for `Option`/`Result` in contract positions are named from the package, never
   from a build-order index.
 - **Contract shape.** For an `api` declaration the emitted signature is runtime-free: scalars,

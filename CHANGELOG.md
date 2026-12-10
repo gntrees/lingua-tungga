@@ -11,6 +11,10 @@
 
 ### Changed
 
+- **TypeScript build output keeps private declarations module-local.** `lt build -t ts`
+  no longer writes `export` for declarations without `export`; `lt test` still exports
+  them in its test tree so generated tests can call private helpers.
+
 - **The contract modifier follows visibility: `export api`.** Every declaration
   spelling is now `export api fn`, `export api struct`, `export api enum`, and
   `export api handle`. The old `api export …` order is a syntax error whose

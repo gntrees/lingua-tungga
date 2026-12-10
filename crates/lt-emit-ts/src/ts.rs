@@ -165,7 +165,19 @@ struct Frag {
     code: String,
 }
 
-pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
+/// Which declarations carry `export` in the emitted module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// `lt build`: only declarations with `export` leave the module. Private
+    /// declarations stay module-local, so no consumer can name them.
+    Package,
+    /// `lt test`: every declaration is exported. Generated test files live in
+    /// another module and may call private declarations, which the language
+    /// allows. This output is a test artifact, never the publishable package.
+    Test,
+}
+
+pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibility) -> String {
     let mut emitter = Emitter {
         program,
         module,
@@ -174,6 +186,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         used: BTreeSet::new(),
         tests_mode: false,
         usage_mode: false,
+        visibility,
     };
 
     let mut body = String::new();
@@ -229,6 +242,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         used: BTreeSet::new(),
         tests_mode: true,
         usage_mode: false,
+        visibility: Visibility::Test,
     };
 
     let mut body = String::new();
@@ -277,6 +291,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         used: BTreeSet::new(),
         tests_mode: true,
         usage_mode: true,
+        visibility: Visibility::Test,
     };
 
     let block = lt_ir::usage_block(module)?;
@@ -411,10 +426,19 @@ struct Emitter<'a> {
     tests_mode: bool,
     /// Rendering the runnable usage example (not package or test output).
     usage_mode: bool,
+    visibility: Visibility,
 }
 
 impl<'a> Emitter<'a> {
     // ------------------------------------------------------------- helpers
+
+    fn export_prefix(&self, is_export: bool, is_api: bool) -> &'static str {
+        if is_export || is_api || self.visibility == Visibility::Test {
+            "export "
+        } else {
+            ""
+        }
+    }
 
     fn temp(&mut self, prefix: &str) -> String {
         self.temps += 1;
@@ -721,8 +745,9 @@ impl<'a> Emitter<'a> {
         // An enum with no variants has no values, so its type is `never`; an
         // empty union would not parse.
         if decl.variants.is_empty() {
+            let prefix = self.export_prefix(decl.is_export, decl.is_api);
             return format!(
-                "export type {target}{generics} = never;\n\nexport const {target} = {{}} as const;\n"
+                "{prefix}type {target}{generics} = never;\n\n{prefix}const {target} = {{}} as const;\n"
             );
         }
 
@@ -751,7 +776,10 @@ impl<'a> Emitter<'a> {
         }
         out.push_str("} as const;\n\n");
 
-        out.push_str(&format!("export type {target}{generics} =\n"));
+        out.push_str(&format!(
+            "{}type {target}{generics} =\n",
+            self.export_prefix(decl.is_export, decl.is_api)
+        ));
         for variant in &decl.variants {
             let payload: Vec<String> = variant.payload.iter().map(|ty| self.type_ref(ty)).collect();
             out.push_str(&format!(
@@ -764,7 +792,10 @@ impl<'a> Emitter<'a> {
 
         // One namespace per enum: `Shape.Circle(...)` instead of a module-level
         // `Shape_Circle(...)`, so every variant lives on the enum itself.
-        out.push_str(&format!("export const {target} = {{\n"));
+        out.push_str(&format!(
+            "{}const {target} = {{\n",
+            self.export_prefix(decl.is_export, decl.is_api)
+        ));
         for variant in &decl.variants {
             if variant.payload.is_empty() {
                 // A nullary variant carries no value, so it cannot be generic:
@@ -866,7 +897,10 @@ impl<'a> Emitter<'a> {
         let generic_names = class.generics.clone();
         let generics = Self::generics(&generic_names);
         let target = self.type_target(self.module.id, &class.name);
-        let mut out = format!("export class {target}{generics} {{\n");
+        let mut out = format!(
+            "{}class {target}{generics} {{\n",
+            self.export_prefix(class.is_export, class.is_api)
+        );
 
         for field in &class.fields {
             out.push_str(&format!(
@@ -1003,12 +1037,14 @@ impl<'a> Emitter<'a> {
             function.is_api,
         );
         let generics = Self::generics(&function.generics);
-        let mut out = format!(
-            "export function {}{}({}): {ret} {{\n",
+        let mut out = String::new();
+        out.push_str(&format!(
+            "{}function {}{}({}): {ret} {{\n",
+            self.export_prefix(function.is_export, function.is_api),
             name,
             generics,
             params.join(", ")
-        );
+        ));
         let tail = if matches!(function.ret, Ty::Unit) {
             Tail::Plain
         } else {
@@ -1032,7 +1068,8 @@ impl<'a> Emitter<'a> {
             out.push('\n');
         }
         out.push_str(&format!(
-            "export const {}: {} = {};\n",
+            "{}const {}: {} = {};\n",
+            self.export_prefix(binding.is_export, false),
             name,
             self.type_ref(&binding.ty),
             frag.code

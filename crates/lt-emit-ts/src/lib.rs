@@ -18,6 +18,19 @@ pub struct EmittedFile {
 
 /// Emit only the library package (no tests).
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_package_with(program, ts::Visibility::Package)
+}
+
+/// Emit the library plus generated tests. Private declarations are exported in
+/// this tree so the separate test files can call them; it is a test artifact,
+/// not the publishable package.
+pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
+    let mut files = emit_package_with(program, ts::Visibility::Test);
+    files.extend(emit_tests(program));
+    files
+}
+
+fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<EmittedFile> {
     let mut files = vec![
         EmittedFile {
             path: PathBuf::from("_lingua_rt.ts"),
@@ -40,7 +53,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         }
         files.push(EmittedFile {
             path: PathBuf::from(format!("src/{}.ts", module.name)),
-            contents: ts::emit_module(program, module),
+            contents: ts::emit_module(program, module, visibility),
         });
     }
 
@@ -61,13 +74,6 @@ pub fn emit_tests(program: &IrProgram) -> Vec<EmittedFile> {
             });
         }
     }
-    files
-}
-
-/// Library package plus generated tests.
-pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
-    let mut files = emit_package(program);
-    files.extend(emit_tests(program));
     files
 }
 

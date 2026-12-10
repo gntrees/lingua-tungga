@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use lt_emit_ts::{emit_package, EmittedFile};
+use lt_emit_ts::{emit_package, emit_package_with_tests, EmittedFile};
 use lt_hir::{check_entries, MapLoader};
-use lt_ir::lower_program;
+use lt_ir::{lower_program, IrProgram};
 
-fn emit(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
+fn lower(files: &[(&str, &str)], entry: &str) -> IrProgram {
     let mut loader = MapLoader::new();
     for (path, source) in files {
         loader.add(path, source);
@@ -21,7 +21,15 @@ fn emit(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
 
     let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
     assert!(diagnostics.is_empty(), "lowering errors: {diagnostics:#?}");
-    emit_package(&ir)
+    ir
+}
+
+fn emit(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
+    emit_package(&lower(files, entry))
+}
+
+fn emit_with_tests(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
+    emit_package_with_tests(&lower(files, entry))
 }
 
 fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
@@ -418,12 +426,63 @@ package names {
     assert!(module.contains("(_foo: bigint, __foo: bigint)"), "{module}");
     assert!(module.contains("const a_1: bigint = 1n;"), "{module}");
     assert!(module.contains("const a1: bigint = 2n;"), "{module}");
+    assert!(module.contains("function _foo(): bigint"), "{module}");
+    assert!(!module.contains("export function _foo"), "{module}");
+    assert!(module.contains("const _foo_: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _foo_"), "{module}");
+}
+
+#[test]
+fn build_hides_private_declarations_and_test_output_exports_them() {
+    let source = r#"
+package priv {
+  struct Point {
+    x: Int
+  }
+
+  enum Kind {
+    A
+  }
+
+  fn helper() -> Int {
+    1
+  }
+
+  let secret: Int = 2
+
+  export fn total(p: Point, k: Kind) -> Int {
+    helper() + secret + p.x
+  }
+
+  test "total" {
+    expect.eq(total(Point(x: 1), Kind.A), 4)
+  }
+}
+"#;
+    let build = emit(&[("priv.lt", source)], "priv.lt");
+    let module = find(&build, "src/priv.ts");
+    assert!(module.contains("class Point {"), "{module}");
+    assert!(!module.contains("export class Point"), "{module}");
+    assert!(module.contains("type Kind ="), "{module}");
+    assert!(!module.contains("export type Kind"), "{module}");
+    assert!(module.contains("const Kind = {"), "{module}");
+    assert!(!module.contains("export const Kind"), "{module}");
+    assert!(module.contains("function _helper(): bigint"), "{module}");
+    assert!(!module.contains("export function _helper"), "{module}");
+    assert!(module.contains("const _secret: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _secret"), "{module}");
+
+    let test = emit_with_tests(&[("priv.lt", source)], "priv.lt");
+    let module = find(&test, "src/priv.ts");
+    assert!(module.contains("export class Point {"), "{module}");
+    assert!(module.contains("export type Kind ="), "{module}");
+    assert!(module.contains("export const Kind = {"), "{module}");
     assert!(
-        module.contains("export function _foo(): bigint"),
+        module.contains("export function _helper(): bigint"),
         "{module}"
     );
     assert!(
-        module.contains("export const _foo_: bigint = 2n;"),
+        module.contains("export const _secret: bigint = 2n;"),
         "{module}"
     );
 }

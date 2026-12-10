@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use lt_hir::{check_entries, MapLoader, Program};
 use lt_ir::lower_program;
 use lt_ir::usage_block;
-use lt_ir::{IrBlock, IrElse, IrExpr, IrLambdaBody, IrStmt};
+use lt_ir::{IrBlock, IrElse, IrExpr, IrLambdaBody, IrStmt, VariantRef};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -515,6 +515,17 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
                 id
             ));
         }
+        // Usage examples run against the published package, where private
+        // declarations are not exported. A test that calls one cannot appear in
+        // a runnable example; reject the case instead of emitting broken code.
+        for test in &module.tests {
+            if let Some(name) = private_usage_ref(module, &test.body) {
+                return Err(format!(
+                    "{}: test `{}` uses private `{}`; usage examples must only use `export` declarations",
+                    id, test.title, name
+                ));
+            }
+        }
         // The generated usage program is a replay of the test bodies, so an
         // export no test mentions has no target-language example at all.
         let mut used = BTreeSet::new();
@@ -742,6 +753,184 @@ fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
         IrExpr::Lambda { body, .. } => match body {
             IrLambdaBody::Expr(expr) => collect_expr(expr, used),
             IrLambdaBody::Block(block) => collect_block(block, used),
+        },
+    }
+}
+
+/// The first private declaration a test body references, if any. Usage examples
+/// are emitted against the published package (private declarations hidden), so
+/// such a test cannot produce a runnable calling example.
+fn private_usage_ref(module: &lt_ir::IrModule, block: &IrBlock) -> Option<String> {
+    block.stmts.iter().find_map(|stmt| match stmt {
+        IrStmt::Let { value, .. } | IrStmt::Assign { value, .. } => {
+            private_usage_expr(module, value)
+        }
+        IrStmt::Return(value) => value
+            .as_ref()
+            .and_then(|value| private_usage_expr(module, value)),
+        IrStmt::Break | IrStmt::Continue => None,
+        IrStmt::For { iter, body, .. } => {
+            private_usage_expr(module, iter).or_else(|| private_usage_ref(module, body))
+        }
+        IrStmt::While { cond, body } => {
+            private_usage_expr(module, cond).or_else(|| private_usage_ref(module, body))
+        }
+        IrStmt::Expr(expr) => private_usage_expr(module, expr),
+    })
+}
+
+fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String> {
+    fn value(module: &lt_ir::IrModule, name: &str) -> Option<String> {
+        let private = module
+            .functions
+            .iter()
+            .any(|decl| decl.name == name && !decl.is_export && !decl.is_api)
+            || module
+                .bindings
+                .iter()
+                .any(|decl| decl.name == name && !decl.is_export);
+        private.then(|| name.to_string())
+    }
+
+    fn kind(module: &lt_ir::IrModule, name: &str) -> Option<String> {
+        let private = module
+            .structs
+            .iter()
+            .any(|decl| decl.name == name && !decl.is_export && !decl.is_api)
+            || module
+                .enums
+                .iter()
+                .any(|decl| decl.name == name && !decl.is_export && !decl.is_api);
+        private.then(|| name.to_string())
+    }
+
+    match expr {
+        IrExpr::Int(_)
+        | IrExpr::Float(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_)
+        | IrExpr::EmptyCollection { .. }
+        | IrExpr::Var(_) => None,
+        IrExpr::List { items, .. } => items
+            .iter()
+            .find_map(|item| private_usage_expr(module, item)),
+        IrExpr::DictLit { entries, .. } => entries.iter().find_map(|(key, value)| {
+            private_usage_expr(module, key).or_else(|| private_usage_expr(module, value))
+        }),
+        IrExpr::OrdCmp { left, right, .. } => {
+            private_usage_expr(module, left).or_else(|| private_usage_expr(module, right))
+        }
+        IrExpr::CallValue { callee, args, .. } => private_usage_expr(module, callee)
+            .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
+        IrExpr::MapFrom { entries, .. } => private_usage_expr(module, entries),
+        IrExpr::Json { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
+        IrExpr::BindingRef {
+            module: target,
+            name,
+            ..
+        } => {
+            if *target == module.id {
+                if let Some(found) = value(module, name) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        IrExpr::Field { base, .. } => private_usage_expr(module, base),
+        IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => {
+            private_usage_expr(module, value)
+        }
+        IrExpr::StructNew {
+            module: target,
+            strukt,
+            args,
+            ..
+        } => {
+            if *target == module.id {
+                if let Some(found) = kind(module, strukt) {
+                    return Some(found);
+                }
+            }
+            args.iter()
+                .find_map(|(_, arg)| private_usage_expr(module, arg))
+        }
+        IrExpr::NewVariant { target, args, .. } => {
+            if let VariantRef::Enum {
+                module: target,
+                name,
+            } = target
+            {
+                if *target == module.id {
+                    if let Some(found) = kind(module, name) {
+                        return Some(found);
+                    }
+                }
+            }
+            args.iter().find_map(|arg| private_usage_expr(module, arg))
+        }
+        IrExpr::FnCall {
+            module: target,
+            name,
+            args,
+            ..
+        } => {
+            if *target == module.id {
+                if let Some(found) = value(module, name) {
+                    return Some(found);
+                }
+            }
+            args.iter().find_map(|arg| private_usage_expr(module, arg))
+        }
+        IrExpr::FnRef {
+            module: target,
+            name,
+            ..
+        } => {
+            if *target == module.id {
+                value(module, name)
+            } else {
+                None
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => private_usage_expr(module, receiver)
+            .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
+        IrExpr::Math { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
+        IrExpr::Expect { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
+        IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
+            private_usage_expr(module, value)
+        }
+        IrExpr::Template { exprs, .. } => exprs
+            .iter()
+            .find_map(|expr| private_usage_expr(module, expr)),
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => private_usage_expr(module, cond)
+            .or_else(|| private_usage_ref(module, then_block))
+            .or_else(|| match else_branch {
+                Some(IrElse::Block(block)) => private_usage_ref(module, block),
+                Some(IrElse::If(expr)) => private_usage_expr(module, expr),
+                None => None,
+            }),
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => private_usage_expr(module, scrutinee).or_else(|| {
+            arms.iter().find_map(|arm| {
+                arm.guard
+                    .as_ref()
+                    .and_then(|guard| private_usage_expr(module, guard))
+                    .or_else(|| private_usage_ref(module, &arm.body))
+            })
+        }),
+        IrExpr::Bin { lhs, rhs, .. } => {
+            private_usage_expr(module, lhs).or_else(|| private_usage_expr(module, rhs))
+        }
+        IrExpr::Un { value, .. } => private_usage_expr(module, value),
+        IrExpr::Lambda { body, .. } => match body {
+            IrLambdaBody::Expr(expr) => private_usage_expr(module, expr),
+            IrLambdaBody::Block(block) => private_usage_ref(module, block),
         },
     }
 }
