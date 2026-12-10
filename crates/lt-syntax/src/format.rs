@@ -672,11 +672,11 @@ impl Formatter<'_> {
 
     fn struct_text(&self, decl: &StructDecl, indent: usize) -> String {
         let mut head = String::new();
-        if decl.is_api {
-            head.push_str("api ");
-        }
         if decl.is_export {
             head.push_str("export ");
+        }
+        if decl.is_api {
+            head.push_str("api ");
         }
         if decl.is_handle {
             head.push_str("handle ");
@@ -708,11 +708,11 @@ impl Formatter<'_> {
 
     fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
         let mut out = String::new();
-        if decl.is_api {
-            out.push_str("api ");
-        }
         if decl.is_export {
             out.push_str("export ");
+        }
+        if decl.is_api {
+            out.push_str("api ");
         }
         out.push_str("fn ");
         out.push_str(&decl.name);
@@ -778,11 +778,11 @@ impl Formatter<'_> {
 
     fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
         let mut head = String::new();
-        if decl.is_api {
-            head.push_str("api ");
-        }
         if decl.is_export {
             head.push_str("export ");
+        }
+        if decl.is_api {
+            head.push_str("api ");
         }
         head.push_str("enum ");
         head.push_str(&decl.name);

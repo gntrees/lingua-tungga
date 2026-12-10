@@ -1747,7 +1747,7 @@ api enum Genre {
   Reference(Int)
 }
 
-api export fn parse(s: Str) -> Option<Book> {
+export api fn parse(s: Str) -> Option<Book> {
   None
 }
 

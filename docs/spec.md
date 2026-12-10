@@ -461,7 +461,7 @@ package money {
 orthogonal to `export`:
 
 ```lt
-api export fn parse(s: Str) -> Option<Book>   // contract + importable from LT
+export api fn parse(s: Str) -> Option<Book>   // contract + importable from LT
 api fn encode(b: Book) -> Str                 // contract, LT-private
 export fn helper() -> Int                     // LT-only, not contract
 fn scratch()                                  // private to the package

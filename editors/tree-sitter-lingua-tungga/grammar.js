@@ -67,8 +67,8 @@ module.exports = grammar({
 
     struct_declaration: ($) =>
       seq(
-        optional("api"),
         optional("export"),
+        optional("api"),
         "struct",
         $.identifier,
         optional($.generics),
@@ -85,8 +85,8 @@ module.exports = grammar({
 
     enum_declaration: ($) =>
       seq(
-        optional("api"),
         optional("export"),
+        optional("api"),
         "enum",
         $.identifier,
         optional($.generics),
@@ -99,8 +99,8 @@ module.exports = grammar({
 
     function_declaration: ($) =>
       seq(
-        optional("api"),
         optional("export"),
+        optional("api"),
         "fn",
         $.identifier,
         optional($.generics),

@@ -618,13 +618,16 @@ impl<'a> Parser<'a> {
 
     fn parse_package_item(&mut self) -> Option<PackageItem> {
         let start = self.peek().span.start;
+        // canonical order only: `export api`
+        let mut is_export = self.eat(&TokenKind::Export).is_some();
         let is_api = self.eat(&TokenKind::Api).is_some();
         if is_api && self.at(&TokenKind::Export) {
-            // canonical order only: `api export`
+            self.error_here("`export` comes before `api`: write `export api fn …`");
+            self.bump();
+            is_export = true;
         }
-        let is_export = self.eat(&TokenKind::Export).is_some();
         if is_api && self.at(&TokenKind::Api) {
-            self.error_here("`api` must be written once, before `export`: `api export fn …`");
+            self.error_here("`api` must be written once, after `export`: `export api fn …`");
             self.bump();
         }
 

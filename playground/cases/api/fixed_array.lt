@@ -3,15 +3,15 @@ package api_array {
     cells: Int[2]
   }
 
-  api export fn make(a: Int, b: Int) -> Grid {
+  export api fn make(a: Int, b: Int) -> Grid {
     Grid(cells: [a, b])
   }
 
-  api export fn first(g: Grid) -> Option<Int> {
+  export api fn first(g: Grid) -> Option<Int> {
     g.cells[0]
   }
 
-  api export fn last(g: Grid) -> Option<Int> {
+  export api fn last(g: Grid) -> Option<Int> {
     g.cells[1]
   }
 
