@@ -5,15 +5,15 @@ package api_fn_ptr {
     maybe: Option<fn(Int) -> Int>
   }
 
-  api export fn add(a: Int, b: Int) -> Int {
+  export api fn add(a: Int, b: Int) -> Int {
     a + b
   }
 
-  api export fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
+  export api fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
-  api export fn call(h: Handler, x: Int) -> Int {
+  export api fn call(h: Handler, x: Int) -> Int {
     h.run(h.tag, x)
   }
 

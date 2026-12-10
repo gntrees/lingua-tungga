@@ -459,11 +459,11 @@ fn function_types_keep_their_arrow() {
 }
 
 #[test]
-fn formats_api_before_export() {
-    let src = "package a {\napi export fn f(x: Int) -> Int { x }\napi struct S {\n  n: Int\n}\n}\n";
+fn formats_export_before_api() {
+    let src = "package a {\nexport api fn f(x: Int) -> Int { x }\napi struct S {\n  n: Int\n}\n}\n";
     let expected = "\
 package a {
-  api export fn f(x: Int) -> Int {
+  export api fn f(x: Int) -> Int {
     x
   }
 
@@ -477,8 +477,8 @@ package a {
 }
 
 #[test]
-fn export_api_is_a_syntax_error() {
-    let out = parse("package a {\nexport api fn f() -> Int { 1 }\n}\n");
+fn api_export_is_a_syntax_error() {
+    let out = parse("package a {\napi export fn f() -> Int { 1 }\n}\n");
     assert!(!out.diagnostics.is_empty());
 }
 

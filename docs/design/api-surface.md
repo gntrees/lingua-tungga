@@ -39,7 +39,7 @@ job — visibility between LT packages.
 The axes are independent:
 
 ```lt
-api export fn parse(s: Str) -> Option<Book>   // contract + importable from LT
+export api fn parse(s: Str) -> Option<Book>   // contract + importable from LT
 api fn encode(b: Book) -> Str                 // contract, LT-private (target entry point)
 export fn helper(b: Book) -> Int              // LT-only, not contract
 fn scratch()                                  // private to the package
@@ -52,7 +52,7 @@ fields cannot satisfy `ApiTy` simply cannot be `api`.
 non-literal initializer cannot be expressed in a C header without an init
 function, and an init function is runtime.
 
-`api` composes only with `struct`, `enum`, and `fn`. `api export import` does
+`api` composes only with `struct`, `enum`, and `fn`. `export api import` does
 not exist: a facade package cannot re-export contract items; consumers import
 the owning package.
 
@@ -118,7 +118,7 @@ function pointer (`Ty::FnPtr`), not a closure:
 
 | Declaration | Name in output | In surface manifest |
 |---|---|---|
-| `api export` | stable (`describe`, `Describe`) | yes |
+| `export api` | stable (`describe`, `Describe`) | yes |
 | `api` | stable | yes |
 | `export` | mangled: `_lt_<pkg>_<name>` (TS/Py), `Lt_<Pkg><Name>` (Go) | no (ABI-internal) |
 | private | mangled as today | no |
@@ -180,9 +180,9 @@ P0 — syntax, checker rules, manifest, failing snapshot (done):
 2. `is_api: bool` beside `is_export` in `StructDecl`, `EnumDecl`, `FnDecl`
    ([ast.rs](../../crates/lt-syntax/src/ast.rs)), then `HirDecl`/`DeclInfo` and
    the IR decls.
-3. Parser: `eat(Api)` before `eat(Export)` in `parse_package_item`; `api` on a
+3. Parser: `eat(Export)` before `eat(Api)` in `parse_package_item`; `api` on a
    `let` or `test` is an error naming the allowed items.
-4. Formatter: `api export` in that order, one canonical spelling.
+4. Formatter: `export api` in that order, one canonical spelling.
 5. Checker pass: collect `api` declarations, propagate "must be api" through
    field and payload types, then reject non-`ApiTy` leaves, generics, and
    recursion (type-graph cycle detection). One error type, one message.
@@ -215,7 +215,7 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 
 ## Deferred
 
-- **`api export import`**: facade packages for the contract.
+- **`export api import`**: facade packages for the contract.
 - **FFI profile**: a stricter subset (`Int`/`Float`/`Bool` and structs of them)
   for consumers that need trivially copyable layout. Separate profile, not the
   default contract.

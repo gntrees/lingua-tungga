@@ -11,6 +11,11 @@
 
 ### Changed
 
+- **The contract modifier follows visibility: `export api`.** Every declaration
+  spelling is now `export api fn`, `export api struct`, `export api enum`, and
+  `export api handle`. The old `api export …` order is a syntax error whose
+  diagnostic names the canonical spelling.
+
 - **The playground lives only on the docs site.** `lt playground` now writes
   `out/corpus.json` — case sources, feature coverage, per-target status, and recorded
   stdout — instead of a static `out/playground/index.html`. The site renders the case
