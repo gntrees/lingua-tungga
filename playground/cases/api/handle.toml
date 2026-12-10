@@ -1,0 +1,3 @@
+title = "Opaque handles stay at the boundary"
+feature = "api/handle"
+why = "A host-owned handle is opaque: LT never constructs one, and Option<Catalog> is its nullable form."

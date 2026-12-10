@@ -1,0 +1,31 @@
+package to_string_override {
+  export struct Price {
+    cents: Int
+  }
+
+  export struct Label {
+    text: Str
+  }
+
+  export fn to_string(p: Price) -> Str {
+    `${p.cents} cents`
+  }
+
+  export fn render(p: Price) -> Str {
+    `${p}`
+  }
+
+  test "interpolation uses the override" {
+    expect.eq(`${Price(cents: 5)}`, "5 cents")
+    expect.eq(render(Price(cents: 9)), "9 cents")
+  }
+
+  test "the method uses the override" {
+    expect.eq(Price(cents: 7).to_string(), "7 cents")
+  }
+
+  test "other structs keep structural display" {
+    expect.eq(`${Label(text: "hi")}`, "Label(text: hi)")
+    expect.eq(Label(text: "hi").to_string(), "Label(text: hi)")
+  }
+}

@@ -1,0 +1,3 @@
+title = "push, pop, any, all, and concat"
+feature = "collections/list-api"
+why = "Every list operation returns a new value or a safe option, never mutating the source."

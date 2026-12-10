@@ -1,0 +1,3 @@
+title = "Alternatives share one match arm"
+feature = "types/alternatives"
+why = "Alternatives that bind the same name and type share one arm, leaving a nullary fallback to close the match."

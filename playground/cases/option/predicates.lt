@@ -1,0 +1,30 @@
+package option_predicates {
+  export fn present(value: Option<Int>) -> Bool {
+    value.is_some()
+  }
+
+  export fn absent(value: Option<Int>) -> Bool {
+    value.is_none()
+  }
+
+  export fn doubled(value: Option<Int>) -> Option<Int> {
+    value.map(fn(x) => x * 2)
+  }
+
+  test "some is present and not absent" {
+    expect.true(present(Some(3)))
+    expect.false(absent(Some(3)))
+  }
+
+  test "none is absent and not present" {
+    let empty: Option<Int> = None
+    expect.false(present(empty))
+    expect.true(absent(empty))
+  }
+
+  test "predicates agree with map" {
+    expect.true(present(doubled(Some(4))))
+    expect.eq(doubled(Some(4)), Some(8))
+    expect.true(absent(doubled(None)))
+  }
+}

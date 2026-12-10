@@ -1,0 +1,3 @@
+package facade {
+  export import money { Price }
+}

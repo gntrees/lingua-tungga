@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T04:55:56Z",
+  "generated_at": "2026-12-10T05:10:19Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -57,6 +57,29 @@
         ]
       }
     },
+    "api/handle": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      }
+    },
     "api/struct": {
       "ts": {
         "status": "pass",
@@ -83,6 +106,29 @@
           "1300",
           "2",
           "0"
+        ]
+      }
+    },
+    "bindings/destructuring": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "box:5"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "box:5"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "box:5"
         ]
       }
     },
@@ -238,6 +284,38 @@
         ]
       }
     },
+    "classes/to_string": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "5 cents",
+          "9 cents",
+          "7 cents",
+          "Label(text: hi)",
+          "Label(text: hi)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "5 cents",
+          "9 cents",
+          "7 cents",
+          "Label(text: hi)",
+          "Label(text: hi)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "5 cents",
+          "9 cents",
+          "7 cents",
+          "Label(text: hi)",
+          "Label(text: hi)"
+        ]
+      }
+    },
     "collections/dict": {
       "ts": {
         "status": "pass",
@@ -320,6 +398,62 @@
         ]
       }
     },
+    "collections/list_api": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "Some(2)",
+          "None",
+          "Some(5)",
+          "None",
+          "true",
+          "false",
+          "true",
+          "true",
+          "Some(2)",
+          "None",
+          "List(1, 2, 3, 4)",
+          "a-b"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "Some(2)",
+          "None",
+          "Some(5)",
+          "None",
+          "true",
+          "false",
+          "true",
+          "true",
+          "Some(2)",
+          "None",
+          "List(1, 2, 3, 4)",
+          "a-b"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "Some(2)",
+          "None",
+          "Some(5)",
+          "None",
+          "true",
+          "false",
+          "true",
+          "true",
+          "Some(2)",
+          "None",
+          "List(1, 2, 3, 4)",
+          "a-b"
+        ]
+      }
+    },
     "collections/list_fold": {
       "ts": {
         "status": "pass",
@@ -340,6 +474,35 @@
         "lines": [
           "6",
           "ab"
+        ]
+      }
+    },
+    "collections/list_pairs": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "List(0=a, 1=b)",
+          "2",
+          "List(a#1, b#2)",
+          "List(1:x, 2:y)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "List(0=a, 1=b)",
+          "2",
+          "List(a#1, b#2)",
+          "List(1:x, 2:y)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "List(0=a, 1=b)",
+          "2",
+          "List(a#1, b#2)",
+          "List(1:x, 2:y)"
         ]
       }
     },
@@ -465,6 +628,47 @@
         ]
       }
     },
+    "collections/map_api": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "List(a, b)",
+          "List(1, 2)",
+          "2",
+          "List(a=1, b=2)",
+          "true",
+          "false",
+          "1",
+          "List(b)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "List(a, b)",
+          "List(1, 2)",
+          "2",
+          "List(a=1, b=2)",
+          "true",
+          "false",
+          "1",
+          "List(b)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "List(a, b)",
+          "List(1, 2)",
+          "2",
+          "List(a=1, b=2)",
+          "true",
+          "false",
+          "1",
+          "List(b)"
+        ]
+      }
+    },
     "collections/set": {
       "ts": {
         "status": "pass",
@@ -494,6 +698,47 @@
         ]
       }
     },
+    "collections/set_ops": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "true",
+          "false",
+          "List(1, 2, 3, 4)",
+          "List(2, 3)",
+          "List(1, 2, 3, 4)",
+          "List(3)",
+          "List(1, 2)"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "true",
+          "false",
+          "List(1, 2, 3, 4)",
+          "List(2, 3)",
+          "List(1, 2, 3, 4)",
+          "List(3)",
+          "List(1, 2)"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "true",
+          "false",
+          "List(1, 2, 3, 4)",
+          "List(2, 3)",
+          "List(1, 2, 3, 4)",
+          "List(3)",
+          "List(1, 2)"
+        ]
+      }
+    },
     "control/loops": {
       "ts": {
         "status": "pass",
@@ -517,6 +762,38 @@
           "4",
           "ba",
           "v"
+        ]
+      }
+    },
+    "control/while": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "0",
+          "3",
+          "0",
+          "4"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "0",
+          "3",
+          "0",
+          "4"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "0",
+          "3",
+          "0",
+          "4"
         ]
       }
     },
@@ -600,6 +877,32 @@
         "status": "pass",
         "lines": [
           "6.0"
+        ]
+      }
+    },
+    "functions/capture": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "List(2, 3)",
+          "6",
+          "15"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "List(2, 3)",
+          "6",
+          "15"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "List(2, 3)",
+          "6",
+          "15"
         ]
       }
     },
@@ -787,6 +1090,29 @@
         ]
       }
     },
+    "imports/aliases": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "Rp12",
+          "7"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "Rp12",
+          "7"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "Rp12",
+          "7"
+        ]
+      }
+    },
     "imports/destructuring": {
       "ts": {
         "status": "pass",
@@ -847,6 +1173,70 @@
         ]
       }
     },
+    "imports/reexport": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "Rp120",
+          "Rp10"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "Rp120",
+          "Rp10"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "Rp120",
+          "Rp10"
+        ]
+      }
+    },
+    "json/pretty": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "{\"a\":1,\"b\":[2,true]}",
+          "{",
+          "  \"a\": 1,",
+          "  \"b\": [",
+          "    2,",
+          "    true",
+          "  ]",
+          "}"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "{\"a\":1,\"b\":[2,true]}",
+          "{",
+          "  \"a\": 1,",
+          "  \"b\": [",
+          "    2,",
+          "    true",
+          "  ]",
+          "}"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "{\"a\":1,\"b\":[2,true]}",
+          "{",
+          "  \"a\": 1,",
+          "  \"b\": [",
+          "    2,",
+          "    true",
+          "  ]",
+          "}"
+        ]
+      }
+    },
     "jsx/tree": {
       "ts": {
         "status": "pass",
@@ -867,6 +1257,56 @@
         "lines": [
           "greeting",
           "List(hi)"
+        ]
+      }
+    },
+    "math/calls": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "2.5",
+          "2.0",
+          "3.0",
+          "2.0",
+          "3.0",
+          "3.0",
+          "3.0",
+          "1024.0",
+          "3.141592653589793",
+          "false",
+          "false"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "2.5",
+          "2.0",
+          "3.0",
+          "2.0",
+          "3.0",
+          "3.0",
+          "3.0",
+          "1024.0",
+          "3.141592653589793",
+          "false",
+          "false"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "2.5",
+          "2.0",
+          "3.0",
+          "2.0",
+          "3.0",
+          "3.0",
+          "3.0",
+          "1024.0",
+          "3.141592653589793",
+          "false",
+          "false"
         ]
       }
     },
@@ -1031,6 +1471,44 @@
         ]
       }
     },
+    "option/predicates": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "false",
+          "true",
+          "true",
+          "Some(8)",
+          "true"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "false",
+          "true",
+          "true",
+          "Some(8)",
+          "true"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "false",
+          "true",
+          "true",
+          "Some(8)",
+          "true"
+        ]
+      }
+    },
     "option/some_none": {
       "ts": {
         "status": "pass",
@@ -1080,6 +1558,88 @@
         "lines": [
           "5",
           "9"
+        ]
+      }
+    },
+    "ord/cmp": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater"
+        ]
+      }
+    },
+    "result/and_then": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(bad)",
+          "Err(odd)",
+          "ok",
+          "err",
+          "5",
+          "0"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(bad)",
+          "Err(odd)",
+          "ok",
+          "err",
+          "5",
+          "0"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(bad)",
+          "Err(odd)",
+          "ok",
+          "err",
+          "5",
+          "0"
         ]
       }
     },
@@ -1403,6 +1963,64 @@
         ]
       }
     },
+    "tests/expect": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "0",
+          "4",
+          "true",
+          "false",
+          "7"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "0",
+          "4",
+          "true",
+          "false",
+          "7"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "0",
+          "4",
+          "true",
+          "false",
+          "7"
+        ]
+      }
+    },
+    "types/alternatives": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "3",
+          "0"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "3",
+          "0"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "3",
+          "0"
+        ]
+      }
+    },
     "types/bool": {
       "ts": {
         "status": "pass",
@@ -1522,6 +2140,38 @@
           "true",
           "true",
           "false"
+        ]
+      }
+    },
+    "types/guards": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "-1",
+          "1",
+          "5",
+          "0"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "-1",
+          "1",
+          "5",
+          "0"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "-1",
+          "1",
+          "5",
+          "0"
         ]
       }
     },

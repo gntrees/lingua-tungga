@@ -1,0 +1,55 @@
+package set_ops {
+  export fn dedupe(xs: List<Int>) -> Set<Int> {
+    let empty: Set<Int> = set.empty()
+    xs.fold(empty, fn(acc, x) => acc.insert(x))
+  }
+
+  export fn has(s: Set<Int>, value: Int) -> Bool {
+    s.contains(value)
+  }
+
+  export fn added(s: Set<Int>, value: Int) -> Set<Int> {
+    s.insert(value)
+  }
+
+  export fn removed(s: Set<Int>, value: Int) -> Set<Int> {
+    s.remove(value)
+  }
+
+  export fn united(left: Set<Int>, right: Set<Int>) -> Set<Int> {
+    left.union(right)
+  }
+
+  export fn shared(left: Set<Int>, right: Set<Int>) -> Set<Int> {
+    left.intersect(right)
+  }
+
+  export fn only(left: Set<Int>, right: Set<Int>) -> Set<Int> {
+    left.difference(right)
+  }
+
+  export fn listed(s: Set<Int>) -> List<Int> {
+    let mut out: List<Int> = []
+    for value in s {
+      out = out.push(value)
+    }
+    out
+  }
+
+  test "dedup, membership, and removal" {
+    let s = dedupe([3, 1, 3, 2])
+    expect.eq(listed(s), [1, 2, 3])
+    expect.true(has(s, 2))
+    expect.false(has(s, 9))
+    expect.eq(listed(added(s, 4)), [1, 2, 3, 4])
+    expect.eq(listed(removed(s, 1)), [2, 3])
+  }
+
+  test "union, intersect, and difference" {
+    let left = dedupe([1, 2, 3])
+    let right = dedupe([3, 4])
+    expect.eq(listed(united(left, right)), [1, 2, 3, 4])
+    expect.eq(listed(shared(left, right)), [3])
+    expect.eq(listed(only(left, right)), [1, 2])
+  }
+}

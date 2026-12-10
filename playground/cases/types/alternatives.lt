@@ -1,0 +1,23 @@
+package alternatives_case {
+  export enum E {
+    A(Int)
+    B(Int)
+    C
+  }
+
+  export fn pick(e: E) -> Int {
+    match e {
+      E.A(n) | E.B(n) => n
+      E.C => 0
+    }
+  }
+
+  test "both payload variants share one arm" {
+    expect.eq(pick(E.A(2)), 2)
+    expect.eq(pick(E.B(3)), 3)
+  }
+
+  test "the nullary fallback stays separate" {
+    expect.eq(pick(E.C), 0)
+  }
+}

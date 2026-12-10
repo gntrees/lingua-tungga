@@ -1,0 +1,3 @@
+title = "is_some and is_none"
+feature = "option/predicates"
+why = "The two predicates tell whether an Option holds a value without unwrapping it."

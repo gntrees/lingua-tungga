@@ -1,0 +1,3 @@
+title = "A facade re-exports another package"
+feature = "imports/reexport"
+why = "A facade can hand another package's type to its consumers without copying it."

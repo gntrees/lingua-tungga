@@ -329,3 +329,98 @@ spec = "#13"
 id = "imports/grouped"
 title = "One `import ( … )` block holds many packages"
 spec = "#13"
+
+[[feature]]
+id = "imports/aliases"
+title = "Aliases rename qualifiers and names"
+spec = "#13"
+
+[[feature]]
+id = "imports/reexport"
+title = "A facade re-exports another package"
+spec = "#13"
+
+[[feature]]
+id = "api/handle"
+title = "Opaque handles stay at the boundary"
+spec = "#6.7"
+
+[[feature]]
+id = "bindings/destructuring"
+title = "Struct patterns bind fields at let"
+spec = "#7"
+
+[[feature]]
+id = "functions/capture"
+title = "Lambdas capture values when created"
+spec = "#5.4b"
+
+[[feature]]
+id = "types/guards"
+title = "A guard refines a match arm"
+spec = "#7"
+
+[[feature]]
+id = "types/alternatives"
+title = "Alternatives share one match arm"
+spec = "#7"
+
+[[feature]]
+id = "collections/list-api"
+title = "push, pop, any, all, and concat"
+spec = "#17"
+
+[[feature]]
+id = "collections/list-pairs"
+title = "enumerate and zip build pairs"
+spec = "#17"
+
+[[feature]]
+id = "collections/map-api"
+title = "Map keys, values, entries, and removal"
+spec = "#17"
+
+[[feature]]
+id = "collections/set-ops"
+title = "Set union, intersect, and difference"
+spec = "#17"
+
+[[feature]]
+id = "math/calls"
+title = "math functions stay Float"
+spec = "#17"
+
+[[feature]]
+id = "ord/cmp"
+title = "ord.cmp returns Ordering"
+spec = "#17"
+
+[[feature]]
+id = "option/predicates"
+title = "is_some and is_none"
+spec = "#17"
+
+[[feature]]
+id = "result/and-then"
+title = "Result.and_then chains fallible steps"
+spec = "#17"
+
+[[feature]]
+id = "json/pretty"
+title = "json.pretty formats with an indent"
+spec = "#17"
+
+[[feature]]
+id = "classes/to-string"
+title = "A user to_string overrides Display"
+spec = "#10"
+
+[[feature]]
+id = "control/while"
+title = "while re-evaluates its condition"
+spec = "#7"
+
+[[feature]]
+id = "tests/expect"
+title = "The four expectation forms"
+spec = "#14"

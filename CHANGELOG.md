@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **The playground catalog covers the remaining language surface.** New cases exercise
+  import aliases and facades, opaque handles, destructuring, lambda captures, guards,
+  alternative patterns, the list/map/set APIs, `math`, `ord`, option predicates,
+  `Result.and_then`, JSON formatting, `while`, and test blocks.
+
 ## 0.15.0 — 2026-12-10
 
 ### Added

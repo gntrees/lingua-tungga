@@ -1,0 +1,31 @@
+package guards_case {
+  export enum E {
+    A(Int)
+    B(Int)
+    C
+  }
+
+  export fn bucket(e: E) -> Int {
+    match e {
+      E.A(n) if n > 10 => 2
+      E.A(n) => 1
+      E.B(n) if n < 0 => -1
+      E.B(n) => n
+      E.C => 0
+    }
+  }
+
+  test "a guard refines the bound payload" {
+    expect.eq(bucket(E.A(20)), 2)
+    expect.eq(bucket(E.B(-2)), -1)
+  }
+
+  test "a false guard falls through to the unguarded arm" {
+    expect.eq(bucket(E.A(3)), 1)
+    expect.eq(bucket(E.B(5)), 5)
+  }
+
+  test "the nullary variant needs no guard" {
+    expect.eq(bucket(E.C), 0)
+  }
+}

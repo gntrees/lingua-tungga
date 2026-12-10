@@ -1,0 +1,59 @@
+package math_calls {
+  export fn absolute(value: Float) -> Float {
+    math.abs(value)
+  }
+
+  export fn lowest(left: Float, right: Float) -> Float {
+    math.min(left, right)
+  }
+
+  export fn highest(left: Float, right: Float) -> Float {
+    math.max(left, right)
+  }
+
+  export fn rounded_down(value: Float) -> Float {
+    math.floor(value)
+  }
+
+  export fn rounded_up(value: Float) -> Float {
+    math.ceil(value)
+  }
+
+  export fn nearest(value: Float) -> Float {
+    math.round(value)
+  }
+
+  export fn root(value: Float) -> Float {
+    math.sqrt(value)
+  }
+
+  export fn power(base: Float, exponent: Float) -> Float {
+    math.pow(base, exponent)
+  }
+
+  export fn pi() -> Float {
+    math.pi()
+  }
+
+  export fn negative_root() -> Float {
+    math.sqrt(0.0 - 1.0)
+  }
+
+  test "results stay Float" {
+    expect.eq(absolute(0.0 - 2.5), 2.5)
+    expect.eq(lowest(2.0, 3.0), 2.0)
+    expect.eq(highest(2.0, 3.0), 3.0)
+    expect.eq(rounded_down(2.9), 2.0)
+    expect.eq(rounded_up(2.1), 3.0)
+    expect.eq(nearest(2.6), 3.0)
+    expect.eq(root(9.0), 3.0)
+    expect.eq(power(2.0, 10.0), 1024.0)
+    expect.eq(pi(), 3.141592653589793)
+  }
+
+  test "negative square root is NaN" {
+    let nan = negative_root()
+    expect.false(nan < 0.0)
+    expect.false(nan > 0.0)
+  }
+}

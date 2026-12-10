@@ -1,0 +1,3 @@
+title = "A user to_string overrides Display"
+feature = "classes/to-string"
+why = "Declaring to_string for a struct changes both interpolation and the method result."

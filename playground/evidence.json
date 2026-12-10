@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T04:55:56Z",
+  "generated_at": "2026-12-10T05:10:19Z",
   "git": {
-    "commit": "e807017",
+    "commit": "f506b29",
     "dirty": true
   },
   "tools": {
@@ -15,22 +15,22 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 65,
-      "passed": 65,
+      "cases": 84,
+      "passed": 84,
       "conformance": 135,
       "conformance_passed": 135
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 65,
-      "passed": 65,
+      "cases": 84,
+      "passed": 84,
       "conformance": 135,
       "conformance_passed": 135
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 65,
-      "passed": 65,
+      "cases": 84,
+      "passed": 84,
       "conformance": 135,
       "conformance_passed": 135
     },
@@ -61,7 +61,17 @@
       "py": true,
       "go": true
     },
+    "api/handle": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "api/struct": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "bindings/destructuring": {
       "ts": true,
       "py": true,
       "go": true
@@ -101,6 +111,11 @@
       "py": true,
       "go": true
     },
+    "classes/to_string": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "collections/dict": {
       "ts": true,
       "py": true,
@@ -111,7 +126,17 @@
       "py": true,
       "go": true
     },
+    "collections/list_api": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "collections/list_fold": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "collections/list_pairs": {
       "ts": true,
       "py": true,
       "go": true
@@ -136,12 +161,27 @@
       "py": true,
       "go": true
     },
+    "collections/map_api": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "collections/set": {
       "ts": true,
       "py": true,
       "go": true
     },
+    "collections/set_ops": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "control/loops": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "control/while": {
       "ts": true,
       "py": true,
       "go": true
@@ -162,6 +202,11 @@
       "go": true
     },
     "enums/payload": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "functions/capture": {
       "ts": true,
       "py": true,
       "go": true
@@ -206,6 +251,11 @@
       "py": true,
       "go": true
     },
+    "imports/aliases": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "imports/destructuring": {
       "ts": true,
       "py": true,
@@ -221,7 +271,22 @@
       "py": true,
       "go": true
     },
+    "imports/reexport": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "json/pretty": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "jsx/tree": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "math/calls": {
       "ts": true,
       "py": true,
       "go": true
@@ -261,12 +326,27 @@
       "py": true,
       "go": true
     },
+    "option/predicates": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "option/some_none": {
       "ts": true,
       "py": true,
       "go": true
     },
     "option/unwrap": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "ord/cmp": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "result/and_then": {
       "ts": true,
       "py": true,
       "go": true
@@ -336,6 +416,16 @@
       "py": true,
       "go": true
     },
+    "tests/expect": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "types/alternatives": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
     "types/bool": {
       "ts": true,
       "py": true,
@@ -352,6 +442,11 @@
       "go": true
     },
     "types/float_ieee": {
+      "ts": true,
+      "py": true,
+      "go": true
+    },
+    "types/guards": {
       "ts": true,
       "py": true,
       "go": true

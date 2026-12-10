@@ -1,0 +1,59 @@
+package list_api {
+  export fn pushed(xs: List<Int>, value: Int) -> List<Int> {
+    xs.push(value)
+  }
+
+  export fn popped(xs: List<Int>) -> Option<Int> {
+    xs.pop()
+  }
+
+  export fn at(xs: List<Int>, index: Int) -> Option<Int> {
+    xs.get(index)
+  }
+
+  export fn any_over(xs: List<Int>, limit: Int) -> Bool {
+    xs.any(fn(x) => x > limit)
+  }
+
+  export fn all_under(xs: List<Int>, limit: Int) -> Bool {
+    xs.all(fn(x) => x < limit)
+  }
+
+  export fn has(xs: List<Int>, value: Int) -> Bool {
+    xs.contains(value)
+  }
+
+  export fn position(xs: List<Int>, value: Int) -> Option<Int> {
+    xs.index_of(value)
+  }
+
+  export fn merged(left: List<Int>, right: List<Int>) -> List<Int> {
+    left.concat(right)
+  }
+
+  export fn joined(xs: List<Str>, sep: Str) -> Str {
+    xs.join(sep)
+  }
+
+  test "push, pop, and get" {
+    expect.eq(pushed([1, 2], 3), [1, 2, 3])
+    expect.eq(popped([1, 2]), Some(2))
+    expect.eq(popped([]), None)
+    expect.eq(at([4, 5], 1), Some(5))
+    expect.eq(at([4, 5], 9), None)
+  }
+
+  test "queries" {
+    expect.true(any_over([1, 5], 3))
+    expect.false(any_over([1, 2], 3))
+    expect.true(all_under([1, 2], 3))
+    expect.true(has([1, 2], 2))
+    expect.eq(position([1, 2, 3], 3), Some(2))
+    expect.eq(position([1, 2, 3], 9), None)
+  }
+
+  test "concat and join" {
+    expect.eq(merged([1, 2], [3, 4]), [1, 2, 3, 4])
+    expect.eq(joined(["a", "b"], "-"), "a-b")
+  }
+}

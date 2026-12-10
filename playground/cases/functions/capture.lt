@@ -1,0 +1,33 @@
+package capture_case {
+  export fn snapshot() -> List<Int> {
+    let mut total = 1
+    let add = fn(x: Int) => x + total
+    total = 100
+    [add(1), add(2)]
+  }
+
+  export fn nested() -> Int {
+    let outer = 2
+    let make = fn(x: Int) => {
+      let inner = fn(y: Int) => x + y + outer
+      inner(1)
+    }
+    make(3)
+  }
+
+  export fn make_adder(base: Int) -> fn(Int) -> Int {
+    fn(x) => x + base
+  }
+
+  test "a mut binding is snapshotted at creation" {
+    expect.eq(snapshot(), [2, 3])
+  }
+
+  test "lambdas nest and keep outer captures" {
+    expect.eq(nested(), 6)
+  }
+
+  test "a returned closure keeps its environment" {
+    expect.eq(make_adder(10)(5), 15)
+  }
+}

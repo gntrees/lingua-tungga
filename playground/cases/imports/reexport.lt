@@ -1,0 +1,19 @@
+package reexport_case {
+  import facade { Price }
+  import money
+
+  export fn describe(amount: Int) -> Str {
+    let price: Price = Price(amount: amount)
+    money.label(price)
+  }
+
+  export fn doubled(amount: Int) -> Str {
+    let price: Price = Price(amount: amount * 2)
+    money.label(price)
+  }
+
+  test "the facade type is the money type" {
+    expect.eq(describe(120), "Rp120")
+    expect.eq(doubled(5), "Rp10")
+  }
+}

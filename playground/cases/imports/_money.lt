@@ -1,0 +1,9 @@
+package money {
+  export struct Price {
+    amount: Int
+  }
+
+  export fn label(price: Price) -> Str {
+    `Rp${price.amount}`
+  }
+}
