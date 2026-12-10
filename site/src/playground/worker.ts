@@ -5,19 +5,27 @@ type Request = {
 };
 
 type Compiler = {
-  default: () => Promise<unknown>;
+  default: (init?: { module_or_path?: string }) => Promise<unknown>;
   compile: (files: string, entry: string) => string;
 };
+
+// Package files keep their names across releases, so the version query pins a
+// page to the glue and wasm of the build it was served with. Without it the
+// browser can pair new glue with a cached wasm, or the reverse.
+const PACKAGE = `${self.location.origin}/assets/playground/pkg`;
+const VERSION = __LT_VERSION__;
 
 let compiler: Promise<Compiler> | null = null;
 
 function load(): Promise<Compiler> {
-  compiler ??= import(
-    /* @vite-ignore */ new URL("/assets/playground/pkg/lt_wasm.js", self.location.origin).href
-  ).then(async (module: Compiler) => {
-    await module.default();
-    return module;
-  });
+  if (!compiler) {
+    compiler = import(/* @vite-ignore */ `${PACKAGE}/lt_wasm.js?v=${VERSION}`).then(
+      async (module: Compiler) => {
+        await module.default({ module_or_path: `${PACKAGE}/lt_wasm_bg.wasm?v=${VERSION}` });
+        return module;
+      },
+    );
+  }
   return compiler;
 }
 
