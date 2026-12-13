@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T05:10:19Z",
+  "generated_at": "2026-12-13T09:45:17Z",
   "git": {
-    "commit": "f506b29",
+    "commit": "45e235d",
     "dirty": true
   },
   "tools": {
@@ -35,441 +35,615 @@
       "conformance_passed": 135
     },
     "c": {
-      "suite": "cc+run",
+      "suite": "cc+run usage",
       "conformance": 135,
-      "conformance_passed": 135
+      "conformance_passed": 135,
+      "cases": 84,
+      "passed": 84
     },
     "rs": {
-      "suite": "cargo test",
+      "suite": "cargo run --example",
       "conformance": 135,
-      "conformance_passed": 135
+      "conformance_passed": 135,
+      "cases": 84,
+      "passed": 84
     }
   },
   "case_targets": [
     "ts",
     "py",
-    "go"
+    "go",
+    "c",
+    "rs"
   ],
   "cases": {
     "api/fixed_array": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "api/function_pointer": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "api/handle": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "api/struct": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "bindings/destructuring": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "bindings/export_let": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "bindings/local_let": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/display": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/equality": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/named_arguments": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/ord_field_order": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/static_method": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "classes/to_string": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/dict": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/index": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_api": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_fold": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_pairs": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_query": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_sort": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/list_transform": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/map": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/map_api": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/set": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "collections/set_ops": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "control/loops": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "control/while": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "enums/exhaustive": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "enums/generic": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "enums/order": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "enums/payload": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/capture": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/export_fn": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/first_class": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/generic": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/lambda": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/mutual": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "functions/receiver": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "generics/inference": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "generics/nested": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "imports/aliases": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "imports/destructuring": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "imports/grouped": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "imports/qualified": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "imports/reexport": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "json/pretty": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "jsx/tree": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "math/calls": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "modules/qualified": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "ops/division_truncation": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "ops/precedence": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "ops/remainder_sign": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "ops/short_circuit": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "option/and_then": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "option/map": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "option/predicates": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "option/some_none": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "option/unwrap": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "ord/cmp": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "result/and_then": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "result/map_err": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "result/ok_err": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "result/question": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/indent": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/parse": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/predicates": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/replace": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/split": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "strings/trim": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "template/basic": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "template/escape": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "template/multiline": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "template/tagged": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "tests/expect": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/alternatives": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/bool": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/embed": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/fixed_array": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/float_ieee": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/guards": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/int_wrapping": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/json": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/nested_match": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     },
     "types/string_code_points": {
       "ts": true,
       "py": true,
-      "go": true
+      "go": true,
+      "c": true,
+      "rs": true
     }
   }
 }

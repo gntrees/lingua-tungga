@@ -1158,7 +1158,7 @@ fn native_targets_reject_duplicate_package_names_across_dependencies() {
 }
 
 #[test]
-fn usage_is_rejected_for_c_and_rs() {
+fn usage_is_emitted_for_c_and_rs() {
     let dir = temp_dir("usage-native");
     let entry = dir.join("app.lt");
     std::fs::write(
@@ -1167,7 +1167,10 @@ fn usage_is_rejected_for_c_and_rs() {
     )
     .unwrap();
 
-    for target in ["c", "rs"] {
+    for (target, usage_path, marker) in [
+        ("c", "usage/app.c", "int main"),
+        ("rs", "examples/app.rs", "fn main"),
+    ] {
         let out = dir.join(format!("out-{target}"));
         let output = Command::new(bin())
             .args(["test", "-t", target, "--usage"])
@@ -1176,10 +1179,11 @@ fn usage_is_rejected_for_c_and_rs() {
             .arg(&out)
             .output()
             .unwrap();
-        assert_eq!(output.status.code(), Some(2), "{target}: {output:?}");
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("--usage"), "{target}: {stderr}");
-        assert!(!out.exists(), "{target}: usage wrote output");
+        assert_eq!(output.status.code(), Some(0), "{target}: {output:?}");
+        let usage = out.join(target).join(usage_path);
+        assert!(usage.is_file(), "{target}: missing {}", usage.display());
+        let contents = std::fs::read_to_string(&usage).unwrap();
+        assert!(contents.contains(marker), "{target}: {contents}");
     }
 }
 

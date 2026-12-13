@@ -70,6 +70,8 @@ typedef struct {
     const char *p;
     size_t n;
     size_t i;
+    char error[96];
+    size_t error_pos;
 } Jp;
 
 static void jp_ws(Jp *j) {
@@ -78,6 +80,29 @@ static void jp_ws(Jp *j) {
         if (c == ' ' || c == '\t' || c == '\n' || c == '\r') j->i++;
         else break;
     }
+}
+
+static bool jp_fail(Jp *j, const char *message) {
+    snprintf(j->error, sizeof(j->error), "%s", message);
+    j->error_pos = j->i;
+    return false;
+}
+
+static bool jp_take(Jp *j, char *out) {
+    if (j->i >= j->n) return jp_fail(j, "unexpected end of input");
+    *out = j->p[j->i++];
+    return true;
+}
+
+static bool jp_expect(Jp *j, char expected) {
+    char actual;
+    if (!jp_take(j, &actual)) return false;
+    if (actual != expected) {
+        char message[32];
+        snprintf(message, sizeof(message), "expected `%c`", expected);
+        return jp_fail(j, message);
+    }
+    return true;
 }
 
 static bool jp_lit(Jp *j, const char *text) {
@@ -90,36 +115,42 @@ static bool jp_lit(Jp *j, const char *text) {
 }
 
 static bool jp_hex4(Jp *j, uint32_t *out) {
-    if (j->i + 4 > j->n) return false;
+    size_t start = j->i;
+    if (start + 4 > j->n) return jp_fail(j, "invalid escape");
     uint32_t v = 0;
     for (int k = 0; k < 4; k++) {
-        char c = j->p[j->i++];
+        char c = j->p[start + k];
         v <<= 4;
         if (c >= '0' && c <= '9') v |= (uint32_t)(c - '0');
         else if (c >= 'a' && c <= 'f') v |= (uint32_t)(c - 'a' + 10);
         else if (c >= 'A' && c <= 'F') v |= (uint32_t)(c - 'A' + 10);
-        else return false;
+        else {
+            j->i = start;
+            return jp_fail(j, "invalid escape");
+        }
     }
+    j->i = start + 4;
     *out = v;
     return true;
 }
 
 static bool jp_string(Jp *j, lt_str *out) {
-    if (j->i >= j->n || j->p[j->i] != '"') return false;
-    j->i++;
+    if (!jp_expect(j, '"')) return false;
     lt_buf buf = lt_buf_new();
-    while (j->i < j->n) {
-        unsigned char c = (unsigned char)j->p[j->i++];
+    for (;;) {
+        char c;
+        if (!jp_take(j, &c)) return false;
         if (c == '"') {
             *out = lt_buf_finish(&buf);
             return true;
         }
         if (c != '\\') {
-            lt_buf_char(&buf, c);
+            if ((unsigned char)c < 0x20) return jp_fail(j, "control character in a string");
+            lt_buf_char(&buf, (unsigned char)c);
             continue;
         }
-        if (j->i >= j->n) return false;
-        char e = j->p[j->i++];
+        char e;
+        if (!jp_take(j, &e)) return false;
         switch (e) {
             case '"': lt_buf_char(&buf, '"'); break;
             case '\\': lt_buf_char(&buf, '\\'); break;
@@ -141,55 +172,100 @@ static bool jp_string(Jp *j, lt_str *out) {
                 lt_buf_char(&buf, code);
                 break;
             }
-            default: return false;
+            default: return jp_fail(j, "invalid escape");
         }
     }
-    return false;
+}
+
+static bool jp_valid_number(const char *p, size_t n) {
+    size_t i = 0;
+    if (i < n && p[i] == '-') i++;
+    if (i >= n) return false;
+    if (p[i] == '0') {
+        i++;
+        if (i < n && p[i] >= '0' && p[i] <= '9') return false;
+    } else if (p[i] >= '1' && p[i] <= '9') {
+        i++;
+        while (i < n && p[i] >= '0' && p[i] <= '9') i++;
+    } else {
+        return false;
+    }
+    if (i < n && p[i] == '.') {
+        i++;
+        if (i >= n || p[i] < '0' || p[i] > '9') return false;
+        while (i < n && p[i] >= '0' && p[i] <= '9') i++;
+    }
+    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
+        i++;
+        if (i < n && (p[i] == '+' || p[i] == '-')) i++;
+        if (i >= n || p[i] < '0' || p[i] > '9') return false;
+        while (i < n && p[i] >= '0' && p[i] <= '9') i++;
+    }
+    return i == n;
 }
 
 static bool jp_number(Jp *j, __V__ *out) {
     size_t start = j->i;
-    if (j->i < j->n && (j->p[j->i] == '-' || j->p[j->i] == '+')) j->i++;
-    bool digits = false;
-    bool real = false;
-    while (j->i < j->n) {
-        char c = j->p[j->i];
-        if (c >= '0' && c <= '9') {
-            digits = true;
-            j->i++;
-        } else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
-            real = true;
-            j->i++;
-        } else {
-            break;
-        }
+    if (j->i < j->n && j->p[j->i] == '-') j->i++;
+    while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
+    bool integral = true;
+    if (j->i < j->n && j->p[j->i] == '.') {
+        integral = false;
+        j->i++;
+        while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
     }
-    if (!digits) return false;
+    if (j->i < j->n && (j->p[j->i] == 'e' || j->p[j->i] == 'E')) {
+        integral = false;
+        j->i++;
+        if (j->i < j->n && (j->p[j->i] == '+' || j->p[j->i] == '-')) j->i++;
+        while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
+    }
+    if (!jp_valid_number(j->p + start, j->i - start)) {
+        j->i = start;
+        return jp_fail(j, "invalid number");
+    }
     size_t len = j->i - start;
     char *text = lt_alloc(len + 1);
     memcpy(text, j->p + start, len);
     text[len] = '\0';
     errno = 0;
-    if (real) {
-        char *end = NULL;
-        double value = strtod(text, &end);
-        if (end != text + len) return false;
-        out->tag = __TAG_FLOAT__;
-        out->u.Float = value;
-    } else {
+    if (integral) {
         char *end = NULL;
         long long value = strtoll(text, &end, 10);
-        if (end != text + len || errno == ERANGE) return false;
+        if (end != text + len) {
+            j->i = start;
+            return jp_fail(j, "invalid number");
+        }
+        if (errno == ERANGE) {
+            char *fend = NULL;
+            double fallback = strtod(text, &fend);
+            if (fend != text + len) {
+                j->i = start;
+                return jp_fail(j, "invalid number");
+            }
+            out->tag = __TAG_FLOAT__;
+            out->u.Float = fallback;
+            return true;
+        }
         out->tag = __TAG_INT__;
         out->u.Int = (int64_t)value;
+        return true;
     }
+    char *end = NULL;
+    double value = strtod(text, &end);
+    if (end != text + len) {
+        j->i = start;
+        return jp_fail(j, "invalid number");
+    }
+    out->tag = __TAG_FLOAT__;
+    out->u.Float = value;
     return true;
 }
 
-static bool jp_value(Jp *j, __V__ *out);
+static bool jp_value(Jp *j, __V__ *out, size_t depth);
 
-static bool jp_array(Jp *j, __V__ *out) {
-    j->i++;
+static bool jp_array(Jp *j, __V__ *out, size_t depth) {
+    if (!jp_expect(j, '[')) return false;
     lt_list items = lt_list_new(sizeof(__V__));
     jp_ws(j);
     if (j->i < j->n && j->p[j->i] == ']') {
@@ -200,25 +276,23 @@ static bool jp_array(Jp *j, __V__ *out) {
     }
     for (;;) {
         __V__ item;
-        if (!jp_value(j, &item)) return false;
+        if (!jp_value(j, &item, depth + 1)) return false;
         items = lt_list_push(items, &item);
         jp_ws(j);
-        if (j->i < j->n && j->p[j->i] == ',') {
-            j->i++;
-            continue;
-        }
-        if (j->i < j->n && j->p[j->i] == ']') {
-            j->i++;
+        char c;
+        if (!jp_take(j, &c)) return false;
+        if (c == ',') continue;
+        if (c == ']') {
             out->tag = __TAG_ARRAY__;
             out->u.Array = items;
             return true;
         }
-        return false;
+        return jp_fail(j, "expected `,` or `]`");
     }
 }
 
-static bool jp_object(Jp *j, __V__ *out) {
-    j->i++;
+static bool jp_object(Jp *j, __V__ *out, size_t depth) {
+    if (!jp_expect(j, '{')) return false;
     lt_dict fields = lt_dict_new(sizeof(__V__));
     jp_ws(j);
     if (j->i < j->n && j->p[j->i] == '}') {
@@ -229,46 +303,45 @@ static bool jp_object(Jp *j, __V__ *out) {
     }
     for (;;) {
         jp_ws(j);
+        if (j->i >= j->n || j->p[j->i] != '"') return jp_fail(j, "expected a key");
         lt_str key;
         if (!jp_string(j, &key)) return false;
         jp_ws(j);
-        if (j->i >= j->n || j->p[j->i] != ':') return false;
-        j->i++;
+        if (!jp_expect(j, ':')) return false;
         __V__ value;
-        if (!jp_value(j, &value)) return false;
+        if (!jp_value(j, &value, depth + 1)) return false;
         fields = lt_dict_insert(fields, key, &value);
         jp_ws(j);
-        if (j->i < j->n && j->p[j->i] == ',') {
-            j->i++;
-            continue;
-        }
-        if (j->i < j->n && j->p[j->i] == '}') {
-            j->i++;
+        char c;
+        if (!jp_take(j, &c)) return false;
+        if (c == ',') continue;
+        if (c == '}') {
             out->tag = __TAG_OBJECT__;
             out->u.Object = fields;
             return true;
         }
-        return false;
+        return jp_fail(j, "expected `,` or `}`");
     }
 }
 
-static bool jp_value(Jp *j, __V__ *out) {
+static bool jp_value(Jp *j, __V__ *out, size_t depth) {
+    if (depth > 128) return jp_fail(j, "nesting is too deep");
     jp_ws(j);
-    if (j->i >= j->n) return false;
+    if (j->i >= j->n) return jp_fail(j, "unexpected end of input");
     char c = j->p[j->i];
     if (c == 'n') {
-        if (!jp_lit(j, "null")) return false;
+        if (!jp_lit(j, "null")) return jp_fail(j, "expected a value");
         out->tag = __TAG_NULL__;
         return true;
     }
     if (c == 't') {
-        if (!jp_lit(j, "true")) return false;
+        if (!jp_lit(j, "true")) return jp_fail(j, "expected a value");
         out->tag = __TAG_BOOL__;
         out->u.Bool = true;
         return true;
     }
     if (c == 'f') {
-        if (!jp_lit(j, "false")) return false;
+        if (!jp_lit(j, "false")) return jp_fail(j, "expected a value");
         out->tag = __TAG_BOOL__;
         out->u.Bool = false;
         return true;
@@ -280,20 +353,26 @@ static bool jp_value(Jp *j, __V__ *out) {
         out->u.Str = text;
         return true;
     }
-    if (c == '[') return jp_array(j, out);
-    if (c == '{') return jp_object(j, out);
-    return jp_number(j, out);
+    if (c == '[') return jp_array(j, out, depth);
+    if (c == '{') return jp_object(j, out, depth);
+    if (c == '-' || (c >= '0' && c <= '9')) return jp_number(j, out);
+    return jp_fail(j, "expected a value");
+}
+
+static __R__ jp_error(Jp *j) {
+    char *message = lt_alloc(160);
+    snprintf(message, 160, "%s at offset %zu", j->error, j->error_pos);
+    return (__R__){ .tag = 1, .err = lt_str_lit(message, strlen(message)) };
 }
 
 __R__ LtJson_parse(lt_str text) {
-    Jp j = {text.ptr, text.bytes, 0};
+    Jp j = { .p = text.ptr, .n = text.bytes, .i = 0, .error = {0}, .error_pos = 0 };
     __V__ value;
-    if (!jp_value(&j, &value)) {
-        return (__R__){ .tag = 1, .err = lt_str_cstr("invalid json") };
-    }
+    if (!jp_value(&j, &value, 0)) return jp_error(&j);
     jp_ws(&j);
     if (j.i != j.n) {
-        return (__R__){ .tag = 1, .err = lt_str_cstr("invalid json") };
+        jp_fail(&j, "trailing characters");
+        return jp_error(&j);
     }
     return (__R__){ .tag = 0, .ok = value };
 }

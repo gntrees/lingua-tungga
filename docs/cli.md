@@ -88,10 +88,10 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
-| `--usage` | off | emit a calling example per package (TypeScript and Python) |
+| `--usage` | off | emit a calling example per package (all five targets) |
 | `--offline` | off | forbid network access |
 
-Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus; C and Rust reject it.
+Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`.
 
 ## Dependencies
 
@@ -156,13 +156,11 @@ documentation site consumes it from `site/public/assets/playground/corpus.json`;
 `content` script in `site/package.json` refreshes it with `--allow-stale`. `--allow-stale`
 permits writing when `evidence.json` does not match the current cases.
 
-Per-case status and usage output cover TypeScript, Python, and Go; `--usage` is
-managed-tier only. `evidence.json` also records the conformance counts for C and Rust,
-so the site reports the full five-target state. The site compiles sources itself with
-`lt-wasm`, so the corpus carries no generated code. Its target menu offers all five
-backends; C and Rust show the generated package only because they have no usage
-program yet. Usage examples appear under `usage/<target>/`, outside the `[build] out`
-tree.
+Per-case status and usage output cover all five targets. `evidence.json` records the
+conformance counts and the recorded case output for every target, so the site reports
+the full five-target state. The site compiles sources itself with `lt-wasm`, so the
+corpus carries no generated code. Usage examples appear under `usage/<target>/` and
+`examples/`, outside the `[build] out` tree.
 
 In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
 displayed output root, and `[dependencies]` resolves `path` entries from the same file
