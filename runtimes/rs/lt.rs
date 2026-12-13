@@ -32,7 +32,7 @@ impl<T: LtDisp, const N: usize> LtDisp for [T; N] {
 impl<T: LtDisp> LtDisp for Vec<T> {
     fn lt_disp(&self) -> String {
         let parts: Vec<String> = self.iter().map(|x| x.lt_disp()).collect();
-        format!("Array({})", parts.join(", "))
+        format!("List({})", parts.join(", "))
     }
 }
 impl<T: LtDisp> LtDisp for Option<T> {
@@ -179,6 +179,16 @@ impl<V> LtDict<V> {
     pub fn remove(mut self, key: &str) -> Self {
         self.entries.retain(|(entry_key, _)| entry_key != key);
         self
+    }
+
+    /// Move one entry out. Unlike `remove`, this returns the value and does not
+    /// require `V: Clone`, so a generic `DictGet` can use it.
+    pub fn take(&mut self, key: &str) -> Option<V> {
+        let index = self
+            .entries
+            .iter()
+            .position(|(entry_key, _)| entry_key == key)?;
+        Some(self.entries.remove(index).1)
     }
 
     pub fn keys(&self) -> Vec<String> {

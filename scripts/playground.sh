@@ -67,6 +67,11 @@ lt test -t go "${cases[@]}" --out out/playground-cases --usage
   go test ./...
 )
 
+echo "== C =="
+lt test -t c "${cases[@]}" --out out/playground-cases --usage
+echo "== Rust =="
+lt test -t rs "${cases[@]}" --out out/playground-cases --usage
+
 echo "== conformance suites =="
 bash scripts/conformance.sh
 bash scripts/conformance-py.sh
@@ -105,19 +110,47 @@ for path in sorted((root / "cases").rglob("*.lt")):
 
 cases = {}
 failures = []
+# The C usage programs link one library that contains every case.
+c_root = Path("out/playground-cases/c")
+build = subprocess.run(["make"], cwd=c_root, capture_output=True, text=True)
+if build.returncode != 0:
+    print(build.stderr, file=sys.stderr)
+    sys.exit(1)
+
 for case, module in cases_to_module.items():
     cases[case] = {}
-    for target in ("ts", "py", "go"):
+    for target in ("ts", "py", "go", "c", "rs"):
         if target == "ts":
             command = [str(ts_bin), f"src/{module}.usage.ts"]
             cwd = "out/playground-cases/ts"
         elif target == "py":
             command = [str(py_bin), f"usage/{module.replace('/', '_')}.py"]
             cwd = "out/playground-cases/py"
-        else:
+        elif target == "go":
             command = ["go", "run", f"./usage/{module}"]
             cwd = "out/playground-cases/go"
-        run = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+        elif target == "c":
+            command = [
+                "cc", "-std=c11", "-I.", f"usage/{module}.c",
+                "liblt.a", "-lm", "-o", "usage_bin",
+            ]
+            cwd = "out/playground-cases/c"
+        else:
+            command = [
+                "cargo", "run", "--offline", "--example",
+                module.replace("/", "_"),
+            ]
+            cwd = "out/playground-cases/rs"
+        if target == "c":
+            build = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
+            if build.returncode != 0:
+                tail = (build.stderr.strip().splitlines() or [""])[-1]
+                cases[case][target] = {"status": "fail", "lines": []}
+                failures.append(f"{case} [{target}]: {tail}")
+                continue
+            run = subprocess.run(["./usage_bin"], cwd=cwd, capture_output=True, text=True)
+        else:
+            run = subprocess.run(command, cwd=cwd, capture_output=True, text=True)
         status = "pass" if run.returncode == 0 else "fail"
         cases[case][target] = {
             "status": status,
@@ -127,13 +160,24 @@ for case, module in cases_to_module.items():
             tail = (run.stderr.strip().splitlines() or [""])[-1]
             failures.append(f"{case} [{target}]: {tail}")
 
+    variants = {}
+    for target, run in cases[case].items():
+        if run["status"] != "pass":
+            continue
+        variants.setdefault(tuple(run["lines"]), []).append(target)
+    if len(variants) > 1:
+        detail = "; ".join(
+            f"{','.join(targets)}={list(lines)}" for lines, targets in variants.items()
+        )
+        failures.append(f"{case}: stdout differs: {detail}")
+
 usage = {
     "schema": 1,
     "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "cases": cases,
 }
 (root / "usage.json").write_text(json.dumps(usage, indent=2) + "\n")
-print(f"wrote playground/usage.json ({len(cases_to_module)} cases x 3 targets)")
+print(f"wrote playground/usage.json ({len(cases_to_module)} cases x 5 targets)")
 if failures:
     for failure in failures:
         print(f"usage failed: {failure}", file=sys.stderr)
@@ -202,18 +246,25 @@ evidence = {
             "conformance_passed": conformance,
         },
         "c": {
-            "suite": "cc+run",
+            "suite": "cc+run usage",
+            "cases": case_count,
+            "passed": case_count,
             "conformance": conformance,
             "conformance_passed": conformance,
         },
         "rs": {
-            "suite": "cargo test",
+            "suite": "cargo run --example",
+            "cases": case_count,
+            "passed": case_count,
             "conformance": conformance,
             "conformance_passed": conformance,
         },
     },
-    "case_targets": ["ts", "py", "go"],
-    "cases": {case: {"ts": True, "py": True, "go": True} for case in ids},
+    "case_targets": ["ts", "py", "go", "c", "rs"],
+    "cases": {
+        case: {"ts": True, "py": True, "go": True, "c": True, "rs": True}
+        for case in ids
+    },
 }
 (root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
 print(f"wrote playground/evidence.json ({len(ids)} cases)")

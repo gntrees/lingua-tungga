@@ -53,6 +53,9 @@ lt_str lt_disp_bool(bool value);
 lt_str lt_disp_str(lt_str value);
 lt_str lt_disp_unit(void);
 
+/* --- standard output -------------------------------------------------- */
+void lt_print(lt_str text);
+
 /* --- Int: i64 two's-complement wrapping -------------------------------- */
 int64_t lt_iadd(int64_t a, int64_t b);
 int64_t lt_isub(int64_t a, int64_t b);
