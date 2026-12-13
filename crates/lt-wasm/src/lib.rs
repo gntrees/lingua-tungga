@@ -174,9 +174,16 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     usage.insert("ts".to_string(), emitted(lt_emit_ts::emit_usage(&ir)));
     usage.insert("py".to_string(), emitted(lt_emit_py::emit_usage(&ir)));
     usage.insert("go".to_string(), emitted(lt_emit_go::emit_usage(&ir)));
-    // C and Rust have no "call this from the host language" program yet.
-    usage.insert("c".to_string(), Vec::new());
-    usage.insert("rs".to_string(), Vec::new());
+    // The C emitter returns the library files together with the example; the
+    // playground lists the example itself under `usage/`.
+    usage.insert(
+        "c".to_string(),
+        emitted(lt_emit_c::emit_usage(&ir))
+            .into_iter()
+            .filter(|file| file.path.starts_with("usage/"))
+            .collect(),
+    );
+    usage.insert("rs".to_string(), emitted(lt_emit_rs::emit_usage(&ir)));
 
     CompileResponse {
         ok: true,
@@ -467,6 +474,7 @@ mod tests {
                 .any(|file| file.contents.to_lowercase().contains("double")));
         }
         assert!(response.usage.get("c").expect("c usage").is_empty());
+        assert!(response.usage.get("rs").expect("rs usage").is_empty());
     }
 
     #[test]
@@ -486,6 +494,14 @@ mod tests {
         let usage = response.usage.get("ts").expect("ts usage");
         assert!(usage.iter().any(|file| file.path.ends_with(".usage.ts")));
         assert!(usage.iter().any(|file| file.contents.contains("double")));
+        let c_usage = response.usage.get("c").expect("c usage");
+        assert!(c_usage
+            .iter()
+            .any(|file| { file.path.starts_with("usage/") && file.contents.contains("int main") }));
+        let rs_usage = response.usage.get("rs").expect("rs usage");
+        assert!(rs_usage
+            .iter()
+            .any(|file| file.path.ends_with(".rs") && file.contents.contains("fn main")));
     }
 
     #[test]
