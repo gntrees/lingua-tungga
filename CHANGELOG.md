@@ -11,10 +11,12 @@
 
 ### Changed
 
-- **TypeScript usage examples call modules by name.** The `--usage` example imports
-  its module as `exportFn` and calls `exportFn._lt_export_fn_greet("Ada")` directly,
-  replaying every `test` block in one `main` instead of aliasing each declaration
-  under `m0`. A local binding that would shadow an import name gets a numeric suffix.
+- **Usage examples call modules by name.** The `--usage` example imports its module
+  as `exportFn` in TypeScript and `export_fn` in Go and Python, then replays every
+  `test` block in one `main` instead of aliasing declarations under `m0` or importing
+  them by name. Calls read `exportFn._lt_export_fn_greet("Ada")`,
+  `export_fn.Lt_ExportFnGreet("Ada")`, and `export_fn._lt_export_fn_greet("Ada")`.
+  A local binding that would shadow an import name gets a numeric suffix.
 
 ## 0.15.0 — 2026-12-10
 
