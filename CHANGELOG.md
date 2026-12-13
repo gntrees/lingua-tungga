@@ -9,6 +9,13 @@
   alternative patterns, the list/map/set APIs, `math`, `ord`, option predicates,
   `Result.and_then`, JSON formatting, `while`, and test blocks.
 
+### Changed
+
+- **TypeScript usage examples call modules by name.** The `--usage` example imports
+  its module as `exportFn` and calls `exportFn._lt_export_fn_greet("Ada")` directly,
+  replaying every `test` block in one `main` instead of aliasing each declaration
+  under `m0`. A local binding that would shadow an import name gets a numeric suffix.
+
 ## 0.15.0 — 2026-12-10
 
 ### Added
