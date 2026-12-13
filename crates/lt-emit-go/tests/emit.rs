@@ -774,7 +774,7 @@ test "call helper" {
         .find(|file| file.path == Path::new("usage/a/main.go"))
         .expect("usage program");
     assert!(
-        usage.contents.contains("LtUsageHelper(int64(1))"),
+        usage.contents.contains("a.LtUsageHelper(int64(1))"),
         "{}",
         usage.contents
     );
