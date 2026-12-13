@@ -12,7 +12,7 @@ use crate::{
 };
 
 #[derive(Clone)]
-enum Tail {
+pub(crate) enum Tail {
     Plain,
     Return,
     Assign(String),
@@ -187,7 +187,7 @@ impl<'a> Ctx<'a> {
 
     /* --- statements ---------------------------------------------------- */
 
-    fn block_lines(&mut self, block: &IrBlock, level: usize, tail: Tail) -> Vec<String> {
+    pub(crate) fn block_lines(&mut self, block: &IrBlock, level: usize, tail: Tail) -> Vec<String> {
         let mut lines = Vec::new();
         for (index, stmt) in block.stmts.iter().enumerate() {
             let last = index + 1 == block.stmts.len();
@@ -1457,7 +1457,7 @@ impl<'a> Ctx<'a> {
         }
         let saved_ret = self.current_ret.clone();
         self.current_ret = ret.clone();
-        let mut out = format!("{} {fn_name}(void *env", self.type_ref(&ret));
+        let mut out = format!("static {} {fn_name}(void *env", self.type_ref(&ret));
         for (name, ty) in &params {
             out.push_str(&format!(", {} {}", self.type_ref(ty), local(name)));
         }
@@ -1484,6 +1484,7 @@ impl<'a> Ctx<'a> {
         self.var_exprs = saved_exprs;
         self.var_types = saved_types;
         self.current_ret = saved_ret;
+        self.lambda_defs.push(out.clone());
         self.body.push_str(&out);
         let mut prelude = Vec::new();
         let env_init = if !captures.is_empty() {

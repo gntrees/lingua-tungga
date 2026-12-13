@@ -192,8 +192,10 @@ dependencies = [
 name = "lt-playground"
 version = "0.15.0"
 dependencies = [
+ "lt-emit-c",
  "lt-emit-go",
  "lt-emit-py",
+ "lt-emit-rs",
  "lt-emit-ts",
  "lt-hir",
  "lt-ir",

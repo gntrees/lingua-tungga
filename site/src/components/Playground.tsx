@@ -378,7 +378,7 @@ export default function Playground() {
 
   function recordedTargets() {
     const targets = corpus()?.case_targets ?? [];
-    return targets.length ? targets : ["ts", "py", "go"];
+    return targets.length ? targets : ["ts", "py", "go", "c", "rs"];
   }
 
   function outputFiles(which = target()) {
@@ -405,7 +405,7 @@ export default function Playground() {
   }
 
   function isUsage(path: string) {
-    return /\.usage\.(?:ts|c|rs)$/.test(path) || /(?:^|\/)usage\//.test(path);
+    return /\.usage\.(?:ts|c|rs)$/.test(path) || /(?:^|\/)(?:usage|examples)\//.test(path);
   }
 
   function outputRank(file: CompiledFile) {

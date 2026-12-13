@@ -432,10 +432,19 @@ fn emitted_files(
                 .into_iter()
                 .map(|file| (file.path, file.contents))
                 .collect(),
-            _ => lt_emit_go::emit_usage(ir)
+            "go" => lt_emit_go::emit_usage(ir)
                 .into_iter()
                 .map(|file| (file.path, file.contents))
                 .collect(),
+            "c" => lt_emit_c::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            "rs" => lt_emit_rs::emit_usage(ir)
+                .into_iter()
+                .map(|file| (file.path, file.contents))
+                .collect(),
+            _ => Vec::new(),
         };
         files.extend(usage);
     }
@@ -624,10 +633,6 @@ fn cmd_test(args: &[String]) -> i32 {
     }
     if entries.is_empty() {
         eprintln!("lt: `test` needs at least one entry file");
-        return 2;
-    }
-    if usage && matches!(target.as_str(), "c" | "rs") {
-        eprintln!("lt: `--usage` is not supported for target `{target}`");
         return 2;
     }
 

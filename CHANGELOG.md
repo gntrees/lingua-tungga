@@ -9,6 +9,11 @@
   alternative patterns, the list/map/set APIs, `math`, `ord`, option predicates,
   `Result.and_then`, JSON formatting, `while`, and test blocks.
 
+- **C and Rust emit runnable usage examples.** `lt test --usage` writes
+  `usage/<package>.c` for C and `examples/<package>.rs` for Rust, replaying every
+  `test` block in order. The playground runs all five examples, records their stdout,
+  and fails when any target's output differs.
+
 ### Changed
 
 - **Usage examples call modules by name.** The `--usage` example imports its module
@@ -17,6 +22,14 @@
   them by name. Calls read `exportFn._lt_export_fn_greet("Ada")`,
   `export_fn.Lt_ExportFnGreet("Ada")`, and `export_fn._lt_export_fn_greet("Ada")`.
   A local binding that would shadow an import name gets a numeric suffix.
+
+### Fixed
+
+- **Native paths exposed by the playground now match the other targets.** Rust
+  `List.get`/`Map.get` no longer require `T: Clone`; `api` declarations are constructed
+  and compared through their C-ABI shape in Rust tests and examples; JSON parse errors
+  carry the same message and offset on C and Rust; and `List` displays as `List(...)`
+  in C and Rust instead of `Array(...)`.
 
 ## 0.15.0 — 2026-12-10
 

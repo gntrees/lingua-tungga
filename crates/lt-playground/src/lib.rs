@@ -217,7 +217,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         }
         if let Some(evidence) = &evidence {
             if let Some(recorded) = evidence.cases.get(&case.id) {
-                for target in ["ts", "py", "go"] {
+                for target in ["ts", "py", "go", "c", "rs"] {
                     // A target absent from the entry was never recorded, which is
                     // `not run`, not `fail`.
                     let status = match recorded.get(target).copied() {
@@ -229,7 +229,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
                 }
             }
         }
-        for target in ["ts", "py", "go"] {
+        for target in ["ts", "py", "go", "c", "rs"] {
             case.status
                 .entry(target.to_string())
                 .or_insert_with(|| "not-run".to_string());
@@ -567,6 +567,14 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
                 &format!("usage/{stem}/main.go"),
             )
             .unwrap_or_default(),
+        );
+        usage.insert(
+            "c".to_string(),
+            pick(lt_emit_c::emit_usage(&ir), &format!("usage/{stem}.c")).unwrap_or_default(),
+        );
+        usage.insert(
+            "rs".to_string(),
+            pick(lt_emit_rs::emit_usage(&ir), &format!("examples/{stem}.rs")).unwrap_or_default(),
         );
         for (target, code) in &usage {
             if code.is_empty() {
@@ -975,6 +983,24 @@ impl EmittedLike for lt_emit_py::EmittedFile {
 }
 
 impl EmittedLike for lt_emit_go::EmittedFile {
+    fn path_string(&self) -> String {
+        self.path.to_string_lossy().replace('\\', "/")
+    }
+    fn contents_string(&self) -> String {
+        self.contents.clone()
+    }
+}
+
+impl EmittedLike for lt_emit_c::EmittedFile {
+    fn path_string(&self) -> String {
+        self.path.to_string_lossy().replace('\\', "/")
+    }
+    fn contents_string(&self) -> String {
+        self.contents.clone()
+    }
+}
+
+impl EmittedLike for lt_emit_rs::EmittedFile {
     fn path_string(&self) -> String {
         self.path.to_string_lossy().replace('\\', "/")
     }

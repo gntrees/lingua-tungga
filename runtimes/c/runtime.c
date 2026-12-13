@@ -253,7 +253,12 @@ lt_str lt_disp_f64(double value) {
     if (value == trunc(value)) {
         snprintf(text, sizeof(text), "%.1f", value);
     } else {
-        snprintf(text, sizeof(text), "%.17g", value);
+        // Shortest decimal that parses back to the same double, matching the
+        // other targets' display (printf's %.17g keeps a spurious last digit).
+        for (int precision = 1; precision <= 17; precision++) {
+            snprintf(text, sizeof(text), "%.*g", precision, value);
+            if (strtod(text, NULL) == value) break;
+        }
     }
     size_t len = strlen(text);
     char *data = (char *)lt_alloc(len + 1);
@@ -272,6 +277,13 @@ lt_str lt_disp_str(lt_str value) {
 
 lt_str lt_disp_unit(void) {
     return lt_str_cstr("()");
+}
+
+void lt_print(lt_str text) {
+    if (text.bytes > 0) {
+        fwrite(text.ptr, 1, text.bytes, stdout);
+    }
+    fputc('\n', stdout);
 }
 
 /* --- Int --------------------------------------------------------------- */
@@ -605,7 +617,7 @@ bool lt_list_eq(lt_list a, lt_list b, size_t elem_size,
 
 lt_str lt_list_disp(lt_list *list, lt_str (*disp)(const void *)) {
     lt_buf buf = lt_buf_new();
-    lt_buf_cstr(&buf, "Array(");
+    lt_buf_cstr(&buf, "List(");
     if (list != NULL) {
         for (size_t i = 0; i < list->len; i++) {
             if (i != 0) lt_buf_cstr(&buf, ", ");

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-10T05:10:19Z",
+  "generated_at": "2026-12-13T09:45:17Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -22,6 +22,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "Some(3)",
+          "Some(4)",
+          "Some(3)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "Some(3)",
+          "Some(4)",
+          "Some(3)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "2",
@@ -55,6 +73,22 @@
           "2",
           "true"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "2",
+          "true"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "2",
+          "true"
+        ]
       }
     },
     "api/handle": {
@@ -73,6 +107,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "false",
@@ -107,6 +155,24 @@
           "2",
           "0"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "1250 IDR",
+          "1300",
+          "2",
+          "0"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "1250 IDR",
+          "1300",
+          "2",
+          "0"
+        ]
       }
     },
     "bindings/destructuring": {
@@ -125,6 +191,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "box:5"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "box:5"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "7",
@@ -153,6 +233,20 @@
           "hello",
           "3"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "hello",
+          "3"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "hello",
+          "3"
+        ]
       }
     },
     "bindings/local_let": {
@@ -171,6 +265,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "6"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "6"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "6",
@@ -196,6 +304,18 @@
         "lines": [
           "User(name: Ada, age: 36)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "User(name: Ada, age: 36)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "User(name: Ada, age: 36)"
+        ]
       }
     },
     "classes/equality": {
@@ -214,6 +334,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Point(x: 1, y: 2)",
+          "Point(x: 1, y: 2)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Point(x: 1, y: 2)",
+          "Point(x: 1, y: 2)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Point(x: 1, y: 2)",
@@ -242,6 +376,20 @@
           "1",
           "2"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "1",
+          "2"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "1",
+          "2"
+        ]
       }
     },
     "classes/ord_field_order": {
@@ -262,6 +410,18 @@
         "lines": [
           "List(Point(x: 2, y: 0), Point(x: 10, y: 0))"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(Point(x: 2, y: 0), Point(x: 10, y: 0))"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(Point(x: 2, y: 0), Point(x: 10, y: 0))"
+        ]
       }
     },
     "classes/static_method": {
@@ -278,6 +438,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "42"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "42"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "42"
@@ -306,6 +478,26 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "5 cents",
+          "9 cents",
+          "7 cents",
+          "Label(text: hi)",
+          "Label(text: hi)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5 cents",
+          "9 cents",
+          "7 cents",
+          "Label(text: hi)",
+          "Label(text: hi)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "5 cents",
@@ -367,6 +559,40 @@
           "0",
           "2"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(b, a)",
+          "List(2, 1)",
+          "Some(1)",
+          "None",
+          "true",
+          "List(a, b)",
+          "List(9, 2)",
+          "Dict(a: 1, b: 2)",
+          "Dict(a: 1, b: 2)",
+          "Dict(b: 2, a: 1)",
+          "0",
+          "2"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(b, a)",
+          "List(2, 1)",
+          "Some(1)",
+          "None",
+          "true",
+          "List(a, b)",
+          "List(9, 2)",
+          "Dict(a: 1, b: 2)",
+          "Dict(a: 1, b: 2)",
+          "Dict(b: 2, a: 1)",
+          "0",
+          "2"
+        ]
       }
     },
     "collections/index": {
@@ -389,6 +615,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Some(4)",
+          "None",
+          "Some(3)",
+          "None"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(4)",
+          "None",
+          "Some(3)",
+          "None"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Some(4)",
@@ -452,6 +696,42 @@
           "List(1, 2, 3, 4)",
           "a-b"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "Some(2)",
+          "None",
+          "Some(5)",
+          "None",
+          "true",
+          "false",
+          "true",
+          "true",
+          "Some(2)",
+          "None",
+          "List(1, 2, 3, 4)",
+          "a-b"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "Some(2)",
+          "None",
+          "Some(5)",
+          "None",
+          "true",
+          "false",
+          "true",
+          "true",
+          "Some(2)",
+          "None",
+          "List(1, 2, 3, 4)",
+          "a-b"
+        ]
       }
     },
     "collections/list_fold": {
@@ -470,6 +750,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "ab"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "ab"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "6",
@@ -497,6 +791,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "List(0=a, 1=b)",
+          "2",
+          "List(a#1, b#2)",
+          "List(1:x, 2:y)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(0=a, 1=b)",
+          "2",
+          "List(a#1, b#2)",
+          "List(1:x, 2:y)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "List(0=a, 1=b)",
@@ -539,6 +851,28 @@
           "true",
           "false"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "Some(2)",
+          "Some(2)",
+          "None",
+          "true",
+          "false"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "Some(2)",
+          "Some(2)",
+          "None",
+          "true",
+          "false"
+        ]
       }
     },
     "collections/list_sort": {
@@ -557,6 +891,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "List(3, 2, 1)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "List(3, 2, 1)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "List(1, 2, 3)",
@@ -591,6 +939,24 @@
           "List(1, 2)",
           "List(1, 2, 3)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(2, 4, 6)",
+          "List(2, 4)",
+          "List(1, 2)",
+          "List(1, 2, 3)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(2, 4, 6)",
+          "List(2, 4)",
+          "List(1, 2)",
+          "List(1, 2, 3)"
+        ]
       }
     },
     "collections/map": {
@@ -617,6 +983,28 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Some(1)",
+          "2",
+          "List(a, b)",
+          "0",
+          "List(Point(x: 2, y: 0), Point(x: 10, y: 0))",
+          "0"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(1)",
+          "2",
+          "List(a, b)",
+          "0",
+          "List(Point(x: 2, y: 0), Point(x: 10, y: 0))",
+          "0"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Some(1)",
@@ -667,6 +1055,32 @@
           "1",
           "List(b)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(a, b)",
+          "List(1, 2)",
+          "2",
+          "List(a=1, b=2)",
+          "true",
+          "false",
+          "1",
+          "List(b)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(a, b)",
+          "List(1, 2)",
+          "2",
+          "List(a=1, b=2)",
+          "true",
+          "false",
+          "1",
+          "List(b)"
+        ]
       }
     },
     "collections/set": {
@@ -689,6 +1103,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "1",
+          "3",
+          "1",
+          "true"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "1",
+          "3",
+          "1",
+          "true"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "1",
@@ -737,6 +1169,32 @@
           "List(3)",
           "List(1, 2)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "true",
+          "false",
+          "List(1, 2, 3, 4)",
+          "List(2, 3)",
+          "List(1, 2, 3, 4)",
+          "List(3)",
+          "List(1, 2)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(1, 2, 3)",
+          "true",
+          "false",
+          "List(1, 2, 3, 4)",
+          "List(2, 3)",
+          "List(1, 2, 3, 4)",
+          "List(3)",
+          "List(1, 2)"
+        ]
       }
     },
     "control/loops": {
@@ -757,6 +1215,22 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "4",
+          "ba",
+          "v"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "4",
+          "ba",
+          "v"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "4",
@@ -795,6 +1269,26 @@
           "0",
           "4"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "0",
+          "3",
+          "0",
+          "4"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "6",
+          "0",
+          "3",
+          "0",
+          "4"
+        ]
       }
     },
     "enums/exhaustive": {
@@ -811,6 +1305,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "green"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "green"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "green"
@@ -838,6 +1344,20 @@
           "empty",
           "value:7"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "empty",
+          "value:7"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "empty",
+          "value:7"
+        ]
       }
     },
     "enums/order": {
@@ -858,6 +1378,18 @@
         "lines": [
           "List(Grade.Low, Grade.Mid, Grade.High)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(Grade.Low, Grade.Mid, Grade.High)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(Grade.Low, Grade.Mid, Grade.High)"
+        ]
       }
     },
     "enums/payload": {
@@ -874,6 +1406,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "6.0"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "6.0"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "6.0"
@@ -904,6 +1448,22 @@
           "6",
           "15"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(2, 3)",
+          "6",
+          "15"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(2, 3)",
+          "6",
+          "15"
+        ]
       }
     },
     "functions/export_fn": {
@@ -922,6 +1482,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Hello, Ada!",
+          "42"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Hello, Ada!",
+          "42"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Hello, Ada!",
@@ -956,6 +1530,24 @@
           "Ok(2)",
           "Err(invalid int)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "42",
+          "Ok(2)",
+          "Err(invalid int)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "42",
+          "42",
+          "Ok(2)",
+          "Err(invalid int)"
+        ]
       }
     },
     "functions/generic": {
@@ -974,6 +1566,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "Some(a)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "Some(a)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "7",
@@ -1002,6 +1608,20 @@
           "List(2, 4)",
           "List(long, tiny)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(2, 4)",
+          "List(long, tiny)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "List(2, 4)",
+          "List(long, tiny)"
+        ]
       }
     },
     "functions/mutual": {
@@ -1020,6 +1640,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "true",
@@ -1048,6 +1682,20 @@
           "Counter(value: 2)",
           "Counter(value: 2)"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Counter(value: 2)",
+          "Counter(value: 2)"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Counter(value: 2)",
+          "Counter(value: 2)"
+        ]
       }
     },
     "generics/inference": {
@@ -1068,6 +1716,18 @@
         "lines": [
           "7"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "7"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "7"
+        ]
       }
     },
     "generics/nested": {
@@ -1084,6 +1744,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "5"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "5"
@@ -1111,6 +1783,20 @@
           "Rp12",
           "7"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Rp12",
+          "7"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Rp12",
+          "7"
+        ]
       }
     },
     "imports/destructuring": {
@@ -1127,6 +1813,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "5.0"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5.0"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "5.0"
@@ -1151,6 +1849,18 @@
         "lines": [
           "32000"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "32000"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "32000"
+        ]
       }
     },
     "imports/qualified": {
@@ -1167,6 +1877,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Rp111"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Rp111"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Rp111"
@@ -1189,6 +1911,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Rp120",
+          "Rp10"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Rp120",
+          "Rp10"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Rp120",
@@ -1235,6 +1971,32 @@
           "  ]",
           "}"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "{\"a\":1,\"b\":[2,true]}",
+          "{",
+          "  \"a\": 1,",
+          "  \"b\": [",
+          "    2,",
+          "    true",
+          "  ]",
+          "}"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "{\"a\":1,\"b\":[2,true]}",
+          "{",
+          "  \"a\": 1,",
+          "  \"b\": [",
+          "    2,",
+          "    true",
+          "  ]",
+          "}"
+        ]
       }
     },
     "jsx/tree": {
@@ -1253,6 +2015,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "greeting",
+          "List(hi)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "greeting",
+          "List(hi)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "greeting",
@@ -1308,6 +2084,38 @@
           "false",
           "false"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "2.5",
+          "2.0",
+          "3.0",
+          "2.0",
+          "3.0",
+          "3.0",
+          "3.0",
+          "1024.0",
+          "3.141592653589793",
+          "false",
+          "false"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "2.5",
+          "2.0",
+          "3.0",
+          "2.0",
+          "3.0",
+          "3.0",
+          "3.0",
+          "1024.0",
+          "3.141592653589793",
+          "false",
+          "false"
+        ]
       }
     },
     "modules/qualified": {
@@ -1326,6 +2134,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Priority.High(1)",
+          "new"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Priority.High(1)",
+          "new"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Priority.High(1)",
@@ -1354,6 +2176,20 @@
           "3",
           "-3"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "3",
+          "-3"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "3",
+          "-3"
+        ]
       }
     },
     "ops/precedence": {
@@ -1372,6 +2208,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "9"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "7",
+          "9"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "7",
@@ -1400,6 +2250,20 @@
           "-1",
           "1"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "-1",
+          "1"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "-1",
+          "1"
+        ]
       }
     },
     "ops/short_circuit": {
@@ -1418,6 +2282,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "false",
+          "true"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "false",
@@ -1446,6 +2324,20 @@
           "Some(5)",
           "None"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(5)",
+          "None"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Some(5)",
+          "None"
+        ]
       }
     },
     "option/map": {
@@ -1464,6 +2356,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Some(6)",
+          "None"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(6)",
+          "None"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Some(6)",
@@ -1507,6 +2413,30 @@
           "Some(8)",
           "true"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "false",
+          "true",
+          "true",
+          "Some(8)",
+          "true"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "false",
+          "true",
+          "true",
+          "Some(8)",
+          "true"
+        ]
       }
     },
     "option/some_none": {
@@ -1536,6 +2466,24 @@
           "true",
           "true"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(1)",
+          "None",
+          "true",
+          "true"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Some(1)",
+          "None",
+          "true",
+          "true"
+        ]
       }
     },
     "option/unwrap": {
@@ -1554,6 +2502,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "9"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "9"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "5",
@@ -1591,6 +2553,34 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater",
+          "less",
+          "equal",
+          "greater"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "less",
@@ -1641,6 +2631,30 @@
           "5",
           "0"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(bad)",
+          "Err(odd)",
+          "ok",
+          "err",
+          "5",
+          "0"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(bad)",
+          "Err(odd)",
+          "ok",
+          "err",
+          "5",
+          "0"
+        ]
       }
     },
     "result/map_err": {
@@ -1659,6 +2673,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Ok(3)",
+          "Err(oops: bad)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Ok(3)",
+          "Err(oops: bad)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Ok(3)",
@@ -1693,6 +2721,24 @@
           "true",
           "true"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(division by zero)",
+          "true",
+          "true"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Ok(4)",
+          "Err(division by zero)",
+          "true",
+          "true"
+        ]
       }
     },
     "result/question": {
@@ -1713,6 +2759,22 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Ok(7)",
+          "Ok(42)",
+          "Err(not a number)"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Ok(7)",
+          "Ok(42)",
+          "Err(not a number)"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Ok(7)",
@@ -1742,6 +2804,20 @@
           "a",
           "b"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "a",
+          "b"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "a",
+          "b"
+        ]
       }
     },
     "strings/parse": {
@@ -1764,6 +2840,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "Some(42)",
+          "None",
+          "Some(1.5)",
+          "None"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Some(42)",
+          "None",
+          "Some(1.5)",
+          "None"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "Some(42)",
@@ -1803,6 +2897,26 @@
           "List(a, b)",
           "1"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "true",
+          "false",
+          "List(a, b)",
+          "1"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "true",
+          "false",
+          "List(a, b)",
+          "1"
+        ]
       }
     },
     "strings/replace": {
@@ -1829,6 +2943,22 @@
           "\u00e9l",
           "\ud83d\udc4d"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "a+b+c",
+          "\u00e9l",
+          "\ud83d\udc4d"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "a+b+c",
+          "\u00e9l",
+          "\ud83d\udc4d"
+        ]
       }
     },
     "strings/split": {
@@ -1847,6 +2977,20 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "List(a, b, c)",
+          "a-b"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "List(a, b, c)",
+          "a-b"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "List(a, b, c)",
@@ -1878,6 +3022,22 @@
           "hi",
           "HI"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Hi",
+          "hi",
+          "HI"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Hi",
+          "hi",
+          "HI"
+        ]
       }
     },
     "template/basic": {
@@ -1898,6 +3058,18 @@
         "lines": [
           "Hi Ada, age 36"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Hi Ada, age 36"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Hi Ada, age 36"
+        ]
       }
     },
     "template/escape": {
@@ -1914,6 +3086,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "a ` b ${not} 1"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "a ` b ${not} 1"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "a ` b ${not} 1"
@@ -1941,6 +3125,20 @@
           "",
           "line"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "",
+          "line"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "",
+          "line"
+        ]
       }
     },
     "template/tagged": {
@@ -1957,6 +3155,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "id = | and name = |::i7|sbo"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "id = | and name = |::i7|sbo"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "id = | and name = |::i7|sbo"
@@ -1993,6 +3203,26 @@
           "false",
           "7"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "0",
+          "4",
+          "true",
+          "false",
+          "7"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "0",
+          "4",
+          "true",
+          "false",
+          "7"
+        ]
       }
     },
     "types/alternatives": {
@@ -2013,6 +3243,22 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "3",
+          "0"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "3",
+          "0"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "2",
@@ -2048,6 +3294,24 @@
           "true",
           "false"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "true",
+          "false"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "false",
+          "true",
+          "false"
+        ]
       }
     },
     "types/embed": {
@@ -2070,6 +3334,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "row:3",
+          "row",
+          "3",
+          "x"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "row:3",
+          "row",
+          "3",
+          "x"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "row:3",
@@ -2115,6 +3397,30 @@
           "3",
           "Array(Array(1, 2), Array(3, 4))"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "7",
+          "Some(2)",
+          "None",
+          "Point(coords: Array(3, 4))",
+          "3",
+          "Array(Array(1, 2), Array(3, 4))"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "7",
+          "Some(2)",
+          "None",
+          "Point(coords: Array(3, 4))",
+          "3",
+          "Array(Array(1, 2), Array(3, 4))"
+        ]
       }
     },
     "types/float_ieee": {
@@ -2135,6 +3441,22 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "true",
+          "false"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "true",
+          "true",
+          "false"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "true",
@@ -2173,6 +3495,26 @@
           "5",
           "0"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "-1",
+          "1",
+          "5",
+          "0"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "2",
+          "-1",
+          "1",
+          "5",
+          "0"
+        ]
       }
     },
     "types/int_wrapping": {
@@ -2189,6 +3531,18 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "-9223372036854775808"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "-9223372036854775808"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "-9223372036854775808"
@@ -2215,6 +3569,24 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "int 1",
+          "float 1.0",
+          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "expected a key at offset 1"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "int 1",
+          "float 1.0",
+          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "expected a key at offset 1"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "int 1",
@@ -2257,6 +3629,28 @@
           "str x",
           "other"
         ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "3",
+          "0",
+          "-1",
+          "int 1",
+          "str x",
+          "other"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "3",
+          "0",
+          "-1",
+          "int 1",
+          "str x",
+          "other"
+        ]
       }
     },
     "types/string_code_points": {
@@ -2277,6 +3671,22 @@
         ]
       },
       "go": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "1",
+          "\u00e9l"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "1",
+          "\u00e9l"
+        ]
+      },
+      "rs": {
         "status": "pass",
         "lines": [
           "5",
