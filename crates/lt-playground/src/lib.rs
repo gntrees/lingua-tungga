@@ -560,14 +560,20 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             "py".to_string(),
             pick(lt_emit_py::emit_usage(&ir), &format!("usage/{stem}.py")).unwrap_or_default(),
         );
-        usage.insert(
-            "go".to_string(),
-            pick(
-                lt_emit_go::emit_usage(&ir),
-                &format!("usage/{stem}/main.go"),
-            )
-            .unwrap_or_default(),
-        );
+        let go_usage = pick(
+            lt_emit_go::emit_usage(&ir),
+            &format!("usage/{stem}/main.go"),
+        )
+        .unwrap_or_default();
+        // The contract is the only thing a consumer can name. A case that
+        // declares `api` surface must therefore not leak the `*Impl` runtime
+        // entry points into its Go example.
+        if declares_api(module) && go_usage.contains("Impl") {
+            return Err(format!(
+                "{id}: the Go usage example names an `api` runtime implementation; call the public wrapper instead"
+            ));
+        }
+        usage.insert("go".to_string(), go_usage);
         usage.insert(
             "c".to_string(),
             pick(lt_emit_c::emit_usage(&ir), &format!("usage/{stem}.c")).unwrap_or_default(),
@@ -606,6 +612,14 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
 /// modules into the program, and every one of them needs a name. The case itself
 /// keeps the file stem so its output path is predictable; imported packages keep
 /// their declared name.
+/// A package that promises an api contract, so its Go usage example may only
+/// name the public surface.
+fn declares_api(module: &lt_ir::IrModule) -> bool {
+    module.functions.iter().any(|decl| decl.is_api)
+        || module.structs.iter().any(|decl| decl.is_api)
+        || module.enums.iter().any(|decl| decl.is_api)
+}
+
 fn module_names(program: &Program, stem: &str) -> Vec<String> {
     program
         .modules

@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-13T09:45:17Z",
+  "generated_at": "2026-12-14T08:08:24Z",
   "git": {
-    "commit": "45e235d",
+    "commit": "289604f",
     "dirty": true
   },
   "tools": {
@@ -36,17 +36,17 @@
     },
     "c": {
       "suite": "cc+run usage",
-      "conformance": 135,
-      "conformance_passed": 135,
       "cases": 84,
-      "passed": 84
+      "passed": 84,
+      "conformance": 135,
+      "conformance_passed": 135
     },
     "rs": {
       "suite": "cargo run --example",
-      "conformance": 135,
-      "conformance_passed": 135,
       "cases": 84,
-      "passed": 84
+      "passed": 84,
+      "conformance": 135,
+      "conformance_passed": 135
     }
   },
   "case_targets": [

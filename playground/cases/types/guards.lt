@@ -1,11 +1,11 @@
 package guards_case {
-  export enum E {
+  export api enum E {
     A(Int)
     B(Int)
     C
   }
 
-  export fn bucket(e: E) -> Int {
+  export api fn bucket(e: E) -> Int {
     match e {
       E.A(n) if n > 10 => 2
       E.A(n) => 1

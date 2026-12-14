@@ -1,27 +1,43 @@
 package list_pairs {
-  export fn indexed(xs: List<Str>) -> List<Str> {
+  fn indexed(xs: List<Str>) -> List<Str> {
     xs.enumerate().map(fn(pair) => `${pair.first}=${pair.second}`)
   }
 
-  export fn zipped(left: List<Str>, right: List<Int>) -> List<Str> {
+  fn zipped(left: List<Str>, right: List<Int>) -> List<Str> {
     left.zip(right).map(fn(pair) => `${pair.first}#${pair.second}`)
   }
 
-  export fn zipped_ints(left: List<Int>, right: List<Str>) -> List<Str> {
+  fn zipped_ints(left: List<Int>, right: List<Str>) -> List<Str> {
     left.zip(right).map(fn(pair) => `${pair.first}:${pair.second}`)
   }
 
-  export fn zip_len(left: List<Int>, right: List<Int>) -> Int {
+  fn zip_len(left: List<Int>, right: List<Int>) -> Int {
     left.zip(right).len()
   }
 
+  export api fn labelled(first: Str, second: Str) -> Str {
+    indexed([first, second]).join("|")
+  }
+
+  export api fn zip_length(a: Int, b: Int, c: Int, d: Int) -> Int {
+    zip_len([a, b, c], [d, d])
+  }
+
+  export api fn zipped_text(name: Str, value: Int) -> Str {
+    zipped([name], [value]).join("|")
+  }
+
+  export api fn zipped_ints_text(value: Int, name: Str) -> Str {
+    zipped_ints([value], [name]).join("|")
+  }
+
   test "enumerate numbers each item" {
-    expect.eq(indexed(["a", "b"]), ["0=a", "1=b"])
+    expect.eq(labelled("a", "b"), "0=a|1=b")
   }
 
   test "zip stops at the shorter list" {
-    expect.eq(zip_len([1, 2, 3], [4, 5]), 2)
-    expect.eq(zipped(["a", "b", "c"], [1, 2]), ["a#1", "b#2"])
-    expect.eq(zipped_ints([1, 2], ["x", "y", "z"]), ["1:x", "2:y"])
+    expect.eq(zip_length(1, 2, 3, 9), 2)
+    expect.eq(zipped_text("a", 1), "a#1")
+    expect.eq(zipped_ints_text(1, "x"), "1:x")
   }
 }

@@ -1,5 +1,5 @@
 package remainder_sign {
-  export fn rem(a: Int, b: Int) -> Int {
+  export api fn rem(a: Int, b: Int) -> Int {
     a % b
   }
 

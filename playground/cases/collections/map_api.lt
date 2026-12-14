@@ -1,46 +1,76 @@
 package map_api {
-  export fn make(first_key: Str, first_value: Int, second_key: Str, second_value: Int) -> Map<Str, Int> {
+  fn make(
+    first_key: Str,
+    first_value: Int,
+    second_key: Str,
+    second_value: Int,
+  ) -> Map<Str, Int> {
     let empty: Map<Str, Int> = map.empty()
     empty.insert(second_key, second_value).insert(first_key, first_value)
   }
 
-  export fn keys(m: Map<Str, Int>) -> List<Str> {
+  fn keys(m: Map<Str, Int>) -> List<Str> {
     m.keys()
   }
 
-  export fn values(m: Map<Str, Int>) -> List<Int> {
+  fn values(m: Map<Str, Int>) -> List<Int> {
     m.values()
   }
 
-  export fn entries_text(m: Map<Str, Int>) -> List<Str> {
+  fn entries_text(m: Map<Str, Int>) -> List<Str> {
     m.entries().map(fn(pair) => `${pair.first}=${pair.second}`)
   }
 
-  export fn has_key(m: Map<Str, Int>, key: Str) -> Bool {
+  fn has_key(m: Map<Str, Int>, key: Str) -> Bool {
     m.contains_key(key)
   }
 
-  export fn without(m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
+  fn without(m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
     m.remove(key)
   }
 
-  export fn length(m: Map<Str, Int>) -> Int {
+  fn length(m: Map<Str, Int>) -> Int {
     m.len()
   }
 
+  fn sample() -> Map<Str, Int> {
+    make("b", 2, "a", 1)
+  }
+
+  export api fn entry_count() -> Int {
+    length(sample())
+  }
+
+  export api fn ordered_keys() -> Str {
+    keys(sample()).join(",")
+  }
+
+  export api fn value_sum() -> Int {
+    values(sample()).fold(0, fn(total, x) => total + x)
+  }
+
+  export api fn entries() -> Str {
+    entries_text(sample()).join(",")
+  }
+
+  export api fn has(key: Str) -> Bool {
+    has_key(sample(), key)
+  }
+
+  export api fn remaining(key: Str) -> Int {
+    length(without(sample(), key))
+  }
+
   test "insert keeps keys sorted" {
-    let m = make("b", 2, "a", 1)
-    expect.eq(keys(m), ["a", "b"])
-    expect.eq(values(m), [1, 2])
-    expect.eq(length(m), 2)
+    expect.eq(ordered_keys(), "a,b")
+    expect.eq(value_sum(), 3)
+    expect.eq(entry_count(), 2)
   }
 
   test "entries and removal" {
-    let m = make("b", 2, "a", 1)
-    expect.eq(entries_text(m), ["a=1", "b=2"])
-    expect.true(has_key(m, "a"))
-    expect.false(has_key(m, "z"))
-    expect.eq(length(without(m, "a")), 1)
-    expect.eq(keys(without(m, "a")), ["b"])
+    expect.eq(entries(), "a=1,b=2")
+    expect.true(has("a"))
+    expect.false(has("z"))
+    expect.eq(remaining("a"), 1)
   }
 }

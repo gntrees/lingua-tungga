@@ -1,5 +1,5 @@
 package int_wrapping {
-  export fn max_int() -> Int {
+  export api fn max_int() -> Int {
     9223372036854775807
   }
 

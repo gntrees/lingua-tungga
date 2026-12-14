@@ -1,5 +1,5 @@
 package order {
-  export enum Grade {
+  export api enum Grade {
     Low
     Mid
     High

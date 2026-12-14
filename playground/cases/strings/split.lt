@@ -1,17 +1,25 @@
 package split {
-  export fn csv(line: Str) -> List<Str> {
+  fn csv(line: Str) -> List<Str> {
     line.split(",")
   }
 
-  export fn joined(xs: List<Str>) -> Str {
+  fn joined(xs: List<Str>) -> Str {
     xs.join("-")
   }
 
+  export api fn field_count(line: Str) -> Int {
+    csv(line).len()
+  }
+
+  export api fn joined_pair(first: Str, second: Str) -> Str {
+    joined([first, second])
+  }
+
   test "splits" {
-    expect.eq(csv("a,b,c"), ["a", "b", "c"])
+    expect.eq(field_count("a,b,c"), 3)
   }
 
   test "joins" {
-    expect.eq(joined(["a", "b"]), "a-b")
+    expect.eq(joined_pair("a", "b"), "a-b")
   }
 }

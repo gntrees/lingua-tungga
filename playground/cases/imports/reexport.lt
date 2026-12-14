@@ -2,12 +2,12 @@ package reexport_case {
   import facade { Price }
   import money
 
-  export fn describe(amount: Int) -> Str {
+  export api fn describe(amount: Int) -> Str {
     let price: Price = Price(amount: amount)
     money.label(price)
   }
 
-  export fn doubled(amount: Int) -> Str {
+  export api fn doubled(amount: Int) -> Str {
     let price: Price = Price(amount: amount * 2)
     money.label(price)
   }

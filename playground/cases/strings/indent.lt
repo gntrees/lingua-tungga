@@ -1,5 +1,5 @@
 package indent {
-  export fn menu() -> Str {
+  export api fn menu() -> Str {
     `
       a
       b

@@ -1,5 +1,5 @@
 package float_ieee {
-  export fn divide(a: Float, b: Float) -> Float {
+  export api fn divide(a: Float, b: Float) -> Float {
     a / b
   }
 

@@ -1,5 +1,5 @@
 package while_case {
-  export fn count_to(limit: Int) -> Int {
+  export api fn count_to(limit: Int) -> Int {
     let mut index = 0
     let mut total = 0
     while index < limit {
@@ -13,7 +13,7 @@ package while_case {
     n > 0
   }
 
-  export fn steps_until_zero(start: Int) -> Int {
+  export api fn steps_until_zero(start: Int) -> Int {
     let mut n = start
     let mut steps = 0
     while positive(n) {
@@ -23,7 +23,7 @@ package while_case {
     steps
   }
 
-  export fn first_square_over(limit: Int) -> Int {
+  export api fn first_square_over(limit: Int) -> Int {
     let mut n = 0
     while n < 100 {
       if n * n > limit {

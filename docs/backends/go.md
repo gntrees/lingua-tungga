@@ -62,6 +62,17 @@ LtOptUser`; it never sees `lt.Variant`, `lt.List`, or `[]any` in those
 signatures. `UserImpl`, `GreetImpl`, `LtToUser`, and `LtFromUser` are ABI helpers
 excluded from the manifest.
 
+A plain type is a host value like any other, so it also carries `LtEq`,
+`LtCmp`, and `LtDisplay`, each forwarding to the runtime value it converts to
+(`lt.Eq(LtFromUser(v), …)`, `lt.Disp(LtFromUser(v))`). A type whose fields hold a
+function pointer or a handle gets none of them, exactly like its runtime form.
+
+`lt test -t go --usage` uses that surface: the example calls `Greet(u)` and
+`NewUser(…)`, never `GreetImpl`/`UserImpl`, and writes plain `Option`/`Result`
+values with their typed tags (`LtOptUser{Tag: LtOptUserSome, Value: u}`,
+`LtOptUser{}`). A package that declares no `api` surface keeps the runtime shape,
+because it has no contract to line up with.
+
 ## Test
 
 ```sh

@@ -1,5 +1,5 @@
 package multiline {
-  export fn leading_newline() -> Str {
+  export api fn leading_newline() -> Str {
     `
 line`
   }

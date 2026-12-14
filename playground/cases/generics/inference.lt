@@ -3,12 +3,17 @@ package inference {
     value: T
   }
 
-  export fn get<T>(b: Box<T>) -> T {
+  fn get<T>(b: Box<T>) -> T {
     b.value
   }
 
+  export api fn boxed(value: Int) -> Int {
+    // The binding's annotation is what picks the instantiation.
+    let out: Int = get(Box(value: value))
+    out
+  }
+
   test "infers int" {
-    let box = Box(value: 7)
-    expect.eq(box.get(), 7)
+    expect.eq(boxed(7), 7)
   }
 }

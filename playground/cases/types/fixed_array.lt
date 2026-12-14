@@ -1,13 +1,13 @@
 package fixed_array {
-  export struct Point {
+  export api struct Point {
     coords: Int[2]
   }
 
-  export fn total(p: Point) -> Int {
+  export api fn total(p: Point) -> Int {
     p.coords[0].unwrap() + p.coords[1].unwrap()
   }
 
-  export fn get(xs: Int[3], i: Int) -> Option<Int> {
+  export api fn get(xs: Int[3], i: Int) -> Option<Int> {
     xs[i]
   }
 

@@ -1,5 +1,5 @@
 package display {
-  export struct User {
+  export api struct User {
     name: Str
     age: Int
   }

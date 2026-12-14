@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-13T09:45:17Z",
+  "generated_at": "2026-12-14T08:08:23Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -517,8 +517,9 @@
           "Some(1)",
           "None",
           "true",
-          "List(a, b)",
-          "List(9, 2)",
+          "Some(3)",
+          "a,b",
+          "Dict(a: 9, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(b: 2, a: 1)",
@@ -534,8 +535,9 @@
           "Some(1)",
           "None",
           "true",
-          "List(a, b)",
-          "List(9, 2)",
+          "Some(3)",
+          "a,b",
+          "Dict(a: 9, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(b: 2, a: 1)",
@@ -551,8 +553,9 @@
           "Some(1)",
           "None",
           "true",
-          "List(a, b)",
-          "List(9, 2)",
+          "Some(3)",
+          "a,b",
+          "Dict(a: 9, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(b: 2, a: 1)",
@@ -568,8 +571,9 @@
           "Some(1)",
           "None",
           "true",
-          "List(a, b)",
-          "List(9, 2)",
+          "Some(3)",
+          "a,b",
+          "Dict(a: 9, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(b: 2, a: 1)",
@@ -585,8 +589,9 @@
           "Some(1)",
           "None",
           "true",
-          "List(a, b)",
-          "List(9, 2)",
+          "Some(3)",
+          "a,b",
+          "Dict(a: 9, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(a: 1, b: 2)",
           "Dict(b: 2, a: 1)",
@@ -646,90 +651,90 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "3",
           "Some(2)",
-          "None",
+          "Some(1)",
           "Some(5)",
           "None",
           "true",
           "false",
           "true",
           "true",
-          "Some(2)",
+          "Some(1)",
           "None",
-          "List(1, 2, 3, 4)",
+          "3",
           "a-b"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "3",
           "Some(2)",
-          "None",
+          "Some(1)",
           "Some(5)",
           "None",
           "true",
           "false",
           "true",
           "true",
-          "Some(2)",
+          "Some(1)",
           "None",
-          "List(1, 2, 3, 4)",
+          "3",
           "a-b"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "3",
           "Some(2)",
-          "None",
+          "Some(1)",
           "Some(5)",
           "None",
           "true",
           "false",
           "true",
           "true",
-          "Some(2)",
+          "Some(1)",
           "None",
-          "List(1, 2, 3, 4)",
+          "3",
           "a-b"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "3",
           "Some(2)",
-          "None",
+          "Some(1)",
           "Some(5)",
           "None",
           "true",
           "false",
           "true",
           "true",
-          "Some(2)",
+          "Some(1)",
           "None",
-          "List(1, 2, 3, 4)",
+          "3",
           "a-b"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "3",
           "Some(2)",
-          "None",
+          "Some(1)",
           "Some(5)",
           "None",
           "true",
           "false",
           "true",
           "true",
-          "Some(2)",
+          "Some(1)",
           "None",
-          "List(1, 2, 3, 4)",
+          "3",
           "a-b"
         ]
       }
@@ -775,46 +780,46 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(0=a, 1=b)",
+          "0=a|1=b",
           "2",
-          "List(a#1, b#2)",
-          "List(1:x, 2:y)"
+          "a#1",
+          "1:x"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(0=a, 1=b)",
+          "0=a|1=b",
           "2",
-          "List(a#1, b#2)",
-          "List(1:x, 2:y)"
+          "a#1",
+          "1:x"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(0=a, 1=b)",
+          "0=a|1=b",
           "2",
-          "List(a#1, b#2)",
-          "List(1:x, 2:y)"
+          "a#1",
+          "1:x"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(0=a, 1=b)",
+          "0=a|1=b",
           "2",
-          "List(a#1, b#2)",
-          "List(1:x, 2:y)"
+          "a#1",
+          "1:x"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(0=a, 1=b)",
+          "0=a|1=b",
           "2",
-          "List(a#1, b#2)",
-          "List(1:x, 2:y)"
+          "a#1",
+          "1:x"
         ]
       }
     },
@@ -823,7 +828,7 @@
         "status": "pass",
         "lines": [
           "true",
-          "Some(2)",
+          "Some(1)",
           "Some(2)",
           "None",
           "true",
@@ -834,7 +839,7 @@
         "status": "pass",
         "lines": [
           "true",
-          "Some(2)",
+          "Some(1)",
           "Some(2)",
           "None",
           "true",
@@ -845,7 +850,7 @@
         "status": "pass",
         "lines": [
           "true",
-          "Some(2)",
+          "Some(1)",
           "Some(2)",
           "None",
           "true",
@@ -856,7 +861,7 @@
         "status": "pass",
         "lines": [
           "true",
-          "Some(2)",
+          "Some(1)",
           "Some(2)",
           "None",
           "true",
@@ -867,7 +872,7 @@
         "status": "pass",
         "lines": [
           "true",
-          "Some(2)",
+          "Some(1)",
           "Some(2)",
           "None",
           "true",
@@ -879,36 +884,36 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
-          "List(3, 2, 1)"
+          "1",
+          "3"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
-          "List(3, 2, 1)"
+          "1",
+          "3"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
-          "List(3, 2, 1)"
+          "1",
+          "3"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
-          "List(3, 2, 1)"
+          "1",
+          "3"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
-          "List(3, 2, 1)"
+          "1",
+          "3"
         ]
       }
     },
@@ -916,46 +921,41 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(2, 4, 6)",
-          "List(2, 4)",
-          "List(1, 2)",
-          "List(1, 2, 3)"
+          "6",
+          "2",
+          "2,3"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(2, 4, 6)",
-          "List(2, 4)",
-          "List(1, 2)",
-          "List(1, 2, 3)"
+          "6",
+          "2",
+          "2,3"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(2, 4, 6)",
-          "List(2, 4)",
-          "List(1, 2)",
-          "List(1, 2, 3)"
+          "6",
+          "2",
+          "2,3"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(2, 4, 6)",
-          "List(2, 4)",
-          "List(1, 2)",
-          "List(1, 2, 3)"
+          "6",
+          "2",
+          "2,3"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(2, 4, 6)",
-          "List(2, 4)",
-          "List(1, 2)",
-          "List(1, 2, 3)"
+          "6",
+          "2",
+          "2,3"
         ]
       }
     },
@@ -1020,66 +1020,61 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(a, b)",
-          "List(1, 2)",
+          "a,b",
+          "3",
           "2",
-          "List(a=1, b=2)",
+          "a=1,b=2",
           "true",
           "false",
-          "1",
-          "List(b)"
+          "1"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(a, b)",
-          "List(1, 2)",
+          "a,b",
+          "3",
           "2",
-          "List(a=1, b=2)",
+          "a=1,b=2",
           "true",
           "false",
-          "1",
-          "List(b)"
+          "1"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(a, b)",
-          "List(1, 2)",
+          "a,b",
+          "3",
           "2",
-          "List(a=1, b=2)",
+          "a=1,b=2",
           "true",
           "false",
-          "1",
-          "List(b)"
+          "1"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(a, b)",
-          "List(1, 2)",
+          "a,b",
+          "3",
           "2",
-          "List(a=1, b=2)",
+          "a=1,b=2",
           "true",
           "false",
-          "1",
-          "List(b)"
+          "1"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(a, b)",
-          "List(1, 2)",
+          "a,b",
+          "3",
           "2",
-          "List(a=1, b=2)",
+          "a=1,b=2",
           "true",
           "false",
-          "1",
-          "List(b)"
+          "1"
         ]
       }
     },
@@ -1087,46 +1082,46 @@
       "ts": {
         "status": "pass",
         "lines": [
+          "2",
+          "1,2",
           "1",
-          "3",
-          "1",
-          "true"
+          "1"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
+          "2",
+          "1,2",
           "1",
-          "3",
-          "1",
-          "true"
+          "1"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
+          "2",
+          "1,2",
           "1",
-          "3",
-          "1",
-          "true"
+          "1"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
+          "2",
+          "1,2",
           "1",
-          "3",
-          "1",
-          "true"
+          "1"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
+          "2",
+          "1,2",
           "1",
-          "3",
-          "1",
-          "true"
+          "1"
         ]
       }
     },
@@ -1134,66 +1129,66 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "1,2,3",
           "true",
           "false",
-          "List(1, 2, 3, 4)",
-          "List(2, 3)",
-          "List(1, 2, 3, 4)",
-          "List(3)",
-          "List(1, 2)"
+          "1,2,3,4",
+          "2,3",
+          "1,2,3",
+          "2",
+          "1"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "1,2,3",
           "true",
           "false",
-          "List(1, 2, 3, 4)",
-          "List(2, 3)",
-          "List(1, 2, 3, 4)",
-          "List(3)",
-          "List(1, 2)"
+          "1,2,3,4",
+          "2,3",
+          "1,2,3",
+          "2",
+          "1"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "1,2,3",
           "true",
           "false",
-          "List(1, 2, 3, 4)",
-          "List(2, 3)",
-          "List(1, 2, 3, 4)",
-          "List(3)",
-          "List(1, 2)"
+          "1,2,3,4",
+          "2,3",
+          "1,2,3",
+          "2",
+          "1"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "1,2,3",
           "true",
           "false",
-          "List(1, 2, 3, 4)",
-          "List(2, 3)",
-          "List(1, 2, 3, 4)",
-          "List(3)",
-          "List(1, 2)"
+          "1,2,3,4",
+          "2,3",
+          "1,2,3",
+          "2",
+          "1"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(1, 2, 3)",
+          "1,2,3",
           "true",
           "false",
-          "List(1, 2, 3, 4)",
-          "List(2, 3)",
-          "List(1, 2, 3, 4)",
-          "List(3)",
-          "List(1, 2)"
+          "1,2,3,4",
+          "2,3",
+          "1,2,3",
+          "2",
+          "1"
         ]
       }
     },
@@ -1202,7 +1197,7 @@
         "status": "pass",
         "lines": [
           "4",
-          "ba",
+          "bayx",
           "v"
         ]
       },
@@ -1210,7 +1205,7 @@
         "status": "pass",
         "lines": [
           "4",
-          "ba",
+          "bayx",
           "v"
         ]
       },
@@ -1218,7 +1213,7 @@
         "status": "pass",
         "lines": [
           "4",
-          "ba",
+          "bayx",
           "v"
         ]
       },
@@ -1226,7 +1221,7 @@
         "status": "pass",
         "lines": [
           "4",
-          "ba",
+          "bayx",
           "v"
         ]
       },
@@ -1234,7 +1229,7 @@
         "status": "pass",
         "lines": [
           "4",
-          "ba",
+          "bayx",
           "v"
         ]
       }
@@ -1428,7 +1423,7 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(2, 3)",
+          "5",
           "6",
           "15"
         ]
@@ -1436,7 +1431,7 @@
       "py": {
         "status": "pass",
         "lines": [
-          "List(2, 3)",
+          "5",
           "6",
           "15"
         ]
@@ -1444,7 +1439,7 @@
       "go": {
         "status": "pass",
         "lines": [
-          "List(2, 3)",
+          "5",
           "6",
           "15"
         ]
@@ -1452,7 +1447,7 @@
       "c": {
         "status": "pass",
         "lines": [
-          "List(2, 3)",
+          "5",
           "6",
           "15"
         ]
@@ -1460,7 +1455,7 @@
       "rs": {
         "status": "pass",
         "lines": [
-          "List(2, 3)",
+          "5",
           "6",
           "15"
         ]
@@ -1591,36 +1586,36 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(2, 4)",
-          "List(long, tiny)"
+          "6",
+          "2"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(2, 4)",
-          "List(long, tiny)"
+          "6",
+          "2"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(2, 4)",
-          "List(long, tiny)"
+          "6",
+          "2"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(2, 4)",
-          "List(long, tiny)"
+          "6",
+          "2"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(2, 4)",
-          "List(long, tiny)"
+          "6",
+          "2"
         ]
       }
     },
@@ -2003,36 +1998,31 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "greeting",
-          "List(hi)"
+          "greeting:hi!"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "greeting",
-          "List(hi)"
+          "greeting:hi!"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "greeting",
-          "List(hi)"
+          "greeting:hi!"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "greeting",
-          "List(hi)"
+          "greeting:hi!"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "greeting",
-          "List(hi)"
+          "greeting:hi!"
         ]
       }
     },
@@ -2874,7 +2864,7 @@
           "true",
           "true",
           "false",
-          "List(a, b)",
+          "2",
           "1"
         ]
       },
@@ -2884,7 +2874,7 @@
           "true",
           "true",
           "false",
-          "List(a, b)",
+          "2",
           "1"
         ]
       },
@@ -2894,7 +2884,7 @@
           "true",
           "true",
           "false",
-          "List(a, b)",
+          "2",
           "1"
         ]
       },
@@ -2904,7 +2894,7 @@
           "true",
           "true",
           "false",
-          "List(a, b)",
+          "2",
           "1"
         ]
       },
@@ -2914,7 +2904,7 @@
           "true",
           "true",
           "false",
-          "List(a, b)",
+          "2",
           "1"
         ]
       }
@@ -2965,35 +2955,35 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(a, b, c)",
+          "3",
           "a-b"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "List(a, b, c)",
+          "3",
           "a-b"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "List(a, b, c)",
+          "3",
           "a-b"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "List(a, b, c)",
+          "3",
           "a-b"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "List(a, b, c)",
+          "3",
           "a-b"
         ]
       }

@@ -1,19 +1,19 @@
 package embed_widen {
-  export struct Base {
+  export api struct Base {
     name: Str
     size: Int
   }
 
-  export struct Derived {
+  export api struct Derived {
     embed base: Base
     extra: Str
   }
 
-  export fn describe(b: Base) -> Str {
+  export api fn describe(b: Base) -> Str {
     `${b.name}:${b.size}`
   }
 
-  export fn widen(d: Derived) -> Base {
+  export api fn widen(d: Derived) -> Base {
     d
   }
 

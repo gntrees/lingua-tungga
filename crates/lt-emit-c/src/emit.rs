@@ -2021,11 +2021,9 @@ impl<'a> Ctx<'a> {
                 let elem_ty = set_elem(&recv_ty);
                 let elem = self.type_ref(&elem_ty);
                 let out = self.temp("has");
+                let src = self.container_temp(&mut prelude, &recv.code, &recv_ty, "set");
                 let arg = self.addr_temp(&mut prelude, &elem_ty, &rendered[0]);
-                prelude.push(format!(
-                    "bool {out} = lt_set_contains(&{}, &{arg});",
-                    recv.code
-                ));
+                prelude.push(format!("bool {out} = lt_set_contains(&{src}, &{arg});"));
                 let _ = elem;
                 Frag { prelude, code: out }
             }

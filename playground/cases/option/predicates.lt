@@ -1,13 +1,13 @@
 package option_predicates {
-  export fn present(value: Option<Int>) -> Bool {
+  export api fn present(value: Option<Int>) -> Bool {
     value.is_some()
   }
 
-  export fn absent(value: Option<Int>) -> Bool {
+  export api fn absent(value: Option<Int>) -> Bool {
     value.is_none()
   }
 
-  export fn doubled(value: Option<Int>) -> Option<Int> {
+  export api fn doubled(value: Option<Int>) -> Option<Int> {
     value.map(fn(x) => x * 2)
   }
 

@@ -1,13 +1,13 @@
 package trim {
-  export fn tidy(text: Str) -> Str {
+  export api fn tidy(text: Str) -> Str {
     text.trim()
   }
 
-  export fn shouted(text: Str) -> Str {
+  export api fn shouted(text: Str) -> Str {
     text.upper()
   }
 
-  export fn whispered(text: Str) -> Str {
+  export api fn whispered(text: Str) -> Str {
     text.lower()
   }
 

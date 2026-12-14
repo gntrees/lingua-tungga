@@ -1,5 +1,5 @@
 package expect_case {
-  export fn clamp(n: Int) -> Int {
+  export api fn clamp(n: Int) -> Int {
     if n < 0 {
       0
     } else if n > 10 {

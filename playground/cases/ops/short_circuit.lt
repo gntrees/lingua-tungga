@@ -1,10 +1,10 @@
 package short_circuit {
-  export fn and_skips() -> Bool {
+  export api fn and_skips() -> Bool {
     let zero = 0
     false && 1 / zero == 0
   }
 
-  export fn or_skips() -> Bool {
+  export api fn or_skips() -> Bool {
     let zero = 0
     true || 1 / zero == 0
   }

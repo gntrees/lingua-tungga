@@ -1,14 +1,14 @@
 package qualified_case {
   import shapes
 
-  export fn bump(p: shapes.Priority) -> shapes.Priority {
+  export api fn bump(p: shapes.Priority) -> shapes.Priority {
     match p {
       shapes.Priority.Low => shapes.Priority.High(1)
       shapes.Priority.High(level) => shapes.Priority.High(level + 1)
     }
   }
 
-  export fn badge() -> shapes.Badge {
+  export api fn badge() -> shapes.Badge {
     <shapes.Badge label="new" />
   }
 

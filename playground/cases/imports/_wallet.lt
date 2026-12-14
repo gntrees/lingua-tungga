@@ -1,15 +1,15 @@
 package wallet {
-  export struct Money {
+  export api struct Money {
     amount: Int
   }
 
   export let vat: Int = 11
 
-  export fn add_vat(money: Money) -> Money {
+  export api fn add_vat(money: Money) -> Money {
     Money(amount: money.amount + money.amount * vat / 100)
   }
 
-  export fn format(money: Money) -> Str {
+  export api fn format(money: Money) -> Str {
     `Rp${money.amount}`
   }
 }

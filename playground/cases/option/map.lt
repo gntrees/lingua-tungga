@@ -1,5 +1,5 @@
 package map {
-  export fn tripled(value: Option<Int>) -> Option<Int> {
+  export api fn tripled(value: Option<Int>) -> Option<Int> {
     value.map(fn(x) => x * 3)
   }
 

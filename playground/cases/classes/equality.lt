@@ -1,5 +1,5 @@
 package equality {
-  export struct Point {
+  export api struct Point {
     x: Int
     y: Int
   }

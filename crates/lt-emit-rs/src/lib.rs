@@ -33,6 +33,7 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
         current: 0,
         plain: false,
         vars: std::collections::HashMap::new(),
+        var_plain: std::collections::HashMap::new(),
         wrapped: collect_wrapped(program),
         lambda_depth: 0,
         plain_match_depth: 0,
@@ -56,6 +57,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             current: module.id,
             plain: false,
             vars: std::collections::HashMap::new(),
+            var_plain: std::collections::HashMap::new(),
             wrapped: collect_wrapped(program),
             lambda_depth: 0,
             plain_match_depth: 0,
@@ -243,6 +245,43 @@ fn rust_string(value: &str) -> String {
     format!("{value:?}")
 }
 
+/// Whether an expression's shape comes from where its value is stored rather
+/// than from the context, so it cannot adapt to an api call on its own.
+fn shape_fixed(expr: &IrExpr) -> bool {
+    matches!(
+        expr,
+        IrExpr::Var(_)
+            | IrExpr::BindingRef { .. }
+            | IrExpr::Field { .. }
+            | IrExpr::Upcast { .. }
+            | IrExpr::Builtin { .. }
+            | IrExpr::CallValue { .. }
+            | IrExpr::Json { .. }
+            | IrExpr::ToStr { .. }
+            | IrExpr::Try { .. }
+            | IrExpr::If { .. }
+            | IrExpr::Match { .. }
+    )
+}
+
+/// The field a plain api enum variant stores its `index`-th payload in.
+fn index_name(index: usize) -> String {
+    format!("_v{index}")
+}
+
+/// The `format!` call that renders a plain enum variant with a payload.
+fn render_plain_display(label: &str, variant: &IrVariant) -> String {
+    let placeholders = vec!["{}"; variant.payload.len()].join(", ");
+    let args: Vec<String> = (0..variant.payload.len())
+        .map(|index| format!("v{index}.lt_disp()"))
+        .collect();
+    format!(
+        "format!({}, {})",
+        rust_string(&format!("{label}.{}({placeholders})", variant.name)),
+        args.join(", ")
+    )
+}
+
 fn float_literal(value: f64) -> String {
     if value.is_nan() {
         "f64::NAN".to_string()
@@ -334,6 +373,9 @@ struct Emitter<'a> {
     current: ModuleId,
     plain: bool,
     vars: std::collections::HashMap<String, Ty>,
+    /// Whether each binding holds the plain api shape, so an expression's
+    /// shape follows the value it was given.
+    var_plain: std::collections::HashMap<String, bool>,
     /// Capture snapshots assigned inside a lambda, per module. Those are
     /// stored in `Rc<RefCell<T>>` so a `Fn` closure can write them.
     wrapped: HashMap<ModuleId, HashSet<String>>,
@@ -473,17 +515,17 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn type_is_plain_api(&self, ty: &Ty) -> bool {
+    /// Whether a type has a plain contract shape, i.e. it can appear in an api
+    /// signature. Only such a value crosses between the native and plain shape;
+    /// a host collection or a plain Rust enum never does.
+    fn type_is_api_shape(&self, ty: &Ty) -> bool {
         match ty {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
+            Ty::FnPtr(..) => true,
+            Ty::Array(inner, _) => self.type_is_api_shape(inner),
+            Ty::Option(inner) => self.type_is_api_shape(inner),
+            Ty::Result(ok, err) => self.type_is_api_shape(ok) && self.type_is_api_shape(err),
             Ty::Named(name, _) => self.is_api_named(name),
-            Ty::Option(inner)
-            | Ty::Array(inner, _)
-            | Ty::List(inner)
-            | Ty::Set(inner)
-            | Ty::Dict(inner) => self.type_is_plain_api(inner),
-            Ty::Map(key, value) | Ty::Result(key, value) => {
-                self.type_is_plain_api(key) || self.type_is_plain_api(value)
-            }
             _ => false,
         }
     }
@@ -493,7 +535,14 @@ impl<'a> Emitter<'a> {
     /// call `api` functions and construct `api` values, so those expressions
     /// must use plain types and plain string literals.
     fn expr_is_plain_api(&self, expr: &IrExpr) -> bool {
+        // A record that can appear in an api signature is always plain; a
+        // container follows the expression that produced it.
+        if let Ty::Named(name, _) = self.expr_ty(expr) {
+            return self.is_api_named(&name);
+        }
         match expr {
+            // `Str` follows the body it is written in, so a literal is native
+            // until it is handed to an api call; an api result is plain.
             IrExpr::FnCall { module, name, .. } | IrExpr::FnRef { module, name, .. } => {
                 self.fn_is_api(*module, name)
             }
@@ -511,18 +560,14 @@ impl<'a> Emitter<'a> {
             IrExpr::Field { base, .. } | IrExpr::Upcast { value: base, .. } => {
                 self.expr_is_plain_api(base)
             }
-            IrExpr::Var(name) => self
-                .vars
-                .get(name)
-                .map(|ty| self.type_is_plain_api(ty))
-                .unwrap_or(false),
+            IrExpr::Var(name) => self.var_plain.get(name).copied().unwrap_or(false),
             IrExpr::BindingRef { module, name, .. } => self
                 .program
                 .modules
                 .iter()
                 .find(|m| m.id == *module)
                 .and_then(|m| m.bindings.iter().find(|b| b.name == *name))
-                .map(|b| self.type_is_plain_api(&b.ty))
+                .map(|b| self.type_is_api_shape(&b.ty) && !matches!(b.ty, Ty::Str | Ty::Array(..)))
                 .unwrap_or(false),
             IrExpr::Builtin { receiver, .. }
             | IrExpr::ToStr {
@@ -586,7 +631,8 @@ impl<'a> Emitter<'a> {
                 if self.is_api_named(name) {
                     format!("crate::{}", self.plain_name(ty))
                 } else {
-                    let module = if name.module == self.current {
+                    // An api body is emitted at the crate root.
+                    let module = if name.module == self.current && !self.plain {
                         String::new()
                     } else {
                         format!("crate::{}::", ident(&package_of(self.program, name.module)))
@@ -630,17 +676,19 @@ impl<'a> Emitter<'a> {
                 }
             }
             Ty::Unit => "()".to_string(),
-            Ty::List(inner) => format!("Vec<{}>", self.ty(inner, plain)),
+            // A collection never appears in an api signature, so it always
+            // holds native elements; only the api-shaped values convert.
+            Ty::List(inner) => format!("Vec<{}>", self.ty(inner, false)),
             Ty::Map(key, value) => format!(
                 "BTreeMap<{}, {}>",
-                self.ty(key, plain),
-                self.ty(value, plain)
+                self.ty(key, false),
+                self.ty(value, false)
             ),
-            Ty::Set(inner) => format!("BTreeSet<{}>", self.ty(inner, plain)),
-            Ty::Dict(value) => format!("crate::lt::LtDict<{}>", self.ty(value, plain)),
+            Ty::Set(inner) => format!("BTreeSet<{}>", self.ty(inner, false)),
+            Ty::Dict(value) => format!("crate::lt::LtDict<{}>", self.ty(value, false)),
             Ty::Array(inner, dims) => {
                 if plain {
-                    self.plain_name(ty)
+                    format!("crate::{}", self.plain_name(ty))
                 } else {
                     let mut out = self.ty(inner, plain);
                     for dim in dims.iter().rev() {
@@ -656,14 +704,14 @@ impl<'a> Emitter<'a> {
             }
             Ty::Option(inner) => {
                 if plain {
-                    self.plain_name(ty)
+                    format!("crate::{}", self.plain_name(ty))
                 } else {
                     format!("Option<{}>", self.ty(inner, plain))
                 }
             }
             Ty::Result(ok, err) => {
                 if plain {
-                    self.plain_name(ty)
+                    format!("crate::{}", self.plain_name(ty))
                 } else {
                     format!("Result<{}, {}>", self.ty(ok, plain), self.ty(err, plain))
                 }
@@ -688,7 +736,8 @@ impl<'a> Emitter<'a> {
                 let root = if self.is_api_named(name) {
                     format!("crate::{}", self.plain_name(ty))
                 } else {
-                    let module = if name.module == self.current {
+                    // An api body is emitted at the crate root.
+                    let module = if name.module == self.current && !plain && !self.plain {
                         String::new()
                     } else {
                         format!("crate::{}::", ident(&package_of(self.program, name.module)))
@@ -993,8 +1042,10 @@ impl<'a> Emitter<'a> {
         self.current = module.id;
         self.plain = api;
         self.vars.clear();
+        self.var_plain.clear();
         for param in &function.params {
             self.vars.insert(param.name.clone(), param.ty.clone());
+            self.var_plain.insert(param.name.clone(), api);
         }
         let mut out = String::new();
         let name = if api {
@@ -1079,8 +1130,12 @@ impl<'a> Emitter<'a> {
             IrStmt::Let {
                 name, ty, value, ..
             } => {
+                // An api-shaped value keeps the plain shape even when the
+                // surrounding statement is native.
+                let plain = plain || self.expr_is_plain_api(value);
                 let value = self.expr(value, plain);
                 self.vars.insert(name.clone(), ty.clone());
+                self.var_plain.insert(name.clone(), plain);
                 if self.wraps_capture(name, ty) {
                     format!(
                         "        let mut {}: std::rc::Rc<std::cell::RefCell<{}>> = std::rc::Rc::new(std::cell::RefCell::new({value}));\n",
@@ -1134,6 +1189,7 @@ impl<'a> Emitter<'a> {
             } => {
                 let source = self.for_source(iter, plain);
                 self.vars.insert(var.clone(), ty.clone());
+                self.var_plain.insert(var.clone(), plain);
                 let mut out = format!("        for {} in {source} {{\n", ident(var));
                 out.push_str(&self.block_inner(body, plain));
                 out.push_str("        }\n");
@@ -1195,16 +1251,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(value) => int_literal(*value),
             IrExpr::Float(value) => float_literal(*value),
             IrExpr::Str(value) => {
+                // A plain string is built from a Rust literal, not from raw
+                // pointer and length fields.
                 if plain {
-                    let bytes = value.as_bytes();
-                    let escaped = bytes
-                        .iter()
-                        .map(|b| format!("\\x{b:02x}"))
-                        .collect::<String>();
-                    format!(
-                        "crate::LtStr {{ ptr: b\"{escaped}\".as_ptr(), len: {} }}",
-                        bytes.len()
-                    )
+                    format!("crate::LtStr::from({})", rust_string(value))
                 } else {
                     format!("String::from({})", rust_string(value))
                 }
@@ -1222,16 +1272,28 @@ impl<'a> Emitter<'a> {
                     Some(_) => format!("{code}.clone()"),
                 }
             }
-            IrExpr::BindingRef { module, name, .. } => {
+            IrExpr::BindingRef { module, name, ty } => {
                 let prefix = self.module_prefix(*module);
-                format!("{prefix}bind_{}()", ident(name))
+                let call = format!("{prefix}bind_{}()", ident(name));
+                if plain {
+                    let ty = ty.clone();
+                    self.plain_of(&ty, &call)
+                } else {
+                    call
+                }
             }
             IrExpr::List { items, ty } => self.list_literal(items, ty, plain),
-            IrExpr::DictLit { entries, .. } => {
+            IrExpr::DictLit { entries, ty } => {
+                let value_ty = match ty {
+                    Ty::Dict(inner) => (**inner).clone(),
+                    _ => Ty::Error,
+                };
                 let mut out = String::from("{ let mut dict = crate::lt::LtDict::new(); ");
                 for (key, value) in entries {
-                    let k = self.expr(key, plain);
-                    let v = self.expr(value, plain);
+                    let key_code = self.expr(key, false);
+                    let value_code = self.expr(value, false);
+                    let k = self.native_of(&Ty::Str, &key_code);
+                    let v = self.native_of(&value_ty, &value_code);
                     out.push_str(&format!("dict = dict.insert({k}, {v}); "));
                 }
                 out.push_str("dict }");
@@ -1276,11 +1338,9 @@ impl<'a> Emitter<'a> {
                 let fields = args
                     .iter()
                     .map(|(field_name, value)| {
-                        format!(
-                            "{}: {}",
-                            ident(field_name),
-                            self.expr(value, plain || is_api)
-                        )
+                        // A non-api struct keeps its native field types even in
+                        // an api body.
+                        format!("{}: {}", ident(field_name), self.expr(value, is_api))
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -1292,25 +1352,68 @@ impl<'a> Emitter<'a> {
                 args,
                 ty,
             } => self.new_variant(target, variant, args, ty, plain),
-            IrExpr::Field { base, name, .. } => {
-                let base = self.expr(base, plain);
-                format!("{}.{}", self.paren(base), ident(name))
+            IrExpr::Field { base, name, ty } => {
+                // A non-api struct keeps native field types, so an api body
+                // converts the field it reads.
+                let base_plain = self.expr_is_plain_api(base);
+                let code = self.expr(base, plain);
+                let access = format!("{}.{}", self.paren(code), ident(name));
+                if plain && !base_plain {
+                    let ty = ty.clone();
+                    self.plain_of(&ty, &access)
+                } else {
+                    access
+                }
             }
-            IrExpr::Upcast { value, field, .. } => {
-                let value = self.expr(value, plain);
-                format!("{}.{}", self.paren(value), ident(field))
+            IrExpr::Upcast { value, field, ty } => {
+                let base_plain = self.expr_is_plain_api(value);
+                let code = self.expr(value, plain);
+                let access = format!("{}.{}", self.paren(code), ident(field));
+                if plain && !base_plain {
+                    let ty = ty.clone();
+                    self.plain_of(&ty, &access)
+                } else {
+                    access
+                }
             }
             IrExpr::FnCall {
-                module, name, args, ..
+                module,
+                name,
+                args,
+                ty,
+                type_args: _,
             } => {
                 let target = self.fn_target(*module, name);
-                let arg_plain = plain || self.fn_is_api(*module, name);
+                let api = self.fn_is_api(*module, name);
+                let arg_plain = plain || api;
+                let params = self.fn_params(*module, name);
                 let rendered = args
                     .iter()
-                    .map(|arg| self.expr(arg, arg_plain))
+                    .enumerate()
+                    .map(|(index, arg)| {
+                        // A literal adapts to the callee; a stored value keeps
+                        // the shape it was produced with and is converted.
+                        let arg_plain = if shape_fixed(arg) {
+                            self.expr_is_plain_api(arg)
+                        } else {
+                            arg_plain
+                        };
+                        let code = self.expr(arg, arg_plain);
+                        match params.get(index) {
+                            Some(param) if api && !arg_plain => self.plain_of(param, &code),
+                            Some(param) if !api && arg_plain => self.native_of(param, &code),
+                            _ => code,
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("{target}({rendered})")
+                let call = format!("{target}({rendered})");
+                if plain && !api {
+                    let ty = ty.clone();
+                    self.plain_of(&ty, &call)
+                } else {
+                    call
+                }
             }
             IrExpr::FnRef { module, name, ty } => {
                 let target = self.fn_target(*module, name);
@@ -1320,6 +1423,8 @@ impl<'a> Emitter<'a> {
                     format!("Box::new({target})")
                 }
             }
+            // A lambda is emitted in the shape of the body that created it, so
+            // its parameter and result types already match the call site.
             IrExpr::CallValue { callee, args, .. } => {
                 let callee = self.expr(callee, plain);
                 let rendered = args
@@ -1377,7 +1482,31 @@ impl<'a> Emitter<'a> {
                 recv_ty,
                 args,
                 ty,
-            } => self.builtin(*kind, receiver, recv_ty, args, ty, plain),
+            } => {
+                // A builtin on an api-shaped receiver works on the plain shape
+                // even when the surrounding statement is native; its arguments
+                // are host values either way.
+                let recv_plain = plain || self.expr_is_plain_api(receiver);
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|arg| {
+                        // A closure follows the body it is written in: a plain
+                        // combinator takes a plain closure.
+                        if matches!(arg, IrExpr::Lambda { .. }) {
+                            return self.expr(arg, plain);
+                        }
+                        let own = if shape_fixed(arg) {
+                            self.expr_is_plain_api(arg)
+                        } else {
+                            false
+                        };
+                        let code = self.expr(arg, own);
+                        let arg_ty = self.expr_ty(arg);
+                        self.native_of(&arg_ty, &code)
+                    })
+                    .collect();
+                self.builtin(*kind, receiver, recv_ty, &rendered, ty, recv_plain)
+            }
             IrExpr::Math { name, args, .. } => {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
                 match name.as_str() {
@@ -1459,14 +1588,14 @@ impl<'a> Emitter<'a> {
                             )
                         }
                         Ty::Option(inner) => {
-                            let option = self.plain_name(source_ty);
+                            let option = format!("crate::{}", self.plain_name(source_ty));
                             let zero = self.zero_plain(inner);
                             format!(
                                 "{{ let __v = {value}; if __v.tag == 0 {{ return {option} {{ tag: 0, _pad: [0; 7], value: {zero} }}; }} __v.value }}"
                             )
                         }
                         Ty::Result(ok, _) => {
-                            let result = self.plain_name(source_ty);
+                            let result = format!("crate::{}", self.plain_name(source_ty));
                             let zero = self.zero_plain(ok);
                             format!(
                                 "{{ let __v = {value}; if __v.tag == 1 {{ return {result} {{ tag: 1, ok: {zero}, err: __v.err }}; }} __v.ok }}"
@@ -1508,22 +1637,32 @@ impl<'a> Emitter<'a> {
                 scrutinee, arms, ..
             } => {
                 let scrut_ty = self.expr_ty(scrutinee);
-                if plain && self.needs_plain_match(&scrut_ty) {
+                let plain_match = plain && self.needs_plain_match(&scrut_ty);
+                if plain_match {
                     return self.plain_match(scrutinee, arms, &scrut_ty, plain);
                 }
+                // A native match inside an api body keeps native arms, so the
+                // arm bindings stay native; the result is converted once.
                 let scrutinee = self.expr(scrutinee, plain);
                 let mut out = format!("match {scrutinee} {{\n");
                 for arm in arms {
-                    let pattern = self.pattern(&arm.pattern, &scrut_ty, plain);
+                    let pattern = self.pattern(&arm.pattern, &scrut_ty, false);
                     let guard = arm
                         .guard
                         .as_ref()
-                        .map(|guard| format!(" if {}", self.expr(guard, plain)))
+                        .map(|guard| format!(" if {}", self.expr(guard, false)))
                         .unwrap_or_default();
-                    let body = self.block_expr(&arm.body, plain);
+                    let body = self.block_expr(&arm.body, false);
                     out.push_str(&format!("            {pattern}{guard} => {body},\n"));
                 }
                 out.push_str("        }");
+                if plain {
+                    let ty = match expr {
+                        IrExpr::Match { ty, .. } => ty.clone(),
+                        _ => Ty::Unit,
+                    };
+                    return self.plain_of(&ty, &out);
+                }
                 out
             }
             IrExpr::OrdCmp {
@@ -1544,16 +1683,23 @@ impl<'a> Emitter<'a> {
                 parse,
                 args,
                 prelude,
-                ..
+                ty,
+                pretty: _,
             } => {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
                 let prefix = self.module_prefix(*prelude);
-                if *parse {
+                let call = if *parse {
                     format!("{prefix}json_parse({}.as_str())", rendered[0])
                 } else if rendered.len() > 1 {
                     format!("{prefix}json_pretty(&{}, {})", rendered[0], rendered[1])
                 } else {
                     format!("{prefix}json_stringify(&{})", rendered[0])
+                };
+                if plain {
+                    let ty = ty.clone();
+                    self.plain_of(&ty, &call)
+                } else {
+                    call
                 }
             }
         }
@@ -1571,7 +1717,8 @@ impl<'a> Emitter<'a> {
     }
 
     fn module_prefix(&self, module: ModuleId) -> String {
-        if module == self.current {
+        // `self.plain` marks an api body, which is emitted at the crate root.
+        if module == self.current && !self.plain {
             String::new()
         } else {
             format!("crate::{}::", ident(&package_of(self.program, module)))
@@ -1621,7 +1768,35 @@ impl<'a> Emitter<'a> {
     }
 
     fn list_literal(&mut self, items: &[IrExpr], ty: &Ty, plain: bool) -> String {
-        let rendered: Vec<String> = items.iter().map(|item| self.expr(item, plain)).collect();
+        // A list holds native values; a fixed array follows the api shape.
+        let element_plain = plain && matches!(ty, Ty::Array(..));
+        let element_ty = match ty {
+            Ty::List(inner) | Ty::Set(inner) => (**inner).clone(),
+            Ty::Array(inner, dims) => {
+                if dims.len() == 1 {
+                    (**inner).clone()
+                } else {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                }
+            }
+            _ => Ty::Error,
+        };
+        let rendered: Vec<String> = items
+            .iter()
+            .map(|item| {
+                let own = if shape_fixed(item) {
+                    self.expr_is_plain_api(item)
+                } else {
+                    element_plain
+                };
+                let code = self.expr(item, own);
+                if own == element_plain {
+                    code
+                } else {
+                    self.native_of(&element_ty, &code)
+                }
+            })
+            .collect();
         match ty {
             Ty::Array(..) => {
                 if plain {
@@ -1646,18 +1821,42 @@ impl<'a> Emitter<'a> {
         ty: &Ty,
         plain: bool,
     ) -> String {
-        if plain {
-            return self.plain_variant(target, variant, args, ty, plain);
-        }
-        if let VariantRef::Enum { module, name } = target {
-            if self.is_api_named(&TypeName {
+        // A plain enum has the C-ABI shape only when it is the api contract;
+        // an ordinary one is the same Rust type in both shapes.
+        let api_enum = match target {
+            VariantRef::Enum { module, name } => self.is_api_named(&TypeName {
                 module: *module,
                 name: name.clone(),
-            }) {
+            }),
+            _ => true,
+        };
+        if plain && api_enum {
+            return self.plain_variant(target, variant, args, ty, plain);
+        }
+        if api_enum {
+            if let VariantRef::Enum { .. } = target {
                 return self.plain_variant(target, variant, args, ty, true);
             }
         }
-        let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
+        let payload_plain = !matches!(target, VariantRef::Enum { .. }) || api_enum;
+        let rendered: Vec<String> = args
+            .iter()
+            .map(|arg| {
+                let own = if payload_plain || shape_fixed(arg) {
+                    self.expr_is_plain_api(arg)
+                } else {
+                    false
+                };
+                let code = self.expr(arg, own);
+                if payload_plain {
+                    code
+                } else {
+                    // A non-api enum keeps its native payload types.
+                    let ty = self.expr_ty(arg);
+                    self.native_of(&ty, &code)
+                }
+            })
+            .collect();
         match target {
             VariantRef::Option => {
                 if variant == "Some" || variant == "some" {
@@ -1712,71 +1911,73 @@ impl<'a> Emitter<'a> {
             }
             VariantRef::Option => {
                 if variant == "Some" || variant == "some" {
-                    format!("{name} {{ tag: 1, _pad: [0; 7], value: {} }}", rendered[0])
+                    format!("{name}::some({})", rendered[0])
                 } else {
-                    format!(
-                        "{name} {{ tag: 0, _pad: [0; 7], value: {} }}",
-                        self.zero_plain(&option_inner(ty))
-                    )
+                    format!("{name}::none()")
                 }
             }
             VariantRef::Result => {
                 if variant == "Ok" || variant == "ok" {
-                    format!(
-                        "{name} {{ tag: 0, ok: {}, err: {} }}",
-                        rendered[0],
-                        self.zero_plain(&result_err(ty))
-                    )
+                    format!("{name}::ok({})", rendered[0])
                 } else {
-                    format!(
-                        "{name} {{ tag: 1, ok: {}, err: {} }}",
-                        self.zero_plain(&result_ok(ty)),
-                        rendered[0]
-                    )
+                    format!("{name}::err({})", rendered[0])
                 }
             }
-            VariantRef::Enum {
-                module,
-                name: enum_name,
-            } => {
-                let decl = self
-                    .program
-                    .modules
-                    .iter()
-                    .find(|m| m.id == *module)
-                    .and_then(|m| m.enums.iter().find(|e| &e.name == enum_name));
-                let (index, payload) = decl
-                    .and_then(|decl| {
-                        decl.variants
-                            .iter()
-                            .position(|v| v.name == variant)
-                            .map(|index| (index, decl.variants[index].payload.clone()))
-                    })
-                    .unwrap_or((0, Vec::new()));
+            VariantRef::Enum { .. } => {
+                // The generated constructor reads like the idiomatic variant.
                 let plain_name = format!("crate::{}", self.plain_name(ty));
-                let union_name = format!("{plain_name}U");
-                if payload.is_empty() {
-                    format!("{plain_name} {{ tag: {index}, u: {union_name} {{ _dummy: 0 }} }}")
-                } else if payload.len() == 1 {
-                    format!(
-                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {} }} }}",
-                        type_ident(variant),
-                        rendered[0]
-                    )
-                } else {
-                    let fields = rendered
-                        .iter()
-                        .enumerate()
-                        .map(|(i, value)| format!("_v{i}: {value}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!(
-                        "{plain_name} {{ tag: {index}, u: {union_name} {{ {}: {plain_name}{} {{ {fields} }} }} }}",
-                        type_ident(variant),
-                        type_ident(variant)
-                    )
-                }
+                format!(
+                    "{plain_name}::{}({})",
+                    type_ident(variant),
+                    rendered.join(", ")
+                )
             }
+        }
+    }
+
+    fn fn_params(&self, module: ModuleId, name: &str) -> Vec<Ty> {
+        self.program.modules[module]
+            .functions
+            .iter()
+            .find(|decl| decl.name == name)
+            .map(|decl| decl.params.iter().map(|param| param.ty.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// An `Option`/`Result` of a thin function pointer or a handle is already
+    /// the native host type, so it needs no conversion.
+    fn plain_is_native(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Handle(_) | Ty::Fn(_, _) | Ty::FnPtr(..) => true,
+            Ty::Option(inner) => matches!(**inner, Ty::FnPtr(..)) || self.is_handle_named(inner),
+            _ => false,
+        }
+    }
+
+    /// Wrap a native value so it can be used in an api body, which works on the
+    /// plain contract shape.
+    fn plain_of(&self, ty: &Ty, code: &str) -> String {
+        if self.plain_is_native(ty) || !self.type_is_api_shape(ty) {
+            return code.to_string();
+        }
+        match ty {
+            Ty::Str => format!("crate::LtStr::from_string({code})"),
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Array(..) => {
+                format!("crate::{}::from_native({code})", self.plain_name(ty))
+            }
+            _ => code.to_string(),
+        }
+    }
+
+    /// Unwrap a plain value for native code.
+    fn native_of(&self, ty: &Ty, code: &str) -> String {
+        if self.plain_is_native(ty) || !self.type_is_api_shape(ty) {
+            return code.to_string();
+        }
+        match ty {
+            Ty::Str => format!("({code}).as_str().to_string()"),
+            Ty::Option(_) | Ty::Result(_, _) | Ty::Array(..) => format!("({code}).to_native()"),
+            _ => code.to_string(),
         }
     }
 
@@ -1787,6 +1988,7 @@ impl<'a> Emitter<'a> {
             Ty::Float => "0.0f64".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Str => "crate::LtStr { ptr: std::ptr::null(), len: 0 }".to_string(),
+            Ty::FnPtr(..) => "unsafe { std::mem::zeroed() }".to_string(),
             Ty::Named(..) | Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => {
                 format!("unsafe {{ std::mem::zeroed::<{}>() }}", self.ty(ty, true))
             }
@@ -1799,13 +2001,45 @@ impl<'a> Emitter<'a> {
         kind: Builtin,
         receiver: &IrExpr,
         recv_ty: &Ty,
-        args: &[IrExpr],
+        rendered: &[String],
         result_ty: &Ty,
         plain: bool,
     ) -> String {
         let recv = self.expr(receiver, plain);
-        let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg, plain)).collect();
         let arg = |index: usize| rendered.get(index).cloned().unwrap_or_default();
+        let code = self.builtin_code(kind, receiver, &recv, recv_ty, result_ty, plain, arg);
+        // A host collection returns a native value (an `Option` lookup or a
+        // joined string); an api body needs the plain one.
+        let native_result = matches!(
+            kind,
+            Builtin::StrParseInt
+                | Builtin::StrParseFloat
+                | Builtin::StrChar
+                | Builtin::ListGet
+                | Builtin::ListPop
+                | Builtin::MapGet
+                | Builtin::DictGet
+                | Builtin::ListJoin
+        );
+        if plain && native_result {
+            let ty = result_ty.clone();
+            self.plain_of(&ty, &code)
+        } else {
+            code
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn builtin_code(
+        &mut self,
+        kind: Builtin,
+        receiver: &IrExpr,
+        recv: &str,
+        recv_ty: &Ty,
+        result_ty: &Ty,
+        plain: bool,
+        arg: impl Fn(usize) -> String,
+    ) -> String {
         match kind {
             Builtin::StrLen => {
                 if plain {
@@ -1932,7 +2166,7 @@ impl<'a> Emitter<'a> {
             ),
             Builtin::ArrayGet => {
                 if plain {
-                    let option = self.plain_name(result_ty);
+                    let option = format!("crate::{}", self.plain_name(result_ty));
                     let inner = option_inner(result_ty);
                     let zero = self.zero_plain(&inner);
                     format!(
@@ -2089,7 +2323,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::OptionMap => {
                 if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
-                    let option = self.plain_name(result_ty);
+                    let option = format!("crate::{}", self.plain_name(result_ty));
                     let zero = self.zero_plain(&option_inner(result_ty));
                     format!(
                         "{{ let __f = {}; let __v = {recv}; if __v.tag == 1 {{ {option} {{ tag: 1, _pad: [0; 7], value: __f(__v.value) }} }} else {{ {option} {{ tag: 0, _pad: [0; 7], value: {zero} }} }} }}",
@@ -2104,7 +2338,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::OptionAndThen => {
                 if plain && !matches!(option_inner(recv_ty), Ty::FnPtr(..)) {
-                    let option = self.plain_name(result_ty);
+                    let option = format!("crate::{}", self.plain_name(result_ty));
                     let zero = self.zero_plain(&option_inner(result_ty));
                     format!(
                         "{{ let __f = {}; let __v = {recv}; if __v.tag == 1 {{ __f(__v.value) }} else {{ {option} {{ tag: 0, _pad: [0; 7], value: {zero} }} }} }}",
@@ -2147,7 +2381,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultMap => {
                 if plain {
-                    let result = self.plain_name(result_ty);
+                    let result = format!("crate::{}", self.plain_name(result_ty));
                     let ok_zero = self.zero_plain(&result_ok(result_ty));
                     let err_zero = self.zero_plain(&result_err(result_ty));
                     format!(
@@ -2163,7 +2397,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultMapErr => {
                 if plain {
-                    let result = self.plain_name(result_ty);
+                    let result = format!("crate::{}", self.plain_name(result_ty));
                     let ok_zero = self.zero_plain(&result_ok(result_ty));
                     let err_zero = self.zero_plain(&result_err(result_ty));
                     format!(
@@ -2179,7 +2413,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultAndThen => {
                 if plain {
-                    let result = self.plain_name(result_ty);
+                    let result = format!("crate::{}", self.plain_name(result_ty));
                     let ok_zero = self.zero_plain(&result_ok(result_ty));
                     format!(
                         "{{ let __f = {}; let __v = {recv}; if __v.tag == 0 {{ __f(__v.ok) }} else {{ {result} {{ tag: 1, ok: {ok_zero}, err: __v.err }} }} }}",
@@ -2264,8 +2498,10 @@ impl<'a> Emitter<'a> {
             Vec::new()
         };
         let saved = self.vars.clone();
+        let saved_plain = self.var_plain.clone();
         for param in params {
             self.vars.insert(param.name.clone(), param.ty.clone());
+            self.var_plain.insert(param.name.clone(), plain);
         }
         self.lambda_depth += 1;
         let result = match body {
@@ -2280,6 +2516,7 @@ impl<'a> Emitter<'a> {
         };
         self.lambda_depth -= 1;
         self.vars = saved;
+        self.var_plain = saved_plain;
         if clones.is_empty() {
             result
         } else {
@@ -2300,6 +2537,7 @@ impl<'a> Emitter<'a> {
             IrPattern::Wildcard => "_".to_string(),
             IrPattern::Binding { name, ty } => {
                 self.vars.insert(name.clone(), ty.clone());
+                self.var_plain.insert(name.clone(), plain);
                 ident(name)
             }
             IrPattern::Struct {
@@ -2401,7 +2639,7 @@ impl<'a> Emitter<'a> {
                         .unwrap_or(false)
             }
             Ty::Option(inner) => !(matches!(**inner, Ty::FnPtr(..)) || self.is_handle_named(inner)),
-            Ty::Result(..) => true,
+            Ty::Result(ok, err) => self.type_is_api_shape(ok) && self.type_is_api_shape(err),
             _ => false,
         }
     }
@@ -2462,6 +2700,7 @@ impl<'a> Emitter<'a> {
             IrPattern::Wildcard => {}
             IrPattern::Binding { name, ty } => {
                 self.vars.insert(name.clone(), ty.clone());
+                self.var_plain.insert(name.clone(), true);
                 if name != "_" {
                     lets.push(format!("let {} = {expr};", ident(name)));
                 }
@@ -2599,10 +2838,13 @@ impl<'a> Emitter<'a> {
             return out;
         }
         out.push_str("    /* --- api contract (C ABI) --- */\n");
-        out.push_str("    use crate::lt::LtDisp;\n\n");
+        out.push_str("    use crate::lt::LtDisp;\n");
+        out.push_str("    use std::cmp::Ordering as CmpOrdering;\n");
+        out.push_str("    use std::collections::{BTreeMap, BTreeSet};\n\n");
         out.push_str("    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct LtStr { pub ptr: *const u8, pub len: usize }\n\n");
         out.push_str(
-            "    impl LtStr {\n        pub fn as_str(&self) -> &str { unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.ptr, self.len)) } }\n        pub fn from_string(value: String) -> LtStr {\n            let bytes = value.into_bytes().into_boxed_slice();\n            let ptr = bytes.as_ptr();\n            let len = bytes.len();\n            std::mem::forget(bytes);\n            LtStr { ptr, len }\n        }\n    }\n    impl PartialEq for LtStr { fn eq(&self, other: &Self) -> bool { self.as_str() == other.as_str() } }\n    impl Eq for LtStr {}\n    impl PartialOrd for LtStr { fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) } }\n    impl Ord for LtStr { fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.as_str().cmp(other.as_str()) } }\n    impl std::fmt::Display for LtStr { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.as_str()) } }\n    impl crate::lt::LtDisp for LtStr { fn lt_disp(&self) -> String { self.as_str().to_string() } }\n\n",
+            "    impl LtStr {\n        pub fn as_str(&self) -> &str { unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(self.ptr, self.len)) } }\n        pub fn from_string(value: String) -> LtStr {\n            let bytes = value.into_bytes().into_boxed_slice();\n            let ptr = bytes.as_ptr();\n            let len = bytes.len();\n            std::mem::forget(bytes);\n            LtStr { ptr, len }\n        }\n    }\n    impl From<&str> for LtStr { fn from(value: &str) -> Self { LtStr::from_string(value.to_string()) } }
+    impl PartialEq for LtStr { fn eq(&self, other: &Self) -> bool { self.as_str() == other.as_str() } }\n    impl Eq for LtStr {}\n    impl PartialOrd for LtStr { fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> { Some(self.cmp(other)) } }\n    impl Ord for LtStr { fn cmp(&self, other: &Self) -> std::cmp::Ordering { self.as_str().cmp(other.as_str()) } }\n    impl std::fmt::Display for LtStr { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.as_str()) } }\n    impl crate::lt::LtDisp for LtStr { fn lt_disp(&self) -> String { self.as_str().to_string() } }\n\n",
         );
         out.push_str(
             "    impl core::fmt::Debug for LtStr { fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result { f.write_str(self.as_str()) } }\n\n",
@@ -2629,6 +2871,14 @@ impl<'a> Emitter<'a> {
                 ));
             }
             out.push_str("    }\n\n");
+            if strukt
+                .fields
+                .iter()
+                .all(|field| self.plain_supports_traits(&field.ty))
+            {
+                let impls = self.plain_struct_impls(*module, &name, strukt);
+                out.push_str(&impls);
+            }
         }
         for (module, enumeration) in &api_enums {
             self.current = *module;
@@ -2660,6 +2910,15 @@ impl<'a> Emitter<'a> {
             out.push_str(&format!(
                 "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub u: {name}U }}\n\n"
             ));
+            if enumeration.variants.iter().all(|variant| {
+                variant
+                    .payload
+                    .iter()
+                    .all(|ty| self.plain_supports_traits(ty))
+            }) {
+                let impls = self.plain_enum_impls(&name, enumeration);
+                out.push_str(&impls);
+            }
             for variant in &enumeration.variants {
                 if variant.payload.len() > 1 {
                     let fields = variant
@@ -2718,12 +2977,268 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    /// `PartialEq`/`Ord`/`Display` for a plain api struct, read field by field.
+    fn plain_struct_impls(&self, module: ModuleId, name: &str, strukt: &IrStruct) -> String {
+        let mut out = String::new();
+        let checks: Vec<String> = strukt
+            .fields
+            .iter()
+            .map(|field| format!("self.{0} == other.{0}", ident(&field.name)))
+            .collect();
+        let eq_body = if checks.is_empty() {
+            "true".to_string()
+        } else {
+            checks.join("\n            && ")
+        };
+        out.push_str(&format!(
+            "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{\n            {eq_body}\n        }}\n    }}\n\n"
+        ));
+        out.push_str(&format!("    impl Eq for {name} {{}}\n\n"));
+        out.push_str(&format!(
+            "    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl PartialOrd for {name} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl Ord for {name} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n"
+        ));
+        for field in &strukt.fields {
+            let cmp = self.cmp_expr(
+                &field.ty,
+                &format!("self.{}", ident(&field.name)),
+                &format!("other.{}", ident(&field.name)),
+            );
+            out.push_str(&format!(
+                "            let step = {cmp};\n            if step != CmpOrdering::Equal {{ return step; }}\n"
+            ));
+        }
+        out.push_str("            CmpOrdering::Equal\n        }\n    }\n\n");
+
+        // A user `to_string` wins over the structural rendering.
+        let override_display = self.program.modules[module]
+            .functions
+            .iter()
+            .any(|function| {
+                function.name == "to_string"
+                    && function.is_receiver
+                    && matches!(
+                        function.params.first().map(|param| &param.ty),
+                        Some(Ty::Named(owner, _)) if owner.name == strukt.name
+                    )
+            });
+        if override_display {
+            let target = self.fn_target(module, "to_string");
+            // An `api` override returns the plain `Str`, the other the host one.
+            let api_override = self.fn_is_api(module, "to_string");
+            let call = if api_override {
+                self.native_of(&Ty::Str, &format!("{target}(self.clone())"))
+            } else {
+                format!("{target}(self.clone())")
+            };
+            out.push_str(&format!(
+                "    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            {call}\n        }}\n    }}\n\n"
+            ));
+            return out;
+        }
+
+        let label = format!("{}(", type_ident(&strukt.name));
+        out.push_str(&format!(
+            "    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            let mut out = String::new();\n            out.push_str({});\n",
+            rust_string(&label)
+        ));
+        for (index, field) in strukt.fields.iter().enumerate() {
+            if index > 0 {
+                out.push_str("            out.push_str(\", \");\n");
+            }
+            out.push_str(&format!(
+                "            out.push_str({});\n            out.push_str(&self.{}.lt_disp());\n",
+                rust_string(&format!("{}: ", field.name)),
+                ident(&field.name)
+            ));
+        }
+        out.push_str("            out.push(')');\n            out\n        }\n    }\n\n");
+        out
+    }
+
+    /// The same for a plain api enum: a tag plus a union payload.
+    fn plain_enum_impls(&self, name: &str, decl: &IrEnum) -> String {
+        let mut out = String::new();
+        let variant_ty = |variant: &IrVariant, index: usize, side: &str| {
+            if variant.payload.len() == 1 {
+                format!("unsafe {{ {side}.u.{} }}", type_ident(&variant.name))
+            } else {
+                format!(
+                    "unsafe {{ {side}.u.{}.{} }}",
+                    type_ident(&variant.name),
+                    index_name(index)
+                )
+            }
+        };
+
+        out.push_str(&format!(
+            "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{\n            if self.tag != other.tag {{ return false; }}\n            match self.tag {{\n"
+        ));
+        for (order, variant) in decl.variants.iter().enumerate() {
+            if variant.payload.is_empty() {
+                out.push_str(&format!("                {order} => true,\n"));
+                continue;
+            }
+            let mut body = String::new();
+            let mut checks = Vec::new();
+            for index in 0..variant.payload.len() {
+                let left = variant_ty(variant, index, "self");
+                let right = variant_ty(variant, index, "other");
+                body.push_str(&format!("let a{index} = {left}; let b{index} = {right}; "));
+                checks.push(format!("a{index} == b{index}"));
+            }
+            out.push_str(&format!(
+                "                {order} => {{ {body}{} }},\n",
+                checks.join(" && ")
+            ));
+        }
+        out.push_str("                _ => true,\n            }\n        }\n    }\n\n");
+        out.push_str(&format!("    impl Eq for {name} {{}}\n\n"));
+        out.push_str(&format!(
+            "    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl PartialOrd for {name} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+        ));
+        out.push_str(&format!(
+            "    impl Ord for {name} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            if self.tag != other.tag {{ return self.tag.cmp(&other.tag); }}\n            match self.tag {{\n"
+        ));
+        for (order, variant) in decl.variants.iter().enumerate() {
+            if variant.payload.is_empty() {
+                continue;
+            }
+            let mut body = String::new();
+            for (index, ty) in variant.payload.iter().enumerate() {
+                let left = variant_ty(variant, index, "self");
+                let right = variant_ty(variant, index, "other");
+                body.push_str(&format!("let a{index} = {left}; let b{index} = {right}; "));
+                body.push_str(&format!(
+                    "let step = {}; if step != CmpOrdering::Equal {{ return step; }} ",
+                    self.cmp_expr(ty, &format!("a{index}"), &format!("b{index}"))
+                ));
+            }
+            out.push_str(&format!(
+                "                {order} => {{ {body}CmpOrdering::Equal }}\n"
+            ));
+        }
+        out.push_str(
+            "                _ => CmpOrdering::Equal,\n            }\n        }\n    }\n\n",
+        );
+
+        // Plain constructors keep the call sites readable: `Color::Green()`.
+        out.push_str(&format!("    impl {name} {{\n"));
+        for (order, variant) in decl.variants.iter().enumerate() {
+            let variant_ident = type_ident(&variant.name);
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "        pub fn {variant_ident}() -> Self {{ {name} {{ tag: {order}, u: {name}U {{ _dummy: 0 }} }} }}\n"
+                ));
+                continue;
+            }
+            let params: Vec<String> = variant
+                .payload
+                .iter()
+                .enumerate()
+                .map(|(index, ty)| format!("v{index}: {}", self.ty(ty, true)))
+                .collect();
+            let values: Vec<String> = (0..variant.payload.len())
+                .map(|index| format!("v{index}"))
+                .collect();
+            let body = if variant.payload.len() == 1 {
+                format!("{variant_ident}: {}", values[0])
+            } else {
+                let fields: Vec<String> = values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| format!("_v{index}: {value}"))
+                    .collect();
+                format!(
+                    "{variant_ident}: {name}{variant_ident} {{ {} }}",
+                    fields.join(", ")
+                )
+            };
+            out.push_str(&format!(
+                "        pub fn {variant_ident}({}) -> Self {{ {name} {{ tag: {order}, u: {name}U {{ {body} }} }} }}\n",
+                params.join(", ")
+            ));
+        }
+        out.push_str("    }\n\n");
+
+        out.push_str(&format!(
+            "    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            match self.tag {{\n"
+        ));
+        let label = type_ident(&decl.name);
+        for (order, variant) in decl.variants.iter().enumerate() {
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "                {order} => {}.to_string(),\n",
+                    rust_string(&format!("{label}.{}", variant.name))
+                ));
+                continue;
+            }
+            let binds: Vec<String> = (0..variant.payload.len())
+                .map(|index| format!("let v{index} = {}; ", variant_ty(variant, index, "self")))
+                .collect();
+            out.push_str(&format!(
+                "                {order} => {{ {}{} }},\n",
+                binds.join(""),
+                render_plain_display(&label, variant)
+            ));
+        }
+        out.push_str("                _ => ");
+        out.push_str(&format!("{}.to_string(),\n", rust_string(&label)));
+        out.push_str("            }\n        }\n    }\n\n");
+        out
+    }
+
+    /// Whether a plain value can carry `PartialEq`/`Ord`/`Display`. A thin
+    /// function pointer and a handle cannot, and a plain array has no
+    /// generated value methods.
     fn plain_supports_traits(&self, ty: &Ty) -> bool {
         match ty {
             Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit => true,
             Ty::Array(inner, _) => self.plain_supports_traits(inner),
+            Ty::Option(inner) => self.plain_supports_traits(inner),
+            Ty::Result(ok, err) => {
+                self.plain_supports_traits(ok) && self.plain_supports_traits(err)
+            }
+            Ty::Named(name, _) => {
+                if let Some(decl) = self.api_struct_decl(name) {
+                    decl.fields
+                        .iter()
+                        .all(|field| self.plain_supports_traits(&field.ty))
+                } else if let Some(decl) = self.api_enum_decl(name) {
+                    decl.variants.iter().all(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .all(|ty| self.plain_supports_traits(ty))
+                    })
+                } else {
+                    false
+                }
+            }
             _ => false,
         }
+    }
+
+    fn api_struct_decl(&self, name: &TypeName) -> Option<&IrStruct> {
+        self.program.modules[name.module]
+            .structs
+            .iter()
+            .find(|decl| decl.name == name.name && decl.is_api)
+    }
+
+    fn api_enum_decl(&self, name: &TypeName) -> Option<&IrEnum> {
+        self.program.modules[name.module]
+            .enums
+            .iter()
+            .find(|decl| decl.name == name.name && decl.is_api)
     }
 
     fn emit_plain_support(
@@ -2756,6 +3271,53 @@ impl<'a> Emitter<'a> {
                     "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub v: [{field_ty}; {}] }}\n\n",
                     dims[0]
                 ));
+                // Arrays convert element by element: the count is part of the
+                // type, so the body is unrolled and needs no length check.
+                let native = self.ty(ty, false);
+                let plain_element = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                let to_plain: Vec<String> = (0..dims[0] as usize)
+                    .map(|index| self.plain_of(&plain_element, &format!("value[{index}]")))
+                    .collect();
+                let to_native: Vec<String> = (0..dims[0] as usize)
+                    .map(|index| self.native_of(&plain_element, &format!("self.v[{index}]")))
+                    .collect();
+                out.push_str(&format!(
+                    "    impl {name} {{\n        pub fn from_native(value: {native}) -> Self {{ {name} {{ v: [{}] }} }}\n        pub fn to_native(self) -> {native} {{ [{}] }}\n    }}\n\n",
+                    to_plain.join(", "),
+                    to_native.join(", ")
+                ));
+                if self.plain_supports_traits(&plain_element) {
+                    let mut cmp = String::new();
+                    for index in 0..dims[0] as usize {
+                        let step = self.cmp_expr(
+                            &plain_element,
+                            &format!("self.v[{index}]"),
+                            &format!("other.v[{index}]"),
+                        );
+                        cmp.push_str(&format!(
+                            "            let step = {step};\n            if step != CmpOrdering::Equal {{ return step; }}\n"
+                        ));
+                    }
+                    let mut disp = String::from(
+                        "            let mut out = String::new();\n            out.push_str(\"Array(\");\n",
+                    );
+                    for index in 0..dims[0] as usize {
+                        if index > 0 {
+                            disp.push_str("            out.push_str(\", \");\n");
+                        }
+                        disp.push_str(&format!(
+                            "            out.push_str(&self.v[{index}].lt_disp());\n"
+                        ));
+                    }
+                    disp.push_str("            out.push(')');\n            out\n");
+                    out.push_str(&format!(
+                        "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{ self.v == other.v }}\n    }}\n\n    impl Eq for {name} {{}}\n\n    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n\n    impl PartialOrd for {name} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n    impl Ord for {name} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n{cmp}            CmpOrdering::Equal\n        }}\n    }}\n\n    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n{disp}        }}\n    }}\n\n"
+                    ));
+                }
             }
             Ty::Option(inner) => {
                 self.emit_plain_support(inner, out, emitted);
@@ -2763,13 +3325,24 @@ impl<'a> Emitter<'a> {
                 if !emitted.insert(name.clone()) {
                     return;
                 }
+                let plain_inner = self.ty(inner, true);
+                let native_inner = self.ty(inner, false);
+                let zero = self.zero_plain(inner);
+                let to_plain = self.plain_of(inner, "v");
+                let to_native = self.native_of(inner, "self.value");
                 out.push_str(&format!(
-                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub _pad: [u8; 7], pub value: {} }}\n\n",
-                    self.ty(inner, true)
+                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub _pad: [u8; 7], pub value: {plain_inner} }}\n\n"
                 ));
+                // `Option<fn>`/`Option<handle>` are already the native host
+                // type, so they get no plain constructors.
+                if !self.plain_is_native(ty) {
+                    out.push_str(&format!(
+                        "    impl {name} {{\n        pub fn some(value: {plain_inner}) -> Self {{ {name} {{ tag: 1, _pad: [0; 7], value }} }}\n        pub fn none() -> Self {{ {name} {{ tag: 0, _pad: [0; 7], value: {zero} }} }}\n        pub fn from_native(value: Option<{native_inner}>) -> Self {{\n            match value {{\n                None => {name}::none(),\n                Some(v) => {name}::some({to_plain}),\n            }}\n        }}\n        pub fn to_native(self) -> Option<{native_inner}> {{\n            if self.tag == 1 {{ Some({to_native}) }} else {{ None }}\n        }}\n    }}\n\n"
+                    ));
+                }
                 if self.plain_supports_traits(inner) {
                     out.push_str(&format!(
-                        "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{\n            self.tag == other.tag && (self.tag == 0 || self.value == other.value)\n        }}\n    }}\n    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n            if self.tag == 0 {{ f.write_str(\"None\") }} else {{ f.debug_tuple(\"Some\").field(&self.value).finish() }}\n        }}\n    }}\n    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            if self.tag == 0 {{ \"None\".to_string() }} else {{ format!(\"Some({{}})\", self.value.lt_disp()) }}\n        }}\n    }}\n\n"
+                        "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{\n            self.tag == other.tag && (self.tag == 0 || self.value == other.value)\n        }}\n    }}\n    impl Eq for {name} {{}}\n    impl PartialOrd for {name} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n    impl Ord for {name} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            match self.tag.cmp(&other.tag) {{\n                CmpOrdering::Equal => {{\n                    let step = self.value.partial_cmp(&other.value).unwrap_or(CmpOrdering::Equal);\n                    step\n                }}\n                step => step,\n            }}\n        }}\n    }}\n    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{\n            if self.tag == 0 {{ f.write_str(\"None\") }} else {{ f.debug_tuple(\"Some\").field(&self.value).finish() }}\n        }}\n    }}\n    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            if self.tag == 0 {{ \"None\".to_string() }} else {{ format!(\"Some({{}})\", self.value.lt_disp()) }}\n        }}\n    }}\n\n"
                     ));
                 }
             }
@@ -2780,11 +3353,27 @@ impl<'a> Emitter<'a> {
                 if !emitted.insert(name.clone()) {
                     return;
                 }
+                let plain_ok = self.ty(ok, true);
+                let plain_err = self.ty(err, true);
+                let native_ok = self.ty(ok, false);
+                let native_err = self.ty(err, false);
+                let zero_ok = self.zero_plain(ok);
+                let zero_err = self.zero_plain(err);
+                let to_plain_ok = self.plain_of(ok, "v");
+                let to_plain_err = self.plain_of(err, "e");
+                let to_native_ok = self.native_of(ok, "self.ok");
+                let to_native_err = self.native_of(err, "self.err");
                 out.push_str(&format!(
-                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub ok: {}, pub err: {} }}\n\n",
-                    self.ty(ok, true),
-                    self.ty(err, true)
+                    "    #[repr(C)]\n    #[derive(Clone, Copy)]\n    pub struct {name} {{ pub tag: u8, pub ok: {plain_ok}, pub err: {plain_err} }}\n\n"
                 ));
+                out.push_str(&format!(
+                    "    impl {name} {{\n        pub fn ok(value: {plain_ok}) -> Self {{ {name} {{ tag: 0, ok: value, err: {zero_err} }} }}\n        pub fn err(value: {plain_err}) -> Self {{ {name} {{ tag: 1, ok: {zero_ok}, err: value }} }}\n        pub fn from_native(value: Result<{native_ok}, {native_err}>) -> Self {{\n            match value {{\n                Ok(v) => {name}::ok({to_plain_ok}),\n                Err(e) => {name}::err({to_plain_err}),\n            }}\n        }}\n        pub fn to_native(self) -> Result<{native_ok}, {native_err}> {{\n            if self.tag == 0 {{ Ok({to_native_ok}) }} else {{ Err({to_native_err}) }}\n        }}\n    }}\n\n"
+                ));
+                if self.plain_supports_traits(ok) && self.plain_supports_traits(err) {
+                    out.push_str(&format!(
+                        "    impl PartialEq for {name} {{\n        fn eq(&self, other: &Self) -> bool {{\n            self.tag == other.tag && (if self.tag == 0 {{ self.ok == other.ok }} else {{ self.err == other.err }})\n        }}\n    }}\n    impl Eq for {name} {{}}\n    impl core::fmt::Debug for {name} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n    impl PartialOrd for {name} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n    impl Ord for {name} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            match self.tag.cmp(&other.tag) {{\n                CmpOrdering::Equal => {{\n                    if self.tag == 0 {{\n                        self.ok.partial_cmp(&other.ok).unwrap_or(CmpOrdering::Equal)\n                    }} else {{\n                        self.err.partial_cmp(&other.err).unwrap_or(CmpOrdering::Equal)\n                    }}\n                }}\n                step => step,\n            }}\n        }}\n    }}\n    impl LtDisp for {name} {{\n        fn lt_disp(&self) -> String {{\n            if self.tag == 0 {{ format!(\"Ok({{}})\", self.ok.lt_disp()) }} else {{ format!(\"Err({{}})\", self.err.lt_disp()) }}\n        }}\n    }}\n\n"
+                    ));
+                }
             }
             Ty::FnPtr(params, ret) => {
                 for param in params {

@@ -1,5 +1,5 @@
 package mutual {
-  export fn is_even(n: Int) -> Bool {
+  export api fn is_even(n: Int) -> Bool {
     if n == 0 {
       true
     } else {
@@ -7,7 +7,7 @@ package mutual {
     }
   }
 
-  export fn is_odd(n: Int) -> Bool {
+  export api fn is_odd(n: Int) -> Bool {
     if n == 0 {
       false
     } else {

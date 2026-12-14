@@ -1,7 +1,7 @@
 package qualified {
   import wallet
 
-  export fn checkout(subtotal: Int) -> Str {
+  export api fn checkout(subtotal: Int) -> Str {
     wallet.format(wallet.add_vat(wallet.Money(amount: subtotal)))
   }
 

@@ -1,5 +1,5 @@
 package bool {
-  export fn negate(value: Bool) -> Bool {
+  export api fn negate(value: Bool) -> Bool {
     !value
   }
 

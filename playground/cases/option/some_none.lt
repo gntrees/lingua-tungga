@@ -1,9 +1,9 @@
 package some_none {
-  export fn one() -> Option<Int> {
+  export api fn one() -> Option<Int> {
     Some(1)
   }
 
-  export fn nothing() -> Option<Int> {
+  export api fn nothing() -> Option<Int> {
     None
   }
 

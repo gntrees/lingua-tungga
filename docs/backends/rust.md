@@ -44,6 +44,14 @@ are the exceptions: they are emitted as plain nullable `Option<extern "C" fn>` /
 `api` types keep stable names (`shop_Book`). Non-`api` exports are ordinary Rust
 items and are not part of the contract.
 
+A plain `api` value is usable from Rust as well: each type carries
+`PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug`/`LtDisp` when its fields do, so it
+prints and compares like the idiomatic type. `LtStr` converts with
+`from_string`/`as_str`, and every generated plain `Option`/`Result`/array has
+`from_native`/`to_native` plus `some`/`none`/`ok`/`err` constructors, so an `api`
+function body can call ordinary Rust helpers and convert at the boundary
+instead of threading the ABI shape through unrelated code.
+
 ## Runtime
 
 The generated `lt` module provides `LtDisp`, `LtDict`, Unicode-aware string

@@ -1,14 +1,18 @@
 package predicates {
-  export fn mentions(text: Str, part: Str) -> Bool {
+  export api fn mentions(text: Str, part: Str) -> Bool {
     text.contains(part)
   }
 
-  export fn starts(text: Str, prefix: Str) -> Bool {
+  export api fn starts(text: Str, prefix: Str) -> Bool {
     text.starts_with(prefix)
   }
 
-  export fn chars(text: Str) -> List<Str> {
+  fn chars(text: Str) -> List<Str> {
     text.chars()
+  }
+
+  export api fn char_count(text: Str) -> Int {
+    chars(text).len()
   }
 
   test "predicates" {
@@ -18,7 +22,7 @@ package predicates {
   }
 
   test "chars" {
-    expect.eq(chars("ab"), ["a", "b"])
-    expect.eq(chars("👍").len(), 1)
+    expect.eq(char_count("ab"), 2)
+    expect.eq(char_count("👍"), 1)
   }
 }

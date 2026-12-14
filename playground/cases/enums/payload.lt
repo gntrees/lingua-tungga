@@ -1,10 +1,10 @@
 package payload {
-  export enum Shape {
+  export api enum Shape {
     Circle(Float)
     Rect(Float, Float)
   }
 
-  export fn area(shape: Shape) -> Float {
+  export api fn area(shape: Shape) -> Float {
     match shape {
       Shape.Circle(radius) => math.pi() * radius * radius
       Shape.Rect(width, height) => width * height

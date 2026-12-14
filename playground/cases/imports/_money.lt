@@ -1,9 +1,9 @@
 package money {
-  export struct Price {
+  export api struct Price {
     amount: Int
   }
 
-  export fn label(price: Price) -> Str {
+  export api fn label(price: Price) -> Str {
     `Rp${price.amount}`
   }
 }

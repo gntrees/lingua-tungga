@@ -811,3 +811,120 @@ test "constant" {
         usage.contents
     );
 }
+
+#[test]
+fn usage_calls_api_declarations_by_their_public_name() {
+    let src = r#"
+package a {
+
+api struct Price {
+  amount: Int
+  currency: Str
+}
+
+api enum Rounding {
+  Exact
+  Up(Int)
+}
+
+export api fn bump(p: Price, step: Int) -> Price {
+  Price(amount: p.amount + step, currency: p.currency)
+}
+
+export api fn rank(r: Rounding) -> Int {
+  match r {
+    Rounding.Exact => 0
+    Rounding.Up(n) => n
+  }
+}
+
+test "bumps and ranks" {
+  let p = Price(amount: 1, currency: "IDR")
+  expect.eq(bump(p, 2).amount, 3)
+  expect.eq(rank(Rounding.Up(2)), 2)
+  expect.eq(rank(Rounding.Exact), 0)
+}
+
+}
+"#;
+    let ir = lower(&[("a.lt", src)], "a.lt");
+    let files = emit_usage(&ir);
+    let usage = files
+        .iter()
+        .find(|file| file.path == Path::new("usage/a/main.go"))
+        .expect("usage program");
+    for expected in [
+        "a.NewPrice(int64(1), \"IDR\")",
+        "a.Bump(p, int64(2)).Amount",
+        "a.Rank(a.NewRoundingUp(int64(2)))",
+        "a.Rank(a.NewRoundingExact())",
+    ] {
+        assert!(
+            usage.contents.contains(expected),
+            "missing {expected:?}\n{}",
+            usage.contents
+        );
+    }
+    assert!(!usage.contents.contains("Impl"), "{}", usage.contents);
+}
+
+#[test]
+fn usage_writes_api_option_values_in_the_plain_shape() {
+    let src = r#"
+package a {
+
+export api fn present(value: Option<Int>) -> Bool {
+  match value {
+    None => false
+    Some(_) => true
+  }
+}
+
+test "keeps none" {
+  expect.eq(present(None), false)
+}
+
+test "keeps some" {
+  expect.eq(present(Some(1)), true)
+}
+
+export api fn some() -> Option<Int> {
+  Some(1)
+}
+
+test "matches a returned option" {
+  match some() {
+    None => expect.true(false)
+    Some(_) => expect.true(true)
+  }
+}
+
+}
+"#;
+    let ir = lower(&[("a.lt", src)], "a.lt");
+    let files = emit_usage(&ir);
+    let usage = files
+        .iter()
+        .find(|file| file.path == Path::new("usage/a/main.go"))
+        .expect("usage program");
+    assert!(
+        usage.contents.contains("a.Present(value.LtOptInt{})"),
+        "{}",
+        usage.contents
+    );
+    assert!(
+        usage
+            .contents
+            .contains("value.LtOptInt{Tag: value.LtOptIntSome, Value: int64(1)}"),
+        "{}",
+        usage.contents
+    );
+    assert!(
+        usage
+            .contents
+            .contains("__match1.Tag == value.LtOptIntSome"),
+        "{}",
+        usage.contents
+    );
+    assert!(!usage.contents.contains("Impl"), "{}", usage.contents);
+}

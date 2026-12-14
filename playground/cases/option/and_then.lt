@@ -1,5 +1,5 @@
 package and_then {
-  export fn positive(x: Int) -> Option<Int> {
+  export api fn positive(x: Int) -> Option<Int> {
     if x > 0 {
       Some(x)
     } else {

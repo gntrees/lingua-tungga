@@ -1,9 +1,9 @@
 package receiver {
-  export struct Counter {
+  export api struct Counter {
     value: Int
   }
 
-  export fn bump(c: Counter) -> Counter {
+  export api fn bump(c: Counter) -> Counter {
     Counter(value: c.value + 1)
   }
 

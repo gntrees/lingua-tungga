@@ -1,12 +1,12 @@
 package json_case {
-  export fn compact(text: Str) -> Str {
+  export api fn compact(text: Str) -> Str {
     match json.parse(text) {
       Err(message) => `error: ${message}`
       Ok(value) => json.stringify(value)
     }
   }
 
-  export fn kind(text: Str) -> Str {
+  export api fn kind(text: Str) -> Str {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)

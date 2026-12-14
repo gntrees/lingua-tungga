@@ -8,7 +8,7 @@ package tagged {
     text: Str
   }
 
-  export fn compose(parts: List<Str>, values: List<SqlArg>) -> Query {
+  fn compose(parts: List<Str>, values: List<SqlArg>) -> Query {
     let rendered = values.map(
       fn(value) => (match value {
         SqlArg.I(n) => `i${n}`
@@ -18,9 +18,12 @@ package tagged {
     Query(text: `${parts.join("|")}::${rendered.join("|")}`)
   }
 
+  export api fn compose_named(id: Int, name: Str) -> Str {
+    let query = compose`id = ${SqlArg.I(id)} and name = ${SqlArg.S(name)}`
+    query.text
+  }
+
   test "splits parts and typed values" {
-    let id = 7
-    let query = compose`id = ${SqlArg.I(id)} and name = ${SqlArg.S("bo")}`
-    expect.eq(query.text, "id = | and name = |::i7|sbo")
+    expect.eq(compose_named(7, "bo"), "id = | and name = |::i7|sbo")
   }
 }

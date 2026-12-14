@@ -1,5 +1,5 @@
 package ok_err {
-  export fn divide(a: Int, b: Int) -> Result<Int, Str> {
+  export api fn divide(a: Int, b: Int) -> Result<Int, Str> {
     if b == 0 {
       Err("division by zero")
     } else {

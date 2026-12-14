@@ -1,9 +1,9 @@
 package export_fn {
-  export fn greet(name: Str) -> Str {
+  export api fn greet(name: Str) -> Str {
     `Hello, ${name}!`
   }
 
-  export fn twice(n: Int) -> Int {
+  export api fn twice(n: Int) -> Int {
     n * 2
   }
 

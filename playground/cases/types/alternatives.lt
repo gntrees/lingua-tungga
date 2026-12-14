@@ -1,11 +1,11 @@
 package alternatives_case {
-  export enum E {
+  export api enum E {
     A(Int)
     B(Int)
     C
   }
 
-  export fn pick(e: E) -> Int {
+  export api fn pick(e: E) -> Int {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0

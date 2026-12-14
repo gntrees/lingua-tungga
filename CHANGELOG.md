@@ -16,6 +16,33 @@
 
 ### Changed
 
+- **Every playground example is a consumer of the `api` contract.** All 84 cases now
+  declare the surface a host program sees as `api`; where a feature cannot cross the
+  contract (a `List`/`Map`/`Set`/`Dict` signature, a generic, a lambda, or JSX children),
+  the case keeps that work in a private helper and exposes a plain entry point. Usage
+  programs therefore contain no `_lt_…` name in TypeScript or Python, no `*Impl` in Go,
+  and no `Lt_<pkg>_<name>` call in C; `bindings/export_let` exposes its package bindings
+  through `api` functions for the same reason.
+
+- **Rust `api` values carry the idiomatic value traits.** A plain `api` struct, enum,
+  `Option`, `Result`, and fixed-array wrapper implement `PartialEq`/`Ord`/`Debug`/
+  `LtDisp` when their payloads do, `LtStr` converts through `from_string`/`as_str`, and
+  each plain container gained `from_native`/`to_native` plus `some`/`none`/`ok`/`err`
+  constructors. An `api` function body now works on the plain shape and converts around
+  calls into ordinary Rust code, so `cargo test` compiles and runs for every converted
+  case.
+
+- **Go usage examples call the `api` contract.** `lt test -t go --usage` now reaches
+  `api` declarations by their public name — `api_struct.Format(p)`,
+  `api_struct.NewPrice(1250, "IDR")`, `api_array.First(g)` — instead of the `*Impl`
+  runtime entry points, and writes plain `Option`/`Result` values with their typed tags
+  (`LtOptInt{Tag: LtOptIntSome, Value: 3}`, `LtOptInt{}`). Generated plain `api` types
+  gained `LtEq`, `LtCmp`, and `LtDisplay`, so an example can print and compare them like
+  any runtime value. A module that declares no `api` surface keeps the runtime shape.
+
+- **`types/int_wrapping` and `enums/exhaustive` declare `api`**, so the playground shows
+  the contract names for them on every target.
+
 - **Usage examples call modules by name.** The `--usage` example imports its module
   as `exportFn` in TypeScript and `export_fn` in Go and Python, then replays every
   `test` block in one `main` instead of aliasing declarations under `m0` or importing

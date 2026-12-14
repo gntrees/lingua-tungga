@@ -1,7 +1,7 @@
 package aliases {
   import money as cash { Price as P, label as format }
 
-  export fn tag(amount: Int) -> Str {
+  export api fn tag(amount: Int) -> Str {
     let price: P = cash.Price(amount: amount)
     format(price)
   }

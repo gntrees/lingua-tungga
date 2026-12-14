@@ -1,9 +1,9 @@
 package string_code_points {
-  export fn length(text: Str) -> Int {
+  export api fn length(text: Str) -> Int {
     text.len()
   }
 
-  export fn middle(text: Str) -> Str {
+  export api fn middle(text: Str) -> Str {
     text.slice(1, 3)
   }
 

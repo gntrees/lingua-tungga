@@ -1,17 +1,17 @@
 package to_string_override {
-  export struct Price {
+  export api struct Price {
     cents: Int
   }
 
-  export struct Label {
+  export api struct Label {
     text: Str
   }
 
-  export fn to_string(p: Price) -> Str {
+  export api fn to_string(p: Price) -> Str {
     `${p.cents} cents`
   }
 
-  export fn render(p: Price) -> Str {
+  export api fn render(p: Price) -> Str {
     `${p}`
   }
 

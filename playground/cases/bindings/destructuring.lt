@@ -13,13 +13,13 @@ package destructuring_case {
     label: Str
   }
 
-  export fn sum_coords(horizontal: Int, vertical: Int) -> Int {
+  export api fn sum_coords(horizontal: Int, vertical: Int) -> Int {
     let p = Point(x: horizontal, y: vertical)
     let Point { x, y as py } = p
     x + py
   }
 
-  export fn nested_label(amount: Int) -> Str {
+  export api fn nested_label(amount: Int) -> Str {
     let outer = Outer(inner: Inner(value: amount), label: "box")
     let Outer { inner, label } = outer
     let Inner { value } = inner

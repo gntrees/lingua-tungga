@@ -1,5 +1,5 @@
 package result_and_then {
-  export fn halve(value: Result<Int, Str>) -> Result<Int, Str> {
+  export api fn halve(value: Result<Int, Str>) -> Result<Int, Str> {
     value.and_then(fn(x) =>
       if x % 2 == 0 {
         Ok(x / 2)
@@ -9,7 +9,7 @@ package result_and_then {
     )
   }
 
-  export fn status(value: Result<Int, Str>) -> Str {
+  export api fn status(value: Result<Int, Str>) -> Str {
     if value.is_ok() {
       "ok"
     } else if value.is_err() {
@@ -19,7 +19,7 @@ package result_and_then {
     }
   }
 
-  export fn fallback(value: Result<Int, Str>) -> Int {
+  export api fn fallback(value: Result<Int, Str>) -> Int {
     value.unwrap_or(0)
   }
 

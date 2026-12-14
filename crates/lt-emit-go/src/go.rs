@@ -264,6 +264,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         module,
         temps: 0,
         scopes: Vec::new(),
+        ty_scopes: Vec::new(),
         taken: Vec::new(),
         reserved: BTreeSet::new(),
         used: BTreeSet::new(),
@@ -272,6 +273,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         bridge_names: HashMap::new(),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
+        plain_helpers: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -318,6 +320,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         module,
         temps: 0,
         scopes: Vec::new(),
+        ty_scopes: Vec::new(),
         taken: Vec::new(),
         reserved: BTreeSet::new(),
         used: BTreeSet::new(),
@@ -326,6 +329,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         bridge_names: HashMap::new(),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
+        plain_helpers: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -388,6 +392,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
         module,
         temps: 0,
         scopes: Vec::new(),
+        ty_scopes: Vec::new(),
         taken: Vec::new(),
         reserved,
         used: BTreeSet::new(),
@@ -396,8 +401,15 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
         bridge_names: HashMap::new(),
         api_extra: String::new(),
         api_extra_names: HashSet::new(),
+        plain_helpers: HashSet::new(),
     };
     emitter.bridge_names = emitter.usage_bridge_names();
+    // A usage example may only name a plain `Option`/`Result` type when the
+    // program actually declares one for that instantiation.
+    emitter.plain_helpers = collect_api_helpers(program)
+        .into_iter()
+        .map(|(owner, ty)| format!("{owner}:{}", mangle_ty(program, &ty)))
+        .collect();
 
     // Every test block runs in order inside `main`; `declare` keeps the
     // emitted names unique, so no per-test functions or titles are needed.
@@ -509,6 +521,9 @@ struct Emitter<'a> {
     temps: usize,
     /// Source binding to emitted name, one map per Go block scope.
     scopes: Vec<HashMap<String, String>>,
+    /// Source binding to its type, one map per Go block scope. A usage example
+    /// needs it to know which shape a value is written in.
+    ty_scopes: Vec<HashMap<String, Ty>>,
     /// Emitted names already bound in each scope. A source name declared again
     /// in the same scope gets a suffix instead of a second `:=`.
     taken: Vec<BTreeSet<String>>,
@@ -525,6 +540,9 @@ struct Emitter<'a> {
     /// Public api helpers generated while rendering (array conversions).
     api_extra: String,
     api_extra_names: HashSet<String>,
+    /// `owner:mangled` of every `Option`/`Result` instantiation whose plain
+    /// host type the program declares, i.e. the ones a usage example can name.
+    plain_helpers: HashSet<String>,
 }
 
 /// A stable label for a module: its package name, plus the module id only when
@@ -603,6 +621,31 @@ fn mangle_ty(program: &IrProgram, ty: &Ty) -> String {
         Ty::Generic(name) => export_name(name),
         Ty::Var(_) | Ty::Error => "Any".to_string(),
     }
+}
+
+/// `Eq`/`Ord`/`Display` for a plain api type, expressed through the runtime
+/// value it converts to. A plain value is a host value like any other, so a
+/// consumer that prints it needs the same interface the runtime type has.
+fn plain_value_methods(name: &str, from: &str) -> String {
+    format!(
+        "func (v {name}) LtEq(other any) bool {{\n\tpeer, ok := other.({name})\n\treturn ok && lt.Eq({from}(v), {from}(peer))\n}}\n\nfunc (v {name}) LtCmp(other any) int {{\n\tpeer, ok := other.({name})\n\tif !ok {{\n\t\treturn 0\n\t}}\n\treturn lt.Cmp({from}(v), {from}(peer))\n}}\n\nfunc (v {name}) LtDisplay() string {{\n\treturn lt.Disp({from}(v))\n}}\n\n"
+    )
+}
+
+/// The field a plain `api enum` stores its `index`-th payload of `variant` in.
+/// A single payload keeps the variant's own name; several are numbered.
+fn public_variant_field(variant: &IrVariant, index: usize) -> String {
+    let base = export_name(&variant.name);
+    let mut field = if variant.payload.len() == 1 {
+        base
+    } else {
+        format!("{base}{index}")
+    };
+    // `Tag` already names the discriminant.
+    if field == "Tag" {
+        field.push_str("Value");
+    }
+    field
 }
 
 /// The module that owns the plain host type for an api-instantiated helper:
@@ -706,6 +749,106 @@ fn collect_api_helpers(program: &IrProgram) -> Vec<(ModuleId, Ty)> {
 }
 
 impl<'a> Emitter<'a> {
+    /// Whether a usage example writes values of `ty` in the plain api shape
+    /// (`Price`, `LtOptInt`) instead of the runtime one (`PriceImpl`,
+    /// `lt.Variant`). Only the api contract is reachable from another package,
+    /// so a value is plain exactly when that shape exists for its type.
+    fn is_plain(&self, ty: &Ty) -> bool {
+        if !self.api_usage() {
+            return false;
+        }
+        match ty {
+            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
+            Ty::FnPtr(params, ret) => {
+                params.iter().all(|param| self.is_plain(param)) && self.is_plain(ret)
+            }
+            Ty::Array(inner, _) => self.is_plain(inner),
+            Ty::Option(inner) => self.is_plain(inner) && self.plain_helper(ty),
+            Ty::Result(ok, err) => self.is_plain(ok) && self.is_plain(err) && self.plain_helper(ty),
+            Ty::Named(name, args) => {
+                self.is_api_type(name) && args.iter().all(|arg| self.is_plain(arg))
+            }
+            _ => false,
+        }
+    }
+
+    /// A usage example leans on the plain contract shape only when its own
+    /// module declares api surface. A module without it has nothing to line up
+    /// with, so its example keeps the runtime shape it always had.
+    fn api_usage(&self) -> bool {
+        self.usage_mode
+            && (self.module.functions.iter().any(|decl| decl.is_api)
+                || self.module.structs.iter().any(|decl| decl.is_api)
+                || self.module.enums.iter().any(|decl| decl.is_api))
+    }
+
+    /// Rewrite a value into the runtime shape, converting a plain one back.
+    fn runtime_code(&mut self, ty: &Ty, code: &str) -> String {
+        if self.is_plain(ty) {
+            self.convert_from_public(ty, code)
+        } else {
+            code.to_string()
+        }
+    }
+
+    /// Rewrite a runtime value into the plain shape of `ty`.
+    fn plain_code(&mut self, ty: &Ty, code: &str) -> String {
+        if self.is_plain(ty) {
+            self.convert_to_public(ty, code)
+        } else {
+            code.to_string()
+        }
+    }
+
+    fn is_api_type(&self, name: &TypeName) -> bool {
+        let module = &self.program.modules[name.module];
+        module
+            .structs
+            .iter()
+            .any(|decl| decl.name == name.name && decl.is_api)
+            || module
+                .enums
+                .iter()
+                .any(|decl| decl.name == name.name && decl.is_api)
+    }
+
+    /// The program declares a plain host type for this instantiation because
+    /// an api signature uses it too.
+    fn plain_helper(&self, ty: &Ty) -> bool {
+        let key = format!(
+            "{}:{}",
+            api_owner(self.program, ty),
+            mangle_ty(self.program, ty)
+        );
+        self.plain_helpers.contains(&key)
+    }
+
+    /// Whether a plain value of `ty` can carry `Eq`/`Ord`/`Display`. A thin
+    /// function pointer and an opaque handle cannot, exactly like in the
+    /// runtime shape.
+    fn plain_value_ty(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Handle(_) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => false,
+            Ty::Array(inner, _) => self.plain_value_ty(inner),
+            Ty::Option(inner) => self.plain_value_ty(inner),
+            Ty::Result(ok, err) => self.plain_value_ty(ok) && self.plain_value_ty(err),
+            Ty::Named(name, _) => {
+                if let Some(decl) = self.struct_info(name.module, &name.name) {
+                    decl.fields
+                        .iter()
+                        .all(|field| self.plain_value_ty(&field.ty))
+                } else if let Some(decl) = self.enum_info(name.module, &name.name) {
+                    decl.variants
+                        .iter()
+                        .all(|variant| variant.payload.iter().all(|ty| self.plain_value_ty(ty)))
+                } else {
+                    false
+                }
+            }
+            _ => true,
+        }
+    }
+
     /// `export` without `api` keeps the symbol reachable from Go but out of the
     /// contract namespace; the manifest never names it.
     fn mangle_export(&self, module: ModuleId, name: &str) -> String {
@@ -731,9 +874,11 @@ impl<'a> Emitter<'a> {
     }
 
     /// The runtime-side name of a struct: `XImpl` for api, mangled for
-    /// `export` without api, source name otherwise.
+    /// `export` without api, source name otherwise. A usage example only sees
+    /// the contract, so it names the plain struct.
     fn struct_target(&self, module: ModuleId, name: &str) -> String {
         match self.struct_info(module, name) {
+            Some(decl) if decl.is_api && self.usage_mode => export_name(name),
             Some(decl) if decl.is_api => format!("{}Impl", export_name(name)),
             Some(decl) if decl.is_export => self.mangle_export(module, name),
             _ => name.to_string(),
@@ -771,13 +916,15 @@ impl<'a> Emitter<'a> {
     }
 
     /// The Go identifier an LT-internal reference resolves to: api functions
-    /// use their runtime implementation, never the public wrapper.
+    /// use their runtime implementation, never the public wrapper. A usage
+    /// example is outside the package, so it can only call the public wrapper.
     fn fn_target(&self, module: ModuleId, name: &str) -> String {
         match self.program.modules[module]
             .functions
             .iter()
             .find(|decl| decl.name == name)
         {
+            Some(decl) if decl.is_api && self.usage_mode => export_name(name),
             Some(decl) if decl.is_api => {
                 format!("{}Impl", export_name(name))
             }
@@ -832,6 +979,14 @@ impl<'a> Emitter<'a> {
                 self.use_module(name.module);
                 let base = export_name(&name.name);
                 self.qualify(name.module, &base)
+            }
+            // Erased host types and thin pointers keep one spelling; spelling it
+            // here keeps `type_ref` from calling back into this function.
+            Ty::Handle(_) => "any".to_string(),
+            Ty::FnPtr(params, ret) => {
+                let rendered: Vec<String> =
+                    params.iter().map(|param| self.public_type(param)).collect();
+                format!("func({}) {}", rendered.join(", "), self.public_type(ret))
             }
             other => self.type_ref(other),
         }
@@ -961,12 +1116,34 @@ impl<'a> Emitter<'a> {
 
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.ty_scopes.push(HashMap::new());
         self.taken.push(BTreeSet::new());
     }
 
     fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.ty_scopes.pop();
         self.taken.pop();
+    }
+
+    /// The type a source binding was declared with, if it is still in scope.
+    fn binding_ty(&self, name: &str) -> Option<Ty> {
+        for scope in self.ty_scopes.iter().rev() {
+            if let Some(ty) = scope.get(name) {
+                return Some(ty.clone());
+            }
+        }
+        None
+    }
+
+    /// Record the type a fresh binding was declared with, so a later `match`
+    /// can tell which shape its scrutinee is written in.
+    fn remember_ty(&mut self, name: &str, ty: &Ty) {
+        if self.usage_mode {
+            if let Some(scope) = self.ty_scopes.last_mut() {
+                scope.insert(name.to_string(), ty.clone());
+            }
+        }
     }
 
     /// Reserve a unique local for `name` in the current block. Only a usage
@@ -1189,6 +1366,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn type_ref(&mut self, ty: &Ty) -> String {
+        if self.is_plain(ty) {
+            return self.public_type(ty);
+        }
         match ty {
             Ty::Int => "int64".to_string(),
             Ty::Float => "float64".to_string(),
@@ -1251,6 +1431,134 @@ impl<'a> Emitter<'a> {
     fn cast(&mut self, ty: &Ty, expr: &str) -> String {
         let target = self.type_ref(ty);
         format!("{}.({})", expr, target)
+    }
+
+    /// How a usage example writes a variant in the plain api shape: a plain
+    /// `Option`/`Result` literal, or the generated public constructor of an
+    /// `api enum`.
+    fn plain_variant(
+        &mut self,
+        target: &VariantRef,
+        variant: &str,
+        ty: &Ty,
+        rendered: &[String],
+    ) -> String {
+        match target {
+            VariantRef::Option => {
+                let helper = self.api_helper_ref(ty);
+                if variant == "Some" {
+                    format!("{helper}{{Tag: {helper}Some, Value: {}}}", rendered[0])
+                } else {
+                    format!("{helper}{{}}")
+                }
+            }
+            VariantRef::Result => {
+                let helper = self.api_helper_ref(ty);
+                if variant == "Ok" {
+                    format!("{helper}{{Tag: {helper}Ok, Ok: {}}}", rendered[0])
+                } else {
+                    // Tag 0 is the error case, so the plain zero value is enough.
+                    format!("{helper}{{Err: {}}}", rendered[0])
+                }
+            }
+            VariantRef::Enum { module, name } => {
+                self.use_module(*module);
+                let constructor = format!("New{}{}", export_name(name), export_name(variant));
+                let reference = self.qualify(*module, &constructor);
+                format!("{reference}({})", rendered.join(", "))
+            }
+        }
+    }
+
+    /// The condition an arm needs to select `variant` on a plain value.
+    fn plain_tag_condition(&mut self, binding: &str, ty: &Ty, variant: &str) -> String {
+        let (tag, positive) = match ty {
+            Ty::Option(_) => (
+                format!("{}Some", self.api_helper_ref(ty)),
+                variant == "some",
+            ),
+            Ty::Result(_, _) => (format!("{}Ok", self.api_helper_ref(ty)), variant == "ok"),
+            Ty::Named(name, _) => {
+                self.use_module(name.module);
+                let tag = format!("{}{}Tag", export_name(&name.name), export_name(variant));
+                let tag = self.qualify(name.module, &tag);
+                (tag, true)
+            }
+            _ => return format!("{binding}.Tag == {}", quote(variant)),
+        };
+        if positive {
+            format!("{binding}.Tag == {tag}")
+        } else {
+            format!("{binding}.Tag != {tag}")
+        }
+    }
+
+    /// The field a plain value stores its `index`-th payload in, with the type
+    /// that field has.
+    fn plain_payload(
+        &self,
+        binding: &str,
+        ty: &Ty,
+        variant: &str,
+        index: usize,
+    ) -> Option<(String, Ty)> {
+        match ty {
+            Ty::Option(inner) => Some((format!("{binding}.Value"), (**inner).clone())),
+            Ty::Result(ok, err) => {
+                if variant == "ok" {
+                    Some((format!("{binding}.Ok"), (**ok).clone()))
+                } else {
+                    Some((format!("{binding}.Err"), (**err).clone()))
+                }
+            }
+            Ty::Named(name, _) => {
+                let decl = self.enum_info(name.module, &name.name)?.clone();
+                let decl_variant = decl.variants.iter().find(|item| item.name == variant)?;
+                let payload = decl_variant.payload.get(index)?.clone();
+                let field = public_variant_field(decl_variant, index);
+                Some((format!("{binding}.{field}"), payload))
+            }
+            _ => None,
+        }
+    }
+
+    /// The type of a value, when the expression carries one. Only the plain
+    /// shape question asks for it, so an unknown type stays runtime-shaped.
+    fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
+        match expr {
+            IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Float(_) => Some(Ty::Float),
+            IrExpr::Str(_) => Some(Ty::Str),
+            IrExpr::Bool(_) => Some(Ty::Bool),
+            IrExpr::Var(name) => self.binding_ty(name),
+            IrExpr::FnCall { ty, .. }
+            | IrExpr::FnRef { ty, .. }
+            | IrExpr::Builtin { ty, .. }
+            | IrExpr::Math { ty, .. }
+            | IrExpr::List { ty, .. }
+            | IrExpr::DictLit { ty, .. }
+            | IrExpr::OrdCmp { ty, .. }
+            | IrExpr::CallValue { ty, .. }
+            | IrExpr::MapFrom { ty, .. }
+            | IrExpr::Json { ty, .. }
+            | IrExpr::EmptyCollection { ty }
+            | IrExpr::BindingRef { ty, .. }
+            | IrExpr::Field { ty, .. }
+            | IrExpr::Upcast { ty, .. }
+            | IrExpr::WrapFnPtr { ty, .. }
+            | IrExpr::StructNew { ty, .. }
+            | IrExpr::NewVariant { ty, .. }
+            | IrExpr::ToStr { ty, .. }
+            | IrExpr::Try { ty, .. }
+            | IrExpr::If { ty, .. }
+            | IrExpr::Match { ty, .. }
+            | IrExpr::Bin { ty, .. }
+            | IrExpr::Un { ty, .. } => Some(ty.clone()),
+            IrExpr::Print { .. }
+            | IrExpr::Template { .. }
+            | IrExpr::Expect { .. }
+            | IrExpr::Lambda { .. } => None,
+        }
     }
 
     // --------------------------------------------------------------- decls
@@ -1318,16 +1626,8 @@ impl<'a> Emitter<'a> {
 
         let mut fields: Vec<(String, String)> = Vec::new();
         for variant in &decl.variants {
-            let base = export_name(&variant.name);
             for (index, ty) in variant.payload.iter().enumerate() {
-                let mut field = if variant.payload.len() == 1 {
-                    base.clone()
-                } else {
-                    format!("{base}{index}")
-                };
-                if field == "Tag" {
-                    field.push_str("Value");
-                }
+                let field = public_variant_field(variant, index);
                 fields.push((field, self.public_type(ty)));
             }
         }
@@ -1384,16 +1684,7 @@ impl<'a> Emitter<'a> {
             } else {
                 let mut literal = format!("Tag: {name}{base}Tag");
                 for index in 0..variant.payload.len() {
-                    let field = if variant.payload.len() == 1 {
-                        base.clone()
-                    } else {
-                        format!("{base}{index}")
-                    };
-                    let field = if field == "Tag" {
-                        format!("{field}Value")
-                    } else {
-                        field
-                    };
+                    let field = public_variant_field(variant, index);
                     literal.push_str(&format!(", {field}: _{index}"));
                 }
                 out.push_str(&format!(
@@ -1410,16 +1701,7 @@ impl<'a> Emitter<'a> {
             out.push_str(&format!("\tcase {}:\n", quote(&variant.name)));
             let mut literal = format!("Tag: {name}{base}Tag");
             for (index, ty) in variant.payload.iter().enumerate() {
-                let field = if variant.payload.len() == 1 {
-                    base.clone()
-                } else {
-                    format!("{base}{index}")
-                };
-                let field = if field == "Tag" {
-                    format!("{field}Value")
-                } else {
-                    field
-                };
+                let field = public_variant_field(variant, index);
                 let internal = self.type_ref(ty);
                 let value = self.convert_to_public(ty, &format!("v.Values[{index}].({internal})"));
                 literal.push_str(&format!(", {field}: {value}"));
@@ -1441,16 +1723,7 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .enumerate()
                 .map(|(index, ty)| {
-                    let field = if variant.payload.len() == 1 {
-                        base.clone()
-                    } else {
-                        format!("{base}{index}")
-                    };
-                    let field = if field == "Tag" {
-                        format!("{field}Value")
-                    } else {
-                        field
-                    };
+                    let field = public_variant_field(variant, index);
                     self.convert_from_public(ty, &format!("v.{field}"))
                 })
                 .collect();
@@ -1464,6 +1737,14 @@ impl<'a> Emitter<'a> {
         out.push_str("\t}\n");
         out.push_str("\treturn lt.Variant{}\n");
         out.push_str("}\n\n");
+
+        if decl
+            .variants
+            .iter()
+            .all(|variant| variant.payload.iter().all(|ty| self.plain_value_ty(ty)))
+        {
+            out.push_str(&plain_value_methods(&name, &format!("LtFrom{name}")));
+        }
         out
     }
 
@@ -1682,15 +1963,20 @@ impl<'a> Emitter<'a> {
     fn api_helper_decl(&mut self, ty: &Ty) -> String {
         let name = format!("Lt{}", mangle_ty(self.program, ty));
         let mangled = mangle_ty(self.program, ty);
+        let plain = self.plain_value_ty(ty);
         match ty {
             Ty::Option(inner) => {
                 let value = self.public_type(inner);
                 let internal = self.type_ref(inner);
                 let to = self.convert_to_public(inner, &format!("v.Values[0].({internal})"));
                 let from = self.convert_from_public(inner, "v.Value");
-                format!(
+                let mut out = format!(
                     "type {name} struct {{\n\tTag   uint8\n\tValue {value}\n}}\n\nconst {name}Some uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"some\" {{\n\t\treturn {name}{{Tag: {name}Some, Value: {to}}}\n\t}}\n\treturn {name}{{}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Some {{\n\t\treturn lt.Some({from})\n\t}}\n\treturn lt.None()\n}}\n\n"
-                )
+                );
+                if plain {
+                    out.push_str(&plain_value_methods(&name, &format!("LtFrom{mangled}")));
+                }
+                out
             }
             Ty::Result(ok, err) => {
                 let ok_public = self.public_type(ok);
@@ -1703,9 +1989,13 @@ impl<'a> Emitter<'a> {
                 let from_err = self.convert_from_public(err, "v.Err");
                 let zero_ok = self.public_zero(ok);
                 let zero_err = self.public_zero(err);
-                format!(
+                let mut out = format!(
                     "type {name} struct {{\n\tTag uint8\n\tOk  {ok_public}\n\tErr {err_public}\n}}\n\nconst {name}Ok uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"ok\" {{\n\t\treturn {name}{{Tag: {name}Ok, Ok: {to_ok}, Err: {zero_err}}}\n\t}}\n\treturn {name}{{Tag: 0, Ok: {zero_ok}, Err: {to_err}}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Ok {{\n\t\treturn lt.Ok({from_ok})\n\t}}\n\treturn lt.Err({from_err})\n}}\n\n"
-                )
+                );
+                if plain {
+                    out.push_str(&plain_value_methods(&name, &format!("LtFrom{mangled}")));
+                }
+                out
             }
             _ => String::new(),
         }
@@ -1768,6 +2058,16 @@ impl<'a> Emitter<'a> {
             out.push_str("\t}\n");
         }
         out.push_str("}\n\n");
+
+        // A plain struct is what a consumer holds, so it needs the value
+        // methods the runtime type has; the conversion keeps one implementation.
+        if class
+            .fields
+            .iter()
+            .all(|field| self.plain_value_ty(&field.ty))
+        {
+            out.push_str(&plain_value_methods(&public, &format!("LtFrom{public}")));
+        }
 
         let conversions: Vec<(String, String)> = class
             .fields
@@ -1984,6 +2284,7 @@ impl<'a> Emitter<'a> {
                 }
                 let frag = self.expr(value, level);
                 let local = self.declare(name);
+                self.remember_ty(name, ty);
                 let mut lines = frag.prelude;
                 lines.push(format!("{pad}{} := {}", local, frag.code));
                 if !let_used {
@@ -2017,8 +2318,15 @@ impl<'a> Emitter<'a> {
                 var, iter, body, ..
             } => {
                 self.push_scope();
+                let element = match self.expr_ty(iter) {
+                    Some(Ty::List(inner)) | Some(Ty::Set(inner)) => *inner,
+                    Some(Ty::Map(key, _)) => *key,
+                    Some(Ty::Dict(key)) => *key,
+                    _ => Ty::Error,
+                };
                 let frag = self.expr(iter, level);
                 let local = self.declare(var);
+                self.remember_ty(var, &element);
                 let mut lines = frag.prelude;
                 lines.push(format!(
                     "{pad}for _, {} := range {}.Items {{",
@@ -2190,6 +2498,9 @@ impl<'a> Emitter<'a> {
         // `switch` cannot fall through on a nested mismatch or a false guard, so
         // arms are ifs guarded by a "still looking for a match" flag.
         lines.push(format!("{pad}{done} := false"));
+        // A usage example may be matching a plain api value, whose tags are
+        // typed constants instead of the runtime's string tags.
+        let plain = self.expr_ty(scrutinee).filter(|ty| self.is_plain(ty));
 
         let mut catch_all = false;
         for arm in arms {
@@ -2203,10 +2514,11 @@ impl<'a> Emitter<'a> {
             let body_level = guard_level + usize::from(arm.guard.is_some());
             match &arm.pattern {
                 IrPattern::Variant { variant, .. } => {
-                    lines.push(format!(
-                        "{pad}if !{done} && {binding}.Tag == {} {{",
-                        quote(variant)
-                    ));
+                    let condition = match &plain {
+                        Some(ty) => self.plain_tag_condition(&binding, ty, variant),
+                        None => format!("{binding}.Tag == {}", quote(variant)),
+                    };
+                    lines.push(format!("{pad}if !{done} && {condition} {{"));
                     let mut core = self.block_lines(&arm.body, body_level, tail);
                     if !matches!(tail, Tail::Return) {
                         core.push(format!("{}{done} = true", indent(body_level)));
@@ -2225,13 +2537,29 @@ impl<'a> Emitter<'a> {
                     };
                     let mut inner = core;
                     for index in (0..args.len()).rev() {
-                        inner = self.pattern_block(
-                            &args[index],
-                            &format!("{binding}.Values[{index}]"),
-                            level + 1,
-                            &scope,
-                            inner,
-                        );
+                        inner = match &plain {
+                            Some(ty) => {
+                                let (value, payload_ty) = self
+                                    .plain_payload(&binding, ty, variant, index)
+                                    .expect("a plain variant payload");
+                                self.pattern_block_at(
+                                    &args[index],
+                                    &value,
+                                    Some(&payload_ty),
+                                    level + 1,
+                                    &scope,
+                                    inner,
+                                    false,
+                                )
+                            }
+                            None => self.pattern_block(
+                                &args[index],
+                                &format!("{binding}.Values[{index}]"),
+                                level + 1,
+                                &scope,
+                                inner,
+                            ),
+                        };
                     }
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
@@ -2261,10 +2589,11 @@ impl<'a> Emitter<'a> {
                         guard: arm.guard.as_ref(),
                     };
                     let mut inner = core;
-                    for (name, _, pattern) in fields.iter().rev() {
+                    for (name, field_ty, pattern) in fields.iter().rev() {
                         inner = self.pattern_block_at(
                             pattern,
                             &format!("{binding}.{}", field_name(name)),
+                            Some(field_ty),
                             level + 1,
                             &scope,
                             inner,
@@ -2274,10 +2603,11 @@ impl<'a> Emitter<'a> {
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
                 }
-                IrPattern::Binding { name, .. } => {
+                IrPattern::Binding { name, ty } => {
                     catch_all |= arm.guard.is_none();
                     lines.push(format!("{pad}if !{done} {{"));
                     let local = self.declare(name);
+                    self.remember_ty(name, ty);
                     lines.push(format!("{}{} := {}", indent(level + 1), local, binding));
                     let scope = ArmScope {
                         body: &arm.body,
@@ -2349,13 +2679,15 @@ impl<'a> Emitter<'a> {
         scope: &ArmScope<'_>,
         core: Vec<String>,
     ) -> Vec<String> {
-        self.pattern_block_at(pattern, value, level, scope, core, true)
+        self.pattern_block_at(pattern, value, None, level, scope, core, true)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn pattern_block_at(
         &mut self,
         pattern: &IrPattern,
         value: &str,
+        value_ty: Option<&Ty>,
         level: usize,
         scope: &ArmScope<'_>,
         core: Vec<String>,
@@ -2371,6 +2703,7 @@ impl<'a> Emitter<'a> {
                     value.to_string()
                 };
                 let local = self.declare(name);
+                self.remember_ty(name, ty);
                 let mut lines = vec![format!("{pad}{local} := {cast}")];
                 if !scope.uses(name) {
                     lines.push(format!("{pad}_ = {local}"));
@@ -2387,10 +2720,11 @@ impl<'a> Emitter<'a> {
                     value.to_string()
                 };
                 let mut inner = core;
-                for (name, _, pattern) in fields.iter().rev() {
+                for (name, field_ty, pattern) in fields.iter().rev() {
                     inner = self.pattern_block_at(
                         pattern,
                         &format!("{base}.{}", field_name(name)),
+                        Some(field_ty),
                         level,
                         scope,
                         inner,
@@ -2400,6 +2734,29 @@ impl<'a> Emitter<'a> {
                 inner
             }
             IrPattern::Variant { variant, args } => {
+                let plain = value_ty.filter(|ty| self.is_plain(ty));
+                if let Some(ty) = plain {
+                    let condition = self.plain_tag_condition(value, ty, variant);
+                    let mut lines = vec![format!("{pad}if {condition} {{")];
+                    let mut inner = core;
+                    for index in (0..args.len()).rev() {
+                        let (payload, payload_ty) = self
+                            .plain_payload(value, ty, variant, index)
+                            .expect("a plain variant payload");
+                        inner = self.pattern_block_at(
+                            &args[index],
+                            &payload,
+                            Some(&payload_ty),
+                            level + 1,
+                            scope,
+                            inner,
+                            false,
+                        );
+                    }
+                    lines.extend(inner);
+                    lines.push(format!("{pad}}}"));
+                    return lines;
+                }
                 // A payload is stored as `any`, so a nested variant needs the cast
                 // before `.Tag`/`.Values` can be read.
                 let scrutinee = if from_any {
@@ -2413,6 +2770,7 @@ impl<'a> Emitter<'a> {
                     inner = self.pattern_block_at(
                         &args[index],
                         &format!("{scrutinee}.Values[{index}]"),
+                        None,
                         level + 1,
                         scope,
                         inner,
@@ -2462,16 +2820,20 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: self.resolve(name),
             },
-            IrExpr::BindingRef { module, name, .. } => {
+            IrExpr::BindingRef { module, name, ty } => {
                 let target = self.binding_target(*module, name);
                 self.use_module(*module);
                 let code = self.qualify(*module, &target);
+                let ty = ty.clone();
+                let code = self.plain_code(&ty, &code);
                 Frag {
                     prelude: Vec::new(),
                     code,
                 }
             }
             IrExpr::List { items, ty } => {
+                // A container always holds runtime values, so a plain element
+                // (only possible in a usage example) is converted back.
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = items
                     .iter()
@@ -2602,16 +2964,22 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Field { base, name, .. }
+            IrExpr::Field { base, name, ty }
             | IrExpr::Upcast {
                 value: base,
                 field: name,
-                ..
+                ty,
             } => {
+                let base_plain = self.expr_ty(base).is_some_and(|ty| self.is_plain(&ty));
                 let frag = self.expr(base, level);
+                let mut code = format!("{}.{}", frag.code, field_name(name));
+                if !base_plain {
+                    let ty = ty.clone();
+                    code = self.plain_code(&ty, &code);
+                }
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{}.{}", frag.code, field_name(name)),
+                    code,
                 }
             }
             IrExpr::StructNew {
@@ -2667,38 +3035,42 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                let code = match target {
-                    VariantRef::Option => {
-                        if variant == "Some" {
-                            format!("lt.Some({})", rendered.join(", "))
-                        } else {
-                            "lt.None()".to_string()
+                let code = if self.is_plain(ty) {
+                    self.plain_variant(target, variant, ty, &rendered)
+                } else {
+                    match target {
+                        VariantRef::Option => {
+                            if variant == "Some" {
+                                format!("lt.Some({})", rendered.join(", "))
+                            } else {
+                                "lt.None()".to_string()
+                            }
                         }
-                    }
-                    VariantRef::Result => {
-                        if variant == "Ok" {
-                            format!("lt.Ok({})", rendered.join(", "))
-                        } else {
-                            format!("lt.Err({})", rendered.join(", "))
+                        VariantRef::Result => {
+                            if variant == "Ok" {
+                                format!("lt.Ok({})", rendered.join(", "))
+                            } else {
+                                format!("lt.Err({})", rendered.join(", "))
+                            }
                         }
-                    }
-                    VariantRef::Enum { module, name } => {
-                        let reference = self.variant_ref(*module, name, variant);
-                        if rendered.is_empty() {
-                            reference
-                        } else {
-                            // Go cannot infer type arguments when the payload erases
-                            // a type parameter (Option/Result/nested enums), so pass
-                            // the enum's resolved arguments explicitly.
-                            let type_args = match ty {
-                                Ty::Named(_, args) if !args.is_empty() => {
-                                    let rendered: Vec<String> =
-                                        args.iter().map(|arg| self.type_ref(arg)).collect();
-                                    format!("[{}]", rendered.join(", "))
-                                }
-                                _ => String::new(),
-                            };
-                            format!("{reference}{type_args}({})", rendered.join(", "))
+                        VariantRef::Enum { module, name } => {
+                            let reference = self.variant_ref(*module, name, variant);
+                            if rendered.is_empty() {
+                                reference
+                            } else {
+                                // Go cannot infer type arguments when the payload erases
+                                // a type parameter (Option/Result/nested enums), so pass
+                                // the enum's resolved arguments explicitly.
+                                let type_args = match ty {
+                                    Ty::Named(_, args) if !args.is_empty() => {
+                                        let rendered: Vec<String> =
+                                            args.iter().map(|arg| self.type_ref(arg)).collect();
+                                        format!("[{}]", rendered.join(", "))
+                                    }
+                                    _ => String::new(),
+                                };
+                                format!("{reference}{type_args}({})", rendered.join(", "))
+                            }
                         }
                     }
                 };
@@ -2709,15 +3081,33 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 type_args,
-                ..
+                ty,
             } => {
+                // A usage example may call an api wrapper or a runtime
+                // implementation; each expects its own shape for every argument.
+                let callee_fn = self.program.modules[*module]
+                    .functions
+                    .iter()
+                    .find(|decl| decl.name == *name)
+                    .cloned();
+                let api = callee_fn.as_ref().is_some_and(|decl| decl.is_api);
+                let params: Vec<Ty> = callee_fn
+                    .as_ref()
+                    .map(|decl| decl.params.iter().map(|param| param.ty.clone()).collect())
+                    .unwrap_or_default();
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
-                    .map(|arg| {
+                    .enumerate()
+                    .map(|(index, arg)| {
                         let frag = self.expr(arg, level);
                         prelude.extend(frag.prelude);
-                        frag.code
+                        // A plain argument is already what an api wrapper
+                        // takes; a runtime implementation needs the other shape.
+                        match params.get(index) {
+                            Some(param) if !api => self.runtime_code(param, &frag.code),
+                            _ => frag.code,
+                        }
                     })
                     .collect();
                 let callee = self.fn_target(*module, name);
@@ -2730,9 +3120,16 @@ impl<'a> Emitter<'a> {
                         type_args.iter().map(|arg| self.type_ref(arg)).collect();
                     format!("[{}]", rendered.join(", "))
                 };
+                let call = format!("{target}{type_args}({})", rendered.join(", "));
+                let call = if api {
+                    call
+                } else {
+                    let ret = ty.clone();
+                    self.plain_code(&ret, &call)
+                };
                 Frag {
                     prelude,
-                    code: format!("{target}{type_args}({})", rendered.join(", ")),
+                    code: call,
                 }
             }
             IrExpr::Builtin {
@@ -2754,10 +3151,20 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let receiver_ty = recv_ty.clone();
                 let result_ty = ty.clone();
-                Frag {
-                    prelude,
-                    code: self.builtin(*kind, &recv.code, &receiver_ty, &result_ty, &rendered),
-                }
+                // A builtin works on the runtime shape; a usage example may hold
+                // the plain one, so convert across the boundary.
+                let recv_code = if self.is_plain(&receiver_ty) && !plain_handled(*kind) {
+                    self.convert_from_public(&receiver_ty, &recv.code)
+                } else {
+                    recv.code
+                };
+                let code = self.builtin(*kind, &recv_code, &receiver_ty, &result_ty, &rendered);
+                let code = if self.is_plain(&result_ty) && !plain_handled(*kind) {
+                    self.convert_to_public(&result_ty, &code)
+                } else {
+                    code
+                };
+                Frag { prelude, code }
             }
             IrExpr::Math { name, args, .. } => {
                 let mut prelude = Vec::new();
@@ -2838,6 +3245,32 @@ impl<'a> Emitter<'a> {
                 let mut prelude = frag.prelude;
                 let temp = self.temp("try");
                 let pad = indent(level);
+                if self.is_plain(source_ty) {
+                    // The plain shape has typed fields and typed tags, so `?`
+                    // reads them directly.
+                    let helper = self.api_helper_ref(source_ty);
+                    prelude.push(format!("{pad}{temp} := {}", frag.code));
+                    return match source_ty {
+                        Ty::Option(_) => {
+                            prelude.push(format!("{pad}if {temp}.Tag != {helper}Some {{"));
+                            prelude.push(format!("{}return {helper}{{}}", indent(level + 1)));
+                            prelude.push(format!("{pad}}}"));
+                            Frag {
+                                prelude,
+                                code: format!("{temp}.Value"),
+                            }
+                        }
+                        _ => {
+                            prelude.push(format!("{pad}if {temp}.Tag != {helper}Ok {{"));
+                            prelude.push(format!("{}return {temp}", indent(level + 1)));
+                            prelude.push(format!("{pad}}}"));
+                            Frag {
+                                prelude,
+                                code: format!("{temp}.Ok"),
+                            }
+                        }
+                    };
+                }
                 let error_tag = match source_ty {
                     Ty::Option(_) => "none",
                     _ => "err",
@@ -3042,6 +3475,71 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// The plain `Option`/`Result` builtins: a tag plus typed fields.
+    fn plain_builtin(
+        &mut self,
+        kind: Builtin,
+        recv: &str,
+        recv_ty: &Ty,
+        result_ty: &Ty,
+        args: &str,
+    ) -> String {
+        let option_inner = match recv_ty {
+            Ty::Option(inner) => (**inner).clone(),
+            _ => Ty::Error,
+        };
+        let ok = match recv_ty {
+            Ty::Result(ok, _) => (**ok).clone(),
+            _ => Ty::Error,
+        };
+        let err = match recv_ty {
+            Ty::Result(_, err) => (**err).clone(),
+            _ => Ty::Error,
+        };
+        let value = match recv_ty {
+            Ty::Option(_) => self.type_ref(&option_inner),
+            _ => self.type_ref(&ok),
+        };
+        let helper = self.api_helper_ref(recv_ty);
+        let out = self.api_helper_ref(result_ty);
+        let out_ok = match result_ty {
+            Ty::Result(_, _) => self.api_helper_ref(result_ty),
+            _ => out.clone(),
+        };
+        match kind {
+            Builtin::OptionIsSome => format!("({recv}).Tag == {helper}Some"),
+            Builtin::OptionIsNone => format!("({recv}).Tag != {helper}Some"),
+            Builtin::ResultIsOk => format!("({recv}).Tag == {helper}Ok"),
+            Builtin::ResultIsErr => format!("({recv}).Tag != {helper}Ok"),
+            Builtin::OptionUnwrap => format!(
+                "func() {value} {{ __v := {recv}; if __v.Tag != {helper}Some {{ panic(\"unwrap on None\") }}; return __v.Value }}()"
+            ),
+            Builtin::OptionUnwrapOr => format!(
+                "func() {value} {{ __v := {recv}; if __v.Tag == {helper}Some {{ return __v.Value }}; return {args} }}()"
+            ),
+            Builtin::ResultUnwrap => {
+                let err = self.type_ref(&err);
+                format!(
+                    "func() {value} {{ __v := {recv}; if __v.Tag != {helper}Ok {{ panic(\"unwrap on Err: \" + lt.Disp(__v.Err)) }}; return __v.Ok }}()"
+                )
+                .replace("{err}", &err)
+            }
+            Builtin::ResultUnwrapOr => format!(
+                "func() {value} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return __v.Ok }}; return {args} }}()"
+            ),
+            Builtin::OptionMap | Builtin::OptionAndThen => format!(
+                "func() {out} {{ __v := {recv}; if __v.Tag == {helper}Some {{ return {args}(__v.Value) }}; return {out}{{}} }}()"
+            ),
+            Builtin::ResultMap | Builtin::ResultAndThen => format!(
+                "func() {out} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return {out}{{Tag: {out}Ok, Ok: {args}(__v.Ok)}} }}; return {out}{{Err: __v.Err}} }}()"
+            ),
+            Builtin::ResultMapErr => format!(
+                "func() {out_ok} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return {out_ok}{{Tag: {out_ok}Ok, Ok: __v.Ok}} }}; return {out_ok}{{Err: {args}(__v.Err)}} }}()"
+            ),
+            _ => format!("({recv})"),
+        }
+    }
+
     fn builtin(
         &mut self,
         kind: Builtin,
@@ -3192,6 +3690,25 @@ impl<'a> Emitter<'a> {
             Builtin::DictKeys => format!("{recv}.Keys()"),
             Builtin::DictValues => format!("{recv}.Values()"),
             Builtin::DictContainsKey => method("ContainsKey"),
+            // A plain `Option`/`Result` is a tag plus typed fields, so a
+            // consumer works on it directly instead of the runtime helpers.
+            Builtin::OptionIsSome
+            | Builtin::OptionIsNone
+            | Builtin::OptionUnwrap
+            | Builtin::OptionUnwrapOr
+            | Builtin::OptionMap
+            | Builtin::OptionAndThen
+            | Builtin::ResultIsOk
+            | Builtin::ResultIsErr
+            | Builtin::ResultUnwrap
+            | Builtin::ResultUnwrapOr
+            | Builtin::ResultMap
+            | Builtin::ResultMapErr
+            | Builtin::ResultAndThen
+                if self.is_plain(recv_ty) =>
+            {
+                self.plain_builtin(kind, recv, recv_ty, result_ty, &args.join(", "))
+            }
             Builtin::OptionIsSome => format!("lt.OptIsSome({recv})"),
             Builtin::OptionIsNone => format!("lt.OptIsNone({recv})"),
             Builtin::OptionUnwrap => {
@@ -3253,6 +3770,26 @@ impl<'a> Emitter<'a> {
             }
         }
     }
+}
+
+/// Builtins whose plain `Option`/`Result` shape is handled directly.
+fn plain_handled(kind: Builtin) -> bool {
+    matches!(
+        kind,
+        Builtin::OptionIsSome
+            | Builtin::OptionIsNone
+            | Builtin::OptionUnwrap
+            | Builtin::OptionUnwrapOr
+            | Builtin::OptionMap
+            | Builtin::OptionAndThen
+            | Builtin::ResultIsOk
+            | Builtin::ResultIsErr
+            | Builtin::ResultUnwrap
+            | Builtin::ResultUnwrapOr
+            | Builtin::ResultMap
+            | Builtin::ResultMapErr
+            | Builtin::ResultAndThen
+    )
 }
 
 fn render_return(ret: &str) -> String {

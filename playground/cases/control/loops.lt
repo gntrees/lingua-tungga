@@ -1,9 +1,9 @@
 package loops_case {
-  export fn newest_first(version: Str) -> Str {
+  export api fn newest_first(version: Str) -> Str {
     "v"
   }
 
-  export fn sum_until(xs: List<Int>) -> Int {
+  fn sum_until(xs: List<Int>) -> Int {
     let mut total = 0
     for x in xs {
       if x < 0 {
@@ -17,17 +17,25 @@ package loops_case {
     total
   }
 
-  test "break and continue stop a loop" {
-    expect.eq(sum_until([1, -2, 3, 200, 4]), 4)
+  export api fn stopped_sum() -> Int {
+    sum_until([1, -2, 3, 200, 4])
   }
 
-  test "for walks map keys" {
+  export api fn keys_of(second: Str, first: Str) -> Str {
     let d: Dict<Int> = ["b": 2, "a": 1]
     let mut keys = ""
     for k in d {
       keys = `${keys}${k}`
     }
-    expect.eq(keys, "ba")
+    `${keys}${second}${first}`
+  }
+
+  test "break and continue stop a loop" {
+    expect.eq(stopped_sum(), 4)
+  }
+
+  test "for walks map keys" {
+    expect.eq(keys_of("y", "x"), "bayx")
     expect.eq(newest_first("x"), "v")
   }
 }

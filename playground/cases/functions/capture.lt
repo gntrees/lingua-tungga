@@ -1,12 +1,12 @@
 package capture_case {
-  export fn snapshot() -> List<Int> {
+  fn snapshot() -> List<Int> {
     let mut total = 1
     let add = fn(x: Int) => x + total
     total = 100
     [add(1), add(2)]
   }
 
-  export fn nested() -> Int {
+  fn nested() -> Int {
     let outer = 2
     let make = fn(x: Int) => {
       let inner = fn(y: Int) => x + y + outer
@@ -15,19 +15,32 @@ package capture_case {
     make(3)
   }
 
-  export fn make_adder(base: Int) -> fn(Int) -> Int {
+  fn make_adder(base: Int) -> fn(Int) -> Int {
     fn(x) => x + base
   }
 
+  // A snapshot keeps the value it saw: the copy sums 2 + 3, not 101 + 102.
+  export api fn snapshot_sum() -> Int {
+    snapshot().fold(0, fn(total, x) => total + x)
+  }
+
+  export api fn nested_total() -> Int {
+    nested()
+  }
+
+  export api fn adder_total(base: Int, value: Int) -> Int {
+    make_adder(base)(value)
+  }
+
   test "a mut binding is snapshotted at creation" {
-    expect.eq(snapshot(), [2, 3])
+    expect.eq(snapshot_sum(), 5)
   }
 
   test "lambdas nest and keep outer captures" {
-    expect.eq(nested(), 6)
+    expect.eq(nested_total(), 6)
   }
 
   test "a returned closure keeps its environment" {
-    expect.eq(make_adder(10)(5), 15)
+    expect.eq(adder_total(10, 5), 15)
   }
 }

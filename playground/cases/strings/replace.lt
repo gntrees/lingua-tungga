@@ -1,9 +1,9 @@
 package replace {
-  export fn dash_to_plus(text: Str) -> Str {
+  export api fn dash_to_plus(text: Str) -> Str {
     text.replace("-", "+")
   }
 
-  export fn middle(text: Str) -> Str {
+  export api fn middle(text: Str) -> Str {
     text.slice(1, 3)
   }
 

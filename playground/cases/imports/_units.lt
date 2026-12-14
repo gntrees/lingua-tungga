@@ -1,5 +1,5 @@
 package units {
-  export struct Price {
+  export api struct Price {
     amount: Int
   }
 }

@@ -4,9 +4,12 @@ package tree {
     children: List<Str>
   }
 
-  test "builds tree" {
+  export api fn greeting_text(suffix: Str) -> Str {
     let node = <Label value="greeting">{"hi"}</Label>
-    expect.eq(node.value, "greeting")
-    expect.eq(node.children, ["hi"])
+    `${node.value}:${node.children.join(",")}${suffix}`
+  }
+
+  test "builds tree" {
+    expect.eq(greeting_text("!"), "greeting:hi!")
   }
 }

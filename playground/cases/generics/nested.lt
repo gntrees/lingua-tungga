@@ -3,12 +3,18 @@ package nested {
     value: T
   }
 
-  export fn get<T>(b: Box<T>) -> T {
+  fn get<T>(b: Box<T>) -> T {
     b.value
   }
 
+  export api fn nested_get(value: Int) -> Int {
+    let inner: Box<Int> = Box(value: value)
+    let outer: Box<Box<Int>> = Box(value: inner)
+    let out: Int = get(get(outer))
+    out
+  }
+
   test "nested get" {
-    let box = Box(value: Box(value: 5))
-    expect.eq(box.get().get(), 5)
+    expect.eq(nested_get(5), 5)
   }
 }

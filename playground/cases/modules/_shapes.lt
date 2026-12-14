@@ -1,10 +1,10 @@
 package shapes {
-  export enum Priority {
+  export api enum Priority {
     Low
     High(Int)
   }
 
-  export struct Badge {
+  export api struct Badge {
     label: Str
   }
 }

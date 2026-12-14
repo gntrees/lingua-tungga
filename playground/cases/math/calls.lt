@@ -1,41 +1,41 @@
 package math_calls {
-  export fn absolute(value: Float) -> Float {
+  export api fn absolute(value: Float) -> Float {
     math.abs(value)
   }
 
-  export fn lowest(left: Float, right: Float) -> Float {
+  export api fn lowest(left: Float, right: Float) -> Float {
     math.min(left, right)
   }
 
-  export fn highest(left: Float, right: Float) -> Float {
+  export api fn highest(left: Float, right: Float) -> Float {
     math.max(left, right)
   }
 
-  export fn rounded_down(value: Float) -> Float {
+  export api fn rounded_down(value: Float) -> Float {
     math.floor(value)
   }
 
-  export fn rounded_up(value: Float) -> Float {
+  export api fn rounded_up(value: Float) -> Float {
     math.ceil(value)
   }
 
-  export fn nearest(value: Float) -> Float {
+  export api fn nearest(value: Float) -> Float {
     math.round(value)
   }
 
-  export fn root(value: Float) -> Float {
+  export api fn root(value: Float) -> Float {
     math.sqrt(value)
   }
 
-  export fn power(base: Float, exponent: Float) -> Float {
+  export api fn power(base: Float, exponent: Float) -> Float {
     math.pow(base, exponent)
   }
 
-  export fn pi() -> Float {
+  export api fn pi() -> Float {
     math.pi()
   }
 
-  export fn negative_root() -> Float {
+  export api fn negative_root() -> Float {
     math.sqrt(0.0 - 1.0)
   }
 

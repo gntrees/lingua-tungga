@@ -1,11 +1,11 @@
 package exhaustive {
-  export enum Color {
+  export api enum Color {
     Red
     Green
     Blue
   }
 
-  export fn label(color: Color) -> Str {
+  export api fn label(color: Color) -> Str {
     match color {
       Color.Red => "red"
       Color.Green => "green"

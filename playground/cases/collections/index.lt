@@ -1,17 +1,32 @@
 package index_case {
-  export fn first(xs: List<Int>) -> Option<Int> {
+  fn first(xs: List<Int>) -> Option<Int> {
     xs[0]
   }
 
-  export fn price(prices: Dict<Int>, name: Str) -> Option<Int> {
+  fn price(prices: Dict<Int>, name: Str) -> Option<Int> {
     prices[name]
   }
 
-  test "indexing is partial, never a panic" {
-    expect.eq(first([4, 5]), Some(4))
-    expect.eq(first([]), None)
+  export api fn first_of(a: Int, b: Int) -> Option<Int> {
+    first([a, b])
+  }
+
+  export api fn first_of_nothing() -> Option<Int> {
+    first([])
+  }
+
+  export api fn price_of(name: Str) -> Option<Int> {
     let prices: Dict<Int> = ["apple": 3]
-    expect.eq(price(prices, "apple"), Some(3))
-    expect.eq(price(prices, "pear"), None)
+    price(prices, name)
+  }
+
+  test "indexing is partial, never a panic" {
+    expect.eq(first_of(4, 5), Some(4))
+    expect.eq(first_of_nothing(), None)
+  }
+
+  test "dict lookup is partial too" {
+    expect.eq(price_of("apple"), Some(3))
+    expect.eq(price_of("pear"), None)
   }
 }

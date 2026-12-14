@@ -1,9 +1,9 @@
 package unwrap {
-  export fn sure(value: Option<Int>) -> Int {
+  export api fn sure(value: Option<Int>) -> Int {
     value.unwrap()
   }
 
-  export fn fallback(value: Option<Int>) -> Int {
+  export api fn fallback(value: Option<Int>) -> Int {
     value.unwrap_or(9)
   }
 

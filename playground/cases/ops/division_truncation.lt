@@ -1,5 +1,5 @@
 package division_truncation {
-  export fn half(x: Int) -> Int {
+  export api fn half(x: Int) -> Int {
     x / 2
   }
 

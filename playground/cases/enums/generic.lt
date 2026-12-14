@@ -4,16 +4,24 @@ package generic {
     Value(T)
   }
 
-  export fn label(value: MaybeBox<Int>) -> Str {
+  fn label(value: MaybeBox<Int>) -> Str {
     match value {
       MaybeBox.Empty => "empty"
       MaybeBox.Value(n) => `value:${n}`
     }
   }
 
-  test "generic enum keeps type arguments" {
+  export api fn empty_label() -> Str {
     let empty: MaybeBox<Int> = MaybeBox.Empty
-    expect.eq(label(empty), "empty")
-    expect.eq(label(MaybeBox.Value(7)), "value:7")
+    label(empty)
+  }
+
+  export api fn value_label(n: Int) -> Str {
+    label(MaybeBox.Value(n))
+  }
+
+  test "generic enum keeps type arguments" {
+    expect.eq(empty_label(), "empty")
+    expect.eq(value_label(7), "value:7")
   }
 }

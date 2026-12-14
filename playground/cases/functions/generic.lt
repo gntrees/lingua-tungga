@@ -1,17 +1,27 @@
 package generic_fn {
-  export fn identity<T>(value: T) -> T {
+  fn identity<T>(value: T) -> T {
     value
   }
 
-  export fn first<T>(items: List<T>) -> Option<T> {
+  fn first<T>(items: List<T>) -> Option<T> {
     items.get(0)
   }
 
+  export api fn same(value: Int) -> Int {
+    let out: Int = identity(value)
+    out
+  }
+
+  export api fn first_of(a: Str, b: Str) -> Option<Str> {
+    let out: Option<Str> = first([a, b])
+    out
+  }
+
   test "infers from a scalar" {
-    expect.eq(identity(7), 7)
+    expect.eq(same(7), 7)
   }
 
   test "infers from a list" {
-    expect.eq(first(["a", "b"]), Some("a"))
+    expect.eq(first_of("a", "b"), Some("a"))
   }
 }

@@ -3,11 +3,11 @@ package first_class {
     f(x)
   }
 
-  export fn twice(x: Int) -> Int {
+  export api fn twice(x: Int) -> Int {
     apply(fn(n: Int) => n * 2, x)
   }
 
-  export fn compose_step() -> Int {
+  export api fn compose_step() -> Int {
     (fn(n: Int) => n + 1)(41)
   }
 
@@ -18,7 +18,7 @@ package first_class {
     }
   }
 
-  export fn parse_twice(text: Str) -> Result<Int, Str> {
+  export api fn parse_twice(text: Str) -> Result<Int, Str> {
     let parse = fn(input: Str) => {
       let value = parse_value(input)?
       Ok(value + 1)

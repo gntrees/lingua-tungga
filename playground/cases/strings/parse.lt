@@ -1,9 +1,9 @@
 package parse {
-  export fn to_int(text: Str) -> Option<Int> {
+  export api fn to_int(text: Str) -> Option<Int> {
     text.parse_int()
   }
 
-  export fn to_float(text: Str) -> Option<Float> {
+  export api fn to_float(text: Str) -> Option<Float> {
     text.parse_float()
   }
 

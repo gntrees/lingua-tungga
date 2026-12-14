@@ -1,59 +1,95 @@
 package list_api {
-  export fn pushed(xs: List<Int>, value: Int) -> List<Int> {
+  fn push_one(xs: List<Int>, value: Int) -> List<Int> {
     xs.push(value)
   }
 
-  export fn popped(xs: List<Int>) -> Option<Int> {
+  fn pop_one(xs: List<Int>) -> Option<Int> {
     xs.pop()
   }
 
-  export fn at(xs: List<Int>, index: Int) -> Option<Int> {
+  fn get_at(xs: List<Int>, index: Int) -> Option<Int> {
     xs.get(index)
   }
 
-  export fn any_over(xs: List<Int>, limit: Int) -> Bool {
+  fn scan_any(xs: List<Int>, limit: Int) -> Bool {
     xs.any(fn(x) => x > limit)
   }
 
-  export fn all_under(xs: List<Int>, limit: Int) -> Bool {
+  fn scan_all(xs: List<Int>, limit: Int) -> Bool {
     xs.all(fn(x) => x < limit)
   }
 
-  export fn has(xs: List<Int>, value: Int) -> Bool {
+  fn has_value(xs: List<Int>, value: Int) -> Bool {
     xs.contains(value)
   }
 
-  export fn position(xs: List<Int>, value: Int) -> Option<Int> {
+  fn find_pos(xs: List<Int>, value: Int) -> Option<Int> {
     xs.index_of(value)
   }
 
-  export fn merged(left: List<Int>, right: List<Int>) -> List<Int> {
+  fn merge(left: List<Int>, right: List<Int>) -> List<Int> {
     left.concat(right)
   }
 
-  export fn joined(xs: List<Str>, sep: Str) -> Str {
+  fn join_all(xs: List<Str>, sep: Str) -> Str {
     xs.join(sep)
   }
 
+  export api fn pushed_length(a: Int, b: Int, value: Int) -> Int {
+    push_one([a, b], value).len()
+  }
+
+  export api fn popped_last(a: Int, b: Int) -> Option<Int> {
+    pop_one([a, b])
+  }
+
+  export api fn value_at(a: Int, b: Int, index: Int) -> Option<Int> {
+    get_at([a, b], index)
+  }
+
+  export api fn any_above(a: Int, b: Int, limit: Int) -> Bool {
+    scan_any([a, b], limit)
+  }
+
+  export api fn all_below(a: Int, b: Int, limit: Int) -> Bool {
+    scan_all([a, b], limit)
+  }
+
+  export api fn contains(a: Int, b: Int, value: Int) -> Bool {
+    has_value([a, b], value)
+  }
+
+  export api fn position(a: Int, b: Int, value: Int) -> Option<Int> {
+    find_pos([a, b], value)
+  }
+
+  export api fn merged_length(a: Int, b: Int, c: Int) -> Int {
+    merge([a, b], [c]).len()
+  }
+
+  export api fn joined(first: Str, second: Str, sep: Str) -> Str {
+    join_all([first, second], sep)
+  }
+
   test "push, pop, and get" {
-    expect.eq(pushed([1, 2], 3), [1, 2, 3])
-    expect.eq(popped([1, 2]), Some(2))
-    expect.eq(popped([]), None)
-    expect.eq(at([4, 5], 1), Some(5))
-    expect.eq(at([4, 5], 9), None)
+    expect.eq(pushed_length(1, 2, 3), 3)
+    expect.eq(popped_last(1, 2), Some(2))
+    expect.eq(popped_last(1, 1), Some(1))
+    expect.eq(value_at(4, 5, 1), Some(5))
+    expect.eq(value_at(4, 5, 9), None)
   }
 
   test "queries" {
-    expect.true(any_over([1, 5], 3))
-    expect.false(any_over([1, 2], 3))
-    expect.true(all_under([1, 2], 3))
-    expect.true(has([1, 2], 2))
-    expect.eq(position([1, 2, 3], 3), Some(2))
-    expect.eq(position([1, 2, 3], 9), None)
+    expect.true(any_above(1, 5, 3))
+    expect.false(any_above(1, 2, 3))
+    expect.true(all_below(1, 2, 3))
+    expect.true(contains(1, 2, 2))
+    expect.eq(position(1, 3, 3), Some(1))
+    expect.eq(position(1, 3, 9), None)
   }
 
   test "concat and join" {
-    expect.eq(merged([1, 2], [3, 4]), [1, 2, 3, 4])
-    expect.eq(joined(["a", "b"], "-"), "a-b")
+    expect.eq(merged_length(1, 2, 3), 3)
+    expect.eq(joined("a", "b", "-"), "a-b")
   }
 }

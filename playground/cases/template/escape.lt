@@ -1,5 +1,5 @@
 package escape {
-  export fn literal() -> Str {
+  export api fn literal() -> Str {
     `a \` b \${not} ${1}`
   }
 
