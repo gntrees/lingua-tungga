@@ -8,11 +8,19 @@ import "monaco-editor/languages/definitions/rust/register";
 import "monaco-editor/languages/definitions/ini/register";
 import "monaco-editor/languages/features/json/register";
 import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
-import { treeFromPaths, type TreeItemData } from "@ui-sdk/solid/tree";
+import type { TreeItemData } from "@ui-sdk/solid/tree";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardTitle } from "~/components/ui/card";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "~/components/ui/code-block";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { Kbd } from "~/components/ui/kbd";
 import { Spinner } from "~/components/ui/spinner";
@@ -25,6 +33,7 @@ import {
   TreeItemLabel,
 } from "~/components/ui/tree";
 import { cn } from "~/lib/utils";
+import { FileTree } from "./file-tree";
 import { registerLinguaTungga } from "../playground/textmate";
 import {
   loadCorpus,
@@ -108,75 +117,6 @@ function branchValues(items: TreeItemData[]): string[] {
     }
   }
   return values;
-}
-
-function FileItems(props: { items: TreeItemData[]; entry?: string }) {
-  return (
-    <For each={props.items}>
-      {(item) => (
-        <TreeItem value={item.value} branch={item.children !== undefined}>
-          <TreeItemLabel title={item.value} class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] font-mono text-[0.72rem]">
-            <TreeItemIndicator />
-            <Show
-              when={item.children === undefined}
-              fallback={
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-3.5 text-muted-foreground" aria-hidden="true">
-                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-                </svg>
-              }
-            >
-              <span
-                class={cn(
-                  "size-1.5 shrink-0 rounded-[2px]",
-                  item.label.endsWith(".lt") ? "bg-primary" : "bg-muted-foreground/40",
-                )}
-              />
-            </Show>
-            <span class="truncate">{item.label}</span>
-            <Show when={props.entry === item.value}>
-              <Badge variant="secondary" class="ml-auto h-4 px-1 font-mono text-[9px] lowercase">
-                entry
-              </Badge>
-            </Show>
-          </TreeItemLabel>
-          <Show when={item.children}>
-            {(children) => (
-              <TreeGroup>
-                <FileItems items={children()} entry={props.entry} />
-              </TreeGroup>
-            )}
-          </Show>
-        </TreeItem>
-      )}
-    </For>
-  );
-}
-
-function FileTree(props: {
-  paths: string[];
-  active: string;
-  entry?: string;
-  onPick: (path: string) => void;
-}) {
-  const items = createMemo(() => treeFromPaths([...props.paths].sort((a, b) => a.localeCompare(b))));
-  const known = createMemo(() => new Set(props.paths));
-  const [expanded, setExpanded] = createSignal<string[]>([]);
-  createEffect(() => items(), (value) => { setExpanded(branchValues(value)); });
-  return (
-    <Tree
-      aria-label="Files"
-      items={items()}
-      value={props.active || null}
-      onValueChange={(value) => {
-        if (typeof value === "string" && known().has(value)) props.onPick(value);
-      }}
-      expanded={expanded()}
-      onExpandedChange={(next) => setExpanded(next)}
-      class="w-full min-w-0 px-1 py-1"
-    >
-      <FileItems items={items()} entry={props.entry} />
-    </Tree>
-  );
 }
 
 type CaseFolder = CorpusFeature & { items: CorpusCase[] };
@@ -406,6 +346,10 @@ export default function Playground() {
 
   function selectedCase() {
     return corpus()?.cases.find((item) => item.id === caseId());
+  }
+
+  function recordedStdout() {
+    return (selectedCase()?.stdout?.[target()] ?? []).join("\n");
   }
 
   function visibleSections(): CaseSection[] {
@@ -939,9 +883,9 @@ export default function Playground() {
                 <div class="min-h-0 flex-1 overflow-auto pb-2">
                   <FileTree
                     paths={Object.keys(files())}
-                    active={active()}
+                    selected={active()}
                     entry={entry()}
-                    onPick={switchFile}
+                    onSelect={switchFile}
                   />
                 </div>
               </div>
@@ -1013,8 +957,8 @@ export default function Playground() {
                   >
                     <FileTree
                       paths={outputFiles().map((file) => displayPath(target(), file.path))}
-                      active={activeOutputPath() ? displayPath(target(), activeOutputPath()) : ""}
-                      onPick={pickOutput}
+                      selected={activeOutputPath() ? displayPath(target(), activeOutputPath()) : ""}
+                      onSelect={pickOutput}
                     />
                   </Show>
                 </div>
@@ -1044,7 +988,7 @@ export default function Playground() {
                   when={selectedCase()!.diagnostic}
                   fallback={
                     <Show
-                      when={(selectedCase()?.stdout?.[target()] ?? []).length}
+                      when={recordedStdout().length > 0}
                       fallback={
                         <p class="mt-2 text-xs text-muted-foreground">
                           No recorded stdout for this target; recorded output covers
@@ -1052,9 +996,19 @@ export default function Playground() {
                         </p>
                       }
                     >
-                      <pre class="mt-2 overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
-                        {(selectedCase()?.stdout?.[target()] ?? []).join("\n")}
-                      </pre>
+                      <CodeBlock size="sm" class="mt-2 bg-muted/40">
+                        <CodeBlockHeader>
+                          <CodeBlockTitle class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                            stdout
+                          </CodeBlockTitle>
+                          <CodeBlockActions>
+                            <CodeBlockCopyButton value={recordedStdout()} />
+                          </CodeBlockActions>
+                        </CodeBlockHeader>
+                        <CodeBlockContent wrap class="font-mono text-xs leading-relaxed">
+                          {recordedStdout()}
+                        </CodeBlockContent>
+                      </CodeBlock>
                     </Show>
                   }
                 >

@@ -3,6 +3,14 @@ import { For } from "solid-js";
 import { Badge } from "~/components/ui/badge";
 import { buttonVariants } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "~/components/ui/code-block";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { cn } from "~/lib/utils";
 
@@ -101,6 +109,24 @@ const pipeline = [
   { label: "host libraries", code: "out/ts · out/py · out/go", accent: false },
 ];
 
+function GeneratedSample(props: { title: string; code: string }) {
+  return (
+    <CodeBlock size="sm" class="bg-muted/40">
+      <CodeBlockHeader>
+        <CodeBlockTitle class="font-mono text-[10px] font-normal uppercase tracking-wider text-muted-foreground">
+          {props.title}
+        </CodeBlockTitle>
+        <CodeBlockActions>
+          <CodeBlockCopyButton value={props.code} />
+        </CodeBlockActions>
+      </CodeBlockHeader>
+      <CodeBlockContent wrap class="font-mono text-xs leading-relaxed">
+        {props.code}
+      </CodeBlockContent>
+    </CodeBlock>
+  );
+}
+
 export default function Home() {
   return (
     <div class="flex-1">
@@ -153,9 +179,17 @@ export default function Home() {
                 source
               </Badge>
             </div>
-            <pre class="overflow-x-auto whitespace-pre-wrap break-words bg-[var(--code-bg)] p-4 font-mono text-[11px] leading-relaxed text-[var(--code-fg)] sm:text-xs">
-              <code>{sourceSample}</code>
-            </pre>
+            <CodeBlock class="rounded-none border-0 bg-[var(--code-bg)] text-[var(--code-fg)]">
+              <CodeBlockContent wrap class="p-4 font-mono text-[11px] leading-relaxed sm:text-xs">
+                {sourceSample}
+              </CodeBlockContent>
+              <CodeBlockActions>
+                <CodeBlockCopyButton
+                  value={sourceSample}
+                  class="text-[var(--code-fg)] hover:bg-white/10 hover:text-[var(--code-fg)]"
+                />
+              </CodeBlockActions>
+            </CodeBlock>
             <div class="border-t p-4">
               <Tabs defaultValue="ts">
                 <div class="flex items-center justify-between gap-2">
@@ -169,19 +203,13 @@ export default function Home() {
                   </span>
                 </div>
                 <TabsContent value="ts" class="mt-3">
-                  <pre class="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
-                    <code>{tsSample}</code>
-                  </pre>
+                  <GeneratedSample title="TypeScript" code={tsSample} />
                 </TabsContent>
                 <TabsContent value="py" class="mt-3">
-                  <pre class="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
-                    <code>{pySample}</code>
-                  </pre>
+                  <GeneratedSample title="Python" code={pySample} />
                 </TabsContent>
                 <TabsContent value="go" class="mt-3">
-                  <pre class="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed">
-                    <code>{goSample}</code>
-                  </pre>
+                  <GeneratedSample title="Go" code={goSample} />
                 </TabsContent>
               </Tabs>
             </div>

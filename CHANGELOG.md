@@ -16,6 +16,14 @@
 
 ### Changed
 
+- **The site ships the complete Solid UI component set.** Every registry
+  component on solid-ui.com (76 files) is installed under
+  `site/src/components/ui`. The docs-only recipes are implemented from those
+  primitives as well: Date Picker (`Popover` + `Calendar`) and AI Elements
+  File Tree (`Collapsible` + `Button`), which now drives the playground file
+  browsers; landing and recorded-output code samples use the built-in Code
+  Block instead of custom markup.
+
 - **Usage examples drop the generated banner.** The `--usage` output of all
   five targets (TypeScript, Python, Go, C, Rust) now begins directly with its
   imports or `package`/`main` definition; generated library modules keep the
