@@ -7,9 +7,24 @@ import "monaco-editor/languages/definitions/cpp/register";
 import "monaco-editor/languages/definitions/rust/register";
 import "monaco-editor/languages/definitions/ini/register";
 import "monaco-editor/languages/features/json/register";
-import { For, Show, createSignal, onSettled } from "solid-js";
-import type { JSX } from "@solidjs/web";
-import { Button } from "@ui-sdk/solid/button";
+import { For, Show, createEffect, createMemo, createSignal, onSettled } from "solid-js";
+import { treeFromPaths, type TreeItemData } from "@ui-sdk/solid/tree";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
+import { Card, CardTitle } from "~/components/ui/card";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
+import { Kbd } from "~/components/ui/kbd";
+import { Spinner } from "~/components/ui/spinner";
+import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import {
+  Tree,
+  TreeGroup,
+  TreeItem,
+  TreeItemIndicator,
+  TreeItemLabel,
+} from "~/components/ui/tree";
+import { cn } from "~/lib/utils";
 import { registerLinguaTungga } from "../playground/textmate";
 import {
   loadCorpus,
@@ -41,12 +56,6 @@ type CompileResponse = {
   out: string;
 };
 
-type TreeItem = {
-  name: string;
-  path: string;
-  children: TreeItem[];
-};
-
 const TARGETS = ["ts", "py", "go", "c", "rs"] as const;
 const TARGET_LABEL: Record<string, string> = {
   ts: "TypeScript",
@@ -55,37 +64,6 @@ const TARGET_LABEL: Record<string, string> = {
   c: "C",
   rs: "Rust",
 };
-
-function buildTree(paths: string[]): TreeItem[] {
-  const root: TreeItem = { name: "", path: "", children: [] };
-  for (const path of paths) {
-    const parts = path.split("/");
-    let node = root;
-    for (const [index, part] of parts.entries()) {
-      let child = node.children.find((item) => item.name === part);
-      if (!child) {
-        child = {
-          name: part,
-          path: parts.slice(0, index + 1).join("/"),
-          children: [],
-        };
-        node.children.push(child);
-      }
-      node = child;
-    }
-  }
-  const sort = (items: TreeItem[]) => {
-    items.sort((a, b) => {
-      const aFolder = a.children.length > 0;
-      const bFolder = b.children.length > 0;
-      if (aFolder !== bFolder) return aFolder ? -1 : 1;
-      return a.name.localeCompare(b.name);
-    });
-    for (const item of items) sort(item.children);
-    return items;
-  };
-  return sort(root.children);
-}
 
 function fileLanguage(path: string): string {
   const name = path.split("/").pop() ?? "";
@@ -121,55 +99,83 @@ function firstSource(files: Record<string, string>): string {
   return Object.keys(files).find((path) => path !== MANIFEST) ?? MANIFEST;
 }
 
-/// `deps/util/util.lt` is allowed so `[dependencies]` path entries can be
-/// written in the playground; `..` and absolute paths are not.
+function branchValues(items: TreeItemData[]): string[] {
+  const values: string[] = [];
+  for (const item of items) {
+    if (item.children !== undefined) {
+      values.push(item.value);
+      values.push(...branchValues(item.children));
+    }
+  }
+  return values;
+}
+
+function FileItems(props: { items: TreeItemData[]; entry?: string }) {
+  return (
+    <For each={props.items}>
+      {(item) => (
+        <TreeItem value={item.value} branch={item.children !== undefined}>
+          <TreeItemLabel title={item.value} class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] font-mono text-[0.72rem]">
+            <TreeItemIndicator />
+            <Show
+              when={item.children === undefined}
+              fallback={
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-3.5 text-muted-foreground" aria-hidden="true">
+                  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+                </svg>
+              }
+            >
+              <span
+                class={cn(
+                  "size-1.5 shrink-0 rounded-[2px]",
+                  item.label.endsWith(".lt") ? "bg-primary" : "bg-muted-foreground/40",
+                )}
+              />
+            </Show>
+            <span class="truncate">{item.label}</span>
+            <Show when={props.entry === item.value}>
+              <Badge variant="secondary" class="ml-auto h-4 px-1 font-mono text-[9px] lowercase">
+                entry
+              </Badge>
+            </Show>
+          </TreeItemLabel>
+          <Show when={item.children}>
+            {(children) => (
+              <TreeGroup>
+                <FileItems items={children()} entry={props.entry} />
+              </TreeGroup>
+            )}
+          </Show>
+        </TreeItem>
+      )}
+    </For>
+  );
+}
+
 function FileTree(props: {
   paths: string[];
   active: string;
   entry?: string;
   onPick: (path: string) => void;
 }) {
-  const [closed, setClosed] = createSignal<Record<string, boolean>>({});
-  const toggle = (path: string) => setClosed({ ...closed(), [path]: !closed()[path] });
-  const render = (items: TreeItem[]): JSX.Element => (
-    <For each={items}>
-      {(item) =>
-        item.children.length > 0 ? (
-          <div class="tree-folder">
-            <button
-              type="button"
-              class="tree-row tree-folder-row"
-              aria-expanded={closed()[item.path] ? "false" : "true"}
-              onClick={() => toggle(item.path)}
-            >
-              <span class="tree-caret">{closed()[item.path] ? "▸" : "▾"}</span>
-              <span class="tree-name">{item.name}</span>
-            </button>
-            <Show when={!closed()[item.path]}>
-              <div class="tree-children">{render(item.children)}</div>
-            </Show>
-          </div>
-        ) : (
-          <button
-            type="button"
-            class={"tree-row tree-file" + (props.active === item.path ? " active" : "")}
-            title={item.path}
-            onClick={() => props.onPick(item.path)}
-          >
-            <span class={"tree-dot dot-" + (item.name.split(".").pop() ?? "")} />
-            <span class="tree-name">{item.name}</span>
-            <Show when={props.entry === item.path}>
-              <span class="entry-mark">entry</span>
-            </Show>
-          </button>
-        )
-      }
-    </For>
-  );
+  const items = createMemo(() => treeFromPaths([...props.paths].sort((a, b) => a.localeCompare(b))));
+  const known = createMemo(() => new Set(props.paths));
+  const [expanded, setExpanded] = createSignal<string[]>([]);
+  createEffect(() => items(), (value) => { setExpanded(branchValues(value)); });
   return (
-    <div class="file-tree" role="tree">
-      {render(buildTree(props.paths))}
-    </div>
+    <Tree
+      aria-label="Files"
+      items={items()}
+      value={props.active || null}
+      onValueChange={(value) => {
+        if (typeof value === "string" && known().has(value)) props.onPick(value);
+      }}
+      expanded={expanded()}
+      onExpandedChange={(next) => setExpanded(next)}
+      class="w-full min-w-0 px-1 py-1"
+    >
+      <FileItems items={items()} entry={props.entry} />
+    </Tree>
   );
 }
 
@@ -177,88 +183,114 @@ type CaseFolder = CorpusFeature & { items: CorpusCase[] };
 
 type CaseSection = { id: string; title: string; folders: CaseFolder[] };
 
+function caseTreeData(sections: CaseSection[]): TreeItemData[] {
+  return sections.map((section) => ({
+    value: `section:${section.id}`,
+    label: section.title,
+    children: section.folders.map((group) => ({
+      value: `feature:${group.id}`,
+      label: group.title,
+      children: group.items.map((item) => ({ value: item.id, label: item.title })),
+    })),
+  }));
+}
+
+function statusDot(status: string): string {
+  if (status === "pass") return "bg-emerald-500";
+  if (status === "fail") return "bg-destructive";
+  return "bg-muted-foreground/25";
+}
+
+function CaseItems(props: { sections: CaseSection[]; targets: string[] }) {
+  return (
+    <For each={props.sections}>
+      {(section) => (
+        <TreeItem value={`section:${section.id}`} branch>
+          <TreeItemLabel class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs font-semibold">
+            <TreeItemIndicator />
+            <span class="truncate">{section.title}</span>
+          </TreeItemLabel>
+          <TreeGroup>
+            <For each={section.folders}>
+              {(group) => (
+                <TreeItem value={`feature:${group.id}`} branch>
+                  <TreeItemLabel class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs text-muted-foreground">
+                    <TreeItemIndicator />
+                    <span class="truncate">{group.title}</span>
+                    <Show when={group.spec}>
+                      <span class="ml-auto font-mono text-[10px] text-muted-foreground/70">
+                        {group.spec}
+                      </span>
+                    </Show>
+                  </TreeItemLabel>
+                  <TreeGroup>
+                    <For each={group.items}>
+                      {(item) => (
+                        <TreeItem value={item.id}>
+                          <TreeItemLabel title={item.why || item.id} class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs">
+                            <TreeItemIndicator />
+                            <Show
+                              when={item.kind !== "diagnostic"}
+                              fallback={
+                                <span
+                                  class="size-1.5 shrink-0 rounded-[1px] bg-amber-500"
+                                  title="diagnostic"
+                                />
+                              }
+                            >
+                              <span class="flex shrink-0 items-center gap-0.5">
+                                <For each={props.targets}>
+                                  {(which) => (
+                                    <span
+                                      class={cn("size-1.5 rounded-full", statusDot(statusOf(item, which)))}
+                                      title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
+                                    />
+                                  )}
+                                </For>
+                              </span>
+                            </Show>
+                            <span class="truncate">{item.title}</span>
+                          </TreeItemLabel>
+                        </TreeItem>
+                      )}
+                    </For>
+                  </TreeGroup>
+                </TreeItem>
+              )}
+            </For>
+          </TreeGroup>
+        </TreeItem>
+      )}
+    </For>
+  );
+}
+
 function CaseTree(props: {
   sections: CaseSection[];
   active: string;
   targets: string[];
   onPick: (id: string) => void;
 }) {
-  const [closed, setClosed] = createSignal<Record<string, boolean>>({});
-  const toggle = (id: string) => setClosed({ ...closed(), [id]: !closed()[id] });
+  const data = createMemo(() => caseTreeData(props.sections));
+  const caseIds = createMemo(
+    () => new Set(props.sections.flatMap((section) => section.folders.flatMap((group) => group.items.map((item) => item.id)))),
+  );
+  const [expanded, setExpanded] = createSignal<string[]>([]);
+  createEffect(() => data(), (value) => { setExpanded(branchValues(value)); });
   return (
-    <div class="file-tree case-tree" role="tree">
-      <For each={props.sections}>
-        {(section) => {
-          const sectionKey = `section:${section.id}`;
-          return (
-            <div class="tree-folder">
-              <button
-                type="button"
-                class="tree-row tree-folder-row"
-                aria-expanded={closed()[sectionKey] ? "false" : "true"}
-                onClick={() => toggle(sectionKey)}
-              >
-                <span class="tree-caret">{closed()[sectionKey] ? "▸" : "▾"}</span>
-                <span class="tree-name">{section.title}</span>
-              </button>
-              <Show when={!closed()[sectionKey]}>
-                <div class="tree-children">
-                  <For each={section.folders}>
-                    {(group) => (
-                      <div class="tree-folder">
-                        <button
-                          type="button"
-                          class="tree-row tree-folder-row"
-                          aria-expanded={closed()[group.id] ? "false" : "true"}
-                          onClick={() => toggle(group.id)}
-                        >
-                          <span class="tree-caret">{closed()[group.id] ? "▸" : "▾"}</span>
-                          <span class="tree-name">{group.title}</span>
-                          <Show when={group.spec}>
-                            <span class="catalog-spec">{group.spec}</span>
-                          </Show>
-                        </button>
-                        <Show when={!closed()[group.id]}>
-                          <div class="tree-children">
-                            <For each={group.items}>
-                              {(item) => (
-                                <button
-                                  type="button"
-                                  class={"tree-row tree-file case-row" + (props.active === item.id ? " active" : "")}
-                                  title={item.why || item.id}
-                                  onClick={() => props.onPick(item.id)}
-                                >
-                                  <Show
-                                    when={item.kind !== "diagnostic"}
-                                    fallback={<span class="case-dot diag" title="diagnostic" />}
-                                  >
-                                    <span class="case-dots">
-                                      <For each={props.targets}>
-                                        {(which) => (
-                                          <span
-                                            class={"case-dot " + statusOf(item, which)}
-                                            title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
-                                          />
-                                        )}
-                                      </For>
-                                    </span>
-                                  </Show>
-                                  <span class="tree-name">{item.title}</span>
-                                </button>
-                              )}
-                            </For>
-                          </div>
-                        </Show>
-                      </div>
-                    )}
-                  </For>
-                </div>
-              </Show>
-            </div>
-          );
-        }}
-      </For>
-    </div>
+    <Tree
+      aria-label="Playground cases"
+      items={data()}
+      value={props.active || null}
+      onValueChange={(value) => {
+        if (typeof value === "string" && caseIds().has(value)) props.onPick(value);
+      }}
+      expanded={expanded()}
+      onExpandedChange={(next) => setExpanded(next)}
+      class="w-full min-w-0 px-1 py-1"
+    >
+      <CaseItems sections={props.sections} targets={props.targets} />
+    </Tree>
   );
 }
 
@@ -759,71 +791,106 @@ export default function Playground() {
   });
 
   return (
-    <div class="playground-page">
-      <div class="playground-head">
+    <div class="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+      <div class="mb-4 flex flex-wrap items-end justify-between gap-4">
         <div>
-          <p class="eyebrow">Monaco + TextMate + WebAssembly</p>
-          <h1>Compile it here.</h1>
-          <p>
+          <Badge variant="outline" class="mb-3 font-mono text-[10px]">
+            Monaco + TextMate + WebAssembly
+          </Badge>
+          <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Compile it here.</h1>
+          <p class="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
             The release compiler, built for the browser. Every case below comes from the
             repository's playground corpus: pick one to load its sources, compile it with
             the same WebAssembly build the site ships, and read the generated call example
             next to the full package for TypeScript, Python, Go, C, or Rust.
           </p>
         </div>
-        <div class="playground-actions">
-          <Button class="button primary" onClick={compileNow}>
+        <div class="flex shrink-0 items-center gap-2">
+          <Button onClick={compileNow}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <path d="m6 4 14 8-14 8Z" />
+            </svg>
             Compile
           </Button>
         </div>
       </div>
 
       <Show when={corpus()}>
-        <p class="playground-meta">
-          <span>
-            {corpus()!.cases.filter((item) => item.kind === "run").length} cases ·{" "}
-            {corpus()!.cases.filter((item) => item.kind === "diagnostic").length} diagnostics ·{" "}
-            {corpus()!.features.length} features
-          </span>
+        <div class="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Badge variant="secondary">
+            {corpus()!.cases.filter((item) => item.kind === "run").length} cases
+          </Badge>
+          <Badge variant="secondary">
+            {corpus()!.cases.filter((item) => item.kind === "diagnostic").length} diagnostics
+          </Badge>
+          <Badge variant="secondary">{corpus()!.features.length} features</Badge>
           <Show when={corpus()!.git?.commit}>
-            <span>
+            <Badge variant="outline" class="font-mono">
               commit {corpus()!.git!.commit}
               {corpus()!.git!.dirty ? " (dirty)" : ""}
-            </span>
+            </Badge>
           </Show>
           <Show when={corpus()!.generated_at}>
-            <span>recorded {corpus()!.generated_at}</span>
+            <Badge variant="outline" class="font-mono">
+              recorded {corpus()!.generated_at}
+            </Badge>
           </Show>
           <For each={Object.entries(corpus()!.targets ?? {})}>
             {([name, evidence]) => (
-              <span>
+              <Badge variant="outline" class="font-mono">
                 {name.toUpperCase()} {evidence.passed ?? 0}/{evidence.cases ?? 0}
                 <Show when={evidence.conformance}>
                   {" "}· {evidence.conformance_passed ?? 0}/{evidence.conformance} conformance
                 </Show>
-              </span>
+              </Badge>
             )}
           </For>
           <Show when={corpus()!.stale}>
-            <span class="playground-stale">evidence stale — run scripts/playground.sh</span>
+            <Badge variant="destructive">evidence stale — run scripts/playground.sh</Badge>
           </Show>
-        </p>
+        </div>
       </Show>
 
-      <div class="playground-shell">
-        <div class="playground-grid">
-          <aside class="catalog-panel" aria-label="Playground cases">
-            <input
-              ref={searchHost}
-              class="catalog-search"
-              type="search"
-              placeholder="Search cases… (press /)"
-              value={query()}
-              onInput={(event) => setQuery(event.currentTarget.value)}
-            />
+      <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]">
+        <Card class="gap-0 overflow-hidden p-0! max-h-[420px] lg:sticky lg:top-20 lg:max-h-none lg:h-[calc(100svh-7rem)]">
+          <div class="border-b p-3">
+            <div class="mb-2 flex items-center justify-between gap-2">
+              <CardTitle class="text-sm">Cases</CardTitle>
+              <Badge variant="secondary" class="font-mono text-[10px]">
+                {corpus()?.cases.length ?? 0}
+              </Badge>
+            </div>
+            <InputGroup>
+              <InputGroupAddon>
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="m20 20-3.5-3.5" />
+                </svg>
+              </InputGroupAddon>
+              <InputGroupInput
+                ref={(element) => {
+                  searchHost = element;
+                }}
+                type="search"
+                aria-label="Search cases"
+                placeholder="Search cases…"
+                value={query()}
+                onInput={(event) => setQuery(event.currentTarget.value)}
+              />
+              <InputGroupAddon align="inline-end">
+                <Kbd>/</Kbd>
+              </InputGroupAddon>
+            </InputGroup>
+          </div>
+          <div class="min-h-0 flex-1 overflow-y-auto p-2">
             <Show
               when={corpus()}
-              fallback={<p class="tree-empty">loading cases…</p>}
+              fallback={
+                <div class="flex items-center gap-2 p-2 text-xs text-muted-foreground">
+                  <Spinner class="size-3" />
+                  loading cases…
+                </div>
+              }
             >
               <CaseTree
                 sections={visibleSections()}
@@ -832,74 +899,112 @@ export default function Playground() {
                 onPick={selectCase}
               />
               <Show when={!visibleSections().length}>
-                <p class="tree-empty">No case matches that search.</p>
+                <p class="p-2 text-xs text-muted-foreground">No case matches that search.</p>
               </Show>
             </Show>
-          </aside>
+          </div>
+        </Card>
 
-          <div class="playground-main">
-            <div class="playground-toolbar">
-              <div class="toolbar-file">
-                <span class="toolbar-label">case</span>
-                <span class="toolbar-path">{selectedCase()?.title ?? active()}</span>
-                <Show when={selectedCase()}>
-                  <span class="toolbar-note">{selectedCase()!.id}</span>
-                </Show>
-                <Show when={entry() !== active()}>
-                  <span class="toolbar-note">entry: {entry()}</span>
-                </Show>
-              </div>
-            </div>
-
+        <div class="flex min-w-0 flex-col gap-4">
+          <div class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-xs">
+            <Badge variant="outline" class="font-mono text-[10px] uppercase">
+              case
+            </Badge>
+            <span class="truncate font-mono text-xs font-medium">{selectedCase()?.title ?? active()}</span>
             <Show when={selectedCase()}>
-              <div class="case-note">
-                <span class="case-note-id">{selectedCase()!.spec || "spec"}</span>
-                <Show when={selectedCase()!.why}>
-                  <span>{selectedCase()!.why}</span>
-                </Show>
-              </div>
+              <span class="font-mono text-[10px] text-muted-foreground">{selectedCase()!.id}</span>
             </Show>
+            <Show when={entry() !== active()}>
+              <span class="text-[10px] text-muted-foreground">entry: {entry()}</span>
+            </Show>
+          </div>
 
-            <div class="editor-panel">
-              <div class="source-sidebar">
-                <p class="panel-label">Files</p>
-                <FileTree
-                  paths={Object.keys(files())}
-                  active={active()}
-                  entry={entry()}
-                  onPick={switchFile}
-                />
+          <Show when={selectedCase()}>
+            <Alert class="bg-muted/40">
+              <AlertTitle class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                {selectedCase()!.spec || "spec"}
+              </AlertTitle>
+              <Show when={selectedCase()!.why}>
+                <AlertDescription class="text-xs">{selectedCase()!.why}</AlertDescription>
+              </Show>
+            </Alert>
+          </Show>
+
+          <Card class="gap-0 overflow-hidden p-0!">
+            <div class="grid min-h-[360px] grid-cols-[160px_minmax(0,1fr)] sm:grid-cols-[200px_minmax(0,1fr)]">
+              <div class="flex min-w-0 flex-col border-r bg-muted/30">
+                <p class="px-3 py-2 font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Files
+                </p>
+                <div class="min-h-0 flex-1 overflow-auto pb-2">
+                  <FileTree
+                    paths={Object.keys(files())}
+                    active={active()}
+                    entry={entry()}
+                    onPick={switchFile}
+                  />
+                </div>
               </div>
-              <div ref={host} class="editor-host" />
+              <div ref={host} class="h-[360px] w-full min-w-0" />
             </div>
-            <div class="output-panel">
-              <div class="output-toolbar">
-                <label class="target-picker">
-                  <span class="toolbar-label">target</span>
-                  <select
-                    aria-label="Output target"
-                    value={target()}
-                    onChange={(event) => switchTarget(event.currentTarget.value)}
-                  >
-                    <For each={TARGETS}>
-                      {(which) => <option value={which}>{TARGET_LABEL[which]}</option>}
-                    </For>
-                  </select>
-                </label>
-                <span class="playground-status" aria-live="polite">{status()}</span>
+          </Card>
+
+          <Card class="gap-0 overflow-hidden p-0!">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  target
+                </span>
+                <ToggleGroup
+                  variant="outline"
+                  size="sm"
+                  value={[target()]}
+                  deselectable={false}
+                  onValueChange={(values) => {
+                    const next = values[0];
+                    if (next && next !== target()) switchTarget(next);
+                  }}
+                  aria-label="Output target"
+                >
+                  <For each={TARGETS}>
+                    {(which) => (
+                      <ToggleGroupItem
+                        value={which}
+                        aria-label={TARGET_LABEL[which]}
+                        title={TARGET_LABEL[which]}
+                        class="px-2 font-mono text-[11px] uppercase"
+                      >
+                        {which}
+                      </ToggleGroupItem>
+                    )}
+                  </For>
+                </ToggleGroup>
               </div>
-              <div class="output-body">
-                <div class="output-sidebar">
-                  <p class="panel-label">
+              <span class="ml-auto flex items-center gap-1.5 font-mono text-[11px] text-muted-foreground" aria-live="polite">
+                <Show when={status().startsWith("compiling") || status().startsWith("loading")}>
+                  <Spinner class="size-3" />
+                </Show>
+                {status()}
+              </span>
+            </div>
+
+            <div class="grid grid-cols-[160px_minmax(0,1fr)] sm:grid-cols-[210px_minmax(0,1fr)]">
+              <div class="flex min-w-0 flex-col border-r bg-muted/30">
+                <div class="flex items-center justify-between gap-1 px-3 py-2">
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
                     Output
-                    <Show when={response() && !response()!.ok && lastGood()}>
-                      <span class="stale-output">last successful build</span>
-                    </Show>
-                  </p>
+                  </span>
+                  <Show when={response() && !response()!.ok && lastGood()}>
+                    <Badge variant="secondary" class="h-4 px-1 text-[9px]">
+                      last successful build
+                    </Badge>
+                  </Show>
+                </div>
+                <div class="min-h-0 flex-1 overflow-auto pb-2">
                   <Show
                     when={outputFiles().length > 0}
                     fallback={
-                      <p class="tree-empty">
+                      <p class="px-3 py-2 text-xs text-muted-foreground">
                         {!response()
                           ? "Compile to see the generated files."
                           : "No output for this target."}
@@ -913,58 +1018,91 @@ export default function Playground() {
                     />
                   </Show>
                 </div>
-                <div ref={outputHost} class="editor-host output-host" />
               </div>
-              <Show when={selectedCase()}>
-                <div class="recorded" aria-live="polite">
-                  <div class="recorded-head">
-                    <span class="panel-label">Recorded · {TARGET_LABEL[target()] ?? target()}</span>
-                    <span class={"recorded-status " + statusOf(selectedCase(), target())}>
-                      {statusOf(selectedCase(), target())}
-                    </span>
-                  </div>
-                  <Show
-                    when={selectedCase()!.diagnostic}
-                    fallback={
-                      <Show
-                        when={(selectedCase()?.stdout?.[target()] ?? []).length}
-                        fallback={
-                          <p class="tree-empty">
-                            No recorded stdout for this target; recorded output covers
-                            TypeScript, Python, and Go.
-                          </p>
-                        }
-                      >
-                        <pre class="recorded-lines">
-                          {(selectedCase()?.stdout?.[target()] ?? []).join("\n")}
-                        </pre>
-                      </Show>
+              <div ref={outputHost} class="h-[360px] w-full min-w-0" />
+            </div>
+
+            <Show when={selectedCase()}>
+              <div class="border-t px-3 py-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    Recorded · {TARGET_LABEL[target()] ?? target()}
+                  </span>
+                  <Badge
+                    variant={
+                      statusOf(selectedCase(), target()) === "fail"
+                        ? "destructive"
+                        : statusOf(selectedCase(), target()) === "pass"
+                          ? "secondary"
+                          : "outline"
                     }
                   >
-                    <p class="recorded-diagnostic">{selectedCase()!.diagnostic}</p>
-                  </Show>
+                    {statusOf(selectedCase(), target())}
+                  </Badge>
                 </div>
-              </Show>
-              <div class="diagnostics" aria-live="polite">
-                <Show when={response()?.diagnostics?.length}>
-                  <For each={response()!.diagnostics}>
-                    {(diagnostic) => (
-                      <button type="button" class="diagnostic" onClick={() => jumpTo(diagnostic)}>
-                        <span>{diagnostic.file}:{diagnostic.line}:{diagnostic.col}</span>
-                        {diagnostic.message}
-                      </button>
-                    )}
-                  </For>
+                <Show
+                  when={selectedCase()!.diagnostic}
+                  fallback={
+                    <Show
+                      when={(selectedCase()?.stdout?.[target()] ?? []).length}
+                      fallback={
+                        <p class="mt-2 text-xs text-muted-foreground">
+                          No recorded stdout for this target; recorded output covers
+                          TypeScript, Python, and Go.
+                        </p>
+                      }
+                    >
+                      <pre class="mt-2 overflow-x-auto rounded-lg border bg-muted/40 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+                        {(selectedCase()?.stdout?.[target()] ?? []).join("\n")}
+                      </pre>
+                    </Show>
+                  }
+                >
+                  <p class="mt-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 font-mono text-xs text-destructive whitespace-pre-wrap">
+                    {selectedCase()!.diagnostic}
+                  </p>
                 </Show>
               </div>
-            </div>
-          </div>
+            </Show>
+
+            <Show when={response()?.diagnostics?.length}>
+              <div class="grid gap-2 border-t p-3">
+                <For each={response()!.diagnostics}>
+                  {(diagnostic) => (
+                    <Alert variant="destructive">
+                      <AlertTitle class="font-mono text-xs">
+                        {diagnostic.file}:{diagnostic.line}:{diagnostic.col}
+                      </AlertTitle>
+                      <AlertDescription class="text-xs">{diagnostic.message}</AlertDescription>
+                      <AlertAction>
+                        <Button
+                          variant="ghost"
+                          size="xs"
+                          class="h-6 px-2 text-xs text-destructive"
+                          onClick={() => jumpTo(diagnostic)}
+                        >
+                          Jump
+                        </Button>
+                      </AlertAction>
+                    </Alert>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </Card>
         </div>
       </div>
-      <p class="playground-hint">
-        <kbd>/</kbd> search · <kbd>⌘↵</kbd> compile · <code>lt.toml</code> sets{" "}
-        <code>[build] out</code>; <code>[dependencies]</code> resolves <code>path</code>{" "}
-        entries from these files, not <code>git</code>.
+
+      <p class="mt-4 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <Kbd>/</Kbd> search
+        <span>·</span>
+        <Kbd>⌘↵</Kbd> compile
+        <span>·</span>
+        <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">lt.toml</code>
+        sets <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">[build] out</code>;
+        <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">[dependencies]</code>
+        resolves <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">path</code>
+        entries from these files, not <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">git</code>.
       </p>
     </div>
   );

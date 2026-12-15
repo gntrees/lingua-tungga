@@ -1,22 +1,17 @@
 import { For, createSignal, onSettled } from "solid-js";
 import { useNavigate } from "@solidjs/router";
+import { Button } from "~/components/ui/button";
+import { Kbd } from "~/components/ui/kbd";
 import {
   Command,
+  CommandDialog,
   CommandEmpty,
   CommandGroup,
   CommandGroupLabel,
   CommandInput,
   CommandItem,
   CommandList,
-} from "@ui-sdk/solid/command";
-import {
-  Dialog,
-  DialogBackdrop,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@ui-sdk/solid/dialog";
+} from "~/components/ui/command";
 import { search } from "../content.generated";
 
 export default function SearchDialog() {
@@ -32,7 +27,7 @@ export default function SearchDialog() {
       if ((event.key === "k" || event.key === "K") && (event.metaKey || event.ctrlKey)) {
         event.preventDefault();
         setOpen(true);
-      } else if (event.key === "/" && !typing) {
+      } else if (event.key === "/" && !typing && !window.location.pathname.startsWith("/playground")) {
         event.preventDefault();
         setOpen(true);
       }
@@ -42,21 +37,28 @@ export default function SearchDialog() {
   });
 
   return (
-    <Dialog open={open()} onOpenChange={setOpen}>
-      <DialogTrigger class="search-trigger">
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        class="h-8 w-8 justify-center gap-2 px-0 text-muted-foreground sm:w-56 sm:justify-start sm:px-2.5"
+        onClick={() => setOpen(true)}
+        aria-label="Search documentation"
+      >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
           <circle cx="11" cy="11" r="7" />
           <path d="m20 20-3.5-3.5" />
         </svg>
-        <span>Search docs</span>
-        <kbd>⌘K</kbd>
-      </DialogTrigger>
-      <DialogBackdrop />
-      <DialogContent class="search-dialog">
-        <DialogTitle class="sr-only">Search documentation</DialogTitle>
-        <DialogDescription class="sr-only">
-          Search pages and sections. Use the arrow keys to move and Enter to open.
-        </DialogDescription>
+        <span class="hidden sm:inline">Search docs…</span>
+        <Kbd class="ml-auto hidden sm:inline-flex">⌘K</Kbd>
+      </Button>
+      <CommandDialog
+        open={open()}
+        onOpenChange={setOpen}
+        title="Search documentation"
+        description="Search pages and sections. Use the arrow keys to move and Enter to open."
+        class="sm:max-w-xl"
+      >
         <Command
           onAction={(value) => {
             setOpen(false);
@@ -75,15 +77,15 @@ export default function SearchDialog() {
               <For each={search}>
                 {(entry) => (
                   <CommandItem value={entry.href}>
-                    <span class="search-item-title">{entry.title}</span>
-                    <span class="search-item-section">{entry.section}</span>
+                    <span class="truncate">{entry.title}</span>
+                    <span class="ml-auto shrink-0 text-xs text-muted-foreground">{entry.section}</span>
                   </CommandItem>
                 )}
               </For>
             </CommandGroup>
           </CommandList>
         </Command>
-      </DialogContent>
-    </Dialog>
+      </CommandDialog>
+    </>
   );
 }
