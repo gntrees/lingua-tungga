@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-14T08:08:23Z",
+  "generated_at": "2026-12-15T04:27:44Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -512,17 +512,14 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "List(b, a)",
-          "List(2, 1)",
-          "Some(1)",
-          "None",
-          "true",
+          "3",
+          "5",
+          "missing",
           "Some(3)",
           "a,b",
           "Dict(a: 9, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(b: 2, a: 1)",
+          "true",
+          "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)",
           "0",
           "2"
         ]
@@ -530,17 +527,14 @@
       "py": {
         "status": "pass",
         "lines": [
-          "List(b, a)",
-          "List(2, 1)",
-          "Some(1)",
-          "None",
-          "true",
+          "3",
+          "5",
+          "missing",
           "Some(3)",
           "a,b",
           "Dict(a: 9, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(b: 2, a: 1)",
+          "true",
+          "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)",
           "0",
           "2"
         ]
@@ -548,17 +542,14 @@
       "go": {
         "status": "pass",
         "lines": [
-          "List(b, a)",
-          "List(2, 1)",
-          "Some(1)",
-          "None",
-          "true",
+          "3",
+          "5",
+          "missing",
           "Some(3)",
           "a,b",
           "Dict(a: 9, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(b: 2, a: 1)",
+          "true",
+          "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)",
           "0",
           "2"
         ]
@@ -566,17 +557,14 @@
       "c": {
         "status": "pass",
         "lines": [
-          "List(b, a)",
-          "List(2, 1)",
-          "Some(1)",
-          "None",
-          "true",
+          "3",
+          "5",
+          "missing",
           "Some(3)",
           "a,b",
           "Dict(a: 9, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(b: 2, a: 1)",
+          "true",
+          "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)",
           "0",
           "2"
         ]
@@ -584,17 +572,14 @@
       "rs": {
         "status": "pass",
         "lines": [
-          "List(b, a)",
-          "List(2, 1)",
-          "Some(1)",
-          "None",
-          "true",
+          "3",
+          "5",
+          "missing",
           "Some(3)",
           "a,b",
           "Dict(a: 9, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(a: 1, b: 2)",
-          "Dict(b: 2, a: 1)",
+          "true",
+          "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)",
           "0",
           "2"
         ]

@@ -16,6 +16,31 @@
 
 ### Changed
 
+- **Usage examples print with the target language's own printer.** `lt.print`/`_lt.print_value`/
+  `lt.Print`/`lt_print`/`.lt_disp()` are replaced by `console.log(String(x))`, `print(x)`,
+  `fmt.Println(x)`, `printf(...)`/`print_text(...)` and `println!("{x}")`; generated
+  Go types implement `fmt.Stringer`, Rust types implement `Display`, Python classes and
+  runtime values implement `__str__`, and TypeScript classes, enum values, containers and
+  `Opt`/`Res` implement `toString()`. The runtime import in a usage example is now
+  emitted only when the body still needs a helper (`lt.iadd`, option constructors,
+  container literals in a test body, float formatting): TypeScript 28/84, Python 23/84,
+  Go 16/84, Rust 4/84 remain.
+
+- **Rust usage examples import only the contract crate.** The per-package glob,
+  `std::rc::Rc`, and `std::cell::RefCell` are gone; `std::cmp::Ordering`,
+  `std::collections::BTreeMap`, `lt::LtDisp`, and `lt::LtDict` are emitted only when the
+  body uses them, and `lt_disp_f64` gives Float printing a crate-root helper.
+
+- **Python usage examples run as `python -m usage.<module>`.** The generated
+  `sys.path.insert` header (and its `sys`/`pathlib` imports) is gone; the runner
+  (`scripts/playground.sh`, `scripts/bench.sh`) runs the module from the output root.
+
+- **C usage examples are compact.** Each test no longer wraps its statements in a
+  `{ … }` block (locals get unique names instead), `Int`/`Bool` print with `printf`,
+  string literals are compound literals, and a usage file copies only the generated
+  lambda/adaptor helpers its body calls instead of every lambda in the program
+  (the average preamble drops from ~360 lines to 0).
+
 - **Every playground example is a consumer of the `api` contract.** All 84 cases now
   declare the surface a host program sees as `api`; where a feature cannot cross the
   contract (a `List`/`Map`/`Set`/`Dict` signature, a generic, a lambda, or JSX children),

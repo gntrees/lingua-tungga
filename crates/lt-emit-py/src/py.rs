@@ -91,7 +91,7 @@ fn member(name: &str) -> String {
 /// Names a generated struct class already uses for a method. A field with one
 /// of these names gets a trailing `_` so the instance attribute cannot shadow
 /// the method.
-const STRUCT_MEMBERS: &[&str] = &["lt_cmp", "to_display"];
+const STRUCT_MEMBERS: &[&str] = &["lt_cmp", "to_display", "__str__"];
 
 fn field_member(name: &str) -> String {
     let out = member(name);
@@ -116,7 +116,7 @@ fn top_name(package_slug: &str, name: &str, is_export: bool, is_api: bool) -> St
 /// Names already taken on the generated enum class (`tag`/`values`/`order` are
 /// dataclass fields, `to_display` is a method). A variant with one of these
 /// names gets a trailing `_` so it does not shadow them.
-const ENUM_MEMBERS: &[&str] = &["tag", "values", "order", "to_display"];
+const ENUM_MEMBERS: &[&str] = &["tag", "values", "order", "to_display", "__str__"];
 
 fn variant_member(name: &str) -> String {
     let out = member(name);
@@ -237,6 +237,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         declared: std::collections::BTreeSet::new(),
         reserved: BTreeSet::new(),
         shadowed: module_shadowed(module),
+        vars: std::collections::HashMap::new(),
     };
 
     let mut body = String::new();
@@ -282,6 +283,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         declared: std::collections::BTreeSet::new(),
         reserved: BTreeSet::new(),
         shadowed: module_shadowed(module),
+        vars: std::collections::HashMap::new(),
     };
 
     let mut body = String::new();
@@ -343,6 +345,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         declared: std::collections::BTreeSet::new(),
         reserved,
         shadowed: module_shadowed(module),
+        vars: std::collections::HashMap::new(),
     };
 
     // Every test block runs in order inside `main`; `declare` keeps the
@@ -362,9 +365,9 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     if body.contains("builtins.") {
         header.push_str("import builtins\n");
     }
-    header.push_str("import sys\nfrom pathlib import Path\n\n");
-    header.push_str("sys.path.insert(0, str(Path(__file__).resolve().parent.parent))\n\n");
-    header.push_str("import lt_runtime as _lt\n");
+    if body.contains("_lt.") {
+        header.push_str("import lt_runtime as _lt\n");
+    }
     for id in &emitter.used {
         header.push_str(&format!(
             "import gen.{} as {}\n",
@@ -382,6 +385,37 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     main.push('\n');
     main.push_str("if __name__ == \"__main__\":\n    main()\n");
     Some(header + &main)
+}
+
+/// The static type an expression carries in the IR, for the variants that
+/// carry one.
+fn expr_ty_field(expr: &IrExpr) -> Option<Ty> {
+    match expr {
+        IrExpr::List { ty, .. }
+        | IrExpr::DictLit { ty, .. }
+        | IrExpr::OrdCmp { ty, .. }
+        | IrExpr::CallValue { ty, .. }
+        | IrExpr::MapFrom { ty, .. }
+        | IrExpr::Json { ty, .. }
+        | IrExpr::EmptyCollection { ty }
+        | IrExpr::BindingRef { ty, .. }
+        | IrExpr::Field { ty, .. }
+        | IrExpr::Upcast { ty, .. }
+        | IrExpr::WrapFnPtr { ty, .. }
+        | IrExpr::StructNew { ty, .. }
+        | IrExpr::NewVariant { ty, .. }
+        | IrExpr::FnCall { ty, .. }
+        | IrExpr::FnRef { ty, .. }
+        | IrExpr::Builtin { ty, .. }
+        | IrExpr::Math { ty, .. }
+        | IrExpr::Try { ty, .. }
+        | IrExpr::If { ty, .. }
+        | IrExpr::Match { ty, .. }
+        | IrExpr::Bin { ty, .. }
+        | IrExpr::Un { ty, .. } => Some(ty.clone()),
+        IrExpr::Lambda { ret, .. } => Some(ret.clone()),
+        _ => None,
+    }
 }
 
 /// Import name a usage example gives one module: the shortest trailing path
@@ -436,6 +470,9 @@ struct Emitter<'a> {
     /// Inside that class body `int` would resolve to the method, so primitive
     /// annotations have to be written `builtins.int`.
     shadowed: BTreeSet<String>,
+    /// Static type of each local, so a usage example can print a value the way
+    /// the target language does.
+    vars: std::collections::HashMap<String, Ty>,
 }
 
 impl<'a> Emitter<'a> {
@@ -557,6 +594,42 @@ impl<'a> Emitter<'a> {
 
     fn prelude_id(&self) -> ModuleId {
         program_prelude(self.program)
+    }
+
+    /// Static type of an expression, when it is known locally.
+    fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
+        match expr {
+            IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Float(_) => Some(Ty::Float),
+            IrExpr::Str(_) => Some(Ty::Str),
+            IrExpr::Bool(_) => Some(Ty::Bool),
+            IrExpr::Var(name) => self.vars.get(name).cloned(),
+            IrExpr::Template { .. } | IrExpr::ToStr { .. } => Some(Ty::Str),
+            IrExpr::Expect { .. } | IrExpr::Print { .. } => None,
+            other => expr_ty_field(other),
+        }
+    }
+
+    /// Render a value the way the target language's own `print`/`str` would.
+    /// Anything without a native spelling keeps the runtime's `disp`.
+    fn display_expr(&self, value: &IrExpr, code: &str) -> String {
+        match self.expr_ty(value) {
+            Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
+            Some(Ty::Array(..)) => format!("_lt.disp({code})"),
+            Some(
+                Ty::Int
+                | Ty::Float
+                | Ty::Str
+                | Ty::Named(..)
+                | Ty::Option(_)
+                | Ty::Result(_, _)
+                | Ty::List(_)
+                | Ty::Set(_)
+                | Ty::Map(_, _)
+                | Ty::Dict(_),
+            ) => format!("str({code})"),
+            _ => format!("_lt.disp({code})"),
+        }
     }
 
     fn type_ref(&mut self, ty: &Ty) -> String {
@@ -734,7 +807,10 @@ impl<'a> Emitter<'a> {
                 out.push_str(&format!("            return {}\n", expression));
             }
         }
-        out.push_str("        raise AssertionError(\"unreachable\")\n");
+        out.push_str("        raise AssertionError(\"unreachable\")\n\n");
+        out.push_str(&format!(
+            "    def __str__(self) -> {display_ret}:\n        return self.to_display()\n"
+        ));
 
         // One namespace per enum: `Shape.rect(...)` instead of a module-level
         // `shape_rect(...)`, so every variant lives on the enum itself.
@@ -890,6 +966,9 @@ impl<'a> Emitter<'a> {
             expression.push_str(" + \")\"");
             out.push_str(&format!("        return {}\n", expression));
         }
+        out.push_str(&format!(
+            "\n    def __str__(self) -> {display_ret}:\n        return self.to_display()\n"
+        ));
 
         out
     }
@@ -976,6 +1055,7 @@ impl<'a> Emitter<'a> {
             } => {
                 let frag = self.expr(value, level);
                 let declared = self.type_ref(ty);
+                self.vars.insert(name.clone(), ty.clone());
                 let local = self.bind_local(name);
                 let mut lines = frag.prelude;
                 lines.push(format!("{pad}{local}: {declared} = {}", frag.code));
@@ -1001,10 +1081,15 @@ impl<'a> Emitter<'a> {
                 lines
             }
             IrStmt::For {
-                var, iter, body, ..
+                var,
+                ty,
+                iter,
+                body,
+                ..
             } => {
                 let frag = self.expr(iter, level);
                 let mut lines = frag.prelude;
+                self.vars.insert(var.clone(), ty.clone());
                 let local = self.declare(var);
                 self.aliases.push(std::collections::HashMap::new());
                 if let Some(scope) = self.aliases.last_mut() {
@@ -1238,6 +1323,7 @@ impl<'a> Emitter<'a> {
                 IrPattern::Binding { name, ty } => {
                     catch_all = arm.guard.is_none();
                     let declared = self.type_ref(ty);
+                    self.vars.insert(name.clone(), ty.clone());
                     lines.push(format!("{pad}if not {done}:"));
                     let local = self.declare(name);
                     let mut scope = std::collections::HashMap::new();
@@ -1309,6 +1395,7 @@ impl<'a> Emitter<'a> {
             IrPattern::Wildcard => core,
             IrPattern::Binding { name, ty } => {
                 let declared = self.type_ref(ty);
+                self.vars.insert(name.clone(), ty.clone());
                 let local = scope.get(name).cloned().unwrap_or_else(|| member(name));
                 let mut lines = vec![format!("{pad}{local}: {declared} = {value}")];
                 lines.extend(core);
@@ -1804,16 +1891,28 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::Print { value } => {
                 let frag = self.expr(value, level);
+                // `print` itself calls `str`, so a value with a native spelling
+                // goes in as is; a bool must still render as `true`/`false`.
+                let code = match self.expr_ty(value) {
+                    Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
+                    Some(Ty::Array(..)) | Some(Ty::Unit) | Some(Ty::Fn(..))
+                    | Some(Ty::FnPtr(..)) | Some(Ty::Handle(_)) | Some(Ty::Generic(_))
+                    | Some(Ty::Var(_)) | Some(Ty::Error) | None => {
+                        format!("_lt.print_value({})", frag.code)
+                    }
+                    Some(_) => format!("print({})", frag.code),
+                };
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("_lt.print_value({})", frag.code),
+                    code,
                 }
             }
             IrExpr::ToStr { value, .. } => {
                 let frag = self.expr(value, level);
+                let shown = self.display_expr(value, &frag.code);
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("_lt.disp({})", frag.code),
+                    code: shown,
                 }
             }
             IrExpr::Template { parts, exprs } => {
@@ -1822,7 +1921,8 @@ impl<'a> Emitter<'a> {
                 for (index, inner) in exprs.iter().enumerate() {
                     let frag = self.expr(inner, level);
                     prelude.extend(frag.prelude);
-                    code.push_str(&format!(" + _lt.disp({})", frag.code));
+                    let shown = self.display_expr(inner, &frag.code);
+                    code.push_str(&format!(" + {shown}"));
                     if let Some(part) = parts.get(index + 1) {
                         if !part.is_empty() {
                             code.push_str(&format!(" + {}", quote(part)));

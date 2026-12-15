@@ -101,7 +101,7 @@ fn emits_a_typed_package() {
     assert!(user.contains("export type _lt_user_Role ="));
     assert!(user.contains("export const _lt_user_Role = {"));
     assert!(user.contains(
-        "  Admin: { tag: \"Admin\", values: [], __lt_meta: _lt_user_Role_variant.Admin } as _lt_user_Role,"
+        "  Admin: { tag: \"Admin\", values: [], __lt_meta: _lt_user_Role_variant.Admin, toString(): string { return this.__lt_meta.display(this); } } as _lt_user_Role,"
     ));
     assert!(user.contains("  Member: (_0: bigint): _lt_user_Role =>"));
     assert!(user.contains("__lt_meta: _lt_user_Role_variant.Member"));
@@ -301,7 +301,7 @@ fn generic_enum_nullary_variant_is_not_generic() {
     let files = emit(&[("a.lt", GENERIC_ENUM)], "a.lt");
     let module = find(&files, "src/a.ts");
     assert!(
-        module.contains("Empty: { tag: \"Empty\", values: [], __lt_meta: _lt_a_MaybeBox_variant.Empty } as _lt_a_MaybeBox<never>"),
+        module.contains("Empty: { tag: \"Empty\", values: [], __lt_meta: _lt_a_MaybeBox_variant.Empty, toString(): string { return this.__lt_meta.display(this); } } as _lt_a_MaybeBox<never>"),
         "{module}"
     );
     assert!(!module.contains("_lt_a_MaybeBox_Empty<T>"), "{module}");

@@ -15,12 +15,32 @@ export type VariantMeta = {
 };
 
 export type Opt<T> =
-  | { readonly tag: "some"; readonly values: readonly [T]; readonly __lt_meta: VariantMeta }
-  | { readonly tag: "none"; readonly values: readonly []; readonly __lt_meta: VariantMeta };
+  | {
+      readonly tag: "some";
+      readonly values: readonly [T];
+      readonly __lt_meta: VariantMeta;
+      toString(): string;
+    }
+  | {
+      readonly tag: "none";
+      readonly values: readonly [];
+      readonly __lt_meta: VariantMeta;
+      toString(): string;
+    };
 
 export type Res<T, E> =
-  | { readonly tag: "ok"; readonly values: readonly [T]; readonly __lt_meta: VariantMeta }
-  | { readonly tag: "err"; readonly values: readonly [E]; readonly __lt_meta: VariantMeta };
+  | {
+      readonly tag: "ok";
+      readonly values: readonly [T];
+      readonly __lt_meta: VariantMeta;
+      toString(): string;
+    }
+  | {
+      readonly tag: "err";
+      readonly values: readonly [E];
+      readonly __lt_meta: VariantMeta;
+      toString(): string;
+    };
 
 export function print(value: unknown): void {
   console.log(disp(value));
@@ -196,10 +216,20 @@ const noneValue: Opt<never> = {
   tag: "none",
   values: [],
   __lt_meta: noneMeta,
+  toString(): string {
+    return disp(this);
+  },
 };
 
 export function Some<T>(value: T): Opt<T> {
-  return { tag: "some", values: [value], __lt_meta: someMeta };
+  return {
+    tag: "some",
+    values: [value],
+    __lt_meta: someMeta,
+    toString(): string {
+      return disp(this);
+    },
+  };
 }
 
 export function None<T>(): Opt<T> {
@@ -240,11 +270,25 @@ const resMeta: VariantMeta = { order: 0, display: resDisplay };
 const errMeta: VariantMeta = { order: 1, display: resDisplay };
 
 export function Ok<T, E>(value: T): Res<T, E> {
-  return { tag: "ok", values: [value], __lt_meta: resMeta };
+  return {
+    tag: "ok",
+    values: [value],
+    __lt_meta: resMeta,
+    toString(): string {
+      return disp(this);
+    },
+  };
 }
 
 export function Err<T, E>(value: E): Res<T, E> {
-  return { tag: "err", values: [value], __lt_meta: errMeta };
+  return {
+    tag: "err",
+    values: [value],
+    __lt_meta: errMeta,
+    toString(): string {
+      return disp(this);
+    },
+  };
 }
 
 export const resIsOk = <T, E>(value: Res<T, E>): boolean => value.tag === "ok";
@@ -432,6 +476,10 @@ export class LList<T> {
     return other instanceof LList ? compareItems(this.items, other.items) : 0;
   }
 
+  toString(): string {
+    return this.__lt_to_string();
+  }
+
   __lt_to_string(): string {
     return `List(${this.items.map(disp).join(", ")})`;
   }
@@ -482,6 +530,10 @@ export class LSet<T> {
 
   __lt_cmp(other: unknown): number {
     return other instanceof LSet ? compareItems(this.items, other.items) : 0;
+  }
+
+  toString(): string {
+    return this.__lt_to_string();
   }
 
   __lt_to_string(): string {
@@ -570,6 +622,10 @@ export class LMap<K, V> {
     return other instanceof LMap ? compareEntries(this.entries, other.entries) : 0;
   }
 
+  toString(): string {
+    return this.__lt_to_string();
+  }
+
   __lt_to_string(): string {
     return `Map(${this.entries.map((entry) => `${disp(entry[0])}: ${disp(entry[1])}`).join(", ")})`;
   }
@@ -649,6 +705,10 @@ export class LDict<V> {
       [...this.entries].sort((left, right) => strCmp(left[0], right[0])),
       [...other.entries].sort((left, right) => strCmp(left[0], right[0])),
     );
+  }
+
+  toString(): string {
+    return this.__lt_to_string();
   }
 
   __lt_to_string(): string {

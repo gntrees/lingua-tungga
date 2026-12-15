@@ -124,7 +124,7 @@ for case, module in cases_to_module.items():
             command = [str(ts_bin), f"src/{module}.usage.ts"]
             cwd = "out/playground-cases/ts"
         elif target == "py":
-            command = [str(py_bin), f"usage/{module.replace('/', '_')}.py"]
+            command = [str(py_bin), "-m", f"usage.{module.replace('/', '_')}"]
             cwd = "out/playground-cases/py"
         elif target == "go":
             command = ["go", "run", f"./usage/{module}"]

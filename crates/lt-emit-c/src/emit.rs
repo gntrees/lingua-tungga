@@ -204,13 +204,14 @@ impl<'a> Ctx<'a> {
             } => {
                 let ty = self.resolve(ty);
                 let frag = self.expr(value, level);
+                let declared = self.declare_local(name);
                 self.var_types.insert(name.clone(), ty.clone());
-                self.var_exprs.insert(name.clone(), local(name));
+                self.var_exprs.insert(name.clone(), declared.clone());
                 let mut lines = frag.prelude;
                 lines.push(format!(
                     "{pad}{} {} = {};",
                     self.type_ref(&ty),
-                    local(name),
+                    declared,
                     frag.code
                 ));
                 lines
@@ -386,13 +387,14 @@ impl<'a> Ctx<'a> {
             }
         };
         let element = element_code;
+        let bound = self.declare_local(var);
         self.var_types.insert(var.to_string(), elem_ty);
-        self.var_exprs.insert(var.to_string(), local(var));
+        self.var_exprs.insert(var.to_string(), bound.clone());
         lines.push(format!(
             "{pad}for (size_t {index} = 0; {index} < {count}; {index}++) {{"
         ));
-        lines.push(format!("{pad}    {declare} {} = {element};", local(var)));
-        lines.push(format!("{pad}    (void){};", local(var)));
+        lines.push(format!("{pad}    {declare} {bound} = {element};"));
+        lines.push(format!("{pad}    (void){bound};"));
         lines.extend(self.block_lines(body, level + 1, Tail::Plain));
         lines.push(format!("{pad}}}"));
         lines
@@ -405,9 +407,11 @@ impl<'a> Ctx<'a> {
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
             IrExpr::Float(value) => Frag::plain(float_literal(*value)),
-            IrExpr::Str(value) => {
-                Frag::plain(format!("lt_str_lit({}, {})", c_string(value), value.len()))
-            }
+            IrExpr::Str(value) => Frag::plain(format!(
+                "(lt_str){{ .ptr = {}, .bytes = {} }}",
+                c_string(value),
+                value.len()
+            )),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -526,6 +530,14 @@ impl<'a> Ctx<'a> {
                 }
                 let mut prelude = left.prelude;
                 prelude.extend(right.prelude);
+                // A structural comparison calls the generated `LtEq_*` helper;
+                // make sure that helper is emitted for this type.
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    let resolved = self.resolve(&operand_ty);
+                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Float | Ty::Str) {
+                        let _ = self.meta_name(&resolved, MetaKind::Eq);
+                    }
+                }
                 let code = self.binary(*op, &left.code, &right.code, &operand_ty);
                 Frag { prelude, code }
             }
@@ -595,8 +607,23 @@ impl<'a> Ctx<'a> {
                 let frag = self.expr(value, level);
                 let ty = self.expr_ty(value);
                 let mut prelude = frag.prelude;
-                let disp = self.meta_name(&ty, MetaKind::Disp);
-                prelude.push(format!("lt_print({}({}));", disp, frag.code));
+                // Int and Bool print with `printf` directly; a string or a
+                // generated `LtDisp_*` helper (library, not runtime) is copied
+                // to stdout the way `lt_print` does.
+                match ty {
+                    Ty::Int => {
+                        prelude.push(format!("printf(\"%lld\\n\", (long long)({}));", frag.code))
+                    }
+                    Ty::Bool => prelude.push(format!(
+                        "printf(\"%s\\n\", ({}) ? \"true\" : \"false\");",
+                        frag.code
+                    )),
+                    Ty::Str => prelude.push(format!("print_text({});", frag.code)),
+                    _ => {
+                        let disp = self.meta_name(&ty, MetaKind::Disp);
+                        prelude.push(format!("print_text({disp}({}));", frag.code));
+                    }
+                }
                 Frag {
                     prelude,
                     code: String::new(),
@@ -1070,14 +1097,10 @@ impl<'a> Ctx<'a> {
             IrPattern::Wildcard => {}
             IrPattern::Binding { name, ty } => {
                 let ty = self.resolve(ty);
-                binds.push(format!(
-                    "{} {} = {};",
-                    self.type_ref(&ty),
-                    local(name),
-                    value
-                ));
-                binds.push(format!("(void){};", local(name)));
-                self.var_exprs.insert(name.clone(), local(name));
+                let bound = self.declare_local(name);
+                binds.push(format!("{} {} = {};", self.type_ref(&ty), bound, value));
+                binds.push(format!("(void){bound};"));
+                self.var_exprs.insert(name.clone(), bound);
                 self.var_types.insert(name.clone(), ty);
             }
             IrPattern::Struct { ty, fields } => {

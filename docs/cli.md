@@ -91,7 +91,7 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `--usage` | off | emit a calling example per package (all five targets) |
 | `--offline` | off | forbid network access |
 
-Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`.
+Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`; Python writes `usage/<module>.py` and runs from the output root as `python -m usage.<module>` (so the example needs no `sys.path` setup of its own).
 
 ## Dependencies
 

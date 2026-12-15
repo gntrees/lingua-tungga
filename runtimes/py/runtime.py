@@ -236,6 +236,9 @@ class Opt(Generic[T]):
             return "None"
         return f"Some({disp(self.values[0])})"
 
+    def __str__(self) -> str:
+        return self.to_display()
+
 
 def Some(value: T) -> Opt[T]:
     return Opt("some", (value,), 1)
@@ -287,6 +290,9 @@ class Res(Generic[T, E]):
         if self.tag == "ok":
             return f"Ok({disp(self.values[0])})"
         return f"Err({disp(self.values[0])})"
+
+    def __str__(self) -> str:
+        return self.to_display()
 
 
 def Ok(value: T) -> Res[T, Any]:
@@ -419,6 +425,9 @@ class LList(Generic[T]):
     def to_display(self) -> str:
         return "List(" + ", ".join(disp(item) for item in self.items) + ")"
 
+    def __str__(self) -> str:
+        return self.to_display()
+
 
 @dataclass(frozen=True)
 class LSet(Generic[T]):
@@ -466,6 +475,9 @@ class LSet(Generic[T]):
 
     def to_display(self) -> str:
         return "Set(" + ", ".join(disp(item) for item in self.items) + ")"
+
+    def __str__(self) -> str:
+        return self.to_display()
 
 
 @dataclass(frozen=True)
@@ -552,6 +564,9 @@ class LMap(Generic[K, V]):
             + ")"
         )
 
+    def __str__(self) -> str:
+        return self.to_display()
+
 
 @dataclass(frozen=True)
 class LDict(Generic[V]):
@@ -626,6 +641,9 @@ class LDict(Generic[V]):
             + ", ".join(f"{key}: {disp(value)}" for key, value in self.entries)
             + ")"
         )
+
+    def __str__(self) -> str:
+        return self.to_display()
 
 
 # --- Str helpers (indexing is by Unicode code point) -----------------------

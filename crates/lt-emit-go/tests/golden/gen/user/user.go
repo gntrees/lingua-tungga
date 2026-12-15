@@ -50,6 +50,10 @@ func (self Lt_UserUser) LtDisplay() string {
 	return "User(" + "name: " + lt.Disp(self.Name) + ", " + "role: " + lt.Disp(self.Role) + ")"
 }
 
+func (self Lt_UserUser) String() string {
+	return self.LtDisplay()
+}
+
 func Lt_UserLabel(u Lt_UserUser) string {
 	__match1 := u.Role
 	__matched2 := false

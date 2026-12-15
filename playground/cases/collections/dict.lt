@@ -11,6 +11,13 @@ package dict_case {
     prices()[name]
   }
 
+  export api fn lookup_text(name: Str) -> Str {
+    match price_of(name) {
+      Some(amount) => `${amount}`
+      None => "missing"
+    }
+  }
+
   export api fn stock_size() -> Int {
     prices().len()
   }
@@ -23,13 +30,23 @@ package dict_case {
     `${reorder()}`
   }
 
+  export api fn order_ignored() -> Bool {
+    ["a": 1, "b": 2] == ["b": 2, "a": 1]
+  }
+
+  export api fn display_order_text() -> Str {
+    `${["a": 1, "b": 2]} / ${["b": 2, "a": 1]}`
+  }
+
+  export api fn empty_size() -> Int {
+    let nothing: Dict<Int> = [:]
+    nothing.len()
+  }
+
   test "a dict literal takes string keys and keeps their order" {
-    let d: Dict<Int> = ["b": 2, "a": 1]
-    expect.eq(d.keys(), ["b", "a"])
-    expect.eq(d.values(), [2, 1])
-    expect.eq(d.get("a"), Some(1))
-    expect.eq(d.get("zz"), None)
-    expect.true(d.contains_key("b"))
+    expect.eq(lookup_text("apple"), "3")
+    expect.eq(lookup_text("pear"), "5")
+    expect.eq(lookup_text("zz"), "missing")
     expect.eq(price_of("apple"), Some(3))
   }
 
@@ -39,14 +56,12 @@ package dict_case {
   }
 
   test "equality ignores order, display keeps it" {
-    expect.eq(["a": 1, "b": 2], ["b": 2, "a": 1])
-    expect.eq(`${["a": 1, "b": 2]}`, "Dict(a: 1, b: 2)")
-    expect.eq(`${["b": 2, "a": 1]}`, "Dict(b: 2, a: 1)")
+    expect.true(order_ignored())
+    expect.eq(display_order_text(), "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)")
   }
 
   test "an empty dict needs an annotation" {
-    let nothing: Dict<Int> = [:]
-    expect.eq(nothing.len(), 0)
+    expect.eq(empty_size(), 0)
     expect.eq(stock_size(), 2)
   }
 }

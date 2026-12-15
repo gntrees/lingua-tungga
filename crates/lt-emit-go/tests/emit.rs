@@ -109,7 +109,7 @@ fn emits_a_go_package() {
         module.contains("func Lt_UserGreet(u Lt_UserUser) string"),
         "{module}"
     );
-    assert!(module.contains("\"Hi \" + lt.Disp(u.Name)"), "{module}");
+    assert!(module.contains("\"Hi \" + fmt.Sprint(u.Name)"), "{module}");
     assert!(
         module.contains("func Lt_UserAnonymous() Lt_UserUser"),
         "{module}"

@@ -63,15 +63,20 @@ signatures. `UserImpl`, `GreetImpl`, `LtToUser`, and `LtFromUser` are ABI helper
 excluded from the manifest.
 
 A plain type is a host value like any other, so it also carries `LtEq`,
-`LtCmp`, and `LtDisplay`, each forwarding to the runtime value it converts to
-(`lt.Eq(LtFromUser(v), …)`, `lt.Disp(LtFromUser(v))`). A type whose fields hold a
-function pointer or a handle gets none of them, exactly like its runtime form.
+`LtCmp`, `LtDisplay`, and `String` (which forwards to `LtDisplay`), the last
+forwarding to the runtime value it converts to (`lt.Eq(LtFromUser(v), …)`,
+`lt.Disp(LtFromUser(v))`). `fmt.Println`/`fmt.Sprint` therefore print it the way
+LT display does; the runtime `Variant`, `List`, `Map`, `Set`, and `Dict` types
+implement `String` too. A type whose fields hold a function pointer or a handle
+gets none of them, exactly like its runtime form.
 
 `lt test -t go --usage` uses that surface: the example calls `Greet(u)` and
-`NewUser(…)`, never `GreetImpl`/`UserImpl`, and writes plain `Option`/`Result`
-values with their typed tags (`LtOptUser{Tag: LtOptUserSome, Value: u}`,
-`LtOptUser{}`). A package that declares no `api` surface keeps the runtime shape,
-because it has no contract to line up with.
+`NewUser(…)`, never `GreetImpl`/`UserImpl`, prints with `fmt.Println`, and writes
+plain `Option`/`Result` values with their typed tags
+(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). A value with no
+native spelling (a Float, a fixed array, or a test body that still uses a
+runtime helper) keeps `lt.Print`/`lt.Disp`, and only then does the example import
+`linguatungga/lt`.
 
 ## Test
 

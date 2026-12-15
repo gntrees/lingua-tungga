@@ -28,6 +28,8 @@ type Cmper interface {
 // LtDisplay renders the variant structurally: the value carries no renderer,
 // only the name of the enum that owns it, so one implementation covers every
 // enum.
+func (v Variant) String() string { return v.LtDisplay() }
+
 func (v Variant) LtDisplay() string {
 	head := v.Tag
 	switch {
@@ -553,6 +555,8 @@ func (l List[T]) LtCmp(other any) int {
 	return compareItems(l.Items, o.Items)
 }
 
+func (l List[T]) String() string { return l.LtDisplay() }
+
 func (l List[T]) LtDisplay() string {
 	parts := make([]string, len(l.Items))
 	for index, item := range l.Items {
@@ -672,6 +676,8 @@ func (s Set[T]) LtCmp(other any) int {
 	}
 	return compareItems(s.Items, o.Items)
 }
+
+func (s Set[T]) String() string { return s.LtDisplay() }
 
 func (s Set[T]) LtDisplay() string {
 	parts := make([]string, len(s.Items))
@@ -808,6 +814,8 @@ func (m Map[K, V]) LtEq(other any) bool {
 	return true
 }
 
+func (m Map[K, V]) String() string { return m.LtDisplay() }
+
 func (m Map[K, V]) LtDisplay() string {
 	parts := make([]string, len(m.Entries))
 	for index, entry := range m.Entries {
@@ -916,6 +924,8 @@ func (d Dict[V]) LtCmp(other any) int {
 	sort.SliceStable(right, func(i, j int) bool { return right[i].Key < right[j].Key })
 	return compareDictEntries(left, right)
 }
+
+func (d Dict[V]) String() string { return d.LtDisplay() }
 
 func (d Dict[V]) LtDisplay() string {
 	parts := make([]string, len(d.Entries))

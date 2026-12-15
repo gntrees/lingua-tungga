@@ -19,6 +19,9 @@ class _lt_user_Role:
             return "Role.Member(" + _lt.disp(self.values[0]) + ")"
         raise AssertionError("unreachable")
 
+    def __str__(self) -> str:
+        return self.to_display()
+
     @staticmethod
     def member(_0: int) -> _lt_user_Role:
         return _lt_user_Role("Member", (_0,), 1)
@@ -41,6 +44,9 @@ class _lt_user_User:
 
     def to_display(self) -> str:
         return "User(" + "name: " + _lt.disp(self.name) + ", " + "role: " + _lt.disp(self.role) + ")"
+
+    def __str__(self) -> str:
+        return self.to_display()
 
 def _lt_user_label(u: _lt_user_User) -> str:
     __match1 = u.role

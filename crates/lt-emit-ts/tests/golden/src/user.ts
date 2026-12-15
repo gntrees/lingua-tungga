@@ -7,12 +7,12 @@ const _lt_user_Role_variant = {
 } as const;
 
 export type _lt_user_Role =
-  | { readonly tag: "Admin"; readonly values: readonly []; readonly __lt_meta: lt.VariantMeta }
-  | { readonly tag: "Member"; readonly values: readonly [bigint]; readonly __lt_meta: lt.VariantMeta }
+  | { readonly tag: "Admin"; readonly values: readonly []; readonly __lt_meta: lt.VariantMeta; toString(): string }
+  | { readonly tag: "Member"; readonly values: readonly [bigint]; readonly __lt_meta: lt.VariantMeta; toString(): string }
 
 export const _lt_user_Role = {
-  Admin: { tag: "Admin", values: [], __lt_meta: _lt_user_Role_variant.Admin } as _lt_user_Role,
-  Member: (_0: bigint): _lt_user_Role => ({ tag: "Member", values: [_0], __lt_meta: _lt_user_Role_variant.Member }),
+  Admin: { tag: "Admin", values: [], __lt_meta: _lt_user_Role_variant.Admin, toString(): string { return this.__lt_meta.display(this); } } as _lt_user_Role,
+  Member: (_0: bigint): _lt_user_Role => ({ tag: "Member", values: [_0], __lt_meta: _lt_user_Role_variant.Member, toString(): string { return this.__lt_meta.display(this); } }),
 } as const;
 
 export class _lt_user_User {
@@ -41,6 +41,10 @@ export class _lt_user_User {
 
   __lt_to_string(): string {
     return `User(name: ${lt.disp(this.name)}, role: ${lt.disp(this.role)})`;
+  }
+
+  toString(): string {
+    return this.__lt_to_string();
   }
 }
 

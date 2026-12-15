@@ -23,6 +23,12 @@ sorted and defined once, so a consumer includes `lt_api.h` (or any package
 header). Link `lt_gen.c`, `lt_runtime.c`, `lt_json.c` when JSON is used, and
 `-lm`; the generated `Makefile` builds `liblt.a`.
 
+`lt test -t c --usage` writes one self-contained example per package: `Int` and
+`Bool` print with `printf`, a string prints through a small `print_text` helper
+(falling back to the generated `LtDisp_*` for other values), and the example
+declares its own locals in one scope instead of nesting a block per test. It
+copies only the generated lambda/adaptor helpers its body actually calls.
+
 ## Types
 
 | LT | C |

@@ -45,12 +45,20 @@ are the exceptions: they are emitted as plain nullable `Option<extern "C" fn>` /
 items and are not part of the contract.
 
 A plain `api` value is usable from Rust as well: each type carries
-`PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug`/`LtDisp` when its fields do, so it
-prints and compares like the idiomatic type. `LtStr` converts with
+`PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug`/`LtDisp`/`Display` when its fields do,
+so it prints and compares like the idiomatic type (`println!("{}", value)`), and
+`LtStr::from("…")` builds a string literal. `LtStr` converts with
 `from_string`/`as_str`, and every generated plain `Option`/`Result`/array has
 `from_native`/`to_native` plus `some`/`none`/`ok`/`err` constructors, so an `api`
 function body can call ordinary Rust helpers and convert at the boundary
-instead of threading the ABI shape through unrelated code.
+instead of threading the ABI shape through unrelated code. Float display has no
+idiomatic spelling, so the crate root exposes `lt_disp_f64(value) -> String`.
+
+`lt test -t rs --usage` uses that surface: the example imports the contract crate
+(`use lingua_tungga_out::*;`) and prints with `println!`; `std::cmp::Ordering`,
+`std::collections::BTreeMap`, `lingua_tungga_out::lt::LtDisp`, and
+`lingua_tungga_out::lt::LtDict` are imported only when the example's body uses
+them.
 
 ## Runtime
 

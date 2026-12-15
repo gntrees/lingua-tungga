@@ -45,5 +45,5 @@ time_best() {
 
 echo "bench/bench.lt (best of 3)"
 time_best ts sh -c "cd '$out/ts' && ./node_modules/.bin/vite-node src/bench.usage.ts"
-time_best py sh -c "cd '$out/py' && ./.venv/bin/python usage/bench.py"
+time_best py sh -c "cd '$out/py' && ./.venv/bin/python -m usage.bench"
 time_best go sh -c "cd '$out/go' && ./bench_usage"
