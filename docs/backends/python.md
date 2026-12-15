@@ -25,7 +25,7 @@ passes in `pytest`.
 | package bindings | `name = …` / `_name = …` |
 | `package` | one module: `gen/<package>.py` |
 | receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |
-| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present, and generated classes, runtime containers, and `Opt`/`Res` also define `__str__` so `print(value)` matches |
+| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present, and generated classes, runtime containers, and `Opt`/`Res` also define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`, `disp_f64`) instead of `lt_runtime` |
 | `Eq` / `Ord` | `_lt.eq`, `@dataclass` `__eq__`, `_lt.cmp` |
 | `?` | `if t.tag == "err"/"none": return t` |
 | template | concatenation `+ _lt.disp(...)` |

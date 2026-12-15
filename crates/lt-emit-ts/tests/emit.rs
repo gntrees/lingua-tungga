@@ -250,7 +250,9 @@ fn f(x: Int) -> Str {
 "#;
     let files = emit(&[("a.lt", src)], "a.lt");
     let module = find(&files, "src/a.ts");
-    assert!(module.contains("return lt.disp(x);"), "{module}");
+    // A value with a native spelling prints through `String`; the runtime
+    // `disp` is still what the generated `__lt_to_string` methods call.
+    assert!(module.contains("return String(x);"), "{module}");
 }
 
 const GENERIC_ENUM: &str = r#"

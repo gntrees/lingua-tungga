@@ -3028,6 +3028,17 @@ impl<'a> Emitter<'a> {
                 self.emit_plain_support(&param.ty, &mut out, &mut emitted);
             }
             self.emit_plain_support(&function.ret, &mut out, &mut emitted);
+            // An `api` body may build a plain type the signature never names
+            // (indexing `Int[2][2]` yields `Option<Int[2]>`), so walk the body.
+            let mut body_types = Vec::new();
+            collect_block_types(&function.body, &mut body_types);
+            for ty in &body_types {
+                // Only a type that can appear in the contract has a plain shape;
+                // a `Result<Value, Str>` from `json.parse` stays native.
+                if self.type_is_api_shape(ty) {
+                    self.emit_plain_support(ty, &mut out, &mut emitted);
+                }
+            }
         }
         for (module, function) in &api_fns {
             self.current = *module;
@@ -4102,6 +4113,157 @@ fn list_elem(ty: &Ty) -> Ty {
 
 fn is_void_expr(expr: &IrExpr) -> bool {
     matches!(expr, IrExpr::Expect { .. } | IrExpr::Print { .. })
+}
+
+/// Every type a body carries, so a plain helper type that only an `api`
+/// function body mentions is emitted next to the contract types.
+fn collect_block_types(block: &IrBlock, out: &mut Vec<Ty>) {
+    for stmt in &block.stmts {
+        match stmt {
+            IrStmt::Let { ty, value, .. } => {
+                out.push(ty.clone());
+                collect_expr_types(value, out);
+            }
+            IrStmt::Assign { value, .. } => collect_expr_types(value, out),
+            IrStmt::Return(Some(value)) | IrStmt::Expr(value) => collect_expr_types(value, out),
+            IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
+            IrStmt::For { ty, iter, body, .. } => {
+                out.push(ty.clone());
+                collect_expr_types(iter, out);
+                collect_block_types(body, out);
+            }
+            IrStmt::While { cond, body } => {
+                collect_expr_types(cond, out);
+                collect_block_types(body, out);
+            }
+        }
+    }
+}
+
+fn collect_pattern_types(pattern: &IrPattern, out: &mut Vec<Ty>) {
+    match pattern {
+        IrPattern::Wildcard => {}
+        IrPattern::Binding { ty, .. } => out.push(ty.clone()),
+        IrPattern::Struct { ty, fields } => {
+            out.push(ty.clone());
+            for (_, field_ty, inner) in fields {
+                out.push(field_ty.clone());
+                collect_pattern_types(inner, out);
+            }
+        }
+        IrPattern::Variant { args, .. } => {
+            for arg in args {
+                collect_pattern_types(arg, out);
+            }
+        }
+    }
+}
+
+fn collect_expr_types(expr: &IrExpr, out: &mut Vec<Ty>) {
+    let ty = expr_ty_field(expr);
+    if !matches!(ty, Ty::Error | Ty::Unit) {
+        out.push(ty);
+    }
+    match expr {
+        IrExpr::List { items, .. } => {
+            for item in items {
+                collect_expr_types(item, out);
+            }
+        }
+        IrExpr::DictLit { entries, .. } => {
+            for (key, value) in entries {
+                collect_expr_types(key, out);
+                collect_expr_types(value, out);
+            }
+        }
+        IrExpr::OrdCmp { left, right, .. }
+        | IrExpr::Bin {
+            lhs: left,
+            rhs: right,
+            ..
+        } => {
+            collect_expr_types(left, out);
+            collect_expr_types(right, out);
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            collect_expr_types(callee, out);
+            for arg in args {
+                collect_expr_types(arg, out);
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => collect_expr_types(entries, out),
+        IrExpr::Json { args, .. }
+        | IrExpr::NewVariant { args, .. }
+        | IrExpr::FnCall { args, .. }
+        | IrExpr::Math { args, .. }
+        | IrExpr::Expect { args, .. }
+        | IrExpr::Template { exprs: args, .. } => {
+            for arg in args {
+                collect_expr_types(arg, out);
+            }
+        }
+        IrExpr::Field { base, .. } => collect_expr_types(base, out),
+        IrExpr::Upcast { value, .. }
+        | IrExpr::WrapFnPtr { value, .. }
+        | IrExpr::Print { value }
+        | IrExpr::ToStr { value, .. }
+        | IrExpr::Try { value, .. }
+        | IrExpr::Un { value, .. } => collect_expr_types(value, out),
+        IrExpr::StructNew { args, .. } => {
+            for (_, value) in args {
+                collect_expr_types(value, out);
+            }
+        }
+        IrExpr::Builtin { receiver, args, .. } => {
+            collect_expr_types(receiver, out);
+            for arg in args {
+                collect_expr_types(arg, out);
+            }
+        }
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            collect_expr_types(cond, out);
+            collect_block_types(then_block, out);
+            match else_branch {
+                Some(IrElse::Block(block)) => collect_block_types(block, out),
+                Some(IrElse::If(expr)) => collect_expr_types(expr, out),
+                None => {}
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr_types(scrutinee, out);
+            for arm in arms {
+                collect_pattern_types(&arm.pattern, out);
+                if let Some(guard) = &arm.guard {
+                    collect_expr_types(guard, out);
+                }
+                collect_block_types(&arm.body, out);
+            }
+        }
+        IrExpr::Lambda { params, body, .. } => {
+            for param in params {
+                out.push(param.ty.clone());
+            }
+            match body {
+                IrLambdaBody::Expr(expr) => collect_expr_types(expr, out),
+                IrLambdaBody::Block(block) => collect_block_types(block, out),
+            }
+        }
+        IrExpr::Int(_)
+        | IrExpr::Float(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_)
+        | IrExpr::Var(_)
+        | IrExpr::EmptyCollection { .. }
+        | IrExpr::BindingRef { .. }
+        | IrExpr::FnRef { .. } => {}
+    }
 }
 
 fn expr_ty_field(expr: &IrExpr) -> Ty {

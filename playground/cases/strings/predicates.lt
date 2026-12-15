@@ -7,6 +7,10 @@ package predicates {
     text.starts_with(prefix)
   }
 
+  export api fn ending(text: Str, suffix: Str) -> Bool {
+    text.ends_with(suffix)
+  }
+
   fn chars(text: Str) -> List<Str> {
     text.chars()
   }
@@ -18,7 +22,7 @@ package predicates {
   test "predicates" {
     expect.true(mentions("hello", "ell"))
     expect.true(starts("hello", "he"))
-    expect.false("hello".ends_with("lo!"))
+    expect.false(ending("hello", "lo!"))
   }
 
   test "chars" {

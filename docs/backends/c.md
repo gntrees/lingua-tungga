@@ -27,7 +27,10 @@ header). Link `lt_gen.c`, `lt_runtime.c`, `lt_json.c` when JSON is used, and
 `Bool` print with `printf`, a string prints through a small `print_text` helper
 (falling back to the generated `LtDisp_*` for other values), and the example
 declares its own locals in one scope instead of nesting a block per test. It
-copies only the generated lambda/adaptor helpers its body actually calls.
+copies only the generated lambda/adaptor helpers its body actually calls, and a
+template without an interpolation is a plain string literal. A scalar
+comparison is a native C operator and a negative Int literal is folded, so the
+`main` of an example calls no `lt_runtime` function.
 
 ## Types
 

@@ -4,8 +4,12 @@ package display {
     age: Int
   }
 
+  export api fn user_text(name: Str, age: Int) -> Str {
+    let user = User(name: name, age: age)
+    `${user}`
+  }
+
   test "renders in template" {
-    let user = User(name: "Ada", age: 36)
-    expect.eq(`${user}`, "User(name: Ada, age: 36)")
+    expect.eq(user_text("Ada", 36), "User(name: Ada, age: 36)")
   }
 }

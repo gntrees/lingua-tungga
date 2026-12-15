@@ -7,11 +7,19 @@ package and_then {
     }
   }
 
+  export api fn chain(x: Int) -> Option<Int> {
+    positive(x).and_then(fn(n) => positive(n + 1))
+  }
+
+  test "returns the value when positive" {
+    expect.eq(positive(4), Some(4))
+  }
+
   test "chains some" {
-    expect.eq(positive(4).and_then(fn(x) => positive(x + 1)), Some(5))
+    expect.eq(chain(4), Some(5))
   }
 
   test "short circuits" {
-    expect.eq(positive(0).and_then(fn(x) => positive(x + 1)), None)
+    expect.eq(chain(0), None)
   }
 }

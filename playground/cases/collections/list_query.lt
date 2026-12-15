@@ -23,8 +23,16 @@ package list_query {
     has_big([a, b])
   }
 
+  export api fn has(a: Int, b: Int, c: Int, needle: Int) -> Bool {
+    [a, b, c].contains(needle)
+  }
+
+  export api fn all_big(a: Int, b: Int) -> Bool {
+    [a, b].all(fn(x) => x > 1)
+  }
+
   test "contains and index" {
-    expect.true([1, 2, 3].contains(2))
+    expect.true(has(1, 2, 3, 2))
     expect.eq(position(1, 3, 3), Some(1))
   }
 
@@ -35,6 +43,6 @@ package list_query {
 
   test "any and all" {
     expect.true(any_big(1, 2))
-    expect.false([1, 2].all(fn(x) => x > 1))
+    expect.false(all_big(1, 2))
   }
 }

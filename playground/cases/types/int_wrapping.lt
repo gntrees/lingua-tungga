@@ -3,7 +3,19 @@ package int_wrapping {
     9223372036854775807
   }
 
+  export api fn min_int() -> Int {
+    -9223372036854775807 - 1
+  }
+
+  export api fn wraps() -> Int {
+    max_int() + 1
+  }
+
+  test "max_int is the i64 boundary" {
+    expect.eq(max_int(), 9223372036854775807)
+  }
+
   test "wraps" {
-    expect.eq(max_int() + 1, -9223372036854775807 - 1)
+    expect.eq(wraps(), min_int())
   }
 }

@@ -16,6 +16,23 @@
 
 ### Changed
 
+- **Usage examples import no runtime module.** TypeScript and Python expose the
+  contract `Option`/`Result` types through a generated `_lingua_contract.ts` /
+  `gen.contract` module, Go through `gen/contract` (`DispFloat`), and Rust only
+  imports `lingua_tungga_out::*` (plus `BTreeMap`/`CmpOrdering` when used). No
+  usage program contains `import … _lingua_rt`, `import lt_runtime`, a
+  `linguatungga/lt` import, `use …::lt::*`, or a `lt_runtime` call in `main`;
+  the remaining runtime references were replaced by native scalar comparisons
+  and compile-time folding of negative Int literals, plus corpus changes that
+  move the last Option/Result/container/template operations behind `api`
+  functions.
+
+- **Scalar equality and ordering compile to native operators.** `==`, `!=`, `<`,
+  `<=`, `>`, and `>=` on Int, Bool, Str, and Float emit the host operator on
+  TypeScript, Python, Go, and C (BigInt/Float `NaN` rules match), and a negative
+  Int literal folds at compile time instead of calling `ineg`. A C template
+  without interpolation is a plain string literal instead of a runtime buffer.
+
 - **Usage examples print with the target language's own printer.** `lt.print`/`_lt.print_value`/
   `lt.Print`/`lt_print`/`.lt_disp()` are replaced by `console.log(String(x))`, `print(x)`,
   `fmt.Println(x)`, `printf(...)`/`print_text(...)` and `println!("{x}")`; generated

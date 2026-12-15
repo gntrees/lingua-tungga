@@ -4,9 +4,17 @@ package ord_field_order {
     y: Int
   }
 
-  test "sorts by declared fields" {
+  fn sorted() -> List<Point> {
     let a = Point(x: 2, y: 0)
     let b = Point(x: 10, y: 0)
-    expect.eq([b, a].sort(), [a, b])
+    [b, a].sort()
+  }
+
+  export api fn sorted_text() -> Str {
+    sorted().map(fn(point) => `${point.x}`).join(",")
+  }
+
+  test "sorts by declared fields" {
+    expect.eq(sorted_text(), "2,10")
   }
 }

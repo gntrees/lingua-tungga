@@ -46,6 +46,12 @@ export function print(value: unknown): void {
   console.log(disp(value));
 }
 
+/// LT display for a Float, shared with the contract module so an example
+/// without the runtime import still prints floats the same way.
+export function dispF64(value: number): string {
+  return floatText(value);
+}
+
 /// Shortest round-tripping text, matching the Go/Python runtimes: integral
 /// values keep one decimal place and never switch to exponent notation; other
 /// values use exponent form below 1e-4 with a two-digit exponent.

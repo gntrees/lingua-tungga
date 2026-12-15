@@ -4,8 +4,12 @@ package basic {
     age: Int
   }
 
+  export api fn greeting(name: Str, age: Int) -> Str {
+    let user = User(name: name, age: age)
+    `Hi ${user.name}, age ${user.age}`
+  }
+
   test "interpolates" {
-    let user = User(name: "Ada", age: 36)
-    expect.eq(`Hi ${user.name}, age ${user.age}`, "Hi Ada, age 36")
+    expect.eq(greeting("Ada", 36), "Hi Ada, age 36")
   }
 }

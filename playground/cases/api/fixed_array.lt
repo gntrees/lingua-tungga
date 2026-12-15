@@ -15,9 +15,13 @@ package api_array {
     g.cells[1]
   }
 
+  export api fn cell_count(g: Grid) -> Int {
+    g.cells.len()
+  }
+
   test "fixed arrays cross the contract" {
     let g = make(3, 4)
-    expect.eq(g.cells.len(), 2)
+    expect.eq(cell_count(g), 2)
     expect.eq(first(g), Some(3))
     expect.eq(last(g), Some(4))
     expect.eq(first(make(3, 4)), Some(3))

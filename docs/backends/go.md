@@ -73,10 +73,10 @@ gets none of them, exactly like its runtime form.
 `lt test -t go --usage` uses that surface: the example calls `Greet(u)` and
 `NewUser(…)`, never `GreetImpl`/`UserImpl`, prints with `fmt.Println`, and writes
 plain `Option`/`Result` values with their typed tags
-(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). A value with no
-native spelling (a Float, a fixed array, or a test body that still uses a
-runtime helper) keeps `lt.Print`/`lt.Disp`, and only then does the example import
-`linguatungga/lt`.
+(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). A Float prints
+through the generated `linguatungga/gen/contract` package (`contract.DispFloat`),
+which forwards to `lt.Disp`; scalar `==`/`<` comparisons compile to native Go
+operators, so the example never imports `linguatungga/lt`.
 
 ## Test
 

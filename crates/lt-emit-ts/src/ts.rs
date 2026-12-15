@@ -330,6 +330,11 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
         // would shadow the module a later call still uses.
         reserved: (0..program.modules.len())
             .map(|id| usage_module_alias(program, id))
+            .chain(
+                ["contract", "console", "String", "BigInt", "Error"]
+                    .into_iter()
+                    .map(str::to_string),
+            )
             .collect(),
         used: BTreeSet::new(),
         tests_mode: true,
@@ -356,6 +361,14 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
             runtime_path(&module.name)
         ));
     }
+    if body.contains("contract.") {
+        let mut path = module_import_path(&module.name, "_lingua_contract");
+        // `./../x` is the same import as `../x`; keep the short spelling.
+        if path.starts_with("./../") {
+            path = path[2..].to_string();
+        }
+        out.push_str(&format!("import * as contract from \"{path}\";\n"));
+    }
     for id in &emitter.used {
         out.push_str(&format!(
             "import * as {} from \"{}\";\n",
@@ -376,8 +389,11 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
     let segments: Vec<&str> = program.names[module].split('/').collect();
     for depth in 1..=segments.len() {
         let candidate = camel(&segments[segments.len() - depth..].join("_"));
-        // `main` is the example's own entry point.
+        // `main` is the example's own entry point; `contract` is the contract
+        // module import, and `console` is the native print target.
         let taken = candidate == "main"
+            || candidate == "contract"
+            || candidate == "console"
             || program.names.iter().enumerate().any(|(other, name)| {
                 if other == module {
                     return false;
@@ -643,7 +659,10 @@ impl<'a> Emitter<'a> {
                 text
             }
             Ty::Set(inner) => format!("lt.LSet<{}>", self.type_ref(inner)),
-            Ty::Option(inner) => format!("lt.Opt<{}>", self.type_ref(inner)),
+            Ty::Option(inner) => {
+                let module = if self.usage_mode { "contract" } else { "lt" };
+                format!("{module}.Opt<{}>", self.type_ref(inner))
+            }
             Ty::Map(key, value) => {
                 format!("lt.LMap<{}, {}>", self.type_ref(key), self.type_ref(value))
             }
@@ -657,7 +676,12 @@ impl<'a> Emitter<'a> {
                 format!("({}) => {}", rendered.join(", "), self.type_ref(ret))
             }
             Ty::Result(ok, err) => {
-                format!("lt.Res<{}, {}>", self.type_ref(ok), self.type_ref(err))
+                let module = if self.usage_mode { "contract" } else { "lt" };
+                format!(
+                    "{module}.Res<{}, {}>",
+                    self.type_ref(ok),
+                    self.type_ref(err)
+                )
             }
             Ty::Handle(_) => "unknown".to_string(),
             Ty::Named(name, args) => {
@@ -1021,6 +1045,7 @@ impl<'a> Emitter<'a> {
         for param in &function.params {
             let name = self.declare(&param.name);
             let ty = self.type_ref(&param.ty);
+            self.vars.insert(param.name.clone(), param.ty.clone());
             params.push(format!("{name}: {ty}"));
         }
         let ret = self.return_type(&function.ret);
@@ -1332,10 +1357,18 @@ impl<'a> Emitter<'a> {
         }
 
         lines.push(format!("{pad}if (!{done}) {{"));
-        lines.push(format!("{}lt.unreachable();", indent(level + 1)));
+        // A usage example is its own program and has no runtime import for
+        // this, so it throws natively; a package routes through the runtime so a
+        // user type named `Error` cannot shadow it.
+        let boom = if self.usage_mode {
+            "throw new Error(\"unreachable\");"
+        } else {
+            "lt.unreachable();"
+        };
+        lines.push(format!("{}{boom}", indent(level + 1)));
         lines.push(format!("{pad}}}"));
         if matches!(tail, Tail::Return) {
-            lines.push(format!("{pad}lt.unreachable();"));
+            lines.push(format!("{pad}{boom}"));
         }
         lines
     }
@@ -1472,6 +1505,7 @@ impl<'a> Emitter<'a> {
                 for param in params {
                     let name = self.declare(&param.name);
                     let ty = self.type_ref(&param.ty);
+                    self.vars.insert(param.name.clone(), param.ty.clone());
                     rendered.push(format!("{name}: {ty}"));
                 }
                 let ret_ty = self.type_ref(ret);
@@ -1685,19 +1719,20 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                let module = if self.usage_mode { "contract" } else { "lt" };
                 let code = match target {
                     VariantRef::Option => {
                         if variant == "Some" {
-                            format!("lt.Some({})", rendered.join(", "))
+                            format!("{module}.Some({})", rendered.join(", "))
                         } else {
-                            "lt.None()".to_string()
+                            format!("{module}.None()")
                         }
                     }
                     VariantRef::Result => {
                         if variant == "Ok" {
-                            format!("lt.Ok({})", rendered.join(", "))
+                            format!("{module}.Ok({})", rendered.join(", "))
                         } else {
-                            format!("lt.Err({})", rendered.join(", "))
+                            format!("{module}.Err({})", rendered.join(", "))
                         }
                     }
                     VariantRef::Enum { module, name } => {
@@ -1808,6 +1843,9 @@ impl<'a> Emitter<'a> {
                     Some(ty) if self.has_to_string(&ty) => {
                         format!("console.log(String({}))", frag.code)
                     }
+                    Some(Ty::Float) if self.usage_mode => {
+                        format!("console.log(contract.dispF64({}))", frag.code)
+                    }
                     _ => format!("lt.print({})", frag.code),
                 };
                 Frag {
@@ -1819,6 +1857,9 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(value, level);
                 let code = match self.expr_ty(value) {
                     Some(ty) if self.has_to_string(&ty) => format!("String({})", frag.code),
+                    Some(Ty::Float) if self.usage_mode => {
+                        format!("contract.dispF64({})", frag.code)
+                    }
                     _ => format!("lt.disp({})", frag.code),
                 };
                 Frag {
@@ -1834,6 +1875,9 @@ impl<'a> Emitter<'a> {
                     prelude.extend(frag.prelude);
                     let shown = match self.expr_ty(inner) {
                         Some(ty) if self.has_to_string(&ty) => format!("String({})", frag.code),
+                        Some(Ty::Float) if self.usage_mode => {
+                            format!("contract.dispF64({})", frag.code)
+                        }
                         _ => format!("lt.disp({})", frag.code),
                     };
                     code.push_str(&format!(" + {shown}"));
@@ -1889,13 +1933,17 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Bin { op, lhs, rhs, ty } => {
+                // Comparisons report a Bool result; the numeric/string rules
+                // depend on the operand type instead.
+                let operand_ty = self.expr_ty(lhs);
                 if matches!(op, BinOp::And | BinOp::Or) {
                     let left = self.expr(lhs, level);
                     let right = self.expr(rhs, level + 1);
                     if right.prelude.is_empty() {
                         let mut prelude = left.prelude;
                         prelude.extend(right.prelude);
-                        let code = self.binary(*op, &left.code, &right.code, ty);
+                        let code =
+                            self.binary(*op, &left.code, &right.code, ty, operand_ty.as_ref());
                         return Frag { prelude, code };
                     }
                     let is_and = matches!(op, BinOp::And);
@@ -1922,10 +1970,20 @@ impl<'a> Emitter<'a> {
                 let right = self.expr(rhs, level);
                 let mut prelude = left.prelude;
                 prelude.extend(right.prelude);
-                let code = self.binary(*op, &left.code, &right.code, ty);
+                let code = self.binary(*op, &left.code, &right.code, ty, operand_ty.as_ref());
                 Frag { prelude, code }
             }
             IrExpr::Un { op, value, ty } => {
+                // A negative Int literal is folded at compile time, so it needs
+                // no runtime helper.
+                if matches!(op, UnOp::Neg) && matches!(ty, Ty::Int) {
+                    if let IrExpr::Int(literal) = value.as_ref() {
+                        return Frag {
+                            prelude: Vec::new(),
+                            code: format!("{}n", literal.wrapping_neg()),
+                        };
+                    }
+                }
                 let frag = self.expr(value, level);
                 let code = match (op, ty) {
                     (UnOp::Not, _) => format!("!({})", frag.code),
@@ -1940,7 +1998,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn binary(&mut self, op: BinOp, left: &str, right: &str, ty: &Ty) -> String {
+    fn binary(
+        &mut self,
+        op: BinOp,
+        left: &str,
+        right: &str,
+        ty: &Ty,
+        operand: Option<&Ty>,
+    ) -> String {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let symbol = match op {
@@ -1963,10 +2028,37 @@ impl<'a> Emitter<'a> {
                     format!("({left} {symbol} {right})")
                 }
             }
+            // A scalar compares natively: IEEE float rules (`NaN` unequal to
+            // itself) and exact Int/Bool/Str equality match LT. A string order
+            // still needs `order`, which compares code points instead of UTF-16
+            // code units, and a record compares structurally.
+            // A `boolean` cast keeps TypeScript from rejecting a literal
+            // comparison such as `true === false` as having no overlap.
+            BinOp::Eq if matches!(operand, Some(Ty::Bool)) => {
+                format!("((({left}) as boolean) === (({right}) as boolean))")
+            }
+            BinOp::Ne if matches!(operand, Some(Ty::Bool)) => {
+                format!("((({left}) as boolean) !== (({right}) as boolean))")
+            }
+            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Str | Ty::Float)) => {
+                format!("({left} === {right})")
+            }
+            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Str | Ty::Float)) => {
+                format!("({left} !== {right})")
+            }
             BinOp::Eq => format!("lt.eq({left}, {right})"),
             BinOp::Ne => format!("!lt.eq({left}, {right})"),
-            // `order` keeps `NaN` unordered and compares strings by code
-            // point; the raw operators compare UTF-16 code units.
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                if matches!(operand, Some(Ty::Int | Ty::Float)) =>
+            {
+                let symbol = match op {
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                format!("({left} {symbol} {right})")
+            }
             BinOp::Lt => format!("(lt.order({left}, {right}) < 0)"),
             BinOp::Le => format!("(lt.order({left}, {right}) <= 0)"),
             BinOp::Gt => format!("(lt.order({left}, {right}) > 0)"),

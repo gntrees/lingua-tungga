@@ -283,7 +283,9 @@ fn f(x: Int) -> Str {
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(module.contains("return lt.Disp(x)"), "{module}");
+    // A value with `fmt.Stringer` prints through it; the runtime `Disp` is
+    // still what the native `String` methods call.
+    assert!(module.contains("return fmt.Sprint(x)"), "{module}");
 }
 
 const GENERIC_ENUM: &str = r#"

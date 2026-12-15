@@ -281,7 +281,9 @@ fn f(x: Int) -> Str {
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a.py");
-    assert!(module.contains("return _lt.disp(x)"), "{module}");
+    // A value with a native spelling prints through `str`; the runtime `disp`
+    // is still what the generated `to_display` methods call.
+    assert!(module.contains("return str(x)"), "{module}");
 }
 
 #[test]

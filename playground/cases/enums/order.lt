@@ -5,7 +5,15 @@ package order {
     High
   }
 
+  fn sorted() -> List<Grade> {
+    [Grade.High, Grade.Low, Grade.Mid].sort()
+  }
+
+  export api fn sorted_text() -> Str {
+    sorted().map(fn(grade) => `${grade}`).join(",")
+  }
+
   test "sorts by declaration" {
-    expect.eq([Grade.High, Grade.Low, Grade.Mid].sort(), [Grade.Low, Grade.Mid, Grade.High])
+    expect.eq(sorted_text(), "Grade.Low,Grade.Mid,Grade.High")
   }
 }

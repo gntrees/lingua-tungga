@@ -542,6 +542,11 @@ impl<'a> Ctx<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Un { op, value, ty } => {
+                if matches!(op, UnOp::Neg) && matches!(ty, Ty::Int) {
+                    if let IrExpr::Int(literal) = value.as_ref() {
+                        return Frag::plain(int_literal(literal.wrapping_neg()));
+                    }
+                }
                 let frag = self.expr(value, level);
                 let code = match (op, ty) {
                     (UnOp::Not, _) => format!("(!({}))", frag.code),
@@ -638,6 +643,15 @@ impl<'a> Ctx<'a> {
                 }
             }
             IrExpr::Template { parts, exprs } => {
+                // A template without an interpolation is just its text.
+                if exprs.is_empty() {
+                    let text = parts.first().map(String::as_str).unwrap_or("");
+                    return Frag::plain(format!(
+                        "(lt_str){{ .ptr = {}, .bytes = {} }}",
+                        c_string(text),
+                        text.len()
+                    ));
+                }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
@@ -2794,8 +2808,7 @@ impl<'a> Ctx<'a> {
             BinOp::Eq | BinOp::Ne => {
                 let negate = matches!(op, BinOp::Ne);
                 let base = match ty {
-                    Ty::Int | Ty::Bool => format!("({left} == {right})"),
-                    Ty::Float => format!("lt_feq({left}, {right})"),
+                    Ty::Int | Ty::Bool | Ty::Float => format!("({left} == {right})"),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);

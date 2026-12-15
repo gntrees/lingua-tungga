@@ -7,6 +7,14 @@ package some_none {
     None
   }
 
+  export api fn one_is_some() -> Bool {
+    one().is_some()
+  }
+
+  export api fn nothing_is_none() -> Bool {
+    nothing().is_none()
+  }
+
   test "some equals some" {
     expect.eq(one(), Some(1))
   }
@@ -16,10 +24,10 @@ package some_none {
   }
 
   test "is some" {
-    expect.true(one().is_some())
+    expect.true(one_is_some())
   }
 
   test "is none" {
-    expect.true(nothing().is_none())
+    expect.true(nothing_is_none())
   }
 }

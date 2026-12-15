@@ -147,13 +147,7 @@ def disp(value: Any) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, float):
-        if math.isnan(value):
-            return "NaN"
-        if math.isinf(value):
-            return "Infinity" if value > 0 else "-Infinity"
-        if value.is_integer():
-            return f"{value:.1f}"
-        return repr(value)
+        return disp_f64(value)
     if isinstance(value, str):
         return value
     if value is None:
@@ -164,6 +158,16 @@ def disp(value: Any) -> str:
     if callable(display):
         return cast(str, display())
     return str(value)
+
+
+def disp_f64(value: float) -> str:
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "Infinity" if value > 0 else "-Infinity"
+    if value.is_integer():
+        return f"{value:.1f}"
+    return repr(value)
 
 
 def eq(a: Any, b: Any) -> bool:

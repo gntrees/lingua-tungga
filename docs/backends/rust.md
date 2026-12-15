@@ -54,11 +54,11 @@ function body can call ordinary Rust helpers and convert at the boundary
 instead of threading the ABI shape through unrelated code. Float display has no
 idiomatic spelling, so the crate root exposes `lt_disp_f64(value) -> String`.
 
-`lt test -t rs --usage` uses that surface: the example imports the contract crate
-(`use lingua_tungga_out::*;`) and prints with `println!`; `std::cmp::Ordering`,
-`std::collections::BTreeMap`, `lingua_tungga_out::lt::LtDisp`, and
-`lingua_tungga_out::lt::LtDict` are imported only when the example's body uses
-them.
+`lt test -t rs --usage` uses that surface: the example imports only the contract
+crate (`use lingua_tungga_out::*;`) and prints with `println!`; `std::cmp::Ordering`
+and `std::collections::BTreeMap` are imported only when the example's body uses
+them, and Float prints through the crate-root `lt_disp_f64`. No example imports
+the `lt` module or calls `lt_disp` directly.
 
 ## Runtime
 

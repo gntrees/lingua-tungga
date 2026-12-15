@@ -27,7 +27,7 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | package bindings | `export const name: T = …` (private: `_name`, not exported by `lt build`) |
 | `package` | one module file: `src/<package>.ts` |
 | receiver functions | remain module functions; `p.len()` is lowered to `len(p)` |
-| `Display` | `lt.disp(value)`; the owning package's `to_string` is called by `__lt_to_string`, and generated classes, enum values, runtime containers, and `Opt`/`Res` carry `toString()` so `String(value)` matches |
+| `Display` | `lt.disp(value)`; the owning package's `to_string` is called by `__lt_to_string`, and generated classes, enum values, runtime containers, and `Opt`/`Res` carry `toString()` so `String(value)` matches. A usage example imports `_lingua_contract.ts` (re-exporting `Opt`, `Res`, `Some`, `None`, `Ok`, `Err`, `dispF64`) instead of `_lingua_rt` |
 | `Eq` / `Ord` | `lt.eq(a, b)` / `lt.cmp(a, b)` |
 | `?` on `Result`/`Option` | `const t = …; if (t.tag === "err"/"none") return t;` |
 | template | concatenation `+ lt.disp(...)` |

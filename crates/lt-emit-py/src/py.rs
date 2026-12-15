@@ -331,6 +331,11 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     // would shadow the module a later call still uses.
     let reserved: BTreeSet<String> = (0..program.modules.len())
         .map(|id| usage_module_alias(program, id))
+        .chain(
+            ["contract", "print", "str", "builtins"]
+                .into_iter()
+                .map(str::to_string),
+        )
         .collect();
 
     let mut emitter = Emitter {
@@ -364,6 +369,9 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     }
     if body.contains("builtins.") {
         header.push_str("import builtins\n");
+    }
+    if body.contains("contract.") {
+        header.push_str("import gen.contract as contract\n");
     }
     if body.contains("_lt.") {
         header.push_str("import lt_runtime as _lt\n");
@@ -426,8 +434,10 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
     for depth in 1..=segments.len() {
         let candidate = snake(&segments[segments.len() - depth..].join("_"));
         // `main` is the example's entry point and `_lt` the runtime import.
+        // `contract` is the contract module import the example may use.
         let taken = candidate == "main"
             || candidate == RUNTIME_ALIAS
+            || candidate == "contract"
             || program.names.iter().enumerate().any(|(other, name)| {
                 if other == module {
                     return false;
@@ -616,6 +626,7 @@ impl<'a> Emitter<'a> {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
             Some(Ty::Array(..)) => format!("_lt.disp({code})"),
+            Some(Ty::Float) if self.usage_mode => format!("contract.disp_f64({code})"),
             Some(
                 Ty::Int
                 | Ty::Float
@@ -661,9 +672,17 @@ impl<'a> Emitter<'a> {
                     self.type_ref(ret)
                 )
             }
-            Ty::Option(inner) => format!("_lt.Opt[{}]", self.type_ref(inner)),
+            Ty::Option(inner) => {
+                let module = if self.usage_mode { "contract" } else { "_lt" };
+                format!("{module}.Opt[{}]", self.type_ref(inner))
+            }
             Ty::Result(ok, err) => {
-                format!("_lt.Res[{}, {}]", self.type_ref(ok), self.type_ref(err))
+                let module = if self.usage_mode { "contract" } else { "_lt" };
+                format!(
+                    "{module}.Res[{}, {}]",
+                    self.type_ref(ok),
+                    self.type_ref(err)
+                )
             }
             Ty::Handle(_) => "object".to_string(),
             Ty::Named(name, _) => {
@@ -998,6 +1017,7 @@ impl<'a> Emitter<'a> {
         self.declared.clear();
         for param in &function.params {
             self.declared.insert(member(&param.name));
+            self.vars.insert(param.name.clone(), param.ty.clone());
         }
         let lines = self.block_lines(&function.body, 1, &tail);
         if lines.is_empty() {
@@ -1537,6 +1557,9 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::Lambda { params, ret, body } => {
                 let name = self.temp("lambda");
+                for param in params {
+                    self.vars.insert(param.name.clone(), param.ty.clone());
+                }
                 let param_names: Vec<String> =
                     params.iter().map(|param| member(&param.name)).collect();
                 let rendered: Vec<String> = params
@@ -1770,19 +1793,25 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                let module = if self.usage_mode { "contract" } else { "_lt" };
+                let (some, none, ok, err) = if self.usage_mode {
+                    ("some", "none", "ok", "err")
+                } else {
+                    ("Some", "None_", "Ok", "Err")
+                };
                 let code = match target {
                     VariantRef::Option => {
                         if variant == "Some" {
-                            format!("_lt.Some({})", rendered.join(", "))
+                            format!("{module}.{some}({})", rendered.join(", "))
                         } else {
-                            "_lt.None_()".to_string()
+                            format!("{module}.{none}()")
                         }
                     }
                     VariantRef::Result => {
                         if variant == "Ok" {
-                            format!("_lt.Ok({})", rendered.join(", "))
+                            format!("{module}.{ok}({})", rendered.join(", "))
                         } else {
-                            format!("_lt.Err({})", rendered.join(", "))
+                            format!("{module}.{err}({})", rendered.join(", "))
                         }
                     }
                     VariantRef::Enum { module, name } => {
@@ -1895,6 +1924,9 @@ impl<'a> Emitter<'a> {
                 // goes in as is; a bool must still render as `true`/`false`.
                 let code = match self.expr_ty(value) {
                     Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
+                    Some(Ty::Float) if self.usage_mode => {
+                        format!("print(contract.disp_f64({}))", frag.code)
+                    }
                     Some(Ty::Array(..)) | Some(Ty::Unit) | Some(Ty::Fn(..))
                     | Some(Ty::FnPtr(..)) | Some(Ty::Handle(_)) | Some(Ty::Generic(_))
                     | Some(Ty::Var(_)) | Some(Ty::Error) | None => {
@@ -1991,13 +2023,17 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Bin { op, lhs, rhs, ty } => {
+                // Comparisons report a Bool result; the scalar rule depends on
+                // the operand type.
+                let operand_ty = self.expr_ty(lhs);
                 if matches!(op, BinOp::And | BinOp::Or) {
                     let left = self.expr(lhs, level);
                     let right = self.expr(rhs, level + 1);
                     if right.prelude.is_empty() {
                         let mut prelude = left.prelude;
                         prelude.extend(right.prelude);
-                        let code = self.binary(*op, &left.code, &right.code, ty);
+                        let code =
+                            self.binary(*op, &left.code, &right.code, ty, operand_ty.as_ref());
                         return Frag { prelude, code };
                     }
                     let is_and = matches!(op, BinOp::And);
@@ -2023,10 +2059,19 @@ impl<'a> Emitter<'a> {
                 let right = self.expr(rhs, level);
                 let mut prelude = left.prelude;
                 prelude.extend(right.prelude);
-                let code = self.binary(*op, &left.code, &right.code, ty);
+                let code = self.binary(*op, &left.code, &right.code, ty, operand_ty.as_ref());
                 Frag { prelude, code }
             }
             IrExpr::Un { op, value, ty } => {
+                // A negative Int literal is folded at compile time.
+                if matches!(op, UnOp::Neg) && matches!(ty, Ty::Int) {
+                    if let IrExpr::Int(literal) = value.as_ref() {
+                        return Frag {
+                            prelude: Vec::new(),
+                            code: literal.wrapping_neg().to_string(),
+                        };
+                    }
+                }
                 let frag = self.expr(value, level);
                 let code = match (op, ty) {
                     (UnOp::Not, _) => format!("(not ({}))", frag.code),
@@ -2041,7 +2086,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn binary(&mut self, op: BinOp, left: &str, right: &str, ty: &Ty) -> String {
+    fn binary(
+        &mut self,
+        op: BinOp,
+        left: &str,
+        right: &str,
+        ty: &Ty,
+        operand: Option<&Ty>,
+    ) -> String {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 let symbol = match op {
@@ -2069,6 +2121,14 @@ impl<'a> Emitter<'a> {
                 } else {
                     format!("({left} {symbol} {right})")
                 }
+            }
+            // A scalar compares natively; only a record/container needs the
+            // structural `eq` (IEEE float rules match Python's own `==`).
+            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Float)) => {
+                format!("({left} == {right})")
+            }
+            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Float)) => {
+                format!("({left} != {right})")
             }
             BinOp::Eq => format!("_lt.eq({left}, {right})"),
             BinOp::Ne => format!("(not _lt.eq({left}, {right}))"),
