@@ -58,7 +58,10 @@ idiomatic spelling, so the crate root exposes `lt_disp_f64(value) -> String`.
 crate (`use lingua_tungga_out::*;`) and prints with `println!`; `std::cmp::Ordering`
 and `std::collections::BTreeMap` are imported only when the example's body uses
 them, and Float prints through the crate-root `lt_disp_f64`. No example imports
-the `lt` module or calls `lt_disp` directly.
+the `lt` module or calls `lt_disp` directly. The example carries no crate-level
+`#![allow(…)]` header: it compiles without warnings, using `let` unless the
+binding is reassigned and passing binary/unary expressions as unparenthesized
+arguments.
 
 ## Runtime
 

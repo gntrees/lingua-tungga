@@ -29,11 +29,13 @@ fn fixture(root: &Path) {
         r##"
 [[feature]]
 id = "demo/run"
+group = "basic"
 title = "Runnable cases"
 spec = "#1"
 
 [[feature]]
 id = "demo/diag"
+group = "debugging"
 title = "Error cases"
 spec = "#15"
 "##,
@@ -119,6 +121,7 @@ fn writes_a_corpus_from_cases() {
         .find(|feature| feature["id"] == "demo/run")
         .unwrap();
     assert_eq!(feature["cases"][0], "demo/ok");
+    assert_eq!(feature["group"], "basic");
 }
 
 #[test]
@@ -209,11 +212,24 @@ fn refuses_features_without_cases() {
     write(
         &root,
         "features.toml",
-        "[[feature]]\nid = \"demo/run\"\ntitle = \"ada\"\n\n[[feature]]\nid = \"demo/diag\"\ntitle = \"ada juga\"\n\n[[feature]]\nid = \"demo/missing\"\ntitle = \"tidak ada\"\n",
+        "[[feature]]\nid = \"demo/run\"\ngroup = \"basic\"\ntitle = \"ada\"\n\n[[feature]]\nid = \"demo/diag\"\ngroup = \"debugging\"\ntitle = \"ada juga\"\n\n[[feature]]\nid = \"demo/missing\"\ngroup = \"advanced\"\ntitle = \"tidak ada\"\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("without a case"), "{error}");
     assert!(error.contains("demo/missing"), "{error}");
+}
+
+#[test]
+fn rejects_features_with_an_unknown_group() {
+    let root = temp_root("group");
+    fixture(&root);
+    write(
+        &root,
+        "features.toml",
+        "[[feature]]\nid = \"demo/run\"\ngroup = \"expert\"\ntitle = \"ada\"\n\n[[feature]]\nid = \"demo/diag\"\ngroup = \"debugging\"\ntitle = \"ada juga\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("invalid group `expert`"), "{error}");
 }
 
 #[test]

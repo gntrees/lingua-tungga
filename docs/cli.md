@@ -162,6 +162,13 @@ the full five-target state. The site compiles sources itself with `lt-wasm`, so 
 corpus carries no generated code. Usage examples appear under `usage/<target>/` and
 `examples/`, outside the `[build] out` tree.
 
+Each `[[feature]]` in `playground/features.toml` declares a `group` — `basic`
+(core values, operators, bindings, functions, classes, enums, control flow),
+`advanced` (collections, generics, closures, imports, JSON/JSX, `api` contracts),
+or `debugging` (diagnostics and test assertions). The playground tree shows these
+three sections with the feature folders inside them; a missing or unknown group
+is an error.
+
 In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
 displayed output root, and `[dependencies]` resolves `path` entries from the same file
 set. Git dependencies stay offline-only.

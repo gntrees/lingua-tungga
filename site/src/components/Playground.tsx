@@ -173,8 +173,12 @@ function FileTree(props: {
   );
 }
 
+type CaseFolder = CorpusFeature & { items: CorpusCase[] };
+
+type CaseSection = { id: string; title: string; folders: CaseFolder[] };
+
 function CaseTree(props: {
-  groups: Array<CorpusFeature & { items: CorpusCase[] }>;
+  sections: CaseSection[];
   active: string;
   targets: string[];
   onPick: (id: string) => void;
@@ -183,54 +187,76 @@ function CaseTree(props: {
   const toggle = (id: string) => setClosed({ ...closed(), [id]: !closed()[id] });
   return (
     <div class="file-tree case-tree" role="tree">
-      <For each={props.groups}>
-        {(group) => (
-          <div class="tree-folder">
-            <button
-              type="button"
-              class="tree-row tree-folder-row"
-              aria-expanded={closed()[group.id] ? "false" : "true"}
-              onClick={() => toggle(group.id)}
-            >
-              <span class="tree-caret">{closed()[group.id] ? "▸" : "▾"}</span>
-              <span class="tree-name">{group.title}</span>
-              <Show when={group.spec}>
-                <span class="catalog-spec">{group.spec}</span>
+      <For each={props.sections}>
+        {(section) => {
+          const sectionKey = `section:${section.id}`;
+          return (
+            <div class="tree-folder">
+              <button
+                type="button"
+                class="tree-row tree-folder-row"
+                aria-expanded={closed()[sectionKey] ? "false" : "true"}
+                onClick={() => toggle(sectionKey)}
+              >
+                <span class="tree-caret">{closed()[sectionKey] ? "▸" : "▾"}</span>
+                <span class="tree-name">{section.title}</span>
+              </button>
+              <Show when={!closed()[sectionKey]}>
+                <div class="tree-children">
+                  <For each={section.folders}>
+                    {(group) => (
+                      <div class="tree-folder">
+                        <button
+                          type="button"
+                          class="tree-row tree-folder-row"
+                          aria-expanded={closed()[group.id] ? "false" : "true"}
+                          onClick={() => toggle(group.id)}
+                        >
+                          <span class="tree-caret">{closed()[group.id] ? "▸" : "▾"}</span>
+                          <span class="tree-name">{group.title}</span>
+                          <Show when={group.spec}>
+                            <span class="catalog-spec">{group.spec}</span>
+                          </Show>
+                        </button>
+                        <Show when={!closed()[group.id]}>
+                          <div class="tree-children">
+                            <For each={group.items}>
+                              {(item) => (
+                                <button
+                                  type="button"
+                                  class={"tree-row tree-file case-row" + (props.active === item.id ? " active" : "")}
+                                  title={item.why || item.id}
+                                  onClick={() => props.onPick(item.id)}
+                                >
+                                  <Show
+                                    when={item.kind !== "diagnostic"}
+                                    fallback={<span class="case-dot diag" title="diagnostic" />}
+                                  >
+                                    <span class="case-dots">
+                                      <For each={props.targets}>
+                                        {(which) => (
+                                          <span
+                                            class={"case-dot " + statusOf(item, which)}
+                                            title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
+                                          />
+                                        )}
+                                      </For>
+                                    </span>
+                                  </Show>
+                                  <span class="tree-name">{item.title}</span>
+                                </button>
+                              )}
+                            </For>
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </For>
+                </div>
               </Show>
-            </button>
-            <Show when={!closed()[group.id]}>
-              <div class="tree-children">
-                <For each={group.items}>
-                  {(item) => (
-                    <button
-                      type="button"
-                      class={"tree-row tree-file case-row" + (props.active === item.id ? " active" : "")}
-                      title={item.why || item.id}
-                      onClick={() => props.onPick(item.id)}
-                    >
-                      <Show
-                        when={item.kind !== "diagnostic"}
-                        fallback={<span class="case-dot diag" title="diagnostic" />}
-                      >
-                        <span class="case-dots">
-                          <For each={props.targets}>
-                            {(which) => (
-                              <span
-                                class={"case-dot " + statusOf(item, which)}
-                                title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
-                              />
-                            )}
-                          </For>
-                        </span>
-                      </Show>
-                      <span class="tree-name">{item.title}</span>
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-          </div>
-        )}
+            </div>
+          );
+        }}
       </For>
     </div>
   );
@@ -350,12 +376,17 @@ export default function Playground() {
     return corpus()?.cases.find((item) => item.id === caseId());
   }
 
-  function visibleFeatures() {
+  function visibleSections(): CaseSection[] {
     const all = corpus();
     if (!all) return [];
     const needle = query().trim().toLowerCase();
     const byId = new Map(all.cases.map((item) => [item.id, item]));
-    const groups: Array<CorpusFeature & { items: CorpusCase[] }> = [];
+    const sections: CaseSection[] = [
+      { id: "basic", title: "Basic", folders: [] },
+      { id: "advanced", title: "Advanced", folders: [] },
+      { id: "debugging", title: "Debugging", folders: [] },
+    ];
+    const byGroup = new Map(sections.map((section) => [section.id, section]));
     for (const feature of all.features) {
       const items = feature.cases
         .map((id) => byId.get(id))
@@ -366,9 +397,11 @@ export default function Playground() {
             value.toLowerCase().includes(needle),
           );
         });
-      if (items.length) groups.push({ ...feature, items });
+      if (!items.length) continue;
+      const section = byGroup.get(feature.group) ?? byGroup.get("advanced")!;
+      section.folders.push({ ...feature, items });
     }
-    return groups;
+    return sections.filter((section) => section.folders.length > 0);
   }
 
   function currentResult() {
@@ -793,12 +826,12 @@ export default function Playground() {
               fallback={<p class="tree-empty">loading cases…</p>}
             >
               <CaseTree
-                groups={visibleFeatures()}
+                sections={visibleSections()}
                 active={caseId()}
                 targets={recordedTargets()}
                 onPick={selectCase}
               />
-              <Show when={!visibleFeatures().length}>
+              <Show when={!visibleSections().length}>
                 <p class="tree-empty">No case matches that search.</p>
               </Show>
             </Show>

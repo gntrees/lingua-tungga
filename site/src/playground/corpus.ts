@@ -22,6 +22,7 @@ export type CorpusCase = {
 
 export type CorpusFeature = {
   id: string;
+  group: "basic" | "advanced" | "debugging" | string;
   title: string;
   spec: string;
   cases: string[];

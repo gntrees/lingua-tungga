@@ -19,6 +19,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Deserialize)]
 pub struct Feature {
     pub id: String,
+    /// Tree section: `basic`, `advanced`, or `debugging`.
+    pub group: String,
     pub title: String,
     #[serde(default)]
     pub spec: String,
@@ -65,6 +67,7 @@ pub struct Case {
 #[derive(Debug, Clone, Serialize)]
 struct FeatureOutput {
     id: String,
+    group: String,
     title: String,
     spec: String,
     cases: Vec<String>,
@@ -244,11 +247,21 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         }
     }
 
+    for feature in &feature_file.feature {
+        if !["basic", "advanced", "debugging"].contains(&feature.group.as_str()) {
+            return Err(format!(
+                "feature `{}` has invalid group `{}`; expected basic, advanced, or debugging",
+                feature.id, feature.group
+            ));
+        }
+    }
+
     let features: Vec<FeatureOutput> = feature_file
         .feature
         .iter()
         .map(|feature| FeatureOutput {
             id: feature.id.clone(),
+            group: feature.group.clone(),
             title: feature.title.clone(),
             spec: feature.spec.clone(),
             cases: cases

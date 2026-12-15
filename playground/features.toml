@@ -1,426 +1,518 @@
 # Features that must be covered by at least one playground case.
+#
+# `group` places the feature's cases in the playground tree:
+#   basic      — core language: values, operators, bindings, functions, classes,
+#                enums, control flow, basic strings/templates, Option/Result basics
+#   advanced   — collections, generics, closures, imports/modules, json/jsx,
+#                api contracts, math/ordering
+#   debugging  — diagnostics and test assertions
 
 [[feature]]
 id = "types/int"
+group = "basic"
 title = "Int is i64 with wrapping"
 spec = "#5.1"
 
 [[feature]]
 id = "types/float"
+group = "basic"
 title = "Float follows IEEE-754"
 spec = "#5.1"
 
 [[feature]]
 id = "types/string"
+group = "basic"
 title = "Str counts code points"
 spec = "#5.1"
 
 [[feature]]
 id = "types/bool"
+group = "basic"
 title = "Bool is strictly true/false"
 spec = "#5.1"
 
 [[feature]]
 id = "types/fixed-array"
+group = "advanced"
 title = "Fixed-size arrays carry their length"
 spec = "#5.2a"
 
 [[feature]]
 id = "types/embed"
+group = "advanced"
 title = "Embed widens one struct into another"
 spec = "#5.4a"
 
 [[feature]]
 id = "ops/division"
+group = "basic"
 title = "Int division truncates toward zero"
 spec = "#8"
 
 [[feature]]
 id = "ops/remainder"
+group = "basic"
 title = "Remainder sign follows the dividend"
 spec = "#8"
 
 [[feature]]
 id = "ops/precedence"
+group = "basic"
 title = "Operator precedence"
 spec = "#7"
 
 [[feature]]
 id = "ops/logic"
+group = "basic"
 title = "Short-circuit && and ||"
 spec = "#8"
 
 [[feature]]
 id = "functions/export-fn"
+group = "basic"
 title = "Exported functions are the module API"
 spec = "#6.3"
 
 [[feature]]
 id = "functions/receiver"
+group = "basic"
 title = "Receiver calls bind the first argument"
 spec = "#6.3"
 
 [[feature]]
 id = "functions/lambda"
+group = "advanced"
 title = "Lambdas are ordinary values"
 spec = "#7"
 
 [[feature]]
 id = "functions/mutual"
+group = "basic"
 title = "Functions can call each other"
 spec = "#6.3"
 
 [[feature]]
 id = "functions/generic"
+group = "advanced"
 title = "Generic functions infer type arguments"
 spec = "#5.5"
 
 [[feature]]
 id = "bindings/export-let"
+group = "basic"
 title = "Exported package bindings"
 spec = "#6.5"
 
 [[feature]]
 id = "bindings/local-let"
+group = "basic"
 title = "Local let and let mut"
 spec = "#7"
 
 [[feature]]
 id = "classes/named-args"
+group = "basic"
 title = "Construction with named arguments"
 spec = "#6.1"
 
 [[feature]]
 id = "classes/static"
+group = "basic"
 title = "Functions without a receiver are static"
 spec = "#6.1"
 
 [[feature]]
 id = "classes/equality"
+group = "basic"
 title = "Structural equality"
 spec = "#10"
 
 [[feature]]
 id = "classes/ord"
+group = "basic"
 title = "Ordering follows field order"
 spec = "#10"
 
 [[feature]]
 id = "classes/display"
+group = "basic"
 title = "Structural display"
 spec = "#10"
 
 [[feature]]
 id = "enums/payload"
+group = "basic"
 title = "Variants carry typed payloads"
 spec = "#6.2"
 
 [[feature]]
 id = "enums/exhaustive"
+group = "basic"
 title = "match must be exhaustive"
 spec = "#7"
 
 [[feature]]
 id = "enums/order"
+group = "basic"
 title = "Enum ordering follows declaration"
 spec = "#10"
 
 [[feature]]
 id = "enums/generic"
+group = "advanced"
 title = "Generic enums"
 spec = "#6.2"
 
 [[feature]]
 id = "api/struct"
+group = "advanced"
 title = "api structs are the contract shape"
 spec = "#6.7"
 
 [[feature]]
 id = "api/function-pointer"
+group = "advanced"
 title = "Runtime-free function pointers"
 spec = "#6.7"
 
 [[feature]]
 id = "api/fixed-array"
+group = "advanced"
 title = "Fixed arrays cross the contract"
 spec = "#5.2a"
 
 [[feature]]
 id = "generics/inference"
+group = "advanced"
 title = "Generic type inference"
 spec = "#5.5"
 
 [[feature]]
 id = "generics/nested"
+group = "advanced"
 title = "Nested generics"
 spec = "#5.5"
 
 [[feature]]
 id = "option/some-none"
+group = "basic"
 title = "Option replaces null"
 spec = "#5.3"
 
 [[feature]]
 id = "option/map"
+group = "advanced"
 title = "Option.map"
 spec = "#17"
 
 [[feature]]
 id = "option/and-then"
+group = "advanced"
 title = "Option.and_then"
 spec = "#17"
 
 [[feature]]
 id = "option/unwrap"
+group = "basic"
 title = "unwrap and unwrap_or"
 spec = "#17"
 
 [[feature]]
 id = "result/ok-err"
+group = "basic"
 title = "Result as a value"
 spec = "#5.3"
 
 [[feature]]
 id = "result/question"
+group = "basic"
 title = "The ? operator"
 spec = "#9"
 
 [[feature]]
 id = "result/map-err"
+group = "advanced"
 title = "Result.map and map_err"
 spec = "#17"
 
 [[feature]]
 id = "collections/list-transform"
+group = "advanced"
 title = "List map and filter"
 spec = "#17"
 
 [[feature]]
 id = "collections/list-query"
+group = "advanced"
 title = "List queries"
 spec = "#17"
 
 [[feature]]
 id = "collections/list-sort"
+group = "advanced"
 title = "List sort and reverse"
 spec = "#17"
 
 [[feature]]
 id = "collections/list-fold"
+group = "advanced"
 title = "List fold"
 spec = "#17"
 
 [[feature]]
 id = "collections/map"
+group = "advanced"
 title = "Immutable ordered Map"
 spec = "#5.2"
 
 [[feature]]
 id = "functions/first-class"
+group = "advanced"
 title = "Functions are first-class values"
 spec = "#6.3"
 
 [[feature]]
 id = "control/loops"
+group = "basic"
 title = "break, continue, and `for` over keys"
 spec = "#8"
 
 [[feature]]
 id = "types/nested-match"
+group = "advanced"
 title = "Nested patterns"
 spec = "#8"
 
 [[feature]]
 id = "collections/index"
+group = "advanced"
 title = "Indexing returns Option"
 spec = "#5.2"
 
 [[feature]]
 id = "types/json"
+group = "advanced"
 title = "JSON parses into Value"
 spec = "#5.2"
 
 [[feature]]
 id = "modules/qualified"
+group = "advanced"
 title = "Qualified variants and JSX tags"
 spec = "#7"
 
 [[feature]]
 id = "collections/dict"
+group = "advanced"
 title = "Dict keeps string keys in insertion order"
 spec = "#5.2"
 
 [[feature]]
 id = "collections/set"
+group = "advanced"
 title = "Set without duplicates"
 spec = "#5.2"
 
 [[feature]]
 id = "strings/split"
+group = "basic"
 title = "split and join"
 spec = "#17"
 
 [[feature]]
 id = "strings/replace"
+group = "advanced"
 title = "replace and slice"
 spec = "#17"
 
 [[feature]]
 id = "strings/trim"
+group = "basic"
 title = "trim and case changes"
 spec = "#17"
 
 [[feature]]
 id = "strings/parse"
+group = "advanced"
 title = "parse_int and parse_float"
 spec = "#17"
 
 [[feature]]
 id = "strings/indent"
+group = "basic"
 title = "trim_indent"
 spec = "#17"
 
 [[feature]]
 id = "strings/predicates"
+group = "basic"
 title = "Predicates and chars"
 spec = "#17"
 
 [[feature]]
 id = "template/basic"
+group = "basic"
 title = "Template interpolation"
 spec = "#11"
 
 [[feature]]
 id = "template/escape"
+group = "basic"
 title = "Template escapes"
 spec = "#11"
 
 [[feature]]
 id = "template/multiline"
+group = "basic"
 title = "Multiline templates are verbatim"
 spec = "#11"
 
 [[feature]]
 id = "template/tagged"
+group = "advanced"
 title = "Tagged templates"
 spec = "#11"
 
 [[feature]]
 id = "jsx/tree"
+group = "advanced"
 title = "JSX builds a typed tree"
 spec = "#12"
 
 [[feature]]
 id = "diagnostics/strict"
+group = "debugging"
 title = "Errors that must be rejected"
 spec = "#15"
 
 [[feature]]
 id = "imports/qualified"
+group = "advanced"
 title = "A qualifier reaches every export"
 spec = "#13"
 
 [[feature]]
 id = "imports/destructuring"
+group = "advanced"
 title = "Destructuring imports names directly"
 spec = "#13"
 
 [[feature]]
 id = "imports/grouped"
+group = "advanced"
 title = "One `import ( … )` block holds many packages"
 spec = "#13"
 
 [[feature]]
 id = "imports/aliases"
+group = "advanced"
 title = "Aliases rename qualifiers and names"
 spec = "#13"
 
 [[feature]]
 id = "imports/reexport"
+group = "advanced"
 title = "A facade re-exports another package"
 spec = "#13"
 
 [[feature]]
 id = "api/handle"
+group = "advanced"
 title = "Opaque handles stay at the boundary"
 spec = "#6.7"
 
 [[feature]]
 id = "bindings/destructuring"
+group = "basic"
 title = "Struct patterns bind fields at let"
 spec = "#7"
 
 [[feature]]
 id = "functions/capture"
+group = "advanced"
 title = "Lambdas capture values when created"
 spec = "#5.4b"
 
 [[feature]]
 id = "types/guards"
+group = "basic"
 title = "A guard refines a match arm"
 spec = "#7"
 
 [[feature]]
 id = "types/alternatives"
+group = "basic"
 title = "Alternatives share one match arm"
 spec = "#7"
 
 [[feature]]
 id = "collections/list-api"
+group = "advanced"
 title = "push, pop, any, all, and concat"
 spec = "#17"
 
 [[feature]]
 id = "collections/list-pairs"
+group = "advanced"
 title = "enumerate and zip build pairs"
 spec = "#17"
 
 [[feature]]
 id = "collections/map-api"
+group = "advanced"
 title = "Map keys, values, entries, and removal"
 spec = "#17"
 
 [[feature]]
 id = "collections/set-ops"
+group = "advanced"
 title = "Set union, intersect, and difference"
 spec = "#17"
 
 [[feature]]
 id = "math/calls"
+group = "advanced"
 title = "math functions stay Float"
 spec = "#17"
 
 [[feature]]
 id = "ord/cmp"
+group = "advanced"
 title = "ord.cmp returns Ordering"
 spec = "#17"
 
 [[feature]]
 id = "option/predicates"
+group = "advanced"
 title = "is_some and is_none"
 spec = "#17"
 
 [[feature]]
 id = "result/and-then"
+group = "advanced"
 title = "Result.and_then chains fallible steps"
 spec = "#17"
 
 [[feature]]
 id = "json/pretty"
+group = "advanced"
 title = "json.pretty formats with an indent"
 spec = "#17"
 
 [[feature]]
 id = "classes/to-string"
+group = "basic"
 title = "A user to_string overrides Display"
 spec = "#10"
 
 [[feature]]
 id = "control/while"
+group = "basic"
 title = "while re-evaluates its condition"
 spec = "#7"
 
 [[feature]]
 id = "tests/expect"
+group = "debugging"
 title = "The four expectation forms"
 spec = "#14"

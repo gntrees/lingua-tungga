@@ -16,6 +16,16 @@
 
 ### Changed
 
+- **Usage examples carry no scaffolding.** C emits its local `print_text` helper
+  only when the example calls it; Rust drops the `#![allow(…)]` header (examples
+  compile warning-free, using `let` only when a binding is reassigned and no
+  redundant parentheses around call arguments); Python usage examples drop
+  `from __future__ import annotations` (generated modules keep it).
+
+- **The playground tree has three sections.** `features.toml` gives every feature a
+  `group` — `basic`, `advanced`, or `debugging` — and the site groups its feature
+  folders under those headings. `lt playground` rejects a missing or unknown group.
+
 - **Usage examples import no runtime module.** TypeScript and Python expose the
   contract `Option`/`Result` types through a generated `_lingua_contract.ts` /
   `gen.contract` module, Go through `gen/contract` (`DispFloat`), and Rust only
