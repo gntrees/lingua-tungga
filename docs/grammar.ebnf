@@ -1,5 +1,5 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v2.3
+   Lingua Tungga — Grammar v3.0
    Scope: v2 — `class` removed, replaced by `package` + `struct` + receiver
    functions. See docs/v2-decisions.md for the rationale of each decision.
    Import v4 amendment (0.9.0): several packages per file, imports scoped to a
@@ -155,7 +155,7 @@ ArgList        = NamedArg , { "," , NamedArg }
 
 NamedArg       = Identifier , ":" , Expr ;    (* only valid in struct construction / JSX *)
 
-Primary        = IntLit | FloatLit | StringLit | BoolLit
+Primary        = IntLit | StringLit | BoolLit
                | "None"
                | Identifier , [ Generics ]      (* variable / type reference *)
                | ListLit
@@ -210,10 +210,7 @@ JsxText        = { Character - ( "<" | "{" ) } ;
 
 Identifier     = letter , { letter | digit | "_" } ;
 
-IntLit         = digit , { digit | "_" } ;
-
-FloatLit       = digit , { digit | "_" } , "." , digit , { digit | "_" } ,
-                 [ ( "e" | "E" ) , [ "+" | "-" ] , digit , { digit } ] ;
+IntLit         = digit , { digit | "_" } ;   (* decimal literals like `1.0` are rejected: Float was removed *)
 
 BoolLit        = "true" | "false" ;
 

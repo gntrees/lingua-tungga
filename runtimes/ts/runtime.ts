@@ -46,35 +46,9 @@ export function print(value: unknown): void {
   console.log(disp(value));
 }
 
-/// LT display for a Float, shared with the contract module so an example
-/// without the runtime import still prints floats the same way.
-export function dispF64(value: number): string {
-  return floatText(value);
-}
-
-/// Shortest round-tripping text, matching the Go/Python runtimes: integral
-/// values keep one decimal place and never switch to exponent notation; other
-/// values use exponent form below 1e-4 with a two-digit exponent.
-function floatText(value: number): string {
-  if (Number.isNaN(value)) return "NaN";
-  if (value === Infinity) return "Infinity";
-  if (value === -Infinity) return "-Infinity";
-  if (Object.is(value, -0)) return "-0.0";
-  if (Number.isInteger(value)) return `${BigInt(value).toString()}.0`;
-  if (Math.abs(value) < 1e-4) return normalizeExponent(value.toExponential());
-  return String(value);
-}
-
-function normalizeExponent(text: string): string {
-  return text.replace(/e([+-]?)(\d+)$/, (_match, sign: string, digits: string) => {
-    return `e${sign}${digits.padStart(2, "0")}`;
-  });
-}
-
 export function disp(value: unknown): string {
   if (typeof value === "bigint") return value.toString();
   if (typeof value === "string") return value;
-  if (typeof value === "number") return floatText(value);
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value === null || value === undefined) return "None";
   if (Array.isArray(value)) return `Array(${value.map(disp).join(", ")})`;
@@ -133,7 +107,6 @@ export function cmp(a: unknown, b: unknown): number {
     }
   }
   if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : a > b ? 1 : 0;
-  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
   if (typeof a === "string" && typeof b === "string") return strCmp(a, b);
   if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
   if (Array.isArray(a) && Array.isArray(b)) return compareItems(a, b);
@@ -142,18 +115,10 @@ export function cmp(a: unknown, b: unknown): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-/// Ordering-operator helper. Strings compare by code point and `NaN` stays
-/// unordered, so `NaN < x`, `NaN > x`, `NaN <= x`, `NaN >= x` are all false.
+/// Ordering-operator helper for the orderable scalars (`Int` and `Str`).
 export function order(a: unknown, b: unknown): number {
   if (typeof a === "string" && typeof b === "string") return strCmp(a, b);
-  if (
-    (typeof a === "number" && Number.isNaN(a)) ||
-    (typeof b === "number" && Number.isNaN(b))
-  ) {
-    return Number.NaN;
-  }
   if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : a > b ? 1 : 0;
-  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
   return 0;
 }
 
@@ -200,17 +165,6 @@ export function intOf(value: number): bigint {
 export function unreachable(): never {
   throw new Error("unreachable");
 }
-
-// --- math ------------------------------------------------------------------
-export const mathPi: number = Math.PI;
-export const mathAbs = (value: number): number => Math.abs(value);
-export const mathMin = (left: number, right: number): number => Math.min(left, right);
-export const mathMax = (left: number, right: number): number => Math.max(left, right);
-export const mathFloor = (value: number): number => Math.floor(value);
-export const mathCeil = (value: number): number => Math.ceil(value);
-export const mathRound = (value: number): number => Math.round(value);
-export const mathSqrt = (value: number): number => Math.sqrt(value);
-export const mathPow = (left: number, right: number): number => Math.pow(left, right);
 
 // --- Option ----------------------------------------------------------------
 const noneDisplay = (value: any): string =>
@@ -361,21 +315,6 @@ export function strParseInt(value: string): Opt<bigint> {
   // Go's ParseInt and Python's range check both reject values outside i64.
   if (parsed < -(1n << 63n) || parsed > (1n << 63n) - 1n) return None<bigint>();
   return Some(parsed);
-}
-
-/// Decimal (with Go-style digit separators), `inf`/`infinity`, or `nan`;
-/// `Number` also accepts `0x`/`0b`/`0o` forms, which Go and Python reject.
-const DECIMAL_FLOAT = /^[+-]?(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?$/;
-
-export function strParseFloat(value: string): Opt<number> {
-  const trimmed = value.trim();
-  if (trimmed === "") return None<number>();
-  if (/^[+-]?(?:inf(?:inity)?|nan)$/i.test(trimmed)) {
-    if (/nan/i.test(trimmed)) return Some(Number.NaN);
-    return Some(trimmed.startsWith("-") ? -Infinity : Infinity);
-  }
-  if (!DECIMAL_FLOAT.test(trimmed)) return None<number>();
-  return Some(Number(trimmed.replace(/_/g, "")));
 }
 
 export const strSplit = (value: string, separator: string): LList<string> =>
@@ -586,8 +525,8 @@ export class LMap<K, V> {
   }
 
   get(key: K): Opt<V> {
-    // `cmp` is total for ordinary keys; verify with `eq` so a pathological key
-    // (NaN) falls back to the old linear behaviour instead of guessing.
+    // `cmp` is total for ordinary keys; verify with `eq` so a pathological
+    // key falls back to the old linear behaviour instead of guessing.
     const slot = this.slot(key);
     if (slot >= 0 && eq(this.entries[slot][0], key)) return Some(this.entries[slot][1]);
     const entry = this.entries.find((candidate) => eq(candidate[0], key));
@@ -724,13 +663,12 @@ export class LDict<V> {
 
 // --- JSON -------------------------------------------------------------------
 // The reader builds the caller's `Value` directly through the constructor set,
-// so the runtime never needs to know that type. Numbers stay exact: an integral
-// literal becomes a bigint and everything else a float.
+// so the runtime never needs to know that type. JSON numbers are integers
+// only; fractional and exponent forms are rejected.
 export type ValueFactory<T> = {
   Null: T;
   Bool: (value: boolean) => T;
   Int: (value: bigint) => T;
-  Float: (value: number) => T;
   Str: (value: string) => T;
   Array: (items: LList<T>) => T;
   Object: (entries: LDict<T>) => T;
@@ -840,38 +778,30 @@ class JsonReader<T> {
   private number(): T {
     const start = this.position;
     if (this.text[this.position] === "-") this.position += 1;
+    const digitsStart = this.position;
     while (this.position < this.text.length && /[0-9]/.test(this.text[this.position])) {
       this.position += 1;
     }
-    let integral = true;
-    if (this.text[this.position] === ".") {
-      integral = false;
-      this.position += 1;
-      while (this.position < this.text.length && /[0-9]/.test(this.text[this.position])) {
-        this.position += 1;
-      }
-    }
-    if (this.text[this.position] === "e" || this.text[this.position] === "E") {
-      integral = false;
-      this.position += 1;
-      if (this.text[this.position] === "+" || this.text[this.position] === "-") this.position += 1;
-      while (this.position < this.text.length && /[0-9]/.test(this.text[this.position])) {
-        this.position += 1;
-      }
-    }
-    const raw = this.text.slice(start, this.position);
-    if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(raw)) {
+    if (this.position === digitsStart) {
       this.position = start;
       this.fail("invalid number");
     }
-    if (integral) {
-      try {
-        return this.make.Int(BigInt(raw));
-      } catch {
-        return this.make.Float(Number(raw));
-      }
+    const next = this.text[this.position];
+    if (next === "." || next === "e" || next === "E") {
+      this.position = start;
+      this.fail("non-integer numbers are not supported");
     }
-    return this.make.Float(Number(raw));
+    const raw = this.text.slice(start, this.position);
+    if (!/^-?(0|[1-9][0-9]*)$/.test(raw)) {
+      this.position = start;
+      this.fail("invalid number");
+    }
+    const value = BigInt(raw);
+    if (value < -(1n << 63n) || value > (1n << 63n) - 1n) {
+      this.position = start;
+      this.fail("integer is out of range");
+    }
+    return this.make.Int(value);
   }
 
   private string(): string {
@@ -930,10 +860,6 @@ export function jsonStringify(value: unknown): string {
       return tagged.values[0] ? "true" : "false";
     case "Int":
       return (tagged.values[0] as bigint).toString();
-    case "Float": {
-      const number = tagged.values[0] as number;
-      return Number.isFinite(number) ? floatText(number) : "null";
-    }
     case "Str":
       return jsonQuote(tagged.values[0] as string);
     case "Array": {

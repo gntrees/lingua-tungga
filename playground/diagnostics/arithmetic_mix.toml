@@ -1,4 +1,4 @@
-title = "Int and Float cannot be mixed"
+title = "Int arithmetic rejects non-Int operands"
 feature = "diagnostics/strict"
-why = "The conversion must be explicit so arithmetic never depends on the target."
+why = "There is no implicit conversion, so arithmetic never depends on the target."
 expect = "arithmetic needs"

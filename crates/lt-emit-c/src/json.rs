@@ -21,7 +21,6 @@ impl<'a> Ctx<'a> {
         code = code.replace("__TAG_NULL__", &tags.null.to_string());
         code = code.replace("__TAG_BOOL__", &tags.boolean.to_string());
         code = code.replace("__TAG_INT__", &tags.int.to_string());
-        code = code.replace("__TAG_FLOAT__", &tags.float.to_string());
         code = code.replace("__TAG_STR__", &tags.string.to_string());
         code = code.replace("__TAG_ARRAY__", &tags.array.to_string());
         code = code.replace("__TAG_OBJECT__", &tags.object.to_string());
@@ -41,7 +40,6 @@ impl<'a> Ctx<'a> {
             null: find("Null")?,
             boolean: find("Bool")?,
             int: find("Int")?,
-            float: find("Float")?,
             string: find("Str")?,
             array: find("Array")?,
             object: find("Object")?,
@@ -53,7 +51,6 @@ struct ValueTags {
     null: usize,
     boolean: usize,
     int: usize,
-    float: usize,
     string: usize,
     array: usize,
     object: usize,
@@ -190,35 +187,21 @@ static bool jp_valid_number(const char *p, size_t n) {
     } else {
         return false;
     }
-    if (i < n && p[i] == '.') {
-        i++;
-        if (i >= n || p[i] < '0' || p[i] > '9') return false;
-        while (i < n && p[i] >= '0' && p[i] <= '9') i++;
-    }
-    if (i < n && (p[i] == 'e' || p[i] == 'E')) {
-        i++;
-        if (i < n && (p[i] == '+' || p[i] == '-')) i++;
-        if (i >= n || p[i] < '0' || p[i] > '9') return false;
-        while (i < n && p[i] >= '0' && p[i] <= '9') i++;
-    }
     return i == n;
 }
 
 static bool jp_number(Jp *j, __V__ *out) {
     size_t start = j->i;
     if (j->i < j->n && j->p[j->i] == '-') j->i++;
+    size_t digits_start = j->i;
     while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
-    bool integral = true;
-    if (j->i < j->n && j->p[j->i] == '.') {
-        integral = false;
-        j->i++;
-        while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
+    if (j->i == digits_start) {
+        j->i = start;
+        return jp_fail(j, "invalid number");
     }
-    if (j->i < j->n && (j->p[j->i] == 'e' || j->p[j->i] == 'E')) {
-        integral = false;
-        j->i++;
-        if (j->i < j->n && (j->p[j->i] == '+' || j->p[j->i] == '-')) j->i++;
-        while (j->i < j->n && j->p[j->i] >= '0' && j->p[j->i] <= '9') j->i++;
+    if (j->i < j->n && (j->p[j->i] == '.' || j->p[j->i] == 'e' || j->p[j->i] == 'E')) {
+        j->i = start;
+        return jp_fail(j, "non-integer numbers are not supported");
     }
     if (!jp_valid_number(j->p + start, j->i - start)) {
         j->i = start;
@@ -229,36 +212,18 @@ static bool jp_number(Jp *j, __V__ *out) {
     memcpy(text, j->p + start, len);
     text[len] = '\0';
     errno = 0;
-    if (integral) {
-        char *end = NULL;
-        long long value = strtoll(text, &end, 10);
-        if (end != text + len) {
-            j->i = start;
-            return jp_fail(j, "invalid number");
-        }
-        if (errno == ERANGE) {
-            char *fend = NULL;
-            double fallback = strtod(text, &fend);
-            if (fend != text + len) {
-                j->i = start;
-                return jp_fail(j, "invalid number");
-            }
-            out->tag = __TAG_FLOAT__;
-            out->u.Float = fallback;
-            return true;
-        }
-        out->tag = __TAG_INT__;
-        out->u.Int = (int64_t)value;
-        return true;
-    }
     char *end = NULL;
-    double value = strtod(text, &end);
+    long long value = strtoll(text, &end, 10);
     if (end != text + len) {
         j->i = start;
         return jp_fail(j, "invalid number");
     }
-    out->tag = __TAG_FLOAT__;
-    out->u.Float = value;
+    if (errno == ERANGE) {
+        j->i = start;
+        return jp_fail(j, "integer is out of range");
+    }
+    out->tag = __TAG_INT__;
+    out->u.Int = (int64_t)value;
     return true;
 }
 
@@ -469,7 +434,6 @@ static void jp_emit(lt_buf *buf, __V__ value, int depth, int indent, bool pretty
         case __TAG_NULL__: lt_buf_cstr(buf, "null"); break;
         case __TAG_BOOL__: lt_buf_cstr(buf, value.u.Bool ? "true" : "false"); break;
         case __TAG_INT__: lt_buf_i64(buf, value.u.Int); break;
-        case __TAG_FLOAT__: lt_buf_f64(buf, value.u.Float); break;
         case __TAG_STR__: jp_escape(buf, value.u.Str); break;
         case __TAG_ARRAY__: jp_emit_array(buf, value.u.Array, depth, indent, pretty); break;
         case __TAG_OBJECT__: jp_emit_object(buf, value.u.Object, depth, indent, pretty); break;

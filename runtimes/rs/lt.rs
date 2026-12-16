@@ -8,9 +8,6 @@ pub trait LtDisp {
 impl LtDisp for i64 {
     fn lt_disp(&self) -> String { self.to_string() }
 }
-impl LtDisp for f64 {
-    fn lt_disp(&self) -> String { disp_f64(*self) }
-}
 impl LtDisp for bool {
     fn lt_disp(&self) -> String { self.to_string() }
 }
@@ -67,19 +64,6 @@ impl<T: LtDisp + Ord> LtDisp for BTreeSet<T> {
     }
 }
 
-pub fn disp_f64(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
-    }
-    if value.fract() == 0.0 {
-        return format!("{value:.1}");
-    }
-    format!("{value}")
-}
-
 pub fn str_slice(value: &str, start: i64, end: i64) -> String {
     let chars: Vec<char> = value.chars().collect();
     let len = chars.len() as i64;
@@ -130,11 +114,6 @@ pub fn str_trim_indent(value: &str) -> String {
 
 pub fn parse_i64(value: &str) -> Option<i64> {
     value.trim().parse::<i64>().ok()
-}
-
-pub fn parse_f64(value: &str) -> Option<f64> {
-    let parsed = value.trim().parse::<f64>().ok()?;
-    if parsed.is_finite() { Some(parsed) } else { None }
 }
 
 pub fn str_char_at(value: &str, index: i64) -> Option<String> {

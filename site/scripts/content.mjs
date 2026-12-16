@@ -25,7 +25,7 @@ hljs.registerLanguage("lt", () => ({
     hljs.C_BLOCK_COMMENT_MODE,
     hljs.QUOTE_STRING_MODE,
     { className: "string", begin: "`", end: "`" },
-    { className: "number", begin: "\\b\\d[\\d_]*(?:\\.\\d+)?\\b" },
+    { className: "number", begin: "\\b\\d[\\d_]*\\b" },
   ],
 }));
 

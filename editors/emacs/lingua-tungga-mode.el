@@ -74,8 +74,7 @@
      :feature 'constant
      '((boolean) @font-lock-constant-face
        (none) @font-lock-constant-face
-       (integer) @font-lock-number-face
-       (float) @font-lock-number-face)
+       (integer) @font-lock-number-face)
 
      :language 'lingua-tungga
      :feature 'string

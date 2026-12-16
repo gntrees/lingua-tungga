@@ -747,7 +747,7 @@ fn renames_a_struct_field_without_touching_another_struct() {
 
 #[test]
 fn renames_an_enum_variant_in_values_and_patterns() {
-    let text = "package demo {\n  export enum Shape {\n    Point\n    Circle(Float)\n  }\n\n  export fn make() -> Shape {\n    Shape.Point\n  }\n\n  export fn area(s: Shape) -> Float {\n    match s {\n      Shape.Point => 0.0\n      Shape.Circle(r) => r\n    }\n  }\n}\n";
+    let text = "package demo {\n  export enum Shape {\n    Point\n    Circle(Int)\n  }\n\n  export fn make() -> Shape {\n    Shape.Point\n  }\n\n  export fn area(s: Shape) -> Int {\n    match s {\n      Shape.Point => 0\n      Shape.Circle(r) => r\n    }\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let value_line = lines
         .iter()

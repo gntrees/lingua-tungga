@@ -268,7 +268,6 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         taken: Vec::new(),
         reserved: BTreeSet::new(),
         used: BTreeSet::new(),
-        uses_math: false,
         usage_mode: false,
         bridge_names: HashMap::new(),
         api_extra: String::new(),
@@ -324,7 +323,6 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         taken: Vec::new(),
         reserved: BTreeSet::new(),
         used: BTreeSet::new(),
-        uses_math: false,
         usage_mode: false,
         bridge_names: HashMap::new(),
         api_extra: String::new(),
@@ -390,7 +388,6 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
     reserved.insert("contract".to_string());
     reserved.insert("fmt".to_string());
     reserved.insert("lt".to_string());
-    reserved.insert("math".to_string());
 
     let mut emitter = Emitter {
         program,
@@ -401,7 +398,6 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
         taken: Vec::new(),
         reserved,
         used: BTreeSet::new(),
-        uses_math: false,
         usage_mode: true,
         bridge_names: HashMap::new(),
         api_extra: String::new(),
@@ -441,9 +437,6 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
             "linguatungga/lt".to_string(),
             "\tlt \"linguatungga/lt\"\n".to_string(),
         ));
-    }
-    if emitter.uses_math || mentions_ident(&body, "math.") {
-        imports.push(("math".to_string(), "\t\"math\"\n".to_string()));
     }
     for id in &emitter.used {
         let path = format!("linguatungga/gen/{}", program.names[*id]);
@@ -491,7 +484,6 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
         // contract imports own their names too.
         let taken = candidate == "main"
             || candidate == "lt"
-            || candidate == "math"
             || candidate == "fmt"
             || candidate == "contract"
             || program.names.iter().enumerate().any(|(other, name)| {
@@ -546,7 +538,6 @@ struct Emitter<'a> {
     /// instead of shadowing a module the example still calls.
     reserved: BTreeSet<String>,
     used: BTreeSet<ModuleId>,
-    uses_math: bool,
     /// Rendering the runnable usage example (not package or test output).
     usage_mode: bool,
     /// Private package-level functions/bindings under an exported name so the
@@ -585,7 +576,6 @@ fn module_label(program: &IrProgram, module: ModuleId) -> String {
 fn mangle_ty(program: &IrProgram, ty: &Ty) -> String {
     match ty {
         Ty::Int => "Int".to_string(),
-        Ty::Float => "Float".to_string(),
         Ty::Bool => "Bool".to_string(),
         Ty::Str => "Str".to_string(),
         Ty::Unit => "Unit".to_string(),
@@ -773,7 +763,7 @@ impl<'a> Emitter<'a> {
             return false;
         }
         match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
             Ty::FnPtr(params, ret) => {
                 params.iter().all(|param| self.is_plain(param)) && self.is_plain(ret)
             }
@@ -978,7 +968,6 @@ impl<'a> Emitter<'a> {
     fn public_type(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64".to_string(),
-            Ty::Float => "float64".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Unit => "struct{}".to_string(),
@@ -1010,7 +999,6 @@ impl<'a> Emitter<'a> {
     fn public_zero(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "0".to_string(),
-            Ty::Float => "0".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Str => "\"\"".to_string(),
             Ty::Unit => "struct{}{}".to_string(),
@@ -1107,9 +1095,6 @@ impl<'a> Emitter<'a> {
                 "linguatungga/lt".to_string(),
                 "\tlt \"linguatungga/lt\"\n".to_string(),
             ));
-        }
-        if self.uses_math || mentions_ident(body, "math.") {
-            imports.push(("math".to_string(), "\t\"math\"\n".to_string()));
         }
         for id in &self.used {
             let path = format!("linguatungga/gen/{}", self.program.names[*id]);
@@ -1231,7 +1216,7 @@ impl<'a> Emitter<'a> {
 
     /// Whether a Go value of `ty` implements `fmt.Stringer` in the test tree,
     /// so `fmt.Println` renders it the way LT display does. A plain or runtime
-    /// record does; a native array, a float, or a host pointer does not.
+    /// record does; a native array or a host pointer does not.
     fn has_stringer(&self, ty: &Ty) -> bool {
         matches!(
             ty,
@@ -1406,7 +1391,6 @@ impl<'a> Emitter<'a> {
         }
         match ty {
             Ty::Int => "int64".to_string(),
-            Ty::Float => "float64".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Unit => "".to_string(),
@@ -1562,14 +1546,12 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
-            IrExpr::Float(_) => Some(Ty::Float),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
             IrExpr::FnCall { ty, .. }
             | IrExpr::FnRef { ty, .. }
             | IrExpr::Builtin { ty, .. }
-            | IrExpr::Math { ty, .. }
             | IrExpr::List { ty, .. }
             | IrExpr::DictLit { ty, .. }
             | IrExpr::OrdCmp { ty, .. }
@@ -2410,7 +2392,6 @@ impl<'a> Emitter<'a> {
                         IrExpr::FnCall { .. }
                             | IrExpr::CallValue { .. }
                             | IrExpr::Builtin { .. }
-                            | IrExpr::Math { .. }
                             | IrExpr::Expect { .. }
                             | IrExpr::Print { .. }
                     );
@@ -2847,10 +2828,6 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Float(value) => Frag {
-                prelude: Vec::new(),
-                code: format_float(*value),
-            },
             IrExpr::Str(value) => Frag {
                 prelude: Vec::new(),
                 code: quote(value),
@@ -2948,12 +2925,11 @@ impl<'a> Emitter<'a> {
                         self.qualify(*prelude, &target)
                     };
                     format!(
-                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Float: {}, Str: {}, Array: {}, Object: {}}})",
+                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Str: {}, Array: {}, Object: {}}})",
                         rendered.join(", "),
                         v("Null"),
                         v("Bool"),
                         v("Int"),
-                        v("Float"),
                         v("Str"),
                         v("Array"),
                         v("Object")
@@ -3209,25 +3185,6 @@ impl<'a> Emitter<'a> {
                 };
                 Frag { prelude, code }
             }
-            IrExpr::Math { name, args, .. } => {
-                let mut prelude = Vec::new();
-                let rendered: Vec<String> = args
-                    .iter()
-                    .map(|arg| {
-                        let frag = self.expr(arg, level);
-                        prelude.extend(frag.prelude);
-                        frag.code
-                    })
-                    .collect();
-                self.uses_math = true;
-                let code = match name.as_str() {
-                    "pi" => "math.Pi".to_string(),
-                    "min" => format!("math.Min({})", rendered.join(", ")),
-                    "max" => format!("math.Max({})", rendered.join(", ")),
-                    other => format!("math.{}({})", export_name(other), rendered.join(", ")),
-                };
-                Frag { prelude, code }
-            }
             IrExpr::Expect { name, args, .. } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -3253,13 +3210,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Print { value } => {
                 let frag = self.expr(value, level);
                 // Plain values implement `fmt.Stringer`, so the language's own
-                // printer renders them; only Float has no native spelling.
+                // printer renders them.
                 let code = match self.expr_ty(value) {
                     Some(ty) if self.has_stringer(&ty) => {
                         format!("fmt.Println({})", frag.code)
-                    }
-                    Some(Ty::Float) if self.usage_mode => {
-                        format!("fmt.Println(contract.DispFloat({}))", frag.code)
                     }
                     _ => format!("lt.Print({})", frag.code),
                 };
@@ -3290,8 +3244,6 @@ impl<'a> Emitter<'a> {
                     let stringer = self.expr_ty(inner).is_some_and(|ty| self.has_stringer(&ty));
                     if stringer {
                         code.push_str(&format!(" + fmt.Sprint({})", frag.code));
-                    } else if matches!(self.expr_ty(inner), Some(Ty::Float)) && self.usage_mode {
-                        code.push_str(&format!(" + contract.DispFloat({})", frag.code));
                     } else {
                         code.push_str(&format!(" + lt.Disp({})", frag.code));
                     }
@@ -3374,7 +3326,12 @@ impl<'a> Emitter<'a> {
                     code: target,
                 }
             }
-            IrExpr::Bin { op, lhs, rhs, ty } => {
+            IrExpr::Bin {
+                op,
+                lhs,
+                rhs,
+                ty: _,
+            } => {
                 // Comparisons report a Bool result; the scalar rules depend on
                 // the operand type.
                 let operand_ty = self.expr_ty(lhs);
@@ -3420,36 +3377,20 @@ impl<'a> Emitter<'a> {
                     BinOp::Add => format!("({} + {})", left.code, right.code),
                     BinOp::Sub => format!("({} - {})", left.code, right.code),
                     BinOp::Mul => format!("({} * {})", left.code, right.code),
-                    BinOp::Div => {
-                        if matches!(ty, Ty::Float) {
-                            format!("lt.FDiv({}, {})", left.code, right.code)
-                        } else {
-                            format!("({} / {})", left.code, right.code)
-                        }
-                    }
-                    BinOp::Rem => {
-                        if matches!(ty, Ty::Float) {
-                            format!("math.Mod({}, {})", left.code, right.code)
-                        } else {
-                            format!("({} % {})", left.code, right.code)
-                        }
-                    }
+                    BinOp::Div => format!("({} / {})", left.code, right.code),
+                    BinOp::Rem => format!("({} % {})", left.code, right.code),
                     // A scalar compares natively; a record still needs the
                     // structural `lt.Eq`.
-                    BinOp::Eq
-                        if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Float)) =>
-                    {
+                    BinOp::Eq if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
                         format!("({} == {})", left.code, right.code)
                     }
-                    BinOp::Ne
-                        if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Float)) =>
-                    {
+                    BinOp::Ne if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
                         format!("({} != {})", left.code, right.code)
                     }
                     BinOp::Eq => format!("lt.Eq({}, {})", left.code, right.code),
                     BinOp::Ne => format!("!lt.Eq({}, {})", left.code, right.code),
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                        if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Float)) =>
+                        if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) =>
                     {
                         let symbol = match op {
                             BinOp::Lt => "<",
@@ -3697,7 +3638,6 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.StrSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.StrChars({recv})"),
             Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
-            Builtin::StrParseFloat => format!("lt.StrParseFloat({recv})"),
             Builtin::ListLen => format!("{recv}.Len()"),
             Builtin::ArrayLen => format!("int64(len({recv}))"),
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
@@ -4032,7 +3972,6 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
         IrExpr::Json { args, .. }
         | IrExpr::NewVariant { args, .. }
         | IrExpr::FnCall { args, .. }
-        | IrExpr::Math { args, .. }
         | IrExpr::Expect { args, .. } => args.iter().any(|arg| expr_reads_name(arg, name)),
         IrExpr::StructNew { args, .. } => {
             args.iter().any(|(_, value)| expr_reads_name(value, name))
@@ -4078,11 +4017,7 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
                 IrLambdaBody::Block(block) => block_reads_name(block, name),
             }
         }
-        IrExpr::Int(_)
-        | IrExpr::Float(_)
-        | IrExpr::Str(_)
-        | IrExpr::Bool(_)
-        | IrExpr::EmptyCollection { .. } => false,
+        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::EmptyCollection { .. } => false,
     }
 }
 
@@ -4105,7 +4040,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
             params.iter().any(unresolved_ty) || unresolved_ty(ret)
         }
         Ty::Named(_, args) => args.iter().any(unresolved_ty),
-        Ty::Handle(_) | Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit => false,
+        Ty::Handle(_) | Ty::Int | Ty::Bool | Ty::Str | Ty::Unit => false,
     }
 }
 
@@ -4119,7 +4054,6 @@ fn unit_expr(expr: &IrExpr) -> bool {
         | IrExpr::NewVariant { ty, .. }
         | IrExpr::FnCall { ty, .. }
         | IrExpr::Builtin { ty, .. }
-        | IrExpr::Math { ty, .. }
         | IrExpr::ToStr { ty, .. }
         | IrExpr::Try { ty, .. }
         | IrExpr::If { ty, .. }
@@ -4194,24 +4128,6 @@ fn trim_end(mut out: String) -> String {
     }
     out.push('\n');
     out
-}
-
-fn format_float(value: f64) -> String {
-    if value.is_nan() {
-        return "math.NaN()".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 {
-            "math.Inf(1)".to_string()
-        } else {
-            "math.Inf(-1)".to_string()
-        };
-    }
-    if value.fract() == 0.0 {
-        format!("{value:.1}")
-    } else {
-        format!("{value:?}")
-    }
 }
 
 fn pair_types(ty: &Ty) -> Option<(Ty, Ty)> {

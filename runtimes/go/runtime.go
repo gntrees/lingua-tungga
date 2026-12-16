@@ -3,7 +3,6 @@ package lt
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"sort"
 	"strconv"
@@ -126,20 +125,6 @@ func Disp(value any) string {
 		return "false"
 	case int64:
 		return strconv.FormatInt(v, 10)
-	case float64:
-		if math.IsNaN(v) {
-			return "NaN"
-		}
-		if math.IsInf(v, 1) {
-			return "Infinity"
-		}
-		if math.IsInf(v, -1) {
-			return "-Infinity"
-		}
-		if v == math.Trunc(v) {
-			return strconv.FormatFloat(v, 'f', 1, 64)
-		}
-		return strconv.FormatFloat(v, 'g', -1, 64)
 	case string:
 		return v
 	case Displayer:
@@ -191,10 +176,6 @@ func Cmp(a, b any) int {
 		if right, ok := b.(int64); ok {
 			return compareOrdered(left < right, left > right)
 		}
-	case float64:
-		if right, ok := b.(float64); ok {
-			return compareOrdered(left < right, left > right)
-		}
 	case string:
 		if right, ok := b.(string); ok {
 			return strings.Compare(left, right)
@@ -221,12 +202,6 @@ func compareOrdered(less, greater bool) int {
 		return 1
 	}
 	return 0
-}
-
-// FDiv keeps float division through a function call so Go cannot reject
-// constant expressions such as 1.0/0.0 at compile time.
-func FDiv(a, b float64) float64 {
-	return a / b
 }
 
 // --- Option ----------------------------------------------------------------
@@ -1046,18 +1021,6 @@ func StrParseInt(value string) Variant {
 	return Some(parsed)
 }
 
-func StrParseFloat(value string) Variant {
-	text := strings.TrimSpace(value)
-	if text == "" {
-		return None()
-	}
-	parsed, err := strconv.ParseFloat(text, 64)
-	if err != nil {
-		return None()
-	}
-	return Some(parsed)
-}
-
 // --- JSON -------------------------------------------------------------------
 
 // ValueFactory is the generated Value enum's constructor set. Passing it in keeps
@@ -1066,7 +1029,6 @@ type ValueFactory struct {
 	Null   Variant
 	Bool   func(bool) Variant
 	Int    func(int64) Variant
-	Float  func(float64) Variant
 	Str    func(string) Variant
 	Array  func(List[Variant]) Variant
 	Object func(Dict[Variant]) Variant
@@ -1217,42 +1179,30 @@ func (r *jsonReader) number() Variant {
 	if r.text[r.pos] == '-' {
 		r.pos++
 	}
+	digits := 0
 	for r.pos < len(r.text) && r.text[r.pos] >= '0' && r.text[r.pos] <= '9' {
 		r.pos++
+		digits++
 	}
-	integral := true
-	if r.pos < len(r.text) && r.text[r.pos] == '.' {
-		integral = false
-		r.pos++
-		for r.pos < len(r.text) && r.text[r.pos] >= '0' && r.text[r.pos] <= '9' {
-			r.pos++
-		}
+	if digits == 0 {
+		r.pos = start
+		r.fail("invalid number")
 	}
-	if r.pos < len(r.text) && (r.text[r.pos] == 'e' || r.text[r.pos] == 'E') {
-		integral = false
-		r.pos++
-		if r.pos < len(r.text) && (r.text[r.pos] == '+' || r.text[r.pos] == '-') {
-			r.pos++
-		}
-		for r.pos < len(r.text) && r.text[r.pos] >= '0' && r.text[r.pos] <= '9' {
-			r.pos++
-		}
+	if r.pos < len(r.text) && (r.text[r.pos] == '.' || r.text[r.pos] == 'e' || r.text[r.pos] == 'E') {
+		r.pos = start
+		r.fail("non-integer numbers are not supported")
 	}
 	raw := string(r.text[start:r.pos])
 	if !jsonNumberOK(raw) {
 		r.pos = start
 		r.fail("invalid number")
 	}
-	if integral {
-		if value, err := strconv.ParseInt(raw, 10, 64); err == nil {
-			return r.make.Int(value)
-		}
-	}
-	value, err := strconv.ParseFloat(raw, 64)
+	value, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil {
-		r.fail("invalid number")
+		r.pos = start
+		r.fail("integer is out of range")
 	}
-	return r.make.Float(value)
+	return r.make.Int(value)
 }
 
 func jsonNumberOK(raw string) bool {
@@ -1452,15 +1402,6 @@ func JSONStringify(value Variant) string {
 		return "false"
 	case "Int":
 		return strconv.FormatInt(value.Values[0].(int64), 10)
-	case "Float":
-		number := value.Values[0].(float64)
-		if math.IsNaN(number) || math.IsInf(number, 0) {
-			return "null"
-		}
-		if number == math.Trunc(number) {
-			return strconv.FormatFloat(number, 'f', 1, 64)
-		}
-		return strconv.FormatFloat(number, 'g', -1, 64)
 	case "Str":
 		return jsonQuote(value.Values[0].(string))
 	case "Array":

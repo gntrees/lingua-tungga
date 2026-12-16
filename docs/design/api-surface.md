@@ -59,7 +59,7 @@ the owning package.
 ## Shape rule: `ApiTy`
 
 ```
-ApiTy ::= Int | Float | Bool | Str | Unit
+ApiTy ::= Int | Bool | Str | Unit
         | Option<ApiTy>
         | Result<ApiTy, ApiTy>
         | ApiTy[N]          (N is an integer literal >= 1)
@@ -216,7 +216,7 @@ TS/Python, `Lt_<Package><Name>` in Go. The manifest never lists these names.
 ## Deferred
 
 - **`export api import`**: facade packages for the contract.
-- **FFI profile**: a stricter subset (`Int`/`Float`/`Bool` and structs of them)
+- **FFI profile**: a stricter subset (`Int`/`Bool` and structs of them)
   for consumers that need trivially copyable layout. Separate profile, not the
   default contract.
 

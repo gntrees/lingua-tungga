@@ -288,10 +288,6 @@ pub enum Expr {
         raw: String,
         span: Span,
     },
-    Float {
-        raw: String,
-        span: Span,
-    },
     Str {
         value: String,
         span: Span,
@@ -382,7 +378,6 @@ impl Expr {
     pub fn span(&self) -> Span {
         match self {
             Expr::Int { span, .. }
-            | Expr::Float { span, .. }
             | Expr::Str { span, .. }
             | Expr::Bool { span, .. }
             | Expr::NoneLit { span }

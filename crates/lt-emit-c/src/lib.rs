@@ -148,21 +148,6 @@ pub(crate) fn c_string(value: &str) -> String {
     out
 }
 
-pub(crate) fn float_literal(value: f64) -> String {
-    if value.is_nan() {
-        return "NAN".to_string();
-    }
-    if value.is_infinite() {
-        return if value > 0.0 { "INFINITY" } else { "-INFINITY" }.to_string();
-    }
-    let text = format!("{value:?}");
-    if text.contains('.') || text.contains('e') || text.contains('E') {
-        text
-    } else {
-        format!("{text}.0")
-    }
-}
-
 pub(crate) fn int_literal(value: i64) -> String {
     if value == i64::MIN {
         "INT64_MIN".to_string()
@@ -399,7 +384,6 @@ impl<'a> Ctx<'a> {
         match &ty {
             Ty::Handle(_) => "void *".to_string(),
             Ty::Int => "int64_t".to_string(),
-            Ty::Float => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
             Ty::Unit => "void".to_string(),
@@ -515,7 +499,6 @@ impl<'a> Ctx<'a> {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
-            Ty::Float => "f".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
             Ty::Unit => "u".to_string(),
@@ -814,7 +797,6 @@ impl<'a> Ctx<'a> {
     pub(crate) fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
-            IrExpr::Float(_) => Ty::Float,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
@@ -852,7 +834,6 @@ pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::FnCall { ty, .. }
         | IrExpr::FnRef { ty, .. }
         | IrExpr::Builtin { ty, .. }
-        | IrExpr::Math { ty, .. }
         | IrExpr::Try { ty, .. }
         | IrExpr::If { ty, .. }
         | IrExpr::Match { ty, .. }

@@ -45,13 +45,11 @@ void lt_buf_str(lt_buf *buf, lt_str value);
 void lt_buf_cstr(lt_buf *buf, const char *value);
 void lt_buf_char(lt_buf *buf, uint32_t code_point);
 void lt_buf_i64(lt_buf *buf, int64_t value);
-void lt_buf_f64(lt_buf *buf, double value);
 void lt_buf_bool(lt_buf *buf, bool value);
 lt_str lt_buf_finish(lt_buf *buf);
 
 /* --- display ----------------------------------------------------------- */
 lt_str lt_disp_i64(int64_t value);
-lt_str lt_disp_f64(double value);
 lt_str lt_disp_bool(bool value);
 lt_str lt_disp_str(lt_str value);
 lt_str lt_disp_unit(void);
@@ -66,22 +64,6 @@ int64_t lt_imul(int64_t a, int64_t b);
 int64_t lt_idiv(int64_t a, int64_t b);
 int64_t lt_irem(int64_t a, int64_t b);
 int64_t lt_ineg(int64_t value);
-
-/* --- Float ------------------------------------------------------------- */
-double lt_fdiv(double a, double b);
-double lt_frem(double a, double b);
-bool lt_feq(double a, double b);
-
-/* --- math -------------------------------------------------------------- */
-double lt_math_abs(double value);
-double lt_math_floor(double value);
-double lt_math_ceil(double value);
-double lt_math_round(double value);
-double lt_math_sqrt(double value);
-double lt_math_pow(double base, double exponent);
-double lt_math_min(double a, double b);
-double lt_math_max(double a, double b);
-double lt_math_pi(void);
 
 /* --- Str stdlib -------------------------------------------------------- */
 lt_str lt_str_trim(lt_str value);
@@ -183,13 +165,10 @@ lt_list lt_str_split(lt_str value, lt_str separator);
 lt_list lt_str_chars(lt_str value);
 bool lt_str_char_at(lt_str value, int64_t index, lt_str *out);
 bool lt_str_parse_i64(lt_str value, int64_t *out);
-bool lt_str_parse_f64(lt_str value, double *out);
 
 /* --- tests ------------------------------------------------------------- */
 void lt_expect_eq_i64(int64_t left, int64_t right, const char *where);
 void lt_expect_ne_i64(int64_t left, int64_t right, const char *where);
-void lt_expect_eq_f64(double left, double right, const char *where);
-void lt_expect_ne_f64(double left, double right, const char *where);
 void lt_expect_eq_str(lt_str left, lt_str right, const char *where);
 void lt_expect_ne_str(lt_str left, lt_str right, const char *where);
 void lt_expect_eq_bool(bool left, bool right, const char *where);

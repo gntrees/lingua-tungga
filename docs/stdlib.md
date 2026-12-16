@@ -2,7 +2,7 @@
 
 The standard library is built into the compiler. There is no import and no package to install. Every function is called through **receiver sugar**: `xs.map(…)`, `s.len()`, `m.get(k)`, `o.is_some()`.
 
-The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `math.*`, `ord`, `json.*`, and `expect.*`.
+The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `ord`, `json.*`, and `expect.*`.
 
 ## Universal
 
@@ -24,7 +24,6 @@ The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The q
 | `slice(start, end)` | `Str`, code-point indices |
 | `chars()` | `List<Str>` |
 | `parse_int()` | `Option<Int>` |
-| `parse_float()` | `Option<Float>` |
 
 ## `List<T>`
 
@@ -110,12 +109,6 @@ Equality ignores order; display and iteration follow insertion order. Inserting 
 | `map_err(fn)` | `Result<T, F>` |
 | `and_then(fn)` | `Result<U, E>`; the lambda must return a `Result` |
 
-## `math`
-
-All functions take and return `Float` where applicable:
-
-`math.abs`, `math.min`, `math.max`, `math.floor`, `math.ceil`, `math.round`, `math.sqrt`, `math.pow`, `math.pi`.
-
 ## `json`
 
 | Call | Result |
@@ -124,9 +117,9 @@ All functions take and return `Float` where applicable:
 | `json.stringify(value)` | `Str` |
 | `json.pretty(value, indent)` | `Str` |
 
-`json.parse` reads integral numbers as `Value.Int`, other numbers as `Value.Float`, and objects as `Value.Object(Dict<Value>)`, preserving key order. The last duplicate key wins. Trailing garbage and nesting deeper than 128 are errors.
+`json.parse` reads integer numbers that fit in i64 as `Value.Int`; numbers with a fraction or exponent, and integers outside i64, are errors. Objects become `Value.Object(Dict<Value>)`, preserving key order. The last duplicate key wins. Trailing garbage and nesting deeper than 128 are errors.
 
-`json.stringify` writes compact JSON, follows `Dict` key order, prints integral floats with `.0`, and leaves non-ASCII text as-is.
+`json.stringify` writes compact JSON, follows `Dict` key order, and leaves non-ASCII text as-is.
 
 `Value` is the prelude enum:
 
@@ -135,7 +128,6 @@ enum Value {
   Null
   Bool(Bool)
   Int(Int)
-  Float(Float)
   Str(Str)
   Array(List<Value>)
   Object(Dict<Value>)

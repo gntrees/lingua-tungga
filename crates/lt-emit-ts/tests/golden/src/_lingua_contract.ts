@@ -2,4 +2,4 @@
 // The contract types a host program names, re-exported so an example imports
 // the library instead of the runtime module.
 export type { Opt, Res } from "../_lingua_rt";
-export { Some, None, Ok, Err, dispF64 } from "../_lingua_rt";
+export { Some, None, Ok, Err } from "../_lingua_rt";

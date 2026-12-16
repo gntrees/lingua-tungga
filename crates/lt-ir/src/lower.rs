@@ -167,7 +167,6 @@ fn binding_deps(expr: &IrExpr, module: ModuleId, out: &mut Vec<String>) {
             }
         }
         IrExpr::List { items, .. }
-        | IrExpr::Math { args: items, .. }
         | IrExpr::Expect { args: items, .. }
         | IrExpr::Json { args: items, .. }
         | IrExpr::NewVariant { args: items, .. }
@@ -1181,9 +1180,6 @@ impl<'a> Lowerer<'a> {
                     IrExpr::Int(0)
                 }
             },
-            ast::Expr::Float { raw, .. } => {
-                IrExpr::Float(raw.replace('_', "").parse::<f64>().unwrap_or(0.0))
-            }
             ast::Expr::Str { value, .. } => IrExpr::Str(value.clone()),
             ast::Expr::Bool { value, .. } => IrExpr::Bool(*value),
             ast::Expr::NoneLit { .. } => IrExpr::NewVariant {
@@ -1766,16 +1762,6 @@ impl<'a> Lowerer<'a> {
                             self.diag(span, format!("`{owner}.empty` takes no arguments"));
                         }
                         return IrExpr::EmptyCollection { ty };
-                    }
-                    if owner == "math" {
-                        let Some(items) = self.positional(args, span) else {
-                            return IrExpr::Var("undefined".to_string());
-                        };
-                        return IrExpr::Math {
-                            name: name.clone(),
-                            args: items.iter().map(|item| self.expr(item)).collect(),
-                            ty,
-                        };
                     }
                     if owner == "ord" && name == "cmp" {
                         let Some(items) = self.positional(args, span) else {

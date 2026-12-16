@@ -3,6 +3,5 @@ from __future__ import annotations
 
 from lt_runtime import Opt as Opt, Res as Res
 from lt_runtime import Some as some, None_ as none, Ok as ok, Err as err
-from lt_runtime import disp_f64 as disp_f64
 
-__all__ = ["Opt", "Res", "some", "none", "ok", "err", "disp_f64"]
+__all__ = ["Opt", "Res", "some", "none", "ok", "err"]

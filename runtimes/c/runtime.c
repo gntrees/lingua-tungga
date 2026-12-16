@@ -1,6 +1,5 @@
 #include "lt_runtime.h"
 
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -215,10 +214,6 @@ void lt_buf_i64(lt_buf *buf, int64_t value) {
     lt_buf_cstr(buf, text);
 }
 
-void lt_buf_f64(lt_buf *buf, double value) {
-    lt_buf_str(buf, lt_disp_f64(value));
-}
-
 void lt_buf_bool(lt_buf *buf, bool value) {
     lt_buf_cstr(buf, value ? "true" : "false");
 }
@@ -235,31 +230,6 @@ lt_str lt_buf_finish(lt_buf *buf) {
 lt_str lt_disp_i64(int64_t value) {
     char text[32];
     snprintf(text, sizeof(text), "%lld", (long long)value);
-    size_t len = strlen(text);
-    char *data = (char *)lt_alloc(len + 1);
-    memcpy(data, text, len + 1);
-    lt_str out = {data, len};
-    return out;
-}
-
-lt_str lt_disp_f64(double value) {
-    char text[64];
-    if (isnan(value)) {
-        return lt_str_cstr("NaN");
-    }
-    if (isinf(value)) {
-        return lt_str_cstr(value > 0 ? "Infinity" : "-Infinity");
-    }
-    if (value == trunc(value)) {
-        snprintf(text, sizeof(text), "%.1f", value);
-    } else {
-        // Shortest decimal that parses back to the same double, matching the
-        // other targets' display (printf's %.17g keeps a spurious last digit).
-        for (int precision = 1; precision <= 17; precision++) {
-            snprintf(text, sizeof(text), "%.*g", precision, value);
-            if (strtod(text, NULL) == value) break;
-        }
-    }
     size_t len = strlen(text);
     char *data = (char *)lt_alloc(len + 1);
     memcpy(data, text, len + 1);
@@ -315,32 +285,6 @@ int64_t lt_irem(int64_t a, int64_t b) {
 int64_t lt_ineg(int64_t value) {
     return (int64_t)(0 - (uint64_t)value);
 }
-
-/* --- Float ------------------------------------------------------------- */
-
-double lt_fdiv(double a, double b) {
-    return a / b;
-}
-
-double lt_frem(double a, double b) {
-    return fmod(a, b);
-}
-
-bool lt_feq(double a, double b) {
-    return a == b;
-}
-
-/* --- math -------------------------------------------------------------- */
-
-double lt_math_abs(double value) { return fabs(value); }
-double lt_math_floor(double value) { return floor(value); }
-double lt_math_ceil(double value) { return ceil(value); }
-double lt_math_round(double value) { return round(value); }
-double lt_math_sqrt(double value) { return sqrt(value); }
-double lt_math_pow(double base, double exponent) { return pow(base, exponent); }
-double lt_math_min(double a, double b) { return a < b ? a : b; }
-double lt_math_max(double a, double b) { return a > b ? a : b; }
-double lt_math_pi(void) { return 3.14159265358979323846; }
 
 /* --- Str stdlib -------------------------------------------------------- */
 
@@ -426,17 +370,6 @@ void lt_expect_eq_i64(int64_t left, int64_t right, const char *where) {
 }
 
 void lt_expect_ne_i64(int64_t left, int64_t right, const char *where) {
-    if (left == right) lt_fail(where);
-}
-
-void lt_expect_eq_f64(double left, double right, const char *where) {
-    if (!(left == right)) {
-        lt_failures++;
-        fprintf(stderr, "FAIL %s: %g != %g\n", where, left, right);
-    }
-}
-
-void lt_expect_ne_f64(double left, double right, const char *where) {
     if (left == right) lt_fail(where);
 }
 
@@ -1301,24 +1234,6 @@ bool lt_str_parse_i64(lt_str value, int64_t *out) {
     } else {
         *out = (int64_t)acc;
     }
-    return true;
-}
-
-bool lt_str_parse_f64(lt_str value, double *out) {
-    size_t start = 0;
-    size_t end = value.bytes;
-    while (start < end && lt_ascii_space((unsigned char)value.ptr[start])) start++;
-    while (end > start && lt_ascii_space((unsigned char)value.ptr[end - 1])) end--;
-    if (start == end) return false;
-    size_t len = end - start;
-    char *text = (char *)lt_alloc(len + 1);
-    memcpy(text, value.ptr + start, len);
-    text[len] = '\0';
-    char *stop = NULL;
-    double result = strtod(text, &stop);
-    if (stop != text + len) return false;
-    if (!isfinite(result)) return false;
-    *out = result;
     return true;
 }
 

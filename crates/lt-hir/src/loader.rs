@@ -169,7 +169,6 @@ package value {
     Null
     Bool(Bool)
     Int(Int)
-    Float(Float)
     Str(Str)
     Array(List<Value>)
     Object(Dict<Value>)

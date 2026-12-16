@@ -182,8 +182,8 @@ fn enum_with_payloads() {
 package shapes {
 
 export enum Shape {
-  Circle(Float)
-  Rect(Float, Float)
+  Circle(Int)
+  Rect(Int, Int)
   Point
 }
 }
@@ -378,7 +378,7 @@ fn named_and_positional_arguments() {
 package a {
   fn f() {
     User(name: "a", age: 1)
-    Math.max(1, 2)
+    max(1, 2)
   }
 }
 "#,

@@ -155,7 +155,6 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum IrExpr {
     Int(i64),
-    Float(f64),
     Str(String),
     Bool(bool),
     List {
@@ -263,11 +262,6 @@ pub enum IrExpr {
         receiver: Box<IrExpr>,
         /// Type of the receiver, needed for explicit type arguments in Go.
         recv_ty: Ty,
-        args: Vec<IrExpr>,
-        ty: Ty,
-    },
-    Math {
-        name: String,
         args: Vec<IrExpr>,
         ty: Ty,
     },
@@ -403,7 +397,6 @@ pub enum Builtin {
     StrSlice,
     StrChars,
     StrParseInt,
-    StrParseFloat,
     ListLen,
     ListGet,
     ArrayLen,
@@ -481,7 +474,6 @@ impl Builtin {
             (Ty::Str, "slice") => StrSlice,
             (Ty::Str, "chars") => StrChars,
             (Ty::Str, "parse_int") => StrParseInt,
-            (Ty::Str, "parse_float") => StrParseFloat,
             (Ty::List(_), "len") => ListLen,
             (Ty::List(_), "get") => ListGet,
             (Ty::Array(_, _), "len") => ArrayLen,

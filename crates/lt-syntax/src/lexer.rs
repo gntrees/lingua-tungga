@@ -423,9 +423,9 @@ impl<'a> Lexer<'a> {
             }
         }
 
-        let mut is_float = false;
+        let mut is_decimal = false;
         if self.peek() == Some('.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
-            is_float = true;
+            is_decimal = true;
             self.bump();
             while let Some(c) = self.peek() {
                 if c.is_ascii_digit() || c == '_' {
@@ -435,7 +435,6 @@ impl<'a> Lexer<'a> {
                 }
             }
             if matches!(self.peek(), Some('e') | Some('E')) {
-                let save = self.mark();
                 self.bump();
                 if matches!(self.peek(), Some('+') | Some('-')) {
                     self.bump();
@@ -449,23 +448,18 @@ impl<'a> Lexer<'a> {
                         }
                     }
                 } else {
-                    self.error_at(save, "expected digits after exponent marker");
+                    self.error_at(mark, "expected digits after exponent marker");
                 }
             }
         }
 
-        if self.src[mark.pos..self.pos].ends_with('_') {
+        if is_decimal {
+            self.error_at(mark, "`Float` has been removed; use `Int`");
+        } else if self.src[mark.pos..self.pos].ends_with('_') {
             self.error_at(mark, "numeric literal may not end with `_`");
         }
 
-        self.emit(
-            if is_float {
-                TokenKind::Float
-            } else {
-                TokenKind::Int
-            },
-            mark,
-        )
+        self.emit(TokenKind::Int, mark)
     }
 
     fn lex_ident(&mut self, mark: Mark) -> Token {
@@ -774,7 +768,6 @@ fn ends_expression(kind: &TokenKind) -> bool {
         kind,
         TokenKind::Ident(_)
             | TokenKind::Int
-            | TokenKind::Float
             | TokenKind::Str(_)
             | TokenKind::True
             | TokenKind::False

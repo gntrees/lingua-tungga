@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-16T07:03:03Z",
+  "generated_at": "2026-12-16T08:16:33Z",
   "git": {
-    "commit": "48305fc",
+    "commit": "97a62c9",
     "dirty": true
   },
   "tools": {
@@ -15,38 +15,38 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 87,
-      "passed": 87,
-      "conformance": 135,
-      "conformance_passed": 135
+      "cases": 85,
+      "passed": 85,
+      "conformance": 127,
+      "conformance_passed": 127
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 87,
-      "passed": 87,
-      "conformance": 135,
-      "conformance_passed": 135
+      "cases": 85,
+      "passed": 85,
+      "conformance": 127,
+      "conformance_passed": 127
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 87,
-      "passed": 87,
-      "conformance": 135,
-      "conformance_passed": 135
+      "cases": 85,
+      "passed": 85,
+      "conformance": 127,
+      "conformance_passed": 127
     },
     "c": {
       "suite": "cc+run usage",
-      "cases": 87,
-      "passed": 87,
-      "conformance": 135,
-      "conformance_passed": 135
+      "cases": 85,
+      "passed": 85,
+      "conformance": 127,
+      "conformance_passed": 127
     },
     "rs": {
       "suite": "cargo run --example",
-      "cases": 87,
-      "passed": 87,
-      "conformance": 135,
-      "conformance_passed": 135
+      "cases": 85,
+      "passed": 85,
+      "conformance": 127,
+      "conformance_passed": 127
     }
   },
   "case_targets": [
@@ -407,13 +407,6 @@
       "c": true,
       "rs": true
     },
-    "math/calls": {
-      "ts": true,
-      "py": true,
-      "go": true,
-      "c": true,
-      "rs": true
-    },
     "modules/qualified": {
       "ts": true,
       "py": true,
@@ -618,13 +611,6 @@
       "rs": true
     },
     "types/fixed_array": {
-      "ts": true,
-      "py": true,
-      "go": true,
-      "c": true,
-      "rs": true
-    },
-    "types/float_ieee": {
       "ts": true,
       "py": true,
       "go": true,

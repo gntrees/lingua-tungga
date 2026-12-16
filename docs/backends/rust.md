@@ -21,7 +21,6 @@ only emitted by `lt test`.
 | LT | Rust (non-`api`) | Rust (`api`) |
 |---|---|---|
 | `Int` | `i64` (`wrapping_*`) | `i64` |
-| `Float` | `f64` | `f64` |
 | `Str` | `String` | `LtStr { ptr, len }` |
 | `List<T>` | `Vec<T>` | forbidden |
 | `Map<K,V>` | `BTreeMap<K,V>` | forbidden |
@@ -51,13 +50,12 @@ so it prints and compares like the idiomatic type (`println!("{}", value)`), and
 `from_string`/`as_str` (and `From<&str>` still allocates a copy), and every generated plain `Option`/`Result`/array has
 `from_native`/`to_native` plus `some`/`none`/`ok`/`err` constructors, so an `api`
 function body can call ordinary Rust helpers and convert at the boundary
-instead of threading the ABI shape through unrelated code. Float display has no
-idiomatic spelling, so the crate root exposes `lt_disp_f64(value) -> String`.
+instead of threading the ABI shape through unrelated code.
 
 `lt test -t rs --usage` uses that surface: the example imports only the contract
 crate (`use lingua_tungga_out::*;`) and prints with `println!`; `std::cmp::Ordering`
 and `std::collections::BTreeMap` are imported only when the example's body uses
-them, and Float prints through the crate-root `lt_disp_f64`. No example imports
+them. No example imports
 the `lt` module or calls `lt_disp` directly. The example carries no crate-level
 `#![allow(…)]` header: it compiles without warnings, using `let` unless the
 binding is reassigned and passing binary/unary expressions as unparenthesized
