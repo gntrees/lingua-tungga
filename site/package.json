@@ -9,6 +9,7 @@
     "serve": "vite preview"
   },
   "dependencies": {
+    "@dschz/solid-flow": "^1.0.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@fontsource-variable/outfit": "^5.3.1",
     "@solidjs/meta": "^2.0.0",

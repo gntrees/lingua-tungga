@@ -117,6 +117,88 @@
   mask-image: linear-gradient(to bottom, #000, transparent 88%);
 }
 
+@keyframes home-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-rise {
+  animation: home-rise 600ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.hero-rise-1 {
+  animation-delay: 60ms;
+}
+
+.hero-rise-2 {
+  animation-delay: 120ms;
+}
+
+.hero-rise-3 {
+  animation-delay: 180ms;
+}
+
+.hero-rise-4 {
+  animation-delay: 240ms;
+}
+
+.home-flow {
+  height: 560px;
+}
+
+.home-flow .solid-flow {
+  pointer-events: none;
+}
+
+.home-flow .solid-flow__background-pattern.dots {
+  fill: color-mix(in oklch, var(--foreground) 16%, transparent);
+}
+
+.home-flow .solid-flow__edge-path {
+  stroke: color-mix(in oklch, var(--brand) 55%, var(--border));
+  stroke-width: 1.5;
+}
+
+.home-flow .solid-flow__edge.animated path {
+  stroke-dasharray: 4 7;
+}
+
+.home-flow .solid-flow__handle,
+.home-flow-handle {
+  width: 5px;
+  height: 5px;
+  border: 0;
+  background: transparent;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (min-width: 900px) {
+  .home-flow {
+    height: 420px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  .hero-rise {
+    animation: none;
+  }
+
+  .home-flow .solid-flow__edge.animated path {
+    animation: none;
+  }
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;
