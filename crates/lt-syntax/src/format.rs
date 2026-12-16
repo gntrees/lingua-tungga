@@ -301,7 +301,6 @@ fn collect_expr(expr: &Expr, out: &mut Vec<Container>) {
         }
         Expr::Unary { value, .. } => collect_expr(value, out),
         Expr::Int { .. }
-        | Expr::Float { .. }
         | Expr::Str { .. }
         | Expr::Bool { .. }
         | Expr::NoneLit { .. }
@@ -939,7 +938,7 @@ impl Formatter<'_> {
 
     fn expr(&self, value: &Expr, indent: usize) -> String {
         match value {
-            Expr::Int { raw, .. } | Expr::Float { raw, .. } => raw.clone(),
+            Expr::Int { raw, .. } => raw.clone(),
             Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
             Expr::Bool { value, .. } => value.to_string(),
             Expr::NoneLit { .. } => "None".to_string(),

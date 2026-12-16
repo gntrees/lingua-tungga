@@ -21,10 +21,9 @@ cases = [
 [[chapter]]
 id = "values"
 title = "Values and bindings"
-intro = "The four scalar types, local bindings, and the basic control flow."
+intro = "The scalar types, local bindings, and the basic control flow."
 cases = [
   "types/int_wrapping",
-  "types/float_ieee",
   "types/bool",
   "types/string_code_points",
   "bindings/local_let",
@@ -156,7 +155,6 @@ cases = [
   "types/json",
   "json/pretty",
   "jsx/tree",
-  "math/calls",
   "ord/cmp",
 ]
 

@@ -16,7 +16,6 @@ package json_case {
   fn describe(value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
-      Value.Float(f) => `float ${f}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
       Value.Array(items) => `array ${items.len()}`
@@ -25,13 +24,13 @@ package json_case {
     }
   }
 
-  test "numbers keep their kind" {
+  test "numbers are integers" {
     expect.eq(kind("1"), "int 1")
-    expect.eq(kind("1.0"), "float 1.0")
+    expect.eq(kind("1.0"), "non-integer numbers are not supported at offset 0")
   }
 
   test "objects keep their key order and round trip" {
-    expect.eq(compact(`{"b": 2, "a": [1, 2.5, "x", true, null]}`), `{"b":2,"a":[1,2.5,"x",true,null]}`)
+    expect.eq(compact(`{"b": 2, "a": [1, "x", true, null]}`), `{"b":2,"a":[1,"x",true,null]}`)
   }
 
   test "invalid input is an error, not a panic" {

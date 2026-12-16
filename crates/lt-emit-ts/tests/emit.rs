@@ -527,24 +527,16 @@ package shadow {
 
 #[test]
 fn globals_are_reached_through_the_runtime() {
-    // S19: a user `Math`, `BigInt` or `Error` shadows the global in its own
-    // module, so generated code goes through the runtime instead.
+    // S19: a user `BigInt` or `Error` shadows the global in its own module,
+    // so generated code goes through the runtime instead.
     let source = r#"
 package globals {
-  struct Math {
-    x: Int
-  }
-
   struct BigInt {
     x: Int
   }
 
   struct Error {
     x: Int
-  }
-
-  export fn rounded() -> Float {
-    math.round(1.5)
   }
 
   export fn size(xs: Int[3]) -> Int {
@@ -561,10 +553,8 @@ package globals {
 "#;
     let files = emit(&[("globals.lt", source)], "globals.lt");
     let module = find(&files, "src/globals.ts");
-    assert!(module.contains("lt.mathRound(1.5)"), "{module}");
     assert!(module.contains("lt.intOf(xs.length)"), "{module}");
     assert!(module.contains("lt.unreachable()"), "{module}");
-    assert!(!module.contains("Math.round"), "{module}");
     assert!(!module.contains("BigInt(xs.length)"), "{module}");
     assert!(!module.contains("new Error("), "{module}");
 }
@@ -596,22 +586,6 @@ package empty {
 }
 
 #[test]
-fn an_overflowing_float_literal_is_infinity() {
-    // S8: `{:.1}` would print `inf`, which is not a TypeScript identifier.
-    let source = r#"
-package big {
-  export fn huge() -> Float {
-    1.0e400
-  }
-}
-"#;
-    let files = emit(&[("big.lt", source)], "big.lt");
-    let module = find(&files, "src/big.ts");
-    assert!(module.contains("return Infinity;"), "{module}");
-    assert!(!module.contains("return inf;"), "{module}");
-}
-
-#[test]
 fn ordering_operators_use_the_runtime() {
     // S20: raw `<` orders UTF-16 code units; the runtime orders code points
     // and keeps `NaN` unordered.
@@ -638,13 +612,8 @@ fn runtime_helpers_cover_the_audit_edges() {
     let files = emit(&[("a.lt", "package a {\n}\n")], "a.lt");
     let runtime = find(&files, "_lingua_rt.ts");
     assert!(runtime.contains("parsed > (1n << 63n) - 1n"), "{runtime}");
-    assert!(runtime.contains("const DECIMAL_FLOAT ="), "{runtime}");
     assert!(
         runtime.contains("separator === \"\" ? [...value] : value.split(separator)"),
-        "{runtime}"
-    );
-    assert!(
-        runtime.contains("function floatText(value: number): string"),
         "{runtime}"
     );
     assert!(

@@ -36,7 +36,6 @@ impl fmt::Display for TypeName {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
-    Float,
     Bool,
     Str,
     Unit,
@@ -113,7 +112,6 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => f.write_str("Int"),
-            Ty::Float => f.write_str("Float"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
             Ty::Unit => f.write_str("Unit"),

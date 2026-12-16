@@ -20,12 +20,17 @@ fn integers_with_separators() {
 }
 
 #[test]
-fn floats_and_exponents() {
-    assert_eq!(
-        kinds("3.14 1.0e10 2.5E-3"),
-        vec![TokenKind::Float, TokenKind::Float, TokenKind::Float]
-    );
-    // `1.` is not a float: the dot is field access.
+fn decimal_literals_are_rejected() {
+    for src in ["3.14", "1.0e10", "2.5E-3"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains("`Float` has been removed"),
+            "{:?}",
+            errors[0]
+        );
+    }
+    // `1.` is not a decimal literal: the dot is field access.
     assert_eq!(
         kinds("1 .x"),
         vec![TokenKind::Int, TokenKind::Dot, TokenKind::Ident("x".into())]

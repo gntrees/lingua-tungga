@@ -6,7 +6,6 @@ use crate::span::Span;
 pub enum TokenKind {
     // Literals & identifiers
     Int,
-    Float,
     Str(String),
     Ident(String),
 
@@ -97,7 +96,6 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Int => "an integer literal".into(),
-            TokenKind::Float => "a float literal".into(),
             TokenKind::Str(_) => "a string literal".into(),
             TokenKind::Ident(name) => format!("identifier `{name}`"),
             TokenKind::TemplateStart => "` (template start)".into(),

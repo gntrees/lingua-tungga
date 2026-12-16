@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-16T07:03:03Z",
+  "generated_at": "2026-12-16T08:16:33Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -1492,31 +1492,31 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "6.0"
+          "6"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "6.0"
+          "6"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "6.0"
+          "6"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "6.0"
+          "6"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "6.0"
+          "6"
         ]
       }
     },
@@ -1899,31 +1899,31 @@
       "ts": {
         "status": "pass",
         "lines": [
-          "5.0"
+          "7"
         ]
       },
       "py": {
         "status": "pass",
         "lines": [
-          "5.0"
+          "7"
         ]
       },
       "go": {
         "status": "pass",
         "lines": [
-          "5.0"
+          "7"
         ]
       },
       "c": {
         "status": "pass",
         "lines": [
-          "5.0"
+          "7"
         ]
       },
       "rs": {
         "status": "pass",
         "lines": [
-          "5.0"
+          "7"
         ]
       }
     },
@@ -2124,88 +2124,6 @@
         "status": "pass",
         "lines": [
           "greeting:hi!"
-        ]
-      }
-    },
-    "math/calls": {
-      "ts": {
-        "status": "pass",
-        "lines": [
-          "2.5",
-          "2.0",
-          "3.0",
-          "2.0",
-          "3.0",
-          "3.0",
-          "3.0",
-          "1024.0",
-          "3.141592653589793",
-          "false",
-          "false"
-        ]
-      },
-      "py": {
-        "status": "pass",
-        "lines": [
-          "2.5",
-          "2.0",
-          "3.0",
-          "2.0",
-          "3.0",
-          "3.0",
-          "3.0",
-          "1024.0",
-          "3.141592653589793",
-          "false",
-          "false"
-        ]
-      },
-      "go": {
-        "status": "pass",
-        "lines": [
-          "2.5",
-          "2.0",
-          "3.0",
-          "2.0",
-          "3.0",
-          "3.0",
-          "3.0",
-          "1024.0",
-          "3.141592653589793",
-          "false",
-          "false"
-        ]
-      },
-      "c": {
-        "status": "pass",
-        "lines": [
-          "2.5",
-          "2.0",
-          "3.0",
-          "2.0",
-          "3.0",
-          "3.0",
-          "3.0",
-          "1024.0",
-          "3.141592653589793",
-          "false",
-          "false"
-        ]
-      },
-      "rs": {
-        "status": "pass",
-        "lines": [
-          "2.5",
-          "2.0",
-          "3.0",
-          "2.0",
-          "3.0",
-          "3.0",
-          "3.0",
-          "1024.0",
-          "3.141592653589793",
-          "false",
-          "false"
         ]
       }
     },
@@ -2921,8 +2839,6 @@
         "status": "pass",
         "lines": [
           "Some(42)",
-          "None",
-          "Some(1.5)",
           "None"
         ]
       },
@@ -2930,8 +2846,6 @@
         "status": "pass",
         "lines": [
           "Some(42)",
-          "None",
-          "Some(1.5)",
           "None"
         ]
       },
@@ -2939,8 +2853,6 @@
         "status": "pass",
         "lines": [
           "Some(42)",
-          "None",
-          "Some(1.5)",
           "None"
         ]
       },
@@ -2948,8 +2860,6 @@
         "status": "pass",
         "lines": [
           "Some(42)",
-          "None",
-          "Some(1.5)",
           "None"
         ]
       },
@@ -2957,8 +2867,6 @@
         "status": "pass",
         "lines": [
           "Some(42)",
-          "None",
-          "Some(1.5)",
           "None"
         ]
       }
@@ -3519,48 +3427,6 @@
         ]
       }
     },
-    "types/float_ieee": {
-      "ts": {
-        "status": "pass",
-        "lines": [
-          "true",
-          "true",
-          "false"
-        ]
-      },
-      "py": {
-        "status": "pass",
-        "lines": [
-          "true",
-          "true",
-          "false"
-        ]
-      },
-      "go": {
-        "status": "pass",
-        "lines": [
-          "true",
-          "true",
-          "false"
-        ]
-      },
-      "c": {
-        "status": "pass",
-        "lines": [
-          "true",
-          "true",
-          "false"
-        ]
-      },
-      "rs": {
-        "status": "pass",
-        "lines": [
-          "true",
-          "true",
-          "false"
-        ]
-      }
-    },
     "types/guards": {
       "ts": {
         "status": "pass",
@@ -3655,8 +3521,8 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "float 1.0",
-          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "non-integer numbers are not supported at offset 0",
+          "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1"
         ]
       },
@@ -3664,8 +3530,8 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "float 1.0",
-          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "non-integer numbers are not supported at offset 0",
+          "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1"
         ]
       },
@@ -3673,8 +3539,8 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "float 1.0",
-          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "non-integer numbers are not supported at offset 0",
+          "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1"
         ]
       },
@@ -3682,8 +3548,8 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "float 1.0",
-          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "non-integer numbers are not supported at offset 0",
+          "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1"
         ]
       },
@@ -3691,8 +3557,8 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "float 1.0",
-          "{\"b\":2,\"a\":[1,2.5,\"x\",true,null]}",
+          "non-integer numbers are not supported at offset 0",
+          "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1"
         ]
       }

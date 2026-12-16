@@ -8,7 +8,6 @@ passes in `go test`.
 | LT | Go |
 |---|---|
 | `Int` (i64) | `int64` — overflow wrapping is built into Go |
-| `Float` | `float64`; division goes through `lt.FDiv` so `1.0/0.0` is not rejected by the compiler as a constant |
 | `Str` | `string`; code point operations use `lt.StrLen/StrSlice/StrChars/...` |
 | `Bool` | `bool` |
 | `List<T>` | `lt.List[T]` |
@@ -73,10 +72,9 @@ gets none of them, exactly like its runtime form.
 `lt test -t go --usage` uses that surface: the example calls `Greet(u)` and
 `NewUser(…)`, never `GreetImpl`/`UserImpl`, prints with `fmt.Println`, and writes
 plain `Option`/`Result` values with their typed tags
-(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). A Float prints
-through the generated `linguatungga/gen/contract` package (`contract.DispFloat`),
-which forwards to `lt.Disp`; scalar `==`/`<` comparisons compile to native Go
-operators, so the example never imports `linguatungga/lt`.
+(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). Scalar `==`/`<`
+comparisons compile to native Go operators, so the example never imports
+`linguatungga/lt`.
 
 ## Test
 

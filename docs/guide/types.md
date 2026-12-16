@@ -4,12 +4,20 @@
 
 | Type | Semantics |
 |---|---|
-| `Int` | 64-bit signed, two's complement, wrapping overflow. |
-| `Float` | IEEE-754 binary64. `NaN` exists and `NaN != NaN`. |
+| `Int` | 64-bit signed, two's complement, wrapping overflow. The only numeric type. |
 | `Bool` | `true` or `false`. |
 | `Str` | Immutable Unicode text. Length and indexing count code points, not bytes or grapheme clusters. |
 
-There is no implicit `Int` ↔ `Float` conversion. `1 + 1.0` is a compile error.
+## Numbers
+
+`Int` is the only numeric type. `Float` was removed in 0.16.0 (spec v3.0) so every target keeps identical arithmetic, comparison and display behavior without IEEE-754 edge cases or per-target runtime shims.
+
+- Decimal literals such as `1.5` are rejected with a lexical error; there is no implicit conversion.
+- Represent money and other exact quantities as `Int` in minor units (cents, milliseconds, basis points) and format them at the edge.
+- Parse decimal text manually with `parse_int()` after splitting or scaling; `str.parse_float()` no longer exists.
+- The `math` package was removed with `Float`; there are no built-in floating-point functions or constants.
+- JSON numbers are `Int` only: `json.parse` rejects fractions, exponents and values outside i64. `Value` has no `Float` variant.
+- A future exact `Decimal` type, if needed, must be proposed separately; it is not part of this change.
 
 ## Collections
 

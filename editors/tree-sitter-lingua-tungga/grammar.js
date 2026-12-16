@@ -137,7 +137,7 @@ module.exports = grammar({
         $.primitive_type,
       ),
 
-    primitive_type: ($) => choice("Int", "Float", "Bool", "Str"),
+    primitive_type: ($) => choice("Int", "Bool", "Str"),
 
     named_type: ($) => prec(-1, $.type_path),
 
@@ -222,7 +222,6 @@ module.exports = grammar({
     _primary: ($) =>
       choice(
         $.integer,
-        $.float,
         $.string,
         $.boolean,
         $.none,
@@ -236,7 +235,6 @@ module.exports = grammar({
 
     integer: ($) => token(/[0-9][0-9_]*/),
 
-    float: ($) => token(seq(/[0-9][0-9_]*/, ".", /[0-9][0-9_]*/)),
 
     boolean: ($) => choice("true", "false"),
 

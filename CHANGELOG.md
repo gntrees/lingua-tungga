@@ -1,6 +1,37 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 — 2026-12-16
+
+Spec v3.0. This release removes the `Float` primitive and everything that
+depended on it.
+
+### Removed
+
+- **`Float` is gone from the language and all five targets.** No `Float` type,
+  decimal literals, floating-point operators, `Float` in `api`/`ApiTy`, or
+  float helpers in the generated runtimes.
+- **`math` package removed** (`abs`, `min`, `max`, `floor`, `ceil`, `round`,
+  `sqrt`, `pow`, `pi`).
+- **`str.parse_float()` removed**; use `parse_int()` and scale at the edge.
+- **`Value.Float` removed.** `json.parse` accepts integer numbers that fit in
+  i64 only; fractions, exponents, and out-of-range integers return `Err`.
+  `json.stringify` no longer prints `.0` for integral values.
+- Constructor `Float` is not reserved as a name; old code using it gets the
+  standard unknown-type/member error. Decimal literals produce a dedicated
+  diagnostic.
+
+### Migration
+
+- Represent money and exact decimals as `Int` in minor units (cents,
+  milliseconds, basis points) and format them at the edge.
+- Parse decimal text by splitting and scaling manually, then call `parse_int()`.
+- Replace `math.*` calls with the host or an explicit `Int` algorithm; there is
+  no built-in floating-point package.
+- JSON documents containing non-integer numbers must be normalized outside LT
+  or rejected. `Value` now has variants `Null`, `Bool`, `Int`, `Str`, `Array`,
+  `Object`.
+- This is a breaking change with no compatibility shims or auto-migration. See
+  `docs/guide/types.md` (Numbers) and `docs/spec.md` §5.1.
 
 ### Added
 
@@ -12,7 +43,7 @@
 
 - **The playground catalog covers the remaining language surface.** New cases exercise
   import aliases and facades, opaque handles, destructuring, lambda captures, guards,
-  alternative patterns, the list/map/set APIs, `math`, `ord`, option predicates,
+  alternative patterns, the list/map/set APIs, `ord`, option predicates,
   `Result.and_then`, JSON formatting, `while`, and test blocks.
 
 - **C and Rust emit runnable usage examples.** `lt test --usage` writes

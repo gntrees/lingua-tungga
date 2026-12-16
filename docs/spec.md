@@ -1,6 +1,6 @@
-# Lingua Tungga — Language Specification v2.6
+# Lingua Tungga — Language Specification v3.0
 
-Status: **v2.6 in effect**. The import v3 amendments in §1, §6.1, §13, §15, and §16
+Status: **v3.0 in effect**. v3.0 removes the `Float` primitive and the `math` package in 0.16.0: `Int` is the only numeric type, JSON numbers are integer-only, `Value.Float` and `str.parse_float` are gone, and decimal literals are rejected. The import v3 amendments in §1, §6.1, §13, §15, and §16
 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
 fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 0.9.0: package-addressed imports scoped to a package block, and several packages
@@ -15,6 +15,8 @@ v2.6 adds runtime-free function pointers in `api` positions (0.12.0) and opaque
 [`design/api-surface.md`](./design/api-surface.md). The rationale for the v2
 changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal grammar:
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
+
+Biggest change from v2.6: **`Float` is removed**. `Int` is the only numeric primitive; decimal literals and the former `math` package no longer exist. JSON accepts integer numbers only.
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
@@ -40,12 +42,12 @@ bounded data without a runtime collection.
 Lingua Tungga is a pure logic language compiled into TypeScript, Python, Go,
 C, and Rust libraries.
 
-**What exists in v2**
+**What exists in v3**
 
 - `package` (nominal namespace; one or more per file, with package-scoped imports)
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
-- Primitive types `Int`, `Float`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
+- Primitive types `Int`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
@@ -88,8 +90,7 @@ without fear of cycles.
 - Comments: `//` to end of line, `/* ... */` is not nested.
 - Statements are separated by **newline**; semicolons `;` are **rejected**. An expression may
   continue onto the next line only if it is inside `(`, `[`, `<`, `{`, or after a binary operator.
-- Number literals: decimal, `_` may be used as a separator (`1_000_000`). Floats must have a dot
-  (`1.0`). No hex/octal/binary.
+- Number literals: decimal integers, `_` may be used as a separator (`1_000_000`). No hex/octal/binary. Decimal literals such as `1.0` are rejected because `Float` has been removed.
 - Boolean: `true`, `false`.
 - `None` is a literal keyword, not an identifier.
 - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Any other escape =
@@ -178,12 +179,11 @@ The formatter (`lt fmt`) produces the canonical form:
 
 | Type | Semantics |
 |---|---|
-| `Int` | i64, two's complement, **overflow wrapping**. |
-| `Float` | f64 IEEE-754. `NaN` exists; `NaN != NaN`. |
+| `Int` | i64, two's complement, **overflow wrapping**. The only numeric type. |
 | `Bool` | `true`/`false`. |
 | `Str` | Immutable, **Unicode code point** order (not bytes, not grapheme clusters). `len()` = number of code points. |
 
-There is no implicit `Int` ↔ `Float` conversion. `1 + 1.0` = compile error.
+There is no `Float` or other decimal type. Decimal literals are rejected at lex time; use `Int`, for example minor units for money.
 
 ### 5.2 Collections
 
@@ -475,7 +475,7 @@ without an init function, and a facade package cannot re-export contract items.
 `ApiTy`:
 
 ```
-ApiTy ::= Int | Float | Bool | Str | Unit
+ApiTy ::= Int | Bool | Str | Unit
         | Option<ApiTy>
         | Result<ApiTy, ApiTy>
         | ApiTy[N]
@@ -576,10 +576,9 @@ resolution.
 | `+ - *` (Int) | Wrapping i64. |
 | `/` (Int) | Integer division, **truncating toward zero** (`-7 / 2 == -3`). Divisor 0 = **trap**. |
 | `%` (Int) | Remainder, **sign follows the dividend** (`-7 % 2 == -1`). Divisor 0 = trap. |
-| `+ - * /` (Float) | IEEE-754. `/ 0.0` = `±Inf` or `NaN`, not a trap. |
 | `-` unary (Int) | Wrap: `-Int.min == Int.min`. |
-| `== !=` | Value. Struct/enum: structural by content. `Float` follows IEEE (`NaN != NaN`). |
-| `< <= > >=` | `Int`, `Float`, `Str` (lexicographic per code point). Requires `Ord`. |
+| `== !=` | Value. Struct/enum: structural by content. |
+| `< <= > >=` | `Int`, `Str` (lexicographic per code point). Requires `Ord`. |
 | `&& \|\|` | `Bool`, short-circuit. |
 | `!` | `Bool`. |
 
@@ -911,29 +910,24 @@ rules. All are available without `import`.
 | Surface | Contents |
 |---|---|
 | Universal functions | `to_string() -> Str` for every value with `Display`; a user `to_string` wins, including in interpolation |
-| `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int`, `parse_float` |
+| `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int` |
 | `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (only `List<Str>`) |
 | `map` | `empty()`, `from(List<Entry>K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
 | `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; built from the literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `map`, `map_err`, `and_then` |
-| `math` | `abs`, `min`, `max`, `floor`, `ceil`, `round`, `sqrt`, `pow`, `pi` — all `Float` |
 | `ord` | `cmp(A, A) -> Ordering` |
 | `json` | `parse(Str) -> Result<Value, Str>`, `stringify(Value) -> Str`, `pretty(Value, Int) -> Str` |
-| `Value` | built-in enum from the `value` prelude: `Null`, `Bool(Bool)`, `Int(Int)`, `Float(Float)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
+| `Value` | built-in enum from the `value` prelude: `Null`, `Bool(Bool)`, `Int(Int)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
 | `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`) |
 | Built-in enums | `Ordering` (`Less`, `Equal`, `Greater`) and `Value` (see the table above) — both from the prelude |
 
-`json.parse` accepts integral numbers as `Value.Int` and the rest as `Value.Float`; objects
-become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins;
-trailing garbage and depth over 128 are errors. `json.stringify` writes compact JSON without spaces,
-follows the `Dict` key order, prints integral floats with `.0` so `Int`/`Float` are not lost,
-and writes non-ASCII as-is. The package name `value` is reserved for the prelude.
+`json.parse` accepts integer numbers that fit in i64 as `Value.Int`; numbers containing a fraction or exponent, and integers outside i64, are errors. Objects become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins; trailing garbage and depth over 128 are errors. `json.stringify` writes compact JSON without spaces, follows the `Dict` key order, and writes non-ASCII as-is. The package name `value` is reserved for the prelude.
 
 Usage: collection and string builtins are called through receiver sugar (`xs.map(…)`, `s.len()`,
 `m.get(k)`, `o.is_some()`); the qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available.
-The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `math.*`, `ord`,
+The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `ord`,
 `json.*`, and `expect.*`.
 Pseudo-package names are reserved keywords: declaring your own `package str { … }` =
 compile error.

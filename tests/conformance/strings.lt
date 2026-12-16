@@ -38,6 +38,5 @@ package strings {
   test "parse helpers" {
     expect.eq(" 42 ".parse_int(), Some(42))
     expect.eq("nope".parse_int(), None)
-    expect.eq("1.5".parse_float(), Some(1.5))
   }
 }

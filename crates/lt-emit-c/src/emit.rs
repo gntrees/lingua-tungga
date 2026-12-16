@@ -7,8 +7,7 @@ use lt_ir::*;
 
 use crate::meta::MetaKind;
 use crate::{
-    c_ident, c_string, field, float_literal, int_literal, local, package_name, package_of,
-    test_function, Ctx,
+    c_ident, c_string, field, int_literal, local, package_name, package_of, test_function, Ctx,
 };
 
 #[derive(Clone)]
@@ -406,7 +405,6 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
-            IrExpr::Float(value) => Frag::plain(float_literal(*value)),
             IrExpr::Str(value) => Frag::plain(format!("LT_STR({})", c_string(value))),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
@@ -530,7 +528,7 @@ impl<'a> Ctx<'a> {
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let resolved = self.resolve(&operand_ty);
-                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Float | Ty::Str) {
+                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Str) {
                         let _ = self.meta_name(&resolved, MetaKind::Eq);
                     }
                 }
@@ -561,33 +559,6 @@ impl<'a> Ctx<'a> {
                 args,
                 ty,
             } => self.builtin(*kind, receiver, recv_ty, args, ty, level),
-            IrExpr::Math { name, args, .. } => {
-                let mut prelude = Vec::new();
-                let rendered: Vec<String> = args
-                    .iter()
-                    .map(|arg| {
-                        let frag = self.expr(arg, level);
-                        prelude.extend(frag.prelude);
-                        frag.code
-                    })
-                    .collect();
-                let call = match name.as_str() {
-                    "pi" => "lt_math_pi()".to_string(),
-                    "abs" => format!("lt_math_abs({})", rendered.join(", ")),
-                    "floor" => format!("lt_math_floor({})", rendered.join(", ")),
-                    "ceil" => format!("lt_math_ceil({})", rendered.join(", ")),
-                    "round" => format!("lt_math_round({})", rendered.join(", ")),
-                    "sqrt" => format!("lt_math_sqrt({})", rendered.join(", ")),
-                    "pow" => format!("lt_math_pow({})", rendered.join(", ")),
-                    "min" => format!("lt_math_min({})", rendered.join(", ")),
-                    "max" => format!("lt_math_max({})", rendered.join(", ")),
-                    other => format!("/* unknown math {other} */ 0.0"),
-                };
-                Frag {
-                    prelude,
-                    code: call,
-                }
-            }
             IrExpr::Expect { name, args, tys } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -1631,20 +1602,6 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("int64_t {out} = 0;"));
                 prelude.push(format!(
                     "{} {value} = lt_str_parse_i64({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
-                    option, recv.code, option, option
-                ));
-                Frag {
-                    prelude,
-                    code: value,
-                }
-            }
-            Builtin::StrParseFloat => {
-                let option = self.type_ref(&result_ty);
-                let out = self.temp("parsed");
-                let value = self.temp("opt");
-                prelude.push(format!("double {out} = 0;"));
-                prelude.push(format!(
-                    "{} {value} = lt_str_parse_f64({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
                     option, recv.code, option, option
                 ));
                 Frag {
@@ -2736,8 +2693,6 @@ impl<'a> Ctx<'a> {
                 let direct = match (&ty, equal) {
                     (Ty::Int, true) => Some("lt_expect_eq_i64"),
                     (Ty::Int, false) => Some("lt_expect_ne_i64"),
-                    (Ty::Float, true) => Some("lt_expect_eq_f64"),
-                    (Ty::Float, false) => Some("lt_expect_ne_f64"),
                     (Ty::Str, true) => Some("lt_expect_eq_str"),
                     (Ty::Str, false) => Some("lt_expect_ne_str"),
                     (Ty::Bool, true) => Some("lt_expect_eq_bool"),
@@ -2781,12 +2736,6 @@ impl<'a> Ctx<'a> {
                     };
                     return format!("{function}({left}, {right})");
                 }
-                if matches!(op, BinOp::Div) {
-                    return format!("lt_fdiv({left}, {right})");
-                }
-                if matches!(op, BinOp::Rem) {
-                    return format!("lt_frem({left}, {right})");
-                }
                 let symbol = match op {
                     BinOp::Add => "+",
                     BinOp::Sub => "-",
@@ -2798,7 +2747,7 @@ impl<'a> Ctx<'a> {
             BinOp::Eq | BinOp::Ne => {
                 let negate = matches!(op, BinOp::Ne);
                 let base = match ty {
-                    Ty::Int | Ty::Bool | Ty::Float => format!("({left} == {right})"),
+                    Ty::Int | Ty::Bool => format!("({left} == {right})"),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
@@ -2975,11 +2924,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
                 out.insert(name.clone());
             }
         }
-        IrExpr::BindingRef { .. }
-        | IrExpr::Int(_)
-        | IrExpr::Float(_)
-        | IrExpr::Str(_)
-        | IrExpr::Bool(_) => {}
+        IrExpr::BindingRef { .. } | IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_free(item, bound, out);
@@ -3029,11 +2974,6 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         IrExpr::FnRef { .. } => {}
         IrExpr::Builtin { receiver, args, .. } => {
             collect_free(receiver, bound, out);
-            for arg in args {
-                collect_free(arg, bound, out);
-            }
-        }
-        IrExpr::Math { args, .. } => {
             for arg in args {
                 collect_free(arg, bound, out);
             }

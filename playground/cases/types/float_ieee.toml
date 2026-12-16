@@ -1,3 +1,0 @@
-title = "Float follows IEEE-754"
-feature = "types/float"
-why = "Dividing by zero yields inf or NaN instead of trapping."

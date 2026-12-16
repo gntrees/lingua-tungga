@@ -4,19 +4,13 @@
 #   basic      — core language: values, operators, bindings, functions, classes,
 #                enums, control flow, basic strings/templates, Option/Result basics
 #   advanced   — collections, generics, closures, imports/modules, json/jsx,
-#                api contracts, math/ordering
+#                api contracts, ordering
 #   debugging  — diagnostics and test assertions
 
 [[feature]]
 id = "types/int"
 group = "basic"
 title = "Int is i64 with wrapping"
-spec = "#5.1"
-
-[[feature]]
-id = "types/float"
-group = "basic"
-title = "Float follows IEEE-754"
 spec = "#5.1"
 
 [[feature]]
@@ -346,7 +340,7 @@ spec = "#17"
 [[feature]]
 id = "strings/parse"
 group = "advanced"
-title = "parse_int and parse_float"
+title = "parse_int returns Option"
 spec = "#17"
 
 [[feature]]
@@ -479,12 +473,6 @@ spec = "#17"
 id = "collections/set-ops"
 group = "advanced"
 title = "Set union, intersect, and difference"
-spec = "#17"
-
-[[feature]]
-id = "math/calls"
-group = "advanced"
-title = "math functions stay Float"
 spec = "#17"
 
 [[feature]]

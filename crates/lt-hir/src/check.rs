@@ -258,7 +258,7 @@ impl ApiCheck<'_, '_> {
 
     fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
         match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => {}
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => {}
             Ty::Handle(_) => {}
             Ty::Array(inner, _) | Ty::Option(inner) => self.check(inner, span, where_),
             Ty::Result(ok, err) => {
@@ -1135,7 +1135,6 @@ fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
-        "Float" => Some(Ty::Float),
         "Bool" => Some(Ty::Bool),
         "Str" => Some(Ty::Str),
         _ => None,
@@ -1736,7 +1735,6 @@ impl IdentScan {
             }
             ast::Expr::Unary { value, .. } => self.expr(value),
             ast::Expr::Int { .. }
-            | ast::Expr::Float { .. }
             | ast::Expr::Str { .. }
             | ast::Expr::Bool { .. }
             | ast::Expr::NoneLit { .. } => {}
@@ -2161,7 +2159,6 @@ impl<'a> Checker<'a> {
                 true
             }
             (Ty::Int, Ty::Int)
-            | (Ty::Float, Ty::Float)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Str, Ty::Str)
             | (Ty::Unit, Ty::Unit) => true,
@@ -2842,7 +2839,6 @@ impl<'a> Checker<'a> {
     fn check_expr_shallow(&mut self, expr: &ast::Expr, expected: Option<&Ty>) -> Ty {
         match expr {
             ast::Expr::Int { .. } => Ty::Int,
-            ast::Expr::Float { .. } => Ty::Float,
             ast::Expr::Str { .. } => Ty::Str,
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
@@ -3077,13 +3073,12 @@ impl<'a> Checker<'a> {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 match (&left, &right) {
                     (Ty::Int, Ty::Int) => Ty::Int,
-                    (Ty::Float, Ty::Float) => Ty::Float,
                     (Ty::Error, _) | (_, Ty::Error) => Ty::Error,
                     _ => {
                         self.diag(
                             span,
                             format!(
-                                "arithmetic needs `Int` or `Float` on both sides, found `{left}` and `{right}`"
+                                "arithmetic needs `Int` on both sides, found `{left}` and `{right}`"
                             ),
                         );
                         Ty::Error
@@ -3128,12 +3123,12 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Bool;
                 }
-                let comparable = matches!(left, Ty::Int | Ty::Float | Ty::Str);
+                let comparable = matches!(left, Ty::Int | Ty::Str);
                 if !comparable || !self.unify(&left, &right) {
                     self.diag(
                         span,
                         format!(
-                            "comparison needs both sides to be `Int`, `Float`, or `Str`, found `{}` and `{}`",
+                            "comparison needs both sides to be `Int` or `Str`, found `{}` and `{}`",
                             self.display_ty(&left),
                             self.display_ty(&right)
                         ),
@@ -3169,11 +3164,10 @@ impl<'a> Checker<'a> {
             }
             UnOp::Neg => match resolved {
                 Ty::Int => Ty::Int,
-                Ty::Float => Ty::Float,
                 Ty::Error => Ty::Error,
                 other => {
                     let other = other.to_string();
-                    self.diag(span, format!("`-` needs `Int` or `Float`, found `{other}`"));
+                    self.diag(span, format!("`-` needs `Int`, found `{other}`"));
                     Ty::Error
                 }
             },
@@ -4024,7 +4018,6 @@ impl<'a> Checker<'a> {
                                 Ty::set(self.fresh())
                             };
                         }
-                        "math" => return self.call_math(name, args, span),
                         "ord" => {
                             if name != "cmp" {
                                 self.diag(span, format!("`ord` has no function `{name}`"));
@@ -4901,36 +4894,6 @@ impl<'a> Checker<'a> {
 
     // -------------------------------------------------------------- builtins
 
-    fn call_math(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
-        let Some(items) = self.positional(args, span, name) else {
-            return Ty::Error;
-        };
-        let arity = match name {
-            "abs" | "floor" | "ceil" | "round" | "sqrt" => 1,
-            "min" | "max" | "pow" => 2,
-            "pi" => 0,
-            _ => {
-                self.diag(span, format!("`Math` has no method `{name}`"));
-                return Ty::Error;
-            }
-        };
-        if items.len() != arity {
-            self.diag(
-                span,
-                format!(
-                    "`Math.{name}` expects {arity} argument(s), found {}",
-                    items.len()
-                ),
-            );
-            return Ty::Error;
-        }
-        for item in &items {
-            let ty = self.check_expr(item, Some(&Ty::Float));
-            self.expect(item.span(), &Ty::Float, &ty, &format!(" in `Math.{name}`"));
-        }
-        Ty::Float
-    }
-
     fn call_expect(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
         if !self.in_test {
             self.diag(span, "`expect` is only available inside a `test` block");
@@ -4974,7 +4937,7 @@ impl<'a> Checker<'a> {
                 let arity = match name {
                     "len" => 0,
                     "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
-                    "parse_int" | "parse_float" => 0,
+                    "parse_int" => 0,
                     "split" | "starts_with" | "ends_with" | "contains" => 1,
                     "replace" | "slice" => 2,
                     _ => {
@@ -5024,7 +4987,6 @@ impl<'a> Checker<'a> {
                     "len" => Ty::Int,
                     "chars" => Ty::list(Ty::Str),
                     "parse_int" => Ty::option(Ty::Int),
-                    "parse_float" => Ty::option(Ty::Float),
                     _ => Ty::Str,
                 }
             }

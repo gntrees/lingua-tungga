@@ -17,7 +17,6 @@ The package name, not the file name, determines the module. A file may declare o
 | LT | TypeScript | Python | Go | C | Rust |
 |---|---|---|---|---|---|
 | `Int` | `bigint` + i64 helpers | `int` + 64-bit mask | `int64` | `int64_t` + wrapping helpers | `i64` + `wrapping_*` |
-| `Float` | `number` | `float` | `float64` | `double` | `f64` |
 | `Str` | `string` | `str` | `string` | `lt_str` (pointer + length) | `String` / `LtStr` |
 | `Bool` | `boolean` | `bool` | `bool` | `bool` | `bool` |
 | `List<T>` | `LList<T>` | `LList` | `List[T]` | `lt_list` | `Vec<T>` |

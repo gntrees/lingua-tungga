@@ -1452,13 +1452,6 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 })
             }
-            TokenKind::Float => {
-                self.bump();
-                Some(Expr::Float {
-                    raw: token.span.text(self.src).to_string(),
-                    span: token.span,
-                })
-            }
             TokenKind::Str(value) => {
                 self.bump();
                 Some(Expr::Str {

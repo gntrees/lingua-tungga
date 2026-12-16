@@ -8,7 +8,7 @@ in [types.md](../guide/types.md).
 
 ## Method and definitions
 
-The contract is the `ApiTy` grammar: `Int`, `Float`, `Bool`, `Str`, `Unit`,
+The contract is the `ApiTy` grammar: `Int`, `Bool`, `Str`, `Unit`,
 `Option`, `Result`, `T[N]`, `api struct`, and `api enum`, with no `List`/`Map`/
 `Set`/`Dict`, no bare `T[]`, no function values, no generics, and no recursive
 types in an `api` position ([api-surface.md](api-surface.md#shape-rule-apity)).

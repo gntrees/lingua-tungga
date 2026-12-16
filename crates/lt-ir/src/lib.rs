@@ -84,7 +84,7 @@ fn rewrite_expr(expr: &mut IrExpr) {
         return;
     }
     match expr {
-        IrExpr::Int(_) | IrExpr::Float(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 rewrite_expr(item);
@@ -133,11 +133,6 @@ fn rewrite_expr(expr: &mut IrExpr) {
         IrExpr::FnRef { .. } => {}
         IrExpr::Builtin { receiver, args, .. } => {
             rewrite_expr(receiver);
-            for arg in args {
-                rewrite_expr(arg);
-            }
-        }
-        IrExpr::Math { args, .. } => {
             for arg in args {
                 rewrite_expr(arg);
             }
@@ -322,7 +317,6 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
         IrExpr::Builtin { receiver, args, .. } => {
             expr_mentions(receiver, module) || args.iter().any(|arg| expr_mentions(arg, module))
         }
-        IrExpr::Math { args, .. } => args.iter().any(|arg| expr_mentions(arg, module)),
         IrExpr::Expect { args, .. } => args.iter().any(|arg| expr_mentions(arg, module)),
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
             expr_mentions(value, module)

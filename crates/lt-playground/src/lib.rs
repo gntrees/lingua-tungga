@@ -753,7 +753,7 @@ fn collect_block(block: &IrBlock, used: &mut BTreeSet<String>) {
 
 fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
     match expr {
-        IrExpr::Int(_) | IrExpr::Float(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_expr(item, used);
@@ -808,11 +808,6 @@ fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
         }
         IrExpr::Builtin { receiver, args, .. } => {
             collect_expr(receiver, used);
-            for arg in args {
-                collect_expr(arg, used);
-            }
-        }
-        IrExpr::Math { args, .. } => {
             for arg in args {
                 collect_expr(arg, used);
             }
@@ -916,7 +911,6 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
 
     match expr {
         IrExpr::Int(_)
-        | IrExpr::Float(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
@@ -1004,7 +998,6 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
         }
         IrExpr::Builtin { receiver, args, .. } => private_usage_expr(module, receiver)
             .or_else(|| args.iter().find_map(|arg| private_usage_expr(module, arg))),
-        IrExpr::Math { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
         IrExpr::Expect { args, .. } => args.iter().find_map(|arg| private_usage_expr(module, arg)),
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
             private_usage_expr(module, value)

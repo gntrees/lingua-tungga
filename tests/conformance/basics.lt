@@ -17,11 +17,6 @@ package basics {
     expect.eq(7 / 2, 3)
   }
 
-  test "floats follow ieee" {
-    expect.true(1.0 / 0.0 > 0.0)
-    expect.false(0.0 / 0.0 == 0.0 / 0.0)
-  }
-
   test "strings count code points" {
     expect.eq("héllo".len(), 5)
     expect.eq("👍".len(), 1)

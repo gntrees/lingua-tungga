@@ -168,7 +168,6 @@ fn expr_ty_field(expr: &IrExpr) -> Option<Ty> {
         | IrExpr::FnCall { ty, .. }
         | IrExpr::FnRef { ty, .. }
         | IrExpr::Builtin { ty, .. }
-        | IrExpr::Math { ty, .. }
         | IrExpr::Try { ty, .. }
         | IrExpr::If { ty, .. }
         | IrExpr::Match { ty, .. }
@@ -615,7 +614,6 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
-            IrExpr::Float(_) => Some(Ty::Float),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
@@ -627,7 +625,7 @@ impl<'a> Emitter<'a> {
 
     /// Whether `String(value)` renders an LT value the way `disp` does. Everything
     /// with a `toString` (records, enum values, runtime containers, Option/Result)
-    /// does; a Float, a fixed array, or an unknown type still needs the runtime.
+    /// does; a fixed array or an unknown type still needs the runtime.
     fn has_to_string(&self, ty: &Ty) -> bool {
         matches!(
             ty,
@@ -647,7 +645,6 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "bigint".to_string(),
-            Ty::Float => "number".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str => "string".to_string(),
             // Unit is the "no value" type; `void` is the TypeScript spelling
@@ -1450,10 +1447,6 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Float(value) => Frag {
-                prelude: Vec::new(),
-                code: format_float(*value),
-            },
             IrExpr::Str(value) => Frag {
                 prelude: Vec::new(),
                 code: quote(value),
@@ -1794,30 +1787,6 @@ impl<'a> Emitter<'a> {
                     code: self.builtin(*kind, &recv.code, &rendered),
                 }
             }
-            IrExpr::Math { name, args, .. } => {
-                let mut prelude = Vec::new();
-                let rendered: Vec<String> = args
-                    .iter()
-                    .map(|arg| {
-                        let frag = self.expr(arg, level);
-                        prelude.extend(frag.prelude);
-                        frag.code
-                    })
-                    .collect();
-                let code = match name.as_str() {
-                    "pi" => "lt.mathPi".to_string(),
-                    "abs" => format!("lt.mathAbs({})", rendered.join(", ")),
-                    "min" => format!("lt.mathMin({})", rendered.join(", ")),
-                    "max" => format!("lt.mathMax({})", rendered.join(", ")),
-                    "floor" => format!("lt.mathFloor({})", rendered.join(", ")),
-                    "ceil" => format!("lt.mathCeil({})", rendered.join(", ")),
-                    "round" => format!("lt.mathRound({})", rendered.join(", ")),
-                    "sqrt" => format!("lt.mathSqrt({})", rendered.join(", ")),
-                    "pow" => format!("lt.mathPow({})", rendered.join(", ")),
-                    other => format!("lt.math{other}({})", rendered.join(", ")),
-                };
-                Frag { prelude, code }
-            }
             IrExpr::Expect { name, args, .. } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -1846,9 +1815,6 @@ impl<'a> Emitter<'a> {
                     Some(ty) if self.has_to_string(&ty) => {
                         format!("console.log(String({}))", frag.code)
                     }
-                    Some(Ty::Float) if self.usage_mode => {
-                        format!("console.log(contract.dispF64({}))", frag.code)
-                    }
                     _ => format!("lt.print({})", frag.code),
                 };
                 Frag {
@@ -1860,9 +1826,6 @@ impl<'a> Emitter<'a> {
                 let frag = self.expr(value, level);
                 let code = match self.expr_ty(value) {
                     Some(ty) if self.has_to_string(&ty) => format!("String({})", frag.code),
-                    Some(Ty::Float) if self.usage_mode => {
-                        format!("contract.dispF64({})", frag.code)
-                    }
                     _ => format!("lt.disp({})", frag.code),
                 };
                 Frag {
@@ -1878,9 +1841,6 @@ impl<'a> Emitter<'a> {
                     prelude.extend(frag.prelude);
                     let shown = match self.expr_ty(inner) {
                         Some(ty) if self.has_to_string(&ty) => format!("String({})", frag.code),
-                        Some(Ty::Float) if self.usage_mode => {
-                            format!("contract.dispF64({})", frag.code)
-                        }
                         _ => format!("lt.disp({})", frag.code),
                     };
                     code.push_str(&format!(" + {shown}"));
@@ -2031,8 +1991,8 @@ impl<'a> Emitter<'a> {
                     format!("({left} {symbol} {right})")
                 }
             }
-            // A scalar compares natively: IEEE float rules (`NaN` unequal to
-            // itself) and exact Int/Bool/Str equality match LT. A string order
+            // A scalar compares natively: exact Int/Bool/Str equality matches
+            // LT. A string order
             // still needs `order`, which compares code points instead of UTF-16
             // code units, and a record compares structurally.
             // A `boolean` cast keeps TypeScript from rejecting a literal
@@ -2043,17 +2003,15 @@ impl<'a> Emitter<'a> {
             BinOp::Ne if matches!(operand, Some(Ty::Bool)) => {
                 format!("((({left}) as boolean) !== (({right}) as boolean))")
             }
-            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Str | Ty::Float)) => {
+            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Str)) => {
                 format!("({left} === {right})")
             }
-            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Str | Ty::Float)) => {
+            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Str)) => {
                 format!("({left} !== {right})")
             }
             BinOp::Eq => format!("lt.eq({left}, {right})"),
             BinOp::Ne => format!("!lt.eq({left}, {right})"),
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                if matches!(operand, Some(Ty::Int | Ty::Float)) =>
-            {
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge if matches!(operand, Some(Ty::Int)) => {
                 let symbol = match op {
                     BinOp::Lt => "<",
                     BinOp::Le => "<=",
@@ -2089,7 +2047,6 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.strSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.strChars({recv})"),
             Builtin::StrParseInt => format!("lt.strParseInt({recv})"),
-            Builtin::StrParseFloat => format!("lt.strParseFloat({recv})"),
             Builtin::ListLen => format!("{recv}.len()"),
             Builtin::ArrayLen => format!("lt.intOf({recv}.length)"),
             Builtin::ArrayGet => format!("lt.arrayGet({recv}, {})", args.join(", ")),
@@ -2171,20 +2128,6 @@ impl<'a> Emitter<'a> {
             Builtin::ResultMapErr => format!("lt.resMapErr({recv}, {})", args.join(", ")),
             Builtin::ResultAndThen => format!("lt.resAndThen({recv}, {})", args.join(", ")),
         }
-    }
-}
-
-fn format_float(value: f64) -> String {
-    if value.is_nan() {
-        "NaN".to_string()
-    } else if value == f64::INFINITY {
-        "Infinity".to_string()
-    } else if value == f64::NEG_INFINITY {
-        "-Infinity".to_string()
-    } else if value.fract() == 0.0 {
-        format!("{value:.1}")
-    } else {
-        format!("{value:?}")
     }
 }
 

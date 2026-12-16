@@ -2,8 +2,8 @@
 
 C is the plain-ABI target. `api` types are ordinary C aggregates. The runtime is
 not only for strings, containers, and JSON: generated scalar code calls
-`lt_iadd`/`lt_isub`/`lt_imul`/`lt_idiv`/`lt_irem`/`lt_ineg`, `lt_fdiv`, the
-`lt_math_*` helpers, `lt_panic` for traps, and the `lt_disp_*` display helpers.
+`lt_iadd`/`lt_isub`/`lt_imul`/`lt_idiv`/`lt_irem`/`lt_ineg`, `lt_panic` for
+traps, and the `lt_disp_*` display helpers.
 A scalar `api` that does arithmetic still links `lt_runtime.c`.
 
 ## Layout
@@ -13,7 +13,7 @@ A scalar `api` that does arithmetic still links `lt_runtime.c`.
 | `out/c/lt_api.h` | every type definition, metadata prototype, and function declaration |
 | `out/c/lt_gen.c` | metadata functions (equality, ordering, display), user code, tests |
 | `out/c/lt_json.c` | JSON parse/stringify over the `value` prelude, when used |
-| `out/c/lt_runtime.h` / `.c` | arena, strings, containers, numeric and math helpers |
+| `out/c/lt_runtime.h` / `.c` | arena, strings, containers, and numeric helpers |
 | `out/c/Makefile` | build rules for `liblt.a` (`CC ?= cc`, `AR ?= ar`, `CFLAGS ?= -std=c11 -O2 -Wall -Wextra`) |
 | `out/c/gen/<module>/<package>.h` | thin header that includes `lt_api.h`; `<module>` keeps source directories and `_deps/<key>/…` |
 | `out/c/tests.c` | test entry point, when tests are emitted |
@@ -37,7 +37,6 @@ operator and a negative Int literal is folded.
 | LT | C |
 |---|---|
 | `Int` | `int64_t` with wrapping helpers |
-| `Float` | `double` |
 | `Str` | `lt_str` (`const char *ptr; size_t bytes`); literals use `LT_STR("…")` |
 | `List<T>` | `lt_list` (byte buffer, element size) |
 | `Map<K,V>`, `Dict<V>`, `Set<T>` | `lt_map`, `lt_dict`, `lt_set` |

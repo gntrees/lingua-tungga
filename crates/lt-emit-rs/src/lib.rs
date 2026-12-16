@@ -305,25 +305,6 @@ fn render_plain_display(label: &str, variant: &IrVariant) -> String {
     )
 }
 
-fn float_literal(value: f64) -> String {
-    if value.is_nan() {
-        "f64::NAN".to_string()
-    } else if value.is_infinite() {
-        if value > 0.0 {
-            "f64::INFINITY".to_string()
-        } else {
-            "f64::NEG_INFINITY".to_string()
-        }
-    } else {
-        let text = format!("{value:?}");
-        if text.contains('.') || text.contains('e') || text.contains('E') {
-            format!("{text}f64")
-        } else {
-            format!("{text}.0f64")
-        }
-    }
-}
-
 fn int_literal(value: i64) -> String {
     if value == i64::MIN {
         "i64::MIN".to_string()
@@ -337,7 +318,6 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
-            Ty::Float => "f".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
             Ty::Unit => "u".to_string(),
@@ -418,9 +398,6 @@ impl<'a> Emitter<'a> {
         out.push_str("pub mod lt {\n");
         out.push_str(RUNTIME);
         out.push_str("\n}\n\n");
-        // Float display has no idiomatic native spelling, so the contract exposes
-        // it at the crate root where the example already imports from.
-        out.push_str("pub fn lt_disp_f64(value: f64) -> String { lt::disp_f64(value) }\n\n");
         out.push_str(&self.api_root());
         for module in &self.program.modules {
             self.current = module.id;
@@ -548,7 +525,7 @@ impl<'a> Emitter<'a> {
     /// a host collection or a plain Rust enum never does.
     fn type_is_api_shape(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
             Ty::FnPtr(..) => true,
             Ty::Array(inner, _) => self.type_is_api_shape(inner),
             Ty::Option(inner) => self.type_is_api_shape(inner),
@@ -562,7 +539,7 @@ impl<'a> Emitter<'a> {
     /// with. The clone on `Var` is only needed for non-Copy host values.
     fn is_copy_ty(&self, ty: &Ty, plain: bool) -> bool {
         match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Unit | Ty::FnPtr(..) | Ty::Handle(_) => true,
+            Ty::Int | Ty::Bool | Ty::Unit | Ty::FnPtr(..) | Ty::Handle(_) => true,
             Ty::Str => plain,
             Ty::Array(inner, _) => {
                 if plain {
@@ -712,7 +689,7 @@ impl<'a> Emitter<'a> {
                     type_ident(&name.name)
                 )
             }
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit => self.ty(ty, false),
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit => self.ty(ty, false),
             Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) => {
                 format!("Lt_{}", self.mangle_ty(ty))
             }
@@ -725,7 +702,6 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Handle(_) => "*mut core::ffi::c_void".to_string(),
             Ty::Int => "i64".to_string(),
-            Ty::Float => "f64".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => {
                 if plain {
@@ -1089,7 +1065,6 @@ impl<'a> Emitter<'a> {
     fn cmp_expr(&self, ty: &Ty, left: &str, right: &str) -> String {
         match ty {
             Ty::Int | Ty::Bool | Ty::Str => format!("{left}.cmp(&{right})"),
-            Ty::Float => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
             _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
         }
     }
@@ -1305,7 +1280,6 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
-            IrExpr::Float(_) => Ty::Float,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
@@ -1318,7 +1292,6 @@ impl<'a> Emitter<'a> {
     fn expr(&mut self, expr: &IrExpr, plain: bool) -> String {
         match expr {
             IrExpr::Int(value) => int_literal(*value),
-            IrExpr::Float(value) => float_literal(*value),
             IrExpr::Str(value) => {
                 // A plain string is built from a Rust literal, not from raw
                 // pointer and length fields.
@@ -1581,27 +1554,6 @@ impl<'a> Emitter<'a> {
                     .collect();
                 self.builtin(*kind, receiver, recv_ty, &rendered, ty, recv_plain)
             }
-            IrExpr::Math { name, args, .. } => {
-                let rendered: Vec<String> = args
-                    .iter()
-                    .map(|arg| {
-                        let code = self.expr(arg, plain);
-                        self.usage_arg(arg, code)
-                    })
-                    .collect();
-                match name.as_str() {
-                    "pi" => "std::f64::consts::PI".to_string(),
-                    "abs" => format!("({}).abs()", rendered[0]),
-                    "floor" => format!("({}).floor()", rendered[0]),
-                    "ceil" => format!("({}).ceil()", rendered[0]),
-                    "round" => format!("({}).round()", rendered[0]),
-                    "sqrt" => format!("({}).sqrt()", rendered[0]),
-                    "pow" => format!("({}).powf({})", rendered[0], rendered[1]),
-                    "min" => format!("({}).min({})", rendered[0], rendered[1]),
-                    "max" => format!("({}).max({})", rendered[0], rendered[1]),
-                    _ => "0.0".to_string(),
-                }
-            }
             IrExpr::Expect { name, args, .. } => {
                 let plain_args = plain || args.iter().any(|arg| self.expr_is_plain_api(arg));
                 let rendered: Vec<String> =
@@ -1624,9 +1576,6 @@ impl<'a> Emitter<'a> {
                 // A value with a native `Display` prints with the language's own
                 // `println!`; only the types without one fall back to `lt_disp`.
                 let code = self.expr(value, plain);
-                if matches!(self.expr_ty(value), Ty::Float) {
-                    return format!("println!(\"{{}}\", lt_disp_f64({code}))");
-                }
                 if self.expr_has_display(value) {
                     format!("println!(\"{{}}\", {code})")
                 } else {
@@ -2113,7 +2062,6 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Handle(_) => "std::ptr::null_mut()".to_string(),
             Ty::Int => "0i64".to_string(),
-            Ty::Float => "0.0f64".to_string(),
             Ty::Bool => "false".to_string(),
             Ty::Str => "crate::LtStr { ptr: std::ptr::null(), len: 0 }".to_string(),
             Ty::FnPtr(..) => "unsafe { std::mem::zeroed() }".to_string(),
@@ -2141,7 +2089,6 @@ impl<'a> Emitter<'a> {
         let native_result = matches!(
             kind,
             Builtin::StrParseInt
-                | Builtin::StrParseFloat
                 | Builtin::StrChar
                 | Builtin::ListGet
                 | Builtin::ListPop
@@ -2269,13 +2216,6 @@ impl<'a> Emitter<'a> {
                     format!("crate::lt::parse_i64(&({recv}).as_str())")
                 } else {
                     format!("crate::lt::parse_i64(&{recv})")
-                }
-            }
-            Builtin::StrParseFloat => {
-                if plain {
-                    format!("crate::lt::parse_f64(&({recv}).as_str())")
-                } else {
-                    format!("crate::lt::parse_f64(&{recv})")
                 }
             }
             Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
@@ -3349,7 +3289,7 @@ impl<'a> Emitter<'a> {
     /// generated value methods.
     fn plain_supports_traits(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::Unit => true,
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit => true,
             Ty::Array(inner, _) => self.plain_supports_traits(inner),
             Ty::Option(inner) => self.plain_supports_traits(inner),
             Ty::Result(ok, err) => {
@@ -3880,7 +3820,6 @@ typedef LtStr lt_str;\n#define LT_STR(text) ((lt_str){ (text), sizeof(text) - 1 
     fn c_ty(&self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64_t".to_string(),
-            Ty::Float => "double".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "LtStr".to_string(),
             Ty::Unit => "void".to_string(),
@@ -4060,11 +3999,6 @@ fn walk_expr(
                 walk_expr(arg, depth, captures, refs);
             }
         }
-        IrExpr::Math { args, .. } => {
-            for arg in args {
-                walk_expr(arg, depth, captures, refs);
-            }
-        }
         IrExpr::Expect { args, .. } => {
             for arg in args {
                 walk_expr(arg, depth, captures, refs);
@@ -4114,7 +4048,6 @@ fn walk_expr(
             IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
         },
         IrExpr::Int(_)
-        | IrExpr::Float(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
@@ -4257,7 +4190,6 @@ fn collect_expr_types(expr: &IrExpr, out: &mut Vec<Ty>) {
         IrExpr::Json { args, .. }
         | IrExpr::NewVariant { args, .. }
         | IrExpr::FnCall { args, .. }
-        | IrExpr::Math { args, .. }
         | IrExpr::Expect { args, .. }
         | IrExpr::Template { exprs: args, .. } => {
             for arg in args {
@@ -4318,7 +4250,6 @@ fn collect_expr_types(expr: &IrExpr, out: &mut Vec<Ty>) {
             }
         }
         IrExpr::Int(_)
-        | IrExpr::Float(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
         | IrExpr::Var(_)
@@ -4331,7 +4262,6 @@ fn collect_expr_types(expr: &IrExpr, out: &mut Vec<Ty>) {
 fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
         IrExpr::Int(_) => Ty::Int,
-        IrExpr::Float(_) => Ty::Float,
         IrExpr::Str(_) => Ty::Str,
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,
@@ -4352,7 +4282,6 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::FnCall { ty, .. }
         | IrExpr::FnRef { ty, .. }
         | IrExpr::Builtin { ty, .. }
-        | IrExpr::Math { ty, .. }
         | IrExpr::Try { ty, .. }
         | IrExpr::If { ty, .. }
         | IrExpr::Match { ty, .. }
@@ -4544,44 +4473,29 @@ const JSON_MODULE: &str = r#"
             if self.bytes.get(self.pos) == Some(&b'-') {
                 self.pos += 1;
             }
+            let digits_start = self.pos;
             while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
                 self.pos += 1;
             }
-            let mut integral = true;
-            if self.bytes.get(self.pos) == Some(&b'.') {
-                integral = false;
-                self.pos += 1;
-                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
+            if self.pos == digits_start {
+                self.pos = start;
+                return self.fail("invalid number");
             }
-            if matches!(self.bytes.get(self.pos), Some(b'e') | Some(b'E')) {
-                integral = false;
-                self.pos += 1;
-                if matches!(self.bytes.get(self.pos), Some(b'+') | Some(b'-')) {
-                    self.pos += 1;
-                }
-                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
-                    self.pos += 1;
-                }
+            if matches!(self.bytes.get(self.pos), Some(b'.') | Some(b'e') | Some(b'E')) {
+                self.pos = start;
+                return self.fail("non-integer numbers are not supported");
             }
             let raw = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap_or("");
             if !valid_json_number(raw) {
                 self.pos = start;
                 return self.fail("invalid number");
             }
-            if integral {
-                match raw.parse::<i64>() {
-                    Ok(value) => Ok(Value::Int(value)),
-                    Err(_) => raw
-                        .parse::<f64>()
-                        .map(Value::Float)
-                        .map_err(|_| format!("invalid number at offset {start}")),
+            match raw.parse::<i64>() {
+                Ok(value) => Ok(Value::Int(value)),
+                Err(_) => {
+                    self.pos = start;
+                    self.fail("integer is out of range")
                 }
-            } else {
-                raw.parse::<f64>()
-                    .map(Value::Float)
-                    .map_err(|_| format!("invalid number at offset {start}"))
             }
         }
 
@@ -4716,7 +4630,6 @@ const JSON_MODULE: &str = r#"
             Value::Null => out.push_str("null"),
             Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
             Value::Int(value) => out.push_str(&value.to_string()),
-            Value::Float(value) => out.push_str(&crate::lt::disp_f64(*value)),
             Value::Str(value) => escape_json(out, value),
             Value::Array(items) => {
                 out.push('[');

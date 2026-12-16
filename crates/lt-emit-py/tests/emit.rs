@@ -314,42 +314,6 @@ export fn pick(c: Color) -> Int {
 }
 
 #[test]
-fn float_math_and_remainder_use_the_runtime() {
-    let src = r#"
-package a {
-
-export fn run(x: Float, y: Float) -> Str {
-  let floor: Float = math.floor(x)
-  let ceil: Float = math.ceil(x)
-  let round: Float = math.round(x)
-  let root: Float = math.sqrt(x)
-  let power: Float = math.pow(x, y)
-  `${floor + ceil + round + root + power + (x % y)}`
-}
-
-}
-"#;
-    let files = emit(&[("a.lt", src)], "a.lt", false);
-    let module = find(&files, "gen/a.py");
-    for helper in [
-        "math_floor",
-        "math_ceil",
-        "math_round",
-        "math_sqrt",
-        "math_pow",
-    ] {
-        assert!(
-            module.contains(&format!("_lt.{helper}(")),
-            "missing `{helper}`: {module}"
-        );
-    }
-    assert!(
-        module.contains("_lt.frem(x, y)"),
-        "float remainder must not use Python `%`: {module}"
-    );
-}
-
-#[test]
 fn a_lambda_parameter_shadows_an_arm_binding() {
     let src = r#"
 package a {

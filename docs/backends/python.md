@@ -8,7 +8,6 @@ passes in `pytest`.
 | LT | Python |
 |---|---|
 | `Int` (i64) | `int` + `_lt.iadd/isub/imul/idiv/irem/ineg` (64-bit mask) |
-| `Float` | `float`; division uses `_lt.fdiv` so `x / 0.0` = ±inf/NaN |
 | `Str` | `str` (indexed per code point) |
 | `Bool` | `bool` |
 | `List<T>` | `_lt.LList` (immutable tuple) |
@@ -25,7 +24,7 @@ passes in `pytest`.
 | package bindings | `name = …` / `_name = …` |
 | `package` | one module: `gen/<package>.py` |
 | receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |
-| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present, and generated classes, runtime containers, and `Opt`/`Res` also define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`, `disp_f64`) instead of `lt_runtime`, and omits `from __future__ import annotations` because it only annotates names imported above; generated modules keep the future import for self-referential annotations |
+| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present, and generated classes, runtime containers, and `Opt`/`Res` also define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`) instead of `lt_runtime`, and omits `from __future__ import annotations` because it only annotates names imported above; generated modules keep the future import for self-referential annotations |
 | `Eq` / `Ord` | `_lt.eq`, `@dataclass` `__eq__`, `_lt.cmp` |
 | `?` | `if t.tag == "err"/"none": return t` |
 | template | concatenation `+ _lt.disp(...)` |

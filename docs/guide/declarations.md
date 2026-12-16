@@ -14,7 +14,7 @@ export fn helper() -> Int                     // LT-only, not contract
 - `api` applies to `struct`, `enum`, and `fn`. `api let`, `api test`, and
   `api import` do not exist.
 - An `api` declaration cannot be generic, cannot be recursive, and its
-  signature must use only `Int`, `Float`, `Bool`, `Str`, `Unit`,
+  signature must use only `Int`, `Bool`, `Str`, `Unit`,
   `Option<ApiTy>`, `Result<ApiTy, ApiTy>`, fixed-size arrays of those, and other
   `api` records/enums. `List`, `Map`, `Set`, `Dict`, function values, and
   non-`api` types are rejected.

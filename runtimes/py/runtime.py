@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import math
 import re
 import textwrap
 from dataclasses import dataclass, fields, is_dataclass
@@ -81,59 +80,6 @@ def ineg(a: int) -> int:
     return _i64(-a)
 
 
-def fdiv(a: float, b: float) -> float:
-    if b != 0.0:
-        return a / b
-    if a != a or a == 0.0:
-        return float("nan")
-    positive = (a > 0.0) == (math.copysign(1.0, b) > 0.0)
-    return float("inf") if positive else float("-inf")
-
-
-def frem(a: float, b: float) -> float:
-    """IEEE remainder (sign of the dividend), not Python's floored `%`."""
-    if b == 0.0 or math.isnan(a) or math.isnan(b) or math.isinf(a):
-        return float("nan")
-    return math.fmod(a, b)
-
-
-def math_floor(value: float) -> float:
-    if not math.isfinite(value):
-        return value
-    return float(math.floor(value))
-
-
-def math_ceil(value: float) -> float:
-    if not math.isfinite(value):
-        return value
-    return float(math.ceil(value))
-
-
-def math_round(value: float) -> float:
-    if not math.isfinite(value):
-        return value
-    return float(round(value))
-
-
-def math_sqrt(value: float) -> float:
-    # IEEE: the square root of a negative number is NaN, not an exception.
-    if value < 0.0:
-        return float("nan")
-    return math.sqrt(value)
-
-
-def math_pow(base: float, exponent: float) -> float:
-    if base == 0.0 and exponent < 0.0:
-        # IEEE pole: signed infinity, unlike Python's ValueError.
-        negative = math.copysign(1.0, base) < 0.0
-        odd = math.fmod(abs(exponent), 2.0) == 1.0
-        return float("-inf") if negative and odd else float("inf")
-    try:
-        return math.pow(base, exponent)
-    except ValueError:
-        return float("nan")
-
-
 # --- Display, equality, ordering -------------------------------------------
 
 
@@ -146,8 +92,6 @@ def disp(value: Any) -> str:
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
-    if isinstance(value, float):
-        return disp_f64(value)
     if isinstance(value, str):
         return value
     if value is None:
@@ -160,31 +104,15 @@ def disp(value: Any) -> str:
     return str(value)
 
 
-def disp_f64(value: float) -> str:
-    if math.isnan(value):
-        return "NaN"
-    if math.isinf(value):
-        return "Infinity" if value > 0 else "-Infinity"
-    if value.is_integer():
-        return f"{value:.1f}"
-    return repr(value)
-
-
 def eq(a: Any, b: Any) -> bool:
-    # Structural equality with IEEE float rules: `a == b` has an identity
-    # shortcut in tuples and dataclasses, so the same NaN object would compare
-    # equal inside a list, set, map, option or result.
-    if isinstance(a, float) and isinstance(b, float):
-        if math.isnan(a) or math.isnan(b):
-            return False
-        return a == b
+    # Structural equality for containers, records, options and results.
     if isinstance(a, bool) or isinstance(b, bool):
         return isinstance(a, bool) and isinstance(b, bool) and a == b
     if a is None or b is None:
         return a is None and b is None
     if isinstance(a, str) or isinstance(b, str):
         return isinstance(a, str) and isinstance(b, str) and a == b
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+    if isinstance(a, int) and isinstance(b, int):
         return a == b
     if isinstance(a, tuple) and isinstance(b, tuple):
         return len(a) == len(b) and all(eq(left, right) for left, right in zip(a, b))
@@ -212,7 +140,7 @@ def cmp(a: Any, b: Any) -> int:
         return len(a.values) - len(b.values)
     if isinstance(a, bool) and isinstance(b, bool):
         return (a > b) - (a < b)
-    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+    if isinstance(a, int) and isinstance(b, int):
         return (a > b) - (a < b)
     if isinstance(a, str) and isinstance(b, str):
         return (a > b) - (a < b)
@@ -692,22 +620,10 @@ def str_parse_int(value: str) -> Opt[int]:
     return Some(parsed)
 
 
-def str_parse_float(value: str) -> Opt[float]:
-    text = value.strip()
-    # Python's `float()` accepts underscores between digits; the other targets'
-    # parsers do not.
-    if not text or "_" in text:
-        return None_()
-    try:
-        return Some(float(text))
-    except ValueError:
-        return None_()
-
-
 # --- JSON -------------------------------------------------------------------
 # The reader builds the caller's `Value` through that class, so the runtime never
-# needs to know the type. Numbers stay exact: integral stays `int`, the rest is
-# `float`.
+# needs to know the type. JSON numbers are integers only; fractional and
+# exponent forms are rejected.
 
 
 class _JsonError(Exception):
@@ -806,28 +722,24 @@ class _JsonReader:
         start = self.pos
         if self.pos < len(self.text) and self.text[self.pos] == "-":
             self.pos += 1
+        digits_start = self.pos
         while self.pos < len(self.text) and self.text[self.pos].isdigit():
             self.pos += 1
-        integral = True
-        if self.pos < len(self.text) and self.text[self.pos] == ".":
-            integral = False
-            self.pos += 1
-            while self.pos < len(self.text) and self.text[self.pos].isdigit():
-                self.pos += 1
-        if self.pos < len(self.text) and self.text[self.pos] in "eE":
-            integral = False
-            self.pos += 1
-            if self.pos < len(self.text) and self.text[self.pos] in "+-":
-                self.pos += 1
-            while self.pos < len(self.text) and self.text[self.pos].isdigit():
-                self.pos += 1
-        raw = self.text[start : self.pos]
-        if not re.fullmatch(r"-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?", raw):
+        if self.pos == digits_start:
             self.pos = start
             self.fail("invalid number")
-        if integral:
-            return getattr(self.make, "int")(int(raw))
-        return getattr(self.make, "float")(float(raw))
+        if self.pos < len(self.text) and self.text[self.pos] in ".eE":
+            self.pos = start
+            self.fail("non-integer numbers are not supported")
+        raw = self.text[start : self.pos]
+        if not re.fullmatch(r"-?(0|[1-9][0-9]*)", raw):
+            self.pos = start
+            self.fail("invalid number")
+        value = int(raw)
+        if value < -(1 << 63) or value > (1 << 63) - 1:
+            self.pos = start
+            self.fail("integer is out of range")
+        return getattr(self.make, "int")(value)
 
     def string(self) -> str:
         self.expect('"')
@@ -893,13 +805,6 @@ def json_stringify(value: Any) -> str:
         return "true" if value.values[0] else "false"
     if tag == "Int":
         return str(value.values[0])
-    if tag == "Float":
-        number = value.values[0]
-        if number != number or number in (float("inf"), float("-inf")):
-            return "null"
-        if float(number).is_integer():
-            return f"{number:.1f}"
-        return repr(number)
     if tag == "Str":
         return json.dumps(value.values[0], ensure_ascii=False)
     if tag == "Array":

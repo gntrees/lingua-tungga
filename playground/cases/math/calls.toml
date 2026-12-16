@@ -1,3 +1,0 @@
-title = "math functions stay Float"
-feature = "math/calls"
-why = "Every math function returns a Float, including NaN for out-of-domain inputs."
