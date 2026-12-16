@@ -1188,6 +1188,66 @@ fn usage_is_emitted_for_c_and_rs() {
 }
 
 #[test]
+fn usage_uses_compact_strings_and_skips_copy_clones() {
+    let dir = temp_dir("usage-compact");
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        r#"package app {
+  api struct Point {
+    x: Int
+    y: Int
+  }
+
+  api fn greet(name: Str) -> Str {
+    `Hello, ${name}!`
+  }
+
+  api fn read_x(p: Point) -> Int {
+    p.x
+  }
+
+  test "compact" {
+    let p = Point(x: 1, y: 2)
+    expect.eq(greet("world"), "Hello, world!")
+    expect.eq(read_x(p), 1)
+    expect.eq(read_x(p), 1)
+  }
+}
+"#,
+    )
+    .unwrap();
+
+    let out_c = dir.join("out-c");
+    let output = Command::new(bin())
+        .args(["test", "-t", "c", "--usage"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out_c)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "C usage: {output:?}");
+    let c_usage = std::fs::read_to_string(out_c.join("c/usage/app.c")).unwrap();
+    assert!(c_usage.contains("LT_STR(\"world\")"), "{c_usage}");
+    assert!(c_usage.contains("lt_print("), "{c_usage}");
+    assert!(!c_usage.contains("print_text"), "{c_usage}");
+
+    let out_rs = dir.join("out-rs");
+    let output = Command::new(bin())
+        .args(["test", "-t", "rs", "--usage"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out_rs)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "Rust usage: {output:?}");
+    let rs_usage = std::fs::read_to_string(out_rs.join("rs/examples/app.rs")).unwrap();
+    assert!(rs_usage.contains("lt_str(\"world\")"), "{rs_usage}");
+    assert!(!rs_usage.contains("LtStr::from"), "{rs_usage}");
+    assert!(!rs_usage.contains(".clone()"), "{rs_usage}");
+}
+
+#[test]
 fn build_ignores_test_title_collisions_it_does_not_emit() {
     let dir = temp_dir("build-test-titles");
     let entry = dir.join("app.lt");

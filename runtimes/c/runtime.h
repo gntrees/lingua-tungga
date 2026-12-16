@@ -21,6 +21,9 @@ typedef struct {
     size_t bytes;
 } lt_str;
 
+/* Byte-exact literal constructor; `text` must be a string literal or char array. */
+#define LT_STR(text) ((lt_str){ (text), sizeof(text) - 1 })
+
 lt_str lt_str_lit(const char *ptr, size_t bytes);
 lt_str lt_str_cstr(const char *ptr);
 size_t lt_str_len(lt_str value); /* Unicode code points */

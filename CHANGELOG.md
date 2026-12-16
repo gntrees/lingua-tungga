@@ -46,10 +46,14 @@
   browsers, ToggleGroup target picker, Alerts, Cards, Tabs, Empty states, and
   light/dark tokens, with a monochrome shadcn-style layout.
 
-- **Usage examples carry no scaffolding.** C emits its local `print_text` helper
-  only when the example calls it; Rust drops the `#![allow(…)]` header (examples
-  compile warning-free, using `let` only when a binding is reassigned and no
-  redundant parentheses around call arguments); Python usage examples drop
+- **Usage examples carry no scaffolding.** C emits no local `print_text` helper:
+  string and composite output calls the runtime `lt_print`, and literal strings
+  use `LT_STR("…")` (on both the C and Rust `lt_api.h` headers). Rust drops the
+  `#![allow(…)]` header, builds plain string literals with `lt_str("…")` instead
+  of `LtStr::from(…)`, and no longer clones `Copy` values (scalars, `LtStr`, api
+  structs/enums and plain option/result/array wrappers); examples compile
+  warning-free, using `let` only when a binding is reassigned and no redundant
+  parentheses around call arguments. Python usage examples drop
   `from __future__ import annotations` (generated modules keep it).
 
 - **The playground tree has three sections.** `features.toml` gives every feature a
@@ -61,21 +65,22 @@
   `gen.contract` module, Go through `gen/contract` (`DispFloat`), and Rust only
   imports `lingua_tungga_out::*` (plus `BTreeMap`/`CmpOrdering` when used). No
   usage program contains `import … _lingua_rt`, `import lt_runtime`, a
-  `linguatungga/lt` import, `use …::lt::*`, or a `lt_runtime` call in `main`;
-  the remaining runtime references were replaced by native scalar comparisons
-  and compile-time folding of negative Int literals, plus corpus changes that
-  move the last Option/Result/container/template operations behind `api`
-  functions.
+  `linguatungga/lt` import, `use …::lt::*`, or a `lt_runtime` call in `main`
+  (C examples call only the generated contract plus the runtime `lt_print`
+  printer); the remaining runtime references were replaced by native scalar
+  comparisons and compile-time folding of negative Int literals, plus corpus
+  changes that move the last Option/Result/container/template operations behind
+  `api` functions.
 
 - **Scalar equality and ordering compile to native operators.** `==`, `!=`, `<`,
   `<=`, `>`, and `>=` on Int, Bool, Str, and Float emit the host operator on
   TypeScript, Python, Go, and C (BigInt/Float `NaN` rules match), and a negative
   Int literal folds at compile time instead of calling `ineg`. A C template
-  without interpolation is a plain string literal instead of a runtime buffer.
+  without interpolation is a plain `LT_STR` literal instead of a runtime buffer.
 
 - **Usage examples print with the target language's own printer.** `lt.print`/`_lt.print_value`/
   `lt.Print`/`lt_print`/`.lt_disp()` are replaced by `console.log(String(x))`, `print(x)`,
-  `fmt.Println(x)`, `printf(...)`/`print_text(...)` and `println!("{x}")`; generated
+  `fmt.Println(x)`, `printf(...)`/`lt_print(...)` and `println!("{x}")`; generated
   Go types implement `fmt.Stringer`, Rust types implement `Display`, Python classes and
   runtime values implement `__str__`, and TypeScript classes, enum values, containers and
   `Opt`/`Res` implement `toString()`. The runtime import in a usage example is now
@@ -94,9 +99,10 @@
 
 - **C usage examples are compact.** Each test no longer wraps its statements in a
   `{ … }` block (locals get unique names instead), `Int`/`Bool` print with `printf`,
-  string literals are compound literals, and a usage file copies only the generated
-  lambda/adaptor helpers its body calls instead of every lambda in the program
-  (the average preamble drops from ~360 lines to 0).
+  string literals use `LT_STR("…")`, string/composite output calls `lt_print`,
+  and a usage file copies only the generated lambda/adaptor helpers its body calls
+  instead of every lambda in the program (the average preamble drops from ~360
+  lines to 0).
 
 - **Every playground example is a consumer of the `api` contract.** All 84 cases now
   declare the surface a host program sees as `api`; where a feature cannot cross the
@@ -108,7 +114,8 @@
 
 - **Rust `api` values carry the idiomatic value traits.** A plain `api` struct, enum,
   `Option`, `Result`, and fixed-array wrapper implement `PartialEq`/`Ord`/`Debug`/
-  `LtDisp` when their payloads do, `LtStr` converts through `from_string`/`as_str`, and
+  `LtDisp` when their payloads do, `lt_str("…")` builds a zero-copy string literal,
+  `LtStr` converts through `from_string`/`as_str`, and
   each plain container gained `from_native`/`to_native` plus `some`/`none`/`ok`/`err`
   constructors. An `api` function body now works on the plain shape and converts around
   calls into ordinary Rust code, so `cargo test` compiles and runs for every converted

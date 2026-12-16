@@ -153,3 +153,56 @@ fn c_generic_equality_runs() {
     );
     assert!(Command::new(binary).status().unwrap().success());
 }
+
+#[cfg(unix)]
+#[test]
+fn c_usage_uses_lt_str_and_lt_print_and_runs() {
+    let dir = temp_dir("usage");
+    let entry = dir.join("usage.lt");
+    std::fs::write(
+        &entry,
+        r#"package c_usage {
+  api fn greet(name: Str) -> Str {
+    `Hello, ${name}!`
+  }
+
+  test "weights" {
+    expect.eq(greet("world"), "Hello, world!")
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let output = Command::new(bin())
+        .args(["test", "-t", "c", "--usage"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let usage = out.join("c/usage/c_usage.c");
+    let contents = std::fs::read_to_string(&usage).unwrap();
+    assert!(contents.contains("LT_STR(\"world\")"), "{contents}");
+    assert!(contents.contains("lt_print("), "{contents}");
+    assert!(!contents.contains("print_text"), "{contents}");
+
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .filter(|path| {
+            !matches!(
+                path.file_name().and_then(|name| name.to_str()),
+                Some("tests.c" | "consumer.c")
+            )
+        })
+        .collect();
+    let binary = dir.join("usage");
+    cc(&out.join("c"), &sources, &usage, &binary, true);
+    let run = Command::new(binary).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello, world!\n");
+}

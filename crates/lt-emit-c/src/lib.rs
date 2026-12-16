@@ -1049,14 +1049,6 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             }
         }
         ctx.usage_locals = None;
-        let mut out = String::from("#include <stdio.h>\n#include \"lt_api.h\"\n");
-        // The local printer for a contract `lt_str` is emitted only when the
-        // example prints a string or a composite value.
-        if body.contains("print_text(") {
-            out.push_str(
-                "\nstatic void print_text(lt_str text) {\n    if (text.bytes > 0) {\n        fwrite(text.ptr, 1, text.bytes, stdout);\n    }\n    fputc('\\n', stdout);\n}\n",
-            );
-        }
         // Lambdas lower to file-static helpers in `lt_gen.c`; the example gets
         // its own copies, but only the ones its body actually calls.
         let defs = usage_defs(&ctx.aux_defs, &ctx.lambda_defs, &body);
@@ -1079,16 +1071,25 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
                 helpers.push_str(";\n");
             }
         }
-        if !helpers.is_empty() {
-            out.push_str(&helpers);
-            out.push('\n');
-        }
+        let mut defs_out = String::new();
         for def in ctx.aux_defs.iter().chain(ctx.lambda_defs.iter()) {
             let Some(name) = def_name(def) else { continue };
             if defs.contains(&name) {
-                out.push_str(def);
+                defs_out.push_str(def);
             }
         }
+        let needs_stdio =
+            body.contains("printf(") || helpers.contains("printf(") || defs_out.contains("printf(");
+        let mut out = String::new();
+        if needs_stdio {
+            out.push_str("#include <stdio.h>\n");
+        }
+        out.push_str("#include \"lt_api.h\"\n");
+        if !helpers.is_empty() {
+            out.push('\n');
+            out.push_str(&helpers);
+        }
+        out.push_str(&defs_out);
         out.push_str("\nint main(void) {\n");
         out.push_str(&body);
         out.push_str("    return 0;\n}\n");
