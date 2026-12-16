@@ -1,17 +1,16 @@
 import { Title } from "@solidjs/meta";
 import { For } from "solid-js";
-import { Badge } from "~/components/ui/badge";
-import { buttonVariants } from "~/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
+import Playground from "../components/Playground";
+import Logo from "../components/Logo";
+import { Badge } from "../components/ui/badge";
+import { buttonVariants } from "../components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
 import {
   CodeBlock,
   CodeBlockActions,
   CodeBlockContent,
   CodeBlockCopyButton,
-  CodeBlockHeader,
-  CodeBlockTitle,
-} from "~/components/ui/code-block";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+} from "../components/ui/code-block";
 import { cn } from "~/lib/utils";
 
 const sourceSample = `package money {
@@ -25,18 +24,13 @@ const sourceSample = `package money {
   }
 }`;
 
-const tsSample = `import { Price, formatPrice } from "./money";
-
-formatPrice(new Price({ amount: 1250n, currency: "IDR" }));
-// 12.50 IDR`;
-
-const pySample = `from gen.money import Price, format_price
-
-format_price(Price(amount=1250, currency="IDR"))
-# 12.50 IDR`;
-
-const goSample = `money.FormatPrice(money.Price{Amount: 1250, Currency: "IDR"})
-// 12.50 IDR`;
+const targets = [
+  { name: "TypeScript", path: "out/ts/src/money.ts" },
+  { name: "Python", path: "out/py/gen/money.py" },
+  { name: "Go", path: "out/go/gen/money/money.go" },
+  { name: "C", path: "out/c/lt_api.h" },
+  { name: "Rust", path: "out/rs/src/lib.rs" },
+];
 
 const features = [
   {
@@ -75,8 +69,8 @@ const features = [
     title: "Ordinary output",
     body: (
       <>
-        TypeScript modules, Python packages, and Go packages. No runtime to install,
-        no interop layer, no generated code to edit by hand.
+        TypeScript modules, Python packages, Go packages, C headers, and Rust crates.
+        No runtime to install, no interop layer, no generated code to edit by hand.
       </>
     ),
     icon: (
@@ -90,7 +84,7 @@ const features = [
     title: "Tested across targets",
     body: (
       <>
-        The same <code>.lt</code> tests run against all three targets. The browser
+        The same <code>.lt</code> tests run against all five targets. The browser
         playground uses the same compiler, compiled to WebAssembly.
       </>
     ),
@@ -106,59 +100,47 @@ const features = [
 const pipeline = [
   { label: "source", code: "src/money.lt", accent: false },
   { label: "compiler", code: "lt build", accent: true },
-  { label: "host libraries", code: "out/ts · out/py · out/go", accent: false },
+  { label: "host libraries", code: "out/ts · out/py · out/go · out/c · out/rs", accent: false },
 ];
-
-function GeneratedSample(props: { title: string; code: string }) {
-  return (
-    <CodeBlock size="sm" class="bg-muted/40">
-      <CodeBlockHeader>
-        <CodeBlockTitle class="font-mono text-[10px] font-normal uppercase tracking-wider text-muted-foreground">
-          {props.title}
-        </CodeBlockTitle>
-        <CodeBlockActions>
-          <CodeBlockCopyButton value={props.code} />
-        </CodeBlockActions>
-      </CodeBlockHeader>
-      <CodeBlockContent wrap class="font-mono text-xs leading-relaxed">
-        {props.code}
-      </CodeBlockContent>
-    </CodeBlock>
-  );
-}
 
 export default function Home() {
   return (
     <div class="flex-1">
-      <Title>Lingua Tungga — one source, three targets</Title>
+      <Title>Lingua Tungga — one source, five targets</Title>
 
-      <section class="border-b">
-        <div class="mx-auto grid w-full max-w-6xl gap-10 px-4 py-12 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-14 lg:px-8 lg:py-20">
+      <section class="relative overflow-hidden border-b">
+        <div class="home-grid pointer-events-none absolute inset-0" aria-hidden="true" />
+        <Logo
+          class="pointer-events-none absolute -right-24 top-1/2 hidden size-[32rem] -translate-y-1/2 text-foreground/[0.035] lg:block"
+          label=""
+        />
+        <div class="relative mx-auto grid w-full max-w-6xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-14 lg:px-8 lg:py-20">
           <div>
-            <Badge variant="secondary" class="mb-5">
-              Pure libraries · TypeScript · Python · Go
+            <Badge variant="secondary" class="mb-5 border border-brand/20 bg-brand/10 text-brand">
+              <Logo class="size-3" />
+              Pure libraries · TypeScript · Python · Go · C · Rust
             </Badge>
             <h1 class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
               One source.
               <br />
-              Three targets.
+              Five targets.
               <br />
               <span class="text-muted-foreground">No drift.</span>
             </h1>
             <p class="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
               Lingua Tungga is a small language for the logic that must agree everywhere:
-              money, validation, data models, and algorithms. Write it once. Import the
-              result as ordinary TypeScript, Python, and Go.
+              money, validation, data models, and algorithms. Write it once and import the
+              result as ordinary TypeScript, Python, Go, C, or Rust.
             </p>
             <div class="mt-8 flex flex-wrap items-center gap-3">
-              <a class={cn(buttonVariants({ size: "lg" }), "px-4")} href="/getting-started">
-                Start building
+              <a class={cn(buttonVariants({ size: "lg" }), "px-4")} href="#playground">
+                Open the playground
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                  <path d="M5 12h14M13 6l6 6-6 6" />
+                  <path d="M12 5v14M6 13l6 6 6-6" />
                 </svg>
               </a>
-              <a class={buttonVariants({ variant: "outline", size: "lg" })} href="/playground">
-                Open the playground
+              <a class={buttonVariants({ variant: "outline", size: "lg" })} href="/docs">
+                Read the docs
               </a>
             </div>
             <div class="mt-7 flex flex-wrap items-center gap-2">
@@ -191,27 +173,24 @@ export default function Home() {
               </CodeBlockActions>
             </CodeBlock>
             <div class="border-t p-4">
-              <Tabs defaultValue="ts">
-                <div class="flex items-center justify-between gap-2">
-                  <TabsList aria-label="Generated target">
-                    <TabsTrigger value="ts">TypeScript</TabsTrigger>
-                    <TabsTrigger value="py">Python</TabsTrigger>
-                    <TabsTrigger value="go">Go</TabsTrigger>
-                  </TabsList>
-                  <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                    generated
-                  </span>
-                </div>
-                <TabsContent value="ts" class="mt-3">
-                  <GeneratedSample title="TypeScript" code={tsSample} />
-                </TabsContent>
-                <TabsContent value="py" class="mt-3">
-                  <GeneratedSample title="Python" code={pySample} />
-                </TabsContent>
-                <TabsContent value="go" class="mt-3">
-                  <GeneratedSample title="Go" code={goSample} />
-                </TabsContent>
-              </Tabs>
+              <div class="mb-2 flex items-center justify-between gap-2">
+                <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                  Compiled targets
+                </span>
+                <span class="font-mono text-[10px] text-muted-foreground">lt build -t …</span>
+              </div>
+              <ul class="grid gap-1">
+                <For each={targets}>
+                  {(target) => (
+                    <li class="flex items-center justify-between gap-3 rounded-md px-2 py-1 text-xs odd:bg-muted/40">
+                      <span class="font-medium">{target.name}</span>
+                      <code class="truncate font-mono text-[11px] text-muted-foreground">
+                        {target.path}
+                      </code>
+                    </li>
+                  )}
+                </For>
+              </ul>
             </div>
           </Card>
         </div>
@@ -276,8 +255,8 @@ export default function Home() {
                 <>
                   <div
                     class={cn(
-                      "flex-1 rounded-xl border bg-background p-3 shadow-xs",
-                      node.accent && "border-primary/40 ring-2 ring-primary/10",
+                      "min-w-0 flex-1 rounded-xl border bg-background p-3 shadow-xs",
+                      node.accent && "border-brand/40 ring-2 ring-brand/10",
                     )}
                   >
                     <span class="block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
@@ -299,21 +278,48 @@ export default function Home() {
         </div>
       </section>
 
+      <section id="playground" class="scroll-mt-14 border-b">
+        <div class="mx-auto w-full max-w-[1600px] px-4 pt-12 sm:px-6 lg:px-8">
+          <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <Badge variant="outline" class="mb-3 font-mono text-[10px]">
+                Monaco + TextMate + WebAssembly
+              </Badge>
+              <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
+                Try the compiler on this page.
+              </h2>
+              <p class="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+                The release compiler, compiled to WebAssembly. Pick a case from the repository
+                corpus, edit the source, and inspect the generated library for TypeScript,
+                Python, Go, C, or Rust.
+              </p>
+            </div>
+            <a
+              class={cn(buttonVariants({ variant: "outline", size: "sm" }), "shrink-0")}
+              href="/docs/guide"
+            >
+              Read the language guide
+            </a>
+          </div>
+        </div>
+        <Playground embedded />
+      </section>
+
       <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
         <Card class="bg-primary text-primary-foreground ring-primary/20">
           <CardContent class="flex flex-col gap-6 py-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <p class="text-xs font-medium uppercase tracking-wider text-primary-foreground/70">
-                From zero to three targets
+                Documentation
               </p>
-              <h2 class="mt-1 text-2xl font-semibold tracking-tight">Start with one package.</h2>
+              <h2 class="mt-1 text-2xl font-semibold tracking-tight">Read the manual.</h2>
               <p class="mt-2 max-w-xl text-sm leading-relaxed text-primary-foreground/80">
-                Install the compiler, run <code>lt init</code>, and import the result. The
-                tutorial builds a catalog and runs its tests on every target.
+                Install the compiler, follow the tutorial, or read the normative specification
+                and the guide to every language construct.
               </p>
             </div>
             <div class="flex shrink-0 flex-wrap gap-2">
-              <a class={buttonVariants({ variant: "secondary", size: "lg" })} href="/install">
+              <a class={buttonVariants({ variant: "secondary", size: "lg" })} href="/docs/install">
                 Install
               </a>
               <a
@@ -321,7 +327,7 @@ export default function Home() {
                   buttonVariants({ variant: "outline", size: "lg" }),
                   "border-primary-foreground/30 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground",
                 )}
-                href="/tutorial"
+                href="/docs/tutorial"
               >
                 Read the tutorial
               </a>

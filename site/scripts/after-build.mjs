@@ -1,5 +1,5 @@
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 
 const HERE = import.meta.dirname;
 const ROOT = resolve(HERE, "../..");
@@ -7,10 +7,10 @@ const CLIENT = resolve(HERE, "../dist/client");
 const shell = readFileSync(resolve(CLIENT, "index.html"), "utf8");
 
 function routeFor(path) {
-  if (path === "index.md") return "/";
-  if (path === "guide/README.md") return "/guide";
-  if (path === "backends/index.md") return "/backends";
-  return "/" + path.replace(/\.md$/, "");
+  if (path === "index.md") return "/docs";
+  if (path === "guide/README.md") return "/docs/guide";
+  if (path === "backends/index.md") return "/docs/backends";
+  return "/docs/" + path.replace(/\.md$/, "");
 }
 
 const summary = readFileSync(resolve(ROOT, "docs/SUMMARY.md"), "utf8");
@@ -20,11 +20,16 @@ for (const line of summary.split("\n")) {
   if (!match) continue;
   const href = match[1];
   if (href.startsWith("/")) {
-    if (href !== "/") routes.add(href);
+    routes.add(href);
   } else if (href.endsWith(".md")) {
-    const route = routeFor(href);
-    if (route !== "/") routes.add(route);
+    routes.add(routeFor(href));
   }
+}
+
+// Old documentation URLs (without the /docs prefix) redirect in the client
+// router. Give them a shell so the host answers them with 200 instead of 404.
+for (const route of [...routes]) {
+  if (route.startsWith("/docs/")) routes.add(route.slice("/docs".length));
 }
 
 // Legacy routes that redirect to /playground get a shell so the host answers
@@ -32,6 +37,7 @@ for (const line of summary.split("\n")) {
 for (const route of ["/examples", "/gallery"]) routes.add(route);
 
 for (const route of routes) {
+  if (route === "/") continue;
   const dir = resolve(CLIENT, route.slice(1));
   mkdirSync(dir, { recursive: true });
   copyFileSync(resolve(CLIENT, "index.html"), resolve(dir, "index.html"));

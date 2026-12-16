@@ -93,6 +93,8 @@ def check_required() -> None:
         ROOT / "site" / "package.json",
         ROOT / "site" / "vite.config.ts",
         ROOT / "site" / "src" / "App.tsx",
+        ROOT / "site" / "public" / "akasia.svg",
+        ROOT / "site" / "public" / "favicon.svg",
         DOCS / "SUMMARY.md",
         DOCS / "index.md",
         DOCS / "spec.md",

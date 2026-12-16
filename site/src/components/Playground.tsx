@@ -290,7 +290,7 @@ function statusOf(item: CorpusCase | undefined, which: string) {
   return item.status[which] ?? "not-run";
 }
 
-export default function Playground() {
+export default function Playground(props: { embedded?: boolean } = {}) {
   const initial = readInitial();
   const params = new URLSearchParams(location.search);
   const requestedTarget = params.get("target");
@@ -735,20 +735,32 @@ export default function Playground() {
   });
 
   return (
-    <div class="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8">
+    <div
+      class={cn(
+        "mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-8",
+        props.embedded && "pb-12 pt-4",
+      )}
+    >
       <div class="mb-4 flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <Badge variant="outline" class="mb-3 font-mono text-[10px]">
-            Monaco + TextMate + WebAssembly
-          </Badge>
-          <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Compile it here.</h1>
-          <p class="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-            The release compiler, built for the browser. Every case below comes from the
-            repository's playground corpus: pick one to load its sources, compile it with
-            the same WebAssembly build the site ships, and read the generated call example
-            next to the full package for TypeScript, Python, Go, C, or Rust.
+        <Show when={!props.embedded}>
+          <div>
+            <Badge variant="outline" class="mb-3 font-mono text-[10px]">
+              Monaco + TextMate + WebAssembly
+            </Badge>
+            <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Compile it here.</h1>
+            <p class="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
+              The release compiler, built for the browser. Every case below comes from the
+              repository's playground corpus: pick one to load its sources, compile it with
+              the same WebAssembly build the site ships, and read the generated call example
+              next to the full package for TypeScript, Python, Go, C, or Rust.
+            </p>
+          </div>
+        </Show>
+        <Show when={props.embedded}>
+          <p class="text-xs text-muted-foreground">
+            Edits compile automatically. Press <Kbd>⌘↵</Kbd> to run now.
           </p>
-        </div>
+        </Show>
         <div class="flex shrink-0 items-center gap-2">
           <Button onClick={compileNow}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">

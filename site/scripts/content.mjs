@@ -54,10 +54,10 @@ function slugify(text) {
 
 function routeForSource(source) {
   const rel = toPosix(relative(DOCS, source));
-  if (rel === "index.md") return "/";
-  if (rel === "guide/README.md") return "/guide";
-  if (rel === "backends/index.md") return "/backends";
-  return "/" + rel.replace(/\.md$/, "");
+  if (rel === "index.md") return "/docs";
+  if (rel === "guide/README.md") return "/docs/guide";
+  if (rel === "backends/index.md") return "/docs/backends";
+  return "/docs/" + rel.replace(/\.md$/, "");
 }
 
 // ---------------------------------------------------------------------------
@@ -225,12 +225,8 @@ function stripHtml(html) {
 
 const { sections, routes } = parseSummary();
 
-// Custom routes replace these Markdown pages.
-const custom = new Set([join(DOCS, "index.md")]);
-
 const docs = [];
 for (const [source, href] of routes) {
-  if (custom.has(source)) continue;
   if (!source.endsWith(".md") || !source.startsWith(DOCS)) continue;
   const raw = readFileSync(source, "utf8");
   const markdown = expandIncludes(raw, source);
@@ -241,7 +237,7 @@ for (const [source, href] of routes) {
     .find((item) => item.href === href);
   const title = (firstHeading ? firstHeading[1].replace(/<[^>]+>/g, "") : navItem?.title ?? href).trim();
   docs.push({
-    slug: href === "/" ? "" : href.slice(1),
+    slug: href === "/docs" ? "" : href.replace(/^\/docs\/?/, ""),
     href,
     title,
     source: toPosix(relative(ROOT, source)),

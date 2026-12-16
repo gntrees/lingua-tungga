@@ -1,6 +1,7 @@
 import { For } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import { nav } from "../content.generated";
+import Logo from "./Logo";
 import { Badge } from "~/components/ui/badge";
 import {
   Sidebar,
@@ -21,7 +22,8 @@ import { cn } from "~/lib/utils";
 export default function AppSidebar() {
   const location = useLocation();
   const { isMobile, setOpenMobile } = useSidebar();
-  const path = () => location.pathname.replace(/\.html$/, "") || "/";
+  const path = () => location.pathname.replace(/\.html$/, "").replace(/\/+$/, "") || "/";
+  const docPath = () => (path() === "/docs" ? "/docs" : `/docs/${path().replace(/^\/docs\/?/, "")}`);
   const closeOnNavigate = () => {
     if (isMobile()) setOpenMobile(false);
   };
@@ -32,10 +34,7 @@ export default function AppSidebar() {
           <SidebarMenuItem>
             <SidebarMenuButton as="a" href="/" size="lg" onClick={closeOnNavigate} class="gap-2.5">
               <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" class="size-4" aria-hidden="true">
-                  <path d="M4 5.5h6.5M4 12h9M4 18.5h6.5" />
-                  <path d="M15 5.5h5M15 12h5M15 18.5h5" opacity=".45" />
-                </svg>
+                <Logo class="size-5" />
               </span>
               <span class="grid min-w-0 flex-1 text-left leading-tight">
                 <span class="truncate text-sm font-semibold">Lingua Tungga</span>
@@ -61,7 +60,7 @@ export default function AppSidebar() {
                         <SidebarMenuButton
                           as="a"
                           href={item.href}
-                          isActive={path() === item.href}
+                          isActive={docPath() === item.href}
                           onClick={closeOnNavigate}
                           class={cn(
                             "h-7 text-[0.8rem]",
@@ -81,6 +80,13 @@ export default function AppSidebar() {
       </SidebarContent>
       <SidebarFooter class="border-t border-sidebar-border">
         <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton as="a" href="/" onClick={closeOnNavigate}>
+              <Logo class="size-4" />
+              <span>Home</span>
+              <span class="ml-auto text-xs text-sidebar-foreground/50">site</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
           <SidebarMenuItem>
             <SidebarMenuButton as="a" href="https://github.com/gntrees/lingua-tungga" target="_blank" rel="noopener">
               <svg viewBox="0 0 24 24" fill="currentColor" class="size-4" aria-hidden="true">

@@ -3,6 +3,8 @@
 @import "./solid-ui.css";
 
 :root {
+  --brand: #1f6f54;
+  --brand-foreground: #f5f3ea;
   --code-bg: #0b0f0d;
   --code-fg: #e6ece8;
   --code-muted: #8b9a91;
@@ -11,7 +13,33 @@
 }
 
 .dark {
+  --brand: #7ad3b0;
+  --brand-foreground: #10241c;
   color-scheme: dark;
+}
+
+@theme inline {
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+}
+
+.lt-mark {
+  display: inline-block;
+  flex: none;
+  background-color: currentColor;
+  -webkit-mask: url("/akasia.svg") center / contain no-repeat;
+  mask: url("/akasia.svg") center / contain no-repeat;
+}
+
+.home-grid {
+  background-image: radial-gradient(
+    circle at 1px 1px,
+    color-mix(in oklch, var(--foreground) 12%, transparent) 1px,
+    transparent 0
+  );
+  background-size: 22px 22px;
+  -webkit-mask-image: linear-gradient(to bottom, #000, transparent 88%);
+  mask-image: linear-gradient(to bottom, #000, transparent 88%);
 }
 
 @layer base {

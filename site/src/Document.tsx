@@ -10,9 +10,16 @@ export default function Document(props: ParentProps) {
         <meta name="theme-color" content="#fbfbf8" />
         <meta
           name="description"
-          content="Lingua Tungga compiles one pure library to TypeScript, Python, and Go with identical behavior."
+          content="Lingua Tungga compiles one pure library to TypeScript, Python, Go, C, and Rust with identical behavior."
         />
+        <meta property="og:title" content="Lingua Tungga" />
+        <meta
+          property="og:description"
+          content="One source for pure logic and data models that behave identically in TypeScript, Python, Go, C, and Rust."
+        />
+        <meta property="og:type" content="website" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="mask-icon" href="/akasia.svg" color="#1f6f54" />
         <title>Lingua Tungga</title>
         <HydrationScript />
       </head>
