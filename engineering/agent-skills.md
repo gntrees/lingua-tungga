@@ -55,7 +55,8 @@ The rules:
 | Branch | `feat/…`, `fix/…`, `docs/…`, `chore/…` — short, single-purpose. |
 | PR title | Commit style: `area: sentence`, e.g. `hir: reject embed widening where the lowerer cannot project`. The title becomes the commit message on squash. |
 | Local gate | `./scripts/check.sh` for code changes. `*.md`-only changes may skip it, and say so in the PR description. |
-| Merge | Squash merge, branch deleted automatically. `main` stays linear. |
+| Review (mandatory) | Every PR, including `*.md`-only changes, must pass the review flow below before merge. Required checks alone are not approval. |
+| Merge | Squash merge, branch deleted automatically. `main` stays linear. Only merge after the mandatory review is complete, an `APPROVE` verdict is recorded for the reviewed head, and every `blocker`/`should` finding is resolved. |
 | Required checks | `build lt`, `rust (ubuntu)`, `actionlint`. Conformance and the macOS/Windows jobs still run but do **not** block merging. |
 | Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR, `release.sh vX.Y.Z --finish` creates the tag and uploads artifacts after that PR merges. |
 
@@ -63,10 +64,31 @@ Because every PR runs at least one job, `ci.yml` deliberately does not use
 `paths-ignore`: a documentation PR that triggers no job would hang in
 "Expected" status forever.
 
+## Review before merge (mandatory)
+
+Every PR must be reviewed before it is merged—there is no CI-only merge:
+
+1. Run the `sol-loop` skill (trigger: `sol loop`) on the PR diff
+   (`git diff <base>...<head>`) with the cheap `opencode-go` reviewer from the
+   Model policy table above, in order: primary
+   `opencode-go/deepseek-v4.1-flash`, fallback 1
+   `opencode-go/mimo-v2.6-flash`, fallback 2
+   `opencode-go/qwen3.8-flash`. The reviewer is read-only and gets the base,
+   intent, and check results.
+2. A `blocker` or `should` finding is resolved only when it is fixed in the
+   diff or the reviewer explicitly accepts the disagreement backed by concrete
+   evidence. An unresolved dispute after two replies, or the end of the round
+   budget, blocks merge until the user explicitly decides. Nits may be declined
+   and listed as follow-up.
+3. Record the review in the PR description or a PR comment before merge:
+   reviewer model, rounds, verdict, and any declined findings. Merge requires a
+   recorded `APPROVE` verdict for the reviewed head with no open `blocker` or
+   `should` findings.
+4. If the PR head changes after review, re-review the new head. If the review
+   cannot run, report the blocker and do not merge.
+
 ## Recommended usage
 
-- **Before merging**: `sol loop` on the PR diff, especially for
-  compiler/emitter/LSP changes.
 - **When there is no diff but you want certainty**: `audit kode` on one unit from
   `engineering/audit/README.md`; the order is already arranged by risk.
 - **When work is parallel**: `takeover` when another thread has already started something
@@ -78,7 +100,7 @@ Because every PR runs at least one job, `ci.yml` deliberately does not use
 | Skill | Reason |
 |---|---|
 | `council` | Needs three different providers (Claude, GPT, Gemini); conflicts with the decision to use "a single `opencode-go` subscription only". |
-| `full-send`, `full-stop` | Give the agent permission to merge autonomously and run tests that normally need approval. This repo does not yet have mandatory review that could stop mistakes. |
+| `full-send`, `full-stop` | Give blanket permission to merge without the mandatory review-before-merge rule above. |
 
 ## Parallel threads
 
