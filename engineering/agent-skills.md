@@ -55,7 +55,8 @@ The rules:
 | Branch | `feat/…`, `fix/…`, `docs/…`, `chore/…` — short, single-purpose. |
 | PR title | Commit style: `area: sentence`, e.g. `hir: reject embed widening where the lowerer cannot project`. The title becomes the commit message on squash. |
 | Local gate | `./scripts/check.sh` for code changes. `*.md`-only changes may skip it, and say so in the PR description. |
-| Merge | Squash merge, branch deleted automatically. `main` stays linear. |
+| Review (mandatory) | Every PR, including `*.md`-only changes, must pass the review flow below before merge. Required checks alone are not approval. |
+| Merge | Squash merge, branch deleted automatically. `main` stays linear. Only merge after the mandatory review is complete and every `blocker`/`should` finding is resolved. |
 | Required checks | `build lt`, `rust (ubuntu)`, `actionlint`. Conformance and the macOS/Windows jobs still run but do **not** block merging. |
 | Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR, `release.sh vX.Y.Z --finish` creates the tag and uploads artifacts after that PR merges. |
 
@@ -63,10 +64,24 @@ Because every PR runs at least one job, `ci.yml` deliberately does not use
 `paths-ignore`: a documentation PR that triggers no job would hang in
 "Expected" status forever.
 
+## Review before merge (mandatory)
+
+Every PR must be reviewed before it is merged—there is no CI-only merge:
+
+1. Run the `sol-loop` skill (trigger: `sol loop`) on the PR diff
+   (`git diff <base>...<head>`) with the cheap `opencode-go` reviewer from the
+   model policy above (primary `deepseek-v4.1-flash`, then the two fallbacks).
+   The reviewer is read-only and gets the base, intent, and check results.
+2. Resolve every `blocker` and `should` finding: fix it with the smallest
+   change and re-run the gate, or disagree with concrete evidence. Nits may be
+   declined and listed as follow-up.
+3. Record the review in the PR description or a PR comment before merge:
+   reviewer model, rounds, verdict, and any declined findings.
+4. If the review cannot run, report the blocker and do not merge. Budget end is
+   not approval.
+
 ## Recommended usage
 
-- **Before merging**: `sol loop` on the PR diff, especially for
-  compiler/emitter/LSP changes.
 - **When there is no diff but you want certainty**: `audit kode` on one unit from
   `engineering/audit/README.md`; the order is already arranged by risk.
 - **When work is parallel**: `takeover` when another thread has already started something
@@ -78,7 +93,7 @@ Because every PR runs at least one job, `ci.yml` deliberately does not use
 | Skill | Reason |
 |---|---|
 | `council` | Needs three different providers (Claude, GPT, Gemini); conflicts with the decision to use "a single `opencode-go` subscription only". |
-| `full-send`, `full-stop` | Give the agent permission to merge autonomously and run tests that normally need approval. This repo does not yet have mandatory review that could stop mistakes. |
+| `full-send`, `full-stop` | Give blanket permission to merge without the mandatory review-before-merge rule above. |
 
 ## Parallel threads
 
