@@ -24,14 +24,13 @@ header). Link `lt_gen.c`, `lt_runtime.c`, `lt_json.c` when JSON is used, and
 `-lm`; the generated `Makefile` builds `liblt.a`.
 
 `lt test -t c --usage` writes one self-contained example per package: `Int` and
-`Bool` print with `printf`, a string or composite value prints through a small
-`print_text` helper emitted only when the example calls it (falling back to the
-generated `LtDisp_*` for composite values), and the example declares its own
-locals in one scope instead of nesting a block per test. It
-copies only the generated lambda/adaptor helpers its body actually calls, and a
-template without an interpolation is a plain string literal. A scalar
-comparison is a native C operator and a negative Int literal is folded, so the
-`main` of an example calls no `lt_runtime` function.
+`Bool` print with `printf`, a string or composite value prints through the
+runtime `lt_print` helper (using the generated `LtDisp_*` for composite values),
+and the example declares its own locals in one scope instead of nesting a block
+per test. It copies only the generated lambda/adaptor helpers its body actually
+calls, and string literals use `LT_STR("…")` (a compile-time byte count) rather
+than `lt_str_lit` or a compound literal. A scalar comparison is a native C
+operator and a negative Int literal is folded.
 
 ## Types
 
@@ -39,7 +38,7 @@ comparison is a native C operator and a negative Int literal is folded, so the
 |---|---|
 | `Int` | `int64_t` with wrapping helpers |
 | `Float` | `double` |
-| `Str` | `lt_str` (`const char *ptr; size_t bytes`) |
+| `Str` | `lt_str` (`const char *ptr; size_t bytes`); literals use `LT_STR("…")` |
 | `List<T>` | `lt_list` (byte buffer, element size) |
 | `Map<K,V>`, `Dict<V>`, `Set<T>` | `lt_map`, `lt_dict`, `lt_set` |
 | `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<fn>` and `Option<handle>`, which are nullable pointers |

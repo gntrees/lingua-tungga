@@ -47,8 +47,8 @@ items and are not part of the contract.
 A plain `api` value is usable from Rust as well: each type carries
 `PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug`/`LtDisp`/`Display` when its fields do,
 so it prints and compares like the idiomatic type (`println!("{}", value)`), and
-`LtStr::from("…")` builds a string literal. `LtStr` converts with
-`from_string`/`as_str`, and every generated plain `Option`/`Result`/array has
+`lt_str("…")` builds a zero-copy string literal. `LtStr` converts with
+`from_string`/`as_str` (and `From<&str>` still allocates a copy), and every generated plain `Option`/`Result`/array has
 `from_native`/`to_native` plus `some`/`none`/`ok`/`err` constructors, so an `api`
 function body can call ordinary Rust helpers and convert at the boundary
 instead of threading the ABI shape through unrelated code. Float display has no

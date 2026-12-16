@@ -407,11 +407,7 @@ impl<'a> Ctx<'a> {
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
             IrExpr::Float(value) => Frag::plain(float_literal(*value)),
-            IrExpr::Str(value) => Frag::plain(format!(
-                "(lt_str){{ .ptr = {}, .bytes = {} }}",
-                c_string(value),
-                value.len()
-            )),
+            IrExpr::Str(value) => Frag::plain(format!("LT_STR({})", c_string(value))),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -613,8 +609,7 @@ impl<'a> Ctx<'a> {
                 let ty = self.expr_ty(value);
                 let mut prelude = frag.prelude;
                 // Int and Bool print with `printf` directly; a string or a
-                // generated `LtDisp_*` helper (library, not runtime) is copied
-                // to stdout the way `lt_print` does.
+                // generated `LtDisp_*` helper goes through the runtime printer.
                 match ty {
                     Ty::Int => {
                         prelude.push(format!("printf(\"%lld\\n\", (long long)({}));", frag.code))
@@ -623,10 +618,10 @@ impl<'a> Ctx<'a> {
                         "printf(\"%s\\n\", ({}) ? \"true\" : \"false\");",
                         frag.code
                     )),
-                    Ty::Str => prelude.push(format!("print_text({});", frag.code)),
+                    Ty::Str => prelude.push(format!("lt_print({});", frag.code)),
                     _ => {
                         let disp = self.meta_name(&ty, MetaKind::Disp);
-                        prelude.push(format!("print_text({disp}({}));", frag.code));
+                        prelude.push(format!("lt_print({disp}({}));", frag.code));
                     }
                 }
                 Frag {
@@ -646,11 +641,7 @@ impl<'a> Ctx<'a> {
                 // A template without an interpolation is just its text.
                 if exprs.is_empty() {
                     let text = parts.first().map(String::as_str).unwrap_or("");
-                    return Frag::plain(format!(
-                        "(lt_str){{ .ptr = {}, .bytes = {} }}",
-                        c_string(text),
-                        text.len()
-                    ));
+                    return Frag::plain(format!("LT_STR({})", c_string(text)));
                 }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
@@ -658,9 +649,8 @@ impl<'a> Ctx<'a> {
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
                         prelude.push(format!(
-                            "lt_buf_str(&{buffer}, lt_str_lit({}, {}));",
-                            c_string(part),
-                            part.len()
+                            "lt_buf_str(&{buffer}, LT_STR({}));",
+                            c_string(part)
                         ));
                     }
                     if let Some(inner) = exprs.get(index) {
@@ -1624,7 +1614,7 @@ impl<'a> Ctx<'a> {
                 let option = self.type_ref(&result_ty);
                 let out = self.temp("ch");
                 let value = self.temp("opt");
-                prelude.push(format!("lt_str {out} = lt_str_lit(\"\", 0);"));
+                prelude.push(format!("lt_str {out} = LT_STR(\"\");"));
                 prelude.push(format!(
                     "{} {value} = lt_str_char_at({}, {}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
                     option, recv.code, rendered[0], option, option
