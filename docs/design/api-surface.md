@@ -3,7 +3,7 @@
 Status: shipped. The initial design landed through P3 (syntax, checker,
 manifest, TS/Python/Go snapshots, Go plain types, target-name mangling); C and
 Rust followed in 0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and
-opaque handles in 0.13.0. Target: spec v2.6.
+opaque handles in 0.13.0. Target: spec v3.0.
 
 ## Problem
 

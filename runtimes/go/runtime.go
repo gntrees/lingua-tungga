@@ -1210,41 +1210,18 @@ func jsonNumberOK(raw string) bool {
 	if index < len(raw) && raw[index] == '-' {
 		index++
 	}
-	digits := 0
-	for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
-		index++
-		digits++
-	}
-	if digits == 0 {
+	if index >= len(raw) {
 		return false
 	}
-	if digits > 1 && raw[index-digits] == '0' {
+	if raw[index] == '0' {
+		index++
+	} else if raw[index] >= '1' && raw[index] <= '9' {
+		index++
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+	} else {
 		return false
-	}
-	if index < len(raw) && raw[index] == '.' {
-		index++
-		digits = 0
-		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
-			index++
-			digits++
-		}
-		if digits == 0 {
-			return false
-		}
-	}
-	if index < len(raw) && (raw[index] == 'e' || raw[index] == 'E') {
-		index++
-		if index < len(raw) && (raw[index] == '+' || raw[index] == '-') {
-			index++
-		}
-		digits = 0
-		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
-			index++
-			digits++
-		}
-		if digits == 0 {
-			return false
-		}
 	}
 	return index == len(raw)
 }

@@ -93,7 +93,7 @@ on `PATH`.
   typecheck.
 - Struct fields are exported to be idiomatic; immutability is enforced by the LT compiler, not Go.
 - Generic parameters are erased from enum types (because enums use `lt.Variant`).
-- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, `math`, and `expect` are qualified.
+- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, and `expect` are qualified.
 
 ## Formatting
 

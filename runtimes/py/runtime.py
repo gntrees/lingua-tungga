@@ -735,6 +735,10 @@ class _JsonReader:
         if not re.fullmatch(r"-?(0|[1-9][0-9]*)", raw):
             self.pos = start
             self.fail("invalid number")
+        digits = raw[1:] if raw.startswith("-") else raw
+        if len(digits) > 19:
+            self.pos = start
+            self.fail("integer is out of range")
         value = int(raw)
         if value < -(1 << 63) or value > (1 << 63) - 1:
             self.pos = start
