@@ -435,6 +435,7 @@ impl<'a> Lexer<'a> {
                 }
             }
             if matches!(self.peek(), Some('e') | Some('E')) {
+                let save = self.mark();
                 self.bump();
                 if matches!(self.peek(), Some('+') | Some('-')) {
                     self.bump();
@@ -448,7 +449,7 @@ impl<'a> Lexer<'a> {
                         }
                     }
                 } else {
-                    self.error_at(mark, "expected digits after exponent marker");
+                    self.error_at(save, "expected digits after exponent marker");
                 }
             }
         }

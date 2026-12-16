@@ -4586,9 +4586,6 @@ const JSON_MODULE: &str = r#"
         }
         if bytes[index] == b'0' {
             index += 1;
-            if index < len && bytes[index].is_ascii_digit() {
-                return false;
-            }
         } else if matches!(bytes[index], b'1'..=b'9') {
             index += 1;
             while index < len && bytes[index].is_ascii_digit() {
@@ -4596,27 +4593,6 @@ const JSON_MODULE: &str = r#"
             }
         } else {
             return false;
-        }
-        if index < len && bytes[index] == b'.' {
-            index += 1;
-            if index >= len || !bytes[index].is_ascii_digit() {
-                return false;
-            }
-            while index < len && bytes[index].is_ascii_digit() {
-                index += 1;
-            }
-        }
-        if index < len && (bytes[index] == b'e' || bytes[index] == b'E') {
-            index += 1;
-            if index < len && (bytes[index] == b'+' || bytes[index] == b'-') {
-                index += 1;
-            }
-            if index >= len || !bytes[index].is_ascii_digit() {
-                return false;
-            }
-            while index < len && bytes[index].is_ascii_digit() {
-                index += 1;
-            }
         }
         index == len
     }

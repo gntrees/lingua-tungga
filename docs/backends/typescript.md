@@ -76,4 +76,4 @@ also checks the test files.
 
 ## Limitations
 
-- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, `math`, and `expect` are qualified.
+- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, and `expect` are qualified.
