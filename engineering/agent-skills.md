@@ -54,11 +54,11 @@ The rules:
 |---|---|
 | Branch | `feat/…`, `fix/…`, `docs/…`, `chore/…` — short, single-purpose. |
 | PR title | Commit style: `area: sentence`, e.g. `hir: reject embed widening where the lowerer cannot project`. The title becomes the commit message on squash. |
-| Local gate | `./scripts/check.sh` for code changes. `*.md`-only changes may skip it, and say so in the PR description. |
-| Review (mandatory) | Every PR, including `*.md`-only changes, must pass the review flow below before merge. Required checks alone are not approval. |
+| Local gate | `./scripts/check.sh` for code changes; `--full` adds the C/Rust consumers and the five-target conformance (read-only, compares `playground/usage.json`/`evidence.json`); `--refresh` regenerates that evidence. `*.md`-only changes may skip it, and say so in the PR description. |
+| Review (mandatory) | Every PR, including `*.md`-only changes, must pass the review flow below before merge. Required checks alone are not approval. For `crates/**` and `runtimes/**`, the PR body also needs the `sol-loop:` marker checked by `pr policy`. |
 | Merge | Squash merge, branch deleted automatically. `main` stays linear. Only merge after the mandatory review is complete, an `APPROVE` verdict is recorded for the reviewed head, and every `blocker`/`should` finding is resolved. |
-| Required checks | `build lt`, `rust (ubuntu)`, `actionlint`. Conformance and the macOS/Windows jobs still run but do **not** block merging. |
-| Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR, `release.sh vX.Y.Z --finish` creates the tag and uploads artifacts after that PR merges. |
+| Required checks | `build lt`, `rust (ubuntu)`, `rust (windows-latest)`, `actionlint`, `conformance (ts)`, `conformance (c) + consumer`, `conformance (rs) + consumer`, `docs`, `pr policy`. Python/Go conformance and macOS still run on `main` only. |
+| Release | Two phases, see `engineering/release.md`: `release.sh vX.Y.Z` opens the bump PR; after merge, `release.sh vX.Y.Z --finish` tags and pushes, and CI publishes the release. `--local-upload` is the fallback. |
 
 Because every PR runs at least one job, `ci.yml` deliberately does not use
 `paths-ignore`: a documentation PR that triggers no job would hang in
@@ -86,6 +86,54 @@ Every PR must be reviewed before it is merged—there is no CI-only merge:
    `should` findings.
 4. If the PR head changes after review, re-review the new head. If the review
    cannot run, report the blocker and do not merge.
+
+## PR policy check
+
+`.github/workflows/pr-policy.yml` enforces the machine-checkable rules for PRs
+that touch `crates/**` or `runtimes/**`:
+
+- **sol-loop marker** — the PR body contains a line matching `sol-loop: clean`,
+  `sol-loop: fixed — …`, or `sol-loop: skipped — …`. The `no-sol-loop` label is
+  the escape hatch.
+- **Changelog** — the PR changes `CHANGELOG.md` (an entry under
+  `## Unreleased`). The `no-changelog` label is the escape hatch.
+
+PRs that touch only `docs/**`, `site/**`, or `editors/**` do not trigger either
+check; they still follow the mandatory review above. The PR template records
+the marker and the gate.
+
+## Branch protection
+
+Apply the required checks to `main` with:
+
+```sh
+gh api -X PUT repos/gntrees/lingua-tungga/branches/main/protection \
+  -H "Accept: application/vnd.github+json" \
+  --input - <<'JSON'
+{
+  "required_status_checks": {
+    "strict": true,
+    "contexts": [
+      "build lt",
+      "rust (ubuntu)",
+      "rust (windows-latest)",
+      "actionlint",
+      "conformance (ts)",
+      "conformance (c) + consumer",
+      "conformance (rs) + consumer",
+      "docs",
+      "pr policy"
+    ]
+  },
+  "enforce_admins": true,
+  "required_pull_request_reviews": null,
+  "restrictions": null
+}
+JSON
+```
+
+The names match the job names in `.github/workflows/ci.yml`, `docs.yml`, and
+`pr-policy.yml`; update the list when a required job is renamed.
 
 ## Recommended usage
 

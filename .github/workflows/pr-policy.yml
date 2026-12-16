@@ -1,0 +1,58 @@
+name: pr-policy
+
+# Machine-checkable rules from engineering/agent-skills.md:
+#   - changes under crates/ or runtimes/ carry a sol-loop marker in the PR body
+#     (or the no-sol-loop label)
+#   - changes under crates/ or runtimes/ touch CHANGELOG.md (or the no-changelog label)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  policy:
+    name: pr policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pull = context.payload.pull_request;
+            const labels = new Set(pull.labels.map((label) => label.name));
+            const files = await github.paginate(github.rest.pulls.listFiles, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: pull.number,
+              per_page: 100,
+            });
+            const touchesRuntime = files.some((file) =>
+              file.filename.startsWith('crates/') || file.filename.startsWith('runtimes/')
+            );
+            const problems = [];
+            if (touchesRuntime) {
+              if (!labels.has('no-sol-loop')) {
+                const body = pull.body || '';
+                const hasMarker = /^sol-loop:\s*(clean|fixed\b.*|skipped\b.*)$/im.test(body);
+                if (!hasMarker) {
+                  problems.push(
+                    'PR body needs a `sol-loop: clean`, `sol-loop: fixed — …`, or `sol-loop: skipped — …` line (or the `no-sol-loop` label).'
+                  );
+                }
+              }
+              if (!labels.has('no-changelog') && !files.some((file) => file.filename === 'CHANGELOG.md')) {
+                problems.push(
+                  'PR touches crates/ or runtimes/ without updating CHANGELOG.md (or add the `no-changelog` label).'
+                );
+              }
+            }
+            await core.summary
+              .addHeading('PR policy')
+              .addRaw(problems.length ? problems.map((problem) => `- ${problem}`).join('\n') : 'All checks passed.')
+              .write();
+            if (problems.length) {
+              core.setFailed(problems.join(' '));
+            }

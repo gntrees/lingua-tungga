@@ -84,7 +84,8 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 
 ```sh
 ./scripts/check.sh          # fmt + clippy + workspace tests
-./scripts/check.sh --full   # + five-target conformance + C/Rust consumers + playground
+./scripts/check.sh --full   # + five-target conformance + C/Rust consumers + playground (read-only)
+./scripts/check.sh --refresh # same as --full, regenerate playground usage/evidence
 ./scripts/release.sh v0.16.0 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
 cd site && npm run dev      # live docs at http://127.0.0.1:3000
