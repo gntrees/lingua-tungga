@@ -1,6 +1,7 @@
-import { Loading, Show, createEffect, createSignal, lazy } from "solid-js";
+import { Show, createComponent, createEffect, createSignal, onCleanup } from "solid-js";
+import type { Component } from "solid-js";
 
-const Playground = lazy(() => import("./Playground"));
+type PlaygroundComponent = Component<{ embedded?: boolean }>;
 
 function PlaygroundPreview(props: { embedded?: boolean }) {
   return (
@@ -83,13 +84,23 @@ function PlaygroundPreview(props: { embedded?: boolean }) {
 }
 
 export default function PlaygroundEmbed(props: { embedded?: boolean }) {
-  const [mounted, setMounted] = createSignal(false);
-  createEffect(() => setMounted(true));
+  const [loaded, setLoaded] = createSignal<{ component: PlaygroundComponent } | null>(null);
+  createEffect(
+    () => typeof window !== "undefined",
+    (canLoad) => {
+      if (!canLoad) return;
+      let active = true;
+      onCleanup(() => {
+        active = false;
+      });
+      void import("./Playground").then((module) => {
+        if (active) setLoaded({ component: module.default });
+      });
+    },
+  );
   return (
-    <Show when={mounted()} fallback={<PlaygroundPreview embedded={props.embedded} />}>
-      <Loading fallback={<PlaygroundPreview embedded={props.embedded} />}>
-        <Playground embedded={props.embedded} />
-      </Loading>
+    <Show when={loaded()} fallback={<PlaygroundPreview embedded={props.embedded} />}>
+      {(item) => createComponent(item().component, { embedded: props.embedded })}
     </Show>
   );
 }
