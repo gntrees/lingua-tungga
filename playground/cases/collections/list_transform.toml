@@ -1,3 +1,5 @@
 title = "Map and filter return a new list"
 feature = "collections/list-transform"
 why = "Collections are immutable: a transformation never mutates the original."
+try = "Chain map and filter in the other order and compare the results."
+docs = "/docs/guide/expressions"

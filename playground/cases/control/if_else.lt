@@ -1,0 +1,17 @@
+package if_else {
+  export api fn label(count: Int) -> Str {
+    if count == 0 {
+      "none"
+    } else if count == 1 {
+      "one"
+    } else {
+      "many"
+    }
+  }
+
+  test "picks a branch" {
+    expect.eq(label(0), "none")
+    expect.eq(label(1), "one")
+    expect.eq(label(5), "many")
+  }
+}

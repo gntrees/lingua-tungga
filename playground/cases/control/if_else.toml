@@ -1,0 +1,5 @@
+title = "if and else choose a branch"
+feature = "control/if"
+why = "A condition must be Bool, and an if expression evaluates to the branch it takes."
+try = "Add a fourth branch for negative counts, then test it."
+docs = "/docs/guide/expressions"

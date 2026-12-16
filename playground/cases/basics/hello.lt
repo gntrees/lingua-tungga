@@ -1,0 +1,9 @@
+package hello {
+  export api fn greeting(name: Str) -> Str {
+    `Hello, ${name}!`
+  }
+
+  test "greets by name" {
+    expect.eq(greeting("world"), "Hello, world!")
+  }
+}

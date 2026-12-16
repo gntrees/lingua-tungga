@@ -1,0 +1,5 @@
+title = "Hello, Lingua Tungga"
+feature = "functions/export-fn"
+why = "A package holds declarations; `export api fn` exposes one to LT and the host targets, and a test calls it."
+try = "Change the greeting text, then press Ctrl/Cmd+Enter and watch the test output update."
+docs = "/docs/guide"

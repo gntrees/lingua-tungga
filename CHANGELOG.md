@@ -4,6 +4,12 @@
 
 ### Added
 
+- **The playground is an ordered tutorial.** `playground/curriculum.toml` sequences every
+  case into eleven chapters from hello world through tests and diagnostics; `lt playground`
+  emits the curriculum and rejects unknown, duplicate, or missing case ids. Case metadata
+  accepts optional `try` and `docs` prompts, and new starter cases cover `basics/hello`,
+  `basics/arithmetic`, and `control/if_else`.
+
 - **The playground catalog covers the remaining language surface.** New cases exercise
   import aliases and facades, opaque handles, destructuring, lambda captures, guards,
   alternative patterns, the list/map/set APIs, `math`, `ord`, option predicates,
@@ -15,6 +21,11 @@
   and fails when any target's output differs.
 
 ### Changed
+
+- **The playground sidebar teaches in order.** The tree lists numbered lessons under
+  chapter headings, tracks visited lessons, opens lesson 1 by default, and shows a lesson
+  panel with the explanation, a "Try it" prompt, a docs link, previous/next navigation,
+  and a "Reset code" button; per-target status dots are gone from the tree.
 
 - **The site ships the complete Solid UI component set.** Every registry
   component on solid-ui.com (76 files) is installed under

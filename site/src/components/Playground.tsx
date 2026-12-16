@@ -39,7 +39,7 @@ import {
   loadCorpus,
   type Corpus,
   type CorpusCase,
-  type CorpusFeature,
+  type CorpusChapter,
 } from "../playground/corpus";
 
 (self as unknown as { MonacoEnvironment: monaco.Environment }).MonacoEnvironment = {
@@ -119,82 +119,121 @@ function branchValues(items: TreeItemData[]): string[] {
   return values;
 }
 
-type CaseFolder = CorpusFeature & { items: CorpusCase[] };
+type Lesson = { number: number; item: CorpusCase };
 
-type CaseSection = { id: string; title: string; folders: CaseFolder[] };
+type TutorialChapter = { id: string; title: string; intro: string; lessons: Lesson[] };
 
-function caseTreeData(sections: CaseSection[]): TreeItemData[] {
-  return sections.map((section) => ({
-    value: `section:${section.id}`,
-    label: section.title,
-    children: section.folders.map((group) => ({
-      value: `feature:${group.id}`,
-      label: group.title,
-      children: group.items.map((item) => ({ value: item.id, label: item.title })),
+function orderedChapters(corpus: Corpus): CorpusChapter[] {
+  if (corpus.curriculum?.length) return corpus.curriculum;
+  // A corpus from before curriculum.toml existed: group features by section.
+  const chapters: CorpusChapter[] = [];
+  const byGroup = new Map<string, CorpusChapter>();
+  for (const feature of corpus.features) {
+    let chapter = byGroup.get(feature.group);
+    if (!chapter) {
+      const title =
+        feature.group === "basic"
+          ? "Basic"
+          : feature.group === "advanced"
+            ? "Advanced"
+            : "Debugging";
+      chapter = { id: feature.group, title, intro: "", cases: [] };
+      byGroup.set(feature.group, chapter);
+      chapters.push(chapter);
+    }
+    for (const id of feature.cases) {
+      if (!chapter.cases.includes(id)) chapter.cases.push(id);
+    }
+  }
+  return chapters;
+}
+
+function tutorialChapters(corpus: Corpus): TutorialChapter[] {
+  const byId = new Map(corpus.cases.map((item) => [item.id, item]));
+  let number = 0;
+  const chapters: TutorialChapter[] = [];
+  for (const chapter of orderedChapters(corpus)) {
+    const lessons: Lesson[] = [];
+    for (const id of chapter.cases) {
+      const item = byId.get(id);
+      if (!item) continue;
+      number += 1;
+      lessons.push({ number, item });
+    }
+    if (lessons.length) {
+      chapters.push({
+        id: chapter.id,
+        title: chapter.title,
+        intro: chapter.intro ?? "",
+        lessons,
+      });
+    }
+  }
+  return chapters;
+}
+
+function caseTreeData(chapters: TutorialChapter[]): TreeItemData[] {
+  return chapters.map((chapter) => ({
+    value: `chapter:${chapter.id}`,
+    label: chapter.title,
+    children: chapter.lessons.map((lesson) => ({
+      value: lesson.item.id,
+      label: `${lesson.number}. ${lesson.item.title}`,
     })),
   }));
 }
 
-function statusDot(status: string): string {
-  if (status === "pass") return "bg-emerald-500";
-  if (status === "fail") return "bg-destructive";
-  return "bg-muted-foreground/25";
-}
-
-function CaseItems(props: { sections: CaseSection[]; targets: string[] }) {
+function CaseItems(props: {
+  chapters: TutorialChapter[];
+  visited: Set<string>;
+}) {
   return (
-    <For each={props.sections}>
-      {(section) => (
-        <TreeItem value={`section:${section.id}`} branch>
-          <TreeItemLabel class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs font-semibold">
+    <For each={props.chapters}>
+      {(chapter) => (
+        <TreeItem value={`chapter:${chapter.id}`} branch>
+          <TreeItemLabel
+            title={chapter.intro || chapter.title}
+            class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs font-semibold"
+          >
             <TreeItemIndicator />
-            <span class="truncate">{section.title}</span>
+            <span class="truncate">{chapter.title}</span>
+            <span class="ml-auto font-mono text-[10px] text-muted-foreground/70">
+              {chapter.lessons.length}
+            </span>
           </TreeItemLabel>
           <TreeGroup>
-            <For each={section.folders}>
-              {(group) => (
-                <TreeItem value={`feature:${group.id}`} branch>
-                  <TreeItemLabel class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs text-muted-foreground">
+            <For each={chapter.lessons}>
+              {(lesson) => (
+                <TreeItem value={lesson.item.id}>
+                  <TreeItemLabel
+                    title={lesson.item.why || lesson.item.id}
+                    class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs"
+                  >
                     <TreeItemIndicator />
-                    <span class="truncate">{group.title}</span>
-                    <Show when={group.spec}>
-                      <span class="ml-auto font-mono text-[10px] text-muted-foreground/70">
-                        {group.spec}
-                      </span>
+                    <span class="w-5 shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {String(lesson.number).padStart(2, "0")}
+                    </span>
+                    <span
+                      class={cn(
+                        "truncate",
+                        props.visited.has(lesson.item.id) && "text-muted-foreground",
+                      )}
+                    >
+                      {lesson.item.title}
+                    </span>
+                    <Show when={props.visited.has(lesson.item.id)}>
+                      <svg
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="2.5"
+                        aria-label="visited"
+                        class="ms-auto size-3 shrink-0 text-emerald-500"
+                      >
+                        <path d="m5 13 4 4L19 7" />
+                      </svg>
                     </Show>
                   </TreeItemLabel>
-                  <TreeGroup>
-                    <For each={group.items}>
-                      {(item) => (
-                        <TreeItem value={item.id}>
-                          <TreeItemLabel title={item.why || item.id} class="pe-1 ps-[calc(var(--tree-level)*0.62rem+0.1rem)] text-xs">
-                            <TreeItemIndicator />
-                            <Show
-                              when={item.kind !== "diagnostic"}
-                              fallback={
-                                <span
-                                  class="size-1.5 shrink-0 rounded-[1px] bg-amber-500"
-                                  title="diagnostic"
-                                />
-                              }
-                            >
-                              <span class="flex shrink-0 items-center gap-0.5">
-                                <For each={props.targets}>
-                                  {(which) => (
-                                    <span
-                                      class={cn("size-1.5 rounded-full", statusDot(statusOf(item, which)))}
-                                      title={`${TARGET_LABEL[which] ?? which}: ${statusOf(item, which)}`}
-                                    />
-                                  )}
-                                </For>
-                              </span>
-                            </Show>
-                            <span class="truncate">{item.title}</span>
-                          </TreeItemLabel>
-                        </TreeItem>
-                      )}
-                    </For>
-                  </TreeGroup>
                 </TreeItem>
               )}
             </For>
@@ -206,20 +245,20 @@ function CaseItems(props: { sections: CaseSection[]; targets: string[] }) {
 }
 
 function CaseTree(props: {
-  sections: CaseSection[];
+  chapters: TutorialChapter[];
   active: string;
-  targets: string[];
+  visited: Set<string>;
   onPick: (id: string) => void;
 }) {
-  const data = createMemo(() => caseTreeData(props.sections));
+  const data = createMemo(() => caseTreeData(props.chapters));
   const caseIds = createMemo(
-    () => new Set(props.sections.flatMap((section) => section.folders.flatMap((group) => group.items.map((item) => item.id)))),
+    () => new Set(props.chapters.flatMap((chapter) => chapter.lessons.map((lesson) => lesson.item.id))),
   );
   const [expanded, setExpanded] = createSignal<string[]>([]);
   createEffect(() => data(), (value) => { setExpanded(branchValues(value)); });
   return (
     <Tree
-      aria-label="Playground cases"
+      aria-label="Playground lessons"
       items={data()}
       value={props.active || null}
       onValueChange={(value) => {
@@ -229,7 +268,7 @@ function CaseTree(props: {
       onExpandedChange={(next) => setExpanded(next)}
       class="w-full min-w-0 px-1 py-1"
     >
-      <CaseItems sections={props.sections} targets={props.targets} />
+      <CaseItems chapters={props.chapters} visited={props.visited} />
     </Tree>
   );
 }
@@ -284,6 +323,21 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
   return null;
 }
 
+function readVisited(): string[] {
+  try {
+    const raw = localStorage.getItem("lt-playground-visited-v1");
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.filter((value): value is string => typeof value === "string");
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
 function statusOf(item: CorpusCase | undefined, which: string) {
   if (!item) return "";
   if (item.kind === "diagnostic") return item.status.diag ?? "diagnostic";
@@ -311,6 +365,7 @@ export default function Playground(props: { embedded?: boolean } = {}) {
   const [lastGood, setLastGood] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
+  const [visited, setVisited] = createSignal<Set<string>>(new Set(readVisited()));
   let host: HTMLDivElement | undefined;
   let outputHost: HTMLDivElement | undefined;
   let searchHost: HTMLInputElement | undefined;
@@ -352,42 +407,84 @@ export default function Playground(props: { embedded?: boolean } = {}) {
     return (selectedCase()?.stdout?.[target()] ?? []).join("\n");
   }
 
-  function visibleSections(): CaseSection[] {
+  const chapters = createMemo(() => {
     const all = corpus();
-    if (!all) return [];
+    return all ? tutorialChapters(all) : [];
+  });
+
+  const totalLessons = createMemo(() =>
+    chapters().reduce((sum, chapter) => sum + chapter.lessons.length, 0),
+  );
+
+  const visitedCount = createMemo(() =>
+    chapters().reduce(
+      (sum, chapter) =>
+        sum + chapter.lessons.filter((lesson) => visited().has(lesson.item.id)).length,
+      0,
+    ),
+  );
+
+  function flatLessons() {
+    return chapters().flatMap((chapter) => chapter.lessons);
+  }
+
+  function visibleChapters(): TutorialChapter[] {
     const needle = query().trim().toLowerCase();
-    const byId = new Map(all.cases.map((item) => [item.id, item]));
-    const sections: CaseSection[] = [
-      { id: "basic", title: "Basic", folders: [] },
-      { id: "advanced", title: "Advanced", folders: [] },
-      { id: "debugging", title: "Debugging", folders: [] },
-    ];
-    const byGroup = new Map(sections.map((section) => [section.id, section]));
-    for (const feature of all.features) {
-      const items = feature.cases
-        .map((id) => byId.get(id))
-        .filter((item): item is CorpusCase => item !== undefined)
-        .filter((item) => {
-          if (!needle) return true;
-          return [item.id, item.title, item.why, item.feature].some((value) =>
+    const all = chapters();
+    if (!needle) return all;
+    return all
+      .map((chapter) => ({
+        ...chapter,
+        lessons: chapter.lessons.filter(({ item }) =>
+          [item.id, item.title, item.why, item.try ?? "", item.feature].some((value) =>
             value.toLowerCase().includes(needle),
-          );
-        });
-      if (!items.length) continue;
-      const section = byGroup.get(feature.group) ?? byGroup.get("advanced")!;
-      section.folders.push({ ...feature, items });
-    }
-    return sections.filter((section) => section.folders.length > 0);
+          ),
+        ),
+      }))
+      .filter((chapter) => chapter.lessons.length > 0);
+  }
+
+  function currentLesson() {
+    const id = caseId();
+    return flatLessons().find((lesson) => lesson.item.id === id);
+  }
+
+  function currentChapter() {
+    const id = caseId();
+    return chapters().find((chapter) =>
+      chapter.lessons.some((lesson) => lesson.item.id === id),
+    );
+  }
+
+  function neighbourLesson(offset: number) {
+    const lessons = flatLessons();
+    const index = lessons.findIndex((lesson) => lesson.item.id === caseId());
+    if (index < 0) return undefined;
+    return lessons[index + offset];
+  }
+
+  function markVisited(id: string) {
+    setVisited((current) => {
+      if (current.has(id)) return current;
+      const next = new Set(current);
+      next.add(id);
+      try {
+        localStorage.setItem("lt-playground-visited-v1", JSON.stringify([...next]));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }
+
+  function resetCase() {
+    const id = caseId();
+    if (id) selectCase(id);
   }
 
   function currentResult() {
     const result = response();
     return result?.ok ? result : lastGood();
-  }
-
-  function recordedTargets() {
-    const targets = corpus()?.case_targets ?? [];
-    return targets.length ? targets : ["ts", "py", "go", "c", "rs"];
   }
 
   function outputFiles(which = target()) {
@@ -547,6 +644,7 @@ export default function Playground(props: { embedded?: boolean } = {}) {
     const item = source?.cases.find((entry) => entry.id === id);
     if (!item) return;
     setCaseId(id);
+    markVisited(id);
     disposeModels();
     const caseFiles = withManifest(item.files);
     setFiles(caseFiles);
@@ -625,8 +723,9 @@ export default function Playground(props: { embedded?: boolean } = {}) {
           return;
         }
         if (initial) return;
+        const firstLesson = tutorialChapters(value).flatMap((chapter) => chapter.lessons)[0]?.item.id;
         const fallback =
-          value.cases.find((item) => item.kind === "run")?.id ?? value.cases[0]?.id ?? "";
+          firstLesson ?? value.cases.find((item) => item.kind === "run")?.id ?? value.cases[0]?.id ?? "";
         if (fallback) selectCase(fallback, value);
       } catch (error) {
         setStatus(`cases unavailable: ${error}`);
@@ -749,10 +848,10 @@ export default function Playground(props: { embedded?: boolean } = {}) {
             </Badge>
             <h1 class="text-3xl font-semibold tracking-tight sm:text-4xl">Compile it here.</h1>
             <p class="mt-2 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-              The release compiler, built for the browser. Every case below comes from the
-              repository's playground corpus: pick one to load its sources, compile it with
-              the same WebAssembly build the site ships, and read the generated call example
-              next to the full package for TypeScript, Python, Go, C, or Rust.
+              The release compiler, built for the browser. Follow the lessons in order: each
+              one loads its sources from the repository's playground corpus, compiles with the
+              same WebAssembly build the site ships, and shows the generated call example next
+              to the full package for TypeScript, Python, Go, C, or Rust.
             </p>
           </div>
         </Show>
@@ -811,9 +910,9 @@ export default function Playground(props: { embedded?: boolean } = {}) {
         <Card class="gap-0 overflow-hidden p-0! max-h-[420px] lg:sticky lg:top-20 lg:max-h-none lg:h-[calc(100svh-7rem)]">
           <div class="border-b p-3">
             <div class="mb-2 flex items-center justify-between gap-2">
-              <CardTitle class="text-sm">Cases</CardTitle>
+              <CardTitle class="text-sm">Tutorial</CardTitle>
               <Badge variant="secondary" class="font-mono text-[10px]">
-                {corpus()?.cases.length ?? 0}
+                {visitedCount()}/{totalLessons()} visited
               </Badge>
             </div>
             <InputGroup>
@@ -828,8 +927,8 @@ export default function Playground(props: { embedded?: boolean } = {}) {
                   searchHost = element;
                 }}
                 type="search"
-                aria-label="Search cases"
-                placeholder="Search cases…"
+                aria-label="Search lessons"
+                placeholder="Search lessons…"
                 value={query()}
                 onInput={(event) => setQuery(event.currentTarget.value)}
               />
@@ -844,18 +943,18 @@ export default function Playground(props: { embedded?: boolean } = {}) {
               fallback={
                 <div class="flex items-center gap-2 p-2 text-xs text-muted-foreground">
                   <Spinner class="size-3" />
-                  loading cases…
+                  loading lessons…
                 </div>
               }
             >
               <CaseTree
-                sections={visibleSections()}
+                chapters={visibleChapters()}
                 active={caseId()}
-                targets={recordedTargets()}
+                visited={visited()}
                 onPick={selectCase}
               />
-              <Show when={!visibleSections().length}>
-                <p class="p-2 text-xs text-muted-foreground">No case matches that search.</p>
+              <Show when={!visibleChapters().length}>
+                <p class="p-2 text-xs text-muted-foreground">No lesson matches that search.</p>
               </Show>
             </Show>
           </div>
@@ -864,7 +963,7 @@ export default function Playground(props: { embedded?: boolean } = {}) {
         <div class="flex min-w-0 flex-col gap-4">
           <div class="flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 text-xs">
             <Badge variant="outline" class="font-mono text-[10px] uppercase">
-              case
+              {currentLesson() ? `lesson ${currentLesson()!.number}/${totalLessons()}` : "case"}
             </Badge>
             <span class="truncate font-mono text-xs font-medium">{selectedCase()?.title ?? active()}</span>
             <Show when={selectedCase()}>
@@ -873,17 +972,85 @@ export default function Playground(props: { embedded?: boolean } = {}) {
             <Show when={entry() !== active()}>
               <span class="text-[10px] text-muted-foreground">entry: {entry()}</span>
             </Show>
+            <div class="ml-auto flex shrink-0 items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                class="h-6 px-2 text-xs"
+                disabled={!neighbourLesson(-1)}
+                onClick={() => {
+                  const previous = neighbourLesson(-1);
+                  if (previous) selectCase(previous.item.id);
+                }}
+              >
+                ← Previous
+              </Button>
+              <Button
+                variant="ghost"
+                size="xs"
+                class="h-6 px-2 text-xs"
+                disabled={!neighbourLesson(1)}
+                onClick={() => {
+                  const next = neighbourLesson(1);
+                  if (next) selectCase(next.item.id);
+                }}
+              >
+                Next →
+              </Button>
+            </div>
           </div>
 
           <Show when={selectedCase()}>
-            <Alert class="bg-muted/40">
-              <AlertTitle class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                {selectedCase()!.spec || "spec"}
-              </AlertTitle>
-              <Show when={selectedCase()!.why}>
-                <AlertDescription class="text-xs">{selectedCase()!.why}</AlertDescription>
-              </Show>
-            </Alert>
+            <Card class="gap-0 overflow-hidden p-0!">
+              <div class="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5">
+                <div class="min-w-0">
+                  <p class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                    {currentLesson()
+                      ? `Lesson ${currentLesson()!.number} of ${totalLessons()}`
+                      : "case"}
+                    <Show when={currentChapter()}> · {currentChapter()!.title}</Show>
+                  </p>
+                  <h2 class="mt-0.5 text-sm font-semibold">{selectedCase()!.title}</h2>
+                </div>
+                <div class="flex items-center gap-2">
+                  <Show when={selectedCase()!.spec}>
+                    <Badge variant="outline" class="font-mono text-[10px]">
+                      {selectedCase()!.spec}
+                    </Badge>
+                  </Show>
+                  <Button
+                    variant="ghost"
+                    size="xs"
+                    class="h-6 px-2 text-xs"
+                    title="Restore the original source for this lesson"
+                    onClick={resetCase}
+                  >
+                    Reset code
+                  </Button>
+                </div>
+              </div>
+              <div class="grid gap-2 border-t px-3 py-2.5 text-xs">
+                <Show when={selectedCase()!.why}>
+                  <p class="leading-relaxed text-muted-foreground">{selectedCase()!.why}</p>
+                </Show>
+                <Show when={selectedCase()!.try}>
+                  <div class="rounded-lg border bg-muted/40 p-2.5">
+                    <p class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
+                      Try it
+                    </p>
+                    <p class="mt-1 leading-relaxed">{selectedCase()!.try}</p>
+                  </div>
+                </Show>
+                <Show when={selectedCase()!.docs}>
+                  <a
+                    class="w-fit text-xs underline underline-offset-4 hover:text-foreground"
+                    href={selectedCase()!.docs}
+                  >
+                    Read the docs →
+                  </a>
+                </Show>
+              </div>
+            </Card>
           </Show>
 
           <Card class="gap-0 overflow-hidden p-0!">

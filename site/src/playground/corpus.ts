@@ -10,6 +10,8 @@ export type CorpusCase = {
   id: string;
   title: string;
   why: string;
+  try?: string;
+  docs?: string;
   feature: string;
   spec: string;
   kind: string;
@@ -28,6 +30,13 @@ export type CorpusFeature = {
   cases: string[];
 };
 
+export type CorpusChapter = {
+  id: string;
+  title: string;
+  intro?: string;
+  cases: string[];
+};
+
 export type Corpus = {
   schema: number;
   generated_at: string;
@@ -36,6 +45,7 @@ export type Corpus = {
   targets: Record<string, TargetEvidence> | null;
   case_targets: string[];
   features: CorpusFeature[];
+  curriculum?: CorpusChapter[];
   cases: CorpusCase[];
 };
 

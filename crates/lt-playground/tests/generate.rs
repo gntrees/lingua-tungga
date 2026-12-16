@@ -47,8 +47,24 @@ spec = "#15"
     );
     write(
         root,
+        "curriculum.toml",
+        r#"
+[[chapter]]
+id = "start"
+title = "Start"
+intro = "The first lesson"
+cases = ["demo/ok"]
+
+[[chapter]]
+id = "errors"
+title = "Errors"
+cases = ["diag/bad"]
+"#,
+    );
+    write(
+        root,
         "cases/demo/ok.toml",
-        "title = \"A runnable case\"\nfeature = \"demo/run\"\nwhy = \"because\"\n",
+        "title = \"A runnable case\"\nfeature = \"demo/run\"\nwhy = \"because\"\ntry = \"change it\"\ndocs = \"/docs/demo\"\n",
     );
     write(
         root,
@@ -99,6 +115,13 @@ fn writes_a_corpus_from_cases() {
     assert_eq!(run["feature"], "demo/run");
     assert_eq!(run["spec"], "#1");
     assert_eq!(run["kind"], "run");
+    assert_eq!(run["try"], "change it");
+    assert_eq!(run["docs"], "/docs/demo");
+    assert_eq!(data["curriculum"][0]["id"], "start");
+    assert_eq!(data["curriculum"][0]["title"], "Start");
+    assert_eq!(data["curriculum"][0]["intro"], "The first lesson");
+    assert_eq!(data["curriculum"][0]["cases"][0], "demo/ok");
+    assert_eq!(data["curriculum"][1]["cases"][0], "diag/bad");
     assert_eq!(run["entry"], "ok.lt");
     assert!(run["files"]["ok.lt"].as_str().unwrap().contains("identity"));
     let diagnostic = data["cases"]
@@ -203,6 +226,62 @@ fn rejects_a_usage_test_that_calls_a_private_declaration() {
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `hidden`"), "{error}");
+}
+
+#[test]
+fn corpus_carries_the_curriculum_order() {
+    let root = temp_root("curriculum-order");
+    fixture(&root);
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\nintro = \"One\"\ncases = [\"diag/bad\", \"demo/ok\"]\n",
+    );
+    generate(&options(&root, true)).unwrap();
+    let data = corpus(&root);
+    assert_eq!(data["curriculum"][0]["cases"][0], "diag/bad");
+    assert_eq!(data["curriculum"][0]["cases"][1], "demo/ok");
+    assert_eq!(data["curriculum"][0]["intro"], "One");
+}
+
+#[test]
+fn rejects_unknown_curriculum_cases() {
+    let root = temp_root("curriculum-unknown");
+    fixture(&root);
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\", \"diag/bad\", \"demo/nope\"]\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("unknown case `demo/nope`"), "{error}");
+}
+
+#[test]
+fn rejects_duplicate_curriculum_cases() {
+    let root = temp_root("curriculum-dup");
+    fixture(&root);
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\", \"diag/bad\", \"demo/ok\"]\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("lists case `demo/ok` more than once"), "{error}");
+}
+
+#[test]
+fn rejects_cases_missing_from_the_curriculum() {
+    let root = temp_root("curriculum-missing");
+    fixture(&root);
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\"]\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("missing from playground/curriculum.toml"), "{error}");
+    assert!(error.contains("diag/bad"), "{error}");
 }
 
 #[test]
@@ -375,6 +454,11 @@ fn diagnostic_cases_under_cases_count_as_recorded() {
         &root,
         "cases/demo/bad.toml",
         "title = \"bad under cases\"\nfeature = \"demo/run\"\nkind = \"diagnostic\"\nexpect = \"unknown type\"\n",
+    );
+    write(
+        &root,
+        "curriculum.toml",
+        "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\", \"demo/bad\", \"diag/bad\"]\n",
     );
     write(
         &root,

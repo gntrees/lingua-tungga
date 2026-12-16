@@ -1,3 +1,5 @@
 title = "The ? operator propagates errors"
 feature = "result/question"
 why = "A failure returns immediately while the success path stays flat."
+try = "Make the second step fail and watch `?` return the Err early."
+docs = "/docs/guide/errors"

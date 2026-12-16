@@ -1,3 +1,5 @@
 title = "Lambdas are ordinary values"
 feature = "functions/lambda"
 why = "map and filter take an inline fn; the parameter type comes from the receiver."
+try = "Change the multiplier inside the lambda and recompile."
+docs = "/docs/guide/expressions"

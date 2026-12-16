@@ -1,3 +1,5 @@
 title = "The four expectation forms"
 feature = "tests/expect"
 why = "Tests assert with `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`."
+try = "Add a failing expectation and run compile to see the recorded output change."
+docs = "/docs/guide/tests"

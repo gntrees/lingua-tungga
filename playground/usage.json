@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-15T08:36:34Z",
+  "generated_at": "2026-12-16T04:05:06Z",
   "cases": {
     "api/fixed_array": {
       "ts": {
@@ -172,6 +172,80 @@
           "1300",
           "2",
           "0"
+        ]
+      }
+    },
+    "basics/arithmetic": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "3",
+          "5"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "3",
+          "5"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "3",
+          "5"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "3",
+          "5"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "5",
+          "3",
+          "5"
+        ]
+      }
+    },
+    "basics/hello": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "Hello, world!"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "Hello, world!"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "Hello, world!"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "Hello, world!"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "Hello, world!"
         ]
       }
     },
@@ -1174,6 +1248,48 @@
           "1,2,3",
           "2",
           "1"
+        ]
+      }
+    },
+    "control/if_else": {
+      "ts": {
+        "status": "pass",
+        "lines": [
+          "none",
+          "one",
+          "many"
+        ]
+      },
+      "py": {
+        "status": "pass",
+        "lines": [
+          "none",
+          "one",
+          "many"
+        ]
+      },
+      "go": {
+        "status": "pass",
+        "lines": [
+          "none",
+          "one",
+          "many"
+        ]
+      },
+      "c": {
+        "status": "pass",
+        "lines": [
+          "none",
+          "one",
+          "many"
+        ]
+      },
+      "rs": {
+        "status": "pass",
+        "lines": [
+          "none",
+          "one",
+          "many"
         ]
       }
     },

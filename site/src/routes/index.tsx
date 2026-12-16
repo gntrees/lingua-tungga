@@ -289,9 +289,9 @@ export default function Home() {
                 Try the compiler on this page.
               </h2>
               <p class="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-                The release compiler, compiled to WebAssembly. Pick a case from the repository
-                corpus, edit the source, and inspect the generated library for TypeScript,
-                Python, Go, C, or Rust.
+                The release compiler, compiled to WebAssembly. Follow the lessons in order,
+                edit the source, and inspect the generated library for TypeScript, Python, Go,
+                C, or Rust.
               </p>
             </div>
             <a

@@ -1,0 +1,182 @@
+# Ordered tutorial path through the playground cases.
+#
+# Every `[[chapter]]` is one section of the playground tree and its `cases`
+# list is the exact lesson order. `lt playground` rejects unknown, duplicate,
+# or missing case ids, so every case must appear exactly once.
+
+[[chapter]]
+id = "hello"
+title = "Hello, Lingua Tungga"
+intro = "A package, an exported function, and the first test. Start here."
+cases = [
+  "basics/hello",
+  "functions/export_fn",
+  "basics/arithmetic",
+  "ops/precedence",
+  "ops/division_truncation",
+  "ops/remainder_sign",
+  "ops/short_circuit",
+]
+
+[[chapter]]
+id = "values"
+title = "Values and bindings"
+intro = "The four scalar types, local bindings, and the basic control flow."
+cases = [
+  "types/int_wrapping",
+  "types/float_ieee",
+  "types/bool",
+  "types/string_code_points",
+  "bindings/local_let",
+  "bindings/export_let",
+  "control/if_else",
+  "control/while",
+  "control/loops",
+]
+
+[[chapter]]
+id = "functions"
+title = "Functions and templates"
+intro = "Functions are ordinary values, and templates render them with Display."
+cases = [
+  "functions/mutual",
+  "functions/lambda",
+  "functions/first_class",
+  "functions/capture",
+  "template/basic",
+  "template/escape",
+  "template/multiline",
+  "template/tagged",
+]
+
+[[chapter]]
+id = "structs"
+title = "Structs and methods"
+intro = "Structs carry immutable data; receiver functions add the methods."
+cases = [
+  "classes/named_arguments",
+  "classes/static_method",
+  "functions/receiver",
+  "classes/equality",
+  "classes/ord_field_order",
+  "classes/display",
+  "classes/to_string",
+  "types/embed",
+  "types/fixed_array",
+  "bindings/destructuring",
+]
+
+[[chapter]]
+id = "enums"
+title = "Enums and matching"
+intro = "Variants carry payloads, and match must cover every case."
+cases = [
+  "enums/payload",
+  "enums/exhaustive",
+  "enums/order",
+  "types/guards",
+  "types/alternatives",
+  "types/nested_match",
+]
+
+[[chapter]]
+id = "strings"
+title = "Strings"
+intro = "Split, trim, search, replace, and parse text without a regex."
+cases = [
+  "strings/split",
+  "strings/trim",
+  "strings/predicates",
+  "strings/replace",
+  "strings/parse",
+  "strings/indent",
+]
+
+[[chapter]]
+id = "errors"
+title = "Option and Result"
+intro = "Absence and failure are values instead of null or exceptions."
+cases = [
+  "option/some_none",
+  "option/unwrap",
+  "option/predicates",
+  "option/map",
+  "option/and_then",
+  "result/ok_err",
+  "result/question",
+  "result/map_err",
+  "result/and_then",
+]
+
+[[chapter]]
+id = "collections"
+title = "Collections"
+intro = "Lists, ordered maps, dicts, and sets, all immutable."
+cases = [
+  "collections/list_transform",
+  "collections/list_query",
+  "collections/list_sort",
+  "collections/list_fold",
+  "collections/list_api",
+  "collections/list_pairs",
+  "collections/index",
+  "collections/map",
+  "collections/map_api",
+  "collections/dict",
+  "collections/set",
+  "collections/set_ops",
+]
+
+[[chapter]]
+id = "modules"
+title = "Generics and modules"
+intro = "Type parameters and the import forms that connect packages."
+cases = [
+  "functions/generic",
+  "generics/inference",
+  "generics/nested",
+  "enums/generic",
+  "imports/qualified",
+  "imports/destructuring",
+  "imports/grouped",
+  "imports/aliases",
+  "imports/reexport",
+  "modules/qualified",
+]
+
+[[chapter]]
+id = "api"
+title = "API and interop"
+intro = "The runtime-free boundary and the data shapes that cross it."
+cases = [
+  "api/struct",
+  "api/function_pointer",
+  "api/fixed_array",
+  "api/handle",
+  "types/json",
+  "json/pretty",
+  "jsx/tree",
+  "math/calls",
+  "ord/cmp",
+]
+
+[[chapter]]
+id = "tests"
+title = "Tests and diagnostics"
+intro = "Expectation forms and the programs the compiler must reject."
+cases = [
+  "tests/expect",
+  "diag/api_shape",
+  "diag/arithmetic_mix",
+  "diag/function_in_struct",
+  "diag/immutable_assign",
+  "diag/import_dot",
+  "diag/import_from",
+  "diag/import_path",
+  "diag/jsx_children",
+  "diag/missing_field",
+  "diag/nominal_mismatch",
+  "diag/non_exhaustive",
+  "diag/question_context",
+  "diag/unknown_type",
+]

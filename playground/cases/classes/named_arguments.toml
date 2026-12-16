@@ -1,3 +1,5 @@
 title = "Construction uses named arguments"
 feature = "classes/named-args"
 why = "Every field is named, so argument order cannot silently break a value."
+try = "Swap the argument order in a construction; the call still builds the same value."
+docs = "/docs/guide/declarations"

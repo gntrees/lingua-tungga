@@ -1,3 +1,5 @@
 title = "A qualifier reaches every export"
 feature = "imports/qualified"
 why = "The package name binds as a qualifier; destructuring is optional."
+try = "Add an alias to the import and call the same function through it."
+docs = "/docs/import-v4"

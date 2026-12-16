@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-15T08:36:35Z",
+  "generated_at": "2026-12-16T04:05:06Z",
   "git": {
-    "commit": "d7c2714",
+    "commit": "b6f3539",
     "dirty": true
   },
   "tools": {
@@ -15,36 +15,36 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 84,
-      "passed": 84,
+      "cases": 87,
+      "passed": 87,
       "conformance": 135,
       "conformance_passed": 135
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 84,
-      "passed": 84,
+      "cases": 87,
+      "passed": 87,
       "conformance": 135,
       "conformance_passed": 135
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 84,
-      "passed": 84,
+      "cases": 87,
+      "passed": 87,
       "conformance": 135,
       "conformance_passed": 135
     },
     "c": {
       "suite": "cc+run usage",
-      "cases": 84,
-      "passed": 84,
+      "cases": 87,
+      "passed": 87,
       "conformance": 135,
       "conformance_passed": 135
     },
     "rs": {
       "suite": "cargo run --example",
-      "cases": 84,
-      "passed": 84,
+      "cases": 87,
+      "passed": 87,
       "conformance": 135,
       "conformance_passed": 135
     }
@@ -79,6 +79,20 @@
       "rs": true
     },
     "api/struct": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
+    "basics/arithmetic": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
+    "basics/hello": {
       "ts": true,
       "py": true,
       "go": true,
@@ -226,6 +240,13 @@
       "rs": true
     },
     "collections/set_ops": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
+    "control/if_else": {
       "ts": true,
       "py": true,
       "go": true,

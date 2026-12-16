@@ -40,10 +40,29 @@ struct CaseMeta {
     feature: String,
     #[serde(default)]
     why: String,
+    #[serde(default, rename = "try")]
+    try_it: String,
+    #[serde(default)]
+    docs: String,
     #[serde(default)]
     kind: String,
     #[serde(default)]
     expect: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct CurriculumFile {
+    #[serde(default)]
+    chapter: Vec<Chapter>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct Chapter {
+    id: String,
+    title: String,
+    #[serde(default)]
+    intro: String,
+    cases: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -51,6 +70,9 @@ pub struct Case {
     pub id: String,
     pub title: String,
     pub why: String,
+    #[serde(rename = "try")]
+    pub try_it: String,
+    pub docs: String,
     pub feature: String,
     pub spec: String,
     pub kind: String,
@@ -82,6 +104,7 @@ struct Corpus {
     targets: serde_json::Value,
     case_targets: Vec<String>,
     features: Vec<FeatureOutput>,
+    curriculum: Vec<Chapter>,
     cases: Vec<Case>,
 }
 
@@ -138,6 +161,15 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         return Err("playground/features.toml has no [[feature]] entries".to_string());
     }
 
+    let curriculum_path = options.root.join("curriculum.toml");
+    let curriculum_text = std::fs::read_to_string(&curriculum_path)
+        .map_err(|error| format!("{}: {error}", curriculum_path.display()))?;
+    let curriculum: CurriculumFile = toml::from_str(&curriculum_text)
+        .map_err(|error| format!("{}: {error}", curriculum_path.display()))?;
+    if curriculum.chapter.is_empty() {
+        return Err("playground/curriculum.toml has no [[chapter]] entries".to_string());
+    }
+
     let mut cases = Vec::new();
     load_dir(&options.root.join("cases"), "", "run", &mut cases)?;
     // `scripts/playground.sh` records every non-underscore `.lt` under `cases/`
@@ -150,6 +182,46 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
         &mut cases,
     )?;
     cases.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let case_ids: BTreeSet<String> = cases.iter().map(|case| case.id.clone()).collect();
+    let mut chapter_ids: BTreeSet<&str> = BTreeSet::new();
+    let mut planned: BTreeSet<String> = BTreeSet::new();
+    for chapter in &curriculum.chapter {
+        if !chapter_ids.insert(chapter.id.as_str()) {
+            return Err(format!(
+                "playground/curriculum.toml lists chapter `{}` more than once",
+                chapter.id
+            ));
+        }
+        if chapter.cases.is_empty() {
+            return Err(format!(
+                "playground/curriculum.toml chapter `{}` has no cases",
+                chapter.id
+            ));
+        }
+        for id in &chapter.cases {
+            if !case_ids.contains(id) {
+                return Err(format!(
+                    "playground/curriculum.toml references unknown case `{id}`"
+                ));
+            }
+            if !planned.insert(id.clone()) {
+                return Err(format!(
+                    "playground/curriculum.toml lists case `{id}` more than once"
+                ));
+            }
+        }
+    }
+    let unplaced: Vec<&str> = case_ids
+        .difference(&planned)
+        .map(|id| id.as_str())
+        .collect();
+    if !unplaced.is_empty() {
+        return Err(format!(
+            "cases missing from playground/curriculum.toml: {}",
+            unplaced.join(", ")
+        ));
+    }
 
     let known: BTreeSet<String> = feature_file.feature.iter().map(|f| f.id.clone()).collect();
     let mut covered: BTreeSet<String> = BTreeSet::new();
@@ -300,6 +372,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
             .map(|evidence| evidence.case_targets.clone())
             .unwrap_or_default(),
         features,
+        curriculum: curriculum.chapter,
         cases,
     };
 
@@ -610,6 +683,8 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
             meta.title.clone()
         },
         why: meta.why.clone(),
+        try_it: meta.try_it.clone(),
+        docs: meta.docs.clone(),
         feature: meta.feature.clone(),
         spec: String::new(),
         kind: effective_kind.to_string(),

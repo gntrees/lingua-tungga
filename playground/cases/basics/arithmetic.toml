@@ -1,0 +1,5 @@
+title = "Int arithmetic and precedence"
+feature = "ops/arithmetic"
+why = "Int uses +, -, and * with the usual precedence; * binds tighter than +."
+try = "Change total to add a third term, then add a test that checks the new result."
+docs = "/docs/guide/expressions"

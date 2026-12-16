@@ -151,7 +151,8 @@ lt playground --allow-stale
 ```
 
 Writes the playground corpus as one JSON document at `out/corpus.json`: every case's
-sources and metadata, feature coverage, per-target status, and recorded stdout. The
+sources and metadata, the tutorial curriculum order, feature coverage, per-target
+status, and recorded stdout. The
 documentation site consumes it from `site/public/assets/playground/corpus.json`; the
 `content` script in `site/package.json` refreshes it with `--allow-stale`. `--allow-stale`
 permits writing when `evidence.json` does not match the current cases.
@@ -165,9 +166,14 @@ corpus carries no generated code. Usage examples appear under `usage/<target>/` 
 Each `[[feature]]` in `playground/features.toml` declares a `group` — `basic`
 (core values, operators, bindings, functions, classes, enums, control flow),
 `advanced` (collections, generics, closures, imports, JSON/JSX, `api` contracts),
-or `debugging` (diagnostics and test assertions). The playground tree shows these
-three sections with the feature folders inside them; a missing or unknown group
-is an error.
+or `debugging` (diagnostics and test assertions). A missing or unknown group is an error.
+
+`playground/curriculum.toml` defines the tutorial order. Each `[[chapter]]` has an
+`id`, `title`, optional `intro`, and an ordered `cases` list; `lt playground` rejects
+unknown or duplicate case ids and requires every case to appear exactly once. A case's
+sidecar `.toml` may add `try` (a hands-on prompt) and `docs` (a site path). The playground
+tree shows the chapters with numbered lessons, visited progress, and previous/next
+navigation.
 
 In the playground, `lt.toml` is an editable virtual file: `[build] out` decides the
 displayed output root, and `[dependencies]` resolves `path` entries from the same file

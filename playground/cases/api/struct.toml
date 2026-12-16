@@ -1,3 +1,5 @@
 title = "api structs are the contract shape"
 feature = "api/struct"
 why = "Fields stay runtime-free, so C and Rust consumers see plain layouts, not runtime types."
+try = "Add a Str field to the api struct and inspect the generated C and Rust output."
+docs = "/docs/design/api-surface"
