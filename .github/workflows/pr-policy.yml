@@ -36,7 +36,7 @@ jobs:
             if (touchesRuntime) {
               if (!labels.has('no-sol-loop')) {
                 const body = pull.body || '';
-                const hasMarker = /^sol-loop:\s*(clean|fixed\b.*|skipped\b.*)$/im.test(body);
+                const hasMarker = /^sol-loop:[ \t]*(clean|fixed\b.*|skipped\b.*)$/im.test(body);
                 if (!hasMarker) {
                   problems.push(
                     'PR body needs a `sol-loop: clean`, `sol-loop: fixed — …`, or `sol-loop: skipped — …` line (or the `no-sol-loop` label).'

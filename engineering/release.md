@@ -75,9 +75,10 @@ re-dispatches `release.yml` for an existing tag (`gh workflow run release.yml
 -f tag=vX.Y.Z`), or prints the manual dispatch command when `gh` is absent.
 `--local-upload` is the explicit fallback: it builds the host target (or
 `LT_TARGET`), pushes the tag when it is new, and creates or updates the release
-with the same notes and asset names as CI. `--skip-checks` is only for phase
-one; phase one always runs the gate unless `--dry-run`. `--publish` is still
-accepted as the old alias for `--finish`.
+with the same asset names and English note format as CI, limited to the target
+it uploads. `--skip-checks` is only for phase one; phase one always runs the
+gate unless `--dry-run`. `--publish` is still accepted as the old alias for
+`--finish`.
 
 The output in `dist/`:
 

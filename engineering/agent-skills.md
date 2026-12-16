@@ -95,8 +95,8 @@ that touch `crates/**` or `runtimes/**`:
 - **sol-loop marker** — the PR body contains a line matching `sol-loop: clean`,
   `sol-loop: fixed — …`, or `sol-loop: skipped — …`. The `no-sol-loop` label is
   the escape hatch.
-- **Changelog** — the PR changes `CHANGELOG.md` (an entry under
-  `## Unreleased`). The `no-changelog` label is the escape hatch.
+- **Changelog** — the PR changes `CHANGELOG.md`; the entry goes under
+  `## Unreleased`. The `no-changelog` label is the escape hatch.
 
 PRs that touch only `docs/**`, `site/**`, or `editors/**` do not trigger either
 check; they still follow the mandatory review above. The PR template records

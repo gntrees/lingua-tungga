@@ -275,12 +275,10 @@ if [ "$finish" -eq 1 ]; then
       echo
       release_notes
       echo
-      echo "Targets: \`x86_64-unknown-linux-gnu\` and \`aarch64-unknown-linux-gnu\`"
-      echo "(tar.gz), \`x86_64-pc-windows-msvc\` (zip), and"
-      echo "\`aarch64-apple-darwin\` / \`x86_64-apple-darwin\` (tar.gz)."
+      echo "Target: \`$target\`."
       echo
-      echo "Each archive contains \`lt\` (Windows: \`lt.exe\`), \`README.md\`, and"
-      echo "\`LICENSE\`; every archive has a matching \`.sha256\` file."
+      echo "The archive contains \`lt\` (Windows: \`lt.exe\`), \`README.md\`, and"
+      echo "\`LICENSE\`; a matching \`.sha256\` file is attached."
     } > "$notes"
     if gh release view "$tag" >/dev/null 2>&1; then
       gh release upload "$tag" "$archive" "$archive.sha256" --clobber
