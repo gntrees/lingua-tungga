@@ -275,7 +275,7 @@ pub fn generate(options: &Options) -> Result<Summary, String> {
             stale = true;
             if !options.allow_stale {
                 return Err(format!(
-                    "evidence.json does not match the current cases ({} recorded, {} current); run scripts/playground.sh",
+                    "evidence.json does not match the current cases ({} recorded, {} current); run scripts/playground.sh --refresh",
                     recorded.len(),
                     recorded_case_ids.len()
                 ));

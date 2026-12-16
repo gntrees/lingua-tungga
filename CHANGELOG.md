@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Stale playground hints point at `./scripts/playground.sh --refresh`.**
+  `lt playground` and the stale-evidence error no longer tell the reader to run
+  the script bare, which now verifies read-only and exits non-zero.
+
 ## 0.16.0 — 2026-12-16
 
 Spec v3.0. This release removes the `Float` primitive and everything that

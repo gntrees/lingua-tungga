@@ -67,9 +67,11 @@ fi
 tag="v$version"
 branch="chore/release-$tag"
 
-if [ -z "$target" ]; then
-  target="$(rustc -vV | sed -n 's/^host: //p')"
-fi
+resolve_target() {
+  if [ -z "$target" ]; then
+    target="$(rustc -vV | sed -n 's/^host: //p')"
+  fi
+}
 
 if [ -n "$(git status --porcelain)" ] && [ "$allow_dirty" -eq 0 ] && [ "$dry_run" -eq 0 ]; then
   echo "release: working tree is dirty; commit first or pass --allow-dirty" >&2
@@ -208,13 +210,14 @@ if [ "$finish" -eq 1 ]; then
     fi
   fi
 
-  if [ "$bump" -eq 0 ] && [ "$tag_exists" -eq 0 ] && [ "$local_upload" -eq 0 ]; then
+  if [ "$bump" -eq 0 ] && [ "$tag_exists" -eq 0 ]; then
     echo "release: tag $tag does not exist; omit --no-bump to create and push it" >&2
     exit 1
   fi
 
   if [ "$dry_run" -eq 1 ]; then
     if [ "$local_upload" -eq 1 ]; then
+      resolve_target
       if [ "$tag_exists" -eq 1 ]; then
         echo "dry run: would rebuild $target for the existing tag $tag and upload"
       else
@@ -259,6 +262,7 @@ if [ "$finish" -eq 1 ]; then
     echo "==> tagged $tag at $(git rev-parse --short HEAD)"
   fi
 
+  resolve_target
   build_artifact
 
   echo "==> pushing $tag"

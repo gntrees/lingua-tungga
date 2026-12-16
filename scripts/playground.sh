@@ -219,6 +219,7 @@ if mode == "check":
         data = json.loads(path.read_text())
         data.pop("generated_at", None)
         data.pop("git", None)
+        data.pop("tools", None)
         return data
 
     if normalized(out_path) != normalized(committed):
@@ -324,6 +325,7 @@ if mode == "check":
         data = json.loads(path.read_text())
         data.pop("generated_at", None)
         data.pop("git", None)
+        data.pop("tools", None)
         return data
 
     if normalized(out_path) != normalized(committed):

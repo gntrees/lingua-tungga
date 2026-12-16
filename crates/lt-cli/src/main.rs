@@ -1463,7 +1463,7 @@ fn cmd_playground(args: &[String]) -> i32 {
                 summary.output.display()
             );
             if summary.stale_evidence {
-                eprintln!("lt: evidence.json is stale; run scripts/playground.sh");
+                eprintln!("lt: evidence.json is stale; run scripts/playground.sh --refresh");
             }
             0
         }
