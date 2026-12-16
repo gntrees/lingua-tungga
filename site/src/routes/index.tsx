@@ -84,16 +84,19 @@ export default function Home() {
       </section>
 
       <section id="playground" class="scroll-mt-14">
-        <div class="mx-auto w-full max-w-6xl px-4 pt-16 sm:px-6 sm:pt-20 lg:px-8 lg:pt-24">
+        <div class="mx-auto w-full max-w-[1600px] px-4 pt-10 sm:px-6 lg:px-8">
           <div class="flex flex-wrap items-end justify-between gap-4">
-            <div class="max-w-2xl">
-              <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl lg:text-4xl">
+            <div>
+              <Badge variant="outline" class="mb-3 font-mono text-[10px]">
+                Monaco + TextMate + WebAssembly
+              </Badge>
+              <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
                 Try the compiler on this page.
               </h2>
-              <p class="mt-3 text-sm leading-relaxed text-muted-foreground sm:text-base">
+              <p class="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
                 The release compiler, compiled to WebAssembly. Follow the lessons in order,
-                edit the source, and inspect the generated library for TypeScript, Python,
-                Go, C, or Rust.
+                edit the source, and inspect the generated library for TypeScript, Python, Go,
+                C, or Rust.
               </p>
             </div>
             <a
