@@ -267,7 +267,10 @@ fn rejects_duplicate_curriculum_cases() {
         "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\", \"diag/bad\", \"demo/ok\"]\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
-    assert!(error.contains("lists case `demo/ok` more than once"), "{error}");
+    assert!(
+        error.contains("lists case `demo/ok` more than once"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -280,7 +283,10 @@ fn rejects_cases_missing_from_the_curriculum() {
         "[[chapter]]\nid = \"start\"\ntitle = \"Start\"\ncases = [\"demo/ok\"]\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
-    assert!(error.contains("missing from playground/curriculum.toml"), "{error}");
+    assert!(
+        error.contains("missing from playground/curriculum.toml"),
+        "{error}"
+    );
     assert!(error.contains("diag/bad"), "{error}");
 }
 

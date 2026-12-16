@@ -1,11 +1,11 @@
 import { Title } from "@solidjs/meta";
-import Playground from "../components/Playground";
+import PlaygroundEmbed from "../components/PlaygroundEmbed";
 
 export default function PlaygroundPage() {
   return (
     <>
       <Title>Playground - Lingua Tungga</Title>
-      <Playground />
+      <PlaygroundEmbed />
     </>
   );
 }

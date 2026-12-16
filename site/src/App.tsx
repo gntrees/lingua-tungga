@@ -1,11 +1,10 @@
 import { Title } from "@solidjs/meta";
-import { Loading, Show, createEffect, createSignal, onSettled } from "solid-js";
+import { Show, createEffect, createSignal, onSettled } from "solid-js";
 import { useLocation } from "@solidjs/router";
 import { docs } from "./content.generated";
 import { Router } from "./router";
 import DocsShell from "./components/DocsShell";
 import HomeShell from "./components/HomeShell";
-import { Spinner } from "~/components/ui/spinner";
 import "./styles.css";
 
 function initialTheme(): "light" | "dark" {
@@ -58,30 +57,12 @@ export default function App() {
               when={isDocs()}
               fallback={
                 <HomeShell theme={theme()} onToggle={toggleTheme}>
-                  <Loading
-                    fallback={
-                      <div class="flex items-center gap-2 px-6 py-12 text-sm text-muted-foreground">
-                        <Spinner />
-                        Loading…
-                      </div>
-                    }
-                  >
-                    {props.children}
-                  </Loading>
+                  {props.children}
                 </HomeShell>
               }
             >
               <DocsShell theme={theme()} onToggle={toggleTheme}>
-                <Loading
-                  fallback={
-                    <div class="flex items-center gap-2 px-6 py-12 text-sm text-muted-foreground">
-                      <Spinner />
-                      Loading…
-                    </div>
-                  }
-                >
-                  {props.children}
-                </Loading>
+                {props.children}
               </DocsShell>
             </Show>
           </>

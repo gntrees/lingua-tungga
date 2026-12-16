@@ -1,10 +1,10 @@
 import { Title } from "@solidjs/meta";
 import { For } from "solid-js";
-import Playground from "../components/Playground";
+import PlaygroundEmbed from "../components/PlaygroundEmbed";
 import Logo from "../components/Logo";
 import { Badge } from "../components/ui/badge";
 import { buttonVariants } from "../components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "../components/ui/card";
+import { Card } from "../components/ui/card";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -32,75 +32,19 @@ const targets = [
   { name: "Rust", path: "out/rs/src/lib.rs" },
 ];
 
-const features = [
+const principles = [
   {
-    index: "01",
     title: "Pure by design",
-    body: (
-      <>
-        No <code>main</code>, no IO, no exceptions as flow, no shared mutable state. The
-        host language keeps the effects; the library keeps the rules.
-      </>
-    ),
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-        <path d="M12 3v18M5 8l7-5 7 5M5 16l7 5 7-5" />
-      </svg>
-    ),
+    body: "No main, no IO, no shared mutable state. The host keeps the effects; the library keeps the rules.",
   },
   {
-    index: "02",
-    title: "Identical behavior",
-    body: (
-      <>
-        Integer division truncates toward zero. Map iteration is sorted. Display,
-        equality, and JSON follow one specification on every target.
-      </>
-    ),
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-        <path d="M4 7h16M4 12h16M4 17h16" />
-        <path d="M8 4v16M16 4v16" opacity=".4" />
-      </svg>
-    ),
+    title: "One specification",
+    body: "Integer division, ordering, display, and JSON behave the same on every target.",
   },
   {
-    index: "03",
     title: "Ordinary output",
-    body: (
-      <>
-        TypeScript modules, Python packages, Go packages, C headers, and Rust crates.
-        No runtime to install, no interop layer, no generated code to edit by hand.
-      </>
-    ),
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-        <path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" />
-      </svg>
-    ),
+    body: "Plain modules, packages, headers, and crates. No runtime to install or interop layer to learn.",
   },
-  {
-    index: "04",
-    title: "Tested across targets",
-    body: (
-      <>
-        The same <code>.lt</code> tests run against all five targets. The browser
-        playground uses the same compiler, compiled to WebAssembly.
-      </>
-    ),
-    icon: (
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
-        <path d="M9 11l3 3 8-8" />
-        <path d="M20 12a8 8 0 1 1-4-6.9" />
-      </svg>
-    ),
-  },
-];
-
-const pipeline = [
-  { label: "source", code: "src/money.lt", accent: false },
-  { label: "compiler", code: "lt build", accent: true },
-  { label: "host libraries", code: "out/ts · out/py · out/go · out/c · out/rs", accent: false },
 ];
 
 export default function Home() {
@@ -111,28 +55,27 @@ export default function Home() {
       <section class="relative overflow-hidden border-b">
         <div class="home-grid pointer-events-none absolute inset-0" aria-hidden="true" />
         <Logo
-          class="pointer-events-none absolute -right-24 top-1/2 hidden size-[32rem] -translate-y-1/2 text-foreground/[0.035] lg:block"
+          class="pointer-events-none absolute -right-24 top-1/2 hidden size-[28rem] -translate-y-1/2 text-foreground/[0.035] lg:block"
           label=""
         />
-        <div class="relative mx-auto grid w-full max-w-6xl gap-10 px-4 py-14 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-14 lg:px-8 lg:py-20">
+        <div class="relative mx-auto grid w-full max-w-6xl gap-8 px-4 py-10 sm:px-6 lg:grid-cols-[1.05fr_0.95fr] lg:items-center lg:gap-12 lg:px-8 lg:py-14">
           <div>
-            <Badge variant="secondary" class="mb-5 border border-brand/20 bg-brand/10 text-brand">
+            <Badge variant="secondary" class="mb-4 border border-brand/20 bg-brand/10 text-brand">
               <Logo class="size-3" />
               Pure libraries · TypeScript · Python · Go · C · Rust
             </Badge>
-            <h1 class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl lg:text-6xl">
+            <h1 class="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
               One source.
               <br />
               Five targets.
               <br />
               <span class="text-muted-foreground">No drift.</span>
             </h1>
-            <p class="mt-5 max-w-xl text-base leading-relaxed text-muted-foreground sm:text-lg">
-              Lingua Tungga is a small language for the logic that must agree everywhere:
-              money, validation, data models, and algorithms. Write it once and import the
-              result as ordinary TypeScript, Python, Go, C, or Rust.
+            <p class="mt-4 max-w-xl text-base leading-relaxed text-muted-foreground">
+              Write money, validation, and data models once. Import the same behavior as
+              ordinary TypeScript, Python, Go, C, or Rust.
             </p>
-            <div class="mt-8 flex flex-wrap items-center gap-3">
+            <div class="mt-6 flex flex-wrap items-center gap-3">
               <a class={cn(buttonVariants({ size: "lg" }), "px-4")} href="#playground">
                 Open the playground
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
@@ -143,11 +86,14 @@ export default function Home() {
                 Read the docs
               </a>
             </div>
-            <div class="mt-7 flex flex-wrap items-center gap-2">
-              <Badge variant="outline">MIT</Badge>
-              <Badge variant="outline">No runtime</Badge>
-              <Badge variant="outline">100% conformance</Badge>
-              <Badge variant="outline" class="font-mono">v{__LT_VERSION__}</Badge>
+            <div class="mt-5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span>MIT</span>
+              <span aria-hidden="true">·</span>
+              <span>No runtime</span>
+              <span aria-hidden="true">·</span>
+              <span>100% conformance</span>
+              <span aria-hidden="true">·</span>
+              <span class="font-mono">v{__LT_VERSION__}</span>
             </div>
           </div>
 
@@ -172,19 +118,13 @@ export default function Home() {
                 />
               </CodeBlockActions>
             </CodeBlock>
-            <div class="border-t p-4">
-              <div class="mb-2 flex items-center justify-between gap-2">
-                <span class="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                  Compiled targets
-                </span>
-                <span class="font-mono text-[10px] text-muted-foreground">lt build -t …</span>
-              </div>
-              <ul class="grid gap-1">
+            <div class="border-t px-4 py-3">
+              <ul class="grid gap-0.5 sm:grid-cols-2">
                 <For each={targets}>
                   {(target) => (
-                    <li class="flex items-center justify-between gap-3 rounded-md px-2 py-1 text-xs odd:bg-muted/40">
+                    <li class="flex items-center justify-between gap-2 py-0.5 text-xs even:sm:bg-muted/30 sm:px-2">
                       <span class="font-medium">{target.name}</span>
-                      <code class="truncate font-mono text-[11px] text-muted-foreground">
+                      <code class="truncate font-mono text-[10px] text-muted-foreground">
                         {target.path}
                       </code>
                     </li>
@@ -196,91 +136,22 @@ export default function Home() {
         </div>
       </section>
 
-      <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
-        <div class="mb-8 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <Badge variant="outline" class="mb-3">
-              Why Lingua Tungga
-            </Badge>
-            <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
-              Built once. Behaves the same everywhere.
-            </h2>
-          </div>
-          <p class="max-w-sm text-sm leading-relaxed text-muted-foreground">
-            The generated libraries are meant to be read, imported, and shipped without a
-            framework around them.
-          </p>
-        </div>
-        <div class="grid gap-4 sm:grid-cols-2">
-          <For each={features}>
-            {(feature) => (
-              <Card class="transition-colors hover:bg-muted/30">
-                <CardHeader>
-                  <div class="mb-2 flex items-center justify-between">
-                    <span class="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
-                      {feature.icon}
-                    </span>
-                    <span class="font-mono text-xs text-muted-foreground">{feature.index}</span>
-                  </div>
-                  <CardTitle>{feature.title}</CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p class="text-sm leading-relaxed text-muted-foreground [&_code]:rounded [&_code]:border [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[0.85em]">
-                    {feature.body}
-                  </p>
-                </CardContent>
-              </Card>
+      <section class="border-b bg-muted/20">
+        <div class="mx-auto grid w-full max-w-6xl gap-4 px-4 py-7 sm:grid-cols-3 sm:px-6 lg:px-8">
+          <For each={principles}>
+            {(item) => (
+              <div class="space-y-1">
+                <h2 class="text-sm font-semibold tracking-tight">{item.title}</h2>
+                <p class="text-sm leading-relaxed text-muted-foreground">{item.body}</p>
+              </div>
             )}
           </For>
         </div>
       </section>
 
-      <section class="border-y bg-muted/30">
-        <div class="mx-auto grid w-full max-w-6xl gap-8 px-4 py-12 sm:px-6 lg:grid-cols-[0.8fr_1.2fr] lg:items-center lg:px-8">
-          <div>
-            <Badge variant="outline" class="mb-3">
-              The model
-            </Badge>
-            <h2 class="text-2xl font-semibold tracking-tight sm:text-3xl">
-              Packages in. Libraries out.
-            </h2>
-            <p class="mt-3 max-w-md text-sm leading-relaxed text-muted-foreground">
-              A package is a directory of <code>.lt</code> files. The compiler emits one
-              ordinary library per target, with your types and functions intact.
-            </p>
-          </div>
-          <div class="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
-            <For each={pipeline}>
-              {(node, index) => (
-                <>
-                  <div
-                    class={cn(
-                      "min-w-0 flex-1 rounded-xl border bg-background p-3 shadow-xs",
-                      node.accent && "border-brand/40 ring-2 ring-brand/10",
-                    )}
-                  >
-                    <span class="block font-mono text-[10px] uppercase tracking-wider text-muted-foreground">
-                      {node.label}
-                    </span>
-                    <code class="mt-1 block truncate font-mono text-xs">{node.code}</code>
-                  </div>
-                  {index() < pipeline.length - 1 && (
-                    <span class="flex items-center justify-center text-muted-foreground" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="size-4 rotate-90 sm:rotate-0">
-                        <path d="M5 12h14M13 6l6 6-6 6" />
-                      </svg>
-                    </span>
-                  )}
-                </>
-              )}
-            </For>
-          </div>
-        </div>
-      </section>
-
-      <section id="playground" class="scroll-mt-14 border-b">
-        <div class="mx-auto w-full max-w-[1600px] px-4 pt-12 sm:px-6 lg:px-8">
-          <div class="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+      <section id="playground" class="scroll-mt-14">
+        <div class="mx-auto w-full max-w-[1600px] px-4 pt-10 sm:px-6 lg:px-8">
+          <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
               <Badge variant="outline" class="mb-3 font-mono text-[10px]">
                 Monaco + TextMate + WebAssembly
@@ -302,38 +173,7 @@ export default function Home() {
             </a>
           </div>
         </div>
-        <Playground embedded />
-      </section>
-
-      <section class="mx-auto w-full max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">
-        <Card class="bg-primary text-primary-foreground ring-primary/20">
-          <CardContent class="flex flex-col gap-6 py-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p class="text-xs font-medium uppercase tracking-wider text-primary-foreground/70">
-                Documentation
-              </p>
-              <h2 class="mt-1 text-2xl font-semibold tracking-tight">Read the manual.</h2>
-              <p class="mt-2 max-w-xl text-sm leading-relaxed text-primary-foreground/80">
-                Install the compiler, follow the tutorial, or read the normative specification
-                and the guide to every language construct.
-              </p>
-            </div>
-            <div class="flex shrink-0 flex-wrap gap-2">
-              <a class={buttonVariants({ variant: "secondary", size: "lg" })} href="/docs/install">
-                Install
-              </a>
-              <a
-                class={cn(
-                  buttonVariants({ variant: "outline", size: "lg" }),
-                  "border-primary-foreground/30 bg-transparent text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground",
-                )}
-                href="/docs/tutorial"
-              >
-                Read the tutorial
-              </a>
-            </div>
-          </CardContent>
-        </Card>
+        <PlaygroundEmbed embedded />
       </section>
     </div>
   );

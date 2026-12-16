@@ -13,7 +13,7 @@ export default function DocsArticle(props: { slug: string }) {
   let article: HTMLElement | undefined;
 
   const enhance = () => {
-    if (!article) return;
+    if (typeof window === "undefined" || !article) return;
     for (const block of article.querySelectorAll<HTMLElement>(".code-block")) {
       if (block.querySelector(".code-copy")) continue;
       const button = document.createElement("button");
@@ -40,7 +40,7 @@ export default function DocsArticle(props: { slug: string }) {
   createEffect(
     () => doc()?.html,
     () => {
-      window.setTimeout(enhance, 0);
+      if (typeof window !== "undefined") window.setTimeout(enhance, 0);
     },
   );
 
@@ -60,7 +60,7 @@ export default function DocsArticle(props: { slug: string }) {
               class="doc-prose min-w-0 flex-1"
               ref={(element) => {
                 article = element;
-                window.setTimeout(enhance, 0);
+                if (typeof window !== "undefined") window.setTimeout(enhance, 0);
               }}
               innerHTML={page().html}
             />

@@ -14,8 +14,8 @@ export default defineConfig({
   base: "/",
   resolve: { tsconfigPaths: true },
   plugins: [
-    solid({ start: true, extensions: [".jsx", ".tsx"], diagnostics: true }),
-    fileRoutes({ types: true }),
+    solid({ start: { renderMode: "async" }, ssr: true, extensions: [".jsx", ".tsx"], diagnostics: true }),
+    fileRoutes({ types: true, codeSplitting: false }),
     tailwindcss(),
   ],
   define: {
