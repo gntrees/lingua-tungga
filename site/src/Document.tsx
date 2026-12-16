@@ -7,7 +7,7 @@ export default function Document(props: ParentProps) {
       <head>
         <meta charset="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
-        <meta name="theme-color" content="#fbfbf8" />
+        <meta name="theme-color" content="#fcfcfc" />
         <meta
           name="description"
           content="Lingua Tungga compiles one pure library to TypeScript, Python, Go, C, and Rust with identical behavior."
