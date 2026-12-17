@@ -1,19 +1,23 @@
 #!/usr/bin/env bash
-# Build and publish a release from the machine you are on, in two phases.
+# Cut a release in two phases.
 #
 #   ./scripts/release.sh v0.7.0             # bump on a branch and open the PR
 #   ./scripts/release.sh v0.7.0 --dry-run   # show the edits, touch nothing
-#   ./scripts/release.sh v0.7.0 --finish    # after the PR merges: tag, build, upload
+#   ./scripts/release.sh v0.7.0 --finish    # after the PR merges: tag and push
 #   ./scripts/release.sh v0.7.0 --quick     # phase one, gate without --full
-#   ./scripts/release.sh v0.7.0 --finish --no-bump   # rebuild artifacts for a tag
-#   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish
+#   ./scripts/release.sh v0.7.0 --finish --no-bump   # dispatch CI for an existing tag
+#   ./scripts/release.sh v0.7.0 --finish --local-upload   # build/upload locally (fallback)
+#   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish --local-upload
 #
 # `main` is protected, so the bump cannot land as a direct push. Phase one edits
 # Cargo.toml, CHANGELOG.md, README.md and engineering/release.md, moves `## Unreleased`
 # to `## X.Y.Z — <date>`, runs the local gate, commits on `chore/release-vX.Y.Z`
 # and opens the PR. Phase two runs on `main` after that PR merges: it creates the
-# annotated tag and uploads the artifact. Builds are local; cross-compiling is
-# not attempted, so build only the targets whose toolchain you actually have.
+# annotated tag and pushes it, starting `.github/workflows/release.yml`, which
+# builds every published target and publishes the GitHub Release. `--no-bump`
+# re-dispatches that workflow for an existing tag. `--local-upload` is the
+# fallback when Actions is unavailable: it builds the host target and uploads it
+# from this machine. Cross-compiling is not attempted.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,6 +30,7 @@ quick=0
 bump=1
 checks=1
 allow_dirty=0
+local_upload=0
 target="${LT_TARGET:-}"
 
 while [ $# -gt 0 ]; do
@@ -37,9 +42,10 @@ while [ $# -gt 0 ]; do
     --no-bump) bump=0 ;;
     --skip-checks) checks=0 ;;
     --allow-dirty) allow_dirty=1 ;;
+    --local-upload) local_upload=1 ;;
     --target) shift; target="${1:-}" ;;
     -h|--help)
-      sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
+      sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
       exit 0
       ;;
     -*) echo "release: unknown flag $1" >&2; exit 2 ;;
@@ -61,9 +67,11 @@ fi
 tag="v$version"
 branch="chore/release-$tag"
 
-if [ -z "$target" ]; then
-  target="$(rustc -vV | sed -n 's/^host: //p')"
-fi
+resolve_target() {
+  if [ -z "$target" ]; then
+    target="$(rustc -vV | sed -n 's/^host: //p')"
+  fi
+}
 
 if [ -n "$(git status --porcelain)" ] && [ "$allow_dirty" -eq 0 ] && [ "$dry_run" -eq 0 ]; then
   echo "release: working tree is dirty; commit first or pass --allow-dirty" >&2
@@ -202,12 +210,50 @@ if [ "$finish" -eq 1 ]; then
     fi
   fi
 
+  if [ "$bump" -eq 0 ] && [ "$tag_exists" -eq 0 ]; then
+    echo "release: tag $tag does not exist; omit --no-bump to create and push it" >&2
+    exit 1
+  fi
+
   if [ "$dry_run" -eq 1 ]; then
-    if [ "$tag_exists" -eq 1 ]; then
-      echo "dry run: would rebuild $target for the existing tag $tag, push it and upload"
+    if [ "$local_upload" -eq 1 ]; then
+      resolve_target
+      if [ "$tag_exists" -eq 1 ]; then
+        echo "dry run: would rebuild $target for the existing tag $tag and upload"
+      else
+        echo "dry run: would tag $tag at HEAD, build $target, push the tag and upload"
+      fi
+    elif [ "$bump" -eq 0 ]; then
+      echo "dry run: would dispatch the release workflow for the existing tag $tag"
+    elif [ "$tag_exists" -eq 1 ]; then
+      echo "dry run: would push the existing tag $tag"
     else
-      echo "dry run: would tag $tag at HEAD, build $target, push the tag and upload"
+      echo "dry run: would tag $tag at HEAD and push it"
     fi
+    exit 0
+  fi
+
+  if [ "$local_upload" -eq 0 ]; then
+    if [ "$bump" -eq 0 ]; then
+      if command -v gh >/dev/null 2>&1; then
+        echo "==> dispatching release workflow for $tag"
+        gh workflow run release.yml -f "tag=$tag"
+        echo "==> workflow dispatched; follow the run in the Actions tab"
+      else
+        echo "gh is not installed; dispatch the release workflow by hand:"
+        echo "  gh workflow run release.yml -f tag=$tag"
+      fi
+      exit 0
+    fi
+    if [ "$tag_exists" -eq 0 ]; then
+      git tag -a "$tag" -m "v$version"
+      echo "==> tagged $tag at $(git rev-parse --short HEAD)"
+    fi
+    echo "==> pushing $tag"
+    git push origin "$tag"
+    echo
+    echo "==> the release workflow now builds every target and publishes the GitHub Release"
+    echo "    follow it in the Actions tab; if Actions is unavailable, rerun with --local-upload"
     exit 0
   fi
 
@@ -216,6 +262,7 @@ if [ "$finish" -eq 1 ]; then
     echo "==> tagged $tag at $(git rev-parse --short HEAD)"
   fi
 
+  resolve_target
   build_artifact
 
   echo "==> pushing $tag"
@@ -228,11 +275,10 @@ if [ "$finish" -eq 1 ]; then
       echo
       release_notes
       echo
-      echo "Verifikasi: \`./scripts/check.sh --full\` hijau di mesin rilis (fmt, clippy, test Rust, conformance empat target, playground)."
+      echo "Target: \`$target\`."
       echo
-      echo "CI \`main\` berjalan untuk commit ini; statusnya di tab Actions repo, bukan diklaim di sini."
-      echo
-      echo "Artefak: binary \`lt\` untuk \`$target\` + checksum SHA-256."
+      echo "The archive contains \`lt\` (Windows: \`lt.exe\`), \`README.md\`, and"
+      echo "\`LICENSE\`; a matching \`.sha256\` file is attached."
     } > "$notes"
     if gh release view "$tag" >/dev/null 2>&1; then
       gh release upload "$tag" "$archive" "$archive.sha256" --clobber
@@ -307,7 +353,7 @@ if command -v gh >/dev/null 2>&1; then
     echo "to \`## $version — $(date +%F)\`. The local gate passed before this commit."
     echo
     echo "After this merges, run \`./scripts/release.sh $tag --finish\` on \`main\` to"
-    echo "tag the merge commit, build the artifact and upload the release."
+    echo "tag the merge commit and let the release workflow publish the artifacts."
     echo
     echo "Created with DeepSeek V4.1 Flash in OpenCode."
   } > "$body"

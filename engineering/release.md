@@ -3,9 +3,9 @@
 A pushed `v*` tag is the normal release path. `.github/workflows/release.yml`
 builds every published target, then attaches the archives and their `.sha256`
 files to the GitHub Release for the tag, creating the release when it is absent.
-`scripts/release.sh --finish` still builds and uploads from the machine you are
-on; it is the fallback when Actions is unavailable or when you need to rebuild a
-single host target without re-running the whole matrix.
+CI is the only publisher: `scripts/release.sh --finish` only creates and pushes
+the tag. `--local-upload` is the explicit fallback when Actions is unavailable
+or when you need to rebuild a single host target.
 
 ## Published targets
 
@@ -35,21 +35,23 @@ glibc-mismatched binary is worse than omitting the target.
   pushes the tag, which starts this workflow.
 - **Manual dispatch** — rebuilds the full matrix for an existing tag, for
   example after a runner outage or a failed upload. The tag must already exist.
+  `scripts/release.sh vX.Y.Z --finish --no-bump` dispatches it for you.
 
 The `attach` job downloads all build artifacts and then either uploads them with
 `gh release upload --clobber` or creates the release with `gh release create`,
 taking notes from the matching `CHANGELOG.md` section. A failed build prevents
 the release step, so a partial matrix is not published silently.
 
-## Commands (local fallback)
+## Commands
 
 ```sh
 ./scripts/release.sh v0.16.0              # bump on a branch, open a PR
 ./scripts/release.sh v0.16.0 --dry-run    # print the plan, touch nothing
-./scripts/release.sh v0.16.0 --finish     # after the PR merges: tag, build, upload
-./scripts/release.sh v0.16.0 --finish --no-bump   # rebuild artifacts for a tag
+./scripts/release.sh v0.16.0 --finish     # after the PR merges: tag and push
+./scripts/release.sh v0.16.0 --finish --no-bump   # dispatch CI for an existing tag
+./scripts/release.sh v0.16.0 --finish --local-upload   # fallback: build/upload locally
 ./scripts/release.sh v0.16.0 --quick      # phase one, gate without --full
-LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.16.0 --finish
+LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.16.0 --finish --local-upload
 ```
 
 ## Two phases
@@ -64,18 +66,19 @@ push. A release is split in two:
    commits on the `chore/release-vX.Y.Z` branch, then opens a PR.
 2. **Phase two** (`--finish`) — runs on `main` after that PR merges. The script
    verifies `Cargo.toml` is already `X.Y.Z`, creates an annotated tag at the
-   merge commit, builds the artifact for the local host target, pushes the tag,
-   then creates or updates the GitHub release.
+   merge commit, pushes the tag, and exits. The tag starts the CI workflow,
+   which builds the full matrix, takes the release notes from `CHANGELOG.md`,
+   and creates or updates the GitHub release.
 
-Pushing a new tag also starts the CI workflow, which builds the full matrix and
-uploads with `--clobber`; both paths converge on the same asset names. To
-rebuild an existing tag without triggering CI, pass `--no-bump`: the tag is
-already on the remote, so the push is a no-op.
-
-`--no-bump` only applies to phase two: it skips the version check and rebuilds
-artifacts for an existing tag. `--skip-checks` is also only for rebuilds; phase
-one always runs the gate unless `--dry-run`.
-`--publish` is still accepted as the old alias for `--finish`.
+`--no-bump` only applies to phase two: it skips the version check and
+re-dispatches `release.yml` for an existing tag (`gh workflow run release.yml
+-f tag=vX.Y.Z`), or prints the manual dispatch command when `gh` is absent.
+`--local-upload` is the explicit fallback: it builds the host target (or
+`LT_TARGET`), pushes the tag when it is new, and creates or updates the release
+with the same asset names and English note format as CI, limited to the target
+it uploads. `--skip-checks` is only for phase one; phase one always runs the
+gate unless `--dry-run`. `--publish` is still accepted as the old alias for
+`--finish`.
 
 The output in `dist/`:
 
@@ -101,7 +104,7 @@ LT_BASE_URL=http://127.0.0.1:8765 LT_PREFIX=/tmp/lt-prefix \
 CI builds every published target natively, so cross-compiling is only relevant
 if you are rebuilding by hand with `LT_TARGET`.
 
-| Target | Local `--finish` | CI |
+| Target | Local `--local-upload` | CI |
 |---|---|---|
 | `x86_64-unknown-linux-gnu` | Any Linux | `ubuntu-latest` |
 | `aarch64-unknown-linux-gnu` | Linux + cross linker (`gcc-aarch64-linux-gnu`) | native `ubuntu-24.04-arm` |

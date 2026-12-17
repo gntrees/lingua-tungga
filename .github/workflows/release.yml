@@ -1,10 +1,11 @@
 name: release
 
 # A pushed `v*` tag builds every published target and attaches the archives to
-# its GitHub Release. `scripts/release.sh --finish` remains the local fallback:
-# it builds only the machine's host target and uploads it the same way. The
-# workflow can also be dispatched by hand against an existing tag, e.g. to
-# rebuild after a runner outage.
+# its GitHub Release. CI is the only publisher: `scripts/release.sh --finish`
+# only creates and pushes the tag. `--local-upload` is the explicit local
+# fallback that builds the host target and uploads it the same way. The workflow
+# can also be dispatched by hand against an existing tag, e.g. to rebuild after
+# a runner outage.
 on:
   push:
     tags:

@@ -1,9 +1,35 @@
 #!/usr/bin/env bash
-# Verify every playground case on all targets, then regenerate the corpus.
+# Verify every playground case on all targets.
+#
+#   ./scripts/playground.sh            verify and compare usage.json/evidence.json (read-only)
+#   ./scripts/playground.sh --check    same
+#   ./scripts/playground.sh --refresh  regenerate playground/usage.json and evidence.json
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+
+mode="check"
+for arg in "$@"; do
+  case "$arg" in
+    --check) mode="check" ;;
+    --refresh) mode="refresh" ;;
+    -h|--help)
+      sed -n '2,6p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) echo "playground: unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
+
+if [ "$mode" = "check" ]; then
+  out_dir="$(mktemp -d)"
+  trap 'rm -rf "$out_dir"' EXIT
+else
+  out_dir="$root/playground"
+fi
+export PLAYGROUND_MODE="$mode"
+export PLAYGROUND_OUT_DIR="$out_dir"
 
 if ! command -v go >/dev/null 2>&1 && [ -x /mnt/A29EE2F79EE2C341/tools/go/bin/go ]; then
   export PATH="/mnt/A29EE2F79EE2C341/tools/go/bin:$PATH"
@@ -176,12 +202,32 @@ usage = {
     "generated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     "cases": cases,
 }
-(root / "usage.json").write_text(json.dumps(usage, indent=2) + "\n")
-print(f"wrote playground/usage.json ({len(cases_to_module)} cases x 5 targets)")
+mode = os.environ["PLAYGROUND_MODE"]
+out_path = Path(os.environ["PLAYGROUND_OUT_DIR"]) / "usage.json"
+out_path.write_text(json.dumps(usage, indent=2) + "\n")
 if failures:
     for failure in failures:
         print(f"usage failed: {failure}", file=sys.stderr)
     sys.exit(1)
+if mode == "check":
+    committed = root / "usage.json"
+    if not committed.is_file():
+        print("playground: playground/usage.json is missing; run ./scripts/playground.sh --refresh", file=sys.stderr)
+        sys.exit(1)
+
+    def normalized(path):
+        data = json.loads(path.read_text())
+        data.pop("generated_at", None)
+        data.pop("git", None)
+        data.pop("tools", None)
+        return data
+
+    if normalized(out_path) != normalized(committed):
+        print("playground: playground/usage.json is stale; run ./scripts/playground.sh --refresh", file=sys.stderr)
+        sys.exit(1)
+    print(f"playground/usage.json matches committed evidence ({len(cases_to_module)} cases x 5 targets)")
+else:
+    print(f"wrote playground/usage.json ({len(cases_to_module)} cases x 5 targets)")
 PY
 
 echo "== evidence =="
@@ -266,8 +312,28 @@ evidence = {
         for case in ids
     },
 }
-(root / "evidence.json").write_text(json.dumps(evidence, indent=2) + "\n")
-print(f"wrote playground/evidence.json ({len(ids)} cases)")
+mode = os.environ["PLAYGROUND_MODE"]
+out_path = Path(os.environ["PLAYGROUND_OUT_DIR"]) / "evidence.json"
+out_path.write_text(json.dumps(evidence, indent=2) + "\n")
+if mode == "check":
+    committed = root / "evidence.json"
+    if not committed.is_file():
+        print("playground: playground/evidence.json is missing; run ./scripts/playground.sh --refresh", file=sys.stderr)
+        sys.exit(1)
+
+    def normalized(path):
+        data = json.loads(path.read_text())
+        data.pop("generated_at", None)
+        data.pop("git", None)
+        data.pop("tools", None)
+        return data
+
+    if normalized(out_path) != normalized(committed):
+        print("playground: playground/evidence.json is stale; run ./scripts/playground.sh --refresh", file=sys.stderr)
+        sys.exit(1)
+    print(f"playground/evidence.json matches committed evidence ({len(ids)} cases)")
+else:
+    print(f"wrote playground/evidence.json ({len(ids)} cases)")
 PY
 
 lt playground
