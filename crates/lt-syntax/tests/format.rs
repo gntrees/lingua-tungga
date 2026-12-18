@@ -151,7 +151,7 @@ c :: package {
 
 #[test]
 fn decimal_literals_round_trip() {
-    let src = "package a {\n  fn f() -> Decimal {\n    1_000.50 + 0.25\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Decimal {\n    1_000.50 + 0.25\n  }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
 }

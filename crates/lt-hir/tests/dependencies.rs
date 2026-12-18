@@ -63,7 +63,7 @@ fn messages(output: &lt_hir::CheckOutput) -> Vec<String> {
         .collect()
 }
 
-const USER: &str = "package user {\n  export struct User { name: Str }\n}\n";
+const USER: &str = "user :: package {\n  export User :: struct { name: Str }\n}\n";
 
 #[test]
 fn dependency_imports_resolve_relative_to_their_root() {
@@ -71,12 +71,12 @@ fn dependency_imports_resolve_relative_to_their_root() {
         &[
             (
                 "app.lt",
-                "package app {\n  import user { User } from \"acme\"\n\n  export struct App { user: User }\n}\n",
+                "app :: package {\n  acme_user { User } :: import user from \"acme\"\n\n  export App :: struct { user: User }\n}\n",
             ),
             ("acme/user.lt", USER),
             (
                 "acme/helper.lt",
-                "package helper {\n  export fn twice(x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
+                "helper :: package {\n  export twice :: (x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
             ),
         ],
         FakeDependencies::new(".").edge(".", "acme", "acme"),
@@ -97,7 +97,7 @@ fn two_dependencies_may_share_a_package_name() {
         &[
             (
                 "app.lt",
-                "package app {\n  import user as acme_user { User as A } from \"acme\"\n  import user as other_user { User as B } from \"other\"\n\n  export struct App {\n    a: A\n    b: B\n  }\n}\n",
+                "app :: package {\n  acme_user { A :: User } :: import user from \"acme\"\n  other_user { B :: User } :: import user from \"other\"\n\n  export App :: struct {\n    a: A\n    b: B\n  }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -116,7 +116,7 @@ fn same_name_without_alias_is_rejected_at_the_binding() {
         &[
             (
                 "app.lt",
-                "package app {\n  import user { User as A } from \"acme\"\n  import user { User as B } from \"other\"\n\n  export struct App { a: A, b: B }\n}\n",
+                "app :: package {\n  user { A :: User } :: import from \"acme\"\n  user { B :: User } :: import from \"other\"\n\n  export App :: struct { a: A, b: B }\n}\n",
             ),
             ("acme/user.lt", USER),
             ("other/user.lt", USER),
@@ -141,7 +141,7 @@ fn unused_import_is_an_error() {
         &[
             (
                 "app.lt",
-                "package app {\n  import user from \"acme\"\n  export fn f() -> Int { 1 }\n}\n",
+                "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> Int { 1 }\n}\n",
             ),
             ("acme/user.lt", USER),
         ],
@@ -162,7 +162,7 @@ fn external_import_needs_a_manifest() {
     let output = check(
         &[(
             "app.lt",
-            "package app {\n  import user from \"acme\"\n  export fn f() -> Int { 1 }\n}\n",
+            "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> Int { 1 }\n}\n",
         )],
         FakeDependencies::new("."),
         "app.lt",
@@ -182,15 +182,15 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "package app {\n  import a from \"a\"\n  import bee from \"bee\"\n  export fn f() -> Result<Int, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
+                "app :: package {\n  a :: import from \"a\"\n  bee :: import from \"bee\"\n  export f :: () -> Result<Int, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
             ),
             (
                 "a/a.lt",
-                "package a {\n  import bee from \"bee\"\n  export fn value() -> Int { bee.value() }\n}\n",
+                "a :: package {\n  bee :: import from \"bee\"\n  export value :: () -> Int { bee.value() }\n}\n",
             ),
             (
                 "bee/bee.lt",
-                "package bee {\n  export fn value() -> Int { 1 }\n}\n",
+                "bee :: package {\n  export value :: () -> Int { 1 }\n}\n",
             ),
         ],
         FakeDependencies::new(".")
