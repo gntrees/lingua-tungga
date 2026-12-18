@@ -1490,6 +1490,16 @@ fn api_type(
                     "ts" => format!("lt.{}", name.name),
                     "py" => format!("_lt.{}", name.name),
                     "go" => "lt.Variant".to_string(),
+                    "c" => {
+                        let pkg = api_package(program, name.module);
+                        let mut base =
+                            lt_emit_c::named_base(&pkg, &name.name, api_is_api_type(program, name));
+                        for arg in args {
+                            base.push('_');
+                            base.push_str(&api_c_mangle(arg, program));
+                        }
+                        base
+                    }
                     _ => format!("lt::{}", name.name),
                 };
             }

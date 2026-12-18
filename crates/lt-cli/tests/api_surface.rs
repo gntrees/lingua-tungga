@@ -289,6 +289,41 @@ func main() {
 }
 
 #[test]
+fn api_manifest_uses_emitted_c_names_for_prelude_enums() {
+    let dir = temp_dir("prelude-c");
+    let entry = dir.join("prelude.lt");
+    std::fs::write(
+        &entry,
+        r#"package prelude_c {
+  api fn keep_num_error(e: NumError) -> NumError { e }
+  api fn keep_rounding(r: Rounding) -> Rounding { r }
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("api")
+        .arg("--target")
+        .arg("c")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let items = value["packages"][0]["items"].as_array().unwrap();
+    let mut seen = std::collections::HashMap::new();
+    for item in items {
+        seen.insert(item["name"].as_str().unwrap().to_string(), item.clone());
+    }
+    let num_error = &seen["prelude_c_keep_num_error"];
+    assert_eq!(num_error["params"][0]["type"], "Lt_value_NumError");
+    assert_eq!(num_error["ret"], "Lt_value_NumError");
+    let rounding = &seen["prelude_c_keep_rounding"];
+    assert_eq!(rounding["params"][0]["type"], "Lt_value_Rounding");
+    assert_eq!(rounding["ret"], "Lt_value_Rounding");
+}
+
+#[test]
 fn api_manifest_matches_the_emitted_c_header_and_consumer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = root.join("tests/surface/shop.lt");

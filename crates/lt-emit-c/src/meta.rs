@@ -314,7 +314,7 @@ impl<'a> Ctx<'a> {
             (Ty::Int, MetaKind::Disp) => "return lt_disp_i64(a);".to_string(),
             (Ty::Decimal, MetaKind::Eq) => "return lt_decimal_eq(a, b);".to_string(),
             (Ty::Decimal, MetaKind::Cmp) => "return lt_decimal_cmp(a, b);".to_string(),
-            (Ty::Decimal, MetaKind::Disp) => "char buf[64]; if (!lt_decimal_format(a, buf, sizeof buf)) return lt_str_cstr(\"?\"); return lt_str_cstr(buf);".to_string(),
+            (Ty::Decimal, MetaKind::Disp) => "lt_buf buf = lt_buf_new(); char tmp[64]; if (lt_decimal_format(a, tmp, sizeof tmp)) lt_buf_str(&buf, lt_str_cstr(tmp)); else lt_buf_cstr(&buf, \"?\"); return lt_buf_finish(&buf);".to_string(),
             (Ty::Bool, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Bool, MetaKind::Cmp) => "return (a == b) ? 0 : (a ? 1 : -1);".to_string(),
             (Ty::Bool, MetaKind::Disp) => "return lt_disp_bool(a);".to_string(),
