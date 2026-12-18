@@ -242,7 +242,7 @@ Operator lowering uses `int.*` when both underlying operand types are `Int`; oth
 
 Operands of numeric operators may be `T` or `Result<T, NumError>`. Evaluation is left to right; the first `Err` operand is returned directly; otherwise operands are unwrapped and the operation is computed. Auto-propagation is expression-level only and applies to numeric operators and explicit rounding functions, not to user functions or other error types.
 
-Comparisons `== != < <= > >=` always return `Bool` and are sugar for `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains the generic `Ord` comparison). They accept plain values only; a `Result` operand must first be handled with `?` or `match`. The comparison sugar accepts primitive operands: `Int`/`Decimal` (numeric, including mixed), `Str`, and `Bytes`; derived `Ord` on structs/enums is consumed through `ord.cmp`, `sort`, `Map`, and `Set`. Using a type without the required trait is a compile error.
+Equality `== !=` always returns `Bool`, is sugar for `eq.eq`/`eq.ne`, and accepts any plain value with `Eq` (including structurally derived structs/enums). Ordering `< <= > >=` always returns `Bool` and is sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`; the ordering sugar accepts primitive operands `Int`/`Decimal` (numeric, including mixed), `Str`, and `Bytes`, while derived `Ord` on structs/enums is consumed through `ord.cmp`, `sort`, `Map`, and `Set`. `ord.cmp` remains the generic `Ord` comparison. All comparisons accept plain values only; a `Result` operand must first be handled with `?` or `match`. Using a type without the required trait is a compile error.
 
 Built-in error enum (prelude, no payload and no message function; `Display` is deterministic structural):
 
