@@ -515,7 +515,7 @@ export inc :: (v: Int) -> Int {
   v + 1
 }
 
-export bump: (Int) -> Int :: inc
+export BUMP: (Int) -> Int :: inc
 
 }
 "#;
@@ -524,17 +524,17 @@ app :: package {
   s12lib :: import
 
 export run :: () -> Int {
-  s12lib.bump(1)
+  s12lib.BUMP(1)
 }
 
 }
 "#;
     let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
     let module = find(&files, "gen/app/app.go");
-    assert!(module.contains("m1.Lt_S12libBump(int64(1))"), "{module}");
+    assert!(module.contains("m1.Bump(int64(1))"), "{module}");
     let library = find(&files, "gen/s12lib/s12lib.go");
     assert!(
-        library.contains("var Lt_S12libBump func(int64) int64 = Lt_S12libInc"),
+        library.contains("var Bump func(int64) int64 = Lt_S12libInc"),
         "{library}"
     );
 }
@@ -923,4 +923,69 @@ matches_a_returned_option :: test {
         usage.contents
     );
     assert!(!usage.contents.contains("Impl"), "{}", usage.contents);
+}
+
+#[test]
+fn upper_snake_bindings_map_to_pascal_and_camel_case() {
+    let lib = r#"
+money :: package {
+  export MAX_AMOUNT :: 1_000_000
+  LIMIT :: 42
+
+  export read :: () -> Int {
+    MAX_AMOUNT + LIMIT
+  }
+}
+"#;
+    let app = r#"
+app :: package {
+  money :: import
+
+  export total :: () -> Int {
+    money.MAX_AMOUNT
+  }
+}
+"#;
+    let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt", false);
+    let money = find(&files, "gen/money/money.go");
+    assert!(
+        money.contains("var MaxAmount int64 = int64(1000000)"),
+        "{money}"
+    );
+    assert!(money.contains("var limit int64 = int64(42)"), "{money}");
+    assert!(!money.contains("MAXAMOUNT"), "{money}");
+    assert!(money.contains("return (MaxAmount + limit)"), "{money}");
+    let app = find(&files, "gen/app/app.go");
+    assert!(app.contains("return m1.MaxAmount"), "{app}");
+}
+
+#[test]
+fn freed_keywords_remain_valid_go_identifiers() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    let: Int
+    class: Int
+    static: Int
+    self: Int
+  }
+
+  fn :: (mut: Int) -> Int { mut }
+
+  export run :: (class: Int, self: Int) -> Int {
+    let :: class + self
+    S(let: let, class: class, static: let, self: self).let + fn(1)
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt", false);
+    let module = find(&files, "gen/keywords/keywords.go");
+    assert!(
+        module.contains("func Lt_KeywordsRun(class int64, self_ int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("let := (class + self_)"), "{module}");
+    assert!(module.contains("func fn(mut int64) int64"), "{module}");
+    assert!(module.contains("Let:"), "{module}");
+    assert!(module.contains("Self:"), "{module}");
 }

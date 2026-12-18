@@ -287,7 +287,8 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         if index > 0 {
             body.push('\n');
         }
-        body.push_str(&format!("it({}, () => {{\n", quote(&test.title)));
+        let label = test.title.replace('_', " ");
+        body.push_str(&format!("it({}, () => {{\n", quote(&label)));
         emitter.push_scope();
         for line in emitter.block_lines(&test.body, 1, &Tail::Plain) {
             body.push_str(&line);

@@ -152,6 +152,50 @@ pub fn local_name(name: &str) -> String {
     if RESERVED.contains(&out.as_str())
         || PREDECLARED.contains(&out.as_str())
         || GENERATED.contains(&out.as_str())
+        || out == "self"
+    {
+        out.push('_');
+    }
+    out
+}
+
+/// An exported `UPPER_SNAKE_CASE` package binding becomes PascalCase
+/// (`MAX_AMOUNT` -> `MaxAmount`, never `MAXAMOUNT`).
+pub fn binding_export_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for ch in name.chars() {
+        if ch == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.extend(ch.to_lowercase());
+        }
+    }
+    if out.is_empty() {
+        out.push('X');
+    }
+    if !out.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+        out.insert(0, 'X');
+    }
+    out
+}
+
+/// A private `UPPER_SNAKE_CASE` package binding becomes lowerCamelCase
+/// (`MAX_AMOUNT` -> `maxAmount`), escaped like any other local name.
+pub fn private_binding_name(name: &str) -> String {
+    let exported = binding_export_name(name);
+    let mut chars = exported.chars();
+    let first = chars.next().unwrap_or('X').to_ascii_lowercase();
+    let mut out = String::new();
+    out.push(first);
+    out.push_str(chars.as_str());
+    if RESERVED.contains(&out.as_str())
+        || PREDECLARED.contains(&out.as_str())
+        || GENERATED.contains(&out.as_str())
+        || out == "self"
     {
         out.push('_');
     }
@@ -594,14 +638,14 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|decl| decl.name == name)
         {
-            Some(decl) if decl.is_export => self.mangle_export(module, name),
+            Some(decl) if decl.is_export => binding_export_name(name),
             _ => {
                 if module == self.module.id {
                     if let Some(bridge) = self.bridge_names.get(name) {
                         return bridge.clone();
                     }
                 }
-                local_name(name)
+                private_binding_name(name)
             }
         }
     }
@@ -948,25 +992,29 @@ impl<'a> Emitter<'a> {
         }
 
         let mut names = HashMap::new();
-        let private = self
+        for function in self
             .module
             .functions
             .iter()
             .filter(|function| !function.is_export && !function.is_api)
-            .map(|function| function.name.as_str())
-            .chain(
-                self.module
-                    .bindings
-                    .iter()
-                    .filter(|binding| !binding.is_export)
-                    .map(|binding| binding.name.as_str()),
-            );
-        for name in private {
-            let mut candidate = format!("LtUsage{}", export_name(name));
+        {
+            let mut candidate = format!("LtUsage{}", export_name(&function.name));
             while declared.contains(&candidate) || names.values().any(|used| used == &candidate) {
                 candidate.push('_');
             }
-            names.insert(name.to_string(), candidate);
+            names.insert(function.name.clone(), candidate);
+        }
+        for binding in self
+            .module
+            .bindings
+            .iter()
+            .filter(|binding| !binding.is_export)
+        {
+            let mut candidate = format!("LtUsage{}", binding_export_name(&binding.name));
+            while declared.contains(&candidate) || names.values().any(|used| used == &candidate) {
+                candidate.push('_');
+            }
+            names.insert(binding.name.clone(), candidate);
         }
         names
     }
@@ -975,7 +1023,6 @@ impl<'a> Emitter<'a> {
         let Some(bridge) = self.bridge_names.get(name).cloned() else {
             return String::new();
         };
-        let target = local_name(name);
         if let Some(function) = self
             .module
             .functions
@@ -983,6 +1030,7 @@ impl<'a> Emitter<'a> {
             .find(|function| function.name == name)
             .cloned()
         {
+            let target = local_name(name);
             if function.generics.is_empty() {
                 return format!("var {bridge} = {target}\n\n");
             }
@@ -1021,6 +1069,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .any(|binding| binding.name == name)
         {
+            let target = private_binding_name(name);
             return format!("var {bridge} = {target}\n\n");
         }
         String::new()

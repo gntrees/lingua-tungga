@@ -7,7 +7,8 @@ use lt_ir::*;
 
 use crate::meta::MetaKind;
 use crate::{
-    c_ident, c_string, field, int_literal, local, package_name, package_of, test_function, Ctx,
+    binding_base, c_ident, c_string, field, int_literal, local, package_name, package_of,
+    test_function, Ctx,
 };
 
 #[derive(Clone)]
@@ -43,7 +44,7 @@ impl<'a> Ctx<'a> {
             return;
         };
         let package = package_of(self.program, module);
-        let name = format!("Lt_{}_bind_{}", c_ident(&package), c_ident(&binding.name));
+        let name = binding_base(&package, &binding.name);
         let ret = self.type_ref(&binding.ty);
         self.add_proto(&format!("{ret} {name}(void);"));
         let saved_ret = self.current_ret.clone();
@@ -437,7 +438,7 @@ impl<'a> Ctx<'a> {
             ),
             IrExpr::BindingRef { module, name, .. } => {
                 let package = package_of(self.program, *module);
-                Frag::plain(format!("Lt_{}_bind_{}()", c_ident(&package), c_ident(name)))
+                Frag::plain(format!("{}()", binding_base(&package, name)))
             }
             IrExpr::List { items, ty } => self.list_literal(items, ty),
             IrExpr::DictLit { entries, ty } => self.dict_literal(entries, ty),

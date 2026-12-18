@@ -383,23 +383,20 @@ F :: struct {
   z: Int
 }
 
-_foo :: () -> Int { 1 }
+foo :: () -> Int { 1 }
 
-foo :: () -> Int { 2 }
+BAR: Int :: 2
 
-_bar: Int :: 1
+export MAX_AMOUNT :: 1
 
-bar: Int :: 2
-
-export fns :: () -> Int { _foo() + foo() }
-
-export binds :: () -> Int { _bar + bar }
+export fns :: () -> Int { foo() + BAR + MAX_AMOUNT }
 
 export params :: (_x: Int, x: Int) -> Int { _x + x }
 
 export fields :: () -> Int {
   f :: F(_z: 1, z: 2)
-  f._z + f.z
+  _local :: 3
+  f._z + f.z + _local
 }
 
 }
@@ -407,16 +404,19 @@ export fields :: () -> Int {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a.py");
     for expected in [
-        "def __foo() -> int:",
-        "\ndef _foo() -> int:",
-        "__bar = 1",
-        "\n_bar = 2",
+        "def _foo() -> int:",
+        "_BAR = 2",
+        "_lt_a_MAX_AMOUNT = 1",
         "def _lt_a_params(_x: int, x: int) -> int:",
         "    _z: int\n    z: int\n",
         "F(_z=1, z=2)",
+        "_local: int = 3",
+        "_BAR",
+        "_lt_a_MAX_AMOUNT",
     ] {
         assert!(module.contains(expected), "missing `{expected}`: {module}");
     }
+    assert!(!module.contains("max_amount"), "{module}");
 }
 
 #[test]
@@ -515,5 +515,72 @@ export match_value :: (e: E) -> Bool {
     assert!(
         !module.contains("__if"),
         "a Unit if must not use a value temp: {module}"
+    );
+}
+
+#[test]
+fn upper_snake_bindings_keep_uppercase_and_references_agree() {
+    let files = emit(
+        &[
+            (
+                "money.lt",
+                "money :: package {\n  export MAX_AMOUNT :: 1_000_000\n  LIMIT :: 42\n\n  export read :: () -> Int {\n    MAX_AMOUNT + LIMIT\n  }\n}\n",
+            ),
+            (
+                "app.lt",
+                "app :: package {\n  money :: import\n\n  export total :: () -> Int {\n    money.MAX_AMOUNT\n  }\n}\n",
+            ),
+        ],
+        "app.lt",
+        false,
+    );
+    let money = find(&files, "gen/money.py");
+    assert!(money.contains("_lt_money_MAX_AMOUNT = 1000000"), "{money}");
+    assert!(money.contains("_LIMIT = 42"), "{money}");
+    assert!(!money.contains("max_amount"), "{money}");
+    assert!(
+        money.contains("return _lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT)"),
+        "{money}"
+    );
+    let app = find(&files, "gen/app.py");
+    assert!(app.contains("return m1._lt_money_MAX_AMOUNT"), "{app}");
+}
+
+#[test]
+fn freed_keywords_escape_python_keywords_and_self() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    as: Int
+    class: Int
+    self: Int
+  }
+
+  class :: (as: Int) -> Int { as }
+
+  export run :: (as: Int, class: Int, self: Int) -> Int {
+    let :: 1
+    class :: self + as
+    S(as: as, class: class, self: class).self + let
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt", false);
+    let module = find(&files, "gen/keywords.py");
+    assert!(module.contains("    as_: int\n"), "{module}");
+    assert!(module.contains("    class_: int\n"), "{module}");
+    assert!(module.contains("    self_: int\n"), "{module}");
+    assert!(module.contains("def _class_(as_: int) -> int:"), "{module}");
+    assert!(
+        module.contains("def _lt_keywords_run(as_: int, class_: int, self_: int) -> int:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("class__2: int = _lt.iadd(self_, as_)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("S(as_=as_, class_=class__2, self_=class__2).self_"),
+        "{module}"
     );
 }

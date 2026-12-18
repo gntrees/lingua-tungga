@@ -394,7 +394,9 @@ unit :: package {
 #[test]
 fn distinct_spellings_stay_distinct() {
     // S17: `foo`/`foo_`, `_foo`/`__foo` and `a_1`/`a1` are different source
-    // names and must not collapse to one TypeScript identifier.
+    // names in fields, parameters, and locals and must not collapse to one
+    // TypeScript identifier. Package-scope names no longer differ only by
+    // underscores or case under the HIR collision rule.
     let source = r#"
 names :: package {
   export Pair :: struct {
@@ -406,16 +408,16 @@ names :: package {
     _foo + __foo
   }
 
-  foo :: () -> Int {
+  count :: () -> Int {
     1
   }
 
-  foo_: Int :: 2
+  BONUS: Int :: 2
 
   export tails :: () -> Int {
     a_1 :: 1
     a1 :: 2
-    a_1 + a1 + foo() + foo_
+    a_1 + a1 + count() + BONUS
   }
 }
 "#;
@@ -426,10 +428,10 @@ names :: package {
     assert!(module.contains("(_foo: bigint, __foo: bigint)"), "{module}");
     assert!(module.contains("const a_1: bigint = 1n;"), "{module}");
     assert!(module.contains("const a1: bigint = 2n;"), "{module}");
-    assert!(module.contains("function _foo(): bigint"), "{module}");
-    assert!(!module.contains("export function _foo"), "{module}");
-    assert!(module.contains("const _foo_: bigint = 2n;"), "{module}");
-    assert!(!module.contains("export const _foo_"), "{module}");
+    assert!(module.contains("function _count(): bigint"), "{module}");
+    assert!(!module.contains("export function _count"), "{module}");
+    assert!(module.contains("const _BONUS: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _BONUS"), "{module}");
 }
 
 #[test]
@@ -448,10 +450,10 @@ priv :: package {
     1
   }
 
-  secret: Int :: 2
+  SECRET: Int :: 2
 
   export total :: (p: Point, k: Kind) -> Int {
-    helper() + secret + p.x
+    helper() + SECRET + p.x
   }
 
   total_2 :: test {
@@ -469,8 +471,8 @@ priv :: package {
     assert!(!module.contains("export const Kind"), "{module}");
     assert!(module.contains("function _helper(): bigint"), "{module}");
     assert!(!module.contains("export function _helper"), "{module}");
-    assert!(module.contains("const _secret: bigint = 2n;"), "{module}");
-    assert!(!module.contains("export const _secret"), "{module}");
+    assert!(module.contains("const _SECRET: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _SECRET"), "{module}");
 
     let test = emit_with_tests(&[("priv.lt", source)], "priv.lt");
     let module = find(&test, "src/priv.ts");
@@ -482,7 +484,7 @@ priv :: package {
         "{module}"
     );
     assert!(
-        module.contains("export const _secret: bigint = 2n;"),
+        module.contains("export const _SECRET: bigint = 2n;"),
         "{module}"
     );
 }
@@ -684,4 +686,87 @@ temps :: package {
     assert!(module.contains("const __match1: bigint = 9n;"), "{module}");
     assert!(module.contains("const __Match2"), "{module}");
     assert!(module.contains("lt.iadd(__match1, y)"), "{module}");
+}
+
+#[test]
+fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
+    let lib = r#"
+money :: package {
+  export MAX_AMOUNT :: 1_000_000
+  LIMIT :: 42
+
+  export read :: () -> Int {
+    MAX_AMOUNT + LIMIT
+  }
+
+  reads_binding :: test {
+    expect.eq(MAX_AMOUNT + LIMIT, 1_000_042)
+  }
+}
+"#;
+    let app = r#"
+app :: package {
+  money :: import
+
+  export total :: () -> Int {
+    money.MAX_AMOUNT
+  }
+}
+"#;
+    let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt");
+    let money = find(&files, "src/money.ts");
+    assert!(
+        money.contains("export const _lt_money_MAX_AMOUNT: bigint = 1000000n;"),
+        "{money}"
+    );
+    assert!(money.contains("const _LIMIT: bigint = 42n;"), "{money}");
+    assert!(!money.contains("max_amount"), "{money}");
+    assert!(
+        money.contains("return lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT);"),
+        "{money}"
+    );
+    let app = find(&files, "src/app.ts");
+    assert!(app.contains("return m1._lt_money_MAX_AMOUNT;"), "{app}");
+
+    let with_tests = emit_with_tests(&[("money.lt", lib)], "money.lt");
+    let tests = find(&with_tests, "tests/money.test.ts");
+    assert!(tests.contains("it(\"reads binding\""), "{tests}");
+    assert!(tests.contains("m0._lt_money_MAX_AMOUNT"), "{tests}");
+}
+
+#[test]
+fn freed_keywords_escape_where_typescript_reserves_them() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    let: Int
+    class: Int
+    static: Int
+    self: Int
+  }
+
+  class :: (let: Int) -> Int {
+    let :: let + 1
+    let
+  }
+
+  export run :: () -> Int {
+    class(1) + S(let: 1, class: 2, static: 3, self: 4).class
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt");
+    let module = find(&files, "src/keywords.ts");
+    assert!(module.contains("readonly let$: bigint;"), "{module}");
+    assert!(module.contains("readonly class$: bigint;"), "{module}");
+    assert!(module.contains("readonly static$: bigint;"), "{module}");
+    assert!(module.contains("readonly self: bigint;"), "{module}");
+    assert!(
+        module.contains("function _class$(let$: bigint): bigint"),
+        "{module}"
+    );
+    assert!(
+        module.contains("const let$_2: bigint = lt.iadd(let$, 1n);"),
+        "{module}"
+    );
 }
