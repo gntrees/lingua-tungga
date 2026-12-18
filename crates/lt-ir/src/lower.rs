@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
-    builtin_enum, parse_decimal_literal, types::substitute, BindingInfo, EnumInfo, FnInfo,
-    ModuleId, Program, StructInfo, Ty, TypeName, TypeTable,
+    builtin_enum, parse_decimal_literal, parse_signed_decimal_literal, types::substitute,
+    BindingInfo, EnumInfo, FnInfo, ModuleId, Program, StructInfo, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -1924,21 +1924,32 @@ impl<'a> Lowerer<'a> {
                 else_branch,
                 ..
             } => {
+                let result_ty = self.ty_of(expr);
                 let cond = Box::new(self.expr(cond));
                 // Statements from the condition run before the `if`, never
                 // inside the branch that is lowered next.
                 let cond_prelude = self.take_prelude();
-                let then_block = self.block(then_block);
+                let then_block_ir = self.block(then_block);
+                let then_actual = then_block_ir.ty.clone();
+                let then_block = self.coerce_tail(then_block_ir, &then_actual, &result_ty);
                 let else_branch = else_branch.as_ref().map(|branch| match branch {
-                    ast::ElseBranch::Block(block) => IrElse::Block(self.block(block)),
-                    ast::ElseBranch::If(nested) => IrElse::If(Box::new(self.expr(nested))),
+                    ast::ElseBranch::Block(block) => {
+                        let block_ir = self.block(block);
+                        let actual = block_ir.ty.clone();
+                        IrElse::Block(self.coerce_tail(block_ir, &actual, &result_ty))
+                    }
+                    ast::ElseBranch::If(nested) => {
+                        let actual = self.ty_of(nested);
+                        let nested_ir = self.expr(nested);
+                        IrElse::If(Box::new(self.coerce(nested_ir, &actual, &result_ty)))
+                    }
                 });
                 self.pending.extend(cond_prelude);
                 IrExpr::If {
                     cond,
                     then_block,
                     else_branch,
-                    ty: self.ty_of(expr),
+                    ty: result_ty,
                 }
             }
             ast::Expr::Match {
@@ -2022,18 +2033,18 @@ impl<'a> Lowerer<'a> {
                             };
                             return IrExpr::Int(value);
                         }
-                        ast::Expr::Decimal { raw, span } => match parse_decimal_literal(raw) {
-                            Ok(literal) => {
-                                return IrExpr::Decimal(lt_hir::DecimalLit {
-                                    coef: -literal.coef,
-                                    scale: literal.scale,
-                                });
+                        ast::Expr::Decimal { raw, span } => {
+                            match parse_signed_decimal_literal(raw, true) {
+                                Ok(literal) => return IrExpr::Decimal(literal),
+                                Err(message) => {
+                                    self.diag(*span, message);
+                                    return IrExpr::Decimal(lt_hir::DecimalLit {
+                                        coef: 0,
+                                        scale: 0,
+                                    });
+                                }
                             }
-                            Err(message) => {
-                                self.diag(*span, message);
-                                return IrExpr::Decimal(lt_hir::DecimalLit { coef: 0, scale: 0 });
-                            }
-                        },
+                        }
                         _ => {}
                     }
                 }

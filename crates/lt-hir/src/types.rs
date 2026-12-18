@@ -44,6 +44,13 @@ pub struct DecimalLit {
 /// runs). Excess trailing fractional zeros are trimmed only as far as needed to
 /// reach scale 28; non-zero precision beyond 28 is rejected, never rounded.
 pub fn parse_decimal_literal(raw: &str) -> Result<DecimalLit, String> {
+    parse_signed_decimal_literal(raw, false)
+}
+
+/// Parse a decimal literal with an optional leading minus folded into it.
+/// Negative literals may use the full `i128` range including `i128::MIN`
+/// (magnitude `2^127`), while positive literals stop at `i128::MAX`.
+pub fn parse_signed_decimal_literal(raw: &str, negative: bool) -> Result<DecimalLit, String> {
     let clean = raw.replace('_', "");
     let (int_part, frac_part) = clean
         .split_once('.')
@@ -64,9 +71,24 @@ pub fn parse_decimal_literal(raw: &str) -> Result<DecimalLit, String> {
     let mut digits = String::with_capacity(int_part.len() + frac.len());
     digits.push_str(int_part);
     digits.push_str(&frac);
-    let coef = digits
-        .parse::<i128>()
+    let magnitude = digits
+        .parse::<u128>()
         .map_err(|_| "decimal literal does not fit in a signed 128-bit coefficient".to_string())?;
+    let coef = if negative {
+        let limit = 1u128 << 127;
+        if magnitude > limit {
+            return Err("decimal literal does not fit in a signed 128-bit coefficient".to_string());
+        } else if magnitude == limit {
+            i128::MIN
+        } else {
+            -(magnitude as i128)
+        }
+    } else {
+        if magnitude > i128::MAX as u128 {
+            return Err("decimal literal does not fit in a signed 128-bit coefficient".to_string());
+        }
+        magnitude as i128
+    };
     Ok(DecimalLit {
         coef,
         scale: frac.len() as u8,
@@ -416,6 +438,25 @@ mod decimal_tests {
         assert_eq!(
             parse_decimal_literal("0.000"),
             Ok(DecimalLit { coef: 0, scale: 3 })
+        );
+    }
+
+    #[test]
+    fn signed_literals_allow_i128_min_under_minus() {
+        use super::parse_signed_decimal_literal;
+        assert_eq!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.8", true),
+            Ok(DecimalLit {
+                coef: i128::MIN,
+                scale: 1
+            })
+        );
+        assert!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.8", false)
+                .is_err()
+        );
+        assert!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.9", true).is_err()
         );
     }
 

@@ -2550,3 +2550,42 @@ export fn f(b: Box) -> Int {
     );
     assert_has(&struct_partial, "nested_struct.lt", "not exhaustive");
 }
+
+#[test]
+fn decimal_if_branch_widening_and_min_literal() {
+    let files = one(
+        "dec_if_widen",
+        r#"
+export fn choose_a(c: Bool) -> Decimal {
+  if c { 1 } else { 2.5 }
+}
+
+export fn choose_b(c: Bool) -> Decimal {
+  if c { 2.5 } else { 1 }
+}
+
+export fn choose_c(c: Bool) -> Decimal {
+  if c { 1 } else { 2 }
+}
+
+export fn min_dec() -> Decimal {
+  -17014118346046923173168730371588410572.8
+}
+
+export fn nested(c: Bool, d: Bool) -> Decimal {
+  if c { 1 } else if d { 2.5 } else { 3 }
+}
+"#,
+    );
+    assert_ok(&files, "dec_if_widen.lt");
+
+    let bad_positive = one(
+        "dec_pos_min",
+        "export fn f() -> Decimal { 17014118346046923173168730371588410572.8 }",
+    );
+    assert_has(
+        &bad_positive,
+        "dec_pos_min.lt",
+        "does not fit in a signed 128-bit coefficient",
+    );
+}

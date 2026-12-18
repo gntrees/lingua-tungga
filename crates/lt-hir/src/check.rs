@@ -11,8 +11,8 @@ use crate::program::{
     StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, mentions_any_generic, parse_decimal_literal, substitute, Refs, Subst, Ty,
-    TypeName, TypeTable,
+    contains_function, mentions_any_generic, parse_decimal_literal, parse_signed_decimal_literal,
+    substitute, Refs, Subst, Ty, TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -3305,6 +3305,35 @@ impl<'a> Checker<'a> {
     }
 
     fn check_unary(&mut self, op: UnOp, value: &ast::Expr, span: Span) -> Ty {
+        if matches!(op, UnOp::Neg) {
+            match value {
+                ast::Expr::Int {
+                    raw,
+                    span: lit_span,
+                } => {
+                    let clean = raw.replace('_', "");
+                    if clean != "9223372036854775808" && clean.parse::<i64>().is_err() {
+                        self.diag(
+                            *lit_span,
+                            "negated integer literal does not fit in `Int` (i64)".to_string(),
+                        );
+                    }
+                    self.record_type(value, &Ty::Int);
+                    return Ty::Int;
+                }
+                ast::Expr::Decimal {
+                    raw,
+                    span: lit_span,
+                } => {
+                    if let Err(message) = parse_signed_decimal_literal(raw, true) {
+                        self.diag(*lit_span, message);
+                    }
+                    self.record_type(value, &Ty::Decimal);
+                    return Ty::Decimal;
+                }
+                _ => {}
+            }
+        }
         let ty = self.check_expr(value, None);
         let resolved = self.resolve_deep(&ty);
         match op {
@@ -3313,23 +3342,6 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             UnOp::Neg => {
-                if matches!(value, ast::Expr::Int { .. } | ast::Expr::Decimal { .. }) {
-                    return match value {
-                        ast::Expr::Int { raw, span } => {
-                            let clean = raw.replace('_', "");
-                            if clean != "9223372036854775808" && clean.parse::<i64>().is_err() {
-                                self.diag(
-                                    *span,
-                                    "negated integer literal does not fit in `Int` (i64)"
-                                        .to_string(),
-                                );
-                            }
-                            Ty::Int
-                        }
-                        ast::Expr::Decimal { .. } => Ty::Decimal,
-                        _ => unreachable!(),
-                    };
-                }
                 let Some((base, wrapped)) = self.numeric_operand(&resolved, value.span(), "`-`")
                 else {
                     return Ty::Error;
@@ -3356,7 +3368,7 @@ impl<'a> Checker<'a> {
         let cond_ty = self.check_expr(cond, Some(&Ty::Bool));
         self.expect(cond.span(), &Ty::Bool, &cond_ty, " in an `if` condition");
         let then_diverges = block_diverges(then_block);
-        let then_ty = self.check_block(then_block, if then_diverges { expected } else { None });
+        let then_ty = self.check_block(then_block, expected);
 
         match else_branch {
             None => {
@@ -3375,7 +3387,7 @@ impl<'a> Checker<'a> {
             }
             Some(ast::ElseBranch::Block(block)) => {
                 let else_diverges = block_diverges(block);
-                let else_ty = self.check_block(block, if else_diverges { expected } else { None });
+                let else_ty = self.check_block(block, expected);
                 self.combine_branches(
                     block.span,
                     then_ty,
@@ -3387,7 +3399,7 @@ impl<'a> Checker<'a> {
             }
             Some(ast::ElseBranch::If(nested)) => {
                 let else_diverges = expr_diverges(nested);
-                let else_ty = self.check_expr(nested, if else_diverges { expected } else { None });
+                let else_ty = self.check_expr(nested, expected);
                 self.combine_branches(
                     nested.span(),
                     then_ty,
@@ -3411,13 +3423,32 @@ impl<'a> Checker<'a> {
         else_diverges: bool,
         expected: Option<&Ty>,
     ) -> Ty {
+        let widen_expected = |checker: &Self, ty: Ty| -> Ty {
+            if let Some(expected) = expected {
+                if matches!(
+                    (checker.resolve_deep(expected), checker.resolve_deep(&ty)),
+                    (Ty::Decimal, Ty::Int)
+                ) {
+                    return Ty::Decimal;
+                }
+            }
+            ty
+        };
         match (then_diverges, else_diverges) {
             (true, true) => expected.cloned().unwrap_or(Ty::Unit),
-            (true, false) => else_ty,
-            (false, true) => then_ty,
+            (true, false) => widen_expected(self, else_ty),
+            (false, true) => widen_expected(self, then_ty),
             (false, false) => {
+                let then_resolved = self.resolve_deep(&then_ty);
+                let else_resolved = self.resolve_deep(&else_ty);
+                if matches!(
+                    (&then_resolved, &else_resolved),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                ) {
+                    return Ty::Decimal;
+                }
                 self.expect_same(span, &then_ty, &else_ty, " in this `else` branch");
-                then_ty
+                widen_expected(self, then_ty)
             }
         }
     }
