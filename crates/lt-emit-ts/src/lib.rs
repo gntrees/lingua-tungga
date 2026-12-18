@@ -44,6 +44,7 @@ pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
 
 fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<EmittedFile> {
     let d = lt_ir::used_domains(program);
+    let prelude_referenced = lt_ir::prelude_is_referenced(program);
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
@@ -54,12 +55,12 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json {
+    if d.num || d.decimal || d.json || prelude_referenced {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");
     }
-    if d.decimal || d.json {
+    if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
     if d.list || d.json || d.map || d.dict || d.set {

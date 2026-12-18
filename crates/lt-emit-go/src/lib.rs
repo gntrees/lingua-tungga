@@ -79,10 +79,14 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         selected.insert("expect");
     }
     if !skip_prelude {
-        // The prelude module emits Value/Pair/Entry and references List/Dict.
+        // The prelude module emits Value/Pair/Entry and references
+        // List/Dict and Decimal (Value.Decimal).
         selected.insert("list");
         selected.insert("dict");
         selected.insert("option");
+        selected.insert("result");
+        selected.insert("num_error");
+        selected.insert("decimal");
     }
     // Transitive closure over Go runtime file dependencies.
     loop {

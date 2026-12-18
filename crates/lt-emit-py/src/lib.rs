@@ -31,6 +31,7 @@ pub struct EmittedFile {
 
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     let d = lt_ir::used_domains(program);
+    let prelude_referenced = lt_ir::prelude_is_referenced(program);
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("display");
@@ -58,12 +59,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json {
+    if d.num || d.decimal || d.json || prelude_referenced {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");
     }
-    if d.decimal || d.json {
+    if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
     if d.json {

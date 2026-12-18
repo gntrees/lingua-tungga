@@ -697,7 +697,10 @@ impl<'a> Ctx<'a> {
         let json = self.json_value_ty.is_some();
         let domains = lt_ir::used_domains(self.program);
         let bytes = domains.bytes;
-        let decimal = domains.decimal || domains.num || domains.json;
+        let decimal = domains.decimal
+            || domains.num
+            || domains.json
+            || lt_ir::prelude_is_referenced(self.program);
         let sources = format!(
             "{}{}{}",
             if json { " lt_json.c" } else { "" },
