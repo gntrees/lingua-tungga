@@ -533,6 +533,7 @@ impl<'a> Lowerer<'a> {
         self.numeric_result_at(kind, operands, 0, &mut prefix, extra, &result_ty, target_ty)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn numeric_result_at(
         &mut self,
         kind: Builtin,
@@ -701,6 +702,7 @@ impl<'a> Lowerer<'a> {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn expect_result_at(
         &mut self,
         name: &str,
@@ -797,13 +799,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn comparison_bin(
-        &mut self,
-        op: BinOp,
-        lhs: &ast::Expr,
-        rhs: &ast::Expr,
-        ty: Ty,
-    ) -> IrExpr {
+    fn comparison_bin(&mut self, op: BinOp, lhs: &ast::Expr, rhs: &ast::Expr, ty: Ty) -> IrExpr {
         let lhs_ty = self.ty_of(lhs);
         let rhs_ty = self.ty_of(rhs);
         let numeric_mix = matches!(
@@ -828,13 +824,7 @@ impl<'a> Lowerer<'a> {
         }
     }
 
-    fn int_namespace_call(
-        &mut self,
-        name: &str,
-        args: &ast::Args,
-        span: Span,
-        ty: Ty,
-    ) -> IrExpr {
+    fn int_namespace_call(&mut self, name: &str, args: &ast::Args, span: Span, ty: Ty) -> IrExpr {
         let Some(items) = self.positional(args, span) else {
             return IrExpr::Var("undefined".to_string());
         };
@@ -931,10 +921,7 @@ impl<'a> Lowerer<'a> {
                     "div" => Builtin::DecimalDiv,
                     _ => Builtin::DecimalRem,
                 };
-                let operands = vec![
-                    lower_value(self, items[0]),
-                    lower_value(self, items[1]),
-                ];
+                let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
                 self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Decimal)
             }
             "neg" | "abs" => {
@@ -974,10 +961,7 @@ impl<'a> Lowerer<'a> {
                     "mul_round" => Builtin::DecimalMulRound,
                     _ => Builtin::DecimalDivRound,
                 };
-                let operands = vec![
-                    lower_value(self, items[0]),
-                    lower_value(self, items[1]),
-                ];
+                let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
                 let scale = self.expr(items[2]);
                 let mode = self.expr(items[3]);
                 self.numeric_result_builtin(kind, &operands, &[scale, mode], ty, &Ty::Decimal)
@@ -1969,11 +1953,7 @@ impl<'a> Lowerer<'a> {
                 };
                 let arithmetic = matches!(
                     op,
-                    AstBinOp::Add
-                        | AstBinOp::Sub
-                        | AstBinOp::Mul
-                        | AstBinOp::Div
-                        | AstBinOp::Rem
+                    AstBinOp::Add | AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Rem
                 );
                 if let (Some(base), true) = (result_base, arithmetic) {
                     let is_decimal = base == Ty::Decimal;
@@ -2042,23 +2022,18 @@ impl<'a> Lowerer<'a> {
                             };
                             return IrExpr::Int(value);
                         }
-                        ast::Expr::Decimal { raw, span } => {
-                            match parse_decimal_literal(raw) {
-                                Ok(literal) => {
-                                    return IrExpr::Decimal(lt_hir::DecimalLit {
-                                        coef: -literal.coef,
-                                        scale: literal.scale,
-                                    });
-                                }
-                                Err(message) => {
-                                    self.diag(*span, message);
-                                    return IrExpr::Decimal(lt_hir::DecimalLit {
-                                        coef: 0,
-                                        scale: 0,
-                                    });
-                                }
+                        ast::Expr::Decimal { raw, span } => match parse_decimal_literal(raw) {
+                            Ok(literal) => {
+                                return IrExpr::Decimal(lt_hir::DecimalLit {
+                                    coef: -literal.coef,
+                                    scale: literal.scale,
+                                });
                             }
-                        }
+                            Err(message) => {
+                                self.diag(*span, message);
+                                return IrExpr::Decimal(lt_hir::DecimalLit { coef: 0, scale: 0 });
+                            }
+                        },
                         _ => {}
                     }
                 }
@@ -2476,11 +2451,7 @@ impl<'a> Lowerer<'a> {
                             return IrExpr::Var("undefined".to_string());
                         };
                         if items.len() == 2 {
-                            let op = if name == "eq" {
-                                BinOp::Eq
-                            } else {
-                                BinOp::Ne
-                            };
+                            let op = if name == "eq" { BinOp::Eq } else { BinOp::Ne };
                             return self.comparison_bin(op, items[0], items[1], ty);
                         }
                     }

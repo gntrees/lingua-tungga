@@ -2247,7 +2247,10 @@ export fn total() -> Decimal {
     );
     assert_ok(&files, "dec.lt");
 
-    let bad = one("bad_dec_scale", "export fn f() -> Decimal { 1.00000000000000000000000000001 }");
+    let bad = one(
+        "bad_dec_scale",
+        "export fn f() -> Decimal { 1.00000000000000000000000000001 }",
+    );
     assert_has(&bad, "bad_dec_scale.lt", "more than 28 fractional digits");
 }
 

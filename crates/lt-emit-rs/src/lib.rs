@@ -1327,7 +1327,10 @@ impl<'a> Emitter<'a> {
         match expr {
             IrExpr::Int(value) => int_literal(*value),
             IrExpr::Decimal(value) => {
-                format!("crate::lt::Decimal::new({}i128, {})", value.coef, value.scale)
+                format!(
+                    "crate::lt::Decimal::new({}i128, {})",
+                    value.coef, value.scale
+                )
             }
             IrExpr::Str(value) => format!("String::from({})", rust_string(value)),
             IrExpr::Bool(value) => value.to_string(),

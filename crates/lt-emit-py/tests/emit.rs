@@ -185,10 +185,12 @@ fn run() -> Result<Int, Str> {
     let main = find(&files, "gen/main.py");
     assert!(main.contains("if __try1.tag == \"none\":"), "{main}");
     // `Option` carries no error payload, so the early return is the shared
-    // empty value; a `Result` returns the whole variant.
+    // empty value; a `Result` reconstructs `Err` so mypy sees the enclosing
+    // result's Ok type.
     assert!(main.contains("return _lt.None_()"), "{main}");
+    assert!(!main.contains("return __try"), "{main}");
     assert_eq!(
-        main.matches("return __try").count(),
+        main.matches("return _lt.Err(__try").count(),
         1,
         "only a Result early-return carries its payload: {main}"
     );

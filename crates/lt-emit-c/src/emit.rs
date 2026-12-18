@@ -1572,10 +1572,7 @@ impl<'a> Ctx<'a> {
         prelude.push(format!(
             "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {out} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
         ));
-        Frag {
-            prelude,
-            code: res,
-        }
+        Frag { prelude, code: res }
     }
 
     fn checked_option(
@@ -1598,10 +1595,7 @@ impl<'a> Ctx<'a> {
         prelude.push(format!(
             "{option} {res} = {call} ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};"
         ));
-        Frag {
-            prelude,
-            code: res,
-        }
+        Frag { prelude, code: res }
     }
 
     fn builtin(
@@ -1743,43 +1737,62 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrParseDecimal => {
-                self.checked_option(prelude, &format!("lt_decimal_parse({}, &__OUT__)", recv.code), &result_ty)
-            }
+            Builtin::StrParseDecimal => self.checked_option(
+                prelude,
+                &format!("lt_decimal_parse({}, &__OUT__)", recv.code),
+                &result_ty,
+            ),
             Builtin::DecimalFromInt => Frag {
                 prelude,
                 code: format!("lt_decimal_from_i64({})", recv.code),
             },
-            Builtin::DecimalToInt => {
-                self.checked_option(prelude, &format!("lt_decimal_to_i64({}, &__OUT__)", recv.code), &result_ty)
-            }
+            Builtin::DecimalToInt => self.checked_option(
+                prelude,
+                &format!("lt_decimal_to_i64({}, &__OUT__)", recv.code),
+                &result_ty,
+            ),
             Builtin::DecimalScale => Frag {
                 prelude,
                 code: format!("lt_decimal_scale({})", recv.code),
             },
             Builtin::DecimalAdd => self.checked_result(
                 prelude,
-                &format!("lt_decimal_add({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_decimal_add({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::DecimalSub => self.checked_result(
                 prelude,
-                &format!("lt_decimal_sub({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_decimal_sub({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::DecimalMul => self.checked_result(
                 prelude,
-                &format!("lt_decimal_mul({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_decimal_mul({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::DecimalDiv => self.checked_result(
                 prelude,
-                &format!("lt_decimal_div({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_decimal_div({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::DecimalRem => self.checked_result(
                 prelude,
-                &format!("lt_decimal_rem({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_decimal_rem({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::DecimalNeg => self.checked_result(
@@ -1834,27 +1847,42 @@ impl<'a> Ctx<'a> {
             ),
             Builtin::IntAdd => self.checked_result(
                 prelude,
-                &format!("lt_int_add({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_int_add({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::IntSub => self.checked_result(
                 prelude,
-                &format!("lt_int_sub({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_int_sub({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::IntMul => self.checked_result(
                 prelude,
-                &format!("lt_int_mul({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_int_mul({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::IntDiv => self.checked_result(
                 prelude,
-                &format!("lt_int_div({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_int_div({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::IntRem => self.checked_result(
                 prelude,
-                &format!("lt_int_rem({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &format!(
+                    "lt_int_rem({}, {}, &__OUT__, &__ERR__)",
+                    recv.code, rendered[0]
+                ),
                 &result_ty,
             ),
             Builtin::IntNeg => self.checked_result(
@@ -3323,13 +3351,6 @@ fn option_inner(ty: &Ty) -> Ty {
     }
 }
 
-fn result_ok(ty: &Ty) -> Ty {
-    match ty {
-        Ty::Result(ok, _) => ok.as_ref().clone(),
-        _ => Ty::Error,
-    }
-}
-
 fn entry_fields(ty: &Ty) -> (String, String) {
     match ty {
         Ty::Named(name, _) => {
@@ -3398,7 +3419,11 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
                 out.insert(name.clone());
             }
         }
-        IrExpr::BindingRef { .. } | IrExpr::Int(_) | IrExpr::Decimal(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::BindingRef { .. }
+        | IrExpr::Int(_)
+        | IrExpr::Decimal(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_free(item, bound, out);
@@ -3568,10 +3593,6 @@ fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<String>) {
 
 impl Frag {
     fn with_ty(self, _ty: Ty) -> Self {
-        self
-    }
-
-    fn or_code(self, _code: String) -> Self {
         self
     }
 }

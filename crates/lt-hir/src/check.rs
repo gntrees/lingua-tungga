@@ -463,7 +463,10 @@ fn check_reserved_generics(
     generics: &[String],
 ) {
     for generic in generics {
-        if matches!(generic.as_str(), "Bytes" | "Decimal" | "NumError" | "Rounding") {
+        if matches!(
+            generic.as_str(),
+            "Bytes" | "Decimal" | "NumError" | "Rounding"
+        ) {
             diag(
                 diagnostics,
                 source,
@@ -511,8 +514,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         {
             let module = &program.modules[module_id];
             let source = &module.source;
-            let is_prelude =
-                module.path.to_str() == Some(crate::loader::PRELUDE_PATH);
+            let is_prelude = module.path.to_str() == Some(crate::loader::PRELUDE_PATH);
 
             if !is_snake_case(&module.name) {
                 diag(
@@ -563,7 +565,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                 }
                 match item {
                     ast::PackageItem::Struct(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "struct", is_prelude);
+                        check_type_name(
+                            &mut local, source, decl.span, &decl.name, "struct", is_prelude,
+                        );
                         structs.push(StructInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -576,7 +580,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         });
                     }
                     ast::PackageItem::Enum(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "enum", is_prelude);
+                        check_type_name(
+                            &mut local, source, decl.span, &decl.name, "enum", is_prelude,
+                        );
                         enums.push(EnumInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -2189,12 +2195,7 @@ impl<'a> Checker<'a> {
         self.prelude_ty("Rounding")
     }
 
-    fn numeric_operand(
-        &mut self,
-        ty: &Ty,
-        span: Span,
-        context: &str,
-    ) -> Option<(Ty, bool)> {
+    fn numeric_operand(&mut self, ty: &Ty, span: Span, context: &str) -> Option<(Ty, bool)> {
         let resolved = self.resolve_deep(ty);
         if resolved.is_error() {
             return None;
@@ -3233,13 +3234,8 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Bool;
                 }
-                let comparable = matches!(
-                    left,
-                    Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
-                ) && matches!(
-                    right,
-                    Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
-                );
+                let comparable = matches!(left, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes)
+                    && matches!(right, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes);
                 let numeric_mix = matches!(
                     (&left, &right),
                     (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
@@ -3300,8 +3296,7 @@ impl<'a> Checker<'a> {
                         _ => unreachable!(),
                     };
                 }
-                let Some((base, wrapped)) =
-                    self.numeric_operand(&resolved, value.span(), "`-`")
+                let Some((base, wrapped)) = self.numeric_operand(&resolved, value.span(), "`-`")
                 else {
                     return Ty::Error;
                 };
@@ -3758,7 +3753,8 @@ impl<'a> Checker<'a> {
         }
 
         if !scrutinee_ty.is_error() {
-            let rows = self.exhaustive_rows(&unguarded_patterns, &[scrutinee_ty.clone()]);
+            let rows =
+                self.exhaustive_rows(&unguarded_patterns, std::slice::from_ref(&scrutinee_ty));
             if !rows {
                 self.diag(span, "`match` is not exhaustive".to_string());
             }
@@ -4423,13 +4419,12 @@ impl<'a> Checker<'a> {
                                     Vec::new(),
                                 );
                             }
-                            let comparable = matches!(
-                                left_res,
-                                Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
-                            ) && matches!(
-                                right_res,
-                                Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
-                            );
+                            let comparable =
+                                matches!(left_res, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes)
+                                    && matches!(
+                                        right_res,
+                                        Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
+                                    );
                             if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
                                 self.diag(
                                     span,
@@ -5423,11 +5418,9 @@ impl<'a> Checker<'a> {
         };
         let int_arg = |checker: &mut Self, item: &ast::Expr, which: &str| -> bool {
             let ty = checker.check_expr(item, None);
-            let Some((base, _wrapped)) = checker.numeric_operand(
-                &ty,
-                item.span(),
-                &format!("`int.{name}` {which}"),
-            ) else {
+            let Some((base, _wrapped)) =
+                checker.numeric_operand(&ty, item.span(), &format!("`int.{name}` {which}"))
+            else {
                 return false;
             };
             if base != Ty::Int {
@@ -5480,19 +5473,16 @@ impl<'a> Checker<'a> {
             }
             true
         };
-        let decimal_arg =
-            |checker: &mut Self, item: &ast::Expr, which: &str| -> Option<(Ty, bool)> {
-                let ty = checker.check_expr(item, None);
-                let Some((base, wrapped)) = checker.numeric_operand(
-                    &ty,
-                    item.span(),
-                    &format!("`decimal.{name}` {which}"),
-                ) else {
-                    return None;
-                };
-                let mapped = if base == Ty::Int { Ty::Decimal } else { base };
-                Some((mapped, wrapped))
-            };
+        let decimal_arg = |checker: &mut Self,
+                           item: &ast::Expr,
+                           which: &str|
+         -> Option<(Ty, bool)> {
+            let ty = checker.check_expr(item, None);
+            let (base, wrapped) =
+                checker.numeric_operand(&ty, item.span(), &format!("`decimal.{name}` {which}"))?;
+            let mapped = if base == Ty::Int { Ty::Decimal } else { base };
+            Some((mapped, wrapped))
+        };
         let plain_int = |checker: &mut Self, item: &ast::Expr, which: &str| -> bool {
             let ty = checker.check_expr(item, Some(&Ty::Int));
             let before = checker.diags.len();
