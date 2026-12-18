@@ -3185,13 +3185,8 @@ impl<'a> Checker<'a> {
                 };
                 let error = self.num_error_ty();
                 if left_base == Ty::Int && right_base == Ty::Int {
-                    if left_wrapped || right_wrapped {
-                        Ty::result(Ty::Int, error)
-                    } else {
-                        // Stage 1 keeps plain Int operators unchanged; stage 2
-                        // switches all Int arithmetic to checked Result.
-                        Ty::Int
-                    }
+                    let _ = (left_wrapped, right_wrapped);
+                    Ty::result(Ty::Int, error)
                 } else {
                     Ty::result(Ty::Decimal, error)
                 }
@@ -3294,8 +3289,8 @@ impl<'a> Checker<'a> {
                     return Ty::Error;
                 };
                 let error = self.num_error_ty();
+                let _ = wrapped;
                 match base {
-                    Ty::Int if !wrapped => Ty::Int,
                     Ty::Int => Ty::result(Ty::Int, error),
                     Ty::Decimal => Ty::result(Ty::Decimal, error),
                     _ => Ty::Error,
@@ -5664,8 +5659,31 @@ impl<'a> Checker<'a> {
                     self.diag(span, format!("`expect.{name}` expects 2 arguments"));
                     return Ty::Error;
                 }
-                let left = self.check_expr(items[0], None);
-                let right = self.check_expr(items[1], Some(&left));
+                let left_raw = self.check_expr(items[0], None);
+                let right_raw = self.check_expr(items[1], None);
+                let unwrap_num_result = |checker: &Self, ty: &Ty| -> Option<Ty> {
+                    let resolved = checker.resolve_deep(ty);
+                    if let Ty::Result(ok, err) = resolved {
+                        let err = checker.resolve_deep(&err);
+                        if err == checker.num_error_ty() {
+                            return Some(*ok);
+                        }
+                    }
+                    None
+                };
+                let left_unwrapped = unwrap_num_result(self, &left_raw);
+                let right_unwrapped = unwrap_num_result(self, &right_raw);
+                let both_results = left_unwrapped.is_some() && right_unwrapped.is_some();
+                let left = if both_results {
+                    left_raw.clone()
+                } else {
+                    left_unwrapped.unwrap_or_else(|| left_raw.clone())
+                };
+                let right = if both_results {
+                    right_raw.clone()
+                } else {
+                    right_unwrapped.unwrap_or_else(|| right_raw.clone())
+                };
                 self.expect_same(items[1].span(), &left, &right, " in this assertion");
                 Ty::Unit
             }

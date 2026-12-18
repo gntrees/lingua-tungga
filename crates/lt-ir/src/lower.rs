@@ -640,6 +640,163 @@ impl<'a> Lowerer<'a> {
         body
     }
 
+    fn expect_fail(&self) -> IrExpr {
+        IrExpr::Expect {
+            name: "true".to_string(),
+            args: vec![IrExpr::Bool(false)],
+            tys: vec![Ty::Bool],
+        }
+    }
+
+    fn is_num_error_result(&self, ty: &Ty) -> Option<(Ty, Ty)> {
+        if let Ty::Result(ok, err) = ty {
+            if matches!(&**err, Ty::Named(name, _) if name.name == "NumError") {
+                return Some(((**ok).clone(), (**err).clone()));
+            }
+        }
+        None
+    }
+
+    fn expect_with_results(
+        &mut self,
+        name: &str,
+        lowered: Vec<IrExpr>,
+        raw_tys: Vec<Ty>,
+    ) -> IrExpr {
+        let left_num = self.is_num_error_result(&raw_tys[0]);
+        let right_num = self.is_num_error_result(&raw_tys[1]);
+        let both_results = left_num.is_some() && right_num.is_some();
+        let unwrap_flags = vec![
+            !both_results && left_num.is_some(),
+            !both_results && right_num.is_some(),
+        ];
+        if !unwrap_flags[0] && !unwrap_flags[1] {
+            return IrExpr::Expect {
+                name: name.to_string(),
+                args: lowered,
+                tys: raw_tys,
+            };
+        }
+        let base_tys = vec![
+            if unwrap_flags[0] {
+                left_num.as_ref().unwrap().0.clone()
+            } else {
+                raw_tys[0].clone()
+            },
+            if unwrap_flags[1] {
+                right_num.as_ref().unwrap().0.clone()
+            } else {
+                raw_tys[1].clone()
+            },
+        ];
+        let mut prefix = Vec::new();
+        self.expect_result_at(
+            name,
+            &lowered,
+            &raw_tys,
+            &unwrap_flags,
+            0,
+            &mut prefix,
+            &base_tys,
+        )
+    }
+
+    fn expect_result_at(
+        &mut self,
+        name: &str,
+        lowered: &[IrExpr],
+        raw_tys: &[Ty],
+        unwrap_flags: &[bool],
+        index: usize,
+        prefix: &mut Vec<IrExpr>,
+        base_tys: &[Ty],
+    ) -> IrExpr {
+        if index == lowered.len() {
+            return IrExpr::Expect {
+                name: name.to_string(),
+                args: prefix.clone(),
+                tys: base_tys.to_vec(),
+            };
+        }
+        if !unwrap_flags[index] {
+            prefix.push(lowered[index].clone());
+            let body = self.expect_result_at(
+                name,
+                lowered,
+                raw_tys,
+                unwrap_flags,
+                index + 1,
+                prefix,
+                base_tys,
+            );
+            prefix.pop();
+            return body;
+        }
+        let Ty::Result(ok, err) = &raw_tys[index] else {
+            prefix.push(lowered[index].clone());
+            let body = self.expect_result_at(
+                name,
+                lowered,
+                raw_tys,
+                unwrap_flags,
+                index + 1,
+                prefix,
+                base_tys,
+            );
+            prefix.pop();
+            return body;
+        };
+        let ok_ty = (**ok).clone();
+        let err_ty = (**err).clone();
+        let scrutinee_ty = raw_tys[index].clone();
+        let ok_name = self.temp("exp_ok");
+        let err_name = self.temp("exp_err");
+        prefix.push(IrExpr::Var(ok_name.clone()));
+        let ok_body = self.expect_result_at(
+            name,
+            lowered,
+            raw_tys,
+            unwrap_flags,
+            index + 1,
+            prefix,
+            base_tys,
+        );
+        prefix.pop();
+        let ok_arm = IrArm {
+            pattern: IrPattern::Variant {
+                variant: runtime_tag(&scrutinee_ty, "Ok"),
+                args: vec![IrPattern::Binding {
+                    name: ok_name,
+                    ty: ok_ty,
+                }],
+            },
+            guard: None,
+            body: IrBlock {
+                stmts: vec![IrStmt::Expr(ok_body)],
+                ty: Ty::Unit,
+            },
+        };
+        let err_arm = IrArm {
+            pattern: IrPattern::Variant {
+                variant: runtime_tag(&scrutinee_ty, "Err"),
+                args: vec![IrPattern::Binding {
+                    name: err_name,
+                    ty: err_ty,
+                }],
+            },
+            guard: None,
+            body: IrBlock {
+                stmts: vec![IrStmt::Expr(self.expect_fail())],
+                ty: Ty::Unit,
+            },
+        };
+        IrExpr::Match {
+            scrutinee: Box::new(lowered[index].clone()),
+            arms: vec![ok_arm, err_arm],
+            ty: Ty::Unit,
+        }
+    }
+
     fn comparison_bin(
         &mut self,
         op: BinOp,
@@ -1805,10 +1962,11 @@ impl<'a> Lowerer<'a> {
             } => self.match_expr(scrutinee, arms, expr),
             ast::Expr::Binary { op, lhs, rhs, .. } => {
                 let ty = self.ty_of(expr);
-                let decimal_result = matches!(
-                    &ty,
-                    Ty::Result(ok, _) if matches!(**ok, Ty::Decimal)
-                );
+                let result_base = match &ty {
+                    Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
+                    Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
+                    _ => None,
+                };
                 let arithmetic = matches!(
                     op,
                     AstBinOp::Add
@@ -1817,13 +1975,19 @@ impl<'a> Lowerer<'a> {
                         | AstBinOp::Div
                         | AstBinOp::Rem
                 );
-                if decimal_result && arithmetic {
-                    let kind = match op {
-                        AstBinOp::Add => Builtin::DecimalAdd,
-                        AstBinOp::Sub => Builtin::DecimalSub,
-                        AstBinOp::Mul => Builtin::DecimalMul,
-                        AstBinOp::Div => Builtin::DecimalDiv,
-                        AstBinOp::Rem => Builtin::DecimalRem,
+                if let (Some(base), true) = (result_base, arithmetic) {
+                    let is_decimal = base == Ty::Decimal;
+                    let kind = match (op, is_decimal) {
+                        (AstBinOp::Add, true) => Builtin::DecimalAdd,
+                        (AstBinOp::Sub, true) => Builtin::DecimalSub,
+                        (AstBinOp::Mul, true) => Builtin::DecimalMul,
+                        (AstBinOp::Div, true) => Builtin::DecimalDiv,
+                        (AstBinOp::Rem, true) => Builtin::DecimalRem,
+                        (AstBinOp::Add, false) => Builtin::IntAdd,
+                        (AstBinOp::Sub, false) => Builtin::IntSub,
+                        (AstBinOp::Mul, false) => Builtin::IntMul,
+                        (AstBinOp::Div, false) => Builtin::IntDiv,
+                        (AstBinOp::Rem, false) => Builtin::IntRem,
                         _ => unreachable!(),
                     };
                     let lhs_ty = self.ty_of(lhs);
@@ -1831,7 +1995,7 @@ impl<'a> Lowerer<'a> {
                     let lhs_ir = self.expr(lhs);
                     let rhs_ir = self.expr(rhs);
                     let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
-                    return self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Decimal);
+                    return self.numeric_result_builtin(kind, &operands, &[], ty, &base);
                 }
                 let lhs_ty = self.ty_of(lhs);
                 let rhs_ty = self.ty_of(rhs);
@@ -1858,18 +2022,28 @@ impl<'a> Lowerer<'a> {
             }
             ast::Expr::Unary { op, value, .. } => {
                 let ty = self.ty_of(expr);
-                if matches!(op, AstUnOp::Neg)
-                    && matches!(&ty, Ty::Result(ok, _) if matches!(**ok, Ty::Decimal))
-                {
-                    let value_ty = self.ty_of(value);
-                    let value_ir = self.expr(value);
-                    return self.numeric_result_builtin(
-                        Builtin::DecimalNeg,
-                        &[(value_ir, value_ty)],
-                        &[],
-                        ty,
-                        &Ty::Decimal,
-                    );
+                if matches!(op, AstUnOp::Neg) {
+                    let neg_base = match &ty {
+                        Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
+                        Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
+                        _ => None,
+                    };
+                    if let Some(base) = neg_base {
+                        let value_ty = self.ty_of(value);
+                        let value_ir = self.expr(value);
+                        let kind = if base == Ty::Decimal {
+                            Builtin::DecimalNeg
+                        } else {
+                            Builtin::IntNeg
+                        };
+                        return self.numeric_result_builtin(
+                            kind,
+                            &[(value_ir, value_ty)],
+                            &[],
+                            ty,
+                            &base,
+                        );
+                    }
                 }
                 IrExpr::Un {
                     op: match op {
@@ -2228,6 +2402,9 @@ impl<'a> Lowerer<'a> {
                         let lowered: Vec<IrExpr> =
                             items.iter().map(|item| self.expr(item)).collect();
                         let tys: Vec<Ty> = items.iter().map(|item| self.ty_of(item)).collect();
+                        if matches!(name.as_str(), "eq" | "not_equal") && items.len() == 2 {
+                            return self.expect_with_results(name, lowered, tys);
+                        }
                         return IrExpr::Expect {
                             name: name.clone(),
                             args: lowered,
