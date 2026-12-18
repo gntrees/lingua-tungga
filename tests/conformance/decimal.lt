@@ -35,6 +35,18 @@ package decimal_cases {
     1.0 / 3.0
   }
 
+  export fn overflow_before_div_zero() -> Result<Decimal, NumError> {
+    int.add(9223372036854775807, 1)? + (1.0 / 0.0)
+  }
+
+  export fn add_round_plain_before_result() -> Result<Decimal, NumError> {
+    decimal.add_round(int.add(9223372036854775807, 1)?, 1.0 / 0.0, 2, Rounding.HalfEven)
+  }
+
+  export fn round_value_before_scale() -> Result<Decimal, NumError> {
+    decimal.round(int.add(9223372036854775807, 1)?, int.div(1, 0)?, Rounding.HalfEven)
+  }
+
   export fn parsed(s: Str) -> Option<Decimal> {
     str.parse_decimal(s)
   }
@@ -71,6 +83,28 @@ package decimal_cases {
       Err(NumError.NonTerminating) => expect.true(true)
       Err(_) => expect.true(false)
     }
+  }
+
+  test "numeric ordering and evaluation order" {
+    match overflow_before_div_zero() {
+      Ok(_) => expect.true(false)
+      Err(NumError.Overflow) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+    match add_round_plain_before_result() {
+      Ok(_) => expect.true(false)
+      Err(NumError.Overflow) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+    match round_value_before_scale() {
+      Ok(_) => expect.true(false)
+      Err(NumError.Overflow) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+    expect.eq(ord.cmp(2, 10.5), Ordering.Less)
+    expect.eq(ord.cmp(2.5, 10), Ordering.Less)
+    expect.eq(ord.cmp(10, 2.5), Ordering.Greater)
+    expect.eq(ord.cmp(2, 2.0), Ordering.Equal)
   }
 
   test "parse and json" {

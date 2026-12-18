@@ -31,6 +31,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             fn_generics: Vec::new(),
             ret_ty: Ty::Unit,
             temps: 0,
+            seq_temps: 0,
             lambda_floors: Vec::new(),
             captures: Vec::new(),
             capture_stmts: Vec::new(),
@@ -347,6 +348,8 @@ struct Lowerer<'a> {
     capture_stmts: Vec<IrStmt>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
+    /// Counter for sequencing temporaries, kept apart from `temps`.
+    seq_temps: usize,
     /// Identifiers the source already uses, so generated temporaries never
     /// collide with a user name.
     names: HashSet<String>,
@@ -525,12 +528,12 @@ impl<'a> Lowerer<'a> {
         &mut self,
         kind: Builtin,
         operands: &[(IrExpr, Ty)],
-        extra: &[IrExpr],
+        extra: &[(IrExpr, Ty)],
         result_ty: Ty,
         target_ty: &Ty,
     ) -> IrExpr {
         let mut prefix = Vec::new();
-        self.numeric_result_at(kind, operands, 0, &mut prefix, extra, &result_ty, target_ty)
+        self.numeric_result_at(kind, operands, extra, 0, &mut prefix, &result_ty, target_ty)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -538,16 +541,14 @@ impl<'a> Lowerer<'a> {
         &mut self,
         kind: Builtin,
         operands: &[(IrExpr, Ty)],
+        extra: &[(IrExpr, Ty)],
         index: usize,
         prefix: &mut Vec<IrExpr>,
-        extra: &[IrExpr],
         result_ty: &Ty,
         target_ty: &Ty,
     ) -> IrExpr {
-        if index == operands.len() {
-            let mut values: Vec<IrExpr> = prefix.clone();
-            values.extend(extra.iter().cloned());
-            let mut iter = values.into_iter();
+        if index == operands.len() + extra.len() {
+            let mut iter = prefix.clone().into_iter();
             let receiver = iter
                 .next()
                 .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
@@ -559,86 +560,130 @@ impl<'a> Lowerer<'a> {
                 ty: result_ty.clone(),
             };
         }
-        let (value, ty) = &operands[index];
-        if let Ty::Result(ok, err) = ty {
-            let ok_ty = (**ok).clone();
-            let err_ty = (**err).clone();
-            let scrutinee_ty = ty.clone();
-            let ok_name = self.temp("dnum");
-            let err_name = self.temp("derr");
-            let ok_value = if *target_ty == Ty::Decimal {
-                self.decimal_value(IrExpr::Var(ok_name.clone()), &ok_ty)
+        let has_result = operands
+            .iter()
+            .any(|(_, ty)| matches!(ty, Ty::Result(_, _)));
+        let is_operand = index < operands.len();
+        let (value, ty) = if is_operand {
+            let (value, ty) = &operands[index];
+            (value.clone(), ty.clone())
+        } else {
+            let (value, ty) = &extra[index - operands.len()];
+            (value.clone(), ty.clone())
+        };
+        if is_operand {
+            if let Ty::Result(ok, err) = ty.clone() {
+                let ok_ty = *ok;
+                let err_ty = *err;
+                let scrutinee_ty = ty.clone();
+                let ok_name = self.temp("dnum");
+                let err_name = self.temp("derr");
+                let ok_value = if *target_ty == Ty::Decimal {
+                    self.decimal_value(IrExpr::Var(ok_name.clone()), &ok_ty)
+                } else {
+                    IrExpr::Var(ok_name.clone())
+                };
+                prefix.push(ok_value);
+                let body = self.numeric_result_at(
+                    kind,
+                    operands,
+                    extra,
+                    index + 1,
+                    prefix,
+                    result_ty,
+                    target_ty,
+                );
+                prefix.pop();
+                let ok_arm = IrArm {
+                    pattern: IrPattern::Variant {
+                        variant: runtime_tag(&scrutinee_ty, "Ok"),
+                        args: vec![IrPattern::Binding {
+                            name: ok_name,
+                            ty: ok_ty,
+                        }],
+                    },
+                    guard: None,
+                    body: IrBlock {
+                        stmts: vec![IrStmt::Expr(body)],
+                        ty: result_ty.clone(),
+                    },
+                };
+                let err_value = IrExpr::NewVariant {
+                    target: VariantRef::Result,
+                    variant: "Err".to_string(),
+                    args: vec![IrExpr::Var(err_name.clone())],
+                    ty: result_ty.clone(),
+                };
+                let err_arm = IrArm {
+                    pattern: IrPattern::Variant {
+                        variant: runtime_tag(&scrutinee_ty, "Err"),
+                        args: vec![IrPattern::Binding {
+                            name: err_name,
+                            ty: err_ty,
+                        }],
+                    },
+                    guard: None,
+                    body: IrBlock {
+                        stmts: vec![IrStmt::Expr(err_value)],
+                        ty: result_ty.clone(),
+                    },
+                };
+                return IrExpr::Match {
+                    scrutinee: Box::new(value),
+                    arms: vec![ok_arm, err_arm],
+                    ty: result_ty.clone(),
+                };
+            }
+        }
+        if !has_result {
+            let coerced = if is_operand && *target_ty == Ty::Decimal {
+                self.decimal_value(value, &ty)
             } else {
-                IrExpr::Var(ok_name.clone())
+                value
             };
-            prefix.push(ok_value);
+            prefix.push(coerced);
             let body = self.numeric_result_at(
                 kind,
                 operands,
+                extra,
                 index + 1,
                 prefix,
-                extra,
                 result_ty,
                 target_ty,
             );
             prefix.pop();
-            let ok_arm = IrArm {
-                pattern: IrPattern::Variant {
-                    variant: runtime_tag(&scrutinee_ty, "Ok"),
-                    args: vec![IrPattern::Binding {
-                        name: ok_name,
-                        ty: ok_ty,
-                    }],
-                },
-                guard: None,
-                body: IrBlock {
-                    stmts: vec![IrStmt::Expr(body)],
-                    ty: result_ty.clone(),
-                },
-            };
-            let err_value = IrExpr::NewVariant {
-                target: VariantRef::Result,
-                variant: "Err".to_string(),
-                args: vec![IrExpr::Var(err_name.clone())],
-                ty: result_ty.clone(),
-            };
-            let err_arm = IrArm {
-                pattern: IrPattern::Variant {
-                    variant: runtime_tag(&scrutinee_ty, "Err"),
-                    args: vec![IrPattern::Binding {
-                        name: err_name,
-                        ty: err_ty,
-                    }],
-                },
-                guard: None,
-                body: IrBlock {
-                    stmts: vec![IrStmt::Expr(err_value)],
-                    ty: result_ty.clone(),
-                },
-            };
-            return IrExpr::Match {
-                scrutinee: Box::new(value.clone()),
-                arms: vec![ok_arm, err_arm],
-                ty: result_ty.clone(),
-            };
+            return body;
         }
-        let coerced = if *target_ty == Ty::Decimal {
-            self.decimal_value(value.clone(), ty)
+        let name = self.seq_temp(if is_operand { "darg" } else { "dext" });
+        let bound = IrExpr::Var(name.clone());
+        let coerced = if is_operand && *target_ty == Ty::Decimal {
+            self.decimal_value(bound, &ty)
         } else {
-            value.clone()
+            bound
         };
         prefix.push(coerced);
         let body = self.numeric_result_at(
             kind,
             operands,
+            extra,
             index + 1,
             prefix,
-            extra,
             result_ty,
             target_ty,
         );
         prefix.pop();
-        body
+        IrExpr::Match {
+            scrutinee: Box::new(value),
+            arms: vec![IrArm {
+                pattern: IrPattern::Binding { name, ty },
+                guard: None,
+                body: IrBlock {
+                    stmts: vec![IrStmt::Expr(body)],
+                    ty: result_ty.clone(),
+                },
+            }],
+            ty: result_ty.clone(),
+        }
     }
 
     fn expect_fail(&self) -> IrExpr {
@@ -720,9 +765,25 @@ impl<'a> Lowerer<'a> {
                 tys: base_tys.to_vec(),
             };
         }
-        if !unwrap_flags[index] {
-            prefix.push(lowered[index].clone());
-            let body = self.expect_result_at(
+        let later_unwrap = unwrap_flags[index + 1..].iter().any(|flag| *flag);
+        let plain_operand = |lowerer: &mut Self, prefix: &mut Vec<IrExpr>| -> IrExpr {
+            if !later_unwrap {
+                prefix.push(lowered[index].clone());
+                let body = lowerer.expect_result_at(
+                    name,
+                    lowered,
+                    raw_tys,
+                    unwrap_flags,
+                    index + 1,
+                    prefix,
+                    base_tys,
+                );
+                prefix.pop();
+                return body;
+            }
+            let pattern_name = lowerer.seq_temp("exp_val");
+            prefix.push(IrExpr::Var(pattern_name.clone()));
+            let body = lowerer.expect_result_at(
                 name,
                 lowered,
                 raw_tys,
@@ -732,21 +793,27 @@ impl<'a> Lowerer<'a> {
                 base_tys,
             );
             prefix.pop();
-            return body;
+            IrExpr::Match {
+                scrutinee: Box::new(lowered[index].clone()),
+                arms: vec![IrArm {
+                    pattern: IrPattern::Binding {
+                        name: pattern_name,
+                        ty: raw_tys[index].clone(),
+                    },
+                    guard: None,
+                    body: IrBlock {
+                        stmts: vec![IrStmt::Expr(body)],
+                        ty: Ty::Unit,
+                    },
+                }],
+                ty: Ty::Unit,
+            }
+        };
+        if !unwrap_flags[index] {
+            return plain_operand(self, prefix);
         }
         let Ty::Result(ok, err) = &raw_tys[index] else {
-            prefix.push(lowered[index].clone());
-            let body = self.expect_result_at(
-                name,
-                lowered,
-                raw_tys,
-                unwrap_flags,
-                index + 1,
-                prefix,
-                base_tys,
-            );
-            prefix.pop();
-            return body;
+            return plain_operand(self, prefix);
         };
         let ok_ty = (**ok).clone();
         let err_ty = (**err).clone();
@@ -941,12 +1008,14 @@ impl<'a> Lowerer<'a> {
                     return IrExpr::Var("undefined".to_string());
                 }
                 let value = lower_value(self, items[0]);
+                let scale_ty = self.ty_of(items[1]);
                 let scale = self.expr(items[1]);
+                let mode_ty = self.ty_of(items[2]);
                 let mode = self.expr(items[2]);
                 self.numeric_result_builtin(
                     Builtin::DecimalRound,
                     &[value],
-                    &[scale, mode],
+                    &[(scale, scale_ty), (mode, mode_ty)],
                     ty,
                     &Ty::Decimal,
                 )
@@ -962,9 +1031,17 @@ impl<'a> Lowerer<'a> {
                     _ => Builtin::DecimalDivRound,
                 };
                 let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
+                let scale_ty = self.ty_of(items[2]);
                 let scale = self.expr(items[2]);
+                let mode_ty = self.ty_of(items[3]);
                 let mode = self.expr(items[3]);
-                self.numeric_result_builtin(kind, &operands, &[scale, mode], ty, &Ty::Decimal)
+                self.numeric_result_builtin(
+                    kind,
+                    &operands,
+                    &[(scale, scale_ty), (mode, mode_ty)],
+                    ty,
+                    &Ty::Decimal,
+                )
             }
             _ => self.unsupported(span, format!("unsupported builtin call `decimal.{name}`")),
         }
@@ -1424,6 +1501,19 @@ impl<'a> Lowerer<'a> {
         loop {
             self.temps += 1;
             let name = format!("__{prefix}{}", self.temps);
+            if !self.names.contains(&name) {
+                self.names.insert(name.clone());
+                return name;
+            }
+        }
+    }
+
+    /// Names for sequencing bindings, numbered separately so adding a plain
+    /// operand wrapper never shifts the temps of existing Result bindings.
+    fn seq_temp(&mut self, prefix: &str) -> String {
+        loop {
+            self.seq_temps += 1;
+            let name = format!("__{prefix}{}", self.seq_temps);
             if !self.names.contains(&name) {
                 self.names.insert(name.clone());
                 return name;
@@ -2398,9 +2488,25 @@ impl<'a> Lowerer<'a> {
                             self.diag(span, "the `value` prelude is missing");
                             return IrExpr::Var("undefined".to_string());
                         };
+                        let left_ty = self.ty_of(items[0]);
+                        let right_ty = self.ty_of(items[1]);
+                        let numeric_mix = matches!(
+                            (&left_ty, &right_ty),
+                            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                        );
+                        let mut left = self.expr(items[0]);
+                        let mut right = self.expr(items[1]);
+                        if numeric_mix {
+                            if matches!(left_ty, Ty::Int) {
+                                left = self.coerce(left, &left_ty, &Ty::Decimal);
+                            }
+                            if matches!(right_ty, Ty::Int) {
+                                right = self.coerce(right, &right_ty, &Ty::Decimal);
+                            }
+                        }
                         return IrExpr::OrdCmp {
-                            left: Box::new(self.expr(items[0])),
-                            right: Box::new(self.expr(items[1])),
+                            left: Box::new(left),
+                            right: Box::new(right),
                             prelude,
                             ty,
                         };
