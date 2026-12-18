@@ -2428,11 +2428,12 @@ impl<'a> Emitter<'a> {
                         self.qualify(*prelude, &target)
                     };
                     format!(
-                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Str: {}, Array: {}, Object: {}}})",
+                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Decimal: {}, Str: {}, Array: {}, Object: {}}})",
                         rendered.join(", "),
                         v("Null"),
                         v("Bool"),
                         v("Int"),
+                        v("Decimal"),
                         v("Str"),
                         v("Array"),
                         v("Object")

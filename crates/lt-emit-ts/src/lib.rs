@@ -54,12 +54,12 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal {
+    if d.num || d.decimal || d.json {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");
     }
-    if d.decimal {
+    if d.decimal || d.json {
         selected.insert("decimal");
     }
     if d.list || d.json || d.map || d.dict || d.set {

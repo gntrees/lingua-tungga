@@ -64,12 +64,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal {
+    if d.num || d.decimal || d.json {
         selected.insert("num_error");
         selected.insert("option");
         selected.insert("result");
     }
-    if d.decimal {
+    if d.decimal || d.json {
         selected.insert("decimal");
     }
     if d.json {

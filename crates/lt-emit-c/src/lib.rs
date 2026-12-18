@@ -887,7 +887,7 @@ impl<'a> Ctx<'a> {
         let json_file = self.json_file();
         let domains = lt_ir::used_domains(self.program);
         let has_bytes = domains.bytes;
-        let has_decimal = domains.decimal || domains.num;
+        let has_decimal = domains.decimal || domains.num || domains.json;
         let mut runtime_header = RUNTIME_H.to_string();
         let mut extra_includes = String::new();
         if has_bytes {

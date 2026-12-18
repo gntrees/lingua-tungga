@@ -169,6 +169,7 @@ package value {
     Null
     Bool(Bool)
     Int(Int)
+    Decimal(Decimal)
     Str(Str)
     Array(List<Value>)
     Object(Dict<Value>)

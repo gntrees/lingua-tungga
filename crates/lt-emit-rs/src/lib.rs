@@ -2828,20 +2828,49 @@ const JSON_MODULE: &str = r#"
                 self.pos = start;
                 return self.fail("invalid number");
             }
-            if matches!(self.bytes.get(self.pos), Some(b'.') | Some(b'e') | Some(b'E')) {
-                self.pos = start;
-                return self.fail("non-integer numbers are not supported");
+            let mut plain = true;
+            if self.bytes.get(self.pos) == Some(&b'.') {
+                plain = false;
+                self.pos += 1;
+                let frac_start = self.pos;
+                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+                if self.pos == frac_start {
+                    self.pos = start;
+                    return self.fail("invalid number");
+                }
+            }
+            if matches!(self.bytes.get(self.pos), Some(b'e') | Some(b'E')) {
+                plain = false;
+                self.pos += 1;
+                if matches!(self.bytes.get(self.pos), Some(b'+') | Some(b'-')) {
+                    self.pos += 1;
+                }
+                let exp_start = self.pos;
+                while matches!(self.bytes.get(self.pos), Some(b'0'..=b'9')) {
+                    self.pos += 1;
+                }
+                if self.pos == exp_start {
+                    self.pos = start;
+                    return self.fail("invalid number");
+                }
             }
             let raw = std::str::from_utf8(&self.bytes[start..self.pos]).unwrap_or("");
             if !valid_json_number(raw) {
                 self.pos = start;
                 return self.fail("invalid number");
             }
-            match raw.parse::<i64>() {
-                Ok(value) => Ok(Value::Int(value)),
-                Err(_) => {
+            if plain {
+                if let Ok(value) = raw.parse::<i64>() {
+                    return Ok(Value::Int(value));
+                }
+            }
+            match crate::lt::decimal_parse_raw(raw) {
+                Some(value) => Ok(Value::Decimal(value)),
+                None => {
                     self.pos = start;
-                    self.fail("integer is out of range")
+                    self.fail("number is out of range")
                 }
             }
         }
@@ -2933,6 +2962,9 @@ const JSON_MODULE: &str = r#"
         }
         if bytes[index] == b'0' {
             index += 1;
+            if index < len && bytes[index].is_ascii_digit() {
+                return false;
+            }
         } else if matches!(bytes[index], b'1'..=b'9') {
             index += 1;
             while index < len && bytes[index].is_ascii_digit() {
@@ -2940,6 +2972,29 @@ const JSON_MODULE: &str = r#"
             }
         } else {
             return false;
+        }
+        if index < len && bytes[index] == b'.' {
+            index += 1;
+            let frac_start = index;
+            while index < len && bytes[index].is_ascii_digit() {
+                index += 1;
+            }
+            if index == frac_start {
+                return false;
+            }
+        }
+        if index < len && matches!(bytes[index], b'e' | b'E') {
+            index += 1;
+            if index < len && matches!(bytes[index], b'+' | b'-') {
+                index += 1;
+            }
+            let exp_start = index;
+            while index < len && bytes[index].is_ascii_digit() {
+                index += 1;
+            }
+            if index == exp_start {
+                return false;
+            }
         }
         index == len
     }
@@ -2953,6 +3008,7 @@ const JSON_MODULE: &str = r#"
             Value::Null => out.push_str("null"),
             Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
             Value::Int(value) => out.push_str(&value.to_string()),
+            Value::Decimal(value) => out.push_str(&crate::lt::decimal_json_string(*value)),
             Value::Str(value) => escape_json(out, value),
             Value::Array(items) => {
                 out.push('[');
