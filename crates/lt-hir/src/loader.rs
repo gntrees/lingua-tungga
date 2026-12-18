@@ -175,7 +175,7 @@ value :: package {
     Object(Dict<Value>)
   }
 
-  export enum NumError {
+  export NumError :: enum {
     DivisionByZero
     Overflow
     ScaleOverflow
@@ -183,7 +183,7 @@ value :: package {
     InvalidScale
   }
 
-  export enum Rounding {
+  export Rounding :: enum {
     HalfEven
     HalfUp
     Trunc
