@@ -60,7 +60,7 @@ export fn greet(u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Int {
+export fn older(u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -90,11 +90,11 @@ export struct Point {
   y: Int
 }
 
-export fn len(p: Point) -> Int {
+export fn len(p: Point) -> Result<Int, NumError> {
   p.x + p.y
 }
 
-export fn use_it(p: Point) -> Int {
+export fn use_it(p: Point) -> Result<Int, NumError> {
   p.len()
 }
 "#;
@@ -632,7 +632,7 @@ export fn f() -> Int {
 #[test]
 fn test_declaration_uses_expect() {
     let body = r#"
-export fn double(n: Int) -> Int {
+export fn double(n: Int) -> Result<Int, NumError> {
   n * 2
 }
 
@@ -1247,7 +1247,7 @@ export fn g(o: Option<Int>) -> Option<Int> {
     if x < 0 {
       return None
     }
-    Some(x + 1)
+    Some(result.unwrap_or(x + 1, 0))
   })
 }
 "#;
@@ -1276,7 +1276,7 @@ export fn apply<T>(f: fn(T) -> T, x: T) -> T {
 }
 
 export fn inc(v: Int) -> Int {
-  v + 1
+  result.unwrap_or(v + 1, 0)
 }
 
 export fn call_inc() -> Int {
@@ -1284,7 +1284,7 @@ export fn call_inc() -> Int {
 }
 
 export fn call_lambda() -> Int {
-  apply(fn(v: Int) => v + 1, 1)
+  apply(fn(v: Int) => result.unwrap_or(v + 1, 0), 1)
 }
 
 export fn call_inferred() -> Int {
@@ -1297,7 +1297,7 @@ export fn call_inferred() -> Int {
 #[test]
 fn two_forward_referenced_bindings_may_meet() {
     let body = r#"
-export fn get() -> Int {
+export fn get() -> Result<Int, NumError> {
   total
 }
 
@@ -1341,7 +1341,7 @@ export fn read() -> Int {
   total
 }
 
-let total = base + 1
+let total = result.unwrap_or(base + 1, 0)
 let base = 10
 "#;
     let files = one("order", body);
@@ -1370,7 +1370,7 @@ export struct Point {
 let x = 10
 let p = Point(x: 1, y: 2)
 let total = match p {
-  Point { x: y } => x + y
+  Point { x: y } => result.unwrap_or(x + y, 0)
 }
 
 export fn get() -> Int {
@@ -1477,10 +1477,10 @@ export struct Point {
   y: Int
 }
 
-let x: Int = total + 1
+let x: Int = result.unwrap_or(total + 1, 0)
 let p = Point(x: 1, y: 2)
 let total = match p {
-  Point { x } => x + 1
+  Point { x } => result.unwrap_or(x + 1, 0)
 }
 
 export fn get() -> Int {
@@ -1523,7 +1523,7 @@ fn a_package_binding_of_function_type_can_be_called() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "export fn inc(v: Int) -> Int {\n  v + 1\n}\n\nexport let bump: fn(Int) -> Int = inc",
+                "export fn inc(v: Int) -> Int {\n  result.unwrap_or(v + 1, 0)\n}\n\nexport let bump: fn(Int) -> Int = inc",
             ),
         ),
         (
@@ -1545,7 +1545,7 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "fn inc(v: Int) -> Int {\n  v + 1\n}\n\nlet bump: fn(Int) -> Int = inc",
+                "fn inc(v: Int) -> Int {\n  result.unwrap_or(v + 1, 0)\n}\n\nlet bump: fn(Int) -> Int = inc",
             ),
         ),
         (
@@ -2094,8 +2094,8 @@ fn canonical_pseudo_package_calls_typecheck() {
 export struct Point { x: Int }
 export fn run(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
   let a: Int[2] = [1, 2]
-  let ys = list.map(xs, fn(x) => x + 1)
-  let z = list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, fn(acc, x) => acc + x)
+  let ys = list.map(xs, fn(x) => result.unwrap_or(x + 1, 0))
+  let z = list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, fn(acc, x) => result.unwrap_or(acc + x, 0))
   let v1 = str.len(s)
   let v2 = str.slice(s, 0, 1)
   let v3 = option.unwrap_or(map.get(m, "k"), 0)
@@ -2147,7 +2147,7 @@ fn bytes_stdlib_and_api_typecheck() {
 export fn run(b: Bytes, s: Str) -> Str {
   let empty = bytes.empty()
   let encoded = bytes.from_str(s)
-  let n = bytes.len(encoded) + b.len()
+  let n = result.unwrap_or(bytes.len(encoded) + b.len(), 0)
   let first = option.unwrap_or(bytes.get(b, 0), 0)
   let part = bytes.slice(b, 0, n)
   let joined = bytes.concat(b.concat(encoded), part)

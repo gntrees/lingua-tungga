@@ -76,7 +76,7 @@ fn dependency_imports_resolve_relative_to_their_root() {
             ("acme/user.lt", USER),
             (
                 "acme/helper.lt",
-                "package helper {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+                "package helper {\n  export fn twice(x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
             ),
         ],
         FakeDependencies::new(".").edge(".", "acme", "acme"),
@@ -182,7 +182,7 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "package app {\n  import a from \"a\"\n  import bee from \"bee\"\n  export fn f() -> Int {\n    a.value() + bee.value()\n  }\n}\n",
+                "package app {\n  import a from \"a\"\n  import bee from \"bee\"\n  export fn f() -> Result<Int, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
             ),
             (
                 "a/a.lt",
