@@ -7,7 +7,8 @@ passes in `pytest`.
 
 | LT | Python |
 |---|---|
-| `Int` (i64) | `int` + `_lt.iadd/isub/imul/idiv/irem/ineg` (64-bit mask) |
+| `Int` (i64) | `int` + checked `_lt.int_add/int_sub/int_mul/int_div/int_rem/int_neg` returning `Res[int, NumError]` |
+| `Decimal` | `_lt.Decimal` (i128 coefficient + scale 0..=28); `_lt.decimal_*` return `Res[Decimal, NumError]` |
 | `Str` | `str` (indexed per code point) |
 | `Bytes` | `bytes`; helpers live in `lt_runtime/bytes.py` |
 | `Bool` | `bool` |

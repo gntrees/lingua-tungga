@@ -36,7 +36,8 @@ comparison is a native C operator and a negative Int literal is folded.
 
 | LT | C |
 |---|---|
-| `Int` | `int64_t` with wrapping helpers |
+| `Int` | `int64_t` with checked helpers (`lt_int_*`) returning generated `Result` structs |
+| `Decimal` | `lt_decimal` (`uint64_t lo; int64_t hi; uint8_t scale`) from `lt_decimal.h`; checked helpers return out-param + `lt_num_error` |
 | `Str` | `const char *` (UTF-8, NUL-terminated, no U+0000); literals are plain `"…"` |
 | `Bytes` | `lt_bytes { const uint8_t *data; size_t len; }` from `lt_bytes.h`; arena-backed immutable data |
 | `List<T>` | `lt_list` (byte buffer, element size) |

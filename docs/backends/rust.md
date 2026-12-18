@@ -19,7 +19,8 @@ by `lt test`.
 
 | LT | Rust (`api` and non-`api`) |
 |---|---|
-| `Int` | `i64` (`wrapping_*`) |
+| `Int` | `i64` (`checked_*` helpers returning `Result<i64, NumError>`) |
+| `Decimal` | `crate::lt::Decimal` (`i128` coefficient + scale 0..=28); `decimal_*` helpers return `Result<Decimal, NumError>` |
 | `Str` | `String` |
 | `Bytes` | `Vec<u8>`; helpers live in `lt::bytes`, and `LtDisp for Vec<u8>` prints `Bytes(1, 2)` |
 | `List<T>` | `Vec<T>` |
@@ -48,8 +49,7 @@ directly. Examples compile without warnings.
 The generated `lt` module provides the inline runtime domains (`core`, `array`,
 `list`, `option`, `result`, `map`, `set`, `str`, `bytes`, `dict`, and `ord`),
 including `LtDisp`, `LtDict`, Unicode-aware string helpers, byte helpers, and
-numeric display. `Int` arithmetic is `wrapping_*`; a debug build
-must not panic. Generics are native Rust generics, closures are
+numeric display. `Int` arithmetic is checked (`checked_*`) and returns `Result<i64, NumError>`; `Decimal` arithmetic returns `Result<Decimal, NumError>`. Generics are native Rust generics, closures are
 `Box<dyn Fn>` captured by `move`, and JSON is a hand-written parser and
 serializer over the generated `Value` enum. The runtime uses
 `Option::is_some_and`, so the minimum toolchain is **rustc 1.70**.

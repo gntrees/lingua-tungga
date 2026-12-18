@@ -9,8 +9,10 @@ package money {
     currency: Str
   }
 
-  export fn format(p: Price) -> Str {
-    `${p.amount / 100}.${p.amount % 100} ${p.currency}`
+  export fn format(p: Price) -> Result<Str, NumError> {
+    let whole = (p.amount / 100)?
+    let cents = (p.amount % 100)?
+    Ok(`${whole}.${cents} ${p.currency}`)
   }
 }
 ```

@@ -7,7 +7,8 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 
 | LT | TypeScript |
 |---|---|
-| `Int` (i64) | `bigint` + `BigInt.asIntN(64, …)` via `lt.iadd/isub/imul/idiv/irem/ineg` |
+| `Int` (i64) | `bigint` + checked helpers `lt.intAdd/intSub/intMul/intDiv/intRem/intNeg` returning `Res<bigint, NumError>` |
+| `Decimal` | `lt.Decimal` (`bigint` coefficient + scale 0..=28); `lt.decimal*` helpers return `Res<Decimal, NumError>` |
 | `Str` | `string`; index/len are counted per code point (`[...s]`) |
 | `Bytes` | `Uint8Array`; immutable helpers live in `_lingua_rt/bytes.ts`, with copies at value boundaries |
 | `Bool` | `boolean` |
@@ -15,7 +16,7 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for `Int`/`Bool`/`Str` keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
 | `Dict<V>` | native `Map<string,V>` (insertion order) |
 | `fn(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
-| `Value` | prelude enum `value`, rendered like a regular enum; `json.parse/stringify` in `lt` |
+| `Value` | prelude enum `value`, rendered like a regular enum (including `Decimal(Decimal)`); `json.parse/stringify` in `lt` |
 | `Set<T>` | native `Set<T>` with sorted helpers for `Int`/`Bool`/`Str` elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
