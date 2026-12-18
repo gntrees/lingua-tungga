@@ -989,3 +989,227 @@ keywords :: package {
     assert!(module.contains("Let:"), "{module}");
     assert!(module.contains("Self:"), "{module}");
 }
+
+#[test]
+fn locals_and_parameters_escape_package_binding_targets() {
+    let src = r#"
+money :: package {
+  MAX_AMOUNT :: 1_000_000
+
+  export compute :: (max_amount: Int) -> Int {
+    before :: MAX_AMOUNT + max_amount
+    max_amount :: 42
+    after :: MAX_AMOUNT + max_amount
+    before + after
+  }
+
+  export lambdas :: (xs: List<Int>) -> Int {
+    xs.fold(0, (acc, max_amount) => acc + MAX_AMOUNT + max_amount)
+  }
+
+  export loops :: (xs: List<Int>) -> Int {
+    total := 0
+    for max_amount in xs {
+      total = total + MAX_AMOUNT + max_amount
+    }
+    total
+  }
+
+  export matches :: (value: Option<Int>) -> Int {
+    match value {
+      Some(max_amount) => MAX_AMOUNT + max_amount
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("money.lt", src)], "money.lt", false);
+    let module = find(&files, "gen/money/money.go");
+    assert!(
+        module.contains("var maxAmount int64 = int64(1000000)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_MoneyCompute(maxAmount_ int64) int64"),
+        "{module}"
+    );
+    assert!(
+        module.contains("before := (maxAmount + maxAmount_)"),
+        "{module}"
+    );
+    assert!(module.contains("maxAmount__2 := int64(42)"), "{module}");
+    assert!(
+        module.contains("after := (maxAmount + maxAmount__2)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func(acc int64, maxAmount_ int64) int64"),
+        "{module}"
+    );
+    assert!(
+        module.contains("for _, maxAmount_ := range lt.Copy(xs)"),
+        "{module}"
+    );
+    assert!(module.contains("maxAmount_ := __match"), "{module}");
+}
+
+#[test]
+fn self_and_reserved_word_binding_targets_are_escaped() {
+    let src = r#"
+self_pkg :: package {
+  SELF :: 5
+  TYPE :: 6
+
+  export from_param :: (self: Int, type: Int) -> Int {
+    SELF + TYPE + self + type
+  }
+
+  export from_local :: () -> Int {
+    self :: 7
+    type :: 8
+    SELF + TYPE + self + type
+  }
+
+  export lambdas :: (xs: List<Int>) -> Int {
+    xs.fold(0, (acc, self) => acc + SELF + self)
+  }
+
+  export matches :: (value: Option<Int>) -> Int {
+    match value {
+      Some(self) => SELF + self
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("self_pkg.lt", src)], "self_pkg.lt", false);
+    let module = find(&files, "gen/self_pkg/self_pkg.go");
+    assert!(module.contains("var self_ int64 = int64(5)"), "{module}");
+    assert!(module.contains("var type_ int64 = int64(6)"), "{module}");
+    assert!(
+        module.contains("func Lt_SelfPkgFromParam(self__ int64, type__ int64) int64"),
+        "{module}"
+    );
+    assert!(
+        module.contains("return (((self_ + type_) + self__) + type__)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_SelfPkgFromLocal() int64"),
+        "{module}"
+    );
+    assert!(module.contains("self__ := int64(7)"), "{module}");
+    assert!(module.contains("type__ := int64(8)"), "{module}");
+    assert!(
+        module.contains("func(acc int64, self__ int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("self__ := __match"), "{module}");
+}
+
+#[test]
+fn package_binding_targets_are_reserved_in_emitted_tests() {
+    let src = r#"
+suite :: package {
+  MAX_AMOUNT :: 1_000_000
+  SELF :: 1
+
+  export combine :: (max_amount: Int, self: Int) -> Int {
+    MAX_AMOUNT + SELF + max_amount + self
+  }
+
+  uses_bindings :: test {
+    max_amount :: 5
+    self :: 7
+    expect.eq(
+      combine(max_amount, self),
+      MAX_AMOUNT + SELF + max_amount + self,
+    )
+  }
+}
+"#;
+    let files = emit(&[("suite.lt", src)], "suite.lt", true);
+    let module = find(&files, "gen/suite/suite.go");
+    assert!(
+        module.contains("func Lt_SuiteCombine(maxAmount_ int64, self__ int64) int64"),
+        "{module}"
+    );
+    let tests = find(&files, "gen/suite/suite_test.go");
+    assert!(
+        tests.contains("func TestUsesBindings(t *testing.T)"),
+        "{tests}"
+    );
+    assert!(tests.contains("maxAmount_ := int64(5)"), "{tests}");
+    assert!(tests.contains("self__ := int64(7)"), "{tests}");
+    assert!(
+        tests.contains("Lt_SuiteCombine(maxAmount_, self__)"),
+        "{tests}"
+    );
+    assert!(
+        tests.contains("(maxAmount + self_)")
+            && tests.contains("maxAmount_")
+            && tests.contains("self__"),
+        "{tests}"
+    );
+}
+
+#[test]
+fn emitted_binding_collision_package_compiles_and_tests_with_go() {
+    let src = r#"
+suite :: package {
+  MAX_AMOUNT :: 1_000_000
+  SELF :: 1
+
+  export combine :: (max_amount: Int, self: Int) -> Int {
+    before :: MAX_AMOUNT + self
+    max_amount :: 42
+    self :: 7
+    before + max_amount + SELF + self
+  }
+
+  uses_bindings :: test {
+    max_amount :: 5
+    self :: 8
+    expect.eq(combine(max_amount, self), 1_000_000 + 8 + 42 + 1 + 7)
+  }
+}
+"#;
+    let files = emit(&[("suite.lt", src)], "suite.lt", true);
+    let unique = format!(
+        "lt-emit-go-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&root).unwrap();
+    for file in &files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, &file.contents).unwrap();
+    }
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    let output = std::process::Command::new("go")
+        .current_dir(&root)
+        .args(["test", "./gen/suite"])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        output.status.success(),
+        "go test failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
