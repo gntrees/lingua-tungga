@@ -3,12 +3,12 @@ package str_and_set {
     s[0]
   }
 
-  export fn count_set(xs: Set<Int>) -> Int {
+  export fn count_set(xs: Set<Int>) -> Result<Int, NumError> {
     let mut n = 0
     for x in xs {
-      n = n + 1
+      n = (n + 1)?
     }
-    n
+    Ok(n)
   }
 
   test "string indexing counts code points" {

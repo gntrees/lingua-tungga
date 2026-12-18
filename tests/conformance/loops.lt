@@ -1,20 +1,20 @@
 package loops {
-  export fn sum(xs: List<Int>) -> Int {
+  export fn sum(xs: List<Int>) -> Result<Int, NumError> {
     let mut total = 0
     for x in xs {
-      total = total + x
+      total = (total + x)?
     }
-    total
+    Ok(total)
   }
 
-  export fn count_down(start: Int) -> Int {
+  export fn count_down(start: Int) -> Result<Int, NumError> {
     let mut left = start
     let mut steps = 0
     while left > 0 {
-      left = left - 1
-      steps = steps + 1
+      left = (left - 1)?
+      steps = (steps + 1)?
     }
-    steps
+    Ok(steps)
   }
 
   export fn first_negative(xs: List<Int>) -> Int {

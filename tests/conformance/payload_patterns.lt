@@ -35,9 +35,9 @@ package payload_patterns {
     right: Kind
   }
 
-  export fn counted(h: HolderWithCount) -> Int {
+  export fn counted(h: HolderWithCount) -> Result<Int, NumError> {
     match h {
-      HolderWithCount { kind: Kind.K1, n } => n
+      HolderWithCount { kind: Kind.K1, n } => Ok(n)
       HolderWithCount { kind: Kind.K2, n } => n + 10
     }
   }

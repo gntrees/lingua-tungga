@@ -8,8 +8,10 @@ package keywords {
     r.from
   }
 
-  export fn widen(r: Range, delta: Int) -> Range {
-    Range(from: r.from - delta, to: r.to + delta)
+  export fn widen(r: Range, delta: Int) -> Result<Range, NumError> {
+    let from = (r.from - delta)?
+    let to = (r.to + delta)?
+    Ok(Range(from: from, to: to))
   }
 
   export fn label() -> Str {
@@ -20,17 +22,21 @@ package keywords {
     `${from}..${to}`
   }
 
-  export fn shadow() -> Int {
+  export fn shadow() -> Result<Int, NumError> {
     let from = 7
-    let in = from + 1
-    let as = in * 2
-    as
+    let in = (from + 1)?
+    let as = (in * 2)?
+    Ok(as)
   }
 
   test "a keyword names a field, a function and a binding" {
     let base = Range(from: 10, to: 20)
     expect.eq(base.from(), 10)
-    expect.eq(widen(base, 5).from, 5)
+    let widened = match widen(base, 5) {
+      Ok(range) => range
+      Err(_) => Range(from: 0, to: 0)
+    }
+    expect.eq(widened.from, 5)
     expect.eq(label(), "<1..2>")
     expect.eq(shadow(), 16)
   }

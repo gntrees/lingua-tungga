@@ -1,11 +1,11 @@
 package qualified {
   import enums
 
-  export fn bump(shape: enums.Shape) -> enums.Shape {
+  export fn bump(shape: enums.Shape) -> Result<enums.Shape, NumError> {
     match shape {
-      enums.Shape.Point => enums.Shape.Circle(1)
-      enums.Shape.Circle(radius) => enums.Shape.Circle(radius + 1)
-      enums.Shape.Rect(width, height) => enums.Shape.Rect(width, height)
+      enums.Shape.Point => Ok(enums.Shape.Circle(1))
+      enums.Shape.Circle(radius) => Ok(enums.Shape.Circle((radius + 1)?))
+      enums.Shape.Rect(width, height) => Ok(enums.Shape.Rect(width, height))
     }
   }
 

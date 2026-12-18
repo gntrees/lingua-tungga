@@ -12,14 +12,17 @@ package options {
 
   export fn double(text: Str) -> Result<Int, Str> {
     let value = parse(text)?
-    Ok(value * 2)
+    match value * 2 {
+      Ok(doubled) => Ok(doubled)
+      Err(_) => Err("overflow")
+    }
   }
 
   test "option helpers" {
     expect.eq(find([1, 2], 2), Some(1))
     expect.eq(find([1, 2], 9), None)
     expect.eq(find([1, 2], 9).unwrap_or(-1), -1)
-    expect.eq(find([1, 2], 2).map(fn(x) => x + 10), Some(11))
+    expect.eq(find([1, 2], 2).map(fn(x) => x + 10), Some(Ok(11)))
     expect.true(find([1, 2], 2).is_some())
     expect.true(find([1, 2], 9).is_none())
   }
@@ -30,7 +33,7 @@ package options {
   }
 
   test "result helpers" {
-    expect.eq(parse("7").map(fn(x) => x + 1), Ok(8))
+    expect.eq(parse("7").map(fn(x) => x + 1), Ok(Ok(8)))
     expect.eq(parse("x").map_err(fn(e) => `bad: ${e}`), Err("bad: not a number"))
     expect.eq(parse("x").unwrap_or(0), 0)
   }
