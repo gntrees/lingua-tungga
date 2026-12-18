@@ -2250,3 +2250,57 @@ export fn total() -> Decimal {
     let bad = one("bad_dec_scale", "export fn f() -> Decimal { 1.00000000000000000000000000001 }");
     assert_has(&bad, "bad_dec_scale.lt", "more than 28 fractional digits");
 }
+
+#[test]
+fn decimal_namespace_and_operators_typecheck() {
+    let files = one(
+        "decops",
+        r#"
+export fn add(a: Decimal, b: Decimal) -> Result<Decimal, NumError> {
+  decimal.add(a, b)
+}
+
+export fn mixed(a: Int, b: Decimal) -> Result<Decimal, NumError> {
+  a + b
+}
+
+export fn nested(a: Decimal, b: Decimal, c: Decimal) -> Result<Decimal, NumError> {
+  a / (b / c)
+}
+
+export fn compare(a: Int, b: Decimal) -> Bool {
+  a < b
+}
+
+export fn rounded(a: Decimal) -> Result<Decimal, NumError> {
+  decimal.round(a, 2, Rounding.HalfEven)
+}
+
+export fn parse(s: Str) -> Option<Decimal> {
+  str.parse_decimal(s)
+}
+
+export fn widen(n: Int) -> Decimal {
+  let d: Decimal = n
+  d
+}
+"#,
+    );
+    assert_ok(&files, "decops.lt");
+
+    let wrong_error = one(
+        "dec_bad_result",
+        r#"
+export fn f(a: Decimal, b: Decimal) -> Bool {
+  (decimal.add(a, b)) == b
+}
+"#,
+    );
+    assert_has(&wrong_error, "dec_bad_result.lt", "cannot compare");
+
+    let wrong_round = one(
+        "dec_bad_round",
+        "export fn f(a: Decimal) -> Result<Decimal, NumError> { decimal.round(a, 2, 3) }",
+    );
+    assert_has(&wrong_round, "dec_bad_round.lt", "expected `Rounding`");
+}

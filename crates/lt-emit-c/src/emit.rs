@@ -1674,6 +1674,25 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
+            Builtin::StrParseDecimal
+            | Builtin::DecimalFromInt
+            | Builtin::DecimalToInt
+            | Builtin::DecimalScale
+            | Builtin::DecimalAdd
+            | Builtin::DecimalSub
+            | Builtin::DecimalMul
+            | Builtin::DecimalDiv
+            | Builtin::DecimalRem
+            | Builtin::DecimalNeg
+            | Builtin::DecimalAbs
+            | Builtin::DecimalRound
+            | Builtin::DecimalAddRound
+            | Builtin::DecimalSubRound
+            | Builtin::DecimalMulRound
+            | Builtin::DecimalDivRound => Frag {
+                prelude,
+                code: "((lt_decimal){0})".to_string(),
+            },
             Builtin::StrParseInt => {
                 let option = self.type_ref(&result_ty);
                 let out = self.temp("parsed");

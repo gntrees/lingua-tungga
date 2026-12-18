@@ -1813,6 +1813,54 @@ impl<'a> Emitter<'a> {
                 format!("crate::lt::parse_i64(&{recv})")
 
             }
+            Builtin::StrParseDecimal => format!("crate::lt::decimal_parse(&({recv}))"),
+            Builtin::DecimalFromInt => format!("crate::lt::decimal_from_int({recv})"),
+            Builtin::DecimalToInt => format!("crate::lt::decimal_to_int({recv})"),
+            Builtin::DecimalScale => format!("crate::lt::decimal_scale({recv})"),
+            Builtin::DecimalAdd => {
+                format!("crate::lt::decimal_add({recv}, {})", arg(0))
+            }
+            Builtin::DecimalSub => {
+                format!("crate::lt::decimal_sub({recv}, {})", arg(0))
+            }
+            Builtin::DecimalMul => {
+                format!("crate::lt::decimal_mul({recv}, {})", arg(0))
+            }
+            Builtin::DecimalDiv => {
+                format!("crate::lt::decimal_div({recv}, {})", arg(0))
+            }
+            Builtin::DecimalRem => {
+                format!("crate::lt::decimal_rem({recv}, {})", arg(0))
+            }
+            Builtin::DecimalNeg => format!("crate::lt::decimal_neg({recv})"),
+            Builtin::DecimalAbs => format!("crate::lt::decimal_abs({recv})"),
+            Builtin::DecimalRound => {
+                format!("crate::lt::decimal_round({recv}, {}, {})", arg(0), arg(1))
+            }
+            Builtin::DecimalAddRound => format!(
+                "crate::lt::decimal_add_round({recv}, {}, {}, {})",
+                arg(0),
+                arg(1),
+                arg(2)
+            ),
+            Builtin::DecimalSubRound => format!(
+                "crate::lt::decimal_sub_round({recv}, {}, {}, {})",
+                arg(0),
+                arg(1),
+                arg(2)
+            ),
+            Builtin::DecimalMulRound => format!(
+                "crate::lt::decimal_mul_round({recv}, {}, {}, {})",
+                arg(0),
+                arg(1),
+                arg(2)
+            ),
+            Builtin::DecimalDivRound => format!(
+                "crate::lt::decimal_div_round({recv}, {}, {}, {})",
+                arg(0),
+                arg(1),
+                arg(2)
+            ),
             Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
             Builtin::ListLen => format!("(({recv}).len() as i64)"),
             Builtin::ArrayLen => format!("(({recv}).len() as i64)"),

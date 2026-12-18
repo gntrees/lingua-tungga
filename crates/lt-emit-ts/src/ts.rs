@@ -707,6 +707,11 @@ impl<'a> Emitter<'a> {
             }
             Ty::Handle(_) => "unknown".to_string(),
             Ty::Named(name, args) => {
+                if name.module == self.prelude_id()
+                    && matches!(name.name.as_str(), "NumError" | "Rounding")
+                {
+                    return format!("lt.{}", name.name);
+                }
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);
                 let base = if self.is_local(name.module) {
@@ -922,6 +927,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
+        if module == self.prelude_id() && matches!(enum_name, "NumError" | "Rounding") {
+            return format!("lt.{enum_name}.{variant}");
+        }
         self.use_module(module);
         let local = format!("{}.{variant}", self.type_target(module, enum_name));
         if self.is_local(module) {
@@ -2512,10 +2520,19 @@ impl<'a> Emitter<'a> {
                 };
                 format!("({left} {symbol} {right})")
             }
-            BinOp::Lt => format!("(lt.order({left}, {right}) < 0)"),
-            BinOp::Le => format!("(lt.order({left}, {right}) <= 0)"),
-            BinOp::Gt => format!("(lt.order({left}, {right}) > 0)"),
-            BinOp::Ge => format!("(lt.order({left}, {right}) >= 0)"),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let symbol = match op {
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)) {
+                    format!("(lt.order({left}, {right}) {symbol} 0)")
+                } else {
+                    format!("(lt.cmp({left}, {right}) {symbol} 0)")
+                }
+            }
             BinOp::And => format!("({left} && {right})"),
             BinOp::Or => format!("({left} || {right})"),
         }
@@ -2544,6 +2561,30 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.strSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.strChars({recv})"),
             Builtin::StrParseInt => format!("lt.strParseInt({recv})"),
+            Builtin::StrParseDecimal => format!("lt.decimalParse({recv})"),
+            Builtin::DecimalFromInt => format!("lt.decimalFromInt({recv})"),
+            Builtin::DecimalToInt => format!("lt.decimalToInt({recv})"),
+            Builtin::DecimalScale => format!("lt.decimalScale({recv})"),
+            Builtin::DecimalAdd => format!("lt.decimalAdd({recv}, {})", args.join(", ")),
+            Builtin::DecimalSub => format!("lt.decimalSub({recv}, {})", args.join(", ")),
+            Builtin::DecimalMul => format!("lt.decimalMul({recv}, {})", args.join(", ")),
+            Builtin::DecimalDiv => format!("lt.decimalDiv({recv}, {})", args.join(", ")),
+            Builtin::DecimalRem => format!("lt.decimalRem({recv}, {})", args.join(", ")),
+            Builtin::DecimalNeg => format!("lt.decimalNeg({recv})"),
+            Builtin::DecimalAbs => format!("lt.decimalAbs({recv})"),
+            Builtin::DecimalRound => format!("lt.decimalRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalAddRound => {
+                format!("lt.decimalAddRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalSubRound => {
+                format!("lt.decimalSubRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalMulRound => {
+                format!("lt.decimalMulRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalDivRound => {
+                format!("lt.decimalDivRound({recv}, {})", args.join(", "))
+            }
             Builtin::ListLen => format!("lt.listLen({recv})"),
             Builtin::ArrayLen => format!("lt.intOf({recv}.length)"),
             Builtin::ArrayGet => format!("lt.arrayGet({recv}, {})", args.join(", ")),

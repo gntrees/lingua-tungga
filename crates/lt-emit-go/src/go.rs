@@ -2297,10 +2297,18 @@ impl<'a> Emitter<'a> {
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
             },
-            IrExpr::Decimal(_value) => Frag {
-                prelude: Vec::new(),
-                code: "lt.Decimal{}".to_string(),
-            },
+            IrExpr::Decimal(value) => {
+                let bits = value.coef as u128;
+                let lo = bits as u64;
+                let hi = (bits >> 64) as u64 as i64;
+                Frag {
+                    prelude: Vec::new(),
+                    code: format!(
+                        "lt.Decimal{{Lo: 0x{lo:x}, Hi: {hi}, Scale: {}}}",
+                        value.scale
+                    ),
+                }
+            }
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.fn_target(*module, name);
@@ -3041,6 +3049,22 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.StrSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.StrChars({recv})"),
             Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
+            Builtin::StrParseDecimal => format!("lt.DecimalParse({recv})"),
+            Builtin::DecimalFromInt => format!("lt.DecimalFromInt({recv})"),
+            Builtin::DecimalToInt => format!("lt.DecimalToInt({recv})"),
+            Builtin::DecimalScale => format!("lt.DecimalScale({recv})"),
+            Builtin::DecimalAdd => format!("lt.DecimalAdd({recv}, {})", args.join(", ")),
+            Builtin::DecimalSub => format!("lt.DecimalSub({recv}, {})", args.join(", ")),
+            Builtin::DecimalMul => format!("lt.DecimalMul({recv}, {})", args.join(", ")),
+            Builtin::DecimalDiv => format!("lt.DecimalDiv({recv}, {})", args.join(", ")),
+            Builtin::DecimalRem => format!("lt.DecimalRem({recv}, {})", args.join(", ")),
+            Builtin::DecimalNeg => format!("lt.DecimalNeg({recv})"),
+            Builtin::DecimalAbs => format!("lt.DecimalAbs({recv})"),
+            Builtin::DecimalRound => format!("lt.DecimalRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalAddRound => format!("lt.DecimalAddRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalSubRound => format!("lt.DecimalSubRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalMulRound => format!("lt.DecimalMulRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalDivRound => format!("lt.DecimalDivRound({recv}, {})", args.join(", ")),
             Builtin::ListLen => format!("lt.ListLen({recv})"),
             Builtin::ArrayLen => format!("int64(len({recv}))"),
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),

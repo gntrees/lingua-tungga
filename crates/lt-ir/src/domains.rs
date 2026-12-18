@@ -262,6 +262,22 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrChars
                 | Builtin::StrParseInt
                 | Builtin::StrChar => d.str_ = true,
+                Builtin::StrParseDecimal
+                | Builtin::DecimalFromInt
+                | Builtin::DecimalToInt
+                | Builtin::DecimalScale
+                | Builtin::DecimalAdd
+                | Builtin::DecimalSub
+                | Builtin::DecimalMul
+                | Builtin::DecimalDiv
+                | Builtin::DecimalRem
+                | Builtin::DecimalNeg
+                | Builtin::DecimalAbs
+                | Builtin::DecimalRound
+                | Builtin::DecimalAddRound
+                | Builtin::DecimalSubRound
+                | Builtin::DecimalMulRound
+                | Builtin::DecimalDivRound => d.decimal = true,
                 Builtin::BytesFromStr
                 | Builtin::BytesToStr
                 | Builtin::BytesLen
