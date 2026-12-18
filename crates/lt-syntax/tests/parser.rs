@@ -304,6 +304,18 @@ package a {
 }
 
 #[test]
+fn decimal_literals_parse_with_raw_text() {
+    let file = parse_ok("package a {\n  fn f() -> Decimal {\n    1_000.50 + 0.25\n  }\n}\n");
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Binary { op, lhs, rhs, .. }) = &stmts[0] else {
+        panic!("expected binary expr, got {:?}", stmts[0]);
+    };
+    assert_eq!(*op, BinOp::Add);
+    assert!(matches!(lhs.as_ref(), Expr::Decimal { raw, .. } if raw == "1_000.50"));
+    assert!(matches!(rhs.as_ref(), Expr::Decimal { raw, .. } if raw == "0.25"));
+}
+
+#[test]
 fn precedence_and_associativity() {
     let file = parse_ok(
         r#"

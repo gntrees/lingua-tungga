@@ -20,20 +20,57 @@ fn integers_with_separators() {
 }
 
 #[test]
-fn decimal_literals_are_rejected() {
-    for src in ["3.14", "1.0e10", "2.5E-3"] {
-        let (_, errors) = tokenize(src);
-        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(
-            errors[0].message.contains("`Float` has been removed"),
-            "{:?}",
-            errors[0]
-        );
+fn decimal_literals() {
+    for src in ["3.14", "1.0", "0.0", "1_000.50", "123_456.789_012"] {
+        assert_eq!(kinds(src), vec![TokenKind::Decimal], "{src}");
     }
+    assert_eq!(
+        kinds("1.5 + 2.25"),
+        vec![TokenKind::Decimal, TokenKind::Plus, TokenKind::Decimal]
+    );
     // `1.` is not a decimal literal: the dot is field access.
     assert_eq!(
         kinds("1 .x"),
         vec![TokenKind::Int, TokenKind::Dot, TokenKind::Ident("x".into())]
+    );
+    assert_eq!(kinds("1."), vec![TokenKind::Int, TokenKind::Dot]);
+    // `.5` is a dot followed by an integer, not a decimal literal.
+    assert_eq!(kinds(".5"), vec![TokenKind::Dot, TokenKind::Int]);
+}
+
+#[test]
+fn decimal_exponent_notation_is_rejected() {
+    for src in ["1.0e10", "2.5E-3", "3.14e2", "1.0e", "1.0E+"] {
+        let (tokens, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("exponent notation is not allowed for Decimal literals"),
+            "{src}: {:?}",
+            errors[0]
+        );
+        assert_eq!(tokens[0].kind, TokenKind::Decimal, "{src}");
+    }
+}
+
+#[test]
+fn decimal_trailing_underscore_is_rejected() {
+    for src in ["1.5_", "1_.5", "1.5__"] {
+        let (_, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0].message.contains("may not end with `_`"),
+            "{src}: {:?}",
+            errors[0]
+        );
+    }
+    let (_, errors) = tokenize("1_");
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    assert!(
+        errors[0].message.contains("may not end with `_`"),
+        "{:?}",
+        errors[0]
     );
 }
 

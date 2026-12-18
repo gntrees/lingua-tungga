@@ -160,6 +160,13 @@ package c {
 }
 
 #[test]
+fn decimal_literals_round_trip() {
+    let src = "package a {\n  fn f() -> Decimal {\n    1_000.50 + 0.25\n  }\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}
+
+#[test]
 fn preserves_operator_grouping() {
     let src = "package a {\n  fn f() -> Int {\n    (1 + 2) * 3\n  }\n}\n";
     let out = fmt(src);
