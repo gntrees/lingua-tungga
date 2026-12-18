@@ -2553,7 +2553,10 @@ impl<'a> Emitter<'a> {
                     // `None` carries no value, so return the shared empty one.
                     prelude.push(format!("{}return _lt.None_()", indent(level + 1)));
                 } else {
-                    prelude.push(format!("{}return {temp}", indent(level + 1)));
+                    prelude.push(format!(
+                        "{}return _lt.Err({temp}.values[0])",
+                        indent(level + 1)
+                    ));
                 }
                 Frag {
                     prelude,

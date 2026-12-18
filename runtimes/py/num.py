@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, ClassVar
+
+from .result import Err, Ok, Res
 
 
 @dataclass(frozen=True)
@@ -17,6 +19,17 @@ class NumError:
 
     def __str__(self) -> str:
         return self.to_display()
+
+    division_by_zero: ClassVar["NumError"]
+    overflow: ClassVar["NumError"]
+    scale_overflow: ClassVar["NumError"]
+    non_terminating: ClassVar["NumError"]
+    invalid_scale: ClassVar["NumError"]
+    DivisionByZero: ClassVar["NumError"]
+    Overflow: ClassVar["NumError"]
+    ScaleOverflow: ClassVar["NumError"]
+    NonTerminating: ClassVar["NumError"]
+    InvalidScale: ClassVar["NumError"]
 
 
 NumError.division_by_zero = NumError("DivisionByZero", (), 0)
@@ -44,6 +57,17 @@ class Rounding:
     def __str__(self) -> str:
         return self.to_display()
 
+    half_even: ClassVar["Rounding"]
+    half_up: ClassVar["Rounding"]
+    trunc: ClassVar["Rounding"]
+    floor: ClassVar["Rounding"]
+    ceil: ClassVar["Rounding"]
+    HalfEven: ClassVar["Rounding"]
+    HalfUp: ClassVar["Rounding"]
+    Trunc: ClassVar["Rounding"]
+    Floor: ClassVar["Rounding"]
+    Ceil: ClassVar["Rounding"]
+
 
 Rounding.half_even = Rounding("HalfEven", (), 0)
 Rounding.half_up = Rounding("HalfUp", (), 1)
@@ -58,12 +82,7 @@ Rounding.Floor = Rounding.floor
 Rounding.Ceil = Rounding.ceil
 
 
-__all__ = ["NumError", "Rounding"]
-
-
 # --- Checked Int arithmetic -------------------------------------------------
-
-from .result import Err, Ok, Res  # noqa: E402
 
 MIN_I64 = -(1 << 63)
 MAX_I64 = (1 << 63) - 1
@@ -114,4 +133,13 @@ def int_neg(a: int) -> Res[int, NumError]:
     return Ok(-a)
 
 
-__all__.extend(["int_add", "int_sub", "int_mul", "int_div", "int_rem", "int_neg"])
+__all__ = [
+    "NumError",
+    "Rounding",
+    "int_add",
+    "int_sub",
+    "int_mul",
+    "int_div",
+    "int_rem",
+    "int_neg",
+]

@@ -1,5 +1,6 @@
 // Lingua Tungga runtime (num domain).
-import { VariantMeta } from "./core";
+import { Res, VariantMeta } from "./core";
+import { Err, Ok } from "./result";
 
 type NullaryVariant<Tag extends string> = {
   readonly tag: Tag;
@@ -69,7 +70,6 @@ export const Rounding = {
 
 // --- Checked Int arithmetic -------------------------------------------------
 
-import { Err, Ok, Res } from "./result";
 
 const MIN_I64 = -(1n << 63n);
 const MAX_I64 = (1n << 63n) - 1n;

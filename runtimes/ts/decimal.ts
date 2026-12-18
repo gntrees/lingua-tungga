@@ -26,6 +26,14 @@ function validScale(scale: number): boolean {
   return Number.isInteger(scale) && scale >= 0 && scale <= MAX_SCALE;
 }
 
+function scaleNumber(scale: bigint | number): number | null {
+  if (typeof scale === "bigint") {
+    if (scale < 0n || scale > BigInt(MAX_SCALE)) return null;
+    return Number(scale);
+  }
+  return validScale(scale) ? scale : null;
+}
+
 function gcd(a: bigint, b: bigint): bigint {
   let left = absBigInt(a);
   let right = absBigInt(b);
@@ -250,73 +258,78 @@ function roundedDecimal(coefficient: bigint, scale: number): Res<Decimal, NumErr
 
 export function decimalRound(
   d: Decimal,
-  scale: number,
+  scale: bigint | number,
   mode: Rounding,
 ): Res<Decimal, NumError> {
-  if (!validScale(scale)) return decimalErr(NumError.InvalidScale);
-  const coefficient = roundScaled(d.coef, pow10(d.scale), scale, mode);
-  return roundedDecimal(coefficient, scale);
+  const target = scaleNumber(scale);
+  if (target === null) return decimalErr(NumError.InvalidScale);
+  const coefficient = roundScaled(d.coef, pow10(d.scale), target, mode);
+  return roundedDecimal(coefficient, target);
 }
 
 export function decimalAddRound(
   a: Decimal,
   b: Decimal,
-  scale: number,
+  scale: bigint | number,
   mode: Rounding,
 ): Res<Decimal, NumError> {
-  if (!validScale(scale)) return decimalErr(NumError.InvalidScale);
+  const target = scaleNumber(scale);
+  if (target === null) return decimalErr(NumError.InvalidScale);
   const baseScale = Math.max(a.scale, b.scale);
   const left = a.coef * pow10(baseScale - a.scale);
   const right = b.coef * pow10(baseScale - b.scale);
-  const coefficient = roundScaled(left + right, pow10(baseScale), scale, mode);
-  return roundedDecimal(coefficient, scale);
+  const coefficient = roundScaled(left + right, pow10(baseScale), target, mode);
+  return roundedDecimal(coefficient, target);
 }
 
 export function decimalSubRound(
   a: Decimal,
   b: Decimal,
-  scale: number,
+  scale: bigint | number,
   mode: Rounding,
 ): Res<Decimal, NumError> {
-  if (!validScale(scale)) return decimalErr(NumError.InvalidScale);
+  const target = scaleNumber(scale);
+  if (target === null) return decimalErr(NumError.InvalidScale);
   const baseScale = Math.max(a.scale, b.scale);
   const left = a.coef * pow10(baseScale - a.scale);
   const right = b.coef * pow10(baseScale - b.scale);
-  const coefficient = roundScaled(left - right, pow10(baseScale), scale, mode);
-  return roundedDecimal(coefficient, scale);
+  const coefficient = roundScaled(left - right, pow10(baseScale), target, mode);
+  return roundedDecimal(coefficient, target);
 }
 
 export function decimalMulRound(
   a: Decimal,
   b: Decimal,
-  scale: number,
+  scale: bigint | number,
   mode: Rounding,
 ): Res<Decimal, NumError> {
-  if (!validScale(scale)) return decimalErr(NumError.InvalidScale);
+  const target = scaleNumber(scale);
+  if (target === null) return decimalErr(NumError.InvalidScale);
   const coefficient = roundScaled(
     a.coef * b.coef,
     pow10(a.scale + b.scale),
-    scale,
+    target,
     mode,
   );
-  return roundedDecimal(coefficient, scale);
+  return roundedDecimal(coefficient, target);
 }
 
 export function decimalDivRound(
   a: Decimal,
   b: Decimal,
-  scale: number,
+  scale: bigint | number,
   mode: Rounding,
 ): Res<Decimal, NumError> {
-  if (!validScale(scale)) return decimalErr(NumError.InvalidScale);
+  const target = scaleNumber(scale);
+  if (target === null) return decimalErr(NumError.InvalidScale);
   if (b.coef === 0n) return decimalErr(NumError.DivisionByZero);
   const coefficient = roundScaled(
     a.coef * pow10(b.scale),
     b.coef * pow10(a.scale),
-    scale,
+    target,
     mode,
   );
-  return roundedDecimal(coefficient, scale);
+  return roundedDecimal(coefficient, target);
 }
 
 export function decimalParse(text: string): Opt<Decimal> {

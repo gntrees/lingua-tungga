@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from .num import NumError, Rounding
 from .option import None_, Opt, Some
@@ -18,7 +18,7 @@ _I128_MAG_MAX_NEG = 1 << 127
 _I64_MIN = -(1 << 63)
 _I64_MAX = (1 << 63) - 1
 
-_POW10 = tuple(10**i for i in range(_SCALE_MAX + 1))
+_POW10: tuple[int, ...] = tuple(10**i for i in range(_SCALE_MAX + 1))
 _DECIMAL_RE = re.compile(r"([+-]?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?")
 _ROUNDING_TAGS = ("HalfEven", "HalfUp", "Trunc", "Floor", "Ceil")
 
@@ -30,7 +30,7 @@ def _fits_i128(value: int) -> bool:
 def _pow10(exponent: int) -> int:
     if 0 <= exponent <= _SCALE_MAX:
         return _POW10[exponent]
-    return 10**exponent
+    return int(10**exponent)
 
 
 @dataclass(frozen=True)
@@ -398,7 +398,7 @@ def decimal_parse(text: str) -> Opt[Decimal]:
 def decimal_parse_raw(text: str) -> Decimal | None:
     parsed = decimal_parse(text)
     if parsed.tag == "some":
-        return parsed.values[0]
+        return cast(Decimal, parsed.values[0])
     return None
 
 
