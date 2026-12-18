@@ -162,7 +162,7 @@ fn initializes_and_hovers_a_binding() {
 
 #[test]
 fn position_features_work_inside_a_package() {
-    let text = "package demo {\n  export fn first(n: Int) -> Int { n + 2 }\n\n  export fn second(n: Int) -> Int {\n    n + 1\n  }\n}\n";
+    let text = "package demo {\n  export fn first(n: Int) -> Result<Int, NumError> { n + 2 }\n\n  export fn second(n: Int) -> Result<Int, NumError> {\n    n + 1\n  }\n}\n";
     let use_line = text
         .lines()
         .position(|line| line.contains("n + 1"))
@@ -257,7 +257,7 @@ fn position_features_work_inside_a_package() {
 
 #[test]
 fn references_work_from_a_local_declaration() {
-    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    total\n  }\n}\n";
+    let text = "package demo {\n  export fn f(n: Int) -> Result<Int, NumError> {\n    let total = n + 1\n    total\n  }\n}\n";
     let line = text
         .lines()
         .position(|line| line.contains("let total"))
@@ -283,7 +283,7 @@ fn references_work_from_a_local_declaration() {
 
 #[test]
 fn references_prefer_an_unused_local_over_a_top_level_name() {
-    let text = "package demo {\n  export let total = 99\n\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    n\n  }\n}\n";
+    let text = "package demo {\n  export let total = 99\n\n  export fn f(n: Int) -> Result<Int, NumError> {\n    let total = n + 1\n    Ok(n)\n  }\n}\n";
     let line = text
         .lines()
         .position(|line| line.trim_start().starts_with("let total"))
@@ -332,10 +332,10 @@ fn imports_resolve_against_the_filesystem() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Result<Int, NumError> { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let responses = open(
@@ -344,7 +344,7 @@ fn imports_resolve_against_the_filesystem() {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
                 "textDocument": {"uri": file_uri(&main)},
-                "position": {"line": 3, "character": 38}
+                "position": {"line": 3, "character": 51}
             }}),
         ],
     );
@@ -361,7 +361,7 @@ fn imports_resolve_against_the_filesystem() {
 #[cfg_attr(windows, ignore = "module path mapping on windows-latest")]
 #[test]
 fn highlights_every_occurrence_of_a_binding() {
-    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + n\n    total\n  }\n}\n";
+    let text = "package demo {\n  export fn f(n: Int) -> Result<Int, NumError> {\n    let total = n + n\n    total\n  }\n}\n";
     let responses = open(
         "file:///tmp/demo.lt",
         text,
@@ -382,7 +382,7 @@ fn highlights_every_occurrence_of_a_binding() {
 
 #[test]
 fn formats_through_the_server() {
-    let text = "package demo {\n  export fn f( n:Int ) -> Int { n+1 }\n}\n";
+    let text = "package demo {\n  export fn f( n:Int ) -> Result<Int, NumError> { n+1 }\n}\n";
     let responses = open(
         "file:///tmp/demo.lt",
         text,
@@ -401,7 +401,7 @@ fn formats_through_the_server() {
 
 #[test]
 fn completes_signs_and_references_within_a_file() {
-    let text = "package demo {\n  export fn add(a: Int, b: Int) -> Int { a + b }\n  export fn run(n: Int) -> Int {\n    let total = add(n, 1)\n    total + n\n  }\n}\n";
+    let text = "package demo {\n  export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }\n  export fn run(n: Int) -> Result<Int, NumError> {\n    let total = add(n, 1)\n    total + n\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let call_line = lines
         .iter()
@@ -514,10 +514,10 @@ fn renames_a_function_in_every_file_that_uses_it() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Result<Int, NumError> {\n    double(n) + double(1)\n  }\n}\n";
     std::fs::write(&main, text).unwrap();
     let call_line = text
         .lines()
@@ -573,7 +573,7 @@ fn renames_a_function_in_every_file_that_uses_it() {
 
 #[test]
 fn rename_stops_at_a_shadowing_lambda_parameter() {
-    let text = "package demo {\n  export fn outer(n: Int) -> Int {\n    let bump = fn(n: Int) => n + 1\n    bump(n)\n  }\n}\n";
+    let text = "package demo {\n  export fn outer(n: Int) -> Result<Int, NumError> {\n    let bump = fn(n: Int) => n + 1\n    bump(n)\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let lambda_line = lines
         .iter()
@@ -669,10 +669,10 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n  export fn triple(n: Int) -> Result<Int, NumError> { n * 3 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Result<Int, NumError> { triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let diagnostic = json!({
@@ -711,7 +711,7 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
 
 #[test]
 fn renames_a_struct_field_without_touching_another_struct() {
-    let text = "package demo {\n  export struct Point {\n    x: Int\n    y: Int\n  }\n\n  export struct Size {\n    x: Int\n  }\n\n  export fn sum(p: Point, q: Point) -> Int {\n    p.x + q.x\n  }\n\n  export fn width(s: Size) -> Int {\n    s.x\n  }\n}\n";
+    let text = "package demo {\n  export struct Point {\n    x: Int\n    y: Int\n  }\n\n  export struct Size {\n    x: Int\n  }\n\n  export fn sum(p: Point, q: Point) -> Result<Int, NumError> {\n    p.x + q.x\n  }\n\n  export fn width(s: Size) -> Int {\n    s.x\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let use_line = lines
         .iter()
@@ -784,10 +784,10 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib as l { double }\n\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
+    let text = "package main {\n  import lib as l { double }\n\n  export fn run(n: Int) -> Result<Int, NumError> { l.double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
 
@@ -836,7 +836,7 @@ fn quick_fix_removes_an_unused_import() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
@@ -877,7 +877,7 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
@@ -924,7 +924,7 @@ fn unused_import_fix_keeps_an_unresolved_group_sibling() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
@@ -1005,7 +1005,7 @@ fn a_request_reads_the_analysis_of_its_own_document() {
 
 #[test]
 fn positions_count_utf16_code_units() {
-    let text = "package demo {\n  export fn pick(name: Str) -> Int {\n    \"😀\".len() + name.len()\n  }\n}\n";
+    let text = "package demo {\n  export fn pick(name: Str) -> Result<Int, NumError> {\n    \"😀\".len() + name.len()\n  }\n}\n";
     let use_line = 2usize;
     let line = text.lines().nth(use_line).unwrap();
     let byte_index = line.find("name").unwrap();
@@ -1067,11 +1067,11 @@ fn percent_encoded_uris_resolve_to_real_paths() {
     let lib = project.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n}\n",
     )
     .unwrap();
     let main = project.join("main.lt");
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Result<Int, NumError> { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let call_line = text
@@ -1105,11 +1105,11 @@ fn code_actions_target_the_package_at_the_diagnostic() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n  export fn triple(n: Int) -> Result<Int, NumError> { n * 3 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package a {\n  import lib { double }\n\n  export fn fa(n: Int) -> Int { double(n) }\n}\n\npackage b {\n  import lib { triple }\n\n  export fn fb(n: Int) -> Int { n }\n}\n";
+    let text = "package a {\n  import lib { double }\n\n  export fn fa(n: Int) -> Result<Int, NumError> { double(n) }\n}\n\npackage b {\n  import lib { triple }\n\n  export fn fb(n: Int) -> Int { n }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let diagnostic = json!({
@@ -1165,11 +1165,11 @@ fn renaming_an_alias_stays_inside_its_package() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "package lib {\n  export fn double(n: Int) -> Result<Int, NumError> { n * 2 }\n  export fn triple(n: Int) -> Result<Int, NumError> { n * 3 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package a {\n  import lib as l { double }\n\n  export fn fa(n: Int) -> Int { l.double(n) }\n}\n\npackage b {\n  import lib as l { triple }\n\n  export fn fb(n: Int) -> Int { l.triple(n) }\n}\n";
+    let text = "package a {\n  import lib as l { double }\n\n  export fn fa(n: Int) -> Result<Int, NumError> { l.double(n) }\n}\n\npackage b {\n  import lib as l { triple }\n\n  export fn fb(n: Int) -> Result<Int, NumError> { l.triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let line = text
@@ -1204,7 +1204,7 @@ fn renaming_an_alias_stays_inside_its_package() {
 
 #[test]
 fn highlights_and_references_use_the_declaration_name() {
-    let text = "package demo {\n  export fn double(n: Int) -> Int {\n    n * 2\n  }\n\n  export fn run() -> Int {\n    double(2)\n  }\n}\n";
+    let text = "package demo {\n  export fn double(n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n  export fn run() -> Result<Int, NumError> {\n    double(2)\n  }\n}\n";
     let call_line = text
         .lines()
         .position(|line| line.contains("double(2)"))

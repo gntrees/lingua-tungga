@@ -418,7 +418,10 @@ fn rust_plain_api_lowering_compiles() {
   api fn has(x: Option<Int>) -> Bool { x.is_some() }
   api fn next(x: Option<Int>) -> Option<Int> {
     let y = x?
-    Some(y + 1)
+    match y + 1 {
+      Ok(n) => Some(n)
+      Err(_) => None
+    }
   }
 }
 "#,
@@ -448,7 +451,7 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
     let entry = dir.join("only.lt");
     std::fs::write(
         &entry,
-        "package only_fn {\n  api fn add(a: Int, b: Int) -> Int { a + b }\n}\n",
+        "package only_fn {\n  api fn add(a: Int, b: Int) -> Int {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");

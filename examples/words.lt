@@ -6,7 +6,10 @@ package words {
     for word in words_of(text) {
       let current = counts.get(word)
       let next = match current {
-        Some(n) => n + 1
+        Some(n) => match n + 1 {
+          Ok(value) => value
+          Err(_) => n
+        }
         None => 1
       }
       counts = counts.insert(word, next)
@@ -23,7 +26,10 @@ package words {
 
   export fn ranked(text: Str) -> List<Pair<Str, Int>> {
     // Ties keep the dict's order; `sort_by` is stable.
-    count(text).entries().sort_by(fn(entry) => 0 - entry.second)
+    count(text).entries().sort_by(fn(entry) => match 0 - entry.second {
+      Ok(value) => value
+      Err(_) => 0
+    })
   }
 
   export fn report(text: Str, limit: Int) -> Str {
@@ -34,7 +40,10 @@ package words {
         break
       }
       fields = fields.insert(entry.first, Value.Int(entry.second))
-      taken = taken + 1
+      taken = match taken + 1 {
+        Ok(value) => value
+        Err(_) => taken
+      }
     }
     json.stringify(Value.Object(fields))
   }

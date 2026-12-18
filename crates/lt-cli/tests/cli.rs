@@ -285,7 +285,7 @@ fn test_command_emits_vitest_files() {
         &entry,
         r#"package suite {
 
-export fn add(a: Int, b: Int) -> Int { a + b }
+export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }
 
 test "adds" {
   expect.eq(add(1, 2), 3)
@@ -473,7 +473,7 @@ fn test_command_emits_pytest_files_for_python() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "package suite {\n  export fn add(a: Int, b: Int) -> Int { a + b }\n\n  test \"adds\" {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "package suite {\n  export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }\n\n  test \"adds\" {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
     )
     .unwrap();
 
@@ -539,7 +539,7 @@ fn test_command_emits_go_test_files() {
     let entry = dir.join("suite.lt");
     std::fs::write(
         &entry,
-        "package suite {\n  export fn add(a: Int, b: Int) -> Int { a + b }\n\n  test \"adds\" {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
+        "package suite {\n  export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }\n\n  test \"adds\" {\n    expect.eq(add(1, 2), 3)\n  }\n}\n",
     )
     .unwrap();
 
@@ -605,12 +605,12 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
     std::fs::create_dir_all(&src).unwrap();
     std::fs::write(
         src.join("util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+        "package util {\n  export fn twice(x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
     )
     .unwrap();
     std::fs::write(
         src.join("app.lt"),
-        "import util { twice }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Int { twice(x) }\n  export fn keep(p: Post) -> Post { p }\n}\n",
+        "import util { twice }\nimport post { Post } \"https://raw.githubusercontent.com/acme/blog/v1.2.0/src/post.lt\"\n\npackage app {\n  export fn run(x: Int) -> Result<Int, NumError> { twice(x) }\n  export fn keep(p: Post) -> Post { p }\n}\n",
     )
     .unwrap();
 
@@ -672,7 +672,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     std::fs::write(util.join("lt.toml"), "[dependencies]\n").unwrap();
     std::fs::write(
         util.join("util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+        "package util {\n  export fn twice(x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
     )
     .unwrap();
     std::fs::write(
@@ -682,7 +682,7 @@ fn build_is_read_only_and_update_writes_the_lock() {
     .unwrap();
     std::fs::write(
         app.join("app.lt"),
-        "package app {\n  import util { twice } from \"util\"\n  export fn run(x: Int) -> Int { twice(x) }\n}\n",
+        "package app {\n  import util { twice } from \"util\"\n  export fn run(x: Int) -> Result<Int, NumError> { twice(x) }\n}\n",
     )
     .unwrap();
 
@@ -1055,12 +1055,12 @@ fn migrate_keeps_multi_package_files_by_default() {
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(
         dir.join("src/util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+        "package util {\n  export fn twice(x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
     )
     .unwrap();
     std::fs::write(
         dir.join("src/multi.lt"),
-        "import util { twice }\n\npackage alpha {\n  export fn a() -> Int { twice(1) }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n",
+        "import util { twice }\n\npackage alpha {\n  export fn a() -> Result<Int, NumError> { twice(1) }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n",
     )
     .unwrap();
 
@@ -1143,7 +1143,7 @@ fn native_targets_reject_duplicate_package_names_across_dependencies() {
     .unwrap();
     std::fs::write(
         dir.join("src/app.lt"),
-        "package app {\n  import util as ua from \"a\"\n  import util as ub from \"b\"\n\n  export fn f() -> Int { ua.make() + ub.make() }\n}\n",
+        "package app {\n  import util as ua from \"a\"\n  import util as ub from \"b\"\n\n  export fn f() -> Result<Int, NumError> { ua.make() + ub.make() }\n}\n",
     )
     .unwrap();
     for target in ["c", "rs"] {
