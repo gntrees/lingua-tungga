@@ -53,29 +53,29 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 }
 
 const USER: &str = r#"
-package user {
+user :: package {
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   role: Role
 }
 
-export fn greet(u: User) -> Str {
+export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Result<Int, NumError> {
+export older :: (u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -83,7 +83,7 @@ export fn label(u: User) -> Str {
   }
 }
 
-export fn anonymous() -> User {
+export anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Admin)
 }
 
@@ -151,25 +151,25 @@ fn imports_between_modules_use_go_import_paths() {
 }
 
 const VALIDATOR: &str = r#"
-package validator {
-  import user { User }
+validator :: package {
+  user { User } :: import
 
-export fn check(u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Str> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export fn describe(u: User) -> Str {
+export describe :: (u: User) -> Str {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export fn all(users: List<User>) -> List<Result<User, Str>> {
-  users.map(fn(u) => check(u))
+export all :: (users: List<User>) -> List<Result<User, Str>> {
+  users.map((u) => check(u))
 }
 
 }
@@ -178,22 +178,22 @@ export fn all(users: List<User>) -> List<Result<User, Str>> {
 #[test]
 fn option_and_result_use_variants() {
     let src = r#"
-package main {
+main :: package {
 
-fn go(value: Option<Int>) -> Option<Int> {
-  let inner = value?
+go :: (value: Option<Int>) -> Option<Int> {
+  inner :: value?
   Some(inner)
 }
 
-fn parse(text: Str) -> Result<Int, Str> {
+parse :: (text: Str) -> Result<Int, Str> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("bad number")
   }
 }
 
-fn run() -> Result<Int, Str> {
-  let number = parse("42")?
+run :: () -> Result<Int, Str> {
+  number :: parse("42")?
   Ok(number)
 }
 
@@ -208,14 +208,14 @@ fn run() -> Result<Int, Str> {
 #[test]
 fn lambdas_carry_parameter_and_result_types() {
     let src = r#"
-package main {
+main :: package {
 
-fn total(xs: List<Int>) -> Int {
-  xs.fold(0, fn(acc, x) => x)
+total :: (xs: List<Int>) -> Int {
+  xs.fold(0, (acc, x) => x)
 }
 
-fn doubled(xs: List<Int>) -> List<Int> {
-  xs.map(fn(x) => x)
+doubled :: (xs: List<Int>) -> List<Int> {
+  xs.map((x) => x)
 }
 
 }
@@ -231,11 +231,11 @@ fn doubled(xs: List<Int>) -> List<Int> {
 #[test]
 fn tests_become_go_test_functions() {
     let src = r#"
-package suite {
+suite :: package {
 
-export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }
+export add :: (a: Int, b: Int) -> Result<Int, NumError> { a + b }
 
-test "adds" {
+adds :: test {
   expect.eq(add(1, 2), 3)
 }
 
@@ -277,9 +277,9 @@ fn emission_is_deterministic() {
 #[test]
 fn to_string_uses_the_display_runtime() {
     let src = r#"
-package a {
+a :: package {
 
-fn f(x: Int) -> Str {
+f :: (x: Int) -> Str {
   x.to_string()
 }
 
@@ -293,18 +293,18 @@ fn f(x: Int) -> Str {
 }
 
 const GENERIC_ENUM: &str = r#"
-package a {
+a :: package {
 
-export enum MaybeBox<T> {
+export MaybeBox<T> :: enum {
   Empty
   Value(T)
 }
 
-fn make() -> MaybeBox<Int> {
+make :: () -> MaybeBox<Int> {
   MaybeBox.Value(7)
 }
 
-fn unwrap(value: MaybeBox<Int>) -> Int {
+unwrap :: (value: MaybeBox<Int>) -> Int {
   match value {
     MaybeBox.Empty => 0
     MaybeBox.Value(n) => n
@@ -335,14 +335,14 @@ fn generic_enum_constructors_declare_type_parameters() {
 #[test]
 fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
     let body = r#"
-package a {
+a :: package {
 
-export enum Color {
+export Color :: enum {
   Red
   Green
 }
 
-export fn pick(c: Color) -> Int {
+export pick :: (c: Color) -> Int {
   match c {
     Red => 1
     other => 2
@@ -363,13 +363,13 @@ export fn pick(c: Color) -> Int {
 #[test]
 fn a_named_catch_all_arm_over_a_struct_binds_the_value_directly() {
     let body = r#"
-package a {
+a :: package {
 
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn pick(p: Point) -> Int {
+export pick :: (p: Point) -> Int {
   match p {
     Point { x } => x
     other => 0
@@ -390,14 +390,14 @@ export fn pick(p: Point) -> Int {
 #[test]
 fn an_inferred_lambda_takes_the_concrete_parameter_type() {
     let body = r#"
-package a {
+a :: package {
 
-export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export fn main() -> Int {
-  apply(fn(v) => v, 1)
+export main :: () -> Int {
+  apply((v) => v, 1)
 }
 
 }
@@ -413,19 +413,19 @@ export fn main() -> Int {
 #[test]
 fn a_struct_payload_is_cast_before_its_fields_are_read() {
     let body = r#"
-package a {
+a :: package {
 
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-export enum Maybe {
+export Maybe :: enum {
   At(Point)
   Nowhere
 }
 
-export fn f(m: Maybe) -> Int {
+export f :: (m: Maybe) -> Int {
   match m {
     At(Point { x }) => x
     Nowhere => 0
@@ -445,17 +445,17 @@ export fn f(m: Maybe) -> Int {
 #[test]
 fn a_named_function_used_as_a_value_keeps_its_exported_name() {
     let body = r#"
-package a {
+a :: package {
 
-export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export fn inc(v: Int) -> Int {
+export inc :: (v: Int) -> Int {
   v
 }
 
-export fn main() -> Int {
+export main :: () -> Int {
   apply(inc, 1)
 }
 
@@ -472,21 +472,21 @@ export fn main() -> Int {
 #[test]
 fn a_local_ordering_is_not_the_prelude_ordering() {
     let body = r#"
-package a {
+a :: package {
 
-export enum Ordering {
+export Ordering :: enum {
   Low
   High
 }
 
-export fn rank(o: Ordering) -> Int {
+export rank :: (o: Ordering) -> Int {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export fn compare(a: Int, b: Int) -> Int {
+export compare :: (a: Int, b: Int) -> Int {
   match ord.cmp(a, b) {
     Ordering.Less => -1
     Ordering.Equal => 0
@@ -513,32 +513,32 @@ export fn compare(a: Int, b: Int) -> Int {
 #[test]
 fn a_package_binding_of_function_type_is_called_through_its_module() {
     let lib = r#"
-package s12lib {
+s12lib :: package {
 
-export fn inc(v: Int) -> Int {
+export inc :: (v: Int) -> Int {
   v
 }
 
-export let bump: fn(Int) -> Int = inc
+export BUMP: (Int) -> Int :: inc
 
 }
 "#;
     let app = r#"
-package app {
-  import s12lib
+app :: package {
+  s12lib :: import
 
-export fn run() -> Int {
-  s12lib.bump(1)
+export run :: () -> Int {
+  s12lib.BUMP(1)
 }
 
 }
 "#;
     let files = emit(&[("s12lib.lt", lib), ("app.lt", app)], "app.lt", false);
     let module = find(&files, "gen/app/app.go");
-    assert!(module.contains("m1.Lt_S12libBump(int64(1))"), "{module}");
+    assert!(module.contains("m1.Bump(int64(1))"), "{module}");
     let library = find(&files, "gen/s12lib/s12lib.go");
     assert!(
-        library.contains("var Lt_S12libBump func(int64) int64 = Lt_S12libInc"),
+        library.contains("var Bump func(int64) int64 = Lt_S12libInc"),
         "{library}"
     );
 }
@@ -547,13 +547,13 @@ export fn run() -> Int {
 #[should_panic(expected = "not exhaustive")]
 fn a_guarded_irrefutable_arm_keeps_the_match_fallback() {
     let src = r#"
-package a {
+a :: package {
 
-struct P {
+P :: struct {
   x: Int
 }
 
-fn f(p: P) -> Int {
+f :: (p: P) -> Int {
   match p {
     P { x } if x > 0 => x
   }
@@ -568,13 +568,13 @@ fn f(p: P) -> Int {
 #[test]
 fn a_shadowed_binding_is_tracked_per_scope() {
     let outer_unused = r#"
-package a {
+a :: package {
 
-export fn f(c: Bool) -> Int {
-  let x = 1
+export f :: (c: Bool) -> Int {
+  x :: 1
   if c {
-    let x = 2
-    let y = x
+    x :: 2
+    y :: x
     y
   } else {
     0
@@ -596,13 +596,13 @@ export fn f(c: Bool) -> Int {
     );
 
     let inner_unused = r#"
-package a {
+a :: package {
 
-export fn f(c: Bool) -> Int {
-  let x = 1
+export f :: (c: Bool) -> Int {
+  x :: 1
   if c {
-    let x = 2
-    let y = 1
+    x :: 2
+    y :: 1
     y
   } else {
     0
@@ -624,10 +624,10 @@ export fn f(c: Bool) -> Int {
 #[test]
 fn locals_do_not_shadow_the_runtime_or_a_type() {
     let runtime = r#"
-package a {
+a :: package {
 
-export fn f() -> Option<Int> {
-  let lt = 3
+export f :: () -> Option<Int> {
+  lt :: 3
   Some(1)
 }
 
@@ -639,15 +639,15 @@ export fn f() -> Option<Int> {
     assert!(module.contains("lt.Some(int64(1))"), "{module}");
 
     let type_name = r#"
-package a {
+a :: package {
 
-struct Price {
+Price :: struct {
   value: Int
 }
 
-export fn f() -> Int {
-  let _price = Price(value: 1)
-  let xs: Price[1] = [_price]
+export f :: () -> Int {
+  _price :: Price(value: 1)
+  xs: Price[1] :: [_price]
   xs.len()
 }
 
@@ -662,13 +662,13 @@ export fn f() -> Int {
 #[test]
 fn a_user_init_is_not_go_special_init() {
     let src = r#"
-package a {
+a :: package {
 
-fn init(x: Int) -> Int {
+init :: (x: Int) -> Int {
   x
 }
 
-export fn run() -> Int {
+export run :: () -> Int {
   init(1)
 }
 
@@ -683,13 +683,13 @@ export fn run() -> Int {
 #[test]
 fn a_field_named_after_a_generated_method_is_renamed() {
     let src = r#"
-package a {
+a :: package {
 
-struct S {
+S :: struct {
   lt_eq: Int
 }
 
-export fn f() -> Int {
+export f :: () -> Int {
   1
 }
 
@@ -707,13 +707,13 @@ export fn f() -> Int {
 #[test]
 fn public_struct_names_use_the_exported_spelling() {
     let src = r#"
-package a {
+a :: package {
 
-api struct Foo_Bar {
+api Foo_Bar :: struct {
   x: Int
 }
 
-api fn make() -> Foo_Bar {
+api make :: () -> Foo_Bar {
   Foo_Bar(x: 1)
 }
 
@@ -735,9 +735,9 @@ api fn make() -> Foo_Bar {
 #[test]
 fn a_package_named_main_is_a_library() {
     let src = r#"
-package main {
+main :: package {
 
-export fn f() -> Int {
+export f :: () -> Int {
   1
 }
 
@@ -751,17 +751,17 @@ export fn f() -> Int {
 #[test]
 fn usage_names_private_helpers_through_a_bridge() {
     let src = r#"
-package a {
+a :: package {
 
-fn helper(x: Int) -> Int {
+helper :: (x: Int) -> Int {
   x
 }
 
-export fn run() -> Int {
+export run :: () -> Int {
   1
 }
 
-test "call helper" {
+call_helper :: test {
   expect.eq(helper(1), 1)
 }
 
@@ -792,9 +792,9 @@ test "call helper" {
 #[test]
 fn usage_does_not_import_a_module_it_never_mentions() {
     let src = r#"
-package a {
+a :: package {
 
-test "constant" {
+constant :: test {
   expect.eq(1, 1)
 }
 
@@ -815,31 +815,31 @@ test "constant" {
 #[test]
 fn usage_calls_api_declarations_by_their_public_name() {
     let src = r#"
-package a {
+a :: package {
 
-api struct Price {
+api Price :: struct {
   amount: Int
   currency: Str
 }
 
-api enum Mode {
+api Mode :: enum {
   Exact
   Up(Int)
 }
 
-export api fn bump(p: Price, step: Int) -> Price {
+export api bump :: (p: Price, step: Int) -> Price {
   Price(amount: p.amount, currency: p.currency)
 }
 
-export api fn rank(r: Mode) -> Int {
+export api rank :: (r: Mode) -> Int {
   match r {
     Mode.Exact => 0
     Mode.Up(n) => n
   }
 }
 
-test "bumps and ranks" {
-  let p = Price(amount: 1, currency: "IDR")
+bumps_and_ranks :: test {
+  p :: Price(amount: 1, currency: "IDR")
   expect.eq(bump(p, 2).amount, 1)
   expect.eq(rank(Mode.Up(2)), 2)
   expect.eq(rank(Mode.Exact), 0)
@@ -871,28 +871,28 @@ test "bumps and ranks" {
 #[test]
 fn usage_writes_api_option_values_in_the_plain_shape() {
     let src = r#"
-package a {
+a :: package {
 
-export api fn present(value: Option<Int>) -> Bool {
+export api present :: (value: Option<Int>) -> Bool {
   match value {
     None => false
     Some(_) => true
   }
 }
 
-test "keeps none" {
+keeps_none :: test {
   expect.eq(present(None), false)
 }
 
-test "keeps some" {
+keeps_some :: test {
   expect.eq(present(Some(1)), true)
 }
 
-export api fn some() -> Option<Int> {
+export api some :: () -> Option<Int> {
   Some(1)
 }
 
-test "matches a returned option" {
+matches_a_returned_option :: test {
   match some() {
     None => expect.true(false)
     Some(_) => expect.true(true)
@@ -923,4 +923,311 @@ test "matches a returned option" {
         usage.contents
     );
     assert!(!usage.contents.contains("Impl"), "{}", usage.contents);
+}
+
+#[test]
+fn upper_snake_bindings_map_to_pascal_and_camel_case() {
+    let lib = r#"
+money :: package {
+  export MAX_AMOUNT :: 1_000_000
+  LIMIT :: 42
+
+  export read :: () -> Int {
+    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
+  }
+}
+"#;
+    let app = r#"
+app :: package {
+  money :: import
+
+  export total :: () -> Int {
+    money.MAX_AMOUNT
+  }
+}
+"#;
+    let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt", false);
+    let money = find(&files, "gen/money/money.go");
+    assert!(
+        money.contains("var MaxAmount int64 = int64(1000000)"),
+        "{money}"
+    );
+    assert!(money.contains("var limit int64 = int64(42)"), "{money}");
+    assert!(!money.contains("MAXAMOUNT"), "{money}");
+    assert!(money.contains("if MaxAmount == limit {"), "{money}");
+    let app = find(&files, "gen/app/app.go");
+    assert!(app.contains("return m1.MaxAmount"), "{app}");
+}
+
+#[test]
+fn freed_keywords_remain_valid_go_identifiers() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    let: Int
+    class: Int
+    static: Int
+    self: Int
+  }
+
+  fn :: (mut: Int) -> Int { mut }
+
+  export run :: (class: Int, self: Int) -> Int {
+    let :: if class == self { class } else { self }
+    if S(let: let, class: class, static: let, self: self).let == fn(1) {
+      S(let: let, class: class, static: let, self: self).let
+    } else {
+      fn(1)
+    }
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt", false);
+    let module = find(&files, "gen/keywords/keywords.go");
+    assert!(
+        module.contains("func Lt_KeywordsRun(class int64, self_ int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("if class == self_ {"), "{module}");
+    assert!(module.contains("NewS(let, class, let, self_)"), "{module}");
+    assert!(module.contains("func fn(mut int64) int64"), "{module}");
+    assert!(module.contains("Let:"), "{module}");
+    assert!(module.contains("Self:"), "{module}");
+}
+
+#[test]
+fn locals_and_parameters_escape_package_binding_targets() {
+    let src = r#"
+money :: package {
+  MAX_AMOUNT :: 1_000_000
+
+  export compute :: (max_amount: Int) -> Int {
+    before :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
+    max_amount :: 42
+    after :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
+    if before == after { before } else { after }
+  }
+
+  export lambdas :: (xs: List<Int>) -> Int {
+    xs.fold(0, (acc, max_amount) => if acc == max_amount { acc } else { max_amount })
+  }
+
+  export loops :: (xs: List<Int>) -> Int {
+    total := 0
+    for max_amount in xs {
+      total = if max_amount == MAX_AMOUNT { max_amount } else { total }
+    }
+    total
+  }
+
+  export matches :: (value: Option<Int>) -> Int {
+    match value {
+      Some(max_amount) => if max_amount == MAX_AMOUNT { max_amount } else { 0 }
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("money.lt", src)], "money.lt", false);
+    let module = find(&files, "gen/money/money.go");
+    assert!(
+        module.contains("var maxAmount int64 = int64(1000000)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_MoneyCompute(maxAmount_ int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("if maxAmount == maxAmount_ {"), "{module}");
+    assert!(module.contains("before := __if1"), "{module}");
+    assert!(module.contains("maxAmount__2 := int64(42)"), "{module}");
+    assert!(module.contains("if maxAmount == maxAmount__2 {"), "{module}");
+    assert!(module.contains("after := __if2"), "{module}");
+    assert!(
+        module.contains("func(acc int64, maxAmount_ int64) int64"),
+        "{module}"
+    );
+    assert!(
+        module.contains("for _, maxAmount_ := range lt.Copy(xs)"),
+        "{module}"
+    );
+    assert!(module.contains("maxAmount_ := __match"), "{module}");
+}
+
+#[test]
+fn self_and_reserved_word_binding_targets_are_escaped() {
+    let src = r#"
+self_pkg :: package {
+  SELF :: 5
+  TYPE :: 6
+
+  export from_param :: (self: Int, type: Int) -> Int {
+    if SELF == TYPE {
+      if self == type { self } else { type }
+    } else {
+      SELF
+    }
+  }
+
+  export from_local :: () -> Int {
+    self :: 7
+    type :: 8
+    if SELF == TYPE {
+      if self == type { self } else { type }
+    } else {
+      SELF
+    }
+  }
+
+  export lambdas :: (xs: List<Int>) -> Int {
+    xs.fold(0, (acc, self) => if acc == SELF { self } else { SELF })
+  }
+
+  export matches :: (value: Option<Int>) -> Int {
+    match value {
+      Some(self) => if self == SELF { self } else { SELF }
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("self_pkg.lt", src)], "self_pkg.lt", false);
+    let module = find(&files, "gen/self_pkg/self_pkg.go");
+    assert!(module.contains("var self_ int64 = int64(5)"), "{module}");
+    assert!(module.contains("var type_ int64 = int64(6)"), "{module}");
+    assert!(
+        module.contains("func Lt_SelfPkgFromParam(self__ int64, type__ int64) int64"),
+        "{module}"
+    );
+    assert!(
+        module.contains("if self_ == type_ {")
+            && module.contains("if self__ == type__ {")
+            && module.contains("return type__"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_SelfPkgFromLocal() int64"),
+        "{module}"
+    );
+    assert!(module.contains("self__ := int64(7)"), "{module}");
+    assert!(module.contains("type__ := int64(8)"), "{module}");
+    assert!(
+        module.contains("func(acc int64, self__ int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("self__ := __match"), "{module}");
+}
+
+#[test]
+fn package_binding_targets_are_reserved_in_emitted_tests() {
+    let src = r#"
+suite :: package {
+  MAX_AMOUNT :: 1_000_000
+  SELF :: 1
+
+  export combine :: (max_amount: Int, self: Int) -> Int {
+    if MAX_AMOUNT == SELF {
+      if max_amount == self { max_amount } else { self }
+    } else {
+      MAX_AMOUNT
+    }
+  }
+
+  uses_bindings :: test {
+    max_amount :: 5
+    self :: 7
+    expect.eq(
+      combine(max_amount, self),
+      if MAX_AMOUNT == SELF {
+        if max_amount == self { max_amount } else { self }
+      } else {
+        MAX_AMOUNT
+      },
+    )
+  }
+}
+"#;
+    let files = emit(&[("suite.lt", src)], "suite.lt", true);
+    let module = find(&files, "gen/suite/suite.go");
+    assert!(
+        module.contains("func Lt_SuiteCombine(maxAmount_ int64, self__ int64) int64"),
+        "{module}"
+    );
+    let tests = find(&files, "gen/suite/suite_test.go");
+    assert!(
+        tests.contains("func TestUsesBindings(t *testing.T)"),
+        "{tests}"
+    );
+    assert!(tests.contains("maxAmount_ := int64(5)"), "{tests}");
+    assert!(tests.contains("self__ := int64(7)"), "{tests}");
+    assert!(
+        tests.contains("Lt_SuiteCombine(maxAmount_, self__)"),
+        "{tests}"
+    );
+    assert!(
+        tests.contains("if maxAmount == self_ {")
+            && tests.contains("if maxAmount_ == self__ {"),
+        "{tests}"
+    );
+}
+
+#[test]
+fn emitted_binding_collision_package_compiles_and_tests_with_go() {
+    let src = r#"
+suite :: package {
+  MAX_AMOUNT :: 1_000_000
+  SELF :: 1
+
+  export combine :: (max_amount: Int, self: Int) -> Int {
+    before :: if MAX_AMOUNT == self { MAX_AMOUNT } else { self }
+    max_amount :: 42
+    self :: 7
+    if before == self { SELF } else { max_amount }
+  }
+
+  uses_bindings :: test {
+    max_amount :: 5
+    self :: 8
+    expect.eq(combine(max_amount, self), 42)
+  }
+}
+"#;
+    let files = emit(&[("suite.lt", src)], "suite.lt", true);
+    let unique = format!(
+        "lt-emit-go-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let root = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&root).unwrap();
+    for file in &files {
+        let path = root.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, &file.contents).unwrap();
+    }
+    if std::process::Command::new("go")
+        .arg("version")
+        .output()
+        .is_err()
+    {
+        let _ = std::fs::remove_dir_all(&root);
+        return;
+    }
+    let output = std::process::Command::new("go")
+        .current_dir(&root)
+        .args(["test", "./gen/suite"])
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&root);
+    assert!(
+        output.status.success(),
+        "go test failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
 }
