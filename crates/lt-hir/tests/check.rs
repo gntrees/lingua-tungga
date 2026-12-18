@@ -1810,6 +1810,20 @@ api struct Node {
 }
 
 #[test]
+fn api_recursion_through_generic_argument_is_rejected() {
+    let body = r#"
+api struct Box<T> {
+  value: T
+}
+
+api struct Node {
+  box: Box<Node>
+}
+"#;
+    assert_has(&one("shop", body), "shop.lt", "is recursive");
+}
+
+#[test]
 fn api_does_not_apply_to_bindings() {
     let body = "api let limit = 10\n";
     assert_has(&one("shop", body), "shop.lt", "does not apply to bindings");

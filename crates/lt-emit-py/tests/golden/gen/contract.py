@@ -4,4 +4,6 @@ from __future__ import annotations
 from lt_runtime import Opt as Opt
 from lt_runtime import Some as some, None_ as none
 
-__all__ = ["Opt", "some", "none"]
+from lt_runtime import with_desc as with_desc
+
+__all__ = ["Opt", "some", "none", "with_desc"]

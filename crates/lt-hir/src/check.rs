@@ -279,9 +279,12 @@ impl ApiCheck<'_, '_> {
 
 fn collect_api_refs(ty: &Ty, api_types: &HashSet<TypeName>, out: &mut Vec<TypeName>) {
     match ty {
-        Ty::Named(name, _) => {
+        Ty::Named(name, args) => {
             if api_types.contains(name) {
                 out.push(name.clone());
+            }
+            for arg in args {
+                collect_api_refs(arg, api_types, out);
             }
         }
         Ty::Array(inner, _)

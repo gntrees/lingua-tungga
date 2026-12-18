@@ -373,3 +373,33 @@ export function validateStr(value: string): void {
     }
   }
 }
+
+// Runtime type-directed validation for values whose generic type parameter
+// is erased in the emitted API. Mirrors Rust's `T: LtValidate` bound.
+export function validateAny(value: unknown, seen: Set<object> = new Set()): void {
+  if (typeof value === "string") {
+    validateStr(value);
+    return;
+  }
+  if (value === null || typeof value !== "object") return;
+  if (value instanceof Uint8Array) return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  if (value instanceof Map) {
+    for (const [key, item] of value) {
+      validateAny(key, seen);
+      validateAny(item, seen);
+    }
+    return;
+  }
+  if (value instanceof Set) {
+    for (const item of value) validateAny(item, seen);
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) validateAny(item, seen);
+    return;
+  }
+  const object = value as Record<string, unknown>;
+  for (const key of Object.keys(object)) validateAny(object[key], seen);
+}

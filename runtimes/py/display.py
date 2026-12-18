@@ -228,9 +228,12 @@ def _copy_any(value: Any) -> Any:
         return {_copy_any(key): _copy_any(item) for key, item in value.items()}
     if is_dataclass(value):
         constructor: Any = type(value)
-        return constructor(
+        copied = constructor(
             **{field.name: _copy_any(getattr(value, field.name)) for field in fields(value)}
         )
+        if hasattr(value, "_lt_descs"):
+            object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+        return copied
     return value
 
 
@@ -283,6 +286,14 @@ def _copy_desc(value: Any, desc: Any) -> Any:
 def copy_desc(value: T, desc: Any) -> T:
     return cast(T, _copy_desc(value, desc))
 
+
+def with_desc(value: T, desc: Any) -> T:
+    try:
+        object.__setattr__(value, "_lt_descs", desc)
+    except (AttributeError, TypeError):
+        pass
+    return value
+
 __all__ = [
     'cmp',
     'copy_desc',
@@ -290,4 +301,5 @@ __all__ = [
     'disp_desc',
     'eq',
     'print_value',
+    'with_desc',
 ]

@@ -516,6 +516,61 @@ fn c_rejects_generic_api_declarations() {
 }
 
 #[test]
+fn rust_generic_api_validation_bounds_compile() {
+    let dir = temp_dir("rs-generic");
+    let entry = dir.join("generic.lt");
+    std::fs::write(
+        &entry,
+        r#"package generic_api {
+  export api struct Point {
+    name: Str
+    x: Int
+  }
+  export api struct Named<T> {
+    name: Str
+    value: T
+  }
+  export api fn id<T>(value: T) -> T { value }
+  export api fn keep(n: Named<Point>) -> Str { n.name }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, "rs", &out);
+    let status = Command::new("cargo")
+        .args(["check", "--quiet", "--manifest-path"])
+        .arg(out.join("rs/Cargo.toml"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "Rust generic api validation bounds did not build"
+    );
+}
+
+#[test]
+fn native_targets_validate_generic_api_parameters() {
+    let dir = temp_dir("generic-validation");
+    let entry = dir.join("generic.lt");
+    std::fs::write(
+        &entry,
+        "package generic_api {\n  export api fn echo<T>(value: T) -> T { value }\n}\n",
+    )
+    .unwrap();
+    let out = dir.join("out");
+    for target in ["ts", "py", "go"] {
+        build(&entry, target, &out);
+    }
+    let ts = std::fs::read_to_string(out.join("ts/src/generic_api.ts")).unwrap();
+    assert!(ts.contains("lt.validateAny(value);"), "{ts}");
+    let py = std::fs::read_to_string(out.join("py/gen/generic_api.py")).unwrap();
+    assert!(py.contains("_lt.validate_any(value)"), "{py}");
+    let go = std::fs::read_to_string(out.join("go/gen/generic_api/generic_api.go")).unwrap();
+    assert!(go.contains("lt.ValidateAny(value)"), "{go}");
+}
+
+#[test]
 fn rust_handle_and_fn_leaves_build_in_api_validation() {
     let dir = temp_dir("rs-leaves");
     let entry = dir.join("leaves.lt");

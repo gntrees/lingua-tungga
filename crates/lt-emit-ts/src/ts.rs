@@ -1268,9 +1268,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Error
             | Ty::Var(_) => false,
+            Ty::Generic(_) => true,
             Ty::Dict(_) | Ty::List(_) | Ty::Set(_) | Ty::Map(_, _) => true,
             Ty::Array(inner, _) | Ty::Option(inner) => self.ty_needs_validation(inner, seen),
             Ty::Result(ok, err) => {
@@ -1328,9 +1328,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Var(_)
             | Ty::Error => {}
+            Ty::Generic(_) => lines.push(format!("{pad}lt.validateAny({expr});")),
             Ty::Array(inner, dims) => {
                 let loop_var = self.temp("v");
                 lines.push(format!("{pad}for (const {loop_var} of {expr}) {{"));

@@ -465,3 +465,74 @@ func ValidateStr(value string) {
 		panic("invalid Str: expected valid UTF-8 without U+0000")
 	}
 }
+
+// ValidateAny validates a value whose generic type parameter is erased at the
+// Go API boundary, mirroring Rust's `T: LtValidate` bound.
+func ValidateAny(value any) {
+	validateAnyValue(reflect.ValueOf(value), make(map[uintptr]bool))
+}
+
+func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
+	if !value.IsValid() {
+		return
+	}
+	switch value.Kind() {
+	case reflect.Interface:
+		if !value.IsNil() {
+			validateAnyValue(value.Elem(), seen)
+		}
+	case reflect.Pointer:
+		if value.IsNil() {
+			return
+		}
+		ptr := value.Pointer()
+		if seen[ptr] {
+			return
+		}
+		seen[ptr] = true
+		validateAnyValue(value.Elem(), seen)
+	case reflect.String:
+		ValidateStr(value.String())
+	case reflect.Slice:
+		if value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8 {
+			return
+		}
+		ptr := value.Pointer()
+		if ptr != 0 {
+			if seen[ptr] {
+				return
+			}
+			seen[ptr] = true
+		}
+		for index := 0; index < value.Len(); index++ {
+			validateAnyValue(value.Index(index), seen)
+		}
+	case reflect.Array:
+		for index := 0; index < value.Len(); index++ {
+			validateAnyValue(value.Index(index), seen)
+		}
+	case reflect.Map:
+		if value.IsNil() {
+			return
+		}
+		ptr := value.Pointer()
+		if ptr != 0 {
+			if seen[ptr] {
+				return
+			}
+			seen[ptr] = true
+		}
+		iter := value.MapRange()
+		for iter.Next() {
+			validateAnyValue(iter.Key(), seen)
+			validateAnyValue(iter.Value(), seen)
+		}
+	case reflect.Struct:
+		for index := 0; index < value.NumField(); index++ {
+			field := value.Field(index)
+			if field.CanInterface() {
+				validateAnyValue(field, seen)
+			}
+		}
+	}
+}

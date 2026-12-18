@@ -2988,13 +2988,17 @@ impl<'a> Ctx<'a> {
                 } else {
                     (**inner).clone()
                 };
-                lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
-                lines.push(format!(
-                    "{pad}for (size_t {idx} = 0; {idx} < {count}; {idx}++) {{"
-                ));
                 let access = format!("{tmp}.v[{idx}]");
-                self.emit_validation(lines, &elem_ty, &access, level + 1);
-                lines.push(format!("{pad}}}"));
+                let mut body = Vec::new();
+                self.emit_validation(&mut body, &elem_ty, &access, level + 1);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {count}; {idx}++) {{"
+                    ));
+                    lines.extend(body);
+                    lines.push(format!("{pad}}}"));
+                }
             }
             Ty::Map(key, value) => {
                 let tmp = self.temp("vmap");
@@ -3061,11 +3065,15 @@ impl<'a> Ctx<'a> {
                         .collect();
                     let ctype = self.type_ref(&ty);
                     let tmp = self.temp("vstruct");
-                    lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                    let mut body = Vec::new();
                     for field_info in &decl.fields {
                         let field_ty = substitute(&field_info.ty, &subst);
                         let access = format!("{tmp}.{}", field(&field_info.name));
-                        self.emit_validation(lines, &field_ty, &access, level);
+                        self.emit_validation(&mut body, &field_ty, &access, level);
+                    }
+                    if !body.is_empty() {
+                        lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                        lines.extend(body);
                     }
                 } else if let Some(decl) = self.find_enum(name.module, &name.name).cloned() {
                     let subst: HashMap<String, Ty> = decl

@@ -1504,10 +1504,21 @@ fn api_type(
                 }
                 "ts" => {
                     let base = name.name.clone();
-                    if name.module == module {
+                    let base = if name.module == module {
                         base
                     } else {
                         format!("m{}.{}", name.module, base)
+                    };
+                    if args.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}<{}>",
+                            args.iter()
+                                .map(|a| api_type(a, target, package, program, module))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
                     }
                 }
                 "c" => {

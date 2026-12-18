@@ -1239,8 +1239,8 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    /// Render a struct declaration; its display method is skipped for structs
-    /// whose fields hold function pointers.
+    /// Render a struct declaration; its `LtEq`/`LtCmp`/`LtDisplay`/`String`
+    /// methods are skipped for structs whose fields hold function pointers.
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let internal = self.struct_target(self.module.id, &class.name);
         let mut out = self.internal_struct_decl(class, &internal);
@@ -1467,9 +1467,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Error
             | Ty::Var(_) => false,
+            Ty::Generic(_) => true,
             Ty::Dict(_) => true,
             Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
                 self.ty_needs_validation(inner, seen)
@@ -1529,9 +1529,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Var(_)
             | Ty::Error => {}
+            Ty::Generic(_) => lines.push(format!("{pad}lt.ValidateAny({expr})")),
             Ty::Array(inner, dims) => {
                 let loop_var = self.temp("v");
                 lines.push(format!("{pad}for _, {loop_var} := range {expr} {{"));

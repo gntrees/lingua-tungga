@@ -112,6 +112,8 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
                     contract.push_str("\nfrom lt_runtime import Res as Res\nfrom lt_runtime import Ok as ok, Err as err\n");
                     names.extend(["Res", "ok", "err"]);
                 }
+                contract.push_str("\nfrom lt_runtime import with_desc as with_desc\n");
+                names.push("with_desc");
                 contract.push_str(&format!(
                     "\n__all__ = [{}]\n",
                     names

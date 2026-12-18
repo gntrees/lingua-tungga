@@ -798,11 +798,13 @@ impl<'a> Emitter<'a> {
                 )
             })
             .collect();
-        if !needed.iter().any(|(_, needs)| *needs) {
-            return String::new();
-        }
         let name = type_ident(&strukt.name);
         let generics = self.generics(&strukt.generics);
+        if !needed.iter().any(|(_, needs)| *needs) {
+            return format!(
+                "    impl{generics} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{}}\n    }}\n\n"
+            );
+        }
         let bounds = self.bounds(&strukt.generics, "crate::lt::LtValidate");
         let mut out = format!(
             "    impl{bounds} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{\n"
@@ -832,11 +834,13 @@ impl<'a> Emitter<'a> {
                 break;
             }
         }
-        if !any_needed {
-            return String::new();
-        }
         let name = type_ident(&enumeration.name);
         let generics = self.generics(&enumeration.generics);
+        if !any_needed {
+            return format!(
+                "    impl{generics} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{}}\n    }}\n\n"
+            );
+        }
         let bounds = self.bounds(&enumeration.generics, "crate::lt::LtValidate");
         let mut out = format!(
             "    impl{bounds} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{\n            match self {{\n"

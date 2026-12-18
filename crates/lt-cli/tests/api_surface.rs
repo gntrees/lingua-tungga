@@ -605,6 +605,33 @@ fn api_manifest_target_mapping() {
     let parse = items.iter().find(|item| item["name"] == "parse").unwrap();
     assert_eq!(parse["params"][0]["type"], "string");
     assert_eq!(parse["ret"], "lt.Opt<Book>");
+    let dir = temp_dir("ts-generic-manifest");
+    let generic_entry = dir.join("generic_manifest.lt");
+    std::fs::write(
+        &generic_entry,
+        r#"package generic_manifest {
+  export api struct Box<T> {
+    value: T
+  }
+  export api fn unwrap_int(b: Box<Int>) -> Int { b.value }
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .args(["api", "--target", "ts"])
+        .arg(&generic_entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let items = value["packages"][0]["items"].as_array().unwrap();
+    let unwrap = items
+        .iter()
+        .find(|item| item["name"] == "unwrapInt")
+        .unwrap();
+    assert_eq!(unwrap["params"][0]["type"], "Box<bigint>");
+
     for (target, fn_name, param_ty, ret_ty) in [
         ("py", "parse", "str", "_lt.Opt[Book]"),
         ("go", "Parse", "string", "lt.Variant"),

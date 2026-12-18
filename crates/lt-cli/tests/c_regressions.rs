@@ -36,7 +36,7 @@ fn build(entry: &Path, out: &Path) {
 
 fn cc(dir: &Path, sources: &[PathBuf], consumer: &Path, output: &Path, pedantic: bool) {
     let mut command = Command::new("cc");
-    command.args(["-std=c11", "-Wall", "-Wextra", "-I"]);
+    command.args(["-std=c11", "-Wall", "-Wextra", "-Werror", "-I"]);
     command.arg(dir);
     for source in sources {
         command.arg(source);

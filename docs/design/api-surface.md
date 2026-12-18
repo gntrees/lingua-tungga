@@ -167,7 +167,7 @@ payloads still use `Str` (JSON) or a fixed capacity plus a count.
 
 **Go must monomorphise `Option`, `Result`, and user enums** at `api` positions.
 Today every one of them emits `lt.Variant` with `Values []any`
-([go.rs:414](../../crates/lt-emit-go/src/go.rs), [core.go:15](../../runtimes/go/core.go)).
+([go.rs:1100](../../crates/lt-emit-go/src/go.rs), [go.rs:1205](../../crates/lt-emit-go/src/go.rs), [core.go:15](../../runtimes/go/core.go)).
 An `api` position instead needs a concrete struct per instantiation
 (`LtOptBook`, `LtResBookStr`, `Shape`), including concrete forms of the builtins
 that are currently generic calls (`lt.OptMap[T,U]`, `lt.Ok`, …). TS and Python

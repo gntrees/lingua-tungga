@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import fields, is_dataclass
 from typing import Any, Callable, Iterable, TypeVar
 
 T = TypeVar("T")
@@ -80,4 +81,35 @@ def ineg(a: int) -> int:
     return _i64(-a)
 
 
-__all__ = ['iadd', 'idiv', 'imul', 'ineg', 'irem', 'isub']
+def validate_any(value: Any, _seen: set[int] | None = None) -> None:
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError("Str contains U+0000")
+        for ch in value:
+            code = ord(ch)
+            if 0xD800 <= code <= 0xDFFF:
+                raise ValueError("Str contains a lone surrogate")
+        return
+    if value is None or isinstance(value, (bool, int, float, bytes)):
+        return
+    if callable(value):
+        return
+    if _seen is None:
+        _seen = set()
+    ident = id(value)
+    if ident in _seen:
+        return
+    _seen.add(ident)
+    if isinstance(value, dict):
+        for key, item in value.items():
+            validate_any(key, _seen)
+            validate_any(item, _seen)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            validate_any(item, _seen)
+    elif is_dataclass(value):
+        for field in fields(value):
+            validate_any(getattr(value, field.name), _seen)
+
+
+__all__ = ['iadd', 'idiv', 'imul', 'ineg', 'irem', 'isub', 'validate_any']

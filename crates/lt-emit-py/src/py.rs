@@ -667,6 +667,60 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn struct_field_descs(&self, module: ModuleId, name: &str, args: &[Ty]) -> Vec<String> {
+        if args.is_empty() {
+            return Vec::new();
+        }
+        let Some(target) = self.program.modules.iter().find(|m| m.id == module) else {
+            return Vec::new();
+        };
+        let Some(decl) = target.structs.iter().find(|s| s.name == name) else {
+            return Vec::new();
+        };
+        let subst: std::collections::HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        decl.fields
+            .iter()
+            .map(|field| self.descriptor(&substitute(&field.ty, &subst)))
+            .collect()
+    }
+
+    fn enum_variant_descs(
+        &self,
+        module: ModuleId,
+        name: &str,
+        variant: &str,
+        args: &[Ty],
+    ) -> Vec<String> {
+        if args.is_empty() {
+            return Vec::new();
+        }
+        let Some(target) = self.program.modules.iter().find(|m| m.id == module) else {
+            return Vec::new();
+        };
+        let Some(decl) = target.enums.iter().find(|e| e.name == name) else {
+            return Vec::new();
+        };
+        let Some(variant) = decl.variants.iter().find(|v| v.name == variant) else {
+            return Vec::new();
+        };
+        let subst: std::collections::HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        variant
+            .payload
+            .iter()
+            .map(|payload| self.descriptor(&substitute(payload, &subst)))
+            .collect()
+    }
+
     fn ty_contains_handle(
         &self,
         ty: &Ty,
@@ -1011,6 +1065,9 @@ impl<'a> Emitter<'a> {
             let target = self.value_target(self.module.id, "to_string");
             out.push_str(&format!("        return {target}(self)\n"));
         } else {
+            if !decl.generics.is_empty() {
+                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+            }
             for variant in &decl.variants {
                 out.push_str(&format!(
                     "        if self.tag == {}:\n",
@@ -1028,6 +1085,11 @@ impl<'a> Emitter<'a> {
                             expression.push_str(" + \", \"");
                         }
                         let desc = self.descriptor(payload_ty);
+                        let desc = if decl.generics.is_empty() {
+                            desc
+                        } else {
+                            format!("(_descs[{index}] if _descs is not None else {desc})")
+                        };
                         expression
                             .push_str(&format!(" + _lt.disp_desc(self.values[{index}], {desc})"));
                     }
@@ -1184,12 +1246,20 @@ impl<'a> Emitter<'a> {
         } else if class.fields.is_empty() {
             out.push_str(&format!("        return {}\n", quote(&class.name)));
         } else {
+            if !class.generics.is_empty() {
+                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+            }
             let mut expression = quote(&format!("{}(", class.name));
             for (index, field) in class.fields.iter().enumerate() {
                 if index > 0 {
                     expression.push_str(" + \", \"");
                 }
                 let desc = self.descriptor(&field.ty);
+                let desc = if class.generics.is_empty() {
+                    desc
+                } else {
+                    format!("(_descs[{index}] if _descs is not None else {desc})")
+                };
                 expression.push_str(&format!(
                     " + {} + _lt.disp_desc(self.{}, {desc})",
                     quote(&format!("{}: ", field.name)),
@@ -1220,9 +1290,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Error
             | Ty::Var(_) => false,
+            Ty::Generic(_) => true,
             Ty::Dict(_) => true,
             Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
                 self.ty_needs_validation(inner, seen)
@@ -1282,9 +1352,9 @@ impl<'a> Emitter<'a> {
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
-            | Ty::Generic(_)
             | Ty::Var(_)
             | Ty::Error => {}
+            Ty::Generic(_) => lines.push(format!("{pad}_lt.validate_any({expr})")),
             Ty::Array(inner, dims) => {
                 let loop_var = self.temp("v");
                 lines.push(format!("{pad}for {loop_var} in {expr}:"));
@@ -2233,7 +2303,7 @@ impl<'a> Emitter<'a> {
                 module,
                 strukt,
                 args,
-                ..
+                ty,
             } => {
                 let class_ref = self.struct_ref(*module, strukt);
                 let mut prelude = Vec::new();
@@ -2245,10 +2315,19 @@ impl<'a> Emitter<'a> {
                         format!("{}={}", field_member(name), frag.code)
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("{class_ref}({})", fields.join(", ")),
+                let mut code = format!("{class_ref}({})", fields.join(", "));
+                if let Ty::Named(_, type_args) = ty {
+                    let descs = self.struct_field_descs(*module, strukt, type_args);
+                    if !descs.is_empty() {
+                        let helper = if self.usage_mode {
+                            "contract.with_desc"
+                        } else {
+                            "_lt.with_desc"
+                        };
+                        code = format!("{helper}({code}, ({},))", descs.join(", "));
+                    }
                 }
+                Frag { prelude, code }
             }
             IrExpr::NewVariant {
                 target,
@@ -2289,10 +2368,25 @@ impl<'a> Emitter<'a> {
                     }
                     VariantRef::Enum { module, name } => {
                         let reference = self.variant_ref(*module, name, variant);
-                        if rendered.is_empty() {
+                        let base = if rendered.is_empty() {
                             reference
                         } else {
                             format!("{reference}({})", rendered.join(", "))
+                        };
+                        if let Ty::Named(_, type_args) = ty {
+                            let descs = self.enum_variant_descs(*module, name, variant, type_args);
+                            if !descs.is_empty() {
+                                let helper = if self.usage_mode {
+                                    "contract.with_desc"
+                                } else {
+                                    "_lt.with_desc"
+                                };
+                                format!("{helper}({base}, ({},))", descs.join(", "))
+                            } else {
+                                base
+                            }
+                        } else {
+                            base
                         }
                     }
                 };
