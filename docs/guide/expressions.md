@@ -10,14 +10,22 @@ Statements: `let`, destructuring `let`, assignment to a `let mut`, `return`, `if
 let point = Point(x: 1, y: 2)
 let Point { x, y as py } = point
 let mut total = 0
-total = total + x
+match total + x {
+  Ok(next) => { total = next }
+  Err(_) => {}
+}
 ```
+
+Checked arithmetic operators return `Result<T, NumError>` and accept `T` or
+`Result<T, NumError>` operands at expression level, evaluating left to right and returning
+the first `Err` operand directly before computing. This auto-propagation is expression-level
+only; user functions and other error types do not auto-propagate.
 
 Only the body of a function, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `let x = { … }` is illegal.
 
 ## `match`
 
-`match` must be exhaustive at the top variant level. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames.
+`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames.
 
 ```lt
 match role {
@@ -30,7 +38,7 @@ match role {
 - Alternatives may share an arm with `|` when they bind the same names and types.
 - Guards use `pat if cond => …`, are evaluated after binding, and do not close exhaustiveness.
 - A struct pattern with only bindings and wildcards is irrefutable.
-- Nested exhaustiveness is not checked. An arm that does not match falls through; if nothing matches, the runtime reports an unreachable trap.
+- Exhaustiveness is checked recursively through nested patterns, including nested variant payloads and struct fields. A non-exhaustive `match` at any depth is a compile error; there is no runtime unmatched-match trap.
 
 ## Loops
 
