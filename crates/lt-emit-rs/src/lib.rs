@@ -1814,6 +1814,12 @@ impl<'a> Emitter<'a> {
 
             }
             Builtin::StrParseDecimal => format!("crate::lt::decimal_parse(&({recv}))"),
+            Builtin::IntAdd => format!("crate::lt::int_add({recv}, {})", arg(0)),
+            Builtin::IntSub => format!("crate::lt::int_sub({recv}, {})", arg(0)),
+            Builtin::IntMul => format!("crate::lt::int_mul({recv}, {})", arg(0)),
+            Builtin::IntDiv => format!("crate::lt::int_div({recv}, {})", arg(0)),
+            Builtin::IntRem => format!("crate::lt::int_rem({recv}, {})", arg(0)),
+            Builtin::IntNeg => format!("crate::lt::int_neg({recv})"),
             Builtin::DecimalFromInt => format!("crate::lt::decimal_from_int({recv})"),
             Builtin::DecimalToInt => format!("crate::lt::decimal_to_int({recv})"),
             Builtin::DecimalScale => format!("crate::lt::decimal_scale({recv})"),

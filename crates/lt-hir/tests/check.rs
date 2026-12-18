@@ -2304,3 +2304,44 @@ export fn f(a: Decimal, b: Decimal) -> Bool {
     );
     assert_has(&wrong_round, "dec_bad_round.lt", "expected `Rounding`");
 }
+
+#[test]
+fn int_eq_ord_namespaces_typecheck() {
+    let files = one(
+        "numops",
+        r#"
+export fn add(a: Int, b: Int) -> Result<Int, NumError> {
+  int.add(a, b)
+}
+
+export fn negate(a: Int) -> Result<Int, NumError> {
+  int.neg(a)
+}
+
+export fn same(a: Int, b: Decimal) -> Bool {
+  eq.eq(a, b)
+}
+
+export fn ordered(a: Int, b: Decimal) -> Bool {
+  ord.lt(a, b) && ord.ge(a, b)
+}
+
+export fn differ(a: Int, b: Int) -> Bool {
+  eq.ne(a, b)
+}
+"#,
+    );
+    assert_ok(&files, "numops.lt");
+
+    let bad_int = one(
+        "bad_int_arg",
+        "export fn f() -> Result<Int, NumError> { int.add(1.5, 2) }",
+    );
+    assert_has(&bad_int, "bad_int_arg.lt", "needs `Int`");
+
+    let bad_ord = one(
+        "bad_ord_arg",
+        "export fn f() -> Bool { ord.lt(true, false) }",
+    );
+    assert_has(&bad_ord, "bad_ord_arg.lt", "ord.lt");
+}

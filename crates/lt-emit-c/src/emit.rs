@@ -1675,6 +1675,12 @@ impl<'a> Ctx<'a> {
                 }
             }
             Builtin::StrParseDecimal
+            | Builtin::IntAdd
+            | Builtin::IntSub
+            | Builtin::IntMul
+            | Builtin::IntDiv
+            | Builtin::IntRem
+            | Builtin::IntNeg
             | Builtin::DecimalFromInt
             | Builtin::DecimalToInt
             | Builtin::DecimalScale

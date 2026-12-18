@@ -73,3 +73,70 @@ func IsRounding(value Variant) bool {
 	_, ok := RoundingFromTag(value.Tag)
 	return ok
 }
+
+// --- Checked Int arithmetic -------------------------------------------------
+
+const (
+	minInt64 = -1 << 63
+	maxInt64 = 1<<63 - 1
+)
+
+func intOverflow(value int64, overflow bool) Variant {
+	if overflow {
+		return Err(NumErrorOverflow)
+	}
+	return Ok(value)
+}
+
+func IntAdd(a, b int64) Variant {
+	sum := a + b
+	overflow := (b > 0 && a > maxInt64-b) || (b < 0 && a < minInt64-b)
+	return intOverflow(sum, overflow)
+}
+
+func IntSub(a, b int64) Variant {
+	difference := a - b
+	overflow := (b < 0 && a > maxInt64+b) || (b > 0 && a < minInt64+b)
+	return intOverflow(difference, overflow)
+}
+
+func IntMul(a, b int64) Variant {
+	if a == 0 || b == 0 {
+		return Ok(int64(0))
+	}
+	if (a == -1 && b == minInt64) || (b == -1 && a == minInt64) {
+		return Err(NumErrorOverflow)
+	}
+	product := a * b
+	if product/b != a {
+		return Err(NumErrorOverflow)
+	}
+	return Ok(product)
+}
+
+func IntDiv(a, b int64) Variant {
+	if b == 0 {
+		return Err(NumErrorDivisionByZero)
+	}
+	if a == minInt64 && b == -1 {
+		return Err(NumErrorOverflow)
+	}
+	return Ok(a / b)
+}
+
+func IntRem(a, b int64) Variant {
+	if b == 0 {
+		return Err(NumErrorDivisionByZero)
+	}
+	if a == minInt64 && b == -1 {
+		return Ok(int64(0))
+	}
+	return Ok(a % b)
+}
+
+func IntNeg(a int64) Variant {
+	if a == minInt64 {
+		return Err(NumErrorOverflow)
+	}
+	return Ok(-a)
+}

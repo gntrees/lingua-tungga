@@ -10,6 +10,7 @@ pub struct Domains {
     pub str_: bool,
     pub bytes: bool,
     pub decimal: bool,
+    pub num: bool,
     pub list: bool,
     pub map: bool,
     pub dict: bool,
@@ -262,6 +263,12 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrChars
                 | Builtin::StrParseInt
                 | Builtin::StrChar => d.str_ = true,
+                Builtin::IntAdd
+                | Builtin::IntSub
+                | Builtin::IntMul
+                | Builtin::IntDiv
+                | Builtin::IntRem
+                | Builtin::IntNeg => d.num = true,
                 Builtin::StrParseDecimal
                 | Builtin::DecimalFromInt
                 | Builtin::DecimalToInt

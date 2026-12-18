@@ -4143,7 +4143,7 @@ impl<'a> Checker<'a> {
                             };
                         }
                         "ord" => {
-                            if name != "cmp" {
+                            if !matches!(name.as_str(), "cmp" | "lt" | "le" | "gt" | "ge") {
                                 self.diag(span, format!("`ord` has no function `{name}`"));
                                 return Ty::Error;
                             }
@@ -4151,7 +4151,7 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             if items.len() != 2 {
-                                self.diag(span, "`ord.cmp` expects 2 arguments");
+                                self.diag(span, format!("`ord.{name}` expects 2 arguments"));
                                 return Ty::Error;
                             }
                             let Some(prelude) = self.program.prelude() else {
@@ -4162,25 +4162,56 @@ impl<'a> Checker<'a> {
                             let right = self.check_expr(items[1], None);
                             let left_res = self.resolve_deep(&left);
                             let right_res = self.resolve_deep(&right);
+                            if contains_function(&left_res)
+                                || contains_function(&right_res)
+                                || self.type_contains_fnptr(&left_res)
+                                || self.type_contains_fnptr(&right_res)
+                            {
+                                self.diag(span, "functions cannot be ordered".to_string());
+                                return Ty::Error;
+                            }
                             let numeric_mix = matches!(
                                 (&left_res, &right_res),
                                 (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
                             );
-                            if !numeric_mix {
-                                self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
+                            if name == "cmp" {
+                                if !numeric_mix {
+                                    self.expect_same(
+                                        items[1].span(),
+                                        &left,
+                                        &right,
+                                        " in `ord.cmp`",
+                                    );
+                                }
+                                return Ty::Named(
+                                    TypeName {
+                                        module: prelude,
+                                        name: "Ordering".to_string(),
+                                    },
+                                    Vec::new(),
+                                );
                             }
-                            if contains_function(&left_res) || self.type_contains_fnptr(&left_res) {
-                                self.diag(span, "functions cannot be ordered".to_string());
-                                return Ty::Error;
-                            }
-                            return Ty::Named(
-                                TypeName {
-                                    module: prelude,
-                                    name: "Ordering".to_string(),
-                                },
-                                Vec::new(),
+                            let comparable = matches!(
+                                left_res,
+                                Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
+                            ) && matches!(
+                                right_res,
+                                Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
                             );
+                            if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
+                                self.diag(
+                                    span,
+                                    format!(
+                                        "`ord.{name}` needs both sides to be `Int`, `Decimal`, `Str`, or `Bytes`, found `{}` and `{}`",
+                                        self.display_ty(&left),
+                                        self.display_ty(&right)
+                                    ),
+                                );
+                            }
+                            return Ty::Bool;
                         }
+                        "eq" => return self.call_eq_namespace(name, args, span),
+                        "int" => return self.call_int_namespace(name, args, span),
                         "expect" => return self.call_expect(name, args, span),
                         "display" => return self.call_display(name, args, span),
                         "str" | "list" | "map" | "dict" | "set" | "array" | "option" | "result" => {
@@ -5095,6 +5126,108 @@ impl<'a> Checker<'a> {
             ast::Args::Positional(rest)
         };
         self.builtin_method(&receiver_ty, name, &rest_args, span)
+    }
+
+    fn call_eq_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        if !matches!(name, "eq" | "ne") {
+            self.diag(span, format!("`eq` has no function `{name}`"));
+            return Ty::Error;
+        }
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        if items.len() != 2 {
+            self.diag(span, format!("`eq.{name}` expects 2 arguments"));
+            return Ty::Error;
+        }
+        let left = self.check_expr(items[0], None);
+        let right = self.check_expr(items[1], None);
+        let left_res = self.resolve_deep(&left);
+        let right_res = self.resolve_deep(&right);
+        if contains_function(&left_res)
+            || contains_function(&right_res)
+            || self.type_contains_fnptr(&left_res)
+            || self.type_contains_fnptr(&right_res)
+        {
+            self.diag(
+                span,
+                "values containing a function or opaque handle cannot be compared".to_string(),
+            );
+            return Ty::Bool;
+        }
+        let numeric_mix = matches!(
+            (&left_res, &right_res),
+            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+        );
+        if !numeric_mix && !self.unify(&left, &right) {
+            self.diag(
+                span,
+                format!(
+                    "cannot compare `{}` with `{}`",
+                    self.display_ty(&left),
+                    self.display_ty(&right)
+                ),
+            );
+        }
+        Ty::Bool
+    }
+
+    fn call_int_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        let check_count = |checker: &mut Self, count: usize| -> bool {
+            if items.len() != count {
+                checker.diag(
+                    span,
+                    format!(
+                        "`int.{name}` expects {count} argument(s), found {}",
+                        items.len()
+                    ),
+                );
+                return false;
+            }
+            true
+        };
+        let int_arg = |checker: &mut Self, item: &ast::Expr, which: &str| -> bool {
+            let ty = checker.check_expr(item, None);
+            let Some((base, _wrapped)) = checker.numeric_operand(
+                &ty,
+                item.span(),
+                &format!("`int.{name}` {which}"),
+            ) else {
+                return false;
+            };
+            if base != Ty::Int {
+                checker.diag(
+                    item.span(),
+                    format!("`int.{name}` needs `Int`, found `{base}`"),
+                );
+                return false;
+            }
+            true
+        };
+        match name {
+            "add" | "sub" | "mul" | "div" | "rem" => {
+                if !check_count(self, 2)
+                    || !int_arg(self, items[0], "left argument")
+                    || !int_arg(self, items[1], "right argument")
+                {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Int, self.num_error_ty())
+            }
+            "neg" => {
+                if !check_count(self, 1) || !int_arg(self, items[0], "argument") {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Int, self.num_error_ty())
+            }
+            _ => {
+                self.diag(span, format!("`int` has no function `{name}`"));
+                Ty::Error
+            }
+        }
     }
 
     fn call_decimal_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {

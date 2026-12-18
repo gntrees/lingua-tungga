@@ -66,3 +66,38 @@ export const Rounding = {
   Floor: nullaryVariant("Floor", floorMeta),
   Ceil: nullaryVariant("Ceil", ceilMeta),
 } as const;
+
+// --- Checked Int arithmetic -------------------------------------------------
+
+import { Err, Ok, Res } from "./result";
+
+const MIN_I64 = -(1n << 63n);
+const MAX_I64 = (1n << 63n) - 1n;
+
+const intResult = (value: bigint): Res<bigint, NumError> =>
+  value >= MIN_I64 && value <= MAX_I64
+    ? Ok<bigint, NumError>(value)
+    : Err<bigint, NumError>(NumError.Overflow);
+
+const truncDiv = (a: bigint, b: bigint): bigint => a / b;
+
+export const intAdd = (a: bigint, b: bigint): Res<bigint, NumError> => intResult(a + b);
+export const intSub = (a: bigint, b: bigint): Res<bigint, NumError> => intResult(a - b);
+export const intMul = (a: bigint, b: bigint): Res<bigint, NumError> => intResult(a * b);
+
+export const intDiv = (a: bigint, b: bigint): Res<bigint, NumError> => {
+  if (b === 0n) return Err<bigint, NumError>(NumError.DivisionByZero);
+  if (a === MIN_I64 && b === -1n) return Err<bigint, NumError>(NumError.Overflow);
+  return Ok<bigint, NumError>(truncDiv(a, b));
+};
+
+export const intRem = (a: bigint, b: bigint): Res<bigint, NumError> => {
+  if (b === 0n) return Err<bigint, NumError>(NumError.DivisionByZero);
+  if (a === MIN_I64 && b === -1n) return Ok<bigint, NumError>(0n);
+  return Ok<bigint, NumError>(a - truncDiv(a, b) * b);
+};
+
+export const intNeg = (a: bigint): Res<bigint, NumError> => {
+  if (a === MIN_I64) return Err<bigint, NumError>(NumError.Overflow);
+  return Ok<bigint, NumError>(-a);
+};

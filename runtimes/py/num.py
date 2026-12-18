@@ -59,3 +59,59 @@ Rounding.Ceil = Rounding.ceil
 
 
 __all__ = ["NumError", "Rounding"]
+
+
+# --- Checked Int arithmetic -------------------------------------------------
+
+from .result import Err, Ok, Res  # noqa: E402
+
+MIN_I64 = -(1 << 63)
+MAX_I64 = (1 << 63) - 1
+
+
+def _int_result(value: int) -> Res[int, NumError]:
+    if MIN_I64 <= value <= MAX_I64:
+        return Ok(value)
+    return Err(NumError.overflow)
+
+
+def int_add(a: int, b: int) -> Res[int, NumError]:
+    return _int_result(a + b)
+
+
+def int_sub(a: int, b: int) -> Res[int, NumError]:
+    return _int_result(a - b)
+
+
+def int_mul(a: int, b: int) -> Res[int, NumError]:
+    return _int_result(a * b)
+
+
+def _trunc_div(a: int, b: int) -> int:
+    quotient = abs(a) // abs(b)
+    return -quotient if (a < 0) != (b < 0) else quotient
+
+
+def int_div(a: int, b: int) -> Res[int, NumError]:
+    if b == 0:
+        return Err(NumError.division_by_zero)
+    if a == MIN_I64 and b == -1:
+        return Err(NumError.overflow)
+    return Ok(_trunc_div(a, b))
+
+
+def int_rem(a: int, b: int) -> Res[int, NumError]:
+    if b == 0:
+        return Err(NumError.division_by_zero)
+    if a == MIN_I64 and b == -1:
+        return Ok(0)
+    return Ok(a - _trunc_div(a, b) * b)
+
+
+def int_neg(a: int) -> Res[int, NumError]:
+    if a == MIN_I64:
+        return Err(NumError.overflow)
+    return Ok(-a)
+
+
+__all__.extend(["int_add", "int_sub", "int_mul", "int_div", "int_rem", "int_neg"])
