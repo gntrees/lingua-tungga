@@ -200,6 +200,79 @@ fn value_names_are_snake_case() {
 }
 
 #[test]
+fn package_binding_names_are_upper_snake_case() {
+    let body = r#"
+MAX_AMOUNT :: 1_000_000
+
+export read :: () -> Int {
+  MAX_AMOUNT
+}
+"#;
+    assert_ok(&one("money", body), "money.lt");
+
+    for name in ["limit", "maxAmount", "max_amount"] {
+        let body = format!("{name} :: 1\n");
+        let messages = run(&one("money", &body), "money.lt");
+        assert!(
+            messages
+                .iter()
+                .any(|message| message.contains("UPPER_SNAKE_CASE")),
+            "{name}: {messages:#?}"
+        );
+    }
+}
+
+#[test]
+fn package_names_collide_casefolded_and_without_underscores() {
+    let body = r#"
+MAX_AMOUNT :: 1
+export MaxAmount :: struct {
+  value: Int
+}
+export Max_Amount :: struct {
+  value: Int
+}
+"#;
+    let messages = run(&one("shapes", body), "shapes.lt");
+    let collisions = messages
+        .iter()
+        .filter(|message| message.contains("declared more than once"))
+        .count();
+    assert_eq!(collisions, 2, "{messages:#?}");
+}
+
+#[test]
+fn test_names_share_the_package_collision_namespace() {
+    let body = r#"
+helper :: test {
+  expect.true(true)
+}
+
+helper :: () -> Int {
+  1
+}
+"#;
+    assert_has(
+        &one("dup", body),
+        "dup.lt",
+        "`helper` is declared more than once in this package",
+    );
+
+    let body = r#"
+max_amount :: test {
+  expect.true(true)
+}
+
+MAX_AMOUNT :: 1
+"#;
+    assert_has(
+        &one("dup", body),
+        "dup.lt",
+        "`MAX_AMOUNT` is declared more than once in this package",
+    );
+}
+
+#[test]
 fn local_names_are_snake_case() {
     let body = r#"
 export f :: () -> Int {
@@ -406,7 +479,7 @@ fn qualified_paths_reach_types_functions_and_bindings() {
             "models.lt",
             pkg(
                 "models",
-                "export origin: Str :: \"local\"\n\nexport User :: struct {\n  name: Str\n}",
+                "export ORIGIN: Str :: \"local\"\n\nexport User :: struct {\n  name: Str\n}",
             ),
         ),
         (
@@ -414,7 +487,7 @@ fn qualified_paths_reach_types_functions_and_bindings() {
             file(
                 "models :: import",
                 "app",
-                "export make :: () -> models.User {\n  models.User(name: models.origin)\n}",
+                "export make :: () -> models.User {\n  models.User(name: models.ORIGIN)\n}",
             ),
         ),
     ];
@@ -424,13 +497,13 @@ fn qualified_paths_reach_types_functions_and_bindings() {
 #[test]
 fn private_binding_is_not_reachable_by_qualifier() {
     let files = [
-        ("models.lt", pkg("models", "origin: Str :: \"local\"")),
+        ("models.lt", pkg("models", "ORIGIN: Str :: \"local\"")),
         (
             "app.lt",
             file(
                 "models :: import",
                 "app",
-                "export read :: () -> Str {\n  models.origin\n}",
+                "export read :: () -> Str {\n  models.ORIGIN\n}",
             ),
         ),
     ];
@@ -498,7 +571,7 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
             file(
                 "models :: import",
                 "app",
-                "models: Int :: 1\n\nexport read :: () -> Int {\n  models\n}",
+                "MODELS: Int :: 1\n\nexport read :: () -> Int {\n  models\n}",
             ),
         ),
     ];
@@ -542,6 +615,107 @@ fn destructured_name_cannot_repeat_the_qualifier() {
         ),
     ];
     assert_has(&files, "beta.lt", "`alpha` is imported twice in this file");
+}
+
+#[test]
+fn import_qualifier_must_be_snake_case() {
+    let files = [
+        (
+            "money.lt",
+            pkg("money", "export Price :: struct { amount: Int }"),
+        ),
+        (
+            "app.lt",
+            file(
+                "Money :: import money",
+                "app",
+                "export read :: () -> Int {\n  Money.Price(amount: 1).amount\n}",
+            ),
+        ),
+    ];
+    assert_has(&files, "app.lt", "must be `snake_case`");
+}
+
+#[test]
+fn import_aliases_follow_the_bound_declaration_kind() {
+    let files = [
+        (
+            "money.lt",
+            pkg(
+                "money",
+                "export Price :: struct {\n  amount: Int\n}\n\nexport format :: (p: Price) -> Str {\n  \"x\"\n}\n\nexport MAX_AMOUNT :: 10",
+            ),
+        ),
+        (
+            "app.lt",
+            file(
+                "money { P :: Price, fmt :: format, MAX_AMOUNT } :: import",
+                "app",
+                "export read :: (p: P) -> Str {\n  fmt(p)\n}\n\nexport read_amount :: () -> Int {\n  MAX_AMOUNT\n}",
+            ),
+        ),
+    ];
+    assert_ok(&files, "app.lt");
+}
+
+#[test]
+fn import_type_alias_must_be_pascal_case() {
+    let files = [
+        (
+            "money.lt",
+            pkg("money", "export Price :: struct { amount: Int }"),
+        ),
+        (
+            "app.lt",
+            file(
+                "money { p :: Price } :: import",
+                "app",
+                "export read :: () -> Int {\n  1\n}",
+            ),
+        ),
+    ];
+    assert_has(&files, "app.lt", "must be `PascalCase`");
+}
+
+#[test]
+fn import_value_alias_must_be_snake_case() {
+    let files = [
+        (
+            "money.lt",
+            pkg("money", "export format :: () -> Int {\n  1\n}"),
+        ),
+        (
+            "app.lt",
+            file(
+                "money { Format :: format } :: import",
+                "app",
+                "export read :: () -> Int {\n  1\n}",
+            ),
+        ),
+    ];
+    assert_has(&files, "app.lt", "must be `snake_case`");
+}
+
+#[test]
+fn duplicate_import_items_are_checked_on_collision_key() {
+    let files = [
+        (
+            "money.lt",
+            pkg(
+                "money",
+                "export Price :: struct { amount: Int }\n\nexport Cost :: struct { amount: Int }",
+            ),
+        ),
+        (
+            "app.lt",
+            file(
+                "money { AB :: Price, A_B :: Cost } :: import",
+                "app",
+                "export read :: () -> Int {\n  1\n}",
+            ),
+        ),
+    ];
+    assert_has(&files, "app.lt", "is imported twice in this file");
 }
 
 #[test]
@@ -596,10 +770,10 @@ export unbox :: (b: Box<Int>) -> Int {
 #[test]
 fn package_level_bindings_are_inferred() {
     let body = r#"
-limit :: 10
+LIMIT :: 10
 
 export at_limit :: (n: Int) -> Bool {
-  n >= limit
+  n >= LIMIT
 }
 "#;
     assert_ok(&one("config", body), "config.lt");
@@ -608,13 +782,13 @@ export at_limit :: (n: Int) -> Bool {
 #[test]
 fn bindings_are_immutable() {
     let files = [
-        ("config.lt", pkg("config", "export limit :: 10")),
+        ("config.lt", pkg("config", "export LIMIT :: 10")),
         (
             "app.lt",
             file(
-                "config { limit } :: import",
+                "config { LIMIT } :: import",
                 "app",
-                "export bump :: () -> Int {\n  limit = 11\n  limit\n}",
+                "export bump :: () -> Int {\n  LIMIT = 11\n  LIMIT\n}",
             ),
         ),
     ];
@@ -1304,12 +1478,12 @@ export call_inferred :: () -> Int {
 fn two_forward_referenced_bindings_may_meet() {
     let body = r#"
 export get :: () -> Int {
-  total
+  TOTAL
 }
 
-total :: a + b
-a :: 1
-b :: 2
+TOTAL :: A + B
+A :: 1
+B :: 2
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1323,10 +1497,10 @@ export Vec2 :: struct {
 }
 
 export get_x :: () -> Int {
-  p.x
+  P.x
 }
 
-p :: Vec2(x: 1, y: 2)
+P :: Vec2(x: 1, y: 2)
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1334,8 +1508,8 @@ p :: Vec2(x: 1, y: 2)
 #[test]
 fn a_binding_cycle_is_reported() {
     let body = r#"
-a: Int :: b + 1
-b: Int :: a + 1
+A: Int :: B + 1
+B: Int :: A + 1
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
 }
@@ -1344,11 +1518,11 @@ b: Int :: a + 1
 fn a_binding_may_be_used_before_it_is_declared() {
     let body = r#"
 export read :: () -> Int {
-  total
+  TOTAL
 }
 
-total :: base + 1
-base :: 10
+TOTAL :: BASE + 1
+BASE :: 10
 "#;
     let files = one("order", body);
     let mut loader = MapLoader::new();
@@ -1373,14 +1547,14 @@ export Point :: struct {
   y: Int
 }
 
-x :: 10
-p :: Point(x: 1, y: 2)
-total :: match p {
-  Point { x: y } => x + y
+X :: 10
+P :: Point(x: 1, y: 2)
+TOTAL :: match P {
+  Point { x: y } => X + y
 }
 
 export get :: () -> Int {
-  total
+  TOTAL
 }
 "#;
     let files = one("pattern", body);
@@ -1393,8 +1567,8 @@ export get :: () -> Int {
     let total = out.program.modules[0]
         .bindings
         .iter()
-        .find(|binding| binding.name == "total")
-        .expect("total binding");
+        .find(|binding| binding.name == "TOTAL")
+        .expect("TOTAL binding");
     assert_eq!(total.ty.to_string(), "Int");
 }
 
@@ -1452,10 +1626,10 @@ fn a_qualified_struct_pattern_must_name_the_matched_struct() {
 #[test]
 fn a_self_referential_binding_is_a_cycle() {
     let body = r#"
-a :: a + 1
+A :: A + 1
 
 export get :: () -> Int {
-  a
+  A
 }
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
@@ -1464,9 +1638,9 @@ export get :: () -> Int {
 #[test]
 fn a_binding_downstream_of_a_cycle_says_so() {
     let body = r#"
-a: Int :: b + 1
-b: Int :: a + 1
-dependent: Int :: a + 10
+A: Int :: B + 1
+B: Int :: A + 1
+DEPENDENT: Int :: A + 10
 "#;
     assert_has(
         &one("cycle", body),
@@ -1483,14 +1657,14 @@ export Point :: struct {
   y: Int
 }
 
-x: Int :: total + 1
-p :: Point(x: 1, y: 2)
-total :: match p {
+X: Int :: TOTAL + 1
+P :: Point(x: 1, y: 2)
+TOTAL :: match P {
   Point { x } => x + 1
 }
 
 export get :: () -> Int {
-  total
+  TOTAL
 }
 "#;
     assert_ok(&one("pattern", body), "pattern.lt");
@@ -1529,7 +1703,7 @@ fn a_package_binding_of_function_type_can_be_called() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "export inc :: (v: Int) -> Int {\n  v + 1\n}\n\nexport bump: (Int) -> Int :: inc",
+                "export inc :: (v: Int) -> Int {\n  v + 1\n}\n\nexport BUMP: (Int) -> Int :: inc",
             ),
         ),
         (
@@ -1537,7 +1711,7 @@ fn a_package_binding_of_function_type_can_be_called() {
             file(
                 "s12lib :: import",
                 "app",
-                "export run :: () -> Int {\n  s12lib.bump(1)\n}",
+                "export run :: () -> Int {\n  s12lib.BUMP(1)\n}",
             ),
         ),
     ];
@@ -1551,7 +1725,7 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "inc :: (v: Int) -> Int {\n  v + 1\n}\n\nbump: (Int) -> Int :: inc",
+                "inc :: (v: Int) -> Int {\n  v + 1\n}\n\nBUMP: (Int) -> Int :: inc",
             ),
         ),
         (
@@ -1559,7 +1733,7 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             file(
                 "s12lib :: import",
                 "app",
-                "export run :: () -> Int {\n  s12lib.bump(1)\n}",
+                "export run :: () -> Int {\n  s12lib.BUMP(1)\n}",
             ),
         ),
     ];
@@ -1831,7 +2005,7 @@ api Node :: struct {
 
 #[test]
 fn api_does_not_apply_to_bindings() {
-    let body = "api limit :: 10\n";
+    let body = "api LIMIT :: 10\n";
     assert_has(&one("shop", body), "shop.lt", "does not apply to bindings");
 }
 
@@ -2090,7 +2264,7 @@ duplicate_test :: test {
     assert_has(
         &one("dup", body),
         "dup.lt",
-        "test name `duplicate_test` is used more than once in this package",
+        "`duplicate_test` is declared more than once in this package",
     );
 }
 

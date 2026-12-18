@@ -71,7 +71,7 @@ fn dependency_imports_resolve_relative_to_their_root() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user { User } :: import from \"acme\"\n\n  export App :: struct { user: User }\n}\n",
+                "app :: package {\n  acme_user { User } :: import user from \"acme\"\n\n  export App :: struct { user: User }\n}\n",
             ),
             ("acme/user.lt", USER),
             (

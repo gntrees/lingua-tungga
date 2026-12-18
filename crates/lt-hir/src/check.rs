@@ -413,6 +413,31 @@ fn is_snake_case(name: &str) -> bool {
             .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
+fn is_lowercase_snake(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+fn is_upper_snake_case(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+/// Casefolded, underscore-less key used for package-scope uniqueness.
+/// `MAX_AMOUNT`, `MaxAmount`, and `Max_Amount` all map to `maxamount`.
+pub(crate) fn collision_key(name: &str) -> String {
+    name.chars()
+        .filter(|ch| *ch != '_')
+        .flat_map(|ch| ch.to_lowercase())
+        .collect()
+}
+
 fn check_type_name(
     diagnostics: &mut Vec<Diagnostic>,
     source: &str,
@@ -474,6 +499,17 @@ fn check_value_name(
     }
 }
 
+fn check_binding_name(diagnostics: &mut Vec<Diagnostic>, source: &str, span: Span, name: &str) {
+    if !is_upper_snake_case(name) {
+        diag(
+            diagnostics,
+            source,
+            span,
+            format!("binding `{name}` must be `UPPER_SNAKE_CASE`"),
+        );
+    }
+}
+
 // -------------------------------------------------------------- declarations
 
 fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
@@ -484,16 +520,15 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         let mut bindings: Vec<BindingInfo> = Vec::new();
         let mut tests: Vec<TestInfo> = Vec::new();
         let mut local = Vec::new();
-        // One namespace per package; compared case-insensitively because Go
-        // exports by capitalisation and two such names would collide there.
+        // One namespace per package, casefolded with underscores removed
+        // because host target names can collide across case/underscore styles.
         let mut taken: HashSet<String> = HashSet::new();
-        let mut test_titles: HashSet<String> = HashSet::new();
 
         {
             let module = &program.modules[module_id];
             let source = &module.source;
 
-            if !is_snake_case(&module.name) {
+            if !is_lowercase_snake(&module.name) {
                 diag(
                     &mut local,
                     source,
@@ -511,28 +546,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Enum(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Fn(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Binding(decl) => (&decl.name, decl.span),
-                    ast::PackageItem::Test(decl) => {
-                        check_value_name(&mut local, source, decl.span, &decl.name, "test");
-                        if !test_titles.insert(decl.name.clone()) {
-                            diag(
-                                &mut local,
-                                source,
-                                decl.span,
-                                format!(
-                                    "test name `{}` is used more than once in this package",
-                                    decl.name
-                                ),
-                            );
-                        }
-                        tests.push(TestInfo {
-                            title: decl.name.clone(),
-                            span: decl.span,
-                            ast_index: index,
-                        });
-                        continue;
-                    }
+                    ast::PackageItem::Test(decl) => (&decl.name, decl.span),
                 };
-                if !taken.insert(name.to_lowercase()) {
+                if !taken.insert(collision_key(name)) {
                     diag(
                         &mut local,
                         source,
@@ -581,7 +597,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         });
                     }
                     ast::PackageItem::Binding(decl) => {
-                        check_value_name(&mut local, source, decl.span, &decl.name, "binding");
+                        check_binding_name(&mut local, source, decl.span, &decl.name);
                         bindings.push(BindingInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -590,7 +606,14 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             ast_index: index,
                         });
                     }
-                    ast::PackageItem::Test(_) => {}
+                    ast::PackageItem::Test(decl) => {
+                        check_value_name(&mut local, source, decl.span, &decl.name, "test");
+                        tests.push(TestInfo {
+                            title: decl.name.clone(),
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
                 }
             }
         }
@@ -1367,17 +1390,35 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
 
         // A file's imports are attached to every package it declares, so a name
         // that is also declared in this package would be ambiguous. Spec §13
-        // says that is an error, and so is importing one name twice.
-        let declared: HashSet<&str> = module
+        // says that is an error, and so is importing one name twice. Both are
+        // checked on the casefolded, underscore-less collision key.
+        let declared: HashSet<String> = module
             .structs
             .iter()
             .map(|decl| decl.name.as_str())
             .chain(module.enums.iter().map(|decl| decl.name.as_str()))
             .chain(module.functions.iter().map(|decl| decl.name.as_str()))
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
+            .chain(module.tests.iter().map(|decl| decl.title.as_str()))
+            .map(collision_key)
             .collect();
-        let mut seen: HashSet<&str> = HashSet::new();
+        let mut seen: HashSet<String> = HashSet::new();
         for import in &module.imports {
+            if !is_lowercase_snake(&import.binding) {
+                let loc = line_col_at(&module.source, import.span.start);
+                diagnostics.push((
+                    module_id,
+                    Diagnostic::error(
+                        format!(
+                            "import binding `{}` must be `snake_case` (lowercase, digits, `_`)",
+                            import.binding
+                        ),
+                        import.span,
+                        loc.line,
+                        loc.col,
+                    ),
+                ));
+            }
             // Qualifier first, then destructured names, in source order.
             let mut bindings: Vec<(&str, Span)> = vec![(import.binding.as_str(), import.span)];
             bindings.extend(
@@ -1388,7 +1429,8 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             );
             for (name, span) in bindings {
                 let loc = line_col_at(&module.source, span.start);
-                if declared.contains(name) {
+                let key = collision_key(name);
+                if declared.contains(&key) {
                     diagnostics.push((
                         module_id,
                         Diagnostic::error(
@@ -1403,7 +1445,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
                     ));
                     continue;
                 }
-                if !seen.insert(name) {
+                if !seen.insert(key) {
                     diagnostics.push((
                         module_id,
                         Diagnostic::error(
@@ -1420,12 +1462,40 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
         for import in &module.imports {
             let target = &program.modules[import.module];
             for item in &import.items {
-                let public = find_public_struct(program, import.module, &item.name).is_some()
-                    || find_public_enum(program, import.module, &item.name).is_some()
-                    || find_public_fn(program, import.module, &item.name).is_some()
+                let is_type = find_public_struct(program, import.module, &item.name).is_some()
+                    || find_public_enum(program, import.module, &item.name).is_some();
+                let is_value = find_public_fn(program, import.module, &item.name).is_some()
                     || find_public_binding(program, import.module, &item.name).is_some();
 
-                if public {
+                if is_type || is_value {
+                    // Only explicit aliases are validated against the bound
+                    // declaration kind; source names keep their own package's
+                    // naming style (e.g. `MAX_AMOUNT`).
+                    if item.alias.is_some() {
+                        let alias = &item.binding;
+                        let valid = if is_type {
+                            is_pascal_case(alias)
+                        } else {
+                            is_snake_case(alias)
+                        };
+                        if !valid {
+                            let expected = if is_type { "PascalCase" } else { "snake_case" };
+                            let kind = if is_type { "type" } else { "value" };
+                            let loc = line_col_at(&module.source, item.span.start);
+                            diagnostics.push((
+                                module_id,
+                                Diagnostic::error(
+                                    format!(
+                                        "import alias `{alias}` for {kind} `{}` must be `{expected}`",
+                                        item.name
+                                    ),
+                                    item.span,
+                                    loc.line,
+                                    loc.col,
+                                ),
+                            ));
+                        }
+                    }
                     continue;
                 }
 

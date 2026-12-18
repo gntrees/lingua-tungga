@@ -467,7 +467,8 @@ impl<'a> Loader<'a> {
                 match self.resolve_import(decl, dependency, &dependency_root) {
                     Ok(child) => {
                         let binding = decl.binding().to_string();
-                        if seen_bindings.contains(&binding) {
+                        let key = crate::check::collision_key(&binding);
+                        if seen_bindings.contains(&key) {
                             let (line, col) = span_line_col(&source, decl.span);
                             self.diagnostics.push((
                                 path.clone(),
@@ -480,7 +481,7 @@ impl<'a> Loader<'a> {
                             ));
                             continue;
                         }
-                        seen_bindings.push(binding.clone());
+                        seen_bindings.push(key);
                         resolved.push(ImportInfo {
                             package: decl.package.clone(),
                             binding,
@@ -491,6 +492,7 @@ impl<'a> Loader<'a> {
                                 .map(|item| crate::program::ImportItemInfo {
                                     name: item.name.clone(),
                                     binding: item.binding().to_string(),
+                                    alias: item.alias.clone(),
                                     span: item.span,
                                 })
                                 .collect(),
