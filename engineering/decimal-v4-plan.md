@@ -213,3 +213,12 @@ Reference order: Rust -> C -> Go -> Python -> TypeScript.
 The only naming adjustment from the design discussion is the `_round` suffix
 on explicit rounding functions to respect LT's receiver-only overloading rule.
 All other locked decisions stand as written above.
+
+
+## Implementation addenda (agreed during rollout)
+
+- Negative numeric literals (`-1`, `-1.5`, `-9223372036854775808`) are constant-folded
+  literals and keep type `Int`/`Decimal`; unary `-` on a non-literal expression remains
+  checked `int.neg`/`decimal.neg` returning `Result`.
+- `expect.eq`/`expect.not_equal` accept a single `Result<T, NumError>` operand by unwrapping it
+  (an `Err` fails the test); if both operands are `Result<_, NumError>`, they compare as values.

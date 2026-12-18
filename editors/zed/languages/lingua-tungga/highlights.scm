@@ -35,6 +35,7 @@
 (boolean) @constant.builtin
 (none) @constant.builtin
 (integer) @number
+(decimal) @number
 (string) @string
 (interpolation "${" @punctuation.special)
 

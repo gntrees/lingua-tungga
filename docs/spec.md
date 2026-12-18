@@ -94,7 +94,7 @@ without fear of cycles.
 - Comments: `//` to end of line, `/* ... */` is not nested.
 - Statements are separated by **newline**; semicolons `;` are **rejected**. An expression may
   continue onto the next line only if it is inside `(`, `[`, `<`, `{`, or after a binary operator.
-- Number literals: decimal integers (`1_000_000`) and decimal literals (`1.5`, `1_000.50`); `_` may be used as a separator inside digit runs. No hex/octal/binary and no exponent literal (`1e3` is rejected). `1.` is `Int` field access, not a decimal literal; `.5` is invalid. A decimal literal with more than 28 fractional digits is accepted only when trimming excess trailing zeros minimally reaches scale 28; any non-zero digit beyond scale 28 is a compile error and is never rounded.
+- Number literals: decimal integers (`1_000_000`) and decimal literals (`1.5`, `1_000.50`); `_` may be used as a separator inside digit runs. No hex/octal/binary and no exponent literal (`1e3` is rejected). `1.` is `Int` field access, not a decimal literal; `.5` is invalid. A leading `-` on a numeric literal is folded into that literal (`-1` is `Int`, `-1.5` is `Decimal`), including `-9223372036854775808` for `Int`; it is not a `Result`-returning negation. A decimal literal with more than 28 fractional digits is accepted only when trimming excess trailing zeros minimally reaches scale 28; any non-zero digit beyond scale 28 is a compile error and is never rounded.
 - Boolean: `true`, `false`.
 - `None` is a literal keyword, not an identifier.
 - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Any other escape =
@@ -658,9 +658,9 @@ resolution.
 | Operator | Rule |
 |---|---|
 | `+ - * / %` (Int) | Checked; sugar for `int.add/sub/mul/div/rem`, returning `Result<Int, NumError>`. Overflow (including `-Int.min` and `Int.min / -1`) is `Err(Overflow)`; `/0` and `%0` are `Err(DivisionByZero)`; `Int.min % -1` is `Ok(0)`. Division truncates toward zero (`-7 / 2 == Ok(-3)`) and `%` follows the sign of the dividend (`-7 % 2 == Ok(-1)`). No wrapping. |
-| `-` unary (Int) | Sugar for `int.neg`, returning `Result<Int, NumError>`; `-Int.min` is `Err(Overflow)`. |
+| `-` unary (Int) | On non-literal operands, sugar for `int.neg`, returning `Result<Int, NumError>`; `-Int.min` is `Err(Overflow)`. A negative integer literal is folded and stays `Int`. |
 | `+ - * / %` (Decimal/mixed) | Sugar for `decimal.add/sub/mul/div/rem`, returning `Result<Decimal, NumError>`. If either underlying operand is `Decimal`, the other widens from `Int` to `Decimal`; two `Int` operands stay `Int`. Exact-only rules are in §5.1b; `/0` and `%0` are `Err(DivisionByZero)`, non-terminating division is `Err(NonTerminating)`, and scale/coefficient limits yield `Err(ScaleOverflow)`/`Err(Overflow)`. |
-| `-` unary (Decimal/mixed) | Sugar for `decimal.neg`, returning `Result<Decimal, NumError>`; `-i128::MIN` is `Err(Overflow)`. |
+| `-` unary (Decimal/mixed) | On non-literal operands, sugar for `decimal.neg`, returning `Result<Decimal, NumError>`; `-i128::MIN` is `Err(Overflow)`. A negative decimal literal is folded and stays `Decimal`. |
 | `Result<T, NumError>` operands | Numeric operators accept `T` or `Result<T, NumError>`. Operands are evaluated left to right; the first `Err` operand is returned directly, otherwise operands are unwrapped and computed. Auto-propagation is expression-level only. |
 | `== !=` | Always `Bool`; sugar for generic `eq.eq`/`eq.ne`. Plain values only; a `Result` operand must be handled first. Requires `Eq`. Struct/enum: structural by content; `Bytes`: byte-for-byte; `Decimal`: numeric value (scale ignored). |
 | `< <= > >=` | Always `Bool`; sugar for generic `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`. Plain values only; requires `Ord`. `Int` and `Decimal` (numeric value); `Str` (lexicographic per code point); `Bytes` (lexicographic unsigned byte sequence); structs/enums derive `Ord`. |
@@ -909,7 +909,9 @@ utils = { path = "../utils" }
 - Test titles are unique per package. The emitter maps titles to native function names and
   **must** detect mangling collisions.
 - Assertions only through the `expect` pseudo-package: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
-  `expect.true(x)`, `expect.false(x)`.
+  `expect.true(x)`, `expect.false(x)`. When exactly one operand of `expect.eq`/`expect.not_equal`
+  has type `Result<T, NumError>`, it is unwrapped; an `Err` fails the test. If both operands are
+  `Result<T, NumError>`, they are compared as values.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
   deterministic and pure.
 - A target passes only if the **entire** conformance suite passes on that target.

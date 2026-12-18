@@ -206,7 +206,7 @@
     "types": {
       "patterns": [
         {
-          "match": "\\b(Int|Bool|Str)\\b",
+          "match": "\\b(Int|Decimal|Bool|Str|Bytes)\\b",
           "name": "support.type.primitive.lingua-tungga"
         },
         {
@@ -217,6 +217,10 @@
     },
     "numbers": {
       "patterns": [
+        {
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*\\b",
+          "name": "constant.numeric.decimal.lingua-tungga"
+        },
         {
           "match": "\\b[0-9][0-9_]*\\b",
           "name": "constant.numeric.integer.lingua-tungga"

@@ -3285,7 +3285,17 @@ impl<'a> Checker<'a> {
             UnOp::Neg => {
                 if matches!(value, ast::Expr::Int { .. } | ast::Expr::Decimal { .. }) {
                     return match value {
-                        ast::Expr::Int { .. } => Ty::Int,
+                        ast::Expr::Int { raw, span } => {
+                            let clean = raw.replace('_', "");
+                            if clean != "9223372036854775808" && clean.parse::<i64>().is_err() {
+                                self.diag(
+                                    *span,
+                                    "negated integer literal does not fit in `Int` (i64)"
+                                        .to_string(),
+                                );
+                            }
+                            Ty::Int
+                        }
                         ast::Expr::Decimal { .. } => Ty::Decimal,
                         _ => unreachable!(),
                     };

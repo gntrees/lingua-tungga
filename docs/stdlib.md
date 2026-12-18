@@ -282,8 +282,8 @@ Only valid inside a `test` block:
 
 | Call | Meaning |
 |---|---|
-| `expect.eq(a, b)` | values are equal |
-| `expect.not_equal(a, b)` | values differ |
+| `expect.eq(a, b)` | values are equal; one `Result<T, NumError>` operand is unwrapped (`Err` fails the test), while two `Result` operands compare as values |
+| `expect.not_equal(a, b)` | values differ; same `Result<T, NumError>` operand rule as `expect.eq` |
 | `expect.true(x)` | value is `true` |
 | `expect.false(x)` | value is `false` |
 
