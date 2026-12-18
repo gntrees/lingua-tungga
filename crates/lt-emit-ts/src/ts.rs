@@ -2363,10 +2363,17 @@ impl<'a> Emitter<'a> {
                     _ => "err",
                 };
                 prelude.push(format!("{pad}const {temp} = {};", frag.code));
-                prelude.push(format!(
-                    "{pad}if ({temp}.tag === {}) return {temp};",
-                    quote(error_tag)
-                ));
+                if error_tag == "err" {
+                    let runtime = if self.usage_mode { "contract" } else { "lt" };
+                    prelude.push(format!(
+                        "{pad}if ({temp}.tag === \"err\") return {runtime}.Err({temp}.values[0] as any);"
+                    ));
+                } else {
+                    prelude.push(format!(
+                        "{pad}if ({temp}.tag === {}) return {temp};",
+                        quote(error_tag)
+                    ));
+                }
                 Frag {
                     prelude,
                     code: format!("{temp}.values[0]"),

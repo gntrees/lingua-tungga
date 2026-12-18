@@ -104,6 +104,9 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         if body.contains(".lt_disp()") {
             out.push_str("use lingua_tungga_out::lt::LtDisp;\n");
         }
+        if body.contains("lt::") {
+            out.push_str("use lingua_tungga_out::lt;\n");
+        }
         let mut collections: Vec<&str> = Vec::new();
         if body.contains("BTreeMap") {
             collections.push("BTreeMap");
