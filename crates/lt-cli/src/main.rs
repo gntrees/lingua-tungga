@@ -2278,22 +2278,29 @@ fn migrate_file(
     let source =
         std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     let parsed = parse(&source);
-    if !parsed.diagnostics.is_empty() {
-        return Err(format!(
-            "{}: cannot migrate a file with syntax errors",
-            path.display()
-        ));
+    let file = if parsed.diagnostics.is_empty() {
+        parsed.file
+    } else {
+        match legacy_migration_file(&source) {
+            Some(file) => file,
+            None => {
+                return Err(format!(
+                    "{}: cannot migrate a file with syntax errors",
+                    path.display()
+                ));
+            }
+        }
+    };
+    if file.packages.len() > 1 && split {
+        return migrate_multi_package(path, &source, &file, manifest);
     }
-    if parsed.file.packages.len() > 1 && split {
-        return migrate_multi_package(path, &source, &parsed.file, manifest);
-    }
-    if parsed.file.packages.is_empty() {
+    if file.packages.is_empty() {
         return Ok(Migration {
             writes: Vec::new(),
             remove_original: false,
         });
     }
-    let migrated = migrate_to_v4(path, &source, &parsed.file, manifest)?;
+    let migrated = migrate_to_v4(path, &source, &file, manifest)?;
     if migrated == source {
         return Ok(Migration {
             writes: Vec::new(),
@@ -2347,34 +2354,7 @@ fn migrate_to_v4(
             if !keep {
                 continue;
             }
-            let mut line = String::from("import ");
-            if import.is_export {
-                line = String::from("export import ");
-            }
-            line.push_str(&import.package);
-            if let Some(alias) = &import.alias {
-                line.push_str(" as ");
-                line.push_str(alias);
-            }
-            if !import.items.is_empty() {
-                let items: Vec<String> = import
-                    .items
-                    .iter()
-                    .map(|item| match &item.alias {
-                        Some(alias) => format!("{} as {}", item.name, alias),
-                        None => item.name.clone(),
-                    })
-                    .collect();
-                line.push_str(" { ");
-                line.push_str(&items.join(", "));
-                line.push_str(" }");
-            }
-            if let Some(from) = from {
-                line.push_str(" from \"");
-                line.push_str(&from);
-                line.push('"');
-            }
-            lines.push(line);
+            lines.push(render_import_decl(import, from.as_deref()));
         }
         if lines.is_empty() {
             continue;
@@ -2490,6 +2470,28 @@ fn migrate_multi_package(
 
         let slice = &source[package.span.start..package.span.end];
         let used = import_names_in(slice);
+        let mut lines = Vec::new();
+        for import in &file.imports {
+            let keep = import.is_export
+                || used.contains(import.binding())
+                || import
+                    .items
+                    .iter()
+                    .any(|item| used.contains(item.binding()));
+            if !keep {
+                continue;
+            }
+            let (from, _) = legacy_target(import, manifest)?;
+            lines.push(render_import_decl(import, from.as_deref()));
+        }
+        let block = &source[package.span.start..package.span.end];
+        let Some(offset) = block.find('{') else {
+            return Err(format!(
+                "{}: cannot locate the package body for `{}`",
+                path.display(),
+                package.name
+            ));
+        };
         let mut out = String::new();
         let gap_start = if index == 0 {
             0
@@ -2502,26 +2504,16 @@ fn migrate_multi_package(
             out.push_str(prefix);
             out.push('\n');
         }
-        let mut kept = 0;
-        for import in &file.imports {
-            let keep = import.is_export
-                || used.contains(import.binding())
-                || import
-                    .items
-                    .iter()
-                    .any(|item| used.contains(item.binding()));
-            if !keep {
-                continue;
-            }
-            let specifier = migrate_specifier(&import.path, manifest)?;
-            out.push_str(&render_import(import, &specifier));
-            out.push('\n');
-            kept += 1;
+        let (head, tail) = slice.split_at(offset + 1);
+        out.push_str(head);
+        for line in &lines {
+            out.push_str("\n  ");
+            out.push_str(line);
         }
-        if kept > 0 {
+        if !lines.is_empty() {
             out.push('\n');
         }
-        out.push_str(slice);
+        out.push_str(tail);
         out.push('\n');
         if index + 1 == file.packages.len() {
             let tail = trivia(package.span.end, source.len());
@@ -2677,23 +2669,21 @@ fn apply_edits(source: &str, mut edits: Vec<(usize, usize, String)>) -> String {
     out
 }
 
-fn render_import(import: &lt_syntax::ImportDecl, specifier: &str) -> String {
+/// Render a migrated import in the current name-first syntax:
+/// `binding { local :: source } :: import [source] [from "key"]`.
+fn render_import_decl(import: &lt_syntax::ImportDecl, from: Option<&str>) -> String {
     let mut out = String::new();
     if import.is_export {
         out.push_str("export ");
     }
-    out.push_str("import ");
-    out.push_str(&import.package);
-    if let Some(alias) = &import.alias {
-        out.push_str(" as ");
-        out.push_str(alias);
-    }
+    let binding = import.alias.as_deref().unwrap_or(&import.package);
+    out.push_str(binding);
     if !import.items.is_empty() {
         let items: Vec<String> = import
             .items
             .iter()
             .map(|item| match &item.alias {
-                Some(alias) => format!("{} as {}", item.name, alias),
+                Some(alias) => format!("{} :: {}", alias, item.name),
                 None => item.name.clone(),
             })
             .collect();
@@ -2701,8 +2691,260 @@ fn render_import(import: &lt_syntax::ImportDecl, specifier: &str) -> String {
         out.push_str(&items.join(", "));
         out.push_str(" }");
     }
-    out.push_str(&format!(" \"{specifier}\""));
+    out.push_str(" :: import");
+    if import.alias.is_some() {
+        out.push(' ');
+        out.push_str(&import.package);
+    }
+    if let Some(from) = from {
+        out.push_str(" from \"");
+        out.push_str(from);
+        out.push('"');
+    }
     out
+}
+
+/// Read the legacy v3 top-level imports and package headers that `lt migrate`
+/// rewrites. The current parser intentionally has no old-syntax mode, so this
+/// minimal extractor only recovers what migration needs: imports and package
+/// spans. It returns `None` for files that are not legacy-shaped.
+fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
+    use lt_syntax::{ImportDecl, ImportItem, PackageDecl, Span, Token, TokenKind};
+
+    fn name_of(token: &Token) -> Option<String> {
+        match &token.kind {
+            TokenKind::Ident(name) => Some(name.clone()),
+            kind if kind.is_keyword() => Some(kind.spelling().to_string()),
+            _ => None,
+        }
+    }
+
+    fn matching(
+        tokens: &[Token],
+        start: usize,
+        open: TokenKind,
+        close: TokenKind,
+    ) -> Option<usize> {
+        let mut depth = 0usize;
+        for (index, token) in tokens.iter().enumerate().skip(start) {
+            if std::mem::discriminant(&token.kind) == std::mem::discriminant(&open) {
+                depth += 1;
+            } else if std::mem::discriminant(&token.kind) == std::mem::discriminant(&close) {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+        }
+        None
+    }
+
+    fn is_as(token: &Token) -> bool {
+        matches!(&token.kind, TokenKind::Ident(name) if name == "as")
+    }
+
+    struct Entry {
+        package: String,
+        alias: Option<String>,
+        items: Vec<ImportItem>,
+        from: Option<String>,
+        path: String,
+        start: usize,
+        end: usize,
+        next: usize,
+    }
+
+    fn parse_entry(tokens: &[Token], mut pos: usize, limit: usize) -> Option<Entry> {
+        if pos >= limit {
+            return None;
+        }
+        let start = tokens[pos].span.start;
+        let package = name_of(&tokens[pos])?;
+        pos += 1;
+        let mut alias = None;
+        if pos < limit && is_as(&tokens[pos]) {
+            pos += 1;
+            if pos >= limit {
+                return None;
+            }
+            alias = Some(name_of(&tokens[pos])?);
+            pos += 1;
+        }
+        let mut items = Vec::new();
+        if pos < limit && matches!(tokens[pos].kind, TokenKind::LBrace) {
+            let close = matching(tokens, pos, TokenKind::LBrace, TokenKind::RBrace)?;
+            if close >= limit {
+                return None;
+            }
+            pos += 1;
+            while pos < close {
+                if matches!(tokens[pos].kind, TokenKind::Comma) {
+                    pos += 1;
+                    continue;
+                }
+                let name_start = tokens[pos].span.start;
+                let name = name_of(&tokens[pos])?;
+                pos += 1;
+                let mut item_alias = None;
+                let mut item_end = tokens[pos - 1].span.end;
+                if pos < close && is_as(&tokens[pos]) {
+                    pos += 1;
+                    if pos >= close {
+                        return None;
+                    }
+                    item_alias = Some(name_of(&tokens[pos])?);
+                    item_end = tokens[pos].span.end;
+                    pos += 1;
+                }
+                items.push(ImportItem {
+                    name,
+                    alias: item_alias,
+                    span: Span::new(name_start, item_end),
+                });
+            }
+            pos = close + 1;
+        }
+        let mut from = None;
+        let mut path = String::new();
+        if pos < limit && matches!(tokens[pos].kind, TokenKind::From) {
+            pos += 1;
+            if pos >= limit {
+                return None;
+            }
+            match &tokens[pos].kind {
+                TokenKind::Str(value) => from = Some(value.clone()),
+                _ => return None,
+            }
+            pos += 1;
+        } else if pos < limit {
+            if let TokenKind::Str(value) = &tokens[pos].kind {
+                path = value.clone();
+                pos += 1;
+            }
+        }
+        let end = tokens[pos - 1].span.end;
+        Some(Entry {
+            package,
+            alias,
+            items,
+            from,
+            path,
+            start,
+            end,
+            next: pos,
+        })
+    }
+
+    let (tokens, _) = lt_syntax::tokenize(source);
+    let mut imports = Vec::new();
+    let mut packages = Vec::new();
+    let mut saw_legacy = false;
+    let mut index = 0usize;
+    while index < tokens.len() && !matches!(tokens[index].kind, TokenKind::Eof) {
+        // New package header: `name :: package { … }`.
+        if index + 3 < tokens.len()
+            && matches!(tokens[index].kind, TokenKind::Ident(_))
+            && matches!(tokens[index + 1].kind, TokenKind::ColonColon)
+            && matches!(tokens[index + 2].kind, TokenKind::Package)
+            && matches!(tokens[index + 3].kind, TokenKind::LBrace)
+        {
+            if let Some(name) = name_of(&tokens[index]) {
+                let close = matching(&tokens, index + 3, TokenKind::LBrace, TokenKind::RBrace)?;
+                packages.push(PackageDecl {
+                    name,
+                    imports: Vec::new(),
+                    items: Vec::new(),
+                    span: Span::new(tokens[index].span.start, tokens[close].span.end),
+                });
+                index = close + 1;
+                continue;
+            }
+        }
+        // Old package header: `package name { … }`.
+        if matches!(tokens[index].kind, TokenKind::Package)
+            && index + 2 < tokens.len()
+            && matches!(tokens[index + 2].kind, TokenKind::LBrace)
+        {
+            if let Some(name) = name_of(&tokens[index + 1]) {
+                saw_legacy = true;
+                let close = matching(&tokens, index + 2, TokenKind::LBrace, TokenKind::RBrace)?;
+                packages.push(PackageDecl {
+                    name,
+                    imports: Vec::new(),
+                    items: Vec::new(),
+                    span: Span::new(tokens[index].span.start, tokens[close].span.end),
+                });
+                index = close + 1;
+                continue;
+            }
+        }
+        // Top-level legacy import: `[export] import …`.
+        let is_export = matches!(tokens[index].kind, TokenKind::Export);
+        let import_index = if is_export { index + 1 } else { index };
+        if import_index < tokens.len() && matches!(tokens[import_index].kind, TokenKind::Import) {
+            saw_legacy = true;
+            let prefix_start = tokens[index].span.start;
+            let mut pos = import_index + 1;
+            if pos < tokens.len() && matches!(tokens[pos].kind, TokenKind::LParen) {
+                let close = matching(&tokens, pos, TokenKind::LParen, TokenKind::RParen)?;
+                let group_span = Span::new(prefix_start, tokens[close].span.end);
+                let mut entries = Vec::new();
+                pos += 1;
+                while pos < close {
+                    if matches!(tokens[pos].kind, TokenKind::Comma) {
+                        pos += 1;
+                        continue;
+                    }
+                    let entry = parse_entry(&tokens, pos, close)?;
+                    pos = entry.next;
+                    entries.push(entry);
+                }
+                let group_size = entries.len();
+                for entry in entries {
+                    imports.push(ImportDecl {
+                        package: entry.package,
+                        alias: entry.alias,
+                        items: entry.items,
+                        is_export,
+                        from: entry.from,
+                        path: entry.path,
+                        group: Some(0),
+                        group_span: Some(group_span),
+                        group_size,
+                        blank_before: false,
+                        span: Span::new(entry.start, entry.end),
+                    });
+                }
+                index = close + 1;
+                continue;
+            }
+            let entry = parse_entry(&tokens, pos, tokens.len())?;
+            imports.push(ImportDecl {
+                package: entry.package,
+                alias: entry.alias,
+                items: entry.items,
+                is_export,
+                from: entry.from,
+                path: entry.path,
+                group: None,
+                group_span: None,
+                group_size: 0,
+                blank_before: false,
+                span: Span::new(prefix_start, entry.end),
+            });
+            index = entry.next;
+            continue;
+        }
+        index += 1;
+    }
+    if !saw_legacy {
+        return None;
+    }
+    Some(lt_syntax::File {
+        imports,
+        packages,
+        span: Span::new(0, source.len()),
+    })
 }
 
 fn import_names_in(slice: &str) -> std::collections::HashSet<String> {

@@ -992,9 +992,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
 
     for keyword in [
-        "let", "mut", "fn", "if", "else", "for", "in", "while", "match", "return", "break",
-        "continue", "struct", "enum", "import", "package", "export", "test", "true", "false",
-        "None", "Some", "Ok", "Err",
+        "package", "import", "from", "export", "api", "struct", "enum", "test", "if", "else",
+        "for", "in", "while", "match", "return", "break", "continue", "true", "false", "None",
+        "Some", "Ok", "Err",
     ] {
         items.push(item(keyword, 14, None));
     }
@@ -1045,7 +1045,7 @@ fn signature_label(function: &lt_hir::FnInfo) -> String {
         .iter()
         .map(|(name, ty, _)| format!("{name}: {ty}"))
         .collect();
-    format!("fn {}({})", function.name, params.join(", "))
+    format!("{} :: ({})", function.name, params.join(", "))
 }
 
 fn signature_help(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Value {
@@ -1217,23 +1217,20 @@ fn is_identifier(text: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-/// `from`, `as` and `in` are soft keywords: the compiler accepts them as names,
-/// so rename must too.
+/// `from` and `in` are soft keywords: the compiler accepts them as names, so
+/// rename must too. `test` and `handle` are contextual after `::`; the freed
+/// keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`) are
+/// ordinary identifiers.
 fn is_hard_keyword(name: &str) -> bool {
     matches!(
         name,
         "package"
+            | "import"
             | "export"
+            | "api"
             | "struct"
-            | "pub"
-            | "class"
-            | "test"
             | "enum"
-            | "fn"
-            | "static"
-            | "self"
-            | "let"
-            | "mut"
+            | "test"
             | "return"
             | "break"
             | "continue"
@@ -1242,7 +1239,6 @@ fn is_hard_keyword(name: &str) -> bool {
             | "for"
             | "while"
             | "match"
-            | "import"
             | "true"
             | "false"
             | "None"
@@ -1462,8 +1458,9 @@ fn is_qualifier_use(source: &str, cursor: Span) -> bool {
     source[next..].starts_with('.')
 }
 
-/// `import lib as l …`: renaming `l` is file-local, and the checker does not
-/// record qualifier uses, so collect them from the source instead.
+/// `l :: import lib` / `l { double } :: import lib`: renaming `l` is file-local,
+/// and the checker does not record qualifier uses, so collect them from the
+/// source instead.
 fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Option<RenameTarget> {
     let region = module.ast.span;
     if cursor.start < region.start || cursor.end > region.end {
@@ -1474,12 +1471,19 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
             continue;
         }
         let decl = module.source.get(import.span.start..import.span.end)?;
-        let Some(as_index) = decl.find(" as ") else {
-            continue;
-        };
-        let binding_at = decl[as_index + 4..]
-            .find(&import.binding)
-            .map(|index| as_index + 4 + index)?;
+        let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+        let mut binding_at = None;
+        let mut from = 0;
+        while let Some(index) = decl[from..].find(&import.binding) {
+            let start = from + index;
+            let end = start + import.binding.len();
+            if boundary(decl[..start].chars().next_back()) && boundary(decl[end..].chars().next()) {
+                binding_at = Some(start);
+                break;
+            }
+            from = end;
+        }
+        let binding_at = binding_at?;
         let alias_span = Span::new(
             import.span.start + binding_at,
             import.span.start + binding_at + import.binding.len(),
@@ -1795,9 +1799,14 @@ fn import_edit(
                 &insertion,
             ));
         }
-        // Qualifier import without destructuring: `import lib` or
-        // `import lib from "key"`.
-        let at = existing.span.start + decl.find(" from ").unwrap_or(decl.len());
+        // Qualifier import without destructuring: `lib :: import`,
+        // `l :: import lib` or `lib :: import from "key"`. Insert the item
+        // list before `::`.
+        let at = existing.span.start
+            + decl
+                .find("::")
+                .map(|index| decl[..index].trim_end().len())
+                .unwrap_or(decl.len());
         return Some(insertion_edit(
             &module.source,
             at,
@@ -1816,7 +1825,7 @@ fn import_edit(
         }
         format!(" from \"{}\"", dependency.key)
     };
-    let line = format!("import {} {{ {name} }}{from}", target.name);
+    let line = format!("{} {{ {name} }} :: import{from}", target.name);
     let block = module
         .source
         .get(module.ast.span.start..module.ast.span.end)?;

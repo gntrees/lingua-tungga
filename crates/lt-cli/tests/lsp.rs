@@ -133,7 +133,8 @@ fn open_text(name: &str, text: &str, extra: impl Fn(&str) -> Vec<Value>) -> Vec<
 
 #[test]
 fn initializes_and_hovers_a_binding() {
-    let text = "package demo {\n  export fn count(text: Str) -> Int {\n    text.len()\n  }\n}\n";
+    let text =
+        "demo :: package {\n  export count :: (text: Str) -> Int {\n    text.len()\n  }\n}\n";
     let responses = open_text("hover", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
@@ -162,7 +163,7 @@ fn initializes_and_hovers_a_binding() {
 
 #[test]
 fn position_features_work_inside_a_package() {
-    let text = "package demo {\n  export fn first(n: Int) -> Int { n + 2 }\n\n  export fn second(n: Int) -> Int {\n    n + 1\n  }\n}\n";
+    let text = "demo :: package {\n  export first :: (n: Int) -> Int { n + 2 }\n\n  export second :: (n: Int) -> Int {\n    n + 1\n  }\n}\n";
     let use_line = text
         .lines()
         .position(|line| line.contains("n + 1"))
@@ -170,7 +171,7 @@ fn position_features_work_inside_a_package() {
     let use_col = text.lines().nth(use_line).unwrap().find('n').unwrap();
     let param_line = text
         .lines()
-        .position(|line| line.contains("fn second"))
+        .position(|line| line.contains("second ::"))
         .unwrap();
     let param_col = text.lines().nth(param_line).unwrap().find("(n:").unwrap() + 1;
     let mut expected = vec![
@@ -257,10 +258,10 @@ fn position_features_work_inside_a_package() {
 
 #[test]
 fn references_work_from_a_local_declaration() {
-    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    total\n  }\n}\n";
+    let text = "demo :: package {\n  export f :: (n: Int) -> Int {\n    total :: n + 1\n    total\n  }\n}\n";
     let line = text
         .lines()
-        .position(|line| line.contains("let total"))
+        .position(|line| line.contains("total ::"))
         .unwrap();
     let col = text.lines().nth(line).unwrap().find("total").unwrap();
     let responses = open_text("declaration-self", text, |uri| {
@@ -283,10 +284,10 @@ fn references_work_from_a_local_declaration() {
 
 #[test]
 fn references_prefer_an_unused_local_over_a_top_level_name() {
-    let text = "package demo {\n  export let total = 99\n\n  export fn f(n: Int) -> Int {\n    let total = n + 1\n    n\n  }\n}\n";
+    let text = "demo :: package {\n  export total :: 99\n\n  export f :: (n: Int) -> Int {\n    total :: n + 1\n    n\n  }\n}\n";
     let line = text
         .lines()
-        .position(|line| line.trim_start().starts_with("let total"))
+        .position(|line| line.trim_start().starts_with("total ::"))
         .unwrap();
     let col = text.lines().nth(line).unwrap().find("total").unwrap();
     let responses = open_text("declaration-shadow", text, |uri| {
@@ -315,14 +316,14 @@ fn references_prefer_an_unused_local_over_a_top_level_name() {
 #[test]
 fn diagnostics_underline_the_offending_token() {
     let text =
-        "package demo {\n  export fn f() -> Int {\n    let x: Int = \"nope\"\n    x\n  }\n}\n";
+        "demo :: package {\n  export f :: () -> Int {\n    x: Int :: \"nope\"\n    x\n  }\n}\n";
     let responses = open_text("diag", text, |_| Vec::new());
     let found = diagnostics(&responses);
     assert_eq!(found.len(), 1);
     let range = &found[0]["range"];
     assert_eq!(range["start"]["line"], json!(2));
-    assert_eq!(range["start"]["character"], json!(17));
-    assert_eq!(range["end"]["character"], json!(23));
+    assert_eq!(range["start"]["character"], json!(14));
+    assert_eq!(range["end"]["character"], json!(20));
 }
 
 #[test]
@@ -332,10 +333,10 @@ fn imports_resolve_against_the_filesystem() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "main :: package {\n  lib { double } :: import\n\n  export run :: (n: Int) -> Int { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let responses = open(
@@ -361,14 +362,14 @@ fn imports_resolve_against_the_filesystem() {
 #[cfg_attr(windows, ignore = "module path mapping on windows-latest")]
 #[test]
 fn highlights_every_occurrence_of_a_binding() {
-    let text = "package demo {\n  export fn f(n: Int) -> Int {\n    let total = n + n\n    total\n  }\n}\n";
+    let text = "demo :: package {\n  export f :: (n: Int) -> Int {\n    total :: n + n\n    total\n  }\n}\n";
     let responses = open(
         "file:///tmp/demo.lt",
         text,
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentHighlight", "params": {
                 "textDocument": {"uri": "file:///tmp/demo.lt"},
-                "position": {"line": 2, "character": 16}
+                "position": {"line": 2, "character": 13}
             }}),
         ],
     );
@@ -382,7 +383,7 @@ fn highlights_every_occurrence_of_a_binding() {
 
 #[test]
 fn formats_through_the_server() {
-    let text = "package demo {\n  export fn f( n:Int ) -> Int { n+1 }\n}\n";
+    let text = "demo :: package {\n  export f :: ( n:Int ) -> Int { n+1 }\n}\n";
     let responses = open(
         "file:///tmp/demo.lt",
         text,
@@ -401,7 +402,7 @@ fn formats_through_the_server() {
 
 #[test]
 fn completes_signs_and_references_within_a_file() {
-    let text = "package demo {\n  export fn add(a: Int, b: Int) -> Int { a + b }\n  export fn run(n: Int) -> Int {\n    let total = add(n, 1)\n    total + n\n  }\n}\n";
+    let text = "demo :: package {\n  export add :: (a: Int, b: Int) -> Int { a + b }\n  export run :: (n: Int) -> Int {\n    total :: add(n, 1)\n    total + n\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let call_line = lines
         .iter()
@@ -446,7 +447,7 @@ fn completes_signs_and_references_within_a_file() {
     assert!(signature["signatures"][0]["label"]
         .as_str()
         .unwrap()
-        .contains("fn add"));
+        .contains("add :: ("));
     assert_eq!(signature["activeParameter"], json!(1));
 
     let references = response(&responses, 4);
@@ -464,8 +465,8 @@ fn completes_signs_and_references_within_a_file() {
 fn debounces_rapid_changes_to_the_last_buffer() {
     let dir = temp_dir("debounce");
     let path = dir.join("main.lt");
-    let good = "package main {\n  export fn f() -> Int { 1 }\n}\n";
-    let bad = "package main {\n  export fn f() -> Int { \"nope\" }\n}\n";
+    let good = "main :: package {\n  export f :: () -> Int { 1 }\n}\n";
+    let bad = "main :: package {\n  export f :: () -> Int { \"nope\" }\n}\n";
     std::fs::write(&path, good).unwrap();
     let uri = file_uri(&path);
     let responses = lsp(&[
@@ -514,10 +515,10 @@ fn renames_a_function_in_every_file_that_uses_it() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
+    let text = "main :: package {\n  lib { double } :: import\n\n  export run :: (n: Int) -> Int {\n    double(n) + double(1)\n  }\n}\n";
     std::fs::write(&main, text).unwrap();
     let call_line = text
         .lines()
@@ -573,11 +574,11 @@ fn renames_a_function_in_every_file_that_uses_it() {
 
 #[test]
 fn rename_stops_at_a_shadowing_lambda_parameter() {
-    let text = "package demo {\n  export fn outer(n: Int) -> Int {\n    let bump = fn(n: Int) => n + 1\n    bump(n)\n  }\n}\n";
+    let text = "demo :: package {\n  export outer :: (n: Int) -> Int {\n    bump :: (n: Int) => n + 1\n    bump(n)\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let lambda_line = lines
         .iter()
-        .position(|line| line.contains("let bump"))
+        .position(|line| line.contains("bump ::"))
         .unwrap();
     let lambda_param = lines[lambda_line].find("(n: Int)").unwrap() + 1;
 
@@ -615,21 +616,22 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
     let a = dir.join("a.lt");
     std::fs::write(
         &c,
-        "package c {\n  export struct Thing {\n    size: Int\n  }\n}\n",
+        "c :: package {\n  export Thing :: struct {\n    size: Int\n  }\n}\n",
     )
     .unwrap();
     std::fs::write(
         &b,
-        "package b {\n  import c { Thing }\n\n  export fn make() -> Thing { Thing(size: 1) }\n}\n",
+        "b :: package {\n  c { Thing } :: import\n\n  export make :: () -> Thing { Thing(size: 1) }\n}\n",
     )
     .unwrap();
-    let text = "package a {\n  import b { make }\n\n  export fn run() -> Thing { make() }\n}\n";
+    let text =
+        "a :: package {\n  b { make } :: import\n\n  export run :: () -> Thing { make() }\n}\n";
     std::fs::write(&a, text).unwrap();
 
     let diagnostic = json!({
         "range": {
-            "start": {"line": 3, "character": 21},
-            "end": {"line": 3, "character": 26}
+            "start": {"line": 3, "character": 22},
+            "end": {"line": 3, "character": 27}
         },
         "message": "unknown type `Thing`",
         "severity": 1
@@ -640,7 +642,7 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
                 "textDocument": {"uri": file_uri(&a)},
-                "range": {"start": {"line": 3, "character": 21}, "end": {"line": 3, "character": 26}},
+                "range": {"start": {"line": 3, "character": 22}, "end": {"line": 3, "character": 27}},
                 "context": {"diagnostics": [diagnostic]}
             }}),
         ],
@@ -656,7 +658,7 @@ fn offers_a_quick_fix_that_adds_a_missing_import() {
         .unwrap();
     let inserted = edits[0]["newText"].as_str().unwrap();
     assert!(
-        inserted.contains("import c { Thing }"),
+        inserted.contains("c { Thing } :: import"),
         "the fix points at the file that exports it: {inserted}"
     );
     let _ = std::fs::remove_dir_all(&dir);
@@ -669,16 +671,16 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n  export triple :: (n: Int) -> Int { n * 3 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { triple(n) }\n}\n";
+    let text = "main :: package {\n  lib { double } :: import\n\n  export run :: (n: Int) -> Int { triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
 
     let diagnostic = json!({
         "range": {
-            "start": {"line": 3, "character": 38},
-            "end": {"line": 3, "character": 44}
+            "start": {"line": 3, "character": 34},
+            "end": {"line": 3, "character": 40}
         },
         "message": "unknown function or type `triple`",
         "severity": 1
@@ -689,7 +691,7 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/codeAction", "params": {
                 "textDocument": {"uri": file_uri(&main)},
-                "range": {"start": {"line": 3, "character": 38}, "end": {"line": 3, "character": 44}},
+                "range": {"start": {"line": 3, "character": 34}, "end": {"line": 3, "character": 40}},
                 "context": {"diagnostics": [diagnostic]}
             }}),
         ],
@@ -711,7 +713,7 @@ fn quick_fix_extends_an_existing_import_instead_of_duplicating_it() {
 
 #[test]
 fn renames_a_struct_field_without_touching_another_struct() {
-    let text = "package demo {\n  export struct Point {\n    x: Int\n    y: Int\n  }\n\n  export struct Size {\n    x: Int\n  }\n\n  export fn sum(p: Point, q: Point) -> Int {\n    p.x + q.x\n  }\n\n  export fn width(s: Size) -> Int {\n    s.x\n  }\n}\n";
+    let text = "demo :: package {\n  export Point :: struct {\n    x: Int\n    y: Int\n  }\n\n  export Size :: struct {\n    x: Int\n  }\n\n  export sum :: (p: Point, q: Point) -> Int {\n    p.x + q.x\n  }\n\n  export width :: (s: Size) -> Int {\n    s.x\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let use_line = lines
         .iter()
@@ -747,7 +749,7 @@ fn renames_a_struct_field_without_touching_another_struct() {
 
 #[test]
 fn renames_an_enum_variant_in_values_and_patterns() {
-    let text = "package demo {\n  export enum Shape {\n    Point\n    Circle(Int)\n  }\n\n  export fn make() -> Shape {\n    Shape.Point\n  }\n\n  export fn area(s: Shape) -> Int {\n    match s {\n      Shape.Point => 0\n      Shape.Circle(r) => r\n    }\n  }\n}\n";
+    let text = "demo :: package {\n  export Shape :: enum {\n    Point\n    Circle(Int)\n  }\n\n  export make :: () -> Shape {\n    Shape.Point\n  }\n\n  export area :: (s: Shape) -> Int {\n    match s {\n      Shape.Point => 0\n      Shape.Circle(r) => r\n    }\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
     let value_line = lines
         .iter()
@@ -784,10 +786,10 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
     let main = dir.join("main.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
-    let text = "package main {\n  import lib as l { double }\n\n  export fn run(n: Int) -> Int { l.double(n) }\n}\n";
+    let text = "main :: package {\n  l { double } :: import lib\n\n  export run :: (n: Int) -> Int { l.double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let use_col = text.lines().nth(3).unwrap().find("l.double").unwrap() + 1;
 
@@ -815,7 +817,7 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
 
 #[test]
 fn declares_document_links_and_stays_quiet_without_urls() {
-    let text = "package demo {\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "demo :: package {\n  export f :: () -> Int { 1 }\n}\n";
     let responses = open_text("links", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentLink", "params": {
@@ -836,11 +838,11 @@ fn quick_fix_removes_an_unused_import() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package main {\n  import lib\n\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "main :: package {\n  lib :: import\n\n  export f :: () -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -872,16 +874,17 @@ fn quick_fix_removes_an_unused_import() {
 }
 
 #[test]
-fn unused_import_fix_removes_a_commented_single_entry_group() {
-    let dir = temp_dir("unused-group");
+fn unused_import_fix_removes_an_import_next_to_a_comment() {
+    let dir = temp_dir("unused-comment");
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package main {\n  import (\n    // ) keep (\n    lib\n  )\n\n  export fn f() -> Int { 1 }\n}\n";
+    let text =
+        "main :: package {\n  // ) keep (\n  lib :: import\n\n  export f :: () -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -909,26 +912,24 @@ fn unused_import_fix_removes_a_commented_single_entry_group() {
         .as_array()
         .unwrap();
     let edit = &edits[0];
-    // The whole `import ( … )` statement goes, not just the parenthesised
-    // group: removing `group_span` alone would leave a bare `import`.
-    assert_eq!(edit["range"]["start"]["line"], json!(1), "{edit}");
+    assert_eq!(edit["range"]["start"]["line"], json!(2), "{edit}");
     assert_eq!(edit["range"]["start"]["character"], json!(0), "{edit}");
-    assert_eq!(edit["range"]["end"]["line"], json!(5), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
     assert_eq!(edit["range"]["end"]["character"], json!(0), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn unused_import_fix_keeps_an_unresolved_group_sibling() {
-    let dir = temp_dir("unused-group-sibling");
+fn unused_import_fix_keeps_an_unresolved_sibling_import() {
+    let dir = temp_dir("unused-sibling");
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package main {\n  import (\n    missing\n    lib\n  )\n\n  export fn f() -> Int { 1 }\n}\n";
+    let text = "main :: package {\n  missing :: import\n  lib :: import\n\n  export f :: () -> Int { 1 }\n}\n";
     std::fs::write(&main, text).unwrap();
     let diagnostic = json!({
         "range": {
@@ -956,16 +957,16 @@ fn unused_import_fix_keeps_an_unresolved_group_sibling() {
         .as_array()
         .unwrap();
     let edit = &edits[0];
-    assert_eq!(edit["range"]["start"]["line"], json!(3), "{edit}");
-    assert_eq!(edit["range"]["end"]["line"], json!(4), "{edit}");
+    assert_eq!(edit["range"]["start"]["line"], json!(2), "{edit}");
+    assert_eq!(edit["range"]["end"]["line"], json!(3), "{edit}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
 fn a_request_reads_the_analysis_of_its_own_document() {
     let dir = temp_dir("two-docs");
-    let a_text = "package a {\n  export fn fa(x: Int) -> Int {\n    x\n  }\n}\n";
-    let b_text = "package b {\n  export fn fb(x: Str) -> Str {\n    x\n  }\n}\n";
+    let a_text = "a :: package {\n  export fa :: (x: Int) -> Int {\n    x\n  }\n}\n";
+    let b_text = "b :: package {\n  export fb :: (x: Str) -> Str {\n    x\n  }\n}\n";
     let a_path = dir.join("a.lt");
     let b_path = dir.join("b.lt");
     std::fs::write(&a_path, a_text).unwrap();
@@ -1005,7 +1006,7 @@ fn a_request_reads_the_analysis_of_its_own_document() {
 
 #[test]
 fn positions_count_utf16_code_units() {
-    let text = "package demo {\n  export fn pick(name: Str) -> Int {\n    \"😀\".len() + name.len()\n  }\n}\n";
+    let text = "demo :: package {\n  export pick :: (name: Str) -> Int {\n    \"😀\".len() + name.len()\n  }\n}\n";
     let use_line = 2usize;
     let line = text.lines().nth(use_line).unwrap();
     let byte_index = line.find("name").unwrap();
@@ -1028,7 +1029,7 @@ fn positions_count_utf16_code_units() {
     });
     let param_line = text
         .lines()
-        .position(|line| line.contains("fn pick"))
+        .position(|line| line.contains("pick ::"))
         .unwrap();
     let param_character = text.lines().nth(param_line).unwrap().find("name").unwrap();
     let definition = response(&responses, 2);
@@ -1067,11 +1068,11 @@ fn percent_encoded_uris_resolve_to_real_paths() {
     let lib = project.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n}\n",
     )
     .unwrap();
     let main = project.join("main.lt");
-    let text = "package main {\n  import lib { double }\n\n  export fn run(n: Int) -> Int { double(n) }\n}\n";
+    let text = "main :: package {\n  lib { double } :: import\n\n  export run :: (n: Int) -> Int { double(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let call_line = text
@@ -1105,11 +1106,11 @@ fn code_actions_target_the_package_at_the_diagnostic() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n  export triple :: (n: Int) -> Int { n * 3 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package a {\n  import lib { double }\n\n  export fn fa(n: Int) -> Int { double(n) }\n}\n\npackage b {\n  import lib { triple }\n\n  export fn fb(n: Int) -> Int { n }\n}\n";
+    let text = "a :: package {\n  lib { double } :: import\n\n  export fa :: (n: Int) -> Int { double(n) }\n}\n\nb :: package {\n  lib { triple } :: import\n\n  export fb :: (n: Int) -> Int { n }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let diagnostic = json!({
@@ -1141,7 +1142,7 @@ fn code_actions_target_the_package_at_the_diagnostic() {
 
 #[test]
 fn symbols_include_every_package_in_a_file() {
-    let text = "package alpha {\n  export fn a() -> Int { 1 }\n}\n\npackage beta {\n  export fn b() -> Int { 2 }\n}\n";
+    let text = "alpha :: package {\n  export a :: () -> Int { 1 }\n}\n\nbeta :: package {\n  export b :: () -> Int { 2 }\n}\n";
     let responses = open_text("symbols-packages", text, |uri| {
         vec![
             json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/documentSymbol", "params": {
@@ -1165,11 +1166,11 @@ fn renaming_an_alias_stays_inside_its_package() {
     let lib = dir.join("lib.lt");
     std::fs::write(
         &lib,
-        "package lib {\n  export fn double(n: Int) -> Int { n * 2 }\n  export fn triple(n: Int) -> Int { n * 3 }\n}\n",
+        "lib :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n  export triple :: (n: Int) -> Int { n * 3 }\n}\n",
     )
     .unwrap();
     let main = dir.join("main.lt");
-    let text = "package a {\n  import lib as l { double }\n\n  export fn fa(n: Int) -> Int { l.double(n) }\n}\n\npackage b {\n  import lib as l { triple }\n\n  export fn fb(n: Int) -> Int { l.triple(n) }\n}\n";
+    let text = "a :: package {\n  l { double } :: import lib\n\n  export fa :: (n: Int) -> Int { l.double(n) }\n}\n\nb :: package {\n  l { triple } :: import lib\n\n  export fb :: (n: Int) -> Int { l.triple(n) }\n}\n";
     std::fs::write(&main, text).unwrap();
     let uri = file_uri(&main);
     let line = text
@@ -1204,7 +1205,7 @@ fn renaming_an_alias_stays_inside_its_package() {
 
 #[test]
 fn highlights_and_references_use_the_declaration_name() {
-    let text = "package demo {\n  export fn double(n: Int) -> Int {\n    n * 2\n  }\n\n  export fn run() -> Int {\n    double(2)\n  }\n}\n";
+    let text = "demo :: package {\n  export double :: (n: Int) -> Int {\n    n * 2\n  }\n\n  export run :: () -> Int {\n    double(2)\n  }\n}\n";
     let call_line = text
         .lines()
         .position(|line| line.contains("double(2)"))
@@ -1212,7 +1213,7 @@ fn highlights_and_references_use_the_declaration_name() {
     let call_character = text.lines().nth(call_line).unwrap().find("double").unwrap();
     let declaration_line = text
         .lines()
-        .position(|line| line.contains("fn double"))
+        .position(|line| line.contains("double ::"))
         .unwrap();
     let declaration_character = text
         .lines()

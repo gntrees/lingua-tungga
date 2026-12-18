@@ -407,17 +407,17 @@ fn rust_plain_api_lowering_compiles() {
     let entry = dir.join("plain.lt");
     std::fs::write(
         &entry,
-        r#"package plain_rs {
-  api enum G { A }
-  api struct B { g: G }
-  api enum E { V(Int, Int) }
+        r#"plain_rs :: package {
+  api G :: enum { A }
+  api B :: struct { g: G }
+  api E :: enum { V(Int, Int) }
 
-  api fn ok(x: Bool) -> Bool { x }
-  api fn make() -> E { E.V(1, 2) }
-  api fn len(xs: Int[2]) -> Int { xs.len() }
-  api fn has(x: Option<Int>) -> Bool { x.is_some() }
-  api fn next(x: Option<Int>) -> Option<Int> {
-    let y = x?
+  api ok :: (x: Bool) -> Bool { x }
+  api make :: () -> E { E.V(1, 2) }
+  api len :: (xs: Int[2]) -> Int { xs.len() }
+  api has :: (x: Option<Int>) -> Bool { x.is_some() }
+  api next :: (x: Option<Int>) -> Option<Int> {
+    y :: x?
     Some(y + 1)
   }
 }
@@ -448,7 +448,7 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
     let entry = dir.join("only.lt");
     std::fs::write(
         &entry,
-        "package only_fn {\n  api fn add(a: Int, b: Int) -> Int { a + b }\n}\n",
+        "only_fn :: package {\n  api add :: (a: Int, b: Int) -> Int { a + b }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");
@@ -475,12 +475,12 @@ fn rust_plain_str_lowering_compiles() {
     let entry = dir.join("str.lt");
     std::fs::write(
         &entry,
-        r#"package plain_str {
-  api fn up(s: Str) -> Str { s.upper() }
-  api fn has(s: Str, x: Str) -> Bool { s.contains(x) }
-  api fn label(n: Int) -> Str { `n=${n}` }
-  api fn same(a: Str, b: Str) -> Bool { a == b }
-  api fn first(s: Str) -> Str { s.slice(0, 1) }
+        r#"plain_str :: package {
+  api up :: (s: Str) -> Str { s.upper() }
+  api has :: (s: Str, x: Str) -> Bool { s.contains(x) }
+  api label :: (n: Int) -> Str { `n=${n}` }
+  api same :: (a: Str, b: Str) -> Bool { a == b }
+  api first :: (s: Str) -> Str { s.slice(0, 1) }
 }
 "#,
     )
@@ -504,12 +504,12 @@ fn api_handle_crosses_the_boundary() {
     let entry = dir.join("handle.lt");
     std::fs::write(
         &entry,
-        r#"package h {
-  api handle Catalog
+        r#"h :: package {
+  api Catalog :: handle
 
-  api fn count(c: Catalog, f: fn(Catalog) -> Int) -> Int { f(c) }
-  api fn echo(c: Catalog) -> Catalog { c }
-  api fn maybe(c: Option<Catalog>) -> Option<Catalog> { c }
+  api count :: (c: Catalog, f: (Catalog) -> Int) -> Int { f(c) }
+  api echo :: (c: Catalog) -> Catalog { c }
+  api maybe :: (c: Option<Catalog>) -> Option<Catalog> { c }
 }
 "#,
     )
@@ -609,11 +609,11 @@ fn api_manifest_target_mapping() {
     let generic_entry = dir.join("generic_manifest.lt");
     std::fs::write(
         &generic_entry,
-        r#"package generic_manifest {
-  export api struct Box<T> {
+        r#"generic_manifest :: package {
+  export api Box<T> :: struct {
     value: T
   }
-  export api fn unwrap_int(b: Box<Int>) -> Int { b.value }
+  export api unwrap_int :: (b: Box<Int>) -> Int { b.value }
 }
 "#,
     )
@@ -695,17 +695,17 @@ fn api_target_maps_bytes_consistently() {
     let entry = dir.join("bytes_api.lt");
     std::fs::write(
         &entry,
-        r#"package bytes_api {
-  api struct Blob {
+        r#"bytes_api :: package {
+  api Blob :: struct {
     data: Bytes
   }
 
-  api enum Chunk {
+  api Chunk :: enum {
     Raw(Bytes)
   }
 
-  api fn echo(b: Bytes) -> Bytes { b }
-  api fn maybe_bytes(b: Bytes) -> Option<Bytes> { Some(b) }
+  api echo :: (b: Bytes) -> Bytes { b }
+  api maybe_bytes :: (b: Bytes) -> Option<Bytes> { Some(b) }
 }
 "#,
     )
@@ -839,7 +839,7 @@ fn api_target_maps_bytes_consistently() {
     let plain = dir.join("plain.lt");
     std::fs::write(
         &plain,
-        "package plain_c {\n  api fn one() -> Int { 1 }\n}\n",
+        "plain_c :: package {\n  api one :: () -> Int { 1 }\n}\n",
     )
     .unwrap();
     let plain_out = dir.join("plain-c");
@@ -856,13 +856,13 @@ fn api_manifest_maps_native_and_fallback_collections() {
     let entry = dir.join("collections_map.lt");
     std::fs::write(
         &entry,
-        r#"package collections_map {
-  export api struct Point {
+        r#"collections_map :: package {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  export api struct Shapes {
+  export api Shapes :: struct {
     names: List<Str>
     prices: Dict<Int>
     by_id: Map<Int, Str>
@@ -872,12 +872,12 @@ fn api_manifest_maps_native_and_fallback_collections() {
     points: Set<Point>
   }
 
-  export api fn echo_lists(xs: List<Int>) -> List<Int> { xs }
-  export api fn echo_dicts(d: Dict<Int>) -> Dict<Int> { d }
-  export api fn echo_maps(m: Map<Str, Int>) -> Map<Str, Int> { m }
-  export api fn echo_fallback_maps(m: Map<Point, Int>) -> Map<Point, Int> { m }
-  export api fn echo_sets(s: Set<Int>) -> Set<Int> { s }
-  export api fn echo_fallback_sets(s: Set<Point>) -> Set<Point> { s }
+  export api echo_lists :: (xs: List<Int>) -> List<Int> { xs }
+  export api echo_dicts :: (d: Dict<Int>) -> Dict<Int> { d }
+  export api echo_maps :: (m: Map<Str, Int>) -> Map<Str, Int> { m }
+  export api echo_fallback_maps :: (m: Map<Point, Int>) -> Map<Point, Int> { m }
+  export api echo_sets :: (s: Set<Int>) -> Set<Int> { s }
+  export api echo_fallback_sets :: (s: Set<Point>) -> Set<Point> { s }
 }
 "#,
     )
