@@ -96,23 +96,26 @@ static bool u256_mul_small(lt_u256 a, uint32_t m, lt_u256 *out) {
 }
 
 static bool u256_mul(lt_u256 a, lt_u256 b, lt_u256 *out) {
-    uint32_t al[8], bl[8], rl[8];
+    uint32_t al[8], bl[8], rl[16];
     for (int i = 0; i < 4; i++) {
         al[2 * i] = (uint32_t)(a.w[i] & 0xffffffffULL);
         al[2 * i + 1] = (uint32_t)(a.w[i] >> 32);
         bl[2 * i] = (uint32_t)(b.w[i] & 0xffffffffULL);
         bl[2 * i + 1] = (uint32_t)(b.w[i] >> 32);
     }
-    for (int i = 0; i < 8; i++) rl[i] = 0;
+    for (int i = 0; i < 16; i++) rl[i] = 0;
     for (int i = 0; i < 8; i++) {
         uint64_t carry = 0;
-        for (int j = 0; i + j < 8; j++) {
+        for (int j = 0; j < 8; j++) {
             uint64_t cur = (uint64_t)al[i] * (uint64_t)bl[j] +
                            (uint64_t)rl[i + j] + carry;
             rl[i + j] = (uint32_t)cur;
             carry = cur >> 32;
         }
-        if (carry != 0) return false;
+        rl[i + 8] = (uint32_t)carry;
+    }
+    for (int i = 8; i < 16; i++) {
+        if (rl[i] != 0) return false;
     }
     for (int i = 0; i < 4; i++) {
         out->w[i] = (uint64_t)rl[2 * i] | ((uint64_t)rl[2 * i + 1] << 32);

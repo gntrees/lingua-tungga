@@ -242,7 +242,7 @@ Operator lowering uses `int.*` when both underlying operand types are `Int`; oth
 
 Operands of numeric operators may be `T` or `Result<T, NumError>`. Evaluation is left to right; the first `Err` operand is returned directly; otherwise operands are unwrapped and the operation is computed. Auto-propagation is expression-level only and applies to numeric operators and explicit rounding functions, not to user functions or other error types.
 
-Comparisons `== != < <= > >=` always return `Bool` and are sugar for generic built-ins `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains). They accept plain values only; a `Result` operand must first be handled with `?` or `match`. Using a type without `Eq`/`Ord` is a compile error.
+Comparisons `== != < <= > >=` always return `Bool` and are sugar for `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains the generic `Ord` comparison). They accept plain values only; a `Result` operand must first be handled with `?` or `match`. The comparison sugar accepts primitive operands: `Int`/`Decimal` (numeric, including mixed), `Str`, and `Bytes`; derived `Ord` on structs/enums is consumed through `ord.cmp`, `sort`, `Map`, and `Set`. Using a type without the required trait is a compile error.
 
 Built-in error enum (prelude, no payload and no message function; `Display` is deterministic structural):
 
@@ -737,7 +737,7 @@ resolution.
 | `-` unary (Decimal/mixed) | On non-literal operands, sugar for `decimal.neg`, returning `Result<Decimal, NumError>`; `-i128::MIN` is `Err(Overflow)`. A negative decimal literal is folded and stays `Decimal`. |
 | `Result<T, NumError>` operands | Numeric operators accept `T` or `Result<T, NumError>`. Operands are evaluated left to right; the first `Err` operand is returned directly, otherwise operands are unwrapped and computed. Auto-propagation is expression-level only. |
 | `== !=` | Always `Bool`; sugar for generic `eq.eq`/`eq.ne`. Plain values only; a `Result` operand must be handled first. Requires `Eq`. Struct/enum: structural by content; `Bytes`: byte-for-byte; `Decimal`: numeric value (scale ignored). |
-| `< <= > >=` | Always `Bool`; sugar for generic `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`. Plain values only; requires `Ord`. `Int` and `Decimal` (numeric value); `Str` (lexicographic per code point); `Bytes` (lexicographic unsigned byte sequence); structs/enums derive `Ord`. |
+| `< <= > >=` | Always `Bool`; sugar for `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`. Plain values only; requires `Ord`. Primitive operands: `Int` and `Decimal` (numeric value, mixed allowed), `Str` (lexicographic per code point), `Bytes` (lexicographic unsigned byte sequence). Derived `Ord` on structs/enums is consumed via `ord.cmp`, `sort`, `Map`, and `Set`. |
 | `&& \|\|` | `Bool`, short-circuit. |
 | `!` | `Bool`. |
 
@@ -1137,7 +1137,7 @@ desugaring to the same canonical operation and remains valid.
 | `option` | `is_some`, `is_none`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `eq` | `eq(A, A) -> Bool`, `ne(A, A) -> Bool` (generic, requires `Eq`) |
-| `ord` | `cmp(A, A) -> Ordering`, `lt(A, A)`, `le(A, A)`, `gt(A, A)`, `ge(A, A)` → `Bool` (generic, requires `Ord`) |
+| `ord` | `cmp(A, A) -> Ordering` (generic, requires `Ord`); `lt`/`le`/`gt`/`ge(A, A) -> Bool` for `Int`/`Decimal` (mixed allowed), `Str`, and `Bytes` |
 | `json` | `parse(Str) -> Result<Value, Str>`, `stringify(Value) -> Str`, `pretty(Value, Int) -> Str` |
 | `Value` | built-in enum from the `value` prelude: `Null`, `Bool(Bool)`, `Int(Int)`, `Decimal(Decimal)`, `Str(Str)`, `Array(List<Value>)`, `Object(Dict<Value>)` |
 | `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`) |
@@ -1180,7 +1180,9 @@ beyond scale 28 gives `None`. `str.parse_int(s)` remains `Option<Int>`.
 
 Comparisons `== != < <= > >=` are sugar for `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge`
 and always return `Bool`; they accept plain values only, so `Result` operands must be
-handled first with `?` or `match`. `ord.cmp` remains the generic three-way comparison.
+handled first with `?` or `match`. The ordering sugar accepts primitive `Int`/`Decimal`
+(mixed allowed), `Str`, and `Bytes`; derived `Ord` on structs/enums is consumed through
+`ord.cmp`, `sort`, `Map`, and `Set`.
 
 ### JSON
 

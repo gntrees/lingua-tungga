@@ -716,13 +716,6 @@ impl<'a> Lowerer<'a> {
             !both_results && left_num.is_some(),
             !both_results && right_num.is_some(),
         ];
-        if !unwrap_flags[0] && !unwrap_flags[1] {
-            return IrExpr::Expect {
-                name: name.to_string(),
-                args: lowered,
-                tys: raw_tys,
-            };
-        }
         let base_tys = vec![
             if unwrap_flags[0] {
                 left_num.as_ref().unwrap().0.clone()
@@ -735,6 +728,33 @@ impl<'a> Lowerer<'a> {
                 raw_tys[1].clone()
             },
         ];
+        let numeric_mix = matches!(
+            (&base_tys[0], &base_tys[1]),
+            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+        );
+        let target_tys = if numeric_mix {
+            vec![Ty::Decimal, Ty::Decimal]
+        } else {
+            base_tys.clone()
+        };
+        if !unwrap_flags[0] && !unwrap_flags[1] {
+            let args = lowered
+                .into_iter()
+                .enumerate()
+                .map(|(index, arg)| {
+                    if numeric_mix {
+                        self.coerce(arg, &base_tys[index], &target_tys[index])
+                    } else {
+                        arg
+                    }
+                })
+                .collect();
+            return IrExpr::Expect {
+                name: name.to_string(),
+                args,
+                tys: target_tys,
+            };
+        }
         let mut prefix = Vec::new();
         self.expect_result_at(
             name,
@@ -744,6 +764,7 @@ impl<'a> Lowerer<'a> {
             0,
             &mut prefix,
             &base_tys,
+            &target_tys,
         )
     }
 
@@ -757,18 +778,24 @@ impl<'a> Lowerer<'a> {
         index: usize,
         prefix: &mut Vec<IrExpr>,
         base_tys: &[Ty],
+        target_tys: &[Ty],
     ) -> IrExpr {
         if index == lowered.len() {
             return IrExpr::Expect {
                 name: name.to_string(),
                 args: prefix.clone(),
-                tys: base_tys.to_vec(),
+                tys: target_tys.to_vec(),
             };
         }
         let later_unwrap = unwrap_flags[index + 1..].iter().any(|flag| *flag);
         let plain_operand = |lowerer: &mut Self, prefix: &mut Vec<IrExpr>| -> IrExpr {
             if !later_unwrap {
-                prefix.push(lowered[index].clone());
+                let value = if base_tys[index] == target_tys[index] {
+                    lowered[index].clone()
+                } else {
+                    lowerer.coerce(lowered[index].clone(), &base_tys[index], &target_tys[index])
+                };
+                prefix.push(value);
                 let body = lowerer.expect_result_at(
                     name,
                     lowered,
@@ -777,12 +804,22 @@ impl<'a> Lowerer<'a> {
                     index + 1,
                     prefix,
                     base_tys,
+                    target_tys,
                 );
                 prefix.pop();
                 return body;
             }
             let pattern_name = lowerer.seq_temp("exp_val");
-            prefix.push(IrExpr::Var(pattern_name.clone()));
+            let value = if base_tys[index] == target_tys[index] {
+                IrExpr::Var(pattern_name.clone())
+            } else {
+                lowerer.coerce(
+                    IrExpr::Var(pattern_name.clone()),
+                    &base_tys[index],
+                    &target_tys[index],
+                )
+            };
+            prefix.push(value);
             let body = lowerer.expect_result_at(
                 name,
                 lowered,
@@ -791,6 +828,7 @@ impl<'a> Lowerer<'a> {
                 index + 1,
                 prefix,
                 base_tys,
+                target_tys,
             );
             prefix.pop();
             IrExpr::Match {
@@ -820,7 +858,12 @@ impl<'a> Lowerer<'a> {
         let scrutinee_ty = raw_tys[index].clone();
         let ok_name = self.temp("exp_ok");
         let err_name = self.temp("exp_err");
-        prefix.push(IrExpr::Var(ok_name.clone()));
+        let ok_value = if ok_ty == target_tys[index] {
+            IrExpr::Var(ok_name.clone())
+        } else {
+            self.coerce(IrExpr::Var(ok_name.clone()), &ok_ty, &target_tys[index])
+        };
+        prefix.push(ok_value);
         let ok_body = self.expect_result_at(
             name,
             lowered,
@@ -829,6 +872,7 @@ impl<'a> Lowerer<'a> {
             index + 1,
             prefix,
             base_tys,
+            target_tys,
         );
         prefix.pop();
         let ok_arm = IrArm {
@@ -2875,6 +2919,7 @@ impl<'a> Lowerer<'a> {
         // Statements from the scrutinee run before the match, not inside the
         // first arm body.
         let scrutinee_prelude = self.take_prelude();
+        let result_ty = self.ty_of(whole);
 
         let mut lowered = Vec::new();
         let mut hoisted = Vec::new();
@@ -2904,6 +2949,8 @@ impl<'a> Lowerer<'a> {
                 }
                 MatchBody::Block(block) => self.block(block),
             };
+            let body_actual = body.ty.clone();
+            let body = self.coerce_tail(body, &body_actual, &result_ty);
             self.bound_names.pop();
             // An or-pattern is expanded into one arm per alternative, sharing the
             // body: the checker already proved every alternative binds the same

@@ -4017,28 +4017,45 @@ impl<'a> Checker<'a> {
                 MatchBody::Block(block) => block_diverges(block),
             };
             let body_ty = match &arm.body {
-                MatchBody::Expr(expr) => {
-                    self.check_expr(expr, if body_diverges { expected } else { None })
-                }
-                MatchBody::Block(block) => {
-                    self.check_block(block, if body_diverges { expected } else { None })
-                }
+                MatchBody::Expr(expr) => self.check_expr(expr, expected),
+                MatchBody::Block(block) => self.check_block(block, expected),
             };
             self.scopes.pop();
 
             if body_diverges {
                 continue;
             }
+            let widen_expected = |checker: &Self, ty: Ty| -> Ty {
+                if let Some(expected) = expected {
+                    if matches!(
+                        (checker.resolve_deep(expected), checker.resolve_deep(&ty)),
+                        (Ty::Decimal, Ty::Int)
+                    ) {
+                        return Ty::Decimal;
+                    }
+                }
+                ty
+            };
             match &result {
-                None => result = Some(body_ty),
+                None => result = Some(widen_expected(self, body_ty)),
                 Some(existing) => {
                     let existing = existing.clone();
-                    self.expect_same(
-                        arm.pattern.span(),
-                        &existing,
-                        &body_ty,
-                        " in this match arm",
-                    );
+                    let existing_resolved = self.resolve_deep(&existing);
+                    let body_resolved = self.resolve_deep(&body_ty);
+                    if matches!(
+                        (&existing_resolved, &body_resolved),
+                        (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                    ) {
+                        result = Some(Ty::Decimal);
+                    } else {
+                        self.expect_same(
+                            arm.pattern.span(),
+                            &existing,
+                            &body_ty,
+                            " in this match arm",
+                        );
+                        result = Some(widen_expected(self, existing));
+                    }
                 }
             }
         }
@@ -6009,7 +6026,15 @@ impl<'a> Checker<'a> {
                 } else {
                     right_unwrapped.unwrap_or_else(|| right_raw.clone())
                 };
-                self.expect_same(items[1].span(), &left, &right, " in this assertion");
+                let left_resolved = self.resolve_deep(&left);
+                let right_resolved = self.resolve_deep(&right);
+                let numeric_mix = matches!(
+                    (&left_resolved, &right_resolved),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                );
+                if !numeric_mix {
+                    self.expect_same(items[1].span(), &left, &right, " in this assertion");
+                }
                 Ty::Unit
             }
             "true" | "false" => {

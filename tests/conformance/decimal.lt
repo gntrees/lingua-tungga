@@ -59,6 +59,29 @@ decimal_cases :: package {
     if c { 1 } else { 2 }
   }
 
+  export match_width :: (r: Result<Int, NumError>) -> Decimal {
+    match r {
+      Ok(v) => v
+      Err(_) => 2.5
+    }
+  }
+
+  export match_expected :: (o: Option<Int>) -> Decimal {
+    match o {
+      Some(v) => v
+      None => 0
+    }
+  }
+
+  export div_round_overflow :: () -> Result<Decimal, NumError> {
+    a :: option.unwrap_or(str.parse_decimal("79228162514264337593543950336"), 0.0)
+    b :: option.unwrap_or(
+      str.parse_decimal("1701411834604692.31731687303715884105727"),
+      0.0
+    )
+    decimal.div_round(a, b, 28, Rounding.Trunc)
+  }
+
   export min_dec :: () -> Decimal {
     -17014118346046923173168730371588410572.8
   }
@@ -153,6 +176,34 @@ decimal_cases :: package {
       display.to_string(min_dec()),
       "-17014118346046923173168730371588410572.8"
     )
+  }
+
+  match_and_expect_widening :: test {
+    expect.eq(match_width(Ok(1)), 1.0)
+    expect.eq(match_width(Err(NumError.Overflow)), 2.5)
+    expect.eq(match_expected(Some(3)), 3.0)
+    expect.eq(match_expected(None), 0.0)
+    typed: Decimal :: match Some(4) {
+      Some(v) => v
+      None => 0
+    }
+    expect.eq(typed, 4.0)
+    expect.eq(1.0 + 2.0, 3)
+    expect.eq(3, 1.0 + 2.0)
+    expect.eq(1, 2.0 - 1.0)
+    expect.eq(1, 1.0)
+    expect.not_equal(1.0 + 2.0, 4)
+    x :: 1.0 + 2.0
+    expect.eq(x, 3)
+    expect.eq(3, x)
+  }
+
+  decimal_div_round_overflow :: test {
+    match div_round_overflow() {
+      Ok(_) => expect.true(false)
+      Err(NumError.Overflow) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
   }
 
   parse_and_json :: test {
