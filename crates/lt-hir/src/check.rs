@@ -512,19 +512,20 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Fn(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Binding(decl) => (&decl.name, decl.span),
                     ast::PackageItem::Test(decl) => {
-                        if !test_titles.insert(decl.title.clone()) {
+                        check_value_name(&mut local, source, decl.span, &decl.name, "test");
+                        if !test_titles.insert(decl.name.clone()) {
                             diag(
                                 &mut local,
                                 source,
                                 decl.span,
                                 format!(
-                                    "test title `{}` is used more than once in this package",
-                                    decl.title
+                                    "test name `{}` is used more than once in this package",
+                                    decl.name
                                 ),
                             );
                         }
                         tests.push(TestInfo {
-                            title: decl.title.clone(),
+                            title: decl.name.clone(),
                             span: decl.span,
                             ast_index: index,
                         });
@@ -2553,7 +2554,7 @@ impl<'a> Checker<'a> {
                             if !info.mutable {
                                 self.diag(
                                     *span,
-                                    format!("`{name}` is immutable; declare it with `let mut`"),
+                                    format!("`{name}` is immutable; declare it with `:=`"),
                                 );
                             } else {
                                 let ty = info.ty.clone();
@@ -2575,6 +2576,7 @@ impl<'a> Checker<'a> {
                     last = None;
                 }
                 ast::Stmt::LetDestructure {
+                    mutable,
                     path,
                     fields,
                     value,
@@ -2620,7 +2622,7 @@ impl<'a> Checker<'a> {
                                 seen.push(field.clone());
                                 let binding = alias.clone().unwrap_or_else(|| field.clone());
                                 let ty = substitute(&declared.ty, &subst);
-                                self.declare_local(&binding, ty, false, *span);
+                                self.declare_local(&binding, ty, *mutable, *span);
                             }
                         }
                         Ty::Error => {}

@@ -130,7 +130,7 @@ pub struct FnDecl {
     pub span: Span,
 }
 
-/// Immutable package-level binding: `[export] let name [: Type] = expr`.
+/// Immutable package-level binding: `[export] name [: Type] :: expr`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingDecl {
     pub is_export: bool,
@@ -140,10 +140,10 @@ pub struct BindingDecl {
     pub span: Span,
 }
 
-/// `test "judul" { … }`. Tests live inside the package they exercise.
+/// `name :: test { … }`. Tests live inside the package they exercise.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TestDecl {
-    pub title: String,
+    pub name: String,
     pub body: Block,
     pub span: Span,
 }
@@ -181,7 +181,7 @@ pub struct Type {
     pub array_dims: Vec<u64>,
     /// `T?` sugar for `Option<T>`.
     pub optional: bool,
-    /// Return type of `fn(A, B) -> R`; `None` for every other type.
+    /// Return type of `(A, B) -> R`; `None` for every other type.
     pub ret: Option<Box<Type>>,
     pub span: Span,
 }
@@ -207,8 +207,9 @@ pub enum Stmt {
         value: Expr,
         span: Span,
     },
-    /// `let Point { x, y as other } = p`.
+    /// `Point { y, other :: x } :: p` (immutable) or `:= p` (mutable).
     LetDestructure {
+        mutable: bool,
         path: Vec<String>,
         fields: Vec<(String, Option<String>)>,
         value: Expr,
@@ -403,7 +404,7 @@ impl Expr {
 #[derive(Debug, Clone, PartialEq)]
 pub struct LambdaParam {
     pub name: String,
-    /// `fn(x: Int) => …`; inferred from the expected type when absent.
+    /// `(x: Int) => …`; inferred from the expected type when absent.
     pub ty: Option<Type>,
     pub span: Span,
 }

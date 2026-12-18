@@ -239,33 +239,7 @@ fn common_root(entries: &[PathBuf]) -> PathBuf {
     }
 }
 
-/// Test titles are only validated when a target emits them.
-fn test_name_validation(target: &str, ir: &IrProgram) -> Option<String> {
-    let mut seen_tests: HashMap<(String, String), String> = HashMap::new();
-    for module in &ir.modules {
-        if !module.is_root {
-            continue;
-        }
-        for test in &module.tests {
-            let name = match target {
-                "go" => lt_emit_go::go::test_name(&test.title),
-                "py" => lt_emit_py::py::test_name(&test.title),
-                _ => continue,
-            };
-            let key = (module.name.clone(), name.clone());
-            if let Some(previous) = seen_tests.insert(key, test.title.clone()) {
-                return Some(format!(
-                    "test titles `{previous}` and `{}` map to the same {target} test name `{name}` in package `{}`; rename one",
-                    test.title, module.name
-                ));
-            }
-        }
-    }
-    None
-}
-
-/// Checks every target needs before emitting code (not test names: `build`
-/// emits no tests).
+/// Checks every target needs before emitting code.
 fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     if target != "c" && target != "rs" {
         return None;
@@ -669,9 +643,7 @@ fn cmd_test(args: &[String]) -> i32 {
         Err(code) => return code,
     };
 
-    if let Some(error) =
-        target_validation(&target, &ir).or_else(|| test_name_validation(&target, &ir))
-    {
+    if let Some(error) = target_validation(&target, &ir) {
         eprintln!("lt: {error}");
         return 1;
     }
@@ -912,7 +884,7 @@ fn cmd_init(args: &[String]) -> i32 {
 
 fn init_source(package: &str) -> String {
     format!(
-        "package {package} {{\n  export fn greet(name: Str) -> Str {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+        "{package} :: package {{\n  export greet :: (name: Str) -> Str {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
     )
 }
 
