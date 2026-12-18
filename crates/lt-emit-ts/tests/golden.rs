@@ -49,7 +49,7 @@ fn emit() -> Vec<(PathBuf, String)> {
 
     let mut files: Vec<(PathBuf, String)> = emit_package(&ir)
         .into_iter()
-        .filter(|file| file.path != std::path::Path::new("_lingua_rt.ts"))
+        .filter(|file| !file.path.starts_with("_lingua_rt/"))
         .map(|file| (file.path, file.contents))
         .collect();
     files.extend(

@@ -41,7 +41,7 @@ Rules that matter here:
 - A file may declare one or more `package` blocks. A file without one is a compile error; each block is an independent module.
 - Fields are named at construction: `Price(amount: 1250, currency: "IDR")`.
 - `format_price` is a receiver function because its first parameter is a struct. `p.format_price()` is the same call.
-- `export` makes a declaration part of the package API. Without it, the declaration is private.
+- `export` makes a declaration visible to other LT packages; `export api` also makes it part of the host-facing contract. A declaration without `export` stays private.
 - Local imports name the package directly: `import money`.
 
 `lt.toml` starts empty and holds external dependencies. It can also set the default
@@ -74,7 +74,7 @@ out/py/gen/money.py
 out/go/gen/money/money.go
 ```
 
-Each target also gets its inline runtime and project metadata. C and Rust follow the same package rule; see [Backends](backends/index.md) for their layout.
+Each target also gets its per-domain runtime modules and project metadata. C and Rust follow the same package rule; see [Backends](backends/index.md) for their layout.
 
 ## 3. Call it from the host language
 
@@ -127,8 +127,13 @@ lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt update --all
 ```
 
+```toml
+[dependencies]
+foo = { git = "https://github.com/foo/bar", version = "^1.2" }
+```
+
 ```lt
-import user { User } "foo/src/user"
+import user { User } from "foo"
 ```
 
 See [Packages and dependencies](package-manager.md).

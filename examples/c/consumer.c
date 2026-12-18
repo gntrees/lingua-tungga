@@ -11,7 +11,7 @@
 
 int main(void) {
     shop_Book book = {
-        .title = LT_STR("Dune"),
+        .title = "Dune",
         .pages = 412,
     };
     if (book.pages != 412) return 1;
@@ -22,7 +22,7 @@ int main(void) {
         return 2;
     }
 
-    lt_str not_json = LT_STR("not json");
+    lt_str not_json = "not json";
     Lt_o_n_shop_Book missing = shop_parse(not_json);
     if (missing.tag != 0) {
         fprintf(stderr, "parse: expected None\n");

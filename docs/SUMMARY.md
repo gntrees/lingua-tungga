@@ -44,5 +44,6 @@
 
 - [Design notes](design/struct-subtyping.md)
   - [API surface](design/api-surface.md)
+  - [Native types and namespaces](design/native-types.md)
   - [Portability matrix](design/portability-matrix.md)
 - [Changelog](changelog.md)

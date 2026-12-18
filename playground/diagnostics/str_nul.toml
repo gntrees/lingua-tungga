@@ -1,0 +1,5 @@
+title = "Str forbids U+0000"
+feature = "diagnostics/strict"
+why = "Str is UTF-8 text without NUL; the lexer rejects the escape so no target can carry an embedded NUL."
+kind = "diagnostic"
+expect = "NUL (U+0000) is not allowed in a Str literal"

@@ -9,13 +9,14 @@ passes in `pytest`.
 |---|---|
 | `Int` (i64) | `int` + `_lt.iadd/isub/imul/idiv/irem/ineg` (64-bit mask) |
 | `Str` | `str` (indexed per code point) |
+| `Bytes` | `bytes`; helpers live in `lt_runtime/bytes.py` |
 | `Bool` | `bool` |
-| `List<T>` | `_lt.LList` (immutable tuple) |
-| `Map<K,V>` | `_lt.LMap` (entries ordered by `cmp`, lookup via binary search) |
-| `Dict<V>` | `_lt.LDict` (`str` keys, insertion order) |
+| `List<T>` | native `list[T]` (copy-on-boundary for LT immutability) |
+| `Map<K,V>` | native `dict[K,V]` with sorted-key helpers for hashable primitive keys (`Int`/`Bool`/`Str`/`Bytes`); `_lt.LMap[K,V]` ordered-entry fallback for composite/unhashable keys |
+| `Dict<V>` | native `dict[str,V]` (insertion order) |
 | `fn(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
 | `Value` | prelude enum `value`; `_lt.json_parse/json_stringify` |
-| `Set<T>` | `_lt.LSet` |
+| `Set<T>` | native `set[T]` with sorted helpers for hashable primitive elements (`Int`/`Bool`/`Str`/`Bytes`); `_lt.LSet[T]` ordered-entry fallback for composite/unhashable elements |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
 | `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
@@ -24,11 +25,11 @@ passes in `pytest`.
 | package bindings | `name = …` / `_name = …` |
 | `package` | one module: `gen/<package>.py` |
 | receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |
-| `Display` | `_lt.disp(value)`; `to_display` calls the package's `to_string` when present, and generated classes, runtime containers, and `Opt`/`Res` also define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`) instead of `lt_runtime`, and omits `from __future__ import annotations` because it only annotates names imported above; generated modules keep the future import for self-referential annotations |
+| `Display` | `_lt.disp(value)` / type-directed `_lt.disp_desc` (including `Bytes(1, 2)` for `bytes`, insertion-ordered `Dict(...)`, sorted `Map(...)`/`Set(...)`, and `List(...)` versus `Array(...)`). `to_display` calls the package's `to_string` when present, and generated classes and `Opt`/`Res` define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`) instead of `lt_runtime`, and omits `from __future__ import annotations` because it only annotates names imported above; generated modules keep the future import for self-referential annotations |
 | `Eq` / `Ord` | `_lt.eq`, `@dataclass` `__eq__`, `_lt.cmp` |
 | `?` | `if t.tag == "err"/"none": return t` |
 | template | concatenation `+ _lt.disp(...)` |
-| tagged template | call to a package-level function with `LList[str]` + `LList[T]`; generic enum type arguments are erased to `Any` |
+| tagged template | call to a package-level function with `list[str]` + `list[T]`; generic enum type arguments are erased to `Any` |
 | `match` | `if/elif` chain on `value.tag` |
 | JSX | constructor call with keyword arguments |
 | `expect.eq` etc. | `_lt.expect_equal` / `expect_not_equal` / `expect_true` / `expect_false` |
@@ -37,11 +38,24 @@ passes in `pytest`.
 **Builtin shadowing:** a package that declares a function named `int`/`str`/`list`/… makes
 primitive annotations in that module written as `builtins.int` so `mypy --strict` stays valid.
 
+### Native collections and fallbacks
+
+`List<T>` is a native `list`, `Dict<V>` is a native `dict`, and primitive-key
+`Map`/`Set` values are native `dict`/`set` with sorted-key/element helpers.
+Native `Map` storage is rebuilt in sorted key order, `Dict` preserves
+insertion order, and native `Set` uses sorted helpers. `_lt.LMap` and
+`_lt.LSet` are minimal ordered-entry fallbacks used only for composite or
+unhashable keys/elements where Python's hash/equality would not match LT
+structural `Eq`/`Ord`. Display and equality use generated type descriptors
+(`_lt.disp_desc`, `_lt.copy_desc`) so nested `Dict`/`Map`/`List`/array kinds
+stay distinct after type erasure. API parameters and results are recursively
+copied at the boundary, and package-binding/field reads copy mutable values.
+
 ## Package structure
 
 ```
 out/py/
-  lt_runtime.py
+  lt_runtime/          per-domain runtime package (only used domains emitted)
   pyproject.toml          # pytest: pythonpath=["."], testpaths=["tests"]
   gen/__init__.py
   gen/<package>.py        # one module per LT package
@@ -66,4 +80,4 @@ they are not already available.
 
 - Generic type parameters are erased in Python (duck typing); generic structs/`enum`s become regular classes.
 - `Int` is unbounded in Python; masking happens only on emitted arithmetic operations.
-- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, and `expect` are qualified.
+- Collection and string builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `str.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`). `Str` values are free of U+0000.

@@ -1,0 +1,5 @@
+title = "An enum to_string overrides Display"
+feature = "enums/to-string"
+why = "A receiver to_string declared for an enum is honored by display.to_string, interpolation, and the method call on every target."
+try = "Remove the enum to_string and watch both calls fall back to Tier.Free and Tier.Paid(2)."
+docs = "/docs/guide/declarations"

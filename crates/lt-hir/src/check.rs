@@ -105,15 +105,6 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             if !strukt.is_api {
                 continue;
             }
-            if !strukt.generics.is_empty() {
-                api.diag(
-                    strukt.span,
-                    format!(
-                        "`api struct {}` cannot be generic: a concrete layout cannot promise every type argument",
-                        strukt.name
-                    ),
-                );
-            }
             for field in &strukt.fields {
                 api.check(
                     &field.ty,
@@ -125,15 +116,6 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
         for enumeration in &module.enums {
             if !enumeration.is_api {
                 continue;
-            }
-            if !enumeration.generics.is_empty() {
-                api.diag(
-                    enumeration.span,
-                    format!(
-                        "`api enum {}` cannot be generic: a concrete layout cannot promise every type argument",
-                        enumeration.name
-                    ),
-                );
             }
             for variant in &enumeration.variants {
                 for payload in &variant.payload {
@@ -151,15 +133,6 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
         for function in &module.functions {
             if !function.is_api {
                 continue;
-            }
-            if !function.generics.is_empty() {
-                api.diag(
-                    function.span,
-                    format!(
-                        "`api fn {}` cannot be generic: the contract must name concrete types",
-                        function.name
-                    ),
-                );
             }
             for (name, ty, span) in &function.params {
                 api.check(
@@ -258,22 +231,18 @@ impl ApiCheck<'_, '_> {
 
     fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit | Ty::Error => {}
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit | Ty::Error => {}
             Ty::Handle(_) => {}
-            Ty::Array(inner, _) | Ty::Option(inner) => self.check(inner, span, where_),
+            Ty::Array(inner, _) => self.check(inner, span, where_),
             Ty::Result(ok, err) => {
                 self.check(ok, span, where_);
                 self.check(err, span, where_);
             }
             Ty::Named(name, args) => {
-                if !args.is_empty() {
-                    self.diag(
-                        span,
-                        format!("{where_} uses `{ty}`: an `api` type cannot take type arguments"),
-                    );
-                    return;
-                }
                 if TypeName::is_builtin_enum(name) || self.api_types.contains(name) {
+                    for arg in args {
+                        self.check(arg, span, where_);
+                    }
                     return;
                 }
                 let described = ty.to_string();
@@ -284,19 +253,18 @@ impl ApiCheck<'_, '_> {
                     ),
                 );
             }
-            Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
-                self.diag(
-                    span,
-                    format!(
-                        "{where_} uses `{ty}`: `api` types must be runtime-free (no `List`, `Map`, `Set`, or `Dict`)"
-                    ),
-                );
+            Ty::List(inner) | Ty::Set(inner) | Ty::Dict(inner) | Ty::Option(inner) => {
+                self.check(inner, span, where_);
             }
-            Ty::Fn(_, _) => {
-                self.diag(
-                    span,
-                    format!("{where_} uses `{ty}`: a closure is runtime, not contract data"),
-                );
+            Ty::Map(key, value) => {
+                self.check(key, span, where_);
+                self.check(value, span, where_);
+            }
+            Ty::Fn(params, ret) => {
+                for param in params {
+                    self.check(param, span, where_);
+                }
+                self.check(ret, span, where_);
             }
             Ty::FnPtr(params, ret) => {
                 for param in params {
@@ -304,12 +272,7 @@ impl ApiCheck<'_, '_> {
                 }
                 self.check(ret, span, where_);
             }
-            Ty::Generic(_) | Ty::Var(_) => {
-                self.diag(
-                    span,
-                    format!("{where_} uses `{ty}`: `api` declarations cannot be generic"),
-                );
-            }
+            Ty::Generic(_) | Ty::Var(_) => {}
         }
     }
 }
@@ -321,10 +284,14 @@ fn collect_api_refs(ty: &Ty, api_types: &HashSet<TypeName>, out: &mut Vec<TypeNa
                 out.push(name.clone());
             }
         }
-        Ty::Array(inner, _) | Ty::Option(inner) => collect_api_refs(inner, api_types, out),
-        Ty::Result(ok, err) => {
-            collect_api_refs(ok, api_types, out);
-            collect_api_refs(err, api_types, out);
+        Ty::Array(inner, _)
+        | Ty::Option(inner)
+        | Ty::List(inner)
+        | Ty::Set(inner)
+        | Ty::Dict(inner) => collect_api_refs(inner, api_types, out),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            collect_api_refs(key, api_types, out);
+            collect_api_refs(value, api_types, out);
         }
         _ => {}
     }
@@ -450,6 +417,14 @@ fn check_type_name(
     name: &str,
     kind: &str,
 ) {
+    if name == "Bytes" && (kind == "struct" || kind == "enum") {
+        diag(
+            diagnostics,
+            source,
+            span,
+            format!("`Bytes` is a reserved built-in type name; `{kind} Bytes` cannot be declared"),
+        );
+    }
     if !is_pascal_case(name) {
         diag(
             diagnostics,
@@ -457,6 +432,25 @@ fn check_type_name(
             span,
             format!("{kind} `{name}` must be `PascalCase`"),
         );
+    }
+}
+
+fn check_reserved_generics(
+    diagnostics: &mut Vec<Diagnostic>,
+    source: &str,
+    span: Span,
+    generics: &[String],
+) {
+    for generic in generics {
+        if generic == "Bytes" {
+            diag(
+                diagnostics,
+                source,
+                span,
+                "`Bytes` is a reserved built-in type name and cannot be a type parameter"
+                    .to_string(),
+            );
+        }
     }
 }
 
@@ -670,6 +664,7 @@ fn resolve_struct(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> StructInfo {
     let source = &program.modules[module_id].source;
+    check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
     let mut fields: Vec<FieldInfo> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -805,6 +800,7 @@ fn resolve_enum(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> EnumInfo {
     let source = &program.modules[module_id].source;
+    check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
     let mut variants: Vec<VariantInfo> = Vec::new();
     let mut seen: HashSet<String> = HashSet::new();
 
@@ -867,6 +863,7 @@ fn resolve_fn(
     diagnostics: &mut Vec<Diagnostic>,
 ) -> FnInfo {
     let source = &program.modules[module_id].source;
+    check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
     let mut seen: HashSet<String> = HashSet::new();
     for param in &decl.params {
         check_value_name(diagnostics, source, param.span, &param.name, "parameter");
@@ -1137,6 +1134,7 @@ fn primitive_type(name: &str) -> Option<Ty> {
         "Int" => Some(Ty::Int),
         "Bool" => Some(Ty::Bool),
         "Str" => Some(Ty::Str),
+        "Bytes" => Some(Ty::Bytes),
         _ => None,
     }
 }
@@ -1886,7 +1884,8 @@ fn check_bindings(
             } else {
                 annotated
             };
-            (ty, checker.diags, checker.types, checker.refs)
+            let (local_diags, local_types, local_refs) = checker.finish();
+            (ty, local_diags, local_types, local_refs)
         };
 
         program.modules[module_id].bindings[index].ty = ty;
@@ -2161,6 +2160,7 @@ impl<'a> Checker<'a> {
             (Ty::Int, Ty::Int)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Str, Ty::Str)
+            | (Ty::Bytes, Ty::Bytes)
             | (Ty::Unit, Ty::Unit) => true,
             (Ty::Generic(a), Ty::Generic(b)) => a == b,
             (Ty::List(a), Ty::List(b))
@@ -3123,12 +3123,12 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Bool;
                 }
-                let comparable = matches!(left, Ty::Int | Ty::Str);
+                let comparable = matches!(left, Ty::Int | Ty::Str | Ty::Bytes);
                 if !comparable || !self.unify(&left, &right) {
                     self.diag(
                         span,
                         format!(
-                            "comparison needs both sides to be `Int` or `Str`, found `{}` and `{}`",
+                            "comparison needs both sides to be `Int`, `Str`, or `Bytes`, found `{}` and `{}`",
                             self.display_ty(&left),
                             self.display_ty(&right)
                         ),
@@ -4050,6 +4050,11 @@ impl<'a> Checker<'a> {
                             );
                         }
                         "expect" => return self.call_expect(name, args, span),
+                        "display" => return self.call_display(name, args, span),
+                        "str" | "list" | "map" | "dict" | "set" | "array" | "option" | "result" => {
+                            return self.call_builtin_namespace(owner, name, args, span);
+                        }
+                        "bytes" => return self.call_bytes_namespace(name, args, span),
                         "json" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
@@ -4894,6 +4899,142 @@ impl<'a> Checker<'a> {
 
     // -------------------------------------------------------------- builtins
 
+    /// Canonical type-scoped call: `str.len(s)`, `list.map(xs, f)`,
+    /// `map.get(m, k)`, etc. The first positional argument is the receiver;
+    /// the rest are forwarded to the same builtin checker used by receiver
+    /// sugar so both spellings have identical typing and diagnostics.
+    fn call_builtin_namespace(
+        &mut self,
+        owner: &str,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+    ) -> Ty {
+        let context = format!("{owner}.{name}");
+        let Some(items) = self.positional(args, span, &context) else {
+            return Ty::Error;
+        };
+        if items.is_empty() {
+            self.diag(
+                span,
+                format!("`{context}` expects a receiver as its first argument"),
+            );
+            return Ty::Error;
+        }
+        let receiver_ty = self.check_expr(items[0], None);
+        let receiver_ty = self.resolve_deep(&receiver_ty);
+        let matches_namespace = matches!(
+            (owner, &receiver_ty),
+            ("str", Ty::Str)
+                | ("list", Ty::List(_))
+                | ("map", Ty::Map(_, _))
+                | ("dict", Ty::Dict(_))
+                | ("set", Ty::Set(_))
+                | ("array", Ty::Array(_, _))
+                | ("option", Ty::Option(_))
+                | ("result", Ty::Result(_, _))
+                | ("bytes", Ty::Bytes)
+        );
+        if !matches_namespace {
+            let expected = match owner {
+                "str" => "`Str`",
+                "list" => "`List<T>`",
+                "map" => "`Map<K, V>`",
+                "dict" => "`Dict<V>`",
+                "set" => "`Set<T>`",
+                "array" => "array",
+                "option" => "`Option<T>`",
+                "result" => "`Result<T, E>`",
+                "bytes" => "`Bytes`",
+                _ => "matching type",
+            };
+            let shown = self.display_ty(&receiver_ty);
+            self.diag(
+                items[0].span(),
+                format!("`{context}` needs {expected} as its first argument, found `{shown}`"),
+            );
+            return Ty::Error;
+        }
+        let rest: Vec<ast::Expr> = items[1..].iter().map(|item| (*item).clone()).collect();
+        let rest_args = if rest.is_empty() {
+            ast::Args::Empty
+        } else {
+            ast::Args::Positional(rest)
+        };
+        self.builtin_method(&receiver_ty, name, &rest_args, span)
+    }
+
+    /// Canonical `bytes.*` calls that do not take a `Bytes` receiver:
+    /// `bytes.empty()` and `bytes.from_str(s)`. The other operations route
+    /// through `call_builtin_namespace` so receiver sugar shares one checker.
+    fn call_bytes_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        match name {
+            "empty" => {
+                let Some(items) = self.positional(args, span, "bytes.empty") else {
+                    return Ty::Error;
+                };
+                if !items.is_empty() {
+                    self.diag(
+                        span,
+                        format!("`bytes.empty` expects 0 arguments, found {}", items.len()),
+                    );
+                }
+                Ty::Bytes
+            }
+            "from_str" => {
+                let Some(items) = self.positional(args, span, "bytes.from_str") else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(
+                        span,
+                        format!("`bytes.from_str` expects 1 argument, found {}", items.len()),
+                    );
+                    return Ty::Error;
+                }
+                let ty = self.check_expr(items[0], Some(&Ty::Str));
+                self.expect(items[0].span(), &Ty::Str, &ty, " in `bytes.from_str`");
+                Ty::Bytes
+            }
+            _ => self.call_builtin_namespace("bytes", name, args, span),
+        }
+    }
+
+    /// Canonical `display.to_string(value)`.
+    fn call_display(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        if name != "to_string" {
+            self.diag(span, format!("`display` has no function `{name}`"));
+            return Ty::Error;
+        }
+        let Some(items) = self.positional(args, span, "display.to_string") else {
+            return Ty::Error;
+        };
+        if items.len() != 1 {
+            self.diag(
+                span,
+                format!(
+                    "`display.to_string` expects 1 argument, found {}",
+                    items.len()
+                ),
+            );
+            return Ty::Error;
+        }
+        let ty = self.check_expr(items[0], None);
+        let ty = self.resolve_deep(&ty);
+        if matches!(&ty, Ty::Unit) {
+            self.diag(span, "`Unit` has no value to convert to `Str`");
+            return Ty::Error;
+        }
+        if contains_function(&ty) || self.type_contains_fnptr(&ty) {
+            self.diag(
+                span,
+                "a value containing a function cannot be converted to `Str`",
+            );
+            return Ty::Error;
+        }
+        Ty::Str
+    }
+
     fn call_expect(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
         if !self.in_test {
             self.diag(span, "`expect` is only available inside a `test` block");
@@ -4990,11 +5131,73 @@ impl<'a> Checker<'a> {
                     _ => Ty::Str,
                 }
             }
+            Ty::Bytes => {
+                let arity = match name {
+                    "len" | "to_str" => 0,
+                    "get" | "concat" => 1,
+                    "slice" => 2,
+                    _ => {
+                        self.diag(span, format!("`Bytes` has no method `{name}`"));
+                        return Ty::Error;
+                    }
+                };
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if items.len() != arity {
+                    self.diag(
+                        span,
+                        format!(
+                            "`Bytes.{name}` expects {arity} argument(s), found {}",
+                            items.len()
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                match name {
+                    "len" => Ty::Int,
+                    "get" => {
+                        let ty = self.check_expr(items[0], Some(&Ty::Int));
+                        self.expect(items[0].span(), &Ty::Int, &ty, " in `Bytes.get`");
+                        Ty::option(Ty::Int)
+                    }
+                    "slice" => {
+                        for item in &items {
+                            let ty = self.check_expr(item, Some(&Ty::Int));
+                            self.expect(item.span(), &Ty::Int, &ty, " in `Bytes.slice`");
+                        }
+                        Ty::Bytes
+                    }
+                    "concat" => {
+                        let ty = self.check_expr(items[0], Some(&Ty::Bytes));
+                        self.expect(items[0].span(), &Ty::Bytes, &ty, " in `Bytes.concat`");
+                        Ty::Bytes
+                    }
+                    "to_str" => Ty::option(Ty::Str),
+                    _ => Ty::Error,
+                }
+            }
             Ty::List(element) => self.list_method(element, name, args, span),
-            Ty::Array(_, _) => {
+            Ty::Array(inner, dims) => {
                 if name == "len" {
                     self.require_arity(args, span, 0, name);
                     Ty::Int
+                } else if name == "get" {
+                    let Some(items) = self.positional(args, span, name) else {
+                        return Ty::Error;
+                    };
+                    if items.len() != 1 {
+                        self.diag(span, "`Array.get` expects 1 argument".to_string());
+                        return Ty::Error;
+                    }
+                    let index = self.check_expr(items[0], Some(&Ty::Int));
+                    self.expect(items[0].span(), &Ty::Int, &index, " in `Array.get`");
+                    let element = if dims.len() == 1 {
+                        *inner.clone()
+                    } else {
+                        Ty::Array(inner.clone(), dims[1..].to_vec())
+                    };
+                    Ty::option(element)
                 } else {
                     self.diag(span, format!("an array has no method `{name}`"));
                     Ty::Error

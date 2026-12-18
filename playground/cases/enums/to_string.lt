@@ -1,0 +1,27 @@
+package enum_to_string_override {
+  export api enum Tier {
+    Free
+    Paid(Int)
+  }
+
+  export api fn to_string(tier: Tier) -> Str {
+    match tier {
+      Tier.Free => "free"
+      Tier.Paid(level) => `paid:${level}`
+    }
+  }
+
+  export api fn tier_text(tier: Tier) -> Str {
+    `${tier}`
+  }
+
+  export api fn tier_method(tier: Tier) -> Str {
+    tier.to_string()
+  }
+
+  test "enum override wins for interpolation and method calls" {
+    expect.eq(to_string(Tier.Free), "free")
+    expect.eq(tier_text(Tier.Free), "free")
+    expect.eq(tier_method(Tier.Paid(2)), "paid:2")
+  }
+}

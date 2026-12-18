@@ -30,7 +30,8 @@ lt build -t rs src/money.lt   # -> out/rs
 Lingua Tungga owns the part of a program that must agree everywhere: business rules, validation, money arithmetic, data models, and algorithms. It deliberately has **no** entry point, no UI, no IO, and no concurrency. The host language keeps those.
 
 - **One behavior.** Integer division truncates toward zero in every target. Comparison, display, and JSON follow one specification.
-- **Ordinary output.** TypeScript, Python, Go, C, and Rust get ordinary modules, packages, headers, or crates. You import them like code you wrote.
+- **Ordinary output.** TypeScript, Python, Go, C, and Rust get ordinary modules, packages, headers, or crates with native host containers where the target has them. You import them like code you wrote.
+- **One stdlib spelling.** Canonical type-scoped calls (`str.len`, `list.map`, `bytes.from_str`) and receiver sugar lower to the same builtin, including `Bytes` for raw binary data.
 - **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
 
 ## Status
@@ -39,7 +40,7 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.13.x — post-M9 |
+| Phase | 0.16.x — Float removed |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |

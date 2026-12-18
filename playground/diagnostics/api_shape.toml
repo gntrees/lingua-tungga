@@ -1,5 +1,5 @@
-title = "A List cannot cross the api boundary"
+title = "Non-api types cannot cross the api boundary"
 feature = "diagnostics/strict"
-why = "Contract types must be runtime-free, so a List is rejected at the boundary."
+why = "An api signature may use collections and generics, but every named user type must itself be declared api."
 kind = "diagnostic"
-expect = "`api` types must be runtime-free"
+expect = "which is not an `api` type"

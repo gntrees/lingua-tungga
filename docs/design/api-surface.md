@@ -1,9 +1,14 @@
 # Design note: `api` — the target-facing contract surface
 
-Status: shipped. The initial design landed through P3 (syntax, checker,
-manifest, TS/Python/Go snapshots, Go plain types, target-name mangling); C and
-Rust followed in 0.10.0/0.11.0, runtime-free function pointers in 0.12.0, and
-opaque handles in 0.13.0. Target: spec v3.0.
+Status: shipped, then partially superseded by
+[native-types.md](native-types.md): the default `api` surface is now
+target-native for TypeScript, Python, Go, Rust, and C (including M3 native host
+collections with documented composite-key fallbacks); the C-ABI-driven shape
+restrictions described below remain as the
+historical design and as the basis for a future FFI profile. The initial design
+landed through P3 (syntax, checker, manifest, TS/Python/Go snapshots, Go plain
+types, target-name mangling); C and Rust followed in 0.10.0/0.11.0, runtime-free
+function pointers in 0.12.0, and opaque handles in 0.13.0. Target: spec v3.0.
 
 ## Problem
 
@@ -20,10 +25,11 @@ Those coincide today, and both leak the runtime into the consumer's view:
 | Python | `def describe(...)` | `books: LList[Book]` |
 | Go | `func Describe(...)` | `Books lt.List[Book]` |
 
-`LList`, `lt.List`, `lt.Variant` are runtime types. A C consumer would see
-`lt_list *`. Nothing in the language says "this declaration is the ABI"; every
-`export` is treated as one, so the API surface is whatever happens to be
-reachable.
+At the time of this early design, `LList`, `lt.List`, and `lt.Variant` were
+runtime types and a C consumer would see `lt_list *`. Nothing in the language
+said "this declaration is the ABI"; every `export` was treated as one, so the
+API surface was whatever happened to be reachable. Current native shapes are
+recorded in [native-types.md](native-types.md).
 
 ## Decision
 
@@ -161,7 +167,7 @@ payloads still use `Str` (JSON) or a fixed capacity plus a count.
 
 **Go must monomorphise `Option`, `Result`, and user enums** at `api` positions.
 Today every one of them emits `lt.Variant` with `Values []any`
-([go.rs:414](../../crates/lt-emit-go/src/go.rs), [runtime.go:15](../../runtimes/go/runtime.go)).
+([go.rs:414](../../crates/lt-emit-go/src/go.rs), [core.go:15](../../runtimes/go/core.go)).
 An `api` position instead needs a concrete struct per instantiation
 (`LtOptBook`, `LtResBookStr`, `Shape`), including concrete forms of the builtins
 that are currently generic calls (`lt.OptMap[T,U]`, `lt.Ok`, …). TS and Python

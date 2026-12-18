@@ -3,23 +3,23 @@
 The binary is `lt`. `check`, `fmt`, and `migrate` accept files or directories; a directory is searched recursively for `*.lt`. `ast` accepts one or more files. `build`, `api`, `test`, and `ir` take entry files.
 
 ```text
-lt help | -h | --help                  show usage
-lt init [dir] [--name <pkg>] [--force]  create a package (cwd by default)
-lt check [--offline] <path>...          resolve imports and type check
-lt fmt [--check] <path>...              format in place, or check formatting
-lt ast <path>...                        dump the AST (debugging)
-lt build -t ts|py|go|c|rs [--offline] <entry>    compile a package
-lt api [--offline] <entry>              print the `api` contract manifest as JSON
-lt test  -t ts|py|go|c|rs [--offline] <entry>... emit and optionally run tests
-lt ir <entry>                           dump the typed IR (debugging)
+lt help | -h | --help                                    show usage
+lt init [dir] [--name <pkg>] [--force]                   create a package (cwd by default)
+lt check [--offline] <path>...                           resolve imports and type check
+lt fmt [--check] <path>...                               format in place, or check formatting
+lt ast <path>...                                         dump the AST (debugging)
+lt build -t ts|py|go|c|rs [--offline] <entry>            compile a package
+lt api [--offline] [--target ts|py|go|c|rs] <entry>      print the `api` manifest as JSON
+lt test -t ts|py|go|c|rs [--offline] <entry>...          emit and optionally run tests
+lt ir <entry>                                            dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]
-lt remove <key>                         remove a dependency
-lt update <key>|--all                   re-resolve dependencies, rewrite lt.lock
-lt vendor [--offline] [path]...         copy locked sources into vendor/
-lt migrate [--write] [--split] [path]...  migrate v3 imports to v4
-lt lsp                                  LSP server over stdio
-lt playground                           write the playground corpus JSON
+lt remove <key>                                          remove a dependency
+lt update <key>|--all                                    re-resolve dependencies, rewrite lt.lock
+lt vendor [--offline] [path]...                          copy locked sources into vendor/
+lt migrate [--write] [--split] [path]...                 migrate v3 imports to v4
+lt lsp                                                   LSP server over stdio
+lt playground                                            write the playground corpus JSON
 ```
 
 ## `lt init`
@@ -73,9 +73,17 @@ lt build -t rs src/money.lt --offline
 ```sh
 lt api src/money.lt
 lt api --offline src/money.lt
+lt api --target ts src/money.lt
 ```
 
 Prints the `api` contract manifest as deterministic JSON. Only `api` declarations are listed; see [the API surface design](design/api-surface.md) for the manifest shape.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--offline` | off | forbid network access |
+| `--target` | canonical | `ts`, `py`, `go`, `c`, or `rs`: map names and types to that target |
+
+Without `--target`, the manifest uses canonical source-level names and types. With `--target`, types are always mapped to the selected target; names are mapped where that target requires it (function/field/parameter names as appropriate; Rust keeps canonical names; variant names remap for Python and Go). For C, item names use `<package>_<name>`, parameters use `l_*`, fields are unchanged, and types use `lt_*`/`Lt_*` spellings.
 
 ## `lt test`
 

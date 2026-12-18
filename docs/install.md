@@ -30,7 +30,7 @@ the local fallback.
 Pin a version with `LT_VERSION`:
 
 ```sh
-LT_VERSION=v0.13.0 \
+LT_VERSION=v0.16.0 \
   curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 
@@ -59,7 +59,7 @@ lt --help
 
 ## Target toolchains
 
-`lt build` writes source files plus the target's project metadata and inline runtime: `package.json` and `tsconfig.json` for TypeScript, `pyproject.toml` for Python, `go.mod` for Go, C sources plus `lt_api.h` and a `Makefile`, and a Rust `Cargo.toml` plus `src/lib.rs`. It does not need the target toolchain.
+`lt build` writes source files plus the target's project metadata and per-domain runtime modules: `package.json`, `tsconfig.json`, and `_lingua_rt/` for TypeScript; `pyproject.toml` and `lt_runtime/` for Python; `go.mod` and `lt/` for Go; C sources with `lt_api.h`, the `lt_*.h` runtime headers, and a `Makefile`; and a Rust `Cargo.toml` plus `src/lib.rs` with the inline `lt::*` runtime modules. It does not need the target toolchain.
 
 Running `lt test --run` additionally needs the native test runner:
 

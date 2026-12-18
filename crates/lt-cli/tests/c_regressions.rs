@@ -85,8 +85,8 @@ static int64_t one(void) { calls += 1; return 1; }
 
 int main(void) {
     lt_str s = c_reg_text();
-    assert(s.bytes == 6);
-    assert(memcmp(s.ptr, "huh\?\?!", 6) == 0);
+    assert(strlen(s) == 6);
+    assert(memcmp(s, "huh\?\?!", 6) == 0);
     Lt_a_i_3 xs = { .v = { 10, 20, 30 } };
     Lt_o_i r = c_reg_at(xs, one);
     assert(calls == 1);
@@ -185,7 +185,7 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
 
     let usage = out.join("c/usage/c_usage.c");
     let contents = std::fs::read_to_string(&usage).unwrap();
-    assert!(contents.contains("LT_STR(\"world\")"), "{contents}");
+    assert!(contents.contains("\"world\""), "{contents}");
     assert!(contents.contains("lt_print("), "{contents}");
     assert!(!contents.contains("print_text"), "{contents}");
 

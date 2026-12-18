@@ -9,24 +9,25 @@ passes in `go test`.
 |---|---|
 | `Int` (i64) | `int64` — overflow wrapping is built into Go |
 | `Str` | `string`; code point operations use `lt.StrLen/StrSlice/StrChars/...` |
+| `Bytes` | `[]byte`; helpers live in `lt/bytes.go`, with `lt.BytesCopy` for value isolation |
 | `Bool` | `bool` |
-| `List<T>` | `lt.List[T]` |
-| `Map<K,V>` | `lt.Map[K,V]` (ordered entries, lookup via binary search) |
-| `Dict<V>` | `lt.Dict[V]` (`Str` keys, insertion order, `map[string]V` index) |
+| `List<T>` | `[]T` (native slice with runtime helpers) |
+| `Map<K,V>` | `map[K]V` with sorted-key helpers for comparable primitive keys (`Int`/`Bool`/`Str`); `lt.Map[K,V]` ordered-entry fallback for non-comparable/composite keys |
+| `Dict<V>` | `lt.Dict[V]` generated insertion-order wrapper (`Entries` plus exported `Index`) because Go maps do not preserve order |
 | `fn(A) -> R` | `func(A) R`; a lambda becomes a func literal |
 | `Value` | prelude enum `value` as `lt.Variant`; `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
-| `Set<T>` | `lt.Set[T]` |
-| `Option<T>` / `Result<T,E>` | `lt.Variant` internally; in an `api` position a plain generated `LtOpt…`/`LtRes…` struct |
-| `enum` | `lt.Variant` with `Type` = enum name + constructor `EnumVariant(...)`; an `api` enum also gets a plain type (tag + typed payload fields) |
-| `struct` | `struct` with exported fields + `NewUser(...)`; an `api` struct also gets a plain `User` next to `UserImpl`, with `LtToUser`/`LtFromUser` |
-| package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private. An `api` function is a plain wrapper over `<Name>Impl` |
+| `Set<T>` | `map[T]struct{}` with sorted helpers for comparable primitive elements (`Int`/`Bool`/`Str`); `lt.Set[T]` ordered-entry fallback for non-comparable/composite elements |
+| `Option<T>` / `Result<T,E>` | `lt.Variant` in both `api` and non-`api` positions |
+| `enum` | `lt.Variant` with `Type` = enum name, `Package` = declaring package, and constructor `EnumVariant(...)` |
+| `struct` | `struct` with exported fields + `NewUser(...)`; `api` and non-`api` use the same type (no `*Impl`/conversion layer) |
+| package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private; `api` functions are emitted directly |
 | package bindings | `var Name T = …` / `var name T = …` |
 | `package` | one package directory: `gen/<package>/<package>.go` |
 | receiver functions | remain package-level functions; `p.len()` becomes `len(p)` when lowering |
-| `Display`/`Eq`/`Ord` | `lt.Disp`, `lt.Eq`, `lt.Cmp` via the `LtDisplay`/`LtEq`/`LtCmp` methods on structs; `lt.Variant` renders its own display from `Type`/`Tag`/`Values` |
+| `Display`/`Eq`/`Ord` | `lt.Disp`, `lt.Eq`, `lt.Cmp` via the `LtDisplay`/`LtEq`/`LtCmp` methods on structs; `lt.Variant` renders its own display from `Type`/`Tag`/`Values`; `[]byte` compares and displays through the bytes helpers |
 | `?` | `if __try.Tag == "err"/"none" { return __try }` |
 | `to_string()` | `lt.Disp(value)` |
-| tagged template | call to a package-level function with `lt.List[string]` + `lt.List[T]` |
+| tagged template | call to a package-level function with `[]string` + `[]T` |
 | `match` | `switch __m.Tag { case "Some": ... }` |
 | JSX | call to `New<Struct>(...)` |
 | `expect.eq` etc. | `lt.ExpectEqual` / `ExpectNotEqual` / `ExpectTrue` / `ExpectFalse` |
@@ -40,7 +41,7 @@ remain callable — Go does not export lowercase identifiers to other packages.
 ```
 out/go/
   go.mod                    module linguatungga, go 1.22
-  lt/runtime.go
+  lt/                       per-domain runtime files (only used domains emitted)
   gen/<package>/<package>.go        one directory per LT package
   gen/<package>/<package>_test.go   only from `lt test`
 ```
@@ -53,28 +54,24 @@ Only `api` declarations are the target contract. `export` without `api` keeps
 working for LT imports and generated tests but is renamed out of the contract
 namespace (`Lt_<Package><Name>`); `lt api` never lists it.
 
-For an `api` declaration the emitted Go name is stable and the shape is plain:
-scalars, arrays, api structs (public type), api enums (tag + typed fields), and
-generated `LtOpt…`/`LtRes…` structs. A consumer of `gen/user` sees
-`type User struct { … }`, `func Greet(u User) string`, and `func Parse(s string)
-LtOptUser`; it never sees `lt.Variant`, `lt.List`, or `[]any` in those
-signatures. `UserImpl`, `GreetImpl`, `LtToUser`, and `LtFromUser` are ABI helpers
-excluded from the manifest.
+`api` declarations use the same representation as non-`api` declarations:
+scalars, arrays, structs with exported fields, and package-level functions with
+stable names (`type User struct { … }`, `func Greet(u User) string`). Lists are
+native slices (`[]T`); primitive-key maps/sets are native `map[K]V` /
+`map[T]struct{}` with sorted helpers; composite/non-comparable keys/elements
+use the minimal `lt.Map`/`lt.Set` ordered-entry fallbacks. `Option`/`Result`,
+enums with payloads, and insertion-ordered `Dict` use the minimal `lt.Variant`
+and `lt.Dict` runtime types; `api` no longer emits the old
+`*Impl`/`LtTo*`/`LtFrom*` dual shape. All generated types and functions carry
+`LtEq`, `LtCmp`, `LtDisplay`, and `String` as appropriate. API parameters and
+results are deep-copied at the boundary with `lt.Copy` (preserving opaque
+pointer handles) and package-binding/field reads copy mutable values.
 
-A plain type is a host value like any other, so it also carries `LtEq`,
-`LtCmp`, `LtDisplay`, and `String` (which forwards to `LtDisplay`), the last
-forwarding to the runtime value it converts to (`lt.Eq(LtFromUser(v), …)`,
-`lt.Disp(LtFromUser(v))`). `fmt.Println`/`fmt.Sprint` therefore print it the way
-LT display does; the runtime `Variant`, `List`, `Map`, `Set`, and `Dict` types
-implement `String` too. A type whose fields hold a function pointer or a handle
-gets none of them, exactly like its runtime form.
-
-`lt test -t go --usage` uses that surface: the example calls `Greet(u)` and
-`NewUser(…)`, never `GreetImpl`/`UserImpl`, prints with `fmt.Println`, and writes
-plain `Option`/`Result` values with their typed tags
-(`LtOptUser{Tag: LtOptUserSome, Value: u}`, `LtOptUser{}`). Scalar `==`/`<`
-comparisons compile to native Go operators, so the example never imports
-`linguatungga/lt`.
+`lt test -t go --usage` calls the public names and prints with `fmt.Println`;
+`lt` is imported when the example uses runtime `Option`/`Result` values.
+`api` entry points validate host `Str` inputs (`lt.ValidateStr`: valid UTF-8,
+no U+0000) and panic on invalid input; `Bytes` has no boundary validation and
+accepts arbitrary byte slices.
 
 ## Test
 
@@ -91,9 +88,12 @@ on `PATH`.
 - Enum/`Option`/`Result` payloads are stored as `any`; the emitter inserts type assertions it
   knows from the IR, so type errors still cannot come from an LT program that passed
   typecheck.
+- Native `Map`/`Set` values require comparable primitive keys/elements. Composite
+  keys/elements use the `lt.Map`/`lt.Set` ordered-entry fallbacks; `Dict` is
+  always the generated `lt.Dict` wrapper because Go maps are unordered.
 - Struct fields are exported to be idiomatic; immutability is enforced by the LT compiler, not Go.
 - Generic parameters are erased from enum types (because enums use `lt.Variant`).
-- Collection and string builtins are receiver-only (`xs.map(…)`, `s.len()`); `map.from`, `ord`, `json`, and `expect` are qualified.
+- Collection and string builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `str.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`). `Str` values are free of U+0000.
 
 ## Formatting
 

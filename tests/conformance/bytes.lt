@@ -1,0 +1,67 @@
+package bytes_conformance {
+  test "empty bytes" {
+    expect.eq(bytes.empty(), bytes.empty())
+    expect.eq(bytes.len(bytes.empty()), 0)
+    expect.eq(display.to_string(bytes.empty()), "Bytes()")
+  }
+
+  test "from_str encodes UTF-8 bytes" {
+    let b = bytes.from_str("A👍é")
+    expect.eq(bytes.len(b), 7)
+    expect.eq(b.len(), 7)
+    expect.eq(bytes.get(b, 0), Some(65))
+    expect.eq(bytes.get(b, 1), Some(240))
+    expect.eq(bytes.get(b, 4), Some(141))
+    expect.eq(bytes.get(b, 5), Some(195))
+    expect.eq(bytes.get(b, 6), Some(169))
+    expect.eq(bytes.to_str(b), Some("A👍é"))
+  }
+
+  test "get out of range is None" {
+    let b = bytes.from_str("abc")
+    expect.eq(bytes.get(b, -1), None)
+    expect.eq(bytes.get(b, 3), None)
+    expect.eq(bytes.get(b, 100), None)
+  }
+
+  test "to_str accepts empty and rejects invalid UTF-8" {
+    expect.eq(bytes.to_str(bytes.empty()), Some(""))
+    expect.eq(bytes.to_str(bytes.from_str("ok")), Some("ok"))
+    let lone = bytes.from_str("é").slice(0, 1)
+    expect.eq(bytes.len(lone), 1)
+    expect.eq(bytes.to_str(lone), None)
+    expect.eq(lone.to_str(), None)
+  }
+
+  test "slice counts bytes, negative indices, and clamps" {
+    let b = bytes.from_str("abcdef")
+    expect.eq(b.slice(1, 4), bytes.from_str("bcd"))
+    expect.eq(bytes.slice(b, -3, -1), bytes.from_str("de"))
+    expect.eq(bytes.slice(b, -100, 100), b)
+    expect.eq(bytes.slice(b, 4, 2), bytes.empty())
+    expect.eq(bytes.slice(b, 100, 200), bytes.empty())
+  }
+
+  test "concat" {
+    let a = bytes.from_str("ab")
+    let b = bytes.from_str("cd")
+    expect.eq(a.concat(b), bytes.from_str("abcd"))
+    expect.eq(bytes.concat(a, b), bytes.from_str("abcd"))
+  }
+
+  test "eq and ord compare unsigned bytes lexicographically" {
+    expect.eq(bytes.from_str("a") == bytes.from_str("a"), true)
+    expect.eq(bytes.from_str("a") != bytes.from_str("b"), true)
+    expect.eq(bytes.from_str("ab") < bytes.from_str("abc"), true)
+    expect.eq(bytes.from_str("z") < bytes.from_str("é"), true)
+    expect.eq(bytes.from_str("é") > bytes.from_str("z"), true)
+  }
+
+  test "display and ordered map keys" {
+    expect.eq(display.to_string(bytes.from_str("AB")), "Bytes(65, 66)")
+    expect.eq(`${bytes.from_str("AB")}`, "Bytes(65, 66)")
+    let empty: Map<Bytes, Int> = map.empty()
+    let m = empty.insert(bytes.from_str("b"), 2).insert(bytes.from_str("a"), 1)
+    expect.eq(m.keys(), [bytes.from_str("a"), bytes.from_str("b")])
+  }
+}

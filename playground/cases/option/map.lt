@@ -1,4 +1,4 @@
-package map {
+package option_map_case {
   export api fn tripled(value: Option<Int>) -> Option<Int> {
     value.map(fn(x) => x * 3)
   }

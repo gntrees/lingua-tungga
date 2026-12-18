@@ -99,6 +99,17 @@ impl<'a> Ctx<'a> {
                 .insert(param.name.clone(), local(&param.name));
             out.push_str(&format!("    (void){};\n", local(&param.name)));
         }
+        if function.is_api {
+            for param in &function.params {
+                let ty = self.resolve(&param.ty);
+                let mut lines = Vec::new();
+                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                for line in lines {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
+        }
         let lines = self.block_lines(&function.body, 1, Tail::Return);
         for line in lines {
             out.push_str(&line);
@@ -125,6 +136,17 @@ impl<'a> Ctx<'a> {
             self.var_exprs
                 .insert(param.name.clone(), local(&param.name));
             out.push_str(&format!("    (void){};\n", local(&param.name)));
+        }
+        if function.is_api {
+            for param in &function.params {
+                let ty = self.resolve(&param.ty);
+                let mut lines = Vec::new();
+                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                for line in lines {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
+            }
         }
         let lines = self.block_lines(&function.body, 1, Tail::Return);
         for line in lines {
@@ -405,7 +427,7 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
-            IrExpr::Str(value) => Frag::plain(format!("LT_STR({})", c_string(value))),
+            IrExpr::Str(value) => Frag::plain(c_string(value)),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -528,7 +550,7 @@ impl<'a> Ctx<'a> {
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let resolved = self.resolve(&operand_ty);
-                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Str) {
+                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes) {
                         let _ = self.meta_name(&resolved, MetaKind::Eq);
                     }
                 }
@@ -612,17 +634,14 @@ impl<'a> Ctx<'a> {
                 // A template without an interpolation is just its text.
                 if exprs.is_empty() {
                     let text = parts.first().map(String::as_str).unwrap_or("");
-                    return Frag::plain(format!("LT_STR({})", c_string(text)));
+                    return Frag::plain(c_string(text));
                 }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
-                        prelude.push(format!(
-                            "lt_buf_str(&{buffer}, LT_STR({}));",
-                            c_string(part)
-                        ));
+                        prelude.push(format!("lt_buf_str(&{buffer}, {});", c_string(part)));
                     }
                     if let Some(inner) = exprs.get(index) {
                         let frag = self.expr(inner, level);
@@ -812,6 +831,7 @@ impl<'a> Ctx<'a> {
     fn empty_collection(&mut self, ty: &Ty) -> Frag {
         let ty = self.resolve(ty);
         match &ty {
+            Ty::Bytes => Frag::plain("lt_bytes_empty()"),
             Ty::Map(key, value) => {
                 let k = self.type_ref(key);
                 let v = self.type_ref(value);
@@ -1245,7 +1265,7 @@ impl<'a> Ctx<'a> {
         ));
         let ret = self.resolve(&self.current_ret.clone());
         match &source_ty {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..) | Ty::Str) => {
                 let ret = self.resolve(&ret);
                 let none = if nullable_fnptr(&ret) {
                     "NULL".to_string()
@@ -1533,6 +1553,54 @@ impl<'a> Ctx<'a> {
             .collect();
         let result_ty = self.resolve(ty);
         match kind {
+            Builtin::BytesFromStr => Frag {
+                prelude,
+                code: format!("lt_bytes_from_str({})", recv.code),
+            },
+            Builtin::BytesToStr => Frag {
+                prelude,
+                code: format!("lt_bytes_to_str({})", recv.code),
+            },
+            Builtin::BytesLen => Frag {
+                prelude,
+                code: format!("((int64_t)lt_bytes_len({}))", recv.code),
+            },
+            Builtin::BytesGet => {
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("byte");
+                let value = self.temp("opt");
+                prelude.push(format!("int64_t {out} = 0;"));
+                prelude.push(format!(
+                    "{option} {value} = lt_bytes_get({}, {}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    recv.code, rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::BytesSlice => {
+                let value = self.temp("bytes");
+                prelude.push(format!(
+                    "lt_bytes {value} = lt_bytes_slice({}, {}, {});",
+                    recv.code, rendered[0], rendered[1]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::BytesConcat => {
+                let value = self.temp("bytes");
+                prelude.push(format!(
+                    "lt_bytes {value} = lt_bytes_concat({}, {});",
+                    recv.code, rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
             Builtin::StrLen => Frag {
                 prelude,
                 code: format!("((int64_t)lt_str_len({}))", recv.code),
@@ -1585,11 +1653,18 @@ impl<'a> Ctx<'a> {
                 let option = self.type_ref(&result_ty);
                 let out = self.temp("ch");
                 let value = self.temp("opt");
-                prelude.push(format!("lt_str {out} = LT_STR(\"\");"));
-                prelude.push(format!(
-                    "{} {value} = lt_str_char_at({}, {}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
-                    option, recv.code, rendered[0], option, option
-                ));
+                prelude.push(format!("lt_str {out} = \"\";"));
+                if nullable_fnptr(&result_ty) {
+                    prelude.push(format!(
+                        "{} {value} = lt_str_char_at({}, {}, &{out}) ? {out} : NULL;",
+                        option, recv.code, rendered[0]
+                    ));
+                } else {
+                    prelude.push(format!(
+                        "{} {value} = lt_str_char_at({}, {}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
+                        option, recv.code, rendered[0], option, option
+                    ));
+                }
                 Frag {
                     prelude,
                     code: value,
@@ -1661,10 +1736,17 @@ impl<'a> Ctx<'a> {
                 let option = self.type_ref(&result_ty);
                 let value = self.temp("pop");
                 let src = self.container_temp(&mut prelude, &recv.code, &recv_ty, "src");
-                prelude.push(format!("{} {value} = ({} ){{ .tag = 0 }};", option, option));
-                prelude.push(format!(
-                    "if (lt_list_len(&{src}) > 0) {{ {value}.tag = 1; {value}.value = *(const {elem} *)lt_list_at(&{src}, lt_list_len(&{src}) - 1); }}"
-                ));
+                if nullable_fnptr(&result_ty) {
+                    prelude.push(format!(
+                        "{} {value} = lt_list_len(&{src}) > 0 ? *(const {elem} *)lt_list_at(&{src}, lt_list_len(&{src}) - 1) : NULL;",
+                        option
+                    ));
+                } else {
+                    prelude.push(format!("{} {value} = ({} ){{ .tag = 0 }};", option, option));
+                    prelude.push(format!(
+                        "if (lt_list_len(&{src}) > 0) {{ {value}.tag = 1; {value}.value = *(const {elem} *)lt_list_at(&{src}, lt_list_len(&{src}) - 1); }}"
+                    ));
+                }
                 Frag {
                     prelude,
                     code: value,
@@ -2170,10 +2252,14 @@ impl<'a> Ctx<'a> {
             "const {value_c} *{out}p = (const {value_c} *)lt_map_get(&{}, &{key_temp});",
             recv
         ));
-        prelude.push(format!(
-            "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *{out}p }} : ({} ){{ .tag = 0 }};",
-            option, option, option
-        ));
+        if nullable_fnptr(result_ty) {
+            prelude.push(format!("{} {out} = {out}p ? *{out}p : NULL;", option));
+        } else {
+            prelude.push(format!(
+                "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *{out}p }} : ({} ){{ .tag = 0 }};",
+                option, option, option
+            ));
+        }
         Frag { prelude, code: out }
     }
 
@@ -2197,10 +2283,17 @@ impl<'a> Ctx<'a> {
             _ => Ty::Error,
         };
         let inner_c = self.type_ref(&inner);
-        prelude.push(format!(
-            "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *(const {inner_c} *){out}p }} : ({} ){{ .tag = 0 }};",
-            option, option, option
-        ));
+        if nullable_fnptr(result_ty) {
+            prelude.push(format!(
+                "{} {out} = {out}p ? *(const {inner_c} *){out}p : NULL;",
+                option
+            ));
+        } else {
+            prelude.push(format!(
+                "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *(const {inner_c} *){out}p }} : ({} ){{ .tag = 0 }};",
+                option, option, option
+            ));
+        }
         Frag { prelude, code: out }
     }
 
@@ -2263,25 +2356,50 @@ impl<'a> Ctx<'a> {
         let out = self.temp("get");
         let idx = self.temp("idx");
         prelude.push(format!("int64_t {idx} = {index};"));
-        prelude.push(format!("{} {out} = ({} ){{ .tag = 0 }};", option, option));
-        match kind {
-            Builtin::ListGet => {
-                let src = self.temp("src");
-                prelude.push(format!("lt_list {src} = {recv};"));
-                prelude.push(format!(
-                    "if ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *(const {elem} *)lt_list_at(&{src}, (size_t){idx}); }}"
-                ));
+        if nullable_fnptr(result_ty) {
+            match kind {
+                Builtin::ListGet => {
+                    let src = self.temp("src");
+                    prelude.push(format!("lt_list {src} = {recv};"));
+                    prelude.push(format!(
+                        "{} {out} = ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) ? *(const {elem} *)lt_list_at(&{src}, (size_t){idx}) : NULL;",
+                        option
+                    ));
+                }
+                _ => {
+                    let src = self.temp("src");
+                    let count = match &self.resolve(recv_ty) {
+                        Ty::Array(_, dims) => dims.first().copied().unwrap_or(0),
+                        _ => 0,
+                    };
+                    prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+                    prelude.push(format!(
+                        "{} {out} = ({idx} >= 0 && {idx} < {count}) ? {src}.v[{idx}] : NULL;",
+                        option
+                    ));
+                }
             }
-            _ => {
-                let src = self.temp("src");
-                let count = match &self.resolve(recv_ty) {
-                    Ty::Array(_, dims) => dims.first().copied().unwrap_or(0),
-                    _ => 0,
-                };
-                prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
-                prelude.push(format!(
-                    "if ({idx} >= 0 && {idx} < {count}) {{ {out}.tag = 1; {out}.value = {src}.v[{idx}]; }}"
-                ));
+        } else {
+            prelude.push(format!("{} {out} = ({} ){{ .tag = 0 }};", option, option));
+            match kind {
+                Builtin::ListGet => {
+                    let src = self.temp("src");
+                    prelude.push(format!("lt_list {src} = {recv};"));
+                    prelude.push(format!(
+                        "if ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *(const {elem} *)lt_list_at(&{src}, (size_t){idx}); }}"
+                    ));
+                }
+                _ => {
+                    let src = self.temp("src");
+                    let count = match &self.resolve(recv_ty) {
+                        Ty::Array(_, dims) => dims.first().copied().unwrap_or(0),
+                        _ => 0,
+                    };
+                    prelude.push(format!("{} {src} = {recv};", self.type_ref(recv_ty)));
+                    prelude.push(format!(
+                        "if ({idx} >= 0 && {idx} < {count}) {{ {out}.tag = 1; {out}.value = {src}.v[{idx}]; }}"
+                    ));
+                }
             }
         }
         Frag { prelude, code: out }
@@ -2749,6 +2867,7 @@ impl<'a> Ctx<'a> {
                 let base = match ty {
                     Ty::Int | Ty::Bool => format!("({left} == {right})"),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
+                    Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
                         format!("LtEq_{mangle}({left}, {right})")
@@ -2770,6 +2889,15 @@ impl<'a> Ctx<'a> {
                     };
                     return format!("(lt_str_cmp({left}, {right}) {symbol} 0)");
                 }
+                if matches!(ty, Ty::Bytes) {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!("(lt_bytes_cmp({left}, {right}) {symbol} 0)");
+                }
                 let symbol = match op {
                     BinOp::Lt => "<",
                     BinOp::Le => "<=",
@@ -2790,6 +2918,187 @@ impl<'a> Ctx<'a> {
     fn temp(&mut self, prefix: &str) -> String {
         self.temps += 1;
         format!("__{prefix}{}", self.temps)
+    }
+
+    /// Emit recursive `Str` validation for a host value crossing `api`.
+    fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
+        let ty = self.resolve(ty);
+        let pad = "    ".repeat(level);
+        match &ty {
+            Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
+            Ty::Bytes
+            | Ty::Int
+            | Ty::Bool
+            | Ty::Unit
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Handle(_)
+            | Ty::Generic(_)
+            | Ty::Var(_)
+            | Ty::Error => {}
+            Ty::Option(inner) => {
+                if nullable_fnptr(&ty) {
+                    if matches!(**inner, Ty::Str) {
+                        lines.push(format!("{pad}if ({expr} != NULL) {{"));
+                        self.emit_validation(lines, inner, expr, level + 1);
+                        lines.push(format!("{pad}}}"));
+                    }
+                } else {
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("vopt");
+                    lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                    lines.push(format!("{pad}if ({tmp}.tag == 1) {{"));
+                    self.emit_validation(lines, inner, &format!("{tmp}.value"), level + 1);
+                    lines.push(format!("{pad}}}"));
+                }
+            }
+            Ty::Result(ok, err) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("vres");
+                lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                lines.push(format!("{pad}if ({tmp}.tag == 0) {{"));
+                self.emit_validation(lines, ok, &format!("{tmp}.ok"), level + 1);
+                lines.push(format!("{pad}}} else {{"));
+                self.emit_validation(lines, err, &format!("{tmp}.err"), level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::List(inner) => {
+                let tmp = self.temp("vlist");
+                let idx = self.temp("vi");
+                let elem = self.temp("ve");
+                let elem_c = self.type_ref(inner);
+                lines.push(format!("{pad}lt_list {tmp} = {expr};"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < lt_list_len(&{tmp}); {idx}++) {{"
+                ));
+                lines.push(format!(
+                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)lt_list_at(&{tmp}, {idx});"
+                ));
+                lines.push(format!("{pad}    (void){elem};"));
+                self.emit_validation(lines, inner, &elem, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Array(inner, dims) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("varr");
+                let idx = self.temp("vi");
+                let count = dims.first().copied().unwrap_or(0);
+                let elem_ty = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < {count}; {idx}++) {{"
+                ));
+                let access = format!("{tmp}.v[{idx}]");
+                self.emit_validation(lines, &elem_ty, &access, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Map(key, value) => {
+                let tmp = self.temp("vmap");
+                let idx = self.temp("vi");
+                let key_t = self.temp("vk");
+                let val_t = self.temp("vv");
+                let key_c = self.type_ref(key);
+                let val_c = self.type_ref(value);
+                lines.push(format!("{pad}lt_map {tmp} = {expr};"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
+                ));
+                lines.push(format!(
+                    "{pad}    {key_c} {key_t} = *(const {key_c} *)({tmp}.keys + {idx} * {tmp}.ksize);"
+                ));
+                lines.push(format!(
+                    "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
+                ));
+                lines.push(format!("{pad}    (void){key_t}; (void){val_t};"));
+                self.emit_validation(lines, key, &key_t, level + 1);
+                self.emit_validation(lines, value, &val_t, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Set(inner) => {
+                let tmp = self.temp("vset");
+                let idx = self.temp("vi");
+                let elem = self.temp("ve");
+                let elem_c = self.type_ref(inner);
+                lines.push(format!("{pad}lt_set {tmp} = {expr};"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
+                ));
+                lines.push(format!(
+                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)({tmp}.data + {idx} * {tmp}.elem_size);"
+                ));
+                lines.push(format!("{pad}    (void){elem};"));
+                self.emit_validation(lines, inner, &elem, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Dict(value) => {
+                let tmp = self.temp("vdict");
+                let idx = self.temp("vi");
+                let val_t = self.temp("vv");
+                let val_c = self.type_ref(value);
+                lines.push(format!("{pad}lt_dict {tmp} = {expr};"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
+                ));
+                lines.push(format!("{pad}    lt_validate_str({tmp}.keys[{idx}]);"));
+                lines.push(format!(
+                    "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
+                ));
+                lines.push(format!("{pad}    (void){val_t};"));
+                self.emit_validation(lines, value, &val_t, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Named(name, args) => {
+                if let Some(decl) = self.find_struct(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("vstruct");
+                    lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                    for field_info in &decl.fields {
+                        let field_ty = substitute(&field_info.ty, &subst);
+                        let access = format!("{tmp}.{}", field(&field_info.name));
+                        self.emit_validation(lines, &field_ty, &access, level);
+                    }
+                } else if let Some(decl) = self.find_enum(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("venum");
+                    lines.push(format!("{pad}{ctype} {tmp} = {expr};"));
+                    lines.push(format!("{pad}switch ({tmp}.tag) {{"));
+                    for (index, variant) in decl.variants.iter().enumerate() {
+                        if variant.payload.is_empty() {
+                            continue;
+                        }
+                        lines.push(format!("{pad}case {index}: {{"));
+                        for (pos, payload) in variant.payload.iter().enumerate() {
+                            let payload_ty = substitute(payload, &subst);
+                            let access = if variant.payload.len() <= 1 {
+                                format!("{tmp}.u.{}", field(&variant.name))
+                            } else {
+                                format!("{tmp}.u.{}._v{pos}", field(&variant.name))
+                            };
+                            self.emit_validation(lines, &payload_ty, &access, level + 1);
+                        }
+                        lines.push(format!("{pad}    break;"));
+                        lines.push(format!("{pad}}}"));
+                    }
+                    lines.push(format!("{pad}}}"));
+                }
+            }
+        }
     }
 }
 
@@ -2839,7 +3148,7 @@ fn map_types(ty: &Ty) -> (Ty, Ty) {
 }
 
 fn nullable_fnptr(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)))
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..) | Ty::Str))
 }
 
 fn option_inner(ty: &Ty) -> Ty {

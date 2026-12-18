@@ -92,10 +92,11 @@ fn emits_a_typed_package() {
         .iter()
         .any(|f| f.path == std::path::Path::new("src/user.ts")));
 
-    let runtime = find(&files, "_lingua_rt.ts");
+    let runtime = find(&files, "_lingua_rt/core.ts");
     assert!(runtime.contains("export function disp"));
-    assert!(runtime.contains("export class LList"));
     assert!(runtime.contains("BigInt.asIntN(64"));
+    let list = find(&files, "_lingua_rt/list.ts");
+    assert!(list.contains("export function listLen"));
 
     let user = find(&files, "src/user.ts");
     assert!(user.contains("export type _lt_user_Role ="));
@@ -115,7 +116,7 @@ fn emits_a_typed_package() {
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
     assert!(user.contains("if (!__Matched"));
     assert!(user.contains(".tag === \"Admin\""));
-    assert!(user.contains("import * as lt from \"../_lingua_rt\";"));
+    assert!(user.contains("import * as lt from \"../_lingua_rt/index\";"));
 }
 
 #[test]
@@ -174,7 +175,7 @@ fn option_and_result_use_runtime_tags() {
         validator.contains("return m1._lt_user_greet(valid);"),
         "{validator}"
     );
-    assert!(validator.contains("users.map((u: m1._lt_user_User)"));
+    assert!(validator.contains("lt.listMap(lt.listCopy(users"));
     assert!(validator.contains("=> _lt_validator_check(u))"));
     assert!(validator.contains("lt.unreachable()"), "{validator}");
 }
@@ -221,7 +222,7 @@ fn names(xs: List<Str>) -> Str {
         main.contains("(acc: bigint, x: bigint)") && main.contains("lt.iadd(acc, x)"),
         "{main}"
     );
-    assert!(main.contains("xs.join(\", \")"), "{main}");
+    assert!(main.contains("lt.listJoin(lt.listCopy(xs"), "{main}");
 }
 
 #[test]
@@ -291,10 +292,7 @@ package infer {
 "#;
     let files = emit(&[("infer.lt", source)], "infer.lt");
     let module = find(&files, "src/infer.ts");
-    assert!(
-        module.contains("lt.LMap.empty<string, bigint>()"),
-        "{module}"
-    );
+    assert!(module.contains("lt.mapEmpty<string, bigint>()"), "{module}");
     assert!(!module.contains("unknown"), "{module}");
 }
 
@@ -553,7 +551,7 @@ package globals {
 "#;
     let files = emit(&[("globals.lt", source)], "globals.lt");
     let module = find(&files, "src/globals.ts");
-    assert!(module.contains("lt.intOf(xs.length)"), "{module}");
+    assert!(module.contains("lt.intOf("), "{module}");
     assert!(module.contains("lt.unreachable()"), "{module}");
     assert!(!module.contains("BigInt(xs.length)"), "{module}");
     assert!(!module.contains("new Error("), "{module}");
@@ -609,12 +607,19 @@ package cmp {
 #[test]
 fn runtime_helpers_cover_the_audit_edges() {
     // S7, S9/S21, S10, S11 and S20 live in the inlined runtime.
-    let files = emit(&[("a.lt", "package a {\n}\n")], "a.lt");
-    let runtime = find(&files, "_lingua_rt.ts");
-    assert!(runtime.contains("parsed > (1n << 63n) - 1n"), "{runtime}");
+    let files = emit(
+        &[(
+            "a.lt",
+            "package a {\nexport fn size(s: Str) -> Int { str.len(s) }\n}\n",
+        )],
+        "a.lt",
+    );
+    let runtime = find(&files, "_lingua_rt/core.ts");
+    let str = find(&files, "_lingua_rt/str.ts");
+    assert!(str.contains("parsed > (1n << 63n) - 1n"), "{str}");
     assert!(
-        runtime.contains("separator === \"\" ? [...value] : value.split(separator)"),
-        "{runtime}"
+        str.contains("separator === \"\" ? [...value] : value.split(separator)"),
+        "{str}"
     );
     assert!(
         runtime.contains("export function strCmp(left: string, right: string): number"),

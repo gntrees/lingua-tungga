@@ -572,7 +572,11 @@ impl<'a> Lowerer<'a> {
         let one = |ty: Ty| vec![Some(ty)];
         match (kind, receiver) {
             (ListLen, _) => Vec::new(),
+            (BytesGet, _) => one(Ty::Int),
+            (BytesSlice, _) => vec![Some(Ty::Int), Some(Ty::Int)],
+            (BytesConcat, _) => one(Ty::Bytes),
             (ListGet, _) => one(Ty::Int),
+            (ArrayGet, _) => one(Ty::Int),
             (ListPush, Ty::List(inner)) => one((**inner).clone()),
             (ListConcat, Ty::List(inner)) => one(Ty::list((**inner).clone())),
             (ListContains | ListIndexOf, Ty::List(inner)) => one((**inner).clone()),
@@ -1754,7 +1758,7 @@ impl<'a> Lowerer<'a> {
                             prelude,
                         };
                     }
-                    if (owner == "map" || owner == "set") && name == "empty" {
+                    if (owner == "map" || owner == "set" || owner == "bytes") && name == "empty" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -1762,6 +1766,28 @@ impl<'a> Lowerer<'a> {
                             self.diag(span, format!("`{owner}.empty` takes no arguments"));
                         }
                         return IrExpr::EmptyCollection { ty };
+                    }
+                    if owner == "bytes" && name == "from_str" {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        if items.len() != 1 {
+                            self.diag(
+                                span,
+                                format!(
+                                    "`bytes.from_str` expects 1 argument, found {}",
+                                    items.len()
+                                ),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                        return IrExpr::Builtin {
+                            kind: Builtin::BytesFromStr,
+                            receiver: Box::new(self.expr(items[0])),
+                            recv_ty: Ty::Str,
+                            args: Vec::new(),
+                            ty,
+                        };
                     }
                     if owner == "ord" && name == "cmp" {
                         let Some(items) = self.positional(args, span) else {
@@ -1806,6 +1832,34 @@ impl<'a> Lowerer<'a> {
                             args: lowered,
                             tys,
                         };
+                    }
+                    if owner == "display" && name == "to_string" {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        if let Some(first) = items.first() {
+                            let value_ty = self.ty_of(first);
+                            let value = self.expr(first);
+                            return IrExpr::ToStr {
+                                value: Box::new(value),
+                                ty: value_ty,
+                            };
+                        }
+                        return IrExpr::Var("undefined".to_string());
+                    }
+                    if matches!(
+                        owner.as_str(),
+                        "str"
+                            | "list"
+                            | "map"
+                            | "dict"
+                            | "set"
+                            | "array"
+                            | "option"
+                            | "result"
+                            | "bytes"
+                    ) {
+                        return self.builtin_namespace_call(name, args, span, ty);
                     }
                 }
 
@@ -1930,6 +1984,58 @@ impl<'a> Lowerer<'a> {
                     ty,
                 }
             }
+        }
+    }
+
+    /// Lower a canonical `namespace.fn(receiver, args…)` call to the same
+    /// `Builtin` node that receiver sugar produces.
+    fn builtin_namespace_call(
+        &mut self,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        ty: Ty,
+    ) -> IrExpr {
+        let Some(items) = self.positional(args, span) else {
+            return IrExpr::Var("undefined".to_string());
+        };
+        let Some((first, rest)) = items.split_first() else {
+            self.diag(
+                span,
+                format!("`{name}` expects a receiver as its first argument"),
+            );
+            return IrExpr::Var("undefined".to_string());
+        };
+        let recv_ty = self.ty_of(first);
+        let receiver = self.expr(first);
+        let Some(kind) = Builtin::from_method(&recv_ty, name) else {
+            self.unsupported(span, format!("unsupported builtin call `{name}`"));
+            return IrExpr::Var("undefined".to_string());
+        };
+        let first_ty = rest.first().map(|item| self.ty_of(item));
+        let lambda_params = kind.lambda_params(&recv_ty, first_ty.as_ref());
+        let expected = self.builtin_arg_types(kind, &recv_ty);
+        let lowered: Vec<IrExpr> = rest
+            .iter()
+            .enumerate()
+            .map(|(index, item)| {
+                let value = match (&lambda_params, &item) {
+                    (Some(params), ast::Expr::Lambda { .. }) => self.lambda(item, params.clone()),
+                    _ => self.expr(item),
+                };
+                let actual = self.ty_of(item);
+                match expected.get(index).and_then(|expected| expected.as_ref()) {
+                    Some(expected) => self.coerce(value, &actual, expected),
+                    None => value,
+                }
+            })
+            .collect();
+        IrExpr::Builtin {
+            kind,
+            receiver: Box::new(receiver),
+            recv_ty,
+            args: lowered,
+            ty,
         }
     }
 

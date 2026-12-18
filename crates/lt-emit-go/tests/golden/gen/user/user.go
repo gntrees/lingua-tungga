@@ -5,10 +5,10 @@ import (
 	lt "linguatungga/lt"
 )
 
-var Lt_UserRoleAdmin = lt.Variant{Tag: "Admin", Order: 0, Type: "Role"}
+var Lt_UserRoleAdmin = lt.Variant{Tag: "Admin", Order: 0, Type: "Role", Package: "user"}
 
 func Lt_UserRoleMember(_0 int64) lt.Variant {
-	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Values: []any{_0}}
+	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Package: "user", Values: []any{_0}}
 }
 
 type Lt_UserUser struct {

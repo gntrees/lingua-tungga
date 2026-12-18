@@ -1766,17 +1766,13 @@ api fn score(g: Genre) -> Result<Int, Str> {
 }
 
 #[test]
-fn api_struct_cannot_hold_a_collection() {
+fn api_struct_can_hold_a_collection() {
     let body = r#"
 api struct Catalog {
   books: List<Int>
 }
 "#;
-    assert_has(
-        &one("shop", body),
-        "shop.lt",
-        "`api` types must be runtime-free",
-    );
+    assert_ok(&one("shop", body), "shop.lt");
 }
 
 #[test]
@@ -1794,13 +1790,13 @@ api fn title(b: Book) -> Str {
 }
 
 #[test]
-fn api_declarations_cannot_be_generic() {
+fn api_declarations_can_be_generic() {
     let body = r#"
 api fn identity<T>(value: T) -> T {
   value
 }
 "#;
-    assert_has(&one("shop", body), "shop.lt", "cannot be generic");
+    assert_ok(&one("shop", body), "shop.lt");
 }
 
 #[test]
@@ -1912,13 +1908,13 @@ api struct Callbacks {
 }
 
 #[test]
-fn api_function_pointers_reject_runtime_parameters() {
+fn api_function_pointers_allow_collection_parameters() {
     let body = r#"
-api struct Bad {
+api struct Callbacks {
   run: fn(List<Int>) -> Int
 }
 "#;
-    assert_has(&one("bad", body), "bad.lt", "runtime-free");
+    assert_ok(&one("bad", body), "bad.lt");
 }
 
 #[test]
@@ -2075,5 +2071,147 @@ test "same title" {
         &one("dup", body),
         "dup.lt",
         "test title `same title` is used more than once in this package",
+    );
+}
+
+#[test]
+fn canonical_pseudo_package_calls_typecheck() {
+    let body = r#"
+export struct Point { x: Int }
+export fn run(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
+  let a: Int[2] = [1, 2]
+  let ys = list.map(xs, fn(x) => x + 1)
+  let z = list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, fn(acc, x) => acc + x)
+  let v1 = str.len(s)
+  let v2 = str.slice(s, 0, 1)
+  let v3 = option.unwrap_or(map.get(m, "k"), 0)
+  let v4 = option.unwrap_or(dict.get(d, "k"), 0)
+  let empty_set: Set<Int> = set.empty()
+  let v5 = set.insert(empty_set, 1)
+  let ok: Result<Int, Str> = Ok(1)
+  let v6 = result.unwrap_or(result.map(ok, fn(x) => x), 0)
+  let v7 = display.to_string(p)
+  let v8 = ord.cmp(1, 2)
+  display.to_string(z)
+}
+"#;
+    assert_ok(&one("canon", body), "canon.lt");
+}
+
+#[test]
+fn canonical_namespace_rejects_wrong_receiver() {
+    let body = "export fn run(x: Int) -> Int { str.len(x) }";
+    assert_has(&one("canon", body), "canon.lt", "needs `Str`");
+    let body = "export fn run(xs: List<Int>) -> Bool { str.contains(xs, \"a\") }";
+    assert_has(&one("canon", body), "canon.lt", "needs `Str`");
+}
+
+#[test]
+fn reserved_pseudo_package_names_are_rejected() {
+    for name in ["str", "list", "array", "display", "bytes"] {
+        let source = pkg(name, "export fn one() -> Int { 1 }");
+        let path: &'static str = Box::leak(format!("{name}.lt").into_boxed_str());
+        assert_has(
+            &[(path, source)],
+            path,
+            "is reserved for the standard library namespace",
+        );
+    }
+}
+
+#[test]
+fn json_parse_rejects_nul_at_runtime_contract() {
+    // The checker accepts the source; the runtime test in conformance covers
+    // the returned `Err`. Here we only ensure the literal escape is rejected.
+    let source = one("canon", "export fn f() -> Str { \"\\u{0}\" }");
+    assert_has(&source, "canon.lt", "NUL (U+0000) is not allowed");
+}
+
+#[test]
+fn bytes_stdlib_and_api_typecheck() {
+    let body = r#"
+export fn run(b: Bytes, s: Str) -> Str {
+  let empty = bytes.empty()
+  let encoded = bytes.from_str(s)
+  let n = bytes.len(encoded) + b.len()
+  let first = option.unwrap_or(bytes.get(b, 0), 0)
+  let part = bytes.slice(b, 0, n)
+  let joined = bytes.concat(b.concat(encoded), part)
+  let same = joined == empty
+  let ordered = part < b
+  let text = bytes.to_str(joined)
+  if same && ordered && first >= 0 {
+    display.to_string(text)
+  } else {
+    "none"
+  }
+}
+
+api struct Payload {
+  data: Bytes
+}
+
+api enum Chunk {
+  Raw(Bytes)
+}
+
+api fn echo_bytes(b: Bytes) -> Bytes {
+  bytes.concat(b, bytes.empty())
+}
+
+api fn maybe_bytes(b: Bytes) -> Option<Bytes> {
+  Some(b)
+}
+"#;
+    assert_ok(&one("bytes_ok", body), "bytes_ok.lt");
+}
+
+#[test]
+fn bytes_reserved_type_name_and_generic_are_rejected() {
+    let body = "export struct Bytes {\n  x: Int\n}\n";
+    assert_has(
+        &one("reserved_type", body),
+        "reserved_type.lt",
+        "reserved built-in type name",
+    );
+    let body = "export enum Bytes {\n  A\n}\n";
+    assert_has(
+        &one("reserved_enum", body),
+        "reserved_enum.lt",
+        "reserved built-in type name",
+    );
+    let body = "export struct Box<Bytes> {\n  value: Bytes\n}\n";
+    assert_has(
+        &one("reserved_generic", body),
+        "reserved_generic.lt",
+        "cannot be a type parameter",
+    );
+}
+
+#[test]
+fn bytes_misuse_and_json_are_rejected() {
+    let body = "export fn f() -> Str { json.stringify(bytes.empty()) }\n";
+    assert_has(
+        &one("bytes_json", body),
+        "bytes_json.lt",
+        "in `json.stringify`",
+    );
+    let body = "export fn f() -> Bytes { bytes.from_str(1) }\n";
+    assert_has(
+        &one("bytes_arg", body),
+        "bytes_arg.lt",
+        "in `bytes.from_str`",
+    );
+    let body = "export fn f() -> Bytes { bytes.empty().bogus() }\n";
+    assert_has(
+        &one("bytes_method", body),
+        "bytes_method.lt",
+        "`Bytes` has no method `bogus`",
+    );
+    let body = "export fn f() -> Bool { bytes.empty() < 1 }\n";
+    assert_has(
+        &one("bytes_ord", body),
+        "bytes_ord.lt",
+        "comparison needs both sides",
     );
 }

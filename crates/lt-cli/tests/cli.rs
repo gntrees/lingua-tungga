@@ -218,8 +218,8 @@ fn build_emits_a_typescript_package() {
         contents.contains("export class _lt_user_User"),
         "{contents}"
     );
-    assert!(contents.contains("import * as lt from \"../_lingua_rt\";"));
-    assert!(out.join("ts/_lingua_rt.ts").is_file());
+    assert!(contents.contains("import * as lt from \"../_lingua_rt/index\";"));
+    assert!(out.join("ts/_lingua_rt/core.ts").is_file());
     assert!(out.join("ts/package.json").is_file());
     assert!(out.join("ts/tsconfig.json").is_file());
 
@@ -459,7 +459,7 @@ fn build_python_package() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    assert!(out.join("py/lt_runtime.py").is_file());
+    assert!(out.join("py/lt_runtime/__init__.py").is_file());
     assert!(out.join("py/gen/__init__.py").is_file());
     let module = std::fs::read_to_string(out.join("py/gen/user.py")).unwrap();
     assert!(module.contains("class _lt_user_User:"), "{module}");
@@ -522,7 +522,7 @@ fn build_go_package() {
     );
 
     assert!(out.join("go/go.mod").is_file());
-    assert!(out.join("go/lt/runtime.go").is_file());
+    assert!(out.join("go/lt/core.go").is_file());
     let module = std::fs::read_to_string(out.join("go/gen/user/user.go")).unwrap();
     assert!(module.contains("package user"), "{module}");
     assert!(
@@ -1228,7 +1228,7 @@ fn usage_uses_compact_strings_and_skips_copy_clones() {
         .unwrap();
     assert!(output.status.success(), "C usage: {output:?}");
     let c_usage = std::fs::read_to_string(out_c.join("c/usage/app.c")).unwrap();
-    assert!(c_usage.contains("LT_STR(\"world\")"), "{c_usage}");
+    assert!(c_usage.contains("\"world\""), "{c_usage}");
     assert!(c_usage.contains("lt_print("), "{c_usage}");
     assert!(!c_usage.contains("print_text"), "{c_usage}");
 
@@ -1242,9 +1242,10 @@ fn usage_uses_compact_strings_and_skips_copy_clones() {
         .unwrap();
     assert!(output.status.success(), "Rust usage: {output:?}");
     let rs_usage = std::fs::read_to_string(out_rs.join("rs/examples/app.rs")).unwrap();
-    assert!(rs_usage.contains("lt_str(\"world\")"), "{rs_usage}");
+    assert!(rs_usage.contains("String::from(\"world\")"), "{rs_usage}");
+    assert!(!rs_usage.contains("lt_str("), "{rs_usage}");
     assert!(!rs_usage.contains("LtStr::from"), "{rs_usage}");
-    assert!(!rs_usage.contains(".clone()"), "{rs_usage}");
+    assert!(rs_usage.contains("p.clone()"), "{rs_usage}");
 }
 
 #[test]

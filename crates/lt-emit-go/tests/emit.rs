@@ -94,7 +94,7 @@ export fn anonymous() -> User {
 fn emits_a_go_package() {
     let files = emit(&[("user.lt", USER)], "user.lt", false);
     assert!(files.iter().any(|f| f.path == Path::new("go.mod")));
-    assert!(files.iter().any(|f| f.path == Path::new("lt/runtime.go")));
+    assert!(files.iter().any(|f| f.path == Path::new("lt/core.go")));
 
     let module = find(&files, "gen/user/user.go");
     assert!(module.contains("package user"), "{module}");
@@ -726,10 +726,8 @@ api fn make() -> Foo_Bar {
         module.contains("func NewFooBar(x int64) FooBar"),
         "{module}"
     );
-    assert!(
-        module.contains("func LtToFooBar(v FooBarImpl) FooBar"),
-        "{module}"
-    );
+    assert!(!module.contains("FooBarImpl"), "{module}");
+    assert!(!module.contains("LtToFooBar"), "{module}");
     assert!(!module.contains("type Foo_Bar struct"), "{module}");
     assert!(!module.contains("NewFoo_Bar("), "{module}");
 }
@@ -858,8 +856,8 @@ test "bumps and ranks" {
     for expected in [
         "a.NewPrice(int64(1), \"IDR\")",
         "a.Bump(p, int64(2)).Amount",
-        "a.Rank(a.NewRoundingUp(int64(2)))",
-        "a.Rank(a.NewRoundingExact())",
+        "a.Rank(a.RoundingUp(int64(2)))",
+        "a.Rank(a.RoundingExact)",
     ] {
         assert!(
             usage.contents.contains(expected),
@@ -910,21 +908,17 @@ test "matches a returned option" {
         .find(|file| file.path == Path::new("usage/a/main.go"))
         .expect("usage program");
     assert!(
-        usage.contents.contains("a.Present(value.LtOptInt{})"),
+        usage.contents.contains("a.Present(lt.None())"),
         "{}",
         usage.contents
     );
     assert!(
-        usage
-            .contents
-            .contains("value.LtOptInt{Tag: value.LtOptIntSome, Value: int64(1)}"),
+        usage.contents.contains("a.Present(lt.Some(int64(1)))"),
         "{}",
         usage.contents
     );
     assert!(
-        usage
-            .contents
-            .contains("__match1.Tag == value.LtOptIntSome"),
+        usage.contents.contains("__match1.Tag == \"none\""),
         "{}",
         usage.contents
     );

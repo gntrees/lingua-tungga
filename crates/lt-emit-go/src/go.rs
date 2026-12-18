@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use lt_hir::types::substitute;
 use lt_hir::{ModuleId, Ty, TypeName};
 use lt_ir::*;
 
@@ -81,7 +82,7 @@ const PREDECLARED: &[&str] = &[
     "uint64",
     "uintptr",
 ];
-fn export_name(name: &str) -> String {
+pub fn export_name(name: &str) -> String {
     let mut out = String::new();
     let mut upper = true;
     for ch in name.chars() {
@@ -128,7 +129,7 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
 /// plain function into Go's special `init`.
 const GENERATED: &[&str] = &["init", "lt"];
 
-fn local_name(name: &str) -> String {
+pub fn local_name(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
     for ch in name.chars() {
@@ -159,7 +160,7 @@ fn local_name(name: &str) -> String {
 
 /// A struct field is exported, but must not collide with the generated
 /// comparison/display methods of the same Go type.
-fn field_name(name: &str) -> String {
+pub fn field_name(name: &str) -> String {
     let out = export_name(name);
     match out.as_str() {
         "LtEq" | "LtCmp" | "LtDisplay" => format!("{out}_"),
@@ -270,9 +271,6 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         used: BTreeSet::new(),
         usage_mode: false,
         bridge_names: HashMap::new(),
-        api_extra: String::new(),
-        api_extra_names: HashSet::new(),
-        plain_helpers: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -295,17 +293,6 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
     }
-    for (owner, ty) in collect_api_helpers(program) {
-        if owner != module.id {
-            continue;
-        }
-        let decl = emitter.api_helper_decl(&ty);
-        if !decl.is_empty() {
-            body.push_str(&decl);
-        }
-    }
-    body.push_str(&emitter.api_extra);
-
     trim_end(emitter.header(&body))
 }
 
@@ -325,9 +312,6 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         used: BTreeSet::new(),
         usage_mode: false,
         bridge_names: HashMap::new(),
-        api_extra: String::new(),
-        api_extra_names: HashSet::new(),
-        plain_helpers: HashSet::new(),
     };
 
     let mut body = String::new();
@@ -400,17 +384,8 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
         used: BTreeSet::new(),
         usage_mode: true,
         bridge_names: HashMap::new(),
-        api_extra: String::new(),
-        api_extra_names: HashSet::new(),
-        plain_helpers: HashSet::new(),
     };
     emitter.bridge_names = emitter.usage_bridge_names();
-    // A usage example may only name a plain `Option`/`Result` type when the
-    // program actually declares one for that instantiation.
-    emitter.plain_helpers = collect_api_helpers(program)
-        .into_iter()
-        .map(|(owner, ty)| format!("{owner}:{}", mangle_ty(program, &ty)))
-        .collect();
 
     // Every test block runs in order inside `main`; `declare` keeps the
     // emitted names unique, so no per-test functions or titles are needed.
@@ -543,12 +518,6 @@ struct Emitter<'a> {
     /// Private package-level functions/bindings under an exported name so the
     /// generated `usage` program can reach them through the module import.
     bridge_names: HashMap<String, String>,
-    /// Public api helpers generated while rendering (array conversions).
-    api_extra: String,
-    api_extra_names: HashSet<String>,
-    /// `owner:mangled` of every `Option`/`Result` instantiation whose plain
-    /// host type the program declares, i.e. the ones a usage example can name.
-    plain_helpers: HashSet<String>,
 }
 
 /// A stable label for a module: its package name, plus the module id only when
@@ -572,290 +541,9 @@ fn module_label(program: &IrProgram, module: ModuleId) -> String {
     }
 }
 
-/// Go type name fragment for an api helper (`OptInt`, `ResShopBookStr`, …).
-fn mangle_ty(program: &IrProgram, ty: &Ty) -> String {
-    match ty {
-        Ty::Int => "Int".to_string(),
-        Ty::Bool => "Bool".to_string(),
-        Ty::Str => "Str".to_string(),
-        Ty::Unit => "Unit".to_string(),
-        Ty::Array(inner, dims) => {
-            let dims: Vec<String> = dims.iter().map(u64::to_string).collect();
-            format!("Arr{}{}", dims.join("_"), mangle_ty(program, inner))
-        }
-        Ty::Option(inner) => format!("Opt{}", mangle_ty(program, inner)),
-        Ty::Result(ok, err) => format!("Res{}_{}", mangle_ty(program, ok), mangle_ty(program, err)),
-        Ty::Named(name, _) => format!(
-            "{}{}",
-            module_label(program, name.module),
-            export_name(&name.name)
-        ),
-        // Distinct instantiations must not share one helper type: a function
-        // or handle payload is erased to `any` in the runtime representation.
-        Ty::Fn(params, ret) => format!(
-            "Fn{}_{}",
-            params
-                .iter()
-                .map(|param| mangle_ty(program, param))
-                .collect::<Vec<_>>()
-                .join("_"),
-            mangle_ty(program, ret)
-        ),
-        Ty::FnPtr(params, ret) => format!(
-            "FnPtr{}_{}",
-            params
-                .iter()
-                .map(|param| mangle_ty(program, param))
-                .collect::<Vec<_>>()
-                .join("_"),
-            mangle_ty(program, ret)
-        ),
-        Ty::Handle(name) => format!(
-            "H{}{}",
-            module_label(program, name.module),
-            export_name(&name.name)
-        ),
-        Ty::List(inner) => format!("List{}", mangle_ty(program, inner)),
-        Ty::Set(inner) => format!("Set{}", mangle_ty(program, inner)),
-        Ty::Map(key, value) => format!(
-            "Map{}_{}",
-            mangle_ty(program, key),
-            mangle_ty(program, value)
-        ),
-        Ty::Dict(value) => format!("Dict{}", mangle_ty(program, value)),
-        Ty::Generic(name) => export_name(name),
-        Ty::Var(_) | Ty::Error => "Any".to_string(),
-    }
-}
-
-/// `Eq`/`Ord`/`Display` for a plain api type, expressed through the runtime
-/// value it converts to. A plain value is a host value like any other, so a
-/// consumer that prints it needs the same interface the runtime type has.
-fn plain_value_methods(name: &str, from: &str) -> String {
-    format!(
-        "func (v {name}) LtEq(other any) bool {{\n\tpeer, ok := other.({name})\n\treturn ok && lt.Eq({from}(v), {from}(peer))\n}}\n\nfunc (v {name}) LtCmp(other any) int {{\n\tpeer, ok := other.({name})\n\tif !ok {{\n\t\treturn 0\n\t}}\n\treturn lt.Cmp({from}(v), {from}(peer))\n}}\n\nfunc (v {name}) LtDisplay() string {{\n\treturn lt.Disp({from}(v))\n}}\n\nfunc (v {name}) String() string {{\n\treturn v.LtDisplay()\n}}\n\n"
-    )
-}
-
-/// The field a plain `api enum` stores its `index`-th payload of `variant` in.
-/// A single payload keeps the variant's own name; several are numbered.
-fn public_variant_field(variant: &IrVariant, index: usize) -> String {
-    let base = export_name(&variant.name);
-    let mut field = if variant.payload.len() == 1 {
-        base
-    } else {
-        format!("{base}{index}")
-    };
-    // `Tag` already names the discriminant.
-    if field == "Tag" {
-        field.push_str("Value");
-    }
-    field
-}
-
-/// The module that owns the plain host type for an api-instantiated helper:
-/// the leftmost named type, else the prelude (where `Option<Int>` lives once).
-fn api_owner(program: &IrProgram, ty: &Ty) -> ModuleId {
-    match ty {
-        Ty::Named(name, _) => name.module,
-        Ty::Array(inner, _) | Ty::Option(inner) => api_owner(program, inner),
-        Ty::Result(ok, err) => {
-            let left = api_owner(program, ok);
-            if left != program_prelude(program) {
-                left
-            } else {
-                api_owner(program, err)
-            }
-        }
-        _ => program_prelude(program),
-    }
-}
-
-fn api_needs_conversion(ty: &Ty) -> bool {
-    match ty {
-        Ty::Option(_) | Ty::Result(_, _) | Ty::Named(_, _) => true,
-        Ty::Array(inner, _) => api_needs_conversion(inner),
-        _ => false,
-    }
-}
-
-/// True when an api helper is owned by the prelude, so the prelude package must
-/// be emitted even if no runtime expression references it.
-pub fn api_references_prelude(program: &IrProgram) -> bool {
-    let prelude = program_prelude(program);
-    collect_api_helpers(program)
-        .iter()
-        .any(|(owner, _)| *owner == prelude)
-}
-
-/// Every `Option`/`Result` instantiation that appears in an api position, with
-/// the module that must define its plain host type.
-fn collect_api_helpers(program: &IrProgram) -> Vec<(ModuleId, Ty)> {
-    fn walk(
-        program: &IrProgram,
-        ty: &Ty,
-        out: &mut Vec<(ModuleId, Ty)>,
-        seen: &mut HashSet<String>,
-    ) {
-        match ty {
-            Ty::Option(_) | Ty::Result(_, _) => {
-                let owner = api_owner(program, ty);
-                let key = format!("{owner}:{}", mangle_ty(program, ty));
-                if seen.insert(key) {
-                    out.push((owner, ty.clone()));
-                }
-                match ty {
-                    Ty::Option(inner) => walk(program, inner, out, seen),
-                    Ty::Result(ok, err) => {
-                        walk(program, ok, out, seen);
-                        walk(program, err, out, seen);
-                    }
-                    _ => {}
-                }
-            }
-            Ty::Array(inner, _) => walk(program, inner, out, seen),
-            _ => {}
-        }
-    }
-
-    let mut out = Vec::new();
-    let mut seen = HashSet::new();
-    for module in &program.modules {
-        for strukt in &module.structs {
-            if !strukt.is_api {
-                continue;
-            }
-            for field in &strukt.fields {
-                walk(program, &field.ty, &mut out, &mut seen);
-            }
-        }
-        for enumeration in &module.enums {
-            if !enumeration.is_api {
-                continue;
-            }
-            for variant in &enumeration.variants {
-                for payload in &variant.payload {
-                    walk(program, payload, &mut out, &mut seen);
-                }
-            }
-        }
-        for function in &module.functions {
-            if !function.is_api {
-                continue;
-            }
-            for param in &function.params {
-                walk(program, &param.ty, &mut out, &mut seen);
-            }
-            walk(program, &function.ret, &mut out, &mut seen);
-        }
-    }
-    out.sort_by_key(|(owner, ty)| (*owner, mangle_ty(program, ty)));
-    out
-}
-
 impl<'a> Emitter<'a> {
-    /// Whether a usage example writes values of `ty` in the plain api shape
-    /// (`Price`, `LtOptInt`) instead of the runtime one (`PriceImpl`,
-    /// `lt.Variant`). Only the api contract is reachable from another package,
-    /// so a value is plain exactly when that shape exists for its type.
-    fn is_plain(&self, ty: &Ty) -> bool {
-        if !self.api_usage() {
-            return false;
-        }
-        match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit | Ty::Handle(_) => true,
-            Ty::FnPtr(params, ret) => {
-                params.iter().all(|param| self.is_plain(param)) && self.is_plain(ret)
-            }
-            Ty::Array(inner, _) => self.is_plain(inner),
-            Ty::Option(inner) => self.is_plain(inner) && self.plain_helper(ty),
-            Ty::Result(ok, err) => self.is_plain(ok) && self.is_plain(err) && self.plain_helper(ty),
-            Ty::Named(name, args) => {
-                self.is_api_type(name) && args.iter().all(|arg| self.is_plain(arg))
-            }
-            _ => false,
-        }
-    }
-
-    /// A usage example leans on the plain contract shape only when its own
-    /// module declares api surface. A module without it has nothing to line up
-    /// with, so its example keeps the runtime shape it always had.
-    fn api_usage(&self) -> bool {
-        self.usage_mode
-            && (self.module.functions.iter().any(|decl| decl.is_api)
-                || self.module.structs.iter().any(|decl| decl.is_api)
-                || self.module.enums.iter().any(|decl| decl.is_api))
-    }
-
-    /// Rewrite a value into the runtime shape, converting a plain one back.
-    fn runtime_code(&mut self, ty: &Ty, code: &str) -> String {
-        if self.is_plain(ty) {
-            self.convert_from_public(ty, code)
-        } else {
-            code.to_string()
-        }
-    }
-
-    /// Rewrite a runtime value into the plain shape of `ty`.
-    fn plain_code(&mut self, ty: &Ty, code: &str) -> String {
-        if self.is_plain(ty) {
-            self.convert_to_public(ty, code)
-        } else {
-            code.to_string()
-        }
-    }
-
-    fn is_api_type(&self, name: &TypeName) -> bool {
-        let module = &self.program.modules[name.module];
-        module
-            .structs
-            .iter()
-            .any(|decl| decl.name == name.name && decl.is_api)
-            || module
-                .enums
-                .iter()
-                .any(|decl| decl.name == name.name && decl.is_api)
-    }
-
-    /// The program declares a plain host type for this instantiation because
-    /// an api signature uses it too.
-    fn plain_helper(&self, ty: &Ty) -> bool {
-        let key = format!(
-            "{}:{}",
-            api_owner(self.program, ty),
-            mangle_ty(self.program, ty)
-        );
-        self.plain_helpers.contains(&key)
-    }
-
-    /// Whether a plain value of `ty` can carry `Eq`/`Ord`/`Display`. A thin
-    /// function pointer and an opaque handle cannot, exactly like in the
-    /// runtime shape.
-    fn plain_value_ty(&self, ty: &Ty) -> bool {
-        match ty {
-            Ty::Handle(_) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => false,
-            Ty::Array(inner, _) => self.plain_value_ty(inner),
-            Ty::Option(inner) => self.plain_value_ty(inner),
-            Ty::Result(ok, err) => self.plain_value_ty(ok) && self.plain_value_ty(err),
-            Ty::Named(name, _) => {
-                if let Some(decl) = self.struct_info(name.module, &name.name) {
-                    decl.fields
-                        .iter()
-                        .all(|field| self.plain_value_ty(&field.ty))
-                } else if let Some(decl) = self.enum_info(name.module, &name.name) {
-                    decl.variants
-                        .iter()
-                        .all(|variant| variant.payload.iter().all(|ty| self.plain_value_ty(ty)))
-                } else {
-                    false
-                }
-            }
-            _ => true,
-        }
-    }
-
-    /// `export` without `api` keeps the symbol reachable from Go but out of the
-    /// contract namespace; the manifest never names it.
+    /// `export` without `api` keeps the symbol reachable from Go but out of
+    /// the contract namespace; the manifest never names it.
     fn mangle_export(&self, module: ModuleId, name: &str) -> String {
         format!(
             "Lt_{}{}",
@@ -878,13 +566,11 @@ impl<'a> Emitter<'a> {
             .find(|decl| decl.name == name)
     }
 
-    /// The runtime-side name of a struct: `XImpl` for api, mangled for
-    /// `export` without api, source name otherwise. A usage example only sees
-    /// the contract, so it names the plain struct.
+    /// The runtime-side name of a struct: export name for `api`, mangled for
+    /// `export` without `api`, source name otherwise.
     fn struct_target(&self, module: ModuleId, name: &str) -> String {
         match self.struct_info(module, name) {
-            Some(decl) if decl.is_api && self.usage_mode => export_name(name),
-            Some(decl) if decl.is_api => format!("{}Impl", export_name(name)),
+            Some(decl) if decl.is_api => export_name(name),
             Some(decl) if decl.is_export => self.mangle_export(module, name),
             _ => name.to_string(),
         }
@@ -929,10 +615,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|decl| decl.name == name)
         {
-            Some(decl) if decl.is_api && self.usage_mode => export_name(name),
-            Some(decl) if decl.is_api => {
-                format!("{}Impl", export_name(name))
-            }
+            Some(decl) if decl.is_api => export_name(name),
             Some(decl) if decl.is_export => self.mangle_export(module, name),
             _ => {
                 if module == self.module.id {
@@ -943,140 +626,6 @@ impl<'a> Emitter<'a> {
                 local_name(name)
             }
         }
-    }
-
-    /// Reference to a generated plain `Option`/`Result` type, qualified when
-    /// it lives in another module.
-    fn api_helper_ref(&mut self, ty: &Ty) -> String {
-        let owner = api_owner(self.program, ty);
-        self.use_module(owner);
-        let name = format!("Lt{}", mangle_ty(self.program, ty));
-        self.qualify(owner, &name)
-    }
-
-    fn api_conversion(&mut self, ty: &Ty, to_public: bool) -> String {
-        let (owner, base) = match ty {
-            Ty::Named(name, _) => (name.module, export_name(&name.name)),
-            _ => (api_owner(self.program, ty), mangle_ty(self.program, ty)),
-        };
-        self.use_module(owner);
-        let prefix = if to_public { "LtTo" } else { "LtFrom" };
-        let name = format!("{prefix}{base}");
-        self.qualify(owner, &name)
-    }
-
-    fn public_type(&mut self, ty: &Ty) -> String {
-        match ty {
-            Ty::Int => "int64".to_string(),
-            Ty::Bool => "bool".to_string(),
-            Ty::Str => "string".to_string(),
-            Ty::Unit => "struct{}".to_string(),
-            Ty::Array(inner, dims) => {
-                let mut text = self.public_type(inner);
-                for length in dims.iter().rev() {
-                    text = format!("[{length}]{text}");
-                }
-                text
-            }
-            Ty::Option(_) | Ty::Result(_, _) => self.api_helper_ref(ty),
-            Ty::Named(name, _) => {
-                self.use_module(name.module);
-                let base = export_name(&name.name);
-                self.qualify(name.module, &base)
-            }
-            // Erased host types and thin pointers keep one spelling; spelling it
-            // here keeps `type_ref` from calling back into this function.
-            Ty::Handle(_) => "any".to_string(),
-            Ty::FnPtr(params, ret) => {
-                let rendered: Vec<String> =
-                    params.iter().map(|param| self.public_type(param)).collect();
-                format!("func({}) {}", rendered.join(", "), self.public_type(ret))
-            }
-            other => self.type_ref(other),
-        }
-    }
-
-    fn public_zero(&mut self, ty: &Ty) -> String {
-        match ty {
-            Ty::Int => "0".to_string(),
-            Ty::Bool => "false".to_string(),
-            Ty::Str => "\"\"".to_string(),
-            Ty::Unit => "struct{}{}".to_string(),
-            // Erased host types have no composite literal.
-            Ty::Handle(_) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => "nil".to_string(),
-            _ => format!("{}{{}}", self.public_type(ty)),
-        }
-    }
-
-    fn convert_to_public(&mut self, ty: &Ty, expr: &str) -> String {
-        if !api_needs_conversion(ty) {
-            return expr.to_string();
-        }
-        match ty {
-            Ty::Array(_, _) => {
-                let function = self.array_conversion(ty, true);
-                format!("{function}({expr})")
-            }
-            _ => {
-                let function = self.api_conversion(ty, true);
-                format!("{function}({expr})")
-            }
-        }
-    }
-
-    fn convert_from_public(&mut self, ty: &Ty, expr: &str) -> String {
-        if !api_needs_conversion(ty) {
-            return expr.to_string();
-        }
-        match ty {
-            Ty::Array(_, _) => {
-                let function = self.array_conversion(ty, false);
-                format!("{function}({expr})")
-            }
-            _ => {
-                let function = self.api_conversion(ty, false);
-                format!("{function}({expr})")
-            }
-        }
-    }
-
-    fn array_conversion(&mut self, ty: &Ty, to_public: bool) -> String {
-        let name = format!(
-            "Lt{}{}",
-            if to_public { "To" } else { "From" },
-            mangle_ty(self.program, ty)
-        );
-        if !self.api_extra_names.insert(name.clone()) {
-            return name;
-        }
-        let Ty::Array(inner, dims) = ty else {
-            return name;
-        };
-        let element = if dims.len() == 1 {
-            (**inner).clone()
-        } else {
-            Ty::Array(inner.clone(), dims[1..].to_vec())
-        };
-        let public_ty = self.public_type(ty);
-        let internal_ty = self.type_ref(ty);
-        let (param, result, assigned) = if to_public {
-            (
-                internal_ty,
-                public_ty.clone(),
-                self.convert_to_public(&element, "v[i]"),
-            )
-        } else {
-            (
-                public_ty.clone(),
-                internal_ty,
-                self.convert_from_public(&element, "v[i]"),
-            )
-        };
-        let body = format!(
-            "func {name}(v {param}) {result} {{\n\tvar out {result}\n\tfor i := range v {{\n\t\tout[i] = {assigned}\n\t}}\n\treturn out\n}}\n\n"
-        );
-        self.api_extra.push_str(&body);
-        name
     }
 }
 
@@ -1220,17 +769,142 @@ impl<'a> Emitter<'a> {
     fn has_stringer(&self, ty: &Ty) -> bool {
         matches!(
             ty,
-            Ty::Int
-                | Ty::Bool
-                | Ty::Str
-                | Ty::Named(..)
-                | Ty::Option(_)
-                | Ty::Result(_, _)
-                | Ty::List(_)
-                | Ty::Set(_)
-                | Ty::Map(_, _)
-                | Ty::Dict(_)
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Named(..) | Ty::Option(_) | Ty::Result(_, _)
         )
+    }
+
+    fn native_key(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+    }
+
+    fn ty_contains_handle(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
+        match ty {
+            Ty::Handle(_) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_contains_handle(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_contains_handle(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_contains_handle(key, seen) || self.ty_contains_handle(value, seen)
+            }
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+                params
+                    .iter()
+                    .any(|param| self.ty_contains_handle(param, seen))
+                    || self.ty_contains_handle(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_contains_handle(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_contains_handle(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            _ => false,
+        }
+    }
+
+    fn ty_needs_copy(&self, ty: &Ty) -> bool {
+        self.ty_needs_copy_in(ty, &mut HashSet::new())
+    }
+
+    fn ty_needs_copy_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
+        match ty {
+            Ty::Bytes
+            | Ty::List(_)
+            | Ty::Map(_, _)
+            | Ty::Dict(_)
+            | Ty::Set(_)
+            | Ty::Array(_, _) => true,
+            Ty::Option(inner) => self.ty_needs_copy_in(inner, seen),
+            Ty::Result(ok, err) => {
+                self.ty_needs_copy_in(ok, seen) || self.ty_needs_copy_in(err, seen)
+            }
+            Ty::Named(name, args) => {
+                if self.ty_contains_handle(ty, &mut HashSet::new()) {
+                    return false;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_needs_copy_in(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_needs_copy_in(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            Ty::Int
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Generic(_)
+            | Ty::Var(_)
+            | Ty::Error => false,
+        }
+    }
+
+    fn copy_expr(&self, ty: &Ty, code: &str) -> String {
+        if self.ty_needs_copy(ty) {
+            format!("lt.Copy({code})")
+        } else {
+            code.to_string()
+        }
     }
 
     fn is_enum(&self, module: ModuleId, name: &str) -> bool {
@@ -1386,15 +1060,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn type_ref(&mut self, ty: &Ty) -> String {
-        if self.is_plain(ty) {
-            return self.public_type(ty);
-        }
         match ty {
             Ty::Int => "int64".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
+            Ty::Bytes => "[]byte".to_string(),
             Ty::Unit => "".to_string(),
-            Ty::List(inner) => format!("lt.List[{}]", self.type_ref(inner)),
+            Ty::List(inner) => format!("[]{}", self.type_ref(inner)),
             Ty::Array(inner, dims) => {
                 let mut text = self.type_ref(inner);
                 for length in dims.iter().rev() {
@@ -1402,9 +1074,22 @@ impl<'a> Emitter<'a> {
                 }
                 text
             }
-            Ty::Set(inner) => format!("lt.Set[{}]", self.type_ref(inner)),
+            Ty::Set(inner) => {
+                let inner_ref = self.type_ref(inner);
+                if self.native_key(inner) {
+                    format!("map[{inner_ref}]struct{{}}")
+                } else {
+                    format!("lt.Set[{inner_ref}]")
+                }
+            }
             Ty::Map(key, value) => {
-                format!("lt.Map[{}, {}]", self.type_ref(key), self.type_ref(value))
+                let key_ref = self.type_ref(key);
+                let value_ref = self.type_ref(value);
+                if self.native_key(key) {
+                    format!("map[{key_ref}]{value_ref}")
+                } else {
+                    format!("lt.Map[{key_ref}, {value_ref}]")
+                }
             }
             Ty::Dict(value) => format!("lt.Dict[{}]", self.type_ref(value)),
             Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
@@ -1452,97 +1137,7 @@ impl<'a> Emitter<'a> {
         format!("{}.({})", expr, target)
     }
 
-    /// How a usage example writes a variant in the plain api shape: a plain
-    /// `Option`/`Result` literal, or the generated public constructor of an
-    /// `api enum`.
-    fn plain_variant(
-        &mut self,
-        target: &VariantRef,
-        variant: &str,
-        ty: &Ty,
-        rendered: &[String],
-    ) -> String {
-        match target {
-            VariantRef::Option => {
-                let helper = self.api_helper_ref(ty);
-                if variant == "Some" {
-                    format!("{helper}{{Tag: {helper}Some, Value: {}}}", rendered[0])
-                } else {
-                    format!("{helper}{{}}")
-                }
-            }
-            VariantRef::Result => {
-                let helper = self.api_helper_ref(ty);
-                if variant == "Ok" {
-                    format!("{helper}{{Tag: {helper}Ok, Ok: {}}}", rendered[0])
-                } else {
-                    // Tag 0 is the error case, so the plain zero value is enough.
-                    format!("{helper}{{Err: {}}}", rendered[0])
-                }
-            }
-            VariantRef::Enum { module, name } => {
-                self.use_module(*module);
-                let constructor = format!("New{}{}", export_name(name), export_name(variant));
-                let reference = self.qualify(*module, &constructor);
-                format!("{reference}({})", rendered.join(", "))
-            }
-        }
-    }
-
-    /// The condition an arm needs to select `variant` on a plain value.
-    fn plain_tag_condition(&mut self, binding: &str, ty: &Ty, variant: &str) -> String {
-        let (tag, positive) = match ty {
-            Ty::Option(_) => (
-                format!("{}Some", self.api_helper_ref(ty)),
-                variant == "some",
-            ),
-            Ty::Result(_, _) => (format!("{}Ok", self.api_helper_ref(ty)), variant == "ok"),
-            Ty::Named(name, _) => {
-                self.use_module(name.module);
-                let tag = format!("{}{}Tag", export_name(&name.name), export_name(variant));
-                let tag = self.qualify(name.module, &tag);
-                (tag, true)
-            }
-            _ => return format!("{binding}.Tag == {}", quote(variant)),
-        };
-        if positive {
-            format!("{binding}.Tag == {tag}")
-        } else {
-            format!("{binding}.Tag != {tag}")
-        }
-    }
-
-    /// The field a plain value stores its `index`-th payload in, with the type
-    /// that field has.
-    fn plain_payload(
-        &self,
-        binding: &str,
-        ty: &Ty,
-        variant: &str,
-        index: usize,
-    ) -> Option<(String, Ty)> {
-        match ty {
-            Ty::Option(inner) => Some((format!("{binding}.Value"), (**inner).clone())),
-            Ty::Result(ok, err) => {
-                if variant == "ok" {
-                    Some((format!("{binding}.Ok"), (**ok).clone()))
-                } else {
-                    Some((format!("{binding}.Err"), (**err).clone()))
-                }
-            }
-            Ty::Named(name, _) => {
-                let decl = self.enum_info(name.module, &name.name)?.clone();
-                let decl_variant = decl.variants.iter().find(|item| item.name == variant)?;
-                let payload = decl_variant.payload.get(index)?.clone();
-                let field = public_variant_field(decl_variant, index);
-                Some((format!("{binding}.{field}"), payload))
-            }
-            _ => None,
-        }
-    }
-
-    /// The type of a value, when the expression carries one. Only the plain
-    /// shape question asks for it, so an unknown type stays runtime-shaped.
+    /// The type of a value, when the expression carries one.
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
@@ -1591,9 +1186,10 @@ impl<'a> Emitter<'a> {
             let name = self.variant_target(self.module.id, &decl.name, &variant.name);
             if variant.payload.is_empty() {
                 out.push_str(&format!(
-                    "var {name} = lt.Variant{{Tag: {}, Order: {order}, Type: {}}}\n\n",
+                    "var {name} = lt.Variant{{Tag: {}, Order: {order}, Type: {}, Package: {}}}\n\n",
                     quote(&variant.name),
-                    quote(&decl.name)
+                    quote(&decl.name),
+                    quote(&self.module.name)
                 ));
             } else {
                 let params: Vec<String> = variant
@@ -1606,20 +1202,34 @@ impl<'a> Emitter<'a> {
                     .map(|index| format!("_{index}"))
                     .collect();
                 out.push_str(&format!(
-                    "func {name}{decl_generics}({}) lt.Variant {{\n\treturn lt.Variant{{Tag: {}, Order: {order}, Type: {}, Values: []any{{{}}}}}\n}}\n\n",
+                    "func {name}{decl_generics}({}) lt.Variant {{\n\treturn lt.Variant{{Tag: {}, Order: {order}, Type: {}, Package: {}, Values: []any{{{}}}}}\n}}\n\n",
                     params.join(", "),
                     quote(&variant.name),
                     quote(&decl.name),
+                    quote(&self.module.name),
                     values.join(", ")
                 ));
             }
         }
-        if decl.is_api {
-            while out.ends_with("\n\n") {
-                out.pop();
-            }
-            out.push('\n');
-            out.push_str(&self.public_enum_decl(decl));
+        let override_target = self
+            .module
+            .functions
+            .iter()
+            .find(|function| {
+                function.name == "to_string"
+                    && function.is_receiver
+                    && matches!(
+                        function.params.first().map(|param| &param.ty),
+                        Some(Ty::Named(owner, _)) if owner.name == decl.name
+                    )
+            })
+            .map(|function| self.fn_target(self.module.id, &function.name));
+        if let Some(target) = override_target {
+            out.push_str(&format!(
+                "func init() {{\n\tlt.RegisterDisplay({}, {}, func(v lt.Variant) string {{ return {target}(v) }})\n}}\n\n",
+                quote(&self.module.name),
+                quote(&decl.name)
+            ));
         }
         // Each variant is followed by a blank line, but the declaration itself
         // should end with exactly one newline; `emit_module` adds the separator.
@@ -1629,152 +1239,15 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    /// The plain contract enum: a tag plus one typed field per variant payload.
-    fn public_enum_decl(&mut self, decl: &IrEnum) -> String {
-        let name = export_name(&decl.name);
-        let tags: Vec<String> = decl
-            .variants
-            .iter()
-            .enumerate()
-            .map(|(order, variant)| {
-                format!("{name}{}Tag uint8 = {order}", export_name(&variant.name))
-            })
-            .collect();
-
-        let mut fields: Vec<(String, String)> = Vec::new();
-        for variant in &decl.variants {
-            for (index, ty) in variant.payload.iter().enumerate() {
-                let field = public_variant_field(variant, index);
-                fields.push((field, self.public_type(ty)));
-            }
-        }
-        let width = fields
-            .iter()
-            .map(|(field, _)| field.len())
-            .chain(std::iter::once("Tag".len()))
-            .max()
-            .unwrap_or(0);
-
-        let mut out = String::new();
-        out.push_str(&format!("type {name} struct {{\n"));
-        out.push_str(&format!("\tTag{}uint8\n", " ".repeat(width - 3 + 1)));
-        for (field, ty) in &fields {
-            out.push_str(&format!(
-                "\t{field}{}{ty}\n",
-                " ".repeat(width - field.len() + 1)
-            ));
-        }
-        out.push_str("}\n\n");
-
-        if !tags.is_empty() {
-            let width = tags
-                .iter()
-                .map(|tag| tag.split(" uint8").next().unwrap_or(tag).len())
-                .max()
-                .unwrap_or(0);
-            out.push_str("const (\n");
-            for tag in &tags {
-                let (name, rest) = tag.split_once(" uint8").unwrap_or((tag, ""));
-                out.push_str(&format!(
-                    "\t{name}{} uint8{rest}\n",
-                    " ".repeat(width - name.len())
-                ));
-            }
-            out.push_str(")\n\n");
-        }
-
-        for variant in &decl.variants {
-            let base = export_name(&variant.name);
-            let params: Vec<String> = variant
-                .payload
-                .iter()
-                .enumerate()
-                .map(|(index, ty)| {
-                    let ty = self.public_type(ty);
-                    format!("_{index} {ty}")
-                })
-                .collect();
-            if variant.payload.is_empty() {
-                out.push_str(&format!(
-                    "func New{name}{base}() {name} {{ return {name}{{Tag: {name}{base}Tag}} }}\n\n"
-                ));
-            } else {
-                let mut literal = format!("Tag: {name}{base}Tag");
-                for index in 0..variant.payload.len() {
-                    let field = public_variant_field(variant, index);
-                    literal.push_str(&format!(", {field}: _{index}"));
-                }
-                out.push_str(&format!(
-                    "func New{name}{base}({}) {name} {{ return {name}{{{literal}}} }}\n\n",
-                    params.join(", ")
-                ));
-            }
-        }
-
-        out.push_str(&format!("func LtTo{name}(v lt.Variant) {name} {{\n"));
-        out.push_str("\tswitch v.Tag {\n");
-        for (order, variant) in decl.variants.iter().enumerate() {
-            let base = export_name(&variant.name);
-            out.push_str(&format!("\tcase {}:\n", quote(&variant.name)));
-            let mut literal = format!("Tag: {name}{base}Tag");
-            for (index, ty) in variant.payload.iter().enumerate() {
-                let field = public_variant_field(variant, index);
-                let internal = self.type_ref(ty);
-                let value = self.convert_to_public(ty, &format!("v.Values[{index}].({internal})"));
-                literal.push_str(&format!(", {field}: {value}"));
-            }
-            out.push_str(&format!("\t\treturn {name}{{{literal}}}\n"));
-            let _ = order;
-        }
-        out.push_str("\t}\n");
-        out.push_str(&format!("\treturn {name}{{}}\n"));
-        out.push_str("}\n\n");
-
-        out.push_str(&format!("func LtFrom{name}(v {name}) lt.Variant {{\n"));
-        out.push_str("\tswitch v.Tag {\n");
-        for (order, variant) in decl.variants.iter().enumerate() {
-            let base = export_name(&variant.name);
-            out.push_str(&format!("\tcase {name}{base}Tag:\n"));
-            let values: Vec<String> = variant
-                .payload
-                .iter()
-                .enumerate()
-                .map(|(index, ty)| {
-                    let field = public_variant_field(variant, index);
-                    self.convert_from_public(ty, &format!("v.{field}"))
-                })
-                .collect();
-            out.push_str(&format!(
-                "\t\treturn lt.Variant{{Tag: {}, Order: {order}, Type: {}, Values: []any{{{}}}}}\n",
-                quote(&variant.name),
-                quote(&decl.name),
-                values.join(", ")
-            ));
-        }
-        out.push_str("\t}\n");
-        out.push_str("\treturn lt.Variant{}\n");
-        out.push_str("}\n\n");
-
-        if decl
-            .variants
-            .iter()
-            .all(|variant| variant.payload.iter().all(|ty| self.plain_value_ty(ty)))
-        {
-            out.push_str(&plain_value_methods(&name, &format!("LtFrom{name}")));
-        }
-        out
-    }
-
+    /// Render a struct declaration; its display method is skipped for structs
+    /// whose fields hold function pointers.
     fn struct_decl(&mut self, class: &IrStruct) -> String {
         let internal = self.struct_target(self.module.id, &class.name);
         let mut out = self.internal_struct_decl(class, &internal);
-        if class.is_api {
-            while out.ends_with("\n\n") {
-                out.pop();
-            }
-            out.push('\n');
-            out.push_str(&self.public_struct_decl(class));
+        while out.ends_with('\n') {
+            out.pop();
         }
+        out.push('\n');
         out
     }
 
@@ -1978,220 +1451,254 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    /// Plain `Option`/`Result` types shared by every api signature that uses
-    /// the same instantiation.
-    fn api_helper_decl(&mut self, ty: &Ty) -> String {
-        let name = format!("Lt{}", mangle_ty(self.program, ty));
-        let mangled = mangle_ty(self.program, ty);
-        let plain = self.plain_value_ty(ty);
+    /// Render a function declaration.
+    fn fn_decl(&mut self, function: &IrFn) -> String {
+        self.internal_fn_decl(function)
+    }
+
+    /// Whether values crossing the Go api boundary need type-directed validation.
+    fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Option(inner) => {
-                let value = self.public_type(inner);
-                let internal = self.type_ref(inner);
-                let to = self.convert_to_public(inner, &format!("v.Values[0].({internal})"));
-                let from = self.convert_from_public(inner, "v.Value");
-                let mut out = format!(
-                    "type {name} struct {{\n\tTag   uint8\n\tValue {value}\n}}\n\nconst {name}Some uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"some\" {{\n\t\treturn {name}{{Tag: {name}Some, Value: {to}}}\n\t}}\n\treturn {name}{{}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Some {{\n\t\treturn lt.Some({from})\n\t}}\n\treturn lt.None()\n}}\n\n"
-                );
-                if plain {
-                    out.push_str(&plain_value_methods(&name, &format!("LtFrom{mangled}")));
+            Ty::Str => true,
+            Ty::Int
+            | Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Generic(_)
+            | Ty::Error
+            | Ty::Var(_) => false,
+            Ty::Dict(_) => true,
+            Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
+                self.ty_needs_validation(inner, seen)
+            }
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_needs_validation(key, seen) || self.ty_needs_validation(value, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
                 }
-                out
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_needs_validation(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_needs_validation(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+        }
+    }
+
+    fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
+        if !self.ty_needs_validation(ty, &mut HashSet::new()) {
+            return;
+        }
+        let pad = indent(level);
+        match ty {
+            Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
+            Ty::Int
+            | Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Generic(_)
+            | Ty::Var(_)
+            | Ty::Error => {}
+            Ty::Array(inner, dims) => {
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}for _, {loop_var} := range {expr} {{"));
+                let inner_ty = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                self.emit_validation(lines, &inner_ty, &loop_var, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::List(inner) => {
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}for _, {loop_var} := range {expr} {{"));
+                self.emit_validation(lines, inner, &loop_var, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Set(inner) => {
+                let tmp = self.temp("v");
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}{tmp} := {expr}"));
+                if self.native_key(inner) {
+                    lines.push(format!("{pad}for {loop_var} := range {tmp} {{"));
+                } else {
+                    lines.push(format!("{pad}for _, {loop_var} := range {tmp}.Items {{"));
+                }
+                self.emit_validation(lines, inner, &loop_var, level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Map(key, value) => {
+                let tmp = self.temp("v");
+                lines.push(format!("{pad}{tmp} := {expr}"));
+                if self.native_key(key) {
+                    let key_needs = self.ty_needs_validation(key, &mut HashSet::new());
+                    let value_needs = self.ty_needs_validation(value, &mut HashSet::new());
+                    if key_needs && value_needs {
+                        let key_var = self.temp("k");
+                        let value_var = self.temp("v");
+                        lines.push(format!("{pad}for {key_var}, {value_var} := range {tmp} {{"));
+                        self.emit_validation(lines, key, &key_var, level + 1);
+                        self.emit_validation(lines, value, &value_var, level + 1);
+                    } else if key_needs {
+                        let key_var = self.temp("k");
+                        lines.push(format!("{pad}for {key_var} := range {tmp} {{"));
+                        self.emit_validation(lines, key, &key_var, level + 1);
+                    } else if value_needs {
+                        let value_var = self.temp("v");
+                        lines.push(format!("{pad}for _, {value_var} := range {tmp} {{"));
+                        self.emit_validation(lines, value, &value_var, level + 1);
+                    }
+                } else {
+                    let entry = self.temp("v");
+                    lines.push(format!("{pad}for _, {entry} := range {tmp}.Entries {{"));
+                    self.emit_validation(lines, key, &format!("{entry}.Key"), level + 1);
+                    self.emit_validation(lines, value, &format!("{entry}.Value"), level + 1);
+                }
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Dict(value) => {
+                let tmp = self.temp("v");
+                let entry = self.temp("v");
+                lines.push(format!("{pad}{tmp} := {expr}"));
+                lines.push(format!("{pad}for _, {entry} := range {tmp}.Entries {{"));
+                lines.push(format!("{pad}\tlt.ValidateStr({entry}.Key)"));
+                self.emit_validation(lines, value, &format!("{entry}.Value"), level + 1);
+                lines.push(format!("{pad}}}"));
+            }
+            Ty::Option(inner) => {
+                let tmp = self.temp("v");
+                lines.push(format!("{pad}{tmp} := {expr}"));
+                lines.push(format!("{pad}if {tmp}.Tag == \"some\" {{"));
+                if self.ty_needs_validation(inner, &mut HashSet::new()) {
+                    let pay = self.temp("v");
+                    let pay_ty = self.type_ref(inner);
+                    lines.push(format!("{pad}\t{pay} := {tmp}.Values[0].({pay_ty})"));
+                    self.emit_validation(lines, inner, &pay, level + 1);
+                }
+                lines.push(format!("{pad}}}"));
             }
             Ty::Result(ok, err) => {
-                let ok_public = self.public_type(ok);
-                let err_public = self.public_type(err);
-                let ok_internal = self.type_ref(ok);
-                let err_internal = self.type_ref(err);
-                let to_ok = self.convert_to_public(ok, &format!("v.Values[0].({ok_internal})"));
-                let to_err = self.convert_to_public(err, &format!("v.Values[0].({err_internal})"));
-                let from_ok = self.convert_from_public(ok, "v.Ok");
-                let from_err = self.convert_from_public(err, "v.Err");
-                let zero_ok = self.public_zero(ok);
-                let zero_err = self.public_zero(err);
-                let mut out = format!(
-                    "type {name} struct {{\n\tTag uint8\n\tOk  {ok_public}\n\tErr {err_public}\n}}\n\nconst {name}Ok uint8 = 1\n\nfunc LtTo{mangled}(v lt.Variant) {name} {{\n\tif v.Tag == \"ok\" {{\n\t\treturn {name}{{Tag: {name}Ok, Ok: {to_ok}, Err: {zero_err}}}\n\t}}\n\treturn {name}{{Tag: 0, Ok: {zero_ok}, Err: {to_err}}}\n}}\n\nfunc LtFrom{mangled}(v {name}) lt.Variant {{\n\tif v.Tag == {name}Ok {{\n\t\treturn lt.Ok({from_ok})\n\t}}\n\treturn lt.Err({from_err})\n}}\n\n"
-                );
-                if plain {
-                    out.push_str(&plain_value_methods(&name, &format!("LtFrom{mangled}")));
+                let tmp = self.temp("v");
+                lines.push(format!("{pad}{tmp} := {expr}"));
+                lines.push(format!("{pad}if {tmp}.Tag == \"ok\" {{"));
+                if self.ty_needs_validation(ok, &mut HashSet::new()) {
+                    let pay = self.temp("v");
+                    let pay_ty = self.type_ref(ok);
+                    lines.push(format!("{pad}\t{pay} := {tmp}.Values[0].({pay_ty})"));
+                    self.emit_validation(lines, ok, &pay, level + 1);
                 }
-                out
+                lines.push(format!("{pad}}} else {{"));
+                if self.ty_needs_validation(err, &mut HashSet::new()) {
+                    let pay = self.temp("v");
+                    let pay_ty = self.type_ref(err);
+                    lines.push(format!("{pad}\t{pay} := {tmp}.Values[0].({pay_ty})"));
+                    self.emit_validation(lines, err, &pay, level + 1);
+                }
+                lines.push(format!("{pad}}}"));
             }
-            _ => String::new(),
-        }
-    }
-
-    /// The plain contract struct: every field is a host or generated plain
-    /// type. `LtTo*`/`LtFrom*` convert to and from the runtime representation.
-    fn public_struct_decl(&mut self, class: &IrStruct) -> String {
-        let public = export_name(&class.name);
-        let internal = format!("{public}Impl");
-        let field_names: Vec<String> = class
-            .fields
-            .iter()
-            .map(|field| field_name(&field.name))
-            .collect();
-        let field_types: Vec<String> = class
-            .fields
-            .iter()
-            .map(|field| self.public_type(&field.ty))
-            .collect();
-        let width = field_names.iter().map(String::len).max().unwrap_or(0);
-
-        let mut out = String::new();
-        out.push_str(&format!("type {public} struct {{\n"));
-        for (field, ty) in field_names.iter().zip(&field_types) {
-            out.push_str(&format!(
-                "\t{field}{}{ty}\n",
-                " ".repeat(width - field.len() + 1)
-            ));
-        }
-        out.push_str("}\n\n");
-
-        let params: Vec<String> = class
-            .fields
-            .iter()
-            .zip(&field_types)
-            .map(|(field, ty)| format!("{} {ty}", local_name(&field.name)))
-            .collect();
-        out.push_str(&format!(
-            "func New{public}({}) {public} {{\n",
-            params.join(", ")
-        ));
-        if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {public}{{}}\n"));
-        } else {
-            out.push_str(&format!("\treturn {public}{{\n"));
-            let key_width = field_names
-                .iter()
-                .map(|name| name.len() + 1)
-                .max()
-                .unwrap_or(0);
-            for field in &class.fields {
-                let field_ident = field_name(&field.name);
-                out.push_str(&format!(
-                    "\t\t{field_ident}:{}{},\n",
-                    " ".repeat(key_width - field_ident.len() - 1 + 1),
-                    local_name(&field.name)
-                ));
+            Ty::Named(name, args) => {
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let fields: Vec<(String, Ty)> = decl
+                            .fields
+                            .iter()
+                            .map(|field| (field.name.clone(), substitute(&field.ty, &subst)))
+                            .collect();
+                        let tmp = self.temp("v");
+                        lines.push(format!("{pad}{tmp} := {expr}"));
+                        for (field_nm, field_ty) in fields {
+                            let access = format!("{tmp}.{}", field_name(&field_nm));
+                            self.emit_validation(lines, &field_ty, &access, level);
+                        }
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let variants: Vec<(String, Vec<Ty>)> = decl
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                (
+                                    variant.name.clone(),
+                                    variant
+                                        .payload
+                                        .iter()
+                                        .map(|payload| substitute(payload, &subst))
+                                        .collect(),
+                                )
+                            })
+                            .collect();
+                        let tmp = self.temp("v");
+                        lines.push(format!("{pad}{tmp} := {expr}"));
+                        lines.push(format!("{pad}switch {tmp}.Tag {{"));
+                        for (variant, payload) in variants {
+                            if payload.is_empty()
+                                || !payload
+                                    .iter()
+                                    .any(|ty| self.ty_needs_validation(ty, &mut HashSet::new()))
+                            {
+                                continue;
+                            }
+                            lines.push(format!("{pad}case {}:", quote(&variant)));
+                            for (index, payload_ty) in payload.iter().enumerate() {
+                                if self.ty_needs_validation(payload_ty, &mut HashSet::new()) {
+                                    let pay = self.temp("v");
+                                    let pay_c = self.type_ref(payload_ty);
+                                    lines.push(format!(
+                                        "{pad}\t{pay} := {tmp}.Values[{index}].({pay_c})"
+                                    ));
+                                    self.emit_validation(lines, payload_ty, &pay, level + 1);
+                                }
+                            }
+                        }
+                        lines.push(format!("{pad}}}"));
+                    }
+                }
             }
-            out.push_str("\t}\n");
         }
-        out.push_str("}\n\n");
-
-        // A plain struct is what a consumer holds, so it needs the value
-        // methods the runtime type has; the conversion keeps one implementation.
-        if class
-            .fields
-            .iter()
-            .all(|field| self.plain_value_ty(&field.ty))
-        {
-            out.push_str(&plain_value_methods(&public, &format!("LtFrom{public}")));
-        }
-
-        let conversions: Vec<(String, String)> = class
-            .fields
-            .iter()
-            .map(|field| {
-                let name = field_name(&field.name);
-                (
-                    self.convert_to_public(&field.ty, &format!("v.{name}")),
-                    self.convert_from_public(&field.ty, &format!("v.{name}")),
-                )
-            })
-            .collect();
-
-        out.push_str(&format!("func LtTo{public}(v {internal}) {public} {{\n"));
-        if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {public}{{}}\n"));
-        } else {
-            let key_width = class
-                .fields
-                .iter()
-                .map(|field| field_name(&field.name).len())
-                .max()
-                .unwrap_or(0);
-            out.push_str(&format!("\treturn {public}{{\n"));
-            for (field, (to, _)) in class.fields.iter().zip(&conversions) {
-                let name = field_name(&field.name);
-                out.push_str(&format!(
-                    "\t\t{name}:{} {to},\n",
-                    " ".repeat(key_width.saturating_sub(name.len()))
-                ));
-            }
-            out.push_str("\t}\n");
-        }
-        out.push_str("}\n\n");
-
-        out.push_str(&format!("func LtFrom{public}(v {public}) {internal} {{\n"));
-        if class.fields.is_empty() {
-            out.push_str(&format!("\treturn {internal}{{}}\n"));
-        } else {
-            let key_width = class
-                .fields
-                .iter()
-                .map(|field| field_name(&field.name).len())
-                .max()
-                .unwrap_or(0);
-            out.push_str(&format!("\treturn {internal}{{\n"));
-            for (field, (_, from)) in class.fields.iter().zip(&conversions) {
-                let name = field_name(&field.name);
-                out.push_str(&format!(
-                    "\t\t{name}:{} {from},\n",
-                    " ".repeat(key_width.saturating_sub(name.len()))
-                ));
-            }
-            out.push_str("\t}\n");
-        }
-        out.push_str("}\n");
-        out
-    }
-
-    fn fn_decl(&mut self, function: &IrFn) -> String {
-        if !function.is_api {
-            return self.internal_fn_decl(function);
-        }
-        let mut out = self.internal_fn_decl(function);
-        out.push_str(&self.public_fn_decl(function));
-        out
-    }
-
-    /// The contract wrapper: plain parameters and result, converted around the
-    /// runtime implementation. LT-internal calls skip this wrapper and use the
-    /// `*Impl` function directly.
-    fn public_fn_decl(&mut self, function: &IrFn) -> String {
-        let name = export_name(&function.name);
-        let impl_name = format!("{name}Impl");
-        let params: Vec<String> = function
-            .params
-            .iter()
-            .map(|param| {
-                let ty = self.public_type(&param.ty);
-                format!("{} {ty}", local_name(&param.name))
-            })
-            .collect();
-        let ret = self.public_type(&function.ret);
-        let args: Vec<String> = function
-            .params
-            .iter()
-            .map(|param| self.convert_from_public(&param.ty, &local_name(&param.name)))
-            .collect();
-        let call = format!("{impl_name}({})", args.join(", "));
-
-        let mut out = format!("func {name}({})", params.join(", "));
-        if !matches!(function.ret, Ty::Unit) {
-            out.push(' ');
-            out.push_str(&ret);
-        }
-        out.push_str(" {\n");
-        if matches!(function.ret, Ty::Unit) {
-            out.push_str(&format!("\t{call}\n"));
-        } else {
-            let converted = self.convert_to_public(&function.ret, &call);
-            out.push_str(&format!("\treturn {converted}\n"));
-        }
-        out.push_str("}\n");
-        out
     }
 
     fn internal_fn_decl(&mut self, function: &IrFn) -> String {
@@ -2205,7 +1712,7 @@ impl<'a> Emitter<'a> {
             .collect();
         let ret = self.ret_type(&function.ret);
         let name = if function.is_api {
-            format!("{}Impl", export_name(&function.name))
+            export_name(&function.name)
         } else if function.is_export {
             self.mangle_export(self.module.id, &function.name)
         } else {
@@ -2223,6 +1730,27 @@ impl<'a> Emitter<'a> {
             params.join(", "),
             render_return(&ret)
         );
+        if function.is_api {
+            let mut validation_lines = Vec::new();
+            for param in &function.params {
+                self.emit_validation(
+                    &mut validation_lines,
+                    &param.ty,
+                    &local_name(&param.name),
+                    1,
+                );
+            }
+            for line in validation_lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+            for param in &function.params {
+                if self.ty_needs_copy(&param.ty) {
+                    let name = local_name(&param.name);
+                    out.push_str(&format!("\t{name} = lt.Copy({name})\n"));
+                }
+            }
+        }
         let tail = if matches!(function.ret, Ty::Unit) {
             Tail::Plain
         } else {
@@ -2353,10 +1881,7 @@ impl<'a> Emitter<'a> {
                 let local = self.declare(var);
                 self.remember_ty(var, &element);
                 let mut lines = frag.prelude;
-                lines.push(format!(
-                    "{pad}for _, {} := range {}.Items {{",
-                    local, frag.code
-                ));
+                lines.push(format!("{pad}for _, {} := range {} {{", local, frag.code));
                 if !block_reads_name(body, var) {
                     lines.push(format!("{}_ = {}", indent(level + 1), local));
                 }
@@ -2522,10 +2047,6 @@ impl<'a> Emitter<'a> {
         // `switch` cannot fall through on a nested mismatch or a false guard, so
         // arms are ifs guarded by a "still looking for a match" flag.
         lines.push(format!("{pad}{done} := false"));
-        // A usage example may be matching a plain api value, whose tags are
-        // typed constants instead of the runtime's string tags.
-        let plain = self.expr_ty(scrutinee).filter(|ty| self.is_plain(ty));
-
         let mut catch_all = false;
         for arm in arms {
             self.push_scope();
@@ -2538,10 +2059,7 @@ impl<'a> Emitter<'a> {
             let body_level = guard_level + usize::from(arm.guard.is_some());
             match &arm.pattern {
                 IrPattern::Variant { variant, .. } => {
-                    let condition = match &plain {
-                        Some(ty) => self.plain_tag_condition(&binding, ty, variant),
-                        None => format!("{binding}.Tag == {}", quote(variant)),
-                    };
+                    let condition = format!("{binding}.Tag == {}", quote(variant));
                     lines.push(format!("{pad}if !{done} && {condition} {{"));
                     let mut core = self.block_lines(&arm.body, body_level, tail);
                     if !matches!(tail, Tail::Return) {
@@ -2561,29 +2079,13 @@ impl<'a> Emitter<'a> {
                     };
                     let mut inner = core;
                     for index in (0..args.len()).rev() {
-                        inner = match &plain {
-                            Some(ty) => {
-                                let (value, payload_ty) = self
-                                    .plain_payload(&binding, ty, variant, index)
-                                    .expect("a plain variant payload");
-                                self.pattern_block_at(
-                                    &args[index],
-                                    &value,
-                                    Some(&payload_ty),
-                                    level + 1,
-                                    &scope,
-                                    inner,
-                                    false,
-                                )
-                            }
-                            None => self.pattern_block(
-                                &args[index],
-                                &format!("{binding}.Values[{index}]"),
-                                level + 1,
-                                &scope,
-                                inner,
-                            ),
-                        };
+                        inner = self.pattern_block(
+                            &args[index],
+                            &format!("{binding}.Values[{index}]"),
+                            level + 1,
+                            &scope,
+                            inner,
+                        );
                     }
                     lines.extend(inner);
                     lines.push(format!("{pad}}}"));
@@ -2613,11 +2115,10 @@ impl<'a> Emitter<'a> {
                         guard: arm.guard.as_ref(),
                     };
                     let mut inner = core;
-                    for (name, field_ty, pattern) in fields.iter().rev() {
+                    for (name, _field_ty, pattern) in fields.iter().rev() {
                         inner = self.pattern_block_at(
                             pattern,
                             &format!("{binding}.{}", field_name(name)),
-                            Some(field_ty),
                             level + 1,
                             &scope,
                             inner,
@@ -2703,15 +2204,13 @@ impl<'a> Emitter<'a> {
         scope: &ArmScope<'_>,
         core: Vec<String>,
     ) -> Vec<String> {
-        self.pattern_block_at(pattern, value, None, level, scope, core, true)
+        self.pattern_block_at(pattern, value, level, scope, core, true)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn pattern_block_at(
         &mut self,
         pattern: &IrPattern,
         value: &str,
-        value_ty: Option<&Ty>,
         level: usize,
         scope: &ArmScope<'_>,
         core: Vec<String>,
@@ -2744,11 +2243,10 @@ impl<'a> Emitter<'a> {
                     value.to_string()
                 };
                 let mut inner = core;
-                for (name, field_ty, pattern) in fields.iter().rev() {
+                for (name, _field_ty, pattern) in fields.iter().rev() {
                     inner = self.pattern_block_at(
                         pattern,
                         &format!("{base}.{}", field_name(name)),
-                        Some(field_ty),
                         level,
                         scope,
                         inner,
@@ -2758,29 +2256,6 @@ impl<'a> Emitter<'a> {
                 inner
             }
             IrPattern::Variant { variant, args } => {
-                let plain = value_ty.filter(|ty| self.is_plain(ty));
-                if let Some(ty) = plain {
-                    let condition = self.plain_tag_condition(value, ty, variant);
-                    let mut lines = vec![format!("{pad}if {condition} {{")];
-                    let mut inner = core;
-                    for index in (0..args.len()).rev() {
-                        let (payload, payload_ty) = self
-                            .plain_payload(value, ty, variant, index)
-                            .expect("a plain variant payload");
-                        inner = self.pattern_block_at(
-                            &args[index],
-                            &payload,
-                            Some(&payload_ty),
-                            level + 1,
-                            scope,
-                            inner,
-                            false,
-                        );
-                    }
-                    lines.extend(inner);
-                    lines.push(format!("{pad}}}"));
-                    return lines;
-                }
                 // A payload is stored as `any`, so a nested variant needs the cast
                 // before `.Tag`/`.Values` can be read.
                 let scrutinee = if from_any {
@@ -2794,7 +2269,6 @@ impl<'a> Emitter<'a> {
                     inner = self.pattern_block_at(
                         &args[index],
                         &format!("{scrutinee}.Values[{index}]"),
-                        None,
                         level + 1,
                         scope,
                         inner,
@@ -2836,16 +2310,24 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
-            IrExpr::Var(name) => Frag {
-                prelude: Vec::new(),
-                code: self.resolve(name),
-            },
+            IrExpr::Var(name) => {
+                let code = self.resolve(name);
+                let ty = self.binding_ty(name);
+                let code = match ty {
+                    Some(ty) => self.copy_expr(&ty, &code),
+                    None => code,
+                };
+                Frag {
+                    prelude: Vec::new(),
+                    code,
+                }
+            }
             IrExpr::BindingRef { module, name, ty } => {
                 let target = self.binding_target(*module, name);
                 self.use_module(*module);
                 let code = self.qualify(*module, &target);
                 let ty = ty.clone();
-                let code = self.plain_code(&ty, &code);
+                let code = self.copy_expr(&ty, &code);
                 Frag {
                     prelude: Vec::new(),
                     code,
@@ -2866,7 +2348,7 @@ impl<'a> Emitter<'a> {
                 let code = match ty {
                     Ty::List(inner) => {
                         let element = self.type_ref(inner);
-                        format!("lt.NewList([]{}{{{}}})", element, rendered.join(", "))
+                        format!("[]{element}{{{}}}", rendered.join(", "))
                     }
                     Ty::Array(inner, dims) => {
                         let element = if dims.len() == 1 {
@@ -2886,7 +2368,7 @@ impl<'a> Emitter<'a> {
                 key_ty,
                 value_ty,
                 prelude,
-                ..
+                ty,
             } => {
                 self.use_module(*prelude);
                 let frag = self.expr(entries, level);
@@ -2894,10 +2376,14 @@ impl<'a> Emitter<'a> {
                 let value = self.type_ref(value_ty);
                 let entry = self.struct_target(*prelude, "Entry");
                 let entry = self.qualify(*prelude, &entry);
+                let call = match ty {
+                    Ty::Map(k, _) if self.native_key(k) => "lt.NativeMapFrom",
+                    _ => "lt.MapFrom",
+                };
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "lt.MapFrom[{key}, {value}, {entry}[{key}, {value}]]({}, func(__entry {entry}[{key}, {value}]) {key} {{ return __entry.Key }}, func(__entry {entry}[{key}, {value}]) {value} {{ return __entry.Value }})",
+                        "{call}[{key}, {value}, {entry}[{key}, {value}]]({}, func(__entry {entry}[{key}, {value}]) {key} {{ return __entry.Key }}, func(__entry {entry}[{key}, {value}]) {value} {{ return __entry.Value }})",
                         frag.code
                     ),
                 }
@@ -2970,13 +2456,33 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::EmptyCollection { ty } => {
                 let code = match ty {
-                    Ty::Map(key, value) => format!(
-                        "lt.NewMap[{}, {}]()",
-                        self.type_ref(key),
-                        self.type_ref(value)
-                    ),
-                    Ty::Set(inner) => format!("lt.NewSet[{}]()", self.type_ref(inner)),
-                    _ => "lt.NewList([]any{})".to_string(),
+                    Ty::Bytes => "lt.BytesEmpty()".to_string(),
+                    Ty::List(inner) => {
+                        let inner_ref = self.type_ref(inner);
+                        format!("[]{inner_ref}{{}}")
+                    }
+                    Ty::Dict(value) => {
+                        let value_ref = self.type_ref(value);
+                        format!("lt.NewDict([]lt.DictEntry[{value_ref}]{{}})")
+                    }
+                    Ty::Map(key, value) => {
+                        let key_ref = self.type_ref(key);
+                        let value_ref = self.type_ref(value);
+                        if self.native_key(key) {
+                            format!("map[{key_ref}]{value_ref}{{}}")
+                        } else {
+                            format!("lt.NewMap[{key_ref}, {value_ref}]()")
+                        }
+                    }
+                    Ty::Set(inner) => {
+                        let inner_ref = self.type_ref(inner);
+                        if self.native_key(inner) {
+                            format!("map[{inner_ref}]struct{{}}{{}}")
+                        } else {
+                            format!("lt.NewSet[{inner_ref}]()")
+                        }
+                    }
+                    _ => "[]any{}".to_string(),
                 };
                 Frag {
                     prelude: Vec::new(),
@@ -2989,13 +2495,10 @@ impl<'a> Emitter<'a> {
                 field: name,
                 ty,
             } => {
-                let base_plain = self.expr_ty(base).is_some_and(|ty| self.is_plain(&ty));
                 let frag = self.expr(base, level);
                 let mut code = format!("{}.{}", frag.code, field_name(name));
-                if !base_plain {
-                    let ty = ty.clone();
-                    code = self.plain_code(&ty, &code);
-                }
+                let ty = ty.clone();
+                code = self.copy_expr(&ty, &code);
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -3054,42 +2557,38 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                let code = if self.is_plain(ty) {
-                    self.plain_variant(target, variant, ty, &rendered)
-                } else {
-                    match target {
-                        VariantRef::Option => {
-                            if variant == "Some" {
-                                format!("lt.Some({})", rendered.join(", "))
-                            } else {
-                                "lt.None()".to_string()
-                            }
+                let code = match target {
+                    VariantRef::Option => {
+                        if variant == "Some" {
+                            format!("lt.Some({})", rendered.join(", "))
+                        } else {
+                            "lt.None()".to_string()
                         }
-                        VariantRef::Result => {
-                            if variant == "Ok" {
-                                format!("lt.Ok({})", rendered.join(", "))
-                            } else {
-                                format!("lt.Err({})", rendered.join(", "))
-                            }
+                    }
+                    VariantRef::Result => {
+                        if variant == "Ok" {
+                            format!("lt.Ok({})", rendered.join(", "))
+                        } else {
+                            format!("lt.Err({})", rendered.join(", "))
                         }
-                        VariantRef::Enum { module, name } => {
-                            let reference = self.variant_ref(*module, name, variant);
-                            if rendered.is_empty() {
-                                reference
-                            } else {
-                                // Go cannot infer type arguments when the payload erases
-                                // a type parameter (Option/Result/nested enums), so pass
-                                // the enum's resolved arguments explicitly.
-                                let type_args = match ty {
-                                    Ty::Named(_, args) if !args.is_empty() => {
-                                        let rendered: Vec<String> =
-                                            args.iter().map(|arg| self.type_ref(arg)).collect();
-                                        format!("[{}]", rendered.join(", "))
-                                    }
-                                    _ => String::new(),
-                                };
-                                format!("{reference}{type_args}({})", rendered.join(", "))
-                            }
+                    }
+                    VariantRef::Enum { module, name } => {
+                        let reference = self.variant_ref(*module, name, variant);
+                        if rendered.is_empty() {
+                            reference
+                        } else {
+                            // Go cannot infer type arguments when the payload erases
+                            // a type parameter (Option/Result/nested enums), so pass
+                            // the enum's resolved arguments explicitly.
+                            let type_args = match ty {
+                                Ty::Named(_, args) if !args.is_empty() => {
+                                    let rendered: Vec<String> =
+                                        args.iter().map(|arg| self.type_ref(arg)).collect();
+                                    format!("[{}]", rendered.join(", "))
+                                }
+                                _ => String::new(),
+                            };
+                            format!("{reference}{type_args}({})", rendered.join(", "))
                         }
                     }
                 };
@@ -3100,33 +2599,15 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 type_args,
-                ty,
+                ty: _,
             } => {
-                // A usage example may call an api wrapper or a runtime
-                // implementation; each expects its own shape for every argument.
-                let callee_fn = self.program.modules[*module]
-                    .functions
-                    .iter()
-                    .find(|decl| decl.name == *name)
-                    .cloned();
-                let api = callee_fn.as_ref().is_some_and(|decl| decl.is_api);
-                let params: Vec<Ty> = callee_fn
-                    .as_ref()
-                    .map(|decl| decl.params.iter().map(|param| param.ty.clone()).collect())
-                    .unwrap_or_default();
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
                     .iter()
-                    .enumerate()
-                    .map(|(index, arg)| {
+                    .map(|arg| {
                         let frag = self.expr(arg, level);
                         prelude.extend(frag.prelude);
-                        // A plain argument is already what an api wrapper
-                        // takes; a runtime implementation needs the other shape.
-                        match params.get(index) {
-                            Some(param) if !api => self.runtime_code(param, &frag.code),
-                            _ => frag.code,
-                        }
+                        frag.code
                     })
                     .collect();
                 let callee = self.fn_target(*module, name);
@@ -3140,12 +2621,6 @@ impl<'a> Emitter<'a> {
                     format!("[{}]", rendered.join(", "))
                 };
                 let call = format!("{target}{type_args}({})", rendered.join(", "));
-                let call = if api {
-                    call
-                } else {
-                    let ret = ty.clone();
-                    self.plain_code(&ret, &call)
-                };
                 Frag {
                     prelude,
                     code: call,
@@ -3170,19 +2645,8 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let receiver_ty = recv_ty.clone();
                 let result_ty = ty.clone();
-                // A builtin works on the runtime shape; a usage example may hold
-                // the plain one, so convert across the boundary.
-                let recv_code = if self.is_plain(&receiver_ty) && !plain_handled(*kind) {
-                    self.convert_from_public(&receiver_ty, &recv.code)
-                } else {
-                    recv.code
-                };
-                let code = self.builtin(*kind, &recv_code, &receiver_ty, &result_ty, &rendered);
-                let code = if self.is_plain(&result_ty) && !plain_handled(*kind) {
-                    self.convert_to_public(&result_ty, &code)
-                } else {
-                    code
-                };
+                let mut code = self.builtin(*kind, &recv.code, &receiver_ty, &result_ty, &rendered);
+                code = self.copy_expr(&result_ty, &code);
                 Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {
@@ -3264,32 +2728,6 @@ impl<'a> Emitter<'a> {
                 let mut prelude = frag.prelude;
                 let temp = self.temp("try");
                 let pad = indent(level);
-                if self.is_plain(source_ty) {
-                    // The plain shape has typed fields and typed tags, so `?`
-                    // reads them directly.
-                    let helper = self.api_helper_ref(source_ty);
-                    prelude.push(format!("{pad}{temp} := {}", frag.code));
-                    return match source_ty {
-                        Ty::Option(_) => {
-                            prelude.push(format!("{pad}if {temp}.Tag != {helper}Some {{"));
-                            prelude.push(format!("{}return {helper}{{}}", indent(level + 1)));
-                            prelude.push(format!("{pad}}}"));
-                            Frag {
-                                prelude,
-                                code: format!("{temp}.Value"),
-                            }
-                        }
-                        _ => {
-                            prelude.push(format!("{pad}if {temp}.Tag != {helper}Ok {{"));
-                            prelude.push(format!("{}return {temp}", indent(level + 1)));
-                            prelude.push(format!("{pad}}}"));
-                            Frag {
-                                prelude,
-                                code: format!("{temp}.Ok"),
-                            }
-                        }
-                    };
-                }
                 let error_tag = match source_ty {
                     Ty::Option(_) => "none",
                     _ => "err",
@@ -3515,71 +2953,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// The plain `Option`/`Result` builtins: a tag plus typed fields.
-    fn plain_builtin(
-        &mut self,
-        kind: Builtin,
-        recv: &str,
-        recv_ty: &Ty,
-        result_ty: &Ty,
-        args: &str,
-    ) -> String {
-        let option_inner = match recv_ty {
-            Ty::Option(inner) => (**inner).clone(),
-            _ => Ty::Error,
-        };
-        let ok = match recv_ty {
-            Ty::Result(ok, _) => (**ok).clone(),
-            _ => Ty::Error,
-        };
-        let err = match recv_ty {
-            Ty::Result(_, err) => (**err).clone(),
-            _ => Ty::Error,
-        };
-        let value = match recv_ty {
-            Ty::Option(_) => self.type_ref(&option_inner),
-            _ => self.type_ref(&ok),
-        };
-        let helper = self.api_helper_ref(recv_ty);
-        let out = self.api_helper_ref(result_ty);
-        let out_ok = match result_ty {
-            Ty::Result(_, _) => self.api_helper_ref(result_ty),
-            _ => out.clone(),
-        };
-        match kind {
-            Builtin::OptionIsSome => format!("({recv}).Tag == {helper}Some"),
-            Builtin::OptionIsNone => format!("({recv}).Tag != {helper}Some"),
-            Builtin::ResultIsOk => format!("({recv}).Tag == {helper}Ok"),
-            Builtin::ResultIsErr => format!("({recv}).Tag != {helper}Ok"),
-            Builtin::OptionUnwrap => format!(
-                "func() {value} {{ __v := {recv}; if __v.Tag != {helper}Some {{ panic(\"unwrap on None\") }}; return __v.Value }}()"
-            ),
-            Builtin::OptionUnwrapOr => format!(
-                "func() {value} {{ __v := {recv}; if __v.Tag == {helper}Some {{ return __v.Value }}; return {args} }}()"
-            ),
-            Builtin::ResultUnwrap => {
-                let err = self.type_ref(&err);
-                format!(
-                    "func() {value} {{ __v := {recv}; if __v.Tag != {helper}Ok {{ panic(\"unwrap on Err: \" + lt.Disp(__v.Err)) }}; return __v.Ok }}()"
-                )
-                .replace("{err}", &err)
-            }
-            Builtin::ResultUnwrapOr => format!(
-                "func() {value} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return __v.Ok }}; return {args} }}()"
-            ),
-            Builtin::OptionMap | Builtin::OptionAndThen => format!(
-                "func() {out} {{ __v := {recv}; if __v.Tag == {helper}Some {{ return {args}(__v.Value) }}; return {out}{{}} }}()"
-            ),
-            Builtin::ResultMap | Builtin::ResultAndThen => format!(
-                "func() {out} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return {out}{{Tag: {out}Ok, Ok: {args}(__v.Ok)}} }}; return {out}{{Err: __v.Err}} }}()"
-            ),
-            Builtin::ResultMapErr => format!(
-                "func() {out_ok} {{ __v := {recv}; if __v.Tag == {helper}Ok {{ return {out_ok}{{Tag: {out_ok}Ok, Ok: __v.Ok}} }}; return {out_ok}{{Err: {args}(__v.Err)}} }}()"
-            ),
-            _ => format!("({recv})"),
-        }
-    }
-
+    /// Emit a call to the runtime helper for `kind`.
     fn builtin(
         &mut self,
         kind: Builtin,
@@ -3621,11 +2995,31 @@ impl<'a> Emitter<'a> {
             Ty::List(inner) => (**inner).clone(),
             _ => Ty::Error,
         };
+        let map_native = match recv_ty {
+            Ty::Map(key, _) => self.native_key(key),
+            _ => false,
+        };
+        let set_native = match recv_ty {
+            Ty::Set(inner) => self.native_key(inner),
+            _ => false,
+        };
 
         match kind {
+            Builtin::BytesFromStr => format!("lt.BytesFromStr({recv})"),
+            Builtin::BytesToStr => format!("lt.BytesToStr({recv})"),
+            Builtin::BytesLen => format!("lt.BytesLen({recv})"),
+            Builtin::BytesGet => format!("lt.BytesGet({recv}, {})", args.join(", ")),
+            Builtin::BytesSlice => format!("lt.BytesSlice({recv}, {})", args.join(", ")),
+            Builtin::BytesConcat => format!("lt.BytesConcat({recv}, {})", args.join(", ")),
             Builtin::StrLen => format!("lt.StrLen({recv})"),
             Builtin::StrChar => format!("lt.StrChar({recv}, {})", args.join(", ")),
-            Builtin::SetItems => format!("lt.NewList({recv}.Items)"),
+            Builtin::SetItems => {
+                if set_native {
+                    format!("lt.SetItems({recv})")
+                } else {
+                    format!("{recv}.Items")
+                }
+            }
             Builtin::StrTrim => format!("lt.StrTrim({recv})"),
             Builtin::StrTrimIndent => format!("lt.StrTrimIndent({recv})"),
             Builtin::StrLower => format!("lt.StrLower({recv})"),
@@ -3638,18 +3032,18 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.StrSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.StrChars({recv})"),
             Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
-            Builtin::ListLen => format!("{recv}.Len()"),
+            Builtin::ListLen => format!("lt.ListLen({recv})"),
             Builtin::ArrayLen => format!("int64(len({recv}))"),
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
-            Builtin::ListGet => method("Get"),
-            Builtin::ListPush => method("Push"),
-            Builtin::ListPop => format!("{recv}.Pop()"),
+            Builtin::ListGet => format!("lt.ListGet({recv}, {})", args.join(", ")),
+            Builtin::ListPush => format!("lt.ListPush({recv}, {})", args.join(", ")),
+            Builtin::ListPop => format!("lt.ListPop({recv})"),
             Builtin::ListMap => {
                 let from = self.type_ref(&list_element());
                 let to = self.type_ref(&list_mapped());
                 format!("lt.MapList[{from}, {to}]({recv}, {})", args.join(", "))
             }
-            Builtin::ListFilter => method("Filter"),
+            Builtin::ListFilter => format!("lt.ListFilter({recv}, {})", args.join(", ")),
             Builtin::ListFold => {
                 let element = self.type_ref(&list_element());
                 let accumulator = self.type_ref(result_ty);
@@ -3658,9 +3052,9 @@ impl<'a> Emitter<'a> {
                     args.join(", ")
                 )
             }
-            Builtin::ListAny => method("Any"),
-            Builtin::ListAll => method("All"),
-            Builtin::ListSort => format!("{recv}.Sort()"),
+            Builtin::ListAny => format!("lt.ListAny({recv}, {})", args.join(", ")),
+            Builtin::ListAll => format!("lt.ListAll({recv}, {})", args.join(", ")),
+            Builtin::ListSort => format!("lt.ListSort({recv})"),
             Builtin::ListSortBy => format!("lt.SortBy({recv}, {})", args.join(", ")),
             Builtin::ListEnumerate => {
                 let prelude = self.prelude_id();
@@ -3694,34 +3088,120 @@ impl<'a> Emitter<'a> {
                 let second = self.type_ref(&second);
                 let pair = self.struct_target(prelude, "Pair");
                 let pair = self.qualify(prelude, &pair);
-                let call = if matches!(kind, Builtin::MapEntries) {
-                    "lt.MapEntries"
-                } else {
+                let call = if matches!(kind, Builtin::DictEntries) {
                     "lt.DictEntries"
+                } else if map_native {
+                    "lt.NativeMapEntries"
+                } else {
+                    "lt.MapEntries"
                 };
                 format!(
                     "{call}({recv}, func(__k {first}, __v {second}) {pair}[{first}, {second}] {{ return {pair}[{first}, {second}]{{First: __k, Second: __v}} }})"
                 )
             }
-            Builtin::ListReverse => format!("{recv}.Reverse()"),
-            Builtin::ListConcat => method("Concat"),
-            Builtin::ListContains => method("Contains"),
-            Builtin::ListIndexOf => method("IndexOf"),
+            Builtin::ListReverse => format!("lt.ListReverse({recv})"),
+            Builtin::ListConcat => format!("lt.ListConcat({recv}, {})", args.join(", ")),
+            Builtin::ListContains => format!("lt.ListContains({recv}, {})", args.join(", ")),
+            Builtin::ListIndexOf => format!("lt.ListIndexOf({recv}, {})", args.join(", ")),
             Builtin::ListJoin => format!("lt.JoinList({recv}, {})", args.join(", ")),
-            Builtin::SetLen => format!("{recv}.Len()"),
-            Builtin::SetInsert => method("Insert"),
-            Builtin::SetRemove => method("Remove"),
-            Builtin::SetContains => method("Contains"),
-            Builtin::SetUnion => method("Union"),
-            Builtin::SetIntersect => method("Intersect"),
-            Builtin::SetDifference => method("Difference"),
-            Builtin::MapLen => format!("{recv}.Len()"),
-            Builtin::MapGet => method("Get"),
-            Builtin::MapInsert => method("Insert"),
-            Builtin::MapRemove => method("Remove"),
-            Builtin::MapKeys => format!("{recv}.Keys()"),
-            Builtin::MapValues => format!("{recv}.Values()"),
-            Builtin::MapContainsKey => method("ContainsKey"),
+            Builtin::SetLen => {
+                if set_native {
+                    format!("lt.SetLen({recv})")
+                } else {
+                    format!("{recv}.Len()")
+                }
+            }
+            Builtin::SetInsert => {
+                if set_native {
+                    format!("lt.SetInsert({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Insert({})", args.join(", "))
+                }
+            }
+            Builtin::SetRemove => {
+                if set_native {
+                    format!("lt.SetRemove({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Remove({})", args.join(", "))
+                }
+            }
+            Builtin::SetContains => {
+                if set_native {
+                    format!("lt.SetContains({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Contains({})", args.join(", "))
+                }
+            }
+            Builtin::SetUnion => {
+                if set_native {
+                    format!("lt.SetUnion({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Union({})", args.join(", "))
+                }
+            }
+            Builtin::SetIntersect => {
+                if set_native {
+                    format!("lt.SetIntersect({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Intersect({})", args.join(", "))
+                }
+            }
+            Builtin::SetDifference => {
+                if set_native {
+                    format!("lt.SetDifference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Difference({})", args.join(", "))
+                }
+            }
+            Builtin::MapLen => {
+                if map_native {
+                    format!("lt.MapLen({recv})")
+                } else {
+                    format!("{recv}.Len()")
+                }
+            }
+            Builtin::MapGet => {
+                if map_native {
+                    format!("lt.MapGet({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Get({})", args.join(", "))
+                }
+            }
+            Builtin::MapInsert => {
+                if map_native {
+                    format!("lt.MapInsert({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Insert({})", args.join(", "))
+                }
+            }
+            Builtin::MapRemove => {
+                if map_native {
+                    format!("lt.MapRemove({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.Remove({})", args.join(", "))
+                }
+            }
+            Builtin::MapKeys => {
+                if map_native {
+                    format!("lt.MapKeys({recv})")
+                } else {
+                    format!("{recv}.Keys()")
+                }
+            }
+            Builtin::MapValues => {
+                if map_native {
+                    format!("lt.MapValues({recv})")
+                } else {
+                    format!("{recv}.Values()")
+                }
+            }
+            Builtin::MapContainsKey => {
+                if map_native {
+                    format!("lt.MapContainsKey({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.ContainsKey({})", args.join(", "))
+                }
+            }
             Builtin::DictLen => format!("{recv}.Len()"),
             Builtin::DictGet => method("Get"),
             Builtin::DictInsert => method("Insert"),
@@ -3731,23 +3211,6 @@ impl<'a> Emitter<'a> {
             Builtin::DictContainsKey => method("ContainsKey"),
             // A plain `Option`/`Result` is a tag plus typed fields, so a
             // consumer works on it directly instead of the runtime helpers.
-            Builtin::OptionIsSome
-            | Builtin::OptionIsNone
-            | Builtin::OptionUnwrap
-            | Builtin::OptionUnwrapOr
-            | Builtin::OptionMap
-            | Builtin::OptionAndThen
-            | Builtin::ResultIsOk
-            | Builtin::ResultIsErr
-            | Builtin::ResultUnwrap
-            | Builtin::ResultUnwrapOr
-            | Builtin::ResultMap
-            | Builtin::ResultMapErr
-            | Builtin::ResultAndThen
-                if self.is_plain(recv_ty) =>
-            {
-                self.plain_builtin(kind, recv, recv_ty, result_ty, &args.join(", "))
-            }
             Builtin::OptionIsSome => format!("lt.OptIsSome({recv})"),
             Builtin::OptionIsNone => format!("lt.OptIsNone({recv})"),
             Builtin::OptionUnwrap => {
@@ -3809,26 +3272,6 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-}
-
-/// Builtins whose plain `Option`/`Result` shape is handled directly.
-fn plain_handled(kind: Builtin) -> bool {
-    matches!(
-        kind,
-        Builtin::OptionIsSome
-            | Builtin::OptionIsNone
-            | Builtin::OptionUnwrap
-            | Builtin::OptionUnwrapOr
-            | Builtin::OptionMap
-            | Builtin::OptionAndThen
-            | Builtin::ResultIsOk
-            | Builtin::ResultIsErr
-            | Builtin::ResultUnwrap
-            | Builtin::ResultUnwrapOr
-            | Builtin::ResultMap
-            | Builtin::ResultMapErr
-            | Builtin::ResultAndThen
-    )
 }
 
 fn render_return(ret: &str) -> String {
@@ -4040,7 +3483,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
             params.iter().any(unresolved_ty) || unresolved_ty(ret)
         }
         Ty::Named(_, args) => args.iter().any(unresolved_ty),
-        Ty::Handle(_) | Ty::Int | Ty::Bool | Ty::Str | Ty::Unit => false,
+        Ty::Handle(_) | Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
     }
 }
 

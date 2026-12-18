@@ -1,0 +1,60 @@
+package types_bytes_case {
+  export api fn encoded_len(text: Str) -> Int {
+    let data = bytes.from_str(text)
+    bytes.len(data)
+  }
+
+  export api fn byte_at(text: Str, index: Int) -> Option<Int> {
+    bytes.get(bytes.from_str(text), index)
+  }
+
+  export api fn roundtrip(text: Str) -> Str {
+    match bytes.to_str(bytes.from_str(text)) {
+      Some(value) => value
+      None => "invalid"
+    }
+  }
+
+  export api fn sliced_text(text: Str, start: Int, end: Int) -> Str {
+    let data = bytes.slice(bytes.from_str(text), start, end)
+    option.unwrap_or(bytes.to_str(data), "invalid")
+  }
+
+  export api fn take_two_bytes(text: Str) -> Bytes {
+    bytes.slice(bytes.from_str(text), 0, 2)
+  }
+
+  export api fn bytes_text(text: Str) -> Str {
+    display.to_string(bytes.from_str(text))
+  }
+
+  export api fn prefix_join(left: Str, right: Str) -> Str {
+    let head = take_two_bytes(left)
+    let tail = bytes.from_str(right)
+    option.unwrap_or(bytes.to_str(bytes.concat(head, tail)), "invalid")
+  }
+
+  export api fn same_bytes(left: Str, right: Str) -> Bool {
+    bytes.from_str(left) == bytes.from_str(right)
+  }
+
+  test "utf-8 byte lengths and indexing" {
+    expect.eq(encoded_len("A👍é"), 7)
+    expect.eq(byte_at("A", 0), Some(65))
+    expect.eq(byte_at("A", 5), None)
+  }
+
+  test "roundtrip and slices use bytes" {
+    expect.eq(roundtrip("ok"), "ok")
+    expect.eq(sliced_text("abcdef", -3, -1), "de")
+    expect.eq(sliced_text("é", 0, 1), "invalid")
+  }
+
+  test "concat, display, and equality" {
+    expect.eq(prefix_join("abcd", "!"), "ab!")
+    expect.eq(bytes_text("AB"), "Bytes(65, 66)")
+    expect.true(same_bytes("x", "x"))
+    expect.false(same_bytes("x", "y"))
+    expect.eq(display.to_string(take_two_bytes("abc")), "Bytes(97, 98)")
+  }
+}

@@ -1,5 +1,9 @@
 package api_shape {
-  export api fn total(xs: List<Int>) -> Int {
-    xs.len()
+  struct Secret {
+    value: Int
+  }
+
+  export api fn reveal(s: Secret) -> Int {
+    s.value
   }
 }

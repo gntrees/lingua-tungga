@@ -26,6 +26,7 @@ cases = [
   "types/int_wrapping",
   "types/bool",
   "types/string_code_points",
+  "types/bytes",
   "bindings/local_let",
   "bindings/export_let",
   "control/if_else",
@@ -73,6 +74,7 @@ cases = [
   "enums/payload",
   "enums/exhaustive",
   "enums/order",
+  "enums/to_string",
   "types/guards",
   "types/alternatives",
   "types/nested_match",
@@ -124,6 +126,7 @@ cases = [
   "collections/dict",
   "collections/set",
   "collections/set_ops",
+  "stdlib/canonical",
 ]
 
 [[chapter]]
@@ -149,6 +152,7 @@ title = "API and interop"
 intro = "The runtime-free boundary and the data shapes that cross it."
 cases = [
   "api/struct",
+  "api/collections",
   "api/function_pointer",
   "api/fixed_array",
   "api/handle",
@@ -176,5 +180,6 @@ cases = [
   "diag/nominal_mismatch",
   "diag/non_exhaustive",
   "diag/question_context",
+  "diag/str_nul",
   "diag/unknown_type",
 ]

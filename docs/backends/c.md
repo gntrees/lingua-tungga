@@ -13,7 +13,8 @@ A scalar `api` that does arithmetic still links `lt_runtime.c`.
 | `out/c/lt_api.h` | every type definition, metadata prototype, and function declaration |
 | `out/c/lt_gen.c` | metadata functions (equality, ordering, display), user code, tests |
 | `out/c/lt_json.c` | JSON parse/stringify over the `value` prelude, when used |
-| `out/c/lt_runtime.h` / `.c` | arena, strings, containers, and numeric helpers |
+| `out/c/lt_runtime.h` / `.c` | umbrella header + arena/core, with per-domain headers `lt_{core,int,list,str,display,map,dict,set,expect}.h`; `lt_runtime.c` holds the shared implementation |
+| `out/c/lt_bytes.h` / `.c` | `lt_bytes` struct and arena-backed byte helpers, emitted only when `Bytes` is used (and included by `lt_runtime.h` then) |
 | `out/c/Makefile` | build rules for `liblt.a` (`CC ?= cc`, `AR ?= ar`, `CFLAGS ?= -std=c11 -O2 -Wall -Wextra`) |
 | `out/c/gen/<module>/<package>.h` | thin header that includes `lt_api.h`; `<module>` keeps source directories and `_deps/<key>/…` |
 | `out/c/tests.c` | test entry point, when tests are emitted |
@@ -28,19 +29,19 @@ header). Link `lt_gen.c`, `lt_runtime.c`, `lt_json.c` when JSON is used, and
 runtime `lt_print` helper (using the generated `LtDisp_*` for composite values),
 and the example declares its own locals in one scope instead of nesting a block
 per test. It copies only the generated lambda/adaptor helpers its body actually
-calls, and string literals use `LT_STR("…")` (a compile-time byte count) rather
-than `lt_str_lit` or a compound literal. A scalar comparison is a native C
-operator and a negative Int literal is folded.
+calls, and string literals are plain C string literals (`"…"`). A scalar
+comparison is a native C operator and a negative Int literal is folded.
 
 ## Types
 
 | LT | C |
 |---|---|
 | `Int` | `int64_t` with wrapping helpers |
-| `Str` | `lt_str` (`const char *ptr; size_t bytes`); literals use `LT_STR("…")` |
+| `Str` | `const char *` (UTF-8, NUL-terminated, no U+0000); literals are plain `"…"` |
+| `Bytes` | `lt_bytes { const uint8_t *data; size_t len; }` from `lt_bytes.h`; arena-backed immutable data |
 | `List<T>` | `lt_list` (byte buffer, element size) |
 | `Map<K,V>`, `Dict<V>`, `Set<T>` | `lt_map`, `lt_dict`, `lt_set` |
-| `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<fn>` and `Option<handle>`, which are nullable pointers |
+| `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<fn>`, `Option<handle>`, and `Option<Str>`, which are nullable pointers (`NULL` = `None`) |
 | `struct` | plain `struct` |
 | `enum` | `uint8_t tag` + `union` of payloads |
 | `T[N]` | generated wrapper struct `{ T v[N]; }` |
@@ -96,3 +97,14 @@ The script emits every `tests/conformance/*.lt` entry, compiles with
   order.
 - The C backend has no per-package `.c`; the flat `lt_gen.c` is intentional so
   topological type ordering and cross-package instances stay in one place.
+- `Str` is NUL-terminated native C text: embedded U+0000 is forbidden in LT and
+  `json.parse` rejects `\u0000`. Dynamic strings are arena-allocated and valid
+  until `lt_arena_reset()`. `api` entry points validate host `Str` values
+  (non-NULL, valid UTF-8) and trap on invalid input; `Option<Str>` uses the null
+  niche so `NULL` is `None` and `Some("")` stays non-NULL.
+- `Bytes` is an immutable `lt_bytes { data, len }` value backed by the arena,
+  emitted with `lt_bytes.h`/`lt_bytes.c` only when the domain is used. `Eq`/`Ord`
+  compare unsigned bytes lexicographically and `Display` is `Bytes(1, 2)`.
+  `api` entry points do not validate `Bytes`; embedded NUL and arbitrary binary
+  data are preserved. `bytes.to_str` returns `NULL` (`None`) for invalid UTF-8
+  or embedded NUL and a non-NULL string for valid text.

@@ -84,6 +84,10 @@ fn api_manifest_matches_the_emitted_ts_module() {
     let out = temp_dir("p1");
     build("ts", &entry, &out);
     let source = emitted(&out, "ts/src/shop.ts");
+    assert!(
+        source.contains("lt.validateStr(s);"),
+        "TS api misses Str validation: {source}"
+    );
     let value = manifest(&entry);
     let items = value["packages"][0]["items"].as_array().unwrap();
 
@@ -135,6 +139,10 @@ fn api_manifest_matches_the_emitted_python_module() {
     let out = temp_dir("p2");
     build("py", &entry, &out);
     let source = emitted(&out, "py/gen/shop.py");
+    assert!(
+        source.contains("_lt.validate_str(s)"),
+        "Python api misses Str validation: {source}"
+    );
     let value = manifest(&entry);
     let items = value["packages"][0]["items"].as_array().unwrap();
 
@@ -179,7 +187,7 @@ fn api_manifest_matches_the_emitted_python_module() {
 }
 
 #[test]
-fn api_manifest_matches_the_emitted_go_module_and_stays_plain() {
+fn api_manifest_matches_the_emitted_go_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = root.join("tests/surface/shop.lt");
     let out = temp_dir("p3");
@@ -188,19 +196,23 @@ fn api_manifest_matches_the_emitted_go_module_and_stays_plain() {
     let value = manifest(&entry);
     let items = value["packages"][0]["items"].as_array().unwrap();
 
-    // Helper names are package-based, not module-index-based: adding an
-    // unrelated package must not rename a public signature.
     assert!(
-        source.contains("func Parse(s string) LtOptShopBook"),
-        "Option<Book> is not named after its package: {source}"
+        source.contains("func Parse(s string) lt.Variant"),
+        "Go api is not using the unified representation: {source}"
     );
-    assert!(source.contains("LtOptInt"), "Option<Int> helper missing");
     assert!(
-        !source.contains("LtOptM"),
-        "api helper names still carry a module index"
+        source.contains("lt.ValidateStr(s)"),
+        "Go api misses Str validation: {source}"
+    );
+    assert!(
+        !source.contains("Impl") && !source.contains("LtTo") && !source.contains("LtFrom"),
+        "Go api still has the old C-ABI Impl boundary: {source}"
+    );
+    assert!(
+        source.contains("type Book struct {\n\tTitle string\n\tPages int64\n}"),
+        "Go api struct is not plain host fields: {source}"
     );
 
-    // A real consumer must compile against the plain signatures.
     let go_available = Command::new("go")
         .arg("version")
         .output()
@@ -223,7 +235,7 @@ func main() {
 	_ = api.Parse("x").Tag
 	_ = api.FirstCell(grid).Tag
 	_ = api.Label(book).Tag
-	_ = api.NewGenreReference(1).Reference
+	_ = api.GenreRank(api.GenreReference(1))
 }
 "#,
         )
@@ -247,10 +259,6 @@ func main() {
                     .unwrap_or_else(|| panic!("missing Go struct {name}"));
                 let block = &source[start + header.len()..];
                 let block = &block[..block.find('}').unwrap()];
-                assert!(
-                    !block.contains("lt.") && !block.contains("[]any"),
-                    "Go struct {name} is not runtime-free: {block}"
-                );
                 for field in item["fields"].as_array().unwrap() {
                     let field = pascal(field["name"].as_str().unwrap());
                     assert!(
@@ -260,30 +268,19 @@ func main() {
                 }
             }
             "enum" => {
-                assert!(
-                    source.contains(&format!("type {name} struct {{")),
-                    "missing Go enum {name}"
-                );
                 for variant in item["variants"].as_array().unwrap() {
                     let variant = pascal(variant["name"].as_str().unwrap());
                     assert!(
-                        source.contains(&format!("{name}{variant}Tag")),
+                        source.contains(&format!("Genre{variant}")),
                         "missing Go variant {name}.{variant}"
                     );
                 }
             }
             "fn" => {
                 let name = pascal(name);
-                let header = format!("func {name}(");
-                let start = source
-                    .find(&header)
-                    .unwrap_or_else(|| panic!("missing Go function {name}"));
-                let signature = &source[start..];
-                let end = signature.find('{').unwrap();
-                let signature = &signature[..end];
                 assert!(
-                    !signature.contains("lt.") && !signature.contains("[]any"),
-                    "Go api function {name} is not runtime-free: {signature}"
+                    source.contains(&format!("func {name}(")),
+                    "missing Go function {name}"
                 );
             }
             other => panic!("unknown manifest kind {other}"),
@@ -298,6 +295,11 @@ fn api_manifest_matches_the_emitted_c_header_and_consumer() {
     let out = temp_dir("p4-c");
     build("c", &entry, &out);
 
+    let gen = emitted(&out, "c/lt_gen.c");
+    assert!(
+        gen.contains("lt_validate_str(l_s);"),
+        "C api misses Str validation: {gen}"
+    );
     let header = emitted(&out, "c/lt_api.h");
     assert!(
         header.contains("typedef int64_t (*Lt_fp_i_i_i)(int64_t, int64_t);"),
@@ -361,7 +363,7 @@ int main(void) {
 }
 
 #[test]
-fn api_manifest_matches_the_emitted_rust_abi() {
+fn api_manifest_matches_the_emitted_rust_module() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = root.join("tests/surface/shop.lt");
     let out = temp_dir("p5-rs");
@@ -369,72 +371,34 @@ fn api_manifest_matches_the_emitted_rust_abi() {
 
     let source = emitted(&out, "rs/src/lib.rs");
     assert!(
-        source.contains("extern \"C\" fn"),
-        "Rust api contract does not use a thin function pointer: {source}"
+        source.contains("pub fn parse(s: String) -> Option<Book>"),
+        "Rust api is not native: {source}"
     );
-    let header = emitted(&out, "rs/lt_api.h");
     assert!(
-        header.contains("typedef int64_t (*Lt_fp_i_i_i)(int64_t, int64_t);"),
-        "Rust C header is missing the function-pointer typedef: {header}"
+        source.contains("crate::lt::LtValidate::lt_validate(&s);"),
+        "Rust api misses Str validation: {source}"
+    );
+    assert!(
+        !source.contains("LtStr"),
+        "Rust api still carries the C ABI string wrapper: {source}"
+    );
+    assert!(
+        !out.join("rs/lt_api.h").exists(),
+        "Rust native api must not emit a C header"
+    );
+    let cargo = emitted(&out, "rs/Cargo.toml");
+    assert!(
+        cargo.contains("crate-type = [\"rlib\"]"),
+        "Rust native api crate must remain an ordinary rlib: {cargo}"
     );
 
     let crate_dir = out.join("rs");
     let status = Command::new("cargo")
-        .args(["build", "--quiet", "--release", "--manifest-path"])
+        .args(["build", "--quiet", "--manifest-path"])
         .arg(crate_dir.join("Cargo.toml"))
         .status()
         .unwrap();
     assert!(status.success(), "generated Rust crate did not build");
-
-    // The generated crate builds everywhere, but linking its staticlib with
-    // the host `cc` is a Unix flow: Windows CI has mingw `cc` and an MSVC
-    // staticlib, so the two cannot link. The ABI header is still checked above.
-    #[cfg(unix)]
-    {
-        let consumer = crate_dir.join("consumer.c");
-        std::fs::write(
-            &consumer,
-            r#"#include "lt_api.h"
-#include <assert.h>
-#include <stdint.h>
-
-static int64_t add(int64_t tag, int64_t x) { return tag + x; }
-static int64_t one(int64_t x) { return x + 1; }
-
-int main(void) {
-    shop_Handler h = { .tag = 5, .run = add, .maybe = NULL };
-    assert(shop_call_handler(h, 3) == 8);
-    shop_Handler h2 = shop_make_handler(2, add);
-    assert(shop_call_handler(h2, 4) == 6);
-    assert(shop_apply_twice(one, 3) == 5);
-    shop_Genre fiction = { .tag = 0, .u.Reference = 0 };
-    assert(shop_genre_rank(fiction) == 0);
-    shop_Genre reference = { .tag = 1, .u.Reference = 7 };
-    assert(shop_genre_rank(reference) == 7);
-    return 0;
-}
-"#,
-        )
-        .unwrap();
-        let status = Command::new("cc")
-            .args(["-std=c11", "-Wall", "-Wextra", "-I"])
-            .arg(&crate_dir)
-            .arg(&consumer)
-            .arg(crate_dir.join("target/release/liblingua_tungga_out.a"))
-            .args(["-lpthread", "-ldl", "-lm", "-o"])
-            .arg(crate_dir.join("consumer"))
-            .status()
-            .unwrap();
-        assert!(
-            status.success(),
-            "C consumer did not link the Rust staticlib"
-        );
-        let run = Command::new(crate_dir.join("consumer")).status().unwrap();
-        assert!(
-            run.success(),
-            "C consumer failed against the Rust staticlib"
-        );
-    }
 }
 
 #[test]
@@ -472,28 +436,14 @@ fn rust_plain_api_lowering_compiles() {
         "generated Rust plain api lowering does not compile"
     );
 
-    #[cfg(unix)]
-    {
-        let consumer = dir.join("consumer.c");
-        std::fs::write(
-            &consumer,
-            "#include \"lt_api.h\"\nint main(void) { return 0; }\n",
-        )
-        .unwrap();
-        let status = Command::new("cc")
-            .args(["-std=c11", "-I"])
-            .arg(out.join("rs"))
-            .arg(&consumer)
-            .args(["-c", "-o"])
-            .arg(dir.join("consumer.o"))
-            .status()
-            .unwrap();
-        assert!(status.success(), "generated lt_api.h does not compile");
-    }
+    assert!(
+        !out.join("rs/lt_api.h").exists(),
+        "native Rust output must not emit lt_api.h"
+    );
 }
 
 #[test]
-fn api_fn_only_surface_keeps_the_rust_c_contract() {
+fn api_fn_only_surface_uses_a_native_rust_crate() {
     let dir = temp_dir("rs-only-fn");
     let entry = dir.join("only.lt");
     std::fs::write(
@@ -505,12 +455,17 @@ fn api_fn_only_surface_keeps_the_rust_c_contract() {
     build("rs", &entry, &out);
     let cargo = emitted(&out, "rs/Cargo.toml");
     assert!(
-        cargo.contains("staticlib"),
-        "api fn alone must keep the staticlib: {cargo}"
+        cargo.contains("crate-type = [\"rlib\"]"),
+        "api fn alone must produce an ordinary rlib: {cargo}"
     );
     assert!(
-        out.join("rs/lt_api.h").is_file(),
-        "api fn alone must emit lt_api.h"
+        !out.join("rs/lt_api.h").exists(),
+        "native Rust output must not emit lt_api.h"
+    );
+    let source = emitted(&out, "rs/src/lib.rs");
+    assert!(
+        source.contains("pub fn add(a: i64, b: i64) -> i64"),
+        "api fn is not emitted as an ordinary Rust function: {source}"
     );
 }
 
@@ -631,5 +586,353 @@ int main(void) {
             .status()
             .unwrap()
             .success());
+    }
+}
+
+#[test]
+fn api_manifest_target_mapping() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let entry = root.join("tests/surface/shop.lt");
+    let output = Command::new(bin())
+        .args(["api", "--target", "ts"])
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["target"], "ts");
+    let items = value["packages"][0]["items"].as_array().unwrap();
+    let parse = items.iter().find(|item| item["name"] == "parse").unwrap();
+    assert_eq!(parse["params"][0]["type"], "string");
+    assert_eq!(parse["ret"], "lt.Opt<Book>");
+    for (target, fn_name, param_ty, ret_ty) in [
+        ("py", "parse", "str", "_lt.Opt[Book]"),
+        ("go", "Parse", "string", "lt.Variant"),
+        ("c", "shop_parse", "lt_str", "Lt_o_n_shop_Book"),
+        ("rs", "parse", "String", "Option<Book>"),
+    ] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(value["target"], target);
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let parse = items
+            .iter()
+            .find(|item| item["name"] == fn_name)
+            .unwrap_or_else(|| panic!("missing {fn_name} in {target}: {value}"));
+        if target == "c" {
+            assert_eq!(parse["params"][0]["name"], "l_s");
+            assert_eq!(parse["params"][0]["type"], param_ty);
+        } else {
+            assert_eq!(parse["params"][0]["type"], param_ty);
+        }
+        assert_eq!(parse["ret"], ret_ty);
+        if target == "py" {
+            let book = items.iter().find(|item| item["name"] == "Book").unwrap();
+            assert_eq!(book["kind"], "struct");
+            let genre = items.iter().find(|item| item["name"] == "Genre").unwrap();
+            let variants: Vec<&str> = genre["variants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(variants, vec!["fiction", "reference"]);
+        }
+        if target == "go" {
+            let genre = items.iter().find(|item| item["name"] == "Genre").unwrap();
+            let variants: Vec<&str> = genre["variants"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(variants, vec!["GenreFiction", "GenreReference"]);
+        }
+    }
+    let bad = Command::new(bin())
+        .args(["api", "--target", "nope"])
+        .arg(&entry)
+        .status()
+        .unwrap();
+    assert!(!bad.success());
+}
+
+#[test]
+fn api_target_maps_bytes_consistently() {
+    let dir = temp_dir("bytes-api");
+    let entry = dir.join("bytes_api.lt");
+    std::fs::write(
+        &entry,
+        r#"package bytes_api {
+  api struct Blob {
+    data: Bytes
+  }
+
+  api enum Chunk {
+    Raw(Bytes)
+  }
+
+  api fn echo(b: Bytes) -> Bytes { b }
+  api fn maybe_bytes(b: Bytes) -> Option<Bytes> { Some(b) }
+}
+"#,
+    )
+    .unwrap();
+
+    let canonical = manifest(&entry);
+    let items = canonical["packages"][0]["items"].as_array().unwrap();
+    let blob = items.iter().find(|item| item["name"] == "Blob").unwrap();
+    assert_eq!(blob["fields"][0]["type"], "Bytes");
+    let chunk = items.iter().find(|item| item["name"] == "Chunk").unwrap();
+    assert_eq!(chunk["variants"][0]["payload"][0], "Bytes");
+    let echo = items.iter().find(|item| item["name"] == "echo").unwrap();
+    assert_eq!(echo["params"][0]["type"], "Bytes");
+    assert_eq!(echo["ret"], "Bytes");
+    let maybe = items
+        .iter()
+        .find(|item| item["name"] == "maybe_bytes")
+        .unwrap();
+    assert_eq!(maybe["ret"], "Option<Bytes>");
+
+    let cases: [(&str, &str, &str, &str, &str); 5] = [
+        (
+            "ts",
+            "Uint8Array",
+            "Uint8Array",
+            "lt.Opt<Uint8Array>",
+            "echo",
+        ),
+        ("py", "bytes", "bytes", "_lt.Opt[bytes]", "echo"),
+        ("go", "[]byte", "[]byte", "lt.Variant", "Echo"),
+        ("c", "lt_bytes", "lt_bytes", "Lt_o_by", "bytes_api_echo"),
+        ("rs", "Vec<u8>", "Vec<u8>", "Option<Vec<u8>>", "echo"),
+    ];
+    for (target, field_ty, param_ty, option_ty, echo_name) in cases {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let blob = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("Blob"))
+            .unwrap();
+        assert_eq!(blob["fields"][0]["type"], field_ty, "{target}");
+        let chunk = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("Chunk"))
+            .unwrap();
+        assert_eq!(chunk["variants"][0]["payload"][0], field_ty, "{target}");
+        let echo = items.iter().find(|item| item["name"] == echo_name).unwrap();
+        assert_eq!(echo["params"][0]["type"], param_ty, "{target}");
+        assert_eq!(echo["ret"], param_ty, "{target}");
+        let maybe_name = match target {
+            "ts" => "maybeBytes",
+            "go" => "MaybeBytes",
+            "c" => "bytes_api_maybe_bytes",
+            _ => "maybe_bytes",
+        };
+        let maybe = items
+            .iter()
+            .find(|item| item["name"] == maybe_name)
+            .unwrap();
+        assert_eq!(maybe["ret"], option_ty, "{target}");
+    }
+
+    let ts_out = dir.join("ts");
+    build("ts", &entry, &ts_out);
+    assert!(ts_out.join("ts/_lingua_rt/bytes.ts").is_file());
+    let ts_source = emitted(&ts_out, "ts/src/bytes_api.ts");
+    assert!(
+        ts_source.contains("readonly data: Uint8Array;"),
+        "{ts_source}"
+    );
+    assert!(
+        ts_source.contains("export function echo(b: Uint8Array): Uint8Array"),
+        "{ts_source}"
+    );
+
+    let py_out = dir.join("py");
+    build("py", &entry, &py_out);
+    assert!(py_out.join("py/lt_runtime/bytes.py").is_file());
+    let py_source = emitted(&py_out, "py/gen/bytes_api.py");
+    assert!(py_source.contains("    data: bytes\n"), "{py_source}");
+    assert!(
+        py_source.contains("def echo(b: bytes) -> bytes:"),
+        "{py_source}"
+    );
+
+    let go_out = dir.join("go");
+    build("go", &entry, &go_out);
+    assert!(go_out.join("go/lt/bytes.go").is_file());
+    let go_source = emitted(&go_out, "go/gen/bytes_api/bytes_api.go");
+    assert!(
+        go_source.contains("type Blob struct {\n\tData []byte\n}"),
+        "{go_source}"
+    );
+    assert!(
+        go_source.contains("func Echo(b []byte) []byte"),
+        "{go_source}"
+    );
+
+    let c_out = dir.join("c");
+    build("c", &entry, &c_out);
+    assert!(c_out.join("c/lt_bytes.h").is_file());
+    assert!(c_out.join("c/lt_bytes.c").is_file());
+    let c_header = emitted(&c_out, "c/lt_api.h");
+    assert!(c_header.contains("lt_bytes data;"), "{c_header}");
+    assert!(
+        c_header.contains("lt_bytes bytes_api_echo(lt_bytes l_b);"),
+        "{c_header}"
+    );
+    let c_runtime_h = emitted(&c_out, "c/lt_runtime.h");
+    assert!(
+        c_runtime_h.contains("#include \"lt_bytes.h\""),
+        "{c_runtime_h}"
+    );
+
+    let rs_out = dir.join("rs");
+    build("rs", &entry, &rs_out);
+    let rs_source = emitted(&rs_out, "rs/src/lib.rs");
+    assert!(rs_source.contains("pub data: Vec<u8>"), "{rs_source}");
+    assert!(
+        rs_source.contains("pub fn echo(b: Vec<u8>) -> Vec<u8>"),
+        "{rs_source}"
+    );
+
+    // Without Bytes, C omits the domain header/source and the umbrella include.
+    let plain = dir.join("plain.lt");
+    std::fs::write(
+        &plain,
+        "package plain_c {\n  api fn one() -> Int { 1 }\n}\n",
+    )
+    .unwrap();
+    let plain_out = dir.join("plain-c");
+    build("c", &plain, &plain_out);
+    assert!(!plain_out.join("c/lt_bytes.h").exists());
+    assert!(!plain_out.join("c/lt_bytes.c").exists());
+    let plain_runtime_h = emitted(&plain_out, "c/lt_runtime.h");
+    assert!(!plain_runtime_h.contains("lt_bytes.h"), "{plain_runtime_h}");
+}
+
+#[test]
+fn api_manifest_maps_native_and_fallback_collections() {
+    let dir = temp_dir("collection-api");
+    let entry = dir.join("collections_map.lt");
+    std::fs::write(
+        &entry,
+        r#"package collections_map {
+  export api struct Point {
+    x: Int
+    y: Int
+  }
+
+  export api struct Shapes {
+    names: List<Str>
+    prices: Dict<Int>
+    by_id: Map<Int, Str>
+    by_name: Map<Str, Str>
+    by_point: Map<Point, Int>
+    tags: Set<Str>
+    points: Set<Point>
+  }
+
+  export api fn echo_lists(xs: List<Int>) -> List<Int> { xs }
+  export api fn echo_dicts(d: Dict<Int>) -> Dict<Int> { d }
+  export api fn echo_maps(m: Map<Str, Int>) -> Map<Str, Int> { m }
+  export api fn echo_fallback_maps(m: Map<Point, Int>) -> Map<Point, Int> { m }
+  export api fn echo_sets(s: Set<Int>) -> Set<Int> { s }
+  export api fn echo_fallback_sets(s: Set<Point>) -> Set<Point> { s }
+}
+"#,
+    )
+    .unwrap();
+    type Case = (
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+        &'static str,
+    );
+    let cases: [Case; 5] = [
+        (
+            "ts",
+            "readonly string[]",
+            "Map<string, bigint>",
+            "Map<bigint, string>",
+            "Map<string, string>",
+            "lt.LMap<Point, bigint>",
+            "Set<string>",
+            "lt.LSet<Point>",
+        ),
+        (
+            "py",
+            "list[str]",
+            "dict[str, int]",
+            "dict[int, str]",
+            "dict[str, str]",
+            "_lt.LMap[Point, int]",
+            "set[str]",
+            "_lt.LSet[Point]",
+        ),
+        (
+            "go",
+            "[]string",
+            "lt.Dict[int64]",
+            "map[int64]string",
+            "map[string]string",
+            "lt.Map[Point, int64]",
+            "map[string]struct{}",
+            "lt.Set[Point]",
+        ),
+        (
+            "c", "lt_list", "lt_dict", "lt_map", "lt_map", "lt_map", "lt_set", "lt_set",
+        ),
+        (
+            "rs",
+            "Vec<String>",
+            "LtDict<i64>",
+            "BTreeMap<i64, String>",
+            "BTreeMap<String, String>",
+            "BTreeMap<Point, i64>",
+            "BTreeSet<String>",
+            "BTreeSet<Point>",
+        ),
+    ];
+    for (target, names, prices, by_id, by_name, by_point, tags, points) in cases {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let shapes = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("Shapes"))
+            .unwrap();
+        let fields: Vec<&str> = shapes["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            fields,
+            vec![names, prices, by_id, by_name, by_point, tags, points],
+            "{target}: {value}"
+        );
     }
 }

@@ -516,3 +516,27 @@ id = "tests/expect"
 group = "debugging"
 title = "The four expectation forms"
 spec = "#14"
+
+[[feature]]
+id = "types/bytes"
+group = "basic"
+title = "Bytes is an immutable byte sequence"
+spec = "#5.1"
+
+[[feature]]
+id = "stdlib/canonical"
+group = "advanced"
+title = "Canonical type-scoped stdlib calls"
+spec = "#17"
+
+[[feature]]
+id = "api/collections"
+group = "advanced"
+title = "Collections cross the native api boundary"
+spec = "#6.7"
+
+[[feature]]
+id = "enums/to-string"
+group = "basic"
+title = "An enum to_string overrides Display"
+spec = "#10"

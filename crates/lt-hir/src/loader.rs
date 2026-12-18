@@ -269,6 +269,30 @@ pub fn load_with_dependencies(
 
     // The prelude loads last so existing module ids (and the `m1`, `m2` aliases
     // in generated code) do not shift when it appeared.
+    // Pseudo-package names are reserved for the stdlib namespaces.
+    const PSEUDO_PACKAGES: &[&str] = &[
+        "str", "list", "map", "dict", "set", "array", "option", "result", "display", "ord", "json",
+        "expect", "bytes",
+    ];
+    for module in &state.modules {
+        if PSEUDO_PACKAGES.contains(&module.name.as_str()) {
+            let span = module.ast.span;
+            let loc = line_col_at(&module.source, span.start);
+            state.diagnostics.push((
+                module.path.clone(),
+                Diagnostic::error(
+                    format!(
+                        "package name `{}` is reserved for the standard library namespace",
+                        module.name
+                    ),
+                    span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
+        }
+    }
+
     match state.by_name.get(&(0, "value".to_string())).copied() {
         Some(module) => {
             let path = state.modules[module].path.clone();

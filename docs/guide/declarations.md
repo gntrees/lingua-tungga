@@ -11,16 +11,20 @@ api fn encode(b: Book) -> Str                 // contract, LT-private
 export fn helper() -> Int                     // LT-only, not contract
 ```
 
-- `api` applies to `struct`, `enum`, and `fn`. `api let`, `api test`, and
-  `api import` do not exist.
-- An `api` declaration cannot be generic, cannot be recursive, and its
-  signature must use only `Int`, `Bool`, `Str`, `Unit`,
-  `Option<ApiTy>`, `Result<ApiTy, ApiTy>`, fixed-size arrays of those, and other
-  `api` records/enums. `List`, `Map`, `Set`, `Dict`, function values, and
-  non-`api` types are rejected.
+- `api` applies to `struct`, `enum`, `handle`, and `fn`. `api let`, `api test`,
+  and `api import` do not exist.
+- `api` is the public target-native surface. Its signatures may use built-ins,
+  collections, fixed arrays, generics, function values, `api handle`, and
+  other `api`-marked types; every named user type in a signature, field, or
+  payload must itself be declared `api` (explicit closure).
+- Recursive `api` type graphs remain rejected by the checker, except through a
+  function pointer signature where the pointer breaks the by-value cycle. A
+  target that cannot represent a construct (for example a generic `api`
+  declaration in C) reports a target-specific diagnostic instead of silently
+  dropping it.
 - `export` without `api` remains visible to other LT packages, but target code
   renames it out of the contract namespace. Run `lt api <entry>` to print the
-  manifest of `api` declarations.
+  canonical manifest of `api` declarations.
 
 ## Structs
 
