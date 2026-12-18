@@ -8,7 +8,10 @@ package question {
 
   export api fn double(text: Str) -> Result<Int, Str> {
     let value = number(text)?
-    Ok(value * 2)
+    match value * 2 {
+      Ok(doubled) => Ok(doubled)
+      Err(_) => Err("numeric error")
+    }
   }
 
   test "parses" {

@@ -1,10 +1,17 @@
 package result_and_then {
   export api fn halve(value: Result<Int, Str>) -> Result<Int, Str> {
     value.and_then(fn(x) =>
-      if x % 2 == 0 {
-        Ok(x / 2)
-      } else {
-        Err("odd")
+      match x % 2 {
+        Err(_) => Err("numeric error")
+        Ok(remainder) =>
+          if remainder == 0 {
+            match x / 2 {
+              Ok(half) => Ok(half)
+              Err(_) => Err("numeric error")
+            }
+          } else {
+            Err("odd")
+          }
       }
     )
   }

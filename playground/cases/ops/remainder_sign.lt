@@ -1,5 +1,5 @@
 package remainder_sign {
-  export api fn rem(a: Int, b: Int) -> Int {
+  export api fn rem(a: Int, b: Int) -> Result<Int, NumError> {
     a % b
   }
 

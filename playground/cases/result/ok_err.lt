@@ -3,7 +3,10 @@ package ok_err {
     if b == 0 {
       Err("division by zero")
     } else {
-      Ok(a / b)
+      match a / b {
+        Ok(quotient) => Ok(quotient)
+        Err(_) => Err("numeric error")
+      }
     }
   }
 

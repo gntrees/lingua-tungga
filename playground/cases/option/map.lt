@@ -1,6 +1,11 @@
 package option_map_case {
   export api fn tripled(value: Option<Int>) -> Option<Int> {
-    value.map(fn(x) => x * 3)
+    value.map(fn(x) =>
+      match x * 3 {
+        Ok(triple) => triple
+        Err(_) => 0
+      }
+    )
   }
 
   test "maps some" {
