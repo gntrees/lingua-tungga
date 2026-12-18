@@ -39,12 +39,12 @@ function PlaygroundPreview(props: { embedded?: boolean }) {
               <span class="ml-auto">main.lt</span>
             </div>
             <pre class="overflow-x-auto p-4 font-mono text-xs leading-relaxed text-foreground/90">
-              <code>{`package playground {
-  export fn answer() -> Int {
+              <code>{`playground :: package {
+  export answer :: () -> Int {
     42
   }
 
-  test "answers" {
+  answers :: test {
     expect.eq(answer(), 42)
   }
 }`}</code>
