@@ -1996,10 +1996,6 @@ impl<'a> Emitter<'a> {
                 format!("({recv}).is_none()")
 
             }
-            Builtin::OptionUnwrap => {
-                format!("({recv}).unwrap()")
-
-            }
             Builtin::OptionUnwrapOr => {
                 format!("({recv}).unwrap_or({})", arg(0))
 
@@ -2024,10 +2020,6 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultIsErr => {
                 format!("({recv}).is_err()")
-
-            }
-            Builtin::ResultUnwrap => {
-                format!("({recv}).unwrap()")
 
             }
             Builtin::ResultUnwrapOr => {

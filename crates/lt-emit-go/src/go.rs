@@ -3246,10 +3246,6 @@ impl<'a> Emitter<'a> {
             // consumer works on it directly instead of the runtime helpers.
             Builtin::OptionIsSome => format!("lt.OptIsSome({recv})"),
             Builtin::OptionIsNone => format!("lt.OptIsNone({recv})"),
-            Builtin::OptionUnwrap => {
-                let ty = self.type_ref(&option_inner());
-                format!("lt.OptUnwrap[{ty}]({recv})")
-            }
             Builtin::OptionUnwrapOr => {
                 let ty = self.type_ref(&option_inner());
                 format!("lt.OptUnwrapOr[{ty}]({recv}, {})", args.join(", "))
@@ -3266,11 +3262,6 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultIsOk => format!("lt.ResIsOk({recv})"),
             Builtin::ResultIsErr => format!("lt.ResIsErr({recv})"),
-            Builtin::ResultUnwrap => {
-                let ok = self.type_ref(&result_ok());
-                let err = self.type_ref(&result_err());
-                format!("lt.ResUnwrap[{ok}, {err}]({recv})")
-            }
             Builtin::ResultUnwrapOr => {
                 let ok = self.type_ref(&result_ok());
                 let err = self.type_ref(&result_err());

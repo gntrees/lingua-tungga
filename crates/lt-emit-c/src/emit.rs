@@ -2153,37 +2153,6 @@ impl<'a> Ctx<'a> {
                     format!("({}.tag == 0)", recv.code)
                 },
             },
-            Builtin::OptionUnwrap => {
-                let inner = option_inner(&recv_ty);
-                let ty = self.type_ref(&inner);
-                let value = self.temp("opt");
-                prelude.push(format!(
-                    "{} {value} = {};",
-                    self.type_ref(&recv_ty),
-                    recv.code
-                ));
-                if nullable_fnptr(&recv_ty) {
-                    prelude.push(format!(
-                        "if ({value} == NULL) lt_panic(\"unwrap on None\");"
-                    ));
-                    Frag {
-                        prelude,
-                        code: value,
-                    }
-                    .with_ty(inner)
-                    .or_code(ty)
-                } else {
-                    prelude.push(format!(
-                        "if ({value}.tag == 0) lt_panic(\"unwrap on None\");"
-                    ));
-                    Frag {
-                        prelude,
-                        code: format!("{value}.value"),
-                    }
-                    .with_ty(inner)
-                    .or_code(ty)
-                }
-            }
             Builtin::OptionUnwrapOr => {
                 let value = self.temp("opt");
                 prelude.push(format!(
@@ -2228,23 +2197,6 @@ impl<'a> Ctx<'a> {
                 prelude,
                 code: format!("({}.tag == 1)", recv.code),
             },
-            Builtin::ResultUnwrap => {
-                let ok = result_ok(&recv_ty);
-                let value = self.temp("res");
-                prelude.push(format!(
-                    "{} {value} = {};",
-                    self.type_ref(&recv_ty),
-                    recv.code
-                ));
-                prelude.push(format!(
-                    "if ({value}.tag == 1) lt_panic(\"unwrap on Err\");"
-                ));
-                Frag {
-                    prelude,
-                    code: format!("{value}.ok"),
-                }
-                .with_ty(ok)
-            }
             Builtin::ResultMap | Builtin::ResultMapErr | Builtin::ResultAndThen => self.result_map(
                 kind,
                 prelude,

@@ -2943,13 +2943,11 @@ impl<'a> Emitter<'a> {
             }
             Builtin::OptionIsSome => format!("_lt.opt_is_some({recv})"),
             Builtin::OptionIsNone => format!("_lt.opt_is_none({recv})"),
-            Builtin::OptionUnwrap => format!("_lt.opt_unwrap({recv})"),
             Builtin::OptionUnwrapOr => format!("_lt.opt_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::OptionMap => format!("_lt.opt_map({recv}, {})", args.join(", ")),
             Builtin::OptionAndThen => format!("_lt.opt_and_then({recv}, {})", args.join(", ")),
             Builtin::ResultIsOk => format!("_lt.res_is_ok({recv})"),
             Builtin::ResultIsErr => format!("_lt.res_is_err({recv})"),
-            Builtin::ResultUnwrap => format!("_lt.res_unwrap({recv})"),
             Builtin::ResultUnwrapOr => format!("_lt.res_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::ResultMap => format!("_lt.res_map({recv}, {})", args.join(", ")),
             Builtin::ResultMapErr => format!("_lt.res_map_err({recv}, {})", args.join(", ")),

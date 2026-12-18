@@ -329,13 +329,11 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::SetItems => d.set = true,
                 Builtin::OptionIsSome
                 | Builtin::OptionIsNone
-                | Builtin::OptionUnwrap
                 | Builtin::OptionUnwrapOr
                 | Builtin::OptionMap
                 | Builtin::OptionAndThen => d.option = true,
                 Builtin::ResultIsOk
                 | Builtin::ResultIsErr
-                | Builtin::ResultUnwrap
                 | Builtin::ResultUnwrapOr
                 | Builtin::ResultMap
                 | Builtin::ResultMapErr

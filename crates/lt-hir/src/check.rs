@@ -5603,10 +5603,6 @@ impl<'a> Checker<'a> {
                         self.require_arity(args, span, 0, name);
                         Ty::Bool
                     }
-                    "unwrap" => {
-                        self.require_arity(args, span, 0, name);
-                        inner
-                    }
                     "unwrap_or" => {
                         let Some(items) = self.positional(args, span, name) else {
                             return Ty::Error;
@@ -5668,10 +5664,6 @@ impl<'a> Checker<'a> {
                     "is_ok" | "is_err" => {
                         self.require_arity(args, span, 0, name);
                         Ty::Bool
-                    }
-                    "unwrap" => {
-                        self.require_arity(args, span, 0, name);
-                        ok
                     }
                     "unwrap_or" => {
                         let Some(items) = self.positional(args, span, name) else {
