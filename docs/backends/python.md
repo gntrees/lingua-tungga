@@ -14,7 +14,7 @@ passes in `pytest`.
 | `List<T>` | native `list[T]` (copy-on-boundary for LT immutability) |
 | `Map<K,V>` | native `dict[K,V]` with sorted-key helpers for hashable primitive keys (`Int`/`Bool`/`Str`/`Bytes`); `_lt.LMap[K,V]` ordered-entry fallback for composite/unhashable keys |
 | `Dict<V>` | native `dict[str,V]` (insertion order) |
-| `fn(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
+| `(A) -> R` | `Callable[[A], R]`; a lambda becomes a nested `def` |
 | `Value` | prelude enum `value`; `_lt.json_parse/json_stringify` |
 | `Set<T>` | native `set[T]` with sorted helpers for hashable primitive elements (`Int`/`Bool`/`Str`/`Bytes`); `_lt.LSet[T]` ordered-entry fallback for composite/unhashable elements |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
@@ -22,7 +22,7 @@ passes in `pytest`.
 | `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
 | `struct` | `@dataclass(frozen=True)`; fields become named constructor parameters, plus `lt_cmp` and `to_display`; `embed` fields remain regular fields and widens to `users.table_info` |
 | package-level functions | `def name(...)` for `api`; `def _lt_<pkg>_name(...)` for `export` without `api`; `def _name(...)` for private |
-| package bindings | `name = …` / `_name = …` |
+| package bindings | `MAX_AMOUNT = …` / `_MAX_AMOUNT = …` (uppercase `UPPER_SNAKE_CASE` preserved; not converted with `snake()`) |
 | `package` | one module: `gen/<package>.py` |
 | receiver functions | remain module functions; `p.len()` becomes `len(p)` when lowering |
 | `Display` | `_lt.disp(value)` / type-directed `_lt.disp_desc` (including `Bytes(1, 2)` for `bytes`, insertion-ordered `Dict(...)`, sorted `Map(...)`/`Set(...)`, and `List(...)` versus `Array(...)`). `to_display` calls the package's `to_string` when present, and generated classes and `Opt`/`Res` define `__str__` so `print(value)` matches. A usage example imports `gen.contract` (re-exporting `Opt`, `Res`, `some`, `none`, `ok`, `err`) instead of `lt_runtime`, and omits `from __future__ import annotations` because it only annotates names imported above; generated modules keep the future import for self-referential annotations |
@@ -33,7 +33,7 @@ passes in `pytest`.
 | `match` | `if/elif` chain on `value.tag` |
 | JSX | constructor call with keyword arguments |
 | `expect.eq` etc. | `_lt.expect_equal` / `expect_not_equal` / `expect_true` / `expect_false` |
-| `test "title"` | `def test_title() -> None` in `tests/test_<package>.py` |
+| `name :: test` | `def test_<name>() -> None` in `tests/test_<package>.py`, derived from the `snake_case` test identifier |
 
 **Builtin shadowing:** a package that declares a function named `int`/`str`/`list`/… makes
 primitive annotations in that module written as `builtins.int` so `mypy --strict` stays valid.
@@ -65,6 +65,9 @@ out/py/
 
 Cross-package imports: `import gen.models.user as m1`; cross-module references use that alias.
 Private helpers can still be called by tests through `m1._helper`.
+Package-level bindings keep `UPPER_SNAKE_CASE` (`MAX_AMOUNT`), not `snake()`;
+identifiers named after host keywords or freed-keyword source names such as
+`self` are escaped so they do not collide with Python keywords or `self`.
 
 ## Test
 

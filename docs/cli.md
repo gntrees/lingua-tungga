@@ -31,7 +31,7 @@ lt init money --name billing
 lt init money --force
 ```
 
-Creates `lt.toml`, `src/<package>.lt`, and `.gitignore` with `/out`. The package name is derived from the directory and normalized to `lowercase_snake_case`; `--name` overrides it. Existing files are not overwritten unless `--force` is given.
+Creates `lt.toml`, `src/<package>.lt`, and `.gitignore` with `/out`. The package name is derived from the directory and normalized to `lowercase_snake`; `--name` overrides it. Existing files are not overwritten unless `--force` is given.
 
 ## `lt check`
 
@@ -83,7 +83,7 @@ Prints the `api` contract manifest as deterministic JSON. Only `api` declaration
 | `--offline` | off | forbid network access |
 | `--target` | canonical | `ts`, `py`, `go`, `c`, or `rs`: map names and types to that target |
 
-Without `--target`, the manifest uses canonical source-level names and types. With `--target`, types are always mapped to the selected target; names are mapped where that target requires it (function/field/parameter names as appropriate; Rust keeps canonical names; variant names remap for Python and Go). For C, item names use `<package>_<name>`, parameters use `l_*`, fields are unchanged, and types use `lt_*`/`Lt_*` spellings.
+Without `--target`, the manifest uses canonical source-level names and types. With `--target`, types are always mapped to the selected target; names are mapped where that target requires it (function/field/parameter names as appropriate; `UPPER_SNAKE_CASE` bindings map to `MAX_AMOUNT` in TypeScript/Python/C/Rust and `MaxAmount`/`maxAmount` in Go; Rust keeps canonical names; variant names remap for Python and Go). For C, item names use `<package>_<name>`, parameters use `l_*`, fields are unchanged, and types use `lt_*`/`Lt_*` spellings.
 
 ## `lt test`
 
@@ -98,6 +98,8 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
 | `--usage` | off | emit a calling example per package (all five targets) |
 | `--offline` | off | forbid network access |
+
+Test declarations use a `snake_case` identifier name (`name :: test { ... }`, no string title) that shares the package namespace and collision rules; target test function names derive from that identifier, and TypeScript display labels humanise underscores to spaces.
 
 Without `--run`, the generated files are written and the command prints the native command to run. `--usage` is used by the playground corpus and works on every target: C writes `usage/<package>.c` and links the generated `liblt.a`; Rust writes `examples/<package>.rs` and runs with `cargo run --example`; Python writes `usage/<module>.py` and runs from the output root as `python -m usage.<module>` (so the example needs no `sys.path` setup of its own).
 

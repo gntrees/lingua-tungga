@@ -14,14 +14,14 @@ passes in `go test`.
 | `List<T>` | `[]T` (native slice with runtime helpers) |
 | `Map<K,V>` | `map[K]V` with sorted-key helpers for comparable primitive keys (`Int`/`Bool`/`Str`); `lt.Map[K,V]` ordered-entry fallback for non-comparable/composite keys |
 | `Dict<V>` | `lt.Dict[V]` generated insertion-order wrapper (`Entries` plus exported `Index`) because Go maps do not preserve order |
-| `fn(A) -> R` | `func(A) R`; a lambda becomes a func literal |
+| `(A) -> R` | `func(A) R`; a lambda becomes a func literal |
 | `Value` | prelude enum `value` as `lt.Variant`; `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
 | `Set<T>` | `map[T]struct{}` with sorted helpers for comparable primitive elements (`Int`/`Bool`/`Str`); `lt.Set[T]` ordered-entry fallback for non-comparable/composite elements |
 | `Option<T>` / `Result<T,E>` | `lt.Variant` in both `api` and non-`api` positions |
 | `enum` | `lt.Variant` with `Type` = enum name, `Package` = declaring package, and constructor `EnumVariant(...)` |
 | `struct` | `struct` with exported fields + `NewUser(...)`; `api` and non-`api` use the same type (no `*Impl`/conversion layer) |
 | package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private; `api` functions are emitted directly |
-| package bindings | `var Name T = …` / `var name T = …` |
+| package bindings | `UPPER_SNAKE_CASE` bindings map to exported `MaxAmount` or private `maxAmount` (never `MAXAMOUNT`) |
 | `package` | one package directory: `gen/<package>/<package>.go` |
 | receiver functions | remain package-level functions; `p.len()` becomes `len(p)` when lowering |
 | `Display`/`Eq`/`Ord` | `lt.Disp`, `lt.Eq`, `lt.Cmp` via the `LtDisplay`/`LtEq`/`LtCmp` methods on structs; `lt.Variant` renders its own display from `Type`/`Tag`/`Values`; `[]byte` compares and displays through the bytes helpers |
@@ -31,10 +31,12 @@ passes in `go test`.
 | `match` | `switch __m.Tag { case "Some": ... }` |
 | JSX | call to `New<Struct>(...)` |
 | `expect.eq` etc. | `lt.ExpectEqual` / `ExpectNotEqual` / `ExpectTrue` / `ExpectFalse` |
-| `test "title"` | `func TestTitle(t *testing.T)` in `<package>_test.go`, **in the same package** |
+| `name :: test` | `func Test<Name>(t *testing.T)` derived from the `snake_case` test identifier, in `<package>_test.go`, **in the same package** |
 
 Tests are emitted as `package <name>` (not `<name>_test`) so that private helpers in that package
 remain callable — Go does not export lowercase identifiers to other packages.
+Package-level bindings use `MaxAmount` for exported `MAX_AMOUNT`-style names and
+`maxAmount` for private ones; host keywords and freed-keyword source names are escaped.
 
 ## Package structure
 

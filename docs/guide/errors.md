@@ -5,19 +5,19 @@ Lingua Tungga has no exceptions. Expected failure is a value: `Option<T>` for ab
 ## Option
 
 ```lt
-export fn find(c: Catalog, title: Str) -> Option<Book> {
-  c.books.filter(fn(b) => b.title == title).get(0)
+export find :: (c: Catalog, title: Str) -> Option<Book> {
+  c.books.filter((b) => b.title == title).get(0)
 }
 ```
 
-`Option` methods: `is_some()`, `is_none()`, `unwrap()`, `unwrap_or(default)`, `map(fn)`, `and_then(fn)`.
+`Option` methods: `is_some()`, `is_none()`, `unwrap()`, `unwrap_or(default)`, `map(f)`, `and_then(f)`.
 
 `unwrap()` on `None` is a trap, not a recoverable error.
 
 ## Result
 
 ```lt
-export fn parse(text: Str) -> Result<Int, Str> {
+export parse :: (text: Str) -> Result<Int, Str> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("not a number")
@@ -25,25 +25,25 @@ export fn parse(text: Str) -> Result<Int, Str> {
 }
 ```
 
-`Result` methods: `is_ok()`, `is_err()`, `unwrap()`, `unwrap_or(default)`, `map(fn)`, `map_err(fn)`, `and_then(fn)`.
+`Result` methods: `is_ok()`, `is_err()`, `unwrap()`, `unwrap_or(default)`, `map(f)`, `map_err(f)`, `and_then(f)`.
 
 ## The `?` operator
 
-`expr?` unwraps `Ok`/`Some` and returns the `Err`/`None` from the enclosing function.
+`expr?` unwraps `Ok`/`Some` and returns the `Err`/`None` from the enclosing procedure.
 
 ```lt
-export fn double(text: Str) -> Result<Int, Str> {
-  let value = number(text)?
+export double :: (text: Str) -> Result<Int, Str> {
+  value :: number(text)?
   Ok(value * 2)
 }
 ```
 
 Rules:
 
-- `?` on `Option<T>` requires a function returning `Option<U>`.
-- `?` on `Result<T, E>` requires a function returning `Result<U, E>`.
-- `Option` and `Result` cannot be mixed in one function.
-- Inside a lambda, `?` returns from the lambda. The lambda's result type must be the matching `Option`/`Result`; `fn(x) => Some(x?)` is valid, while `fn(x) => x?` is a type error because the lambda must return `Option`.
+- `?` on `Option<T>` requires a procedure returning `Option<U>`.
+- `?` on `Result<T, E>` requires a procedure returning `Result<U, E>`.
+- `Option` and `Result` cannot be mixed in one procedure.
+- Inside a lambda, `?` returns from the lambda. The lambda's result type must be the matching `Option`/`Result`; `(x) => Some(x?)` is valid, while `(x) => x?` is a type error because the lambda must return `Option`.
 
 ## Traps
 

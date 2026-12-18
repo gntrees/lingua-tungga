@@ -140,10 +140,12 @@ instead of target data types.
 
 ### 1. Source syntax: lowercase pseudo-package + `.`
 
-`Type::fn` is not LT syntax (`::` is not a token). All existing qualification
-uses `.` (`money.format`, `Role.Member`, `json.parse`, `map.empty`). The
-canonical source form therefore extends the existing lowercase pseudo-package
-convention:
+`Type::fn` is not LT syntax. At the time of this decision `::` was not a token;
+the pre-1.0 Jai-style syntax cut later introduced `::` for immutable
+definitions/bindings and `:=` for mutable locals, and `(A) -> B` for function
+types. Qualification and pseudo-package calls continue to use `.`
+(`money.format`, `Role.Member`, `json.parse`, `map.empty`). The canonical source
+form therefore extends the existing lowercase pseudo-package convention:
 
 ```lt
 str.len(s)          str.slice(s, 0, 3)       str.parse_int(s)
@@ -186,7 +188,8 @@ remain non-overridable; `Display` remains overridable through a receiver
 
 The compiler keeps its type-prefixed `Builtin` identities internally (for
 example `StrLen`, `MapGet`); the source surface is the pseudo-package path.
-No `::` token is added to the lexer, grammar, formatter, or editor grammars.
+No `::` token was added for this decision; the later Jai-style syntax cut adds
+`::`/`:=` for declarations/bindings while pseudo-package calls stay `.`.
 
 ### 2. `api` becomes the public target-native surface
 
@@ -233,7 +236,7 @@ generated helper type only when the host lacks a suitable type.
 | `struct` | `struct` | class with `readonly` fields | frozen dataclass | struct + constructor | plain `struct` |
 | `enum` | native `enum` | tagged union/const namespace | frozen dataclass/union | generated tag+payload type | tag + union |
 | `T[N]` | `[T; N]` | read-only array/tuple | tuple | `[N]T` | generated wrapper struct around `T v[N]` |
-| `fn(..) -> ..` | `Box<dyn Fn(...) -> ...>` | function | callable | func | closure struct `{ void *env; R (*fn)(void *, ...); }` |
+| `(..) -> ..` | `Box<dyn Fn(...) -> ...>` | function | callable | func | closure struct `{ void *env; R (*fn)(void *, ...); }` |
 | `api handle` | opaque newtype/pointer | opaque/branded type | `object` alias | `any`/empty interface | `void *` |
 
 **Key semantics for native `Map`/`Set`.** Host hash maps do not all preserve
@@ -347,13 +350,14 @@ must be updated accordingly.
 2. Expand reserved pseudo-package names (`array`, `display`, plus existing)
    and reserve the `Bytes` type name (now implemented as a primitive). Add
    diagnostics explaining the canonical
-   `pseudo_package.fn(...)` spelling and suggesting `str` vs `Str`.
+   `pseudo_package.name(...)` spelling and suggesting `str` vs `Str`.
 3. Centralize builtin metadata in `lt-ir/src/ir.rs` (or a sibling registry):
    canonical name, arity, parameter/return typing, and target-lowering tags.
    `Builtin::from_method` and pseudo-package resolution both consult the same
    table.
 4. Update formatter, AST/parser tests, docs/spec/grammar, playground cases, and
-   editor grammar/docs as needed. No `::` token is introduced.
+   editor grammar/docs as needed. No `::` token was introduced for this change
+   (the later Jai-style syntax cut adds `::`/`:=`).
 5. Add tests: both spellings produce identical type-check results and
    diagnostics; formatter keeps receiver sugar valid; package name collision
    with reserved pseudo-packages is rejected.

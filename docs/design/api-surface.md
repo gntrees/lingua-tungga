@@ -19,7 +19,7 @@ function pointers in 0.12.0, and opaque handles in 0.13.0. Target: spec v3.0.
 
 Those coincide today, and both leak the runtime into the consumer's view:
 
-| Target | `export fn describe(b: Book) -> Str` | `export struct Catalog { books: List<Book> }` |
+| Target | `export describe :: (b: Book) -> Str { ... }` | `export Catalog :: struct { books: List<Book> }` |
 |---|---|---|
 | TS | `export function describe(...)` | `readonly books: LList<Book>` |
 | Python | `def describe(...)` | `books: LList[Book]` |
@@ -45,22 +45,22 @@ job — visibility between LT packages.
 The axes are independent:
 
 ```lt
-export api fn parse(s: Str) -> Option<Book>   // contract + importable from LT
-api fn encode(b: Book) -> Str                 // contract, LT-private (target entry point)
-export fn helper(b: Book) -> Int              // LT-only, not contract
-fn scratch()                                  // private to the package
+export api parse :: (s: Str) -> Option<Book> { ... }   // contract + importable from LT
+api encode :: (b: Book) -> Str { ... }                 // contract, LT-private (target entry point)
+export helper :: (b: Book) -> Int { ... }              // LT-only, not contract
+scratch :: () { ... }                                  // private to the package
 ```
 
 `private` is **not** a keyword and no field visibility is added: a struct whose
 fields cannot satisfy `ApiTy` simply cannot be `api`.
 
-`api let` does not exist. Package-level bindings are never contract, because a
-non-literal initializer cannot be expressed in a C header without an init
-function, and an init function is runtime.
+`api` on bindings does not exist. Package-level bindings are never contract,
+because a non-literal initializer cannot be expressed in a C header without an
+init function, and an init function is runtime.
 
-`api` composes only with `struct`, `enum`, and `fn`. `export api import` does
-not exist: a facade package cannot re-export contract items; consumers import
-the owning package.
+`api` composes only with `struct`, `enum`, `handle`, and procedures. `export api`
+imports do not exist: a facade package cannot re-export contract items;
+consumers import the owning package.
 
 ## Shape rule: `ApiTy`
 
@@ -69,7 +69,7 @@ ApiTy ::= Int | Bool | Str | Unit
         | Option<ApiTy>
         | Result<ApiTy, ApiTy>
         | ApiTy[N]          (N is an integer literal >= 1)
-        | fn(ApiTy, ...) -> ApiTy   (thin C function pointer, no environment)
+        | (ApiTy, ...) -> ApiTy   (thin C function pointer, no environment)
         | api struct name   (every field is ApiTy, no type parameters)
         | api enum name     (every payload is ApiTy, no type parameters)
 ```
@@ -80,30 +80,30 @@ Rejected in an `api` position, with the error naming the offending type:
 |---|---|
 | `List`, `Map`, `Set`, `Dict` | runtime type in the consumer's signature |
 | `T[]` (no length) | a slice: pointer plus length is runtime; the length must be in the type |
-| a closure (`fn` outside an `api` position) | captures an environment = runtime; an `api`-position `fn` is the thin pointer instead |
+| a closure (lambda outside an `api` position) | captures an environment = runtime; an `api`-position procedure type is the thin pointer instead |
 | any non-`api` user type | closure rule: the contract must be closed under its own types |
-| type parameters declared by the item (`api fn id<T>`) | ABI cannot promise all `T` |
-| recursive `api` types (`api enum Expr { Add(Expr, Expr) }`) | by-value layout would be infinite; recursion needs a pointer = runtime |
+| type parameters declared by the item (`api id<T> :: ...`) | ABI cannot promise all `T` |
+| recursive `api` types (`api Expr :: enum { Add(Expr, Expr) }`) | by-value layout would be infinite; recursion needs a pointer = runtime |
 
-Generics are therefore banned on `api` declarations only. `export fn id<T>` and
+Generics are therefore banned on `api` declarations only. `export id<T> :: ...` and
 private generic declarations stay legal — this replaces the earlier
 "no exported generics" decision and leaves `tests/conformance/{enums,
 function_values,generic_enums,receivers}.lt` untouched.
 
-Bodies are unrestricted: an `api fn` may build `List`s internally, call private
+Bodies are unrestricted: an `api` procedure may build `List`s internally, call private
 helpers, and use generics; only its signature and any `api` type it names are
 constrained.
 
 ### Function pointers
 
-Inside an `api` position, `fn(A, B) -> R` is a thin, environment-free C
+Inside an `api` position, `(A, B) -> R` is a thin, environment-free C
 function pointer (`Ty::FnPtr`), not a closure:
 
 - Parameters and result are `ApiTy`; the pointer may appear in a field, an
-  enum payload, an array, `Option`/`Result`, and an `api fn` parameter or
+  enum payload, an array, `Option`/`Result`, and an `api` procedure parameter or
   return. A function pointer is a pointer, so recursion through its signature
-  is finite (`api struct Node { next: fn() -> Node }` is layout-safe).
-- Only a top-level `api fn` may be used as the value; a lambda is rejected.
+  is finite (`api Node :: struct { next: () -> Node }` is layout-safe).
+- Only a top-level `api` procedure may be used as the value; a lambda is rejected.
   This is the ABI boundary, not a general "functions in records" feature.
 - `FnPtr` is non-null; `Option<FnPtr>` is the nullable form. C and Rust both
   use the null niche: `None` is `NULL`, `Some` is the pointer. Both are
@@ -113,7 +113,7 @@ function pointer (`Ty::FnPtr`), not a closure:
 - Any type containing a function pointer loses `Eq`, `Ord`, and `Display`; the
   checker rejects those operations statically.
 - Both directions work: a consumer may pass a C function into the field, and
-  LT may put one of its `api fn`s there (C: the function address; Rust:
+  LT may put one of its `api` procedures there (C: the function address; Rust:
   `extern "C"` item; Go: `//export`; managed: the host function value).
 - Representation: C `typedef R (*Lt_fp_...)(A, B);`, Rust
   `extern "C" fn(A, B) -> R`, TypeScript/Python/Go the host function value.
@@ -159,7 +159,7 @@ and lexicographic; `Display` is `Array(1, 2)`. Variable-length data uses fixed
 capacity plus a count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
 
 **Stateful APIs use `api handle`.** A host object crosses as an opaque
-pointer: `api handle Catalog` with `api fn count(c: Catalog) -> Int`. The handle
+pointer: `export api Catalog :: handle` with `api count :: (c: Catalog) -> Int { ... }`. The handle
 is consumer-owned; LT never allocates or frees it, cannot construct it, and
 cannot compare it. `Option<Handle>` is the nullable form. Variable-length
 payloads still use `Str` (JSON) or a fixed capacity plus a count.
@@ -187,7 +187,7 @@ P0 — syntax, checker rules, manifest, failing snapshot (done):
    ([ast.rs](../../crates/lt-syntax/src/ast.rs)), then `HirDecl`/`DeclInfo` and
    the IR decls.
 3. Parser: `eat(Export)` before `eat(Api)` in `parse_package_item`; `api` on a
-   `let` or `test` is an error naming the allowed items.
+   binding or `test` is an error naming the allowed items.
 4. Formatter: `export api` in that order, one canonical spelling.
 5. Checker pass: collect `api` declarations, propagate "must be api" through
    field and payload types, then reject non-`ApiTy` leaves, generics, and
@@ -209,7 +209,7 @@ contain no `lt.*` and no `[]any`.
 P3 — Go representation (done): every `api struct` is emitted twice —
 `BookImpl` (runtime fields: `lt.Variant`, `lt.List`, …) for LT-internal code and
 `Book` (plain fields) for consumers, with `LtToBook`/`LtFromBook` at the
-boundary. `api fn` gets a `ParseImpl` body plus a plain `Parse` wrapper.
+boundary. An `api` procedure gets a `ParseImpl` body plus a plain `Parse` wrapper.
 `Option`/`Result` instantiations used by an api position get one generated
 plain struct (`LtOpt…`, `LtRes…`) in the module that owns the leftmost named
 type, so a type used from two packages is still one Go type. User `api enum`s

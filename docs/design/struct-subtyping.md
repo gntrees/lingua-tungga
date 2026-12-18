@@ -7,20 +7,20 @@ Status: implemented on `main` (0.13.x); `embed` is normative in the [language sp
 Generated table declarations need both views of the same value:
 
 ```lt
-struct TableInfo {
+TableInfo :: struct {
   name: Str
   schema: Option<Str>
   alt: Option<Str>
   columns: List<ColumnInfo>
 }
 
-struct UsersTable {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
   name: StrColumn
 }
 
-fn from(s: Select, t: TableInfo) -> Select
+from :: (s: Select, t: TableInfo) -> Select { ... }
 
 from(select(), users)  // users : UsersTable must be accepted as TableInfo
 users.name             // must be the column field, not TableInfo.name
@@ -36,7 +36,7 @@ every value has exactly one host record type.
 | Option | Why not / why chosen |
 |---|---|
 | Structural assignability for any struct with all base fields | Rejected. It silently makes `Wrapper { name: Str }` a `TableInfo`, weakens nominal typing everywhere, and is impossible to map to Go structs without an interface or conversion. |
-| Full struct inheritance `struct D : B` | Rejected for this change. Go has no inheritance; emitting `D` as a distinct struct would need either an interface (dynamic dispatch) or a generated converter. It also creates field-promotion/shadowing questions for arbitrary column names. |
+| Full struct inheritance (`D` extends `B`) | Rejected for this change. Go has no inheritance; emitting `D` as a distinct struct would need either an interface (dynamic dispatch) or a generated converter. It also creates field-promotion/shadowing questions for arbitrary column names. |
 | User-declared `interface` / `trait` implemented explicitly | Rejected. Go methods would be dynamic dispatch, and field access through a protocol still needs either methods or generated monomorphisation. Both are larger changes than the downstream need. |
 | Emitter-only projection based on field shape | Rejected. Without a source marker, the checker cannot distinguish an intentional wrapper from an accidental one, so the same source would be accepted by one emitter heuristic and rejected by another. |
 | **Explicit `embed` field + one-step widening lowered to field access** | **Chosen.** The source states the relation; the checker enforces it nominally; all emitters render exactly `users.table_info`. No inheritance, interface, dynamic dispatch, or runtime check. |
@@ -46,7 +46,7 @@ every value has exactly one host record type.
 A field may be marked once:
 
 ```lt
-struct UsersTable {
+UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
   name: StrColumn

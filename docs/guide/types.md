@@ -46,11 +46,11 @@ s[1]       // Option<Str>, one code point
 outermost first, so `Int[2][4]` is two rows of four.
 
 ```lt
-struct Point {
+Point :: struct {
   coords: Int[2]
 }
 
-let grid: Int[2][2] = [[1, 2], [3, 4]]
+grid: Int[2][2] :: [[1, 2], [3, 4]]
 ```
 
 - A literal must have exactly `N` elements; `[1, 2, 3]` does not fit `Int[2]`.
@@ -65,31 +65,31 @@ let grid: Int[2][2] = [[1, 2], [3, 4]]
 A `struct` is a nominal record with named fields. An `enum` is a nominal sum type whose variants may carry payloads.
 
 ```lt
-export struct User {
+export User :: struct {
   name: Str
   age: Int
 }
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 ```
 
-Two structs with the same fields are still different types. A struct and an enum never unify. Type identity is nominal per loaded module; two packages with the same name in different dependencies are different types.
+Two structs with the same fields are still different types. A struct and an enum never unify. Type identity is nominal per loaded module; two packages with the same name in different dependencies are different types. Types, enum variants, and type parameters are `PascalCase`.
 
 ### Widening with `embed`
 
 A struct may embed exactly one other struct:
 
 ```lt
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
   columns: List<ColumnInfo>
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
 }
@@ -106,27 +106,29 @@ Result<T, E>  // Ok(T) | Err(E)
 
 `T?` is sugar for `Option<T>`. `Some`, `None`, `Ok`, and `Err` are always in scope.
 
-## Functions as values
+## Procedures as values
 
-Function types are written `fn(A, B) -> R`. A lambda is `fn(x: Int) => x + 1`; parameter types may be inferred from context.
+Function types are written `(A, B) -> R`. Anonymous procedure values use the
+`(x: Int) => expr` or `(x: Int) => { ... }` form (no `fn` keyword); parameter
+types may be inferred from context.
 
-- A function value can live in a local, parameter, return value, or package binding, and is called as `f(x)`.
+- A procedure value can live in a local, parameter, return value, or package binding, and is called as `f(x)`.
 - Closures cannot be stored in struct fields, enum payloads, or collections.
-- In an `api` position, `fn(A, B) -> R` is a **thin C function pointer** instead: no captured
+- In an `api` position, `(A, B) -> R` is a **thin C function pointer** instead: no captured
   environment, valid `api` parameters and result, and a plain host function pointer across the
   contract boundary. It may appear in an `api struct` field, an `api enum` payload, an array,
-  `Option`, `Result`, or an `api fn` signature. Only a top-level `api fn` can be used as its
+  `Option`, `Result`, or an `api` procedure signature. Only a top-level `api` procedure can be used as its
   value; a lambda is rejected.
-- `Option<fn(...) -> R>` is nullable: `None` is `NULL` and `Some` is the pointer
+- `Option<(A, B) -> R>` is nullable: `None` is `NULL` and `Some` is the pointer
   in both C and Rust. A bare function pointer is never null.
 - A struct or enum containing a function pointer has no `Eq`, `Ord`, or `Display`.
 - Functions cannot be compared or converted with `to_string`.
-- A lambda captures values; later mutations of an outer `let mut` are invisible inside it.
-- A generic function cannot be used as a value. Wrap it in a concrete lambda.
+- A lambda captures values; later mutations of an outer `:=` local are invisible inside it.
+- A generic procedure cannot be used as a value. Wrap it in a concrete lambda.
 
 ## Generics
 
-Generics are available on structs, enums, and functions. Constraints are limited to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`. There are no higher-kinded types, associated types, or default type parameters.
+Generics are available on structs, enums, and procedures. Generic parameters attach to the name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Constraints are limited to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`. There are no higher-kinded types, associated types, or default type parameters.
 
 ```lt
 {{#include ../../playground/cases/functions/generic.lt}}

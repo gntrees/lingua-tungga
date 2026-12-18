@@ -1,6 +1,6 @@
 # Lingua Tungga — Language Specification v3.0
 
-Status: **v3.0 in effect**. v3.0 removes the `Float` primitive and the `math` package in 0.16.0: `Int` is the only numeric type, JSON numbers are integer-only, `Value.Float` and `str.parse_float` are gone, and decimal literals are rejected. The import v3 amendments in §1, §6.1, §13, §15, and §16
+Status: **v3.0 in effect**. The pre-1.0 Jai-style syntax cut (Unreleased) changes declaration, binding, procedure, test, import, naming, and keyword syntax as described below: `name :: package { ... }` headers, name-first `[export] [api] Name [<Generics>] :: ...` items, `::` immutable bindings/definitions, `:=` mutable locals, `=` assignment only, no `let`/`fn` keywords, identifier-named tests, and name-first imports inside packages. v3.0 removes the `Float` primitive and the `math` package in 0.16.0: `Int` is the only numeric type, JSON numbers are integer-only, `Value.Float` and `str.parse_float` are gone, and decimal literals are rejected. The import v3 amendments in §1, §6.1, §13, §15, and §16
 were implemented in 0.7.0; v2.2 added the `api` contract surface (§6.7) and
 fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 0.9.0: package-addressed imports scoped to a package block, and several packages
@@ -19,6 +19,8 @@ changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal gramma
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
 
 Biggest change from v2.6: **`Float` is removed**. `Int` is the only numeric primitive; decimal literals and the former `math` package no longer exist. JSON accepts integer numbers only.
+
+The Jai-style syntax cut removes `let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, and `self` as keywords; those words are ordinary identifiers again. There are no parser legacy diagnostics for the old syntax; the one-off `scripts/migrate_syntax.py` and the changelog carry migration guidance.
 
 The 0.16.x line also makes the default `api` surface target-native for all five targets, adds the `Bytes` primitive and canonical type-scoped stdlib calls (`str.len`, `list.map`, `bytes.from_str`, …), and splits generated runtime helpers into per-domain modules. See [`design/native-types.md`](./design/native-types.md).
 
@@ -76,10 +78,11 @@ External schema codegen, executable/`main`, LSP, a fourth target.
 | Aspect | Rule |
 |---|---|
 | Evaluation | Eager, call-by-value. |
-| Value mutability | All values are **immutable**. `mut` is only allowed on local variables (`let mut`), not on fields, parameters, collection elements, or package bindings. |
-| Local mutability | A local `let mut` variable may be reassigned. This is the only form of mutation in the language. |
+| Value mutability | All values are **immutable**. Mutability is only allowed on local variables declared with `:=`, not on fields, parameters, collection elements, or package bindings. |
+| Local mutability | A local `x := expr` (or `x: T := expr`) variable may be reassigned with `=`. This is the only form of mutation in the language. |
+| Local immutability | `x :: expr` (or `x: T :: expr`) declares an immutable binding; assignment to it is a compile error. |
 | Reference cycles | Impossible. A value cannot refer to itself; recursion only goes through bounded structures (`Option`, `List`). |
-| Global state | No mutable globals. Package-level bindings are immutable, evaluated eagerly at load, and must not form initialization cycles. |
+| Global state | No mutable globals. Package-level bindings use `::`, are immutable, evaluated eagerly at load, and must not form initialization cycles. |
 | Evaluation order | Arguments are evaluated left to right. |
 | Short-circuit | `&&` and `\|\|` short-circuit. |
 
@@ -99,33 +102,36 @@ without fear of cycles.
 - `None` is a literal keyword, not an identifier.
 - String escapes: `\n`, `\t`, `\r`, `\\`, `\"`, `` \` ``, `\$`, `\u{...}`. Any other escape =
   compile error.
+- Punctuation tokens include `:` (type annotation), `::` (immutable definition/binding), `:=` (mutable local declaration), `=` (assignment only), `->` (procedure/function result), and `=>` (lambda body/match arm). `:` / `::` / `:=` lex by longest match.
 - Indentation has no syntactic meaning.
 - Statements are separated by newlines: two statements on the same line are a compile error.
 
-**v2 keywords:** `package`, `api`, `export`, `struct`, `enum`, `fn`, `test`, `let`, `mut`,
-`break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`, `import`,
-`from`, `as`, `true`, `false`, `None`, `_`.
+**Active keywords:** `package`, `import`, `from`, `export`, `api`, `struct`, `enum`,
+`test`, `break`, `continue`, `return`, `if`, `else`, `for`, `in`, `while`, `match`,
+`true`, `false`, `None`, `_`.
 
-**Removed v1 keywords remain reserved:** `class`, `pub`, `static`, `self`. Using them
-produces an error naming the replacement (`class` → `package` + `struct`, `pub` → `export`,
-`self` → explicit receiver parameter).
+**Freed identifiers:** `let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self` are no
+longer keywords. They are ordinary identifiers and can be used as source names; there are
+no reserved-word errors or parser special-casing for the old syntax. `test` and `handle`
+are contextual after `::` (`name :: test { ... }`, `export api Store :: handle`).
 
 **Soft keywords.** A keyword may become a *name* when the position is unambiguously a name:
 
 - After `.`, **all** keywords are allowed: `b.from`, `b.match`, `b.class`.
 - Field names, named-argument labels, parameters, and JSX attributes may be **any** keyword, because
-  their position is always followed by `:` (or `=`): `struct Range { from: Int }`, `Range(from: 1)`.
-- Function names, `let`, pattern bindings, `for` variables, assignment targets, package names, as
-  well as import items and aliases may only use `from`, `as`, and `in` — the only keywords that
-  cannot start a statement, expression, type, or item. So `fn from(r: Range)` and
-  `r.from()` are valid, whereas `fn match(...)` is not.
+  their position is always followed by `:` (or `=`): `Range :: struct { from: Int }`, `Range(from: 1)`.
+- Procedure names, bindings, pattern bindings, `for` variables, assignment targets, package names,
+  test names, as well as import bindings and items may use `from` and `in` in addition to ordinary
+  identifiers. `from` and `in` remain soft-name capable in name positions; freed dead keywords are
+  ordinary `Identifier`s. So `from :: (r: Range) -> Int { ... }` and `r.from()` are valid, whereas a
+  name equal to an active non-soft keyword such as `match` is not.
 - Type/struct/enum/variant names do not change: they must be `PascalCase`, and the only capitalized
   keyword is `None`.
 
 Using a forbidden keyword in a name position produces an error suggesting a trailing `_`
-(e.g. `` `match` is a keyword; rename it to `match_` ``). The host emitter mangles that name when
-the target language requires it: the field `from` becomes `from` in TypeScript, `from_` in Python, and
-`From` in Go.
+(e.g. `` `match` is a keyword; rename it to `match_` ``). Host emitters must escape ordinary
+identifiers named after the freed keywords when the target language reserves them (for
+example Python `self` or host keywords in Rust/TypeScript/Go/C).
 
 ---
 
@@ -136,15 +142,30 @@ documented.
 
 | Entity | Style |
 |---|---|
-| `struct`, `enum`, enum variants | `PascalCase` |
-| functions, fields, parameters, local variables, package bindings | `snake_case` |
-| package names | `lowercase_snake_case` (`[a-z][a-z0-9_]*`) |
-| file names | `snake_case.lt` |
-| test titles | free-form string literal; no style rule |
+| `struct`, `enum`, `handle`, enum variants | `PascalCase` |
+| functions/procedures, fields, parameters, local variables, destructuring aliases | `snake_case` |
+| package-level bindings | `UPPER_SNAKE_CASE` |
+| import qualifier/package binding | `lowercase_snake` / `snake_case` |
+| import item alias | by bound kind: type `PascalCase`, value/function `snake_case` |
+| type parameters | `PascalCase` |
+| package names, file names | `lowercase_snake` (`[a-z][a-z0-9_]*`); files `lowercase_snake.lt` |
+| test names | `snake_case` identifier |
 
-**Case-insensitive uniqueness:** within one package, two names must not be equal regardless of
-letter case (`Format` and `format` cannot coexist). The reason is the mapping to
-Go: the function `format` becomes `Format`, which would collide with `struct Format`.
+`Title_Snake` type names are deferred; types remain strict `PascalCase` for now. The
+checker stays conservative and does not add a new rule for primitive/builtin type names.
+
+**Casefold + underscore-insensitive uniqueness:** within one package, two names collide when
+their normalized forms match after casefolding and removing underscores (`MAX_AMOUNT`,
+`MaxAmount`, and `Max_Amount` cannot coexist). This covers package items, package bindings,
+imports, and test names (tests share the package namespace with all other package items).
+The reason includes host mapping: the function `format` becomes `Format` in Go, which would
+collide with `struct Format`.
+
+**Target mapping for `UPPER_SNAKE_CASE` bindings:** TypeScript keeps `MAX_AMOUNT` (the
+usual export/private prefixes still apply); Python keeps `MAX_AMOUNT` (do not `snake()` it to
+`max_amount`); Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`); C
+emits `MAX_AMOUNT` or the package-prefixed `Lt_money_MAX_AMOUNT` as applicable; Rust keeps
+`MAX_AMOUNT`.
 
 The formatter (`lt fmt`) produces the canonical form:
 
@@ -152,13 +173,12 @@ The formatter (`lt fmt`) produces the canonical form:
 - Maximum width 100 columns; containers exceeding the limit are split one item per line.
 - Trailing commas on multiline arguments/lists.
 - One blank line between package items; enum variants are written tightly.
-- Imports are sorted by path. Multiple adjacent `import` entries
-  form one sorted block; blank lines separate sub-blocks and
-  each is sorted independently. Entries inside `import ( … )` remain in
-  their block, one per line.
+- Imports are sorted at the top of the package, one per line, preserving blank-line subgroups;
+  item lists preserve source order. `import (...)` groups are removed.
 - Multiple `package` blocks in one file are separated by **one blank line**, and their order
   is preserved as in the source (the formatter does not reorder packages).
-- Braces are always on the same line as the header (`fn f() {`).
+- Package headers use `name :: package {`; procedures use `name :: (...) -> Ret {`.
+- Braces are always on the same line as the header.
 - Empty bodies are written `{}`.
 - Excess blank lines are collapsed into one.
 
@@ -223,11 +243,11 @@ outermost first: `Int[2][4]` is two rows of four. `N` is a decimal integer
 literal and must be at least 1.
 
 ```lt
-struct Point {
+Point :: struct {
   coords: Int[2]
 }
 
-let grid: Int[2][2] = [[1, 2], [3, 4]]
+grid: Int[2][2] :: [[1, 2], [3, 4]]
 ```
 
 - A literal must have exactly `N` elements; the element type is checked in each
@@ -263,12 +283,12 @@ Nominal identity is the pair **(package, name)**, not just the name: `money.Pric
 The only exception to nominal typing is a field marked `embed`:
 
 ```lt
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
   columns: List<ColumnInfo>
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
   name: StrColumn
@@ -295,31 +315,34 @@ export struct UsersTable {
 
 
 
-### 5.4b Functions as values
+### 5.4b Procedures as values
 
-Function types are written `fn(A, B) -> R`. The lambda `fn(x: Int) => x + 1` (or `fn(x) => …` when the type
-can be inferred from context) produces a value of function type, and that value can be stored in a
-`let`, parameter, function result, or package binding and called as `f(x)`.
+Procedure and function types are written `(A, B) -> R`, with no `fn` keyword. The lambda
+`(x: Int) => x + 1` (or `(x) => …` when the type can be inferred from context) produces a value
+of function type, and that value can be stored in a local (`::` or `:=`), parameter, procedure
+result, or package binding and called as `f(x)`. Named procedures use
+`name [<Generics>] :: (params) -> Ret { ... }`; `-> Ret` is optional for `Unit`/no result.
 
 Restrictions that keep `Eq`/`Ord` total:
 
 - Closures **must not** be stored in struct fields, enum payloads, or inside
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
-- In an `api` position, `fn(A, B) -> R` instead means a **thin C function
+- In an `api` position, `(A, B) -> R` instead means a **thin C function
   pointer**: no captured environment, parameters and result are `api`-legal types, and
   the value crosses the contract boundary as a plain host function pointer.
-  `Option<fn(...) -> R>` is a nullable pointer: `None` is `NULL` and `Some`
-  is the pointer, in both C and Rust. A non-`Option` pointer is never null. Only a top-level `api fn` can be used as such a value.
+  `Option<(A, B) -> R>` is a nullable pointer: `None` is `NULL` and `Some`
+  is the pointer, in both C and Rust. A non-`Option` pointer is never null. Only a top-level `api` procedure can be used as such a value.
 - Functions cannot be compared (`==`, `<`) or `to_string`-ed; a struct or
   enum that contains a function pointer loses `Eq`/`Ord`/`Display`.
-- A lambda captures **values** at the time the lambda is created, including `let mut`: later changes
+- A lambda captures **values** at the time the lambda is created, including mutable `:=` locals: later changes
   are invisible inside the lambda, and mutations inside the lambda do not leak out.
 - Generic functions cannot be used as values; wrap them in a concrete lambda.
 - `?` inside a lambda returns from the lambda, and the lambda's result type determines it.
 
 ### 5.5 Generics
 
-- Only on `struct`s, `enum`s, and functions.
+- Only on `struct`s, `enum`s, and procedures.
+- Generic parameters attach to the name: `Box<T> :: struct`, `map<T, U> :: (...)`; type parameters are `PascalCase`. Jai `$T` syntax is not used.
 - Constraints are only built-in traits: `Eq`, `Ord`, `Display`. `Map<K, V>` requires
   `K: Eq + Ord`.
 - No higher-kinded types, no associated types, no default type parameters.
@@ -328,51 +351,65 @@ Restrictions that keep `Eq`/`Ord` total:
 
 ## 6. Declarations
 
+A file contains only package declarations. Every value-bearing package item is name-first with
+`::`, optionally prefixed by `export` and/or `api` in the canonical order `export api`:
+
+```lt
+[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test|import>
+```
+
 ### 6.1 Package
 
 ```lt
 // src/money.lt
-package money {
-  export struct Price {
+money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }
 
-  export fn format(p: Price) -> Str {
+  export format :: (p: Price) -> Str {
     `${p.amount / 100}.${p.amount % 100} ${p.currency}`
   }
 
-  fn helper() -> Int { 0 }   // private: cannot be imported by another package
+  helper :: () -> Int { 0 }   // private: cannot be imported by another package
 }
 ```
 
 Rules:
 
-- `package` **must** wrap all declarations. There are no bare declarations at file top level,
-  and no nested `package`.
-- A file may declare **one or more** `package` blocks. Each block is an independent module;
-  a file without a package is a compile error.
-- Imports belong to a package block (§13). File-level imports are the removed v3 form and are
-  rejected; `lt migrate` moves them into the block that uses them.
+- `name :: package { ... }` **must** wrap all declarations. There are no bare declarations at file
+  top level, no top-level imports, and no nested `package`.
+- Package declarations take no `export`, no `api`, and no `:=` (compile error). Package names are
+  `lowercase_snake` (`[a-z][a-z0-9_]*`).
+- A file may declare **one or more** package declarations. Each block is an independent module;
+  a file without a package declaration is a compile error. Package order is preserved by the
+  formatter.
+- Imports belong inside the package block and precede the first non-import item (§13). File-level
+  imports are rejected.
 - Package names must be unique within one dependency; two different dependencies may use the
   same name. Package identity is `(dependency, package name)`. Type identity remains nominal
   per loaded module, not determined by package name.
 - The file path is not part of package identity. Output paths still mirror the declaring
   file's directory (§16).
-- Package contents: `struct`s, `enum`s, functions, `let` bindings, and `test`s. No classes, no
-  methods inside types.
+- Package contents: `struct`s, `enum`s, `handle`s, procedures, package-level bindings, `test`s,
+  and `import`s. No classes, no methods inside types.
+- `export` and `api` are prefix modifiers. `struct`, `enum`, `handle`, `binding`, `procedure`,
+  `test`, and `import` are the allowed RHS declaration forms; `api` applies only to `struct`,
+  `enum`, `handle`, and procedures (not bindings, tests, or imports).
 - Visibility inside LT is determined by per-declaration `export`; default private (visible only in
   that package). This rule applies to **every** call path: bare names, qualified paths, and
-  receiver sugar `p.f()` — a private function cannot be called from another package through any
+  receiver sugar `p.f()` — a private procedure cannot be called from another package through any
   path.
 - The target contract is determined by `api`, independently of `export` (§6.7). `export` alone
   remains visible to LT imports but is renamed out of the contract namespace in generated code.
-- Package-level bindings are immutable, evaluated eagerly, and must not form cycles.
+- Package-level bindings use `::` (immutable), are evaluated eagerly, and must not form cycles.
+  `::` may contain a runtime expression; there is no comptime evaluator.
 
 ### 6.2 Struct
 
 ```lt
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   address: Address?
@@ -386,41 +423,48 @@ export struct User {
 - No constructor, no inheritance, no `override`, no `abstract`.
 - One field may be marked `embed` (see §5.4a). That is not inheritance: the field remains an
   ordinary member and widening is only one step to that field's type.
-- An empty `struct` is valid (`export struct Unit {}`), useful as a marker.
-- Generics attach to the struct: `export struct Box<T> { value: T }`.
+- An empty `struct` is valid (`export Unit :: struct {}`), useful as a marker.
+- Generics attach to the name (`Box<T> :: struct`): `export Box<T> :: struct { value: T }`.
+- Struct names are `PascalCase`; fields are `snake_case`.
 
-### 6.3 Functions & receivers
+### 6.3 Procedures & receivers
+
+Named procedures and procedure types have no `fn` keyword:
 
 ```lt
-export fn empty() -> Catalog { Catalog(books: []) }
+export empty :: () -> Catalog { Catalog(books: []) }
 
-export fn add(c: Catalog, b: Book) -> Catalog {
+export add :: (c: Catalog, b: Book) -> Catalog {
   Catalog(books: c.books.push(b))
 }
 
-export fn size(c: Catalog) -> Int { c.books.len() }
+export size :: (c: Catalog) -> Int { c.books.len() }
 ```
 
-`c.add(b)` ≡ `add(c, b)`; `c.size()` ≡ `size(c)`.
+`c.add(b)` ≡ `add(c, b)`; `c.size()` ≡ `size(c)`. `-> Ret` is optional for `Unit`/no result.
+Anonymous procedure values use `(x) => expr` or `(x) => { ... }`; `(Int) -> Str` is a
+function type. `=>` also remains the match-arm arrow and is disambiguated by position.
 
 Rules:
 
-- A receiver function is an ordinary function whose **first parameter** has a `struct`/`enum` type.
-  No special marker, no `self`.
-- The sugar `value.f(args)` only applies when a function named `f` exists in the package where the
+- A receiver procedure is an ordinary procedure whose **first parameter** has a `struct`/`enum` type.
+  No special marker, no `self` (which is an ordinary identifier again).
+- The sugar `value.f(args)` only applies when a procedure named `f` exists in the package where the
   value's type is declared. There is no dynamic dispatch; the result is always `f(value, args)`.
-- A receiver function **must** be in the same package as its receiver type
+- A receiver procedure **must** be in the same package as its receiver type
   (coherence). This is also what makes mapping to Go methods valid.
-- Overloading is only valid when the **receiver type** differs: `fn len(p: Point)` and `fn len(s: Shape)`
-  may coexist. Overloading by name or arity is forbidden.
+- Overloading is only valid when the **receiver type** differs: `len :: (p: Point) -> ...` and
+  `len :: (s: Shape) -> ...` may coexist. Overloading by name or arity is forbidden.
 - Parameters may only have nominal/primitive types; no varargs, no default values.
-- A function without a struct-typed parameter is an ordinary function (`catalog.empty()` only if
+- A procedure without a struct-typed parameter is an ordinary procedure (`catalog.empty()` only if
   `empty` takes a receiver; otherwise call `empty()`).
+- Procedure names are `snake_case`; generics attach to the name:
+  `map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }`.
 
 ### 6.4 Enum
 
 ```lt
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
@@ -437,29 +481,39 @@ export enum Role {
 ### 6.5 Package-level bindings
 
 ```lt
-package money {
-  export let default_currency: Str = "IDR"
-  let lookup: Map<Str, Int> = map.empty()
+money :: package {
+  export DEFAULT_CURRENCY :: "IDR"
+  LOOKUP: Map<Str, Int> :: map.empty()
 }
 ```
 
-- Immutable, eager, without parameters.
+- Declared with `::` (not `:=` and not `=`), immutable, eager, without parameters.
+- `::` may contain a runtime expression; it is an immutable definition, not a comptime constant.
+- Typed package binding: `LOOKUP: Map<Str, Int> :: map.empty()`.
+- Package-level bindings are `UPPER_SNAKE_CASE`.
 - May refer to other bindings in the same package as long as no cycle is formed.
-- Exposed through `export` and accessed as `money.default_currency` or through destructuring.
+- Exposed through `export` and accessed as `money.DEFAULT_CURRENCY` or through destructuring.
+- `:=` is rejected at package scope and on package declarations/items/imports.
 
 ### 6.6 Test
 
 ```lt
-package money {
-  test "formats with currency" {
-    let p = Price(amount: 1250, currency: "IDR")
+money :: package {
+  formats_with_currency :: test {
+    p :: Price(amount: 1250, currency: "IDR")
     expect.eq(format(p), "12.50 IDR")
   }
 }
 ```
 
-- `test "title" { ... }` is a package item; titles are unique per package.
+- `name :: test { ... }` is a package item with a single identifier name; there is no string title.
+- Test names are `snake_case`, share the package namespace and collision rules with all package
+  items (casefold + underscore-insensitive), and must be unique per package.
+- `export` and `api` are rejected on tests; tests stay package-private.
 - Not emitted into the library package (`lt build`); only `lt test` produces test files.
+- Target test function names derive from the identifier. TypeScript `it(...)` display labels
+  humanise underscores to spaces (`formats with currency`); identifiers and functions keep the
+  source identifier.
 - The test body is a normal statement block; no parameters, no return type.
 - Tests may use any declaration in their package, including private ones.
 
@@ -471,14 +525,14 @@ package money {
 orthogonal to `export`:
 
 ```lt
-export api fn parse(s: Str) -> Option<Book>   // contract + importable from LT
-api fn encode(b: Book) -> Str                 // contract, LT-private
-export fn helper() -> Int                     // LT-only, not contract
-fn scratch()                                  // private to the package
+export api parse :: (s: Str) -> Option<Book>   // contract + importable from LT
+api encode :: (b: Book) -> Str                 // contract, LT-private
+export helper :: () -> Int                     // LT-only, not contract
+scratch :: () {}                               // private to the package
 ```
 
-`api` composes only with `struct`, `enum`, `handle`, and `fn`. `api let`, `api test`,
-and `api import` do not exist: a binding cannot be expressed in a target header
+`api` composes only with `struct`, `enum`, `handle`, and procedures. `api` bindings,
+`api` tests, and `api` imports do not exist: a binding cannot be expressed in a target header
 without an init function, and a facade package cannot re-export contract items.
 
 **Surface rule.** `api` is the public target-native surface, not a C ABI. Every
@@ -495,9 +549,9 @@ lacks them. C uses plain C aggregates plus its runtime for collections. An
 `api` type graph must still be acyclic where a target lays types out by value;
 recursion is rejected with a diagnostic.
 
-**Opaque handles.** `api handle Name` declares a pointer-sized opaque value
-owned by the host. It has no fields and no constructor; LT never allocates or
-frees it. `Option<Handle>` is the nullable form (`NULL` in C). A handle
+**Opaque handles.** `Name :: handle` with `api` (for example `export api Store :: handle`)
+declares a pointer-sized opaque value owned by the host. It has no fields and no constructor;
+LT never allocates or frees it. `Option<Handle>` is the nullable form (`NULL` in C). A handle
 cannot be compared, ordered, or displayed, and a type containing one loses
 `Eq`/`Ord`/`Display`. The manifest lists the declaration as `kind: "handle"` and
 references the type as `handle(Name)`.
@@ -506,6 +560,8 @@ references the type as `handle(Name)`.
 representation as non-`api` declarations. `export` without `api` stays visible
 to LT imports and generated tests but leaves the contract namespace:
 `_lt_<package>_<name>` in TypeScript/Python, `Lt_<Package><Name>` in Go.
+Package bindings follow the `UPPER_SNAKE_CASE` target mapping in §4. Freed-keyword
+identifiers are escaped when a host target reserves them.
 `lt api <entry>` prints the canonical semantic manifest as deterministic JSON;
 the manifest lists only `api` declarations. At `api` entry points, host-provided
 `Str` values are validated and trap on U+0000 (and on invalid UTF-8 or lone
@@ -517,19 +573,37 @@ default output.
 
 ## 7. Statements & Expressions
 
-**Statements:** `let`, destructuring `let` (`let Point { x, y as py } = p`), assignment (only
-for `mut`), `return`, `if`, `for`, `while`, `break`, `continue`, expressions. Two statements on the same line = compile error.
+**Statements:** local binding `x :: expr` or `x: T :: expr` (immutable), mutable local
+`x := expr` or `x: T := expr`, destructuring (`Point { h :: x, y } :: p` or `:= p`),
+assignment `=` (only to mutable locals), `return`, `if`, `for`, `while`, `break`,
+`continue`, expressions. Two statements on the same line = compile error.
 
-**Expressions:** literal, identifier, struct construction, function call, receiver call,
+Local forms:
+
+| Form | Meaning |
+|---|---|
+| `x :: expr` | immutable binding, inferred |
+| `x: Type :: expr` | immutable binding, typed |
+| `x := expr` | mutable local variable, inferred |
+| `x: Type := expr` | mutable local variable, typed |
+| `x = expr` | assignment (only to mutable variables) |
+
+Destructuring follows the same operators and alias direction `local :: source`:
+`Point { horizontal :: x, y } :: p` binds locals from fields; the `:=` form makes the
+local bindings mutable. `::` bindings cannot be assigned. `:=` is legal only for local
+declarations and is rejected at package scope, on package items, on imports, and on
+package declarations. `=` remains assignment only.
+
+**Expressions:** literal, identifier, struct construction, procedure call, receiver call,
 field access, qualified path, `[]` list literal, `[:]`/`["k": v]` dict literal, `match`,
 `if` expression, lambda, template,
 tagged template, JSX, `?`.
 
-**Blocks:** only the body of `fn`, `if` branches, and `match` branches evaluate to their
-last expression. Standalone blocks are statement-only; `let x = { … }` is illegal.
+**Blocks:** only the body of a procedure, `if` branches, and `match` branches evaluate to their
+last expression. Standalone blocks are statement-only; `x :: { … }` is illegal.
 
-**Lambda:** `fn(x) => expr` or `fn(x) => { ... }`. A lambda cannot `mut`-capture an outer
-variable (no mutable closures). `?` and `return` inside a lambda apply to the lambda; its
+**Lambda:** `(x) => expr` or `(x) => { ... }` (no `fn` keyword). A lambda captures values
+only (no mutable closures). `?` and `return` inside a lambda apply to the lambda; its
 result type must match the propagated `Option`/`Result`.
 
 **`match`** must be exhaustive at the top variant level. Patterns: `_`, `None`, `Variant`,
@@ -555,13 +629,13 @@ match role {
 are iterated through their keys (use `.values()` for the values), `Set` through its sorted elements. `while
 cond`.
 `break` and `continue` are only valid inside the nearest loop. Loop state changes only through
-local `let mut`.
+local mutable variables declared with `:=`.
 
 **Qualified paths:** at most 3 segments.
 
 | Segment | Form | Example |
 |---|---|---|
-| 2 | `package.{type\|function\|binding}` | `money.Price`, `money.format(p)`, `money.default_currency` |
+| 2 | `package.{type\|procedure\|binding}` | `money.Price`, `money.format(p)`, `money.DEFAULT_CURRENCY` |
 | 3 | `package.Type.Variant` | `models.Role.Admin` |
 | 4+ | none | `money.Price.field` = compile error |
 
@@ -592,8 +666,7 @@ Mapping note: Python rounds down for `//` and its `%` follows the divisor — th
 ## 9. `?` — Propagation
 
 - `expr?` on `Option<T>` is only valid in a function returning `Option<U>`.
-- `?` must not be used inside a lambda: its `return` would exit the lambda, not the
-  function.
+- `?` inside a lambda returns from the lambda, not the enclosing procedure.
 - `expr?` on `Result<T, E>` is only valid in a function returning `Result<U, E>`.
 - `Option` and `Result` must not be mixed in one function.
 - `None`/`Err` is `return`ed directly; otherwise the value is extracted.
@@ -616,9 +689,9 @@ Three traits are known to the compiler. All are **derived automatically** for ev
 - **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all
   targets implement them through different paths (`sort.Slice`, `__lt__`, a C comparator); allowing
   them to be overridden would break parity.
-- **`Display` can be overridden** by declaring a receiver function named `to_string` in the
+- **`Display` can be overridden** by declaring a receiver procedure named `to_string` in the
   package where the type is declared:
-  `export fn to_string(p: Price) -> Str { … }`. The canonical call is
+  `export to_string :: (p: Price) -> Str { … }`. The canonical call is
   `display.to_string(v)`; `v.to_string()` is receiver sugar.
 - Every value that has `Display` can be converted through `to_string()`. A user `to_string`
   wins over the built-in version, **including inside `${…}` interpolation**.
@@ -637,14 +710,14 @@ Ord is used by `sort`, `Map`, and `Set`:
 ## 11. Templates & Tagged Templates
 
 ```lt
-let s = `Hi ${user.name}, total ${n}`
+s :: `Hi ${user.name}, total ${n}`
 
-enum SqlArg {
+SqlArg :: enum {
   I(Int)
   S(Str)
 }
 
-let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
+q :: query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 ```
 
 - In a **plain template**, `${expr}` must have a type that has `Display`, and the result is always
@@ -694,62 +767,78 @@ let q = query`SELECT * FROM users WHERE id = ${SqlArg.I(id)}`
 
 ## 13. Import
 
+Imports are name-first declarations inside the package block, before the first non-import
+item:
+
+```text
+import_decl = binding [ "{" import_item,* "}" ] "::" "import" [ source ] [ "from" STRING ]
+import_item = Identifier [ "::" Identifier ]        // local :: source
+```
+
 ```lt
-package app {
-  // same dependency: the package name is the address
-  import util { twice }
+app :: package {
+  // same dependency: source defaults to the binding
+  util { twice } :: import
 
   // external dependency: `from` names a key declared in lt.toml
-  import post { Post } from "blog"
+  post { Post } :: import from "blog"
 
-  // qualifier and aliases
-  import money as cash { Price as P } from "wallet"
+  // local binding differs from source: write source on the right
+  cash { P :: Price } :: import money from "wallet"
 
-  // group: one entry per line, no commas
-  import (
-    util { twice }
-    post { Post } from "blog"
-  )
+  // re-export keeps the export prefix
+  export money { P :: Price } :: import from "wallet"
 }
 ```
 
+- The LHS `binding` is the local qualifier/binding name (`lowercase_snake` / `snake_case`).
+  `source` is the source package name; if omitted, source defaults to `binding`.
+- If the LHS differs from the source, write the source on the right:
+  `cash { P :: Price } :: import money from "wallet"`.
+- The dependency key uses `from "key"` after the optional source.
+- Import item aliases use `local :: source`: `fmt :: format`, `P :: Price`.
+- Import binding/alias casing follows the bound declaration kind: type aliases are
+  `PascalCase`, value/function aliases are `snake_case`. Source names are only checked for
+  existence in the target package.
 - Only **packages** can be imported, not files and not loose symbols. The package name is
   written explicitly and verified to exist in the target dependency.
-- Imports live **inside the importing package block**. A package's import table is private to
-  it; file-level imports are the removed v3 form and are rejected.
-- **Addressing.** `import <package>` resolves inside the same dependency.
-  `import <package> from "<key>"` resolves the dependency key `<key>` (declared by the
+- Imports live **inside the importing package block** and must precede the first non-import
+  item. A package's import table is private to it; top-level imports are rejected.
+- `import (...)` groups are removed: one import is one declaration. `:=` on an import is a
+  compile error. The formatter gathers imports at the top of the package, one per line, sorted
+  as today, preserving blank-line subgroups; item lists preserve source order.
+- **Addressing.** `package { ... } :: import` resolves inside the same dependency.
+  `... :: import from "<key>"` resolves the dependency key `<key>` (declared by the
   importing package's manifest). File paths are never part of an import.
 - **Package identity** is `(dependency, package name)`. Package names must be unique within one
-  dependency; two dependencies may both declare `package user`, disambiguated by `from` and/or
-  an alias.
+  dependency; two dependencies may both declare a package named `user`, disambiguated by `from`
+  and/or a different local binding.
 - **Destructuring** (`{ … }`) is optional and may only name declarations that are `export`ed or
   names re-exported by the target package. If omitted, the package is bound as a qualifier.
-  Destructuring does **not** disable the qualifier: `import money { Price }` may still use
+  Destructuring does **not** disable the qualifier: `money { Price } :: import` may still use
   `money.format(...)`. An empty list `{}` = error.
-- **Aliases** (`as`) are allowed on qualifiers and on destructured names.
-- **Groups** `import ( … )` are equivalent to writing entries one by one; grouping only, with no
-  additional meaning at the semantic level. Dot imports and blank imports are rejected: every
-  name is always referred to through a qualifier.
-- **No path imports.** The v3 forms `import money "./wallet/money"` and URL specifiers are
-  rejected with a migration hint. `lt migrate` rewrites a local path to the target package name,
-  and a GitHub URL to a manifest key plus `from`.
+- Dot imports and blank imports are rejected: every name is always referred to through a
+  qualifier.
+- **No path imports.** The v3 forms and URL specifiers are rejected. `lt migrate` rewrites a
+  local path to the target package name, and a GitHub URL to a manifest key plus `from`.
 - A package declared in the same file as the importer is addressed like any other package:
-  `import sibling` (explicit; there is no implicit visibility inside a file).
-- An import name that clashes with a local declaration, or with another import name, = compile error
-  (there is no "local wins" rule).
-- Using a type/function from a package that is not imported = compile error.
-- An unused import = **compile error**, checked per package. An entry is considered used when at
-  least one of its bindings is referenced; `export import` is always considered used.
+  `sibling :: import` (explicit; there is no implicit visibility inside a file).
+- An import name that clashes with a local declaration, or with another import binding name,
+  = compile error (there is no "local wins" rule). Import bindings also participate in the
+  casefold + underscore-insensitive package collision check.
+- Using a type/procedure/binding from a package that is not imported = compile error.
+- An unused import = **compile error**, checked per package. An import declaration is considered
+  used when at least one of its bindings is referenced; `export` imports are always considered
+  used.
 - Import cycles = compile error, with a message showing the cycle.
 
 ### Re-export
 
-- The form is `export import money { Price as P } from "wallet"` (or without `from` inside the
-  same dependency). A non-empty item list is required; wildcards and forms without a list are
-  rejected.
+- The form is `export money { P :: Price } :: import from "wallet"` (optionally with a source
+  package or without `from` inside the same dependency). A non-empty item list is required;
+  wildcards and forms without a list are rejected.
 - A re-exported name becomes part of this package's API: consumers can write
-  `import facade { P }` or `facade.P`.
+  `facade { P } :: import` or `facade.P`.
 - Re-export does not create a new type. `facade.P` and `money.Price` are the same nominal
   type; the emitter still refers to the originating package.
 - A re-exported name must be part of the originating package's API: an `export`ed declaration or
@@ -818,10 +907,13 @@ utils = { path = "../utils" }
 - `lt test -t <target>` generates native test files and then runs them: `vitest`, `pytest`,
   `go test`, a C test binary compiled with `cc`, and `cargo test` for Rust. For TypeScript,
   `lt test -t ts ... --run` runs `vitest`; without `--run` it only emits.
-- `test` declarations are not emitted into the library package (`lt build`); only `lt test`
-  produces test files.
-- Test titles are unique per package. The emitter maps titles to native function names and
-  **must** detect mangling collisions.
+- `test` declarations are `name :: test { ... }` package items and are not emitted into the
+  library package (`lt build`); only `lt test` produces test files.
+- Test names are `snake_case` identifiers, unique per package, and share the package namespace
+  and casefold + underscore-insensitive collision check with all other package items.
+- Target test function names derive from the identifier. TypeScript display labels humanise
+  underscores to spaces (`formats with currency`); identifiers and functions keep the source
+  identifier. CLI target-specific title-slug collision validation is not needed.
 - Assertions only through the `expect` pseudo-package: `expect.eq(a, b)`, `expect.not_equal(a, b)`,
   `expect.true(x)`, `expect.false(x)`.
 - No mocking, no setup/teardown, no parallel tests. All tests must be
@@ -870,9 +962,12 @@ as normal flow.
   package, all in the same directory.
 - Tests and usage are only emitted for packages owned by the root project, not for dependency
   packages.
-- Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Function/field
+- Output file names remain `snake_case`. `struct`/`enum` identity remains `PascalCase`. Procedure/field
   names follow the target convention: `camelCase` in TypeScript, `snake_case` in Python, and
-  `PascalCase` for exported Go names with `camelCase` for private ones.
+  `PascalCase` for exported Go names with `camelCase` for private ones. Package-level bindings
+  keep `UPPER_SNAKE_CASE` in TypeScript, Python, C, and Rust; Go emits `MaxAmount` for exported
+  and `maxAmount` for private bindings. Identifiers named after freed keywords are escaped when
+  the host reserves them.
 - **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
   `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
   `Lt_<package>_<name>` for non-api exports and private declarations. Private declarations use
@@ -892,7 +987,7 @@ as normal flow.
   elements. Both distinguish `List`/array and `Map`/`Dict` display kinds through type-aware
   helpers/metadata, and copy collections at value boundaries. C uses plain structs,
   `const char *` strings, array wrappers, tag-plus-payload enums, and runtime containers;
-  `Option<fn>`, `Option<handle>`, and `Option<Str>` are nullable pointers. Host strings crossing
+  `Option<(..) -> ..>`, `Option<handle>`, and `Option<Str>` are nullable pointers. Host strings crossing
   `api` are validated recursively for U+0000 and target-specific UTF-8/surrogate validity. A
   future C-compatible FFI profile is a separate adapter over the semantic manifest.
 - Every output tree has a self-contained runtime split into per-domain modules (only the used domains plus core are emitted, including `bytes` when `Bytes` is used): TypeScript `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C `lt_runtime.{h,c}` with per-domain headers and `lt_bytes.{h,c}`, and inline `lt::*` modules in the Rust crate.
@@ -912,10 +1007,10 @@ rules. All are available without `import`. The canonical call form is
 `pseudo_package.function(receiver, …)`:
 
 ```lt
-str.len(s)          list.map(xs, fn(x) => x + 1)     map.get(m, k)
-dict.get(d, "k")    set.union(a, b)                  array.len(a)
-option.unwrap(o)    result.map(r, f)                 display.to_string(v)
-ord.cmp(a, b)       json.parse(text)                 bytes.len(b)
+str.len(s)          list.map(xs, (x) => x + 1)        map.get(m, k)
+dict.get(d, "k")    set.union(a, b)                   array.len(a)
+option.unwrap(o)    result.map(r, f)                  display.to_string(v)
+ord.cmp(a, b)       json.parse(text)                  bytes.len(b)
 ```
 
 Receiver sugar (`s.len()`, `xs.map(f)`, `m.get(k)`, `v.to_string()`) is a pure
@@ -942,7 +1037,7 @@ desugaring to the same canonical operation and remains valid.
 `json.parse` accepts integer numbers that fit in i64 as `Value.Int`; numbers containing a fraction or exponent, and integers outside i64, are errors. `\u0000` is rejected because `Str` forbids U+0000. Objects become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins; trailing garbage, `\u0000`, and depth over 128 are errors. `json.stringify` writes compact JSON without spaces, follows the `Dict` key order, and writes non-ASCII as-is. `Bytes` is not JSON data: `json.stringify` accepts only `Value`, and `json.parse` never returns `Bytes`. The package name `value` is reserved for the prelude.
 
 Pseudo-package names are reserved keywords: declaring your own
-`package str { … }` = compile error. They are `str`, `list`, `map`, `dict`,
+`str :: package { … }` = compile error. They are `str`, `list`, `map`, `dict`,
 `set`, `array`, `option`, `result`, `display`, `ord`, `json`, `expect`, `bytes`
 (and `value` for the prelude). `Bytes` is also a reserved built-in type name.
 

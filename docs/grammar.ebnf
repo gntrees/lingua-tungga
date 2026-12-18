@@ -1,10 +1,13 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v3.0
-   Scope: v2 — `class` removed, replaced by `package` + `struct` + receiver
-   functions. See docs/v2-decisions.md for the rationale of each decision.
-   Import v4 amendment (0.9.0): several packages per file, imports scoped to a
-   package block, package-addressed imports, and `from "key"` for dependencies.
-   See docs/import-v4.md.
+   Lingua Tungga — Grammar v3.0 (Jai-style declaration syntax)
+   Scope: pre-1.0 syntax cut — `name :: package { ... }` packages,
+   `[export] [api] Name [<Generics>] :: <declaration>` package items,
+   `::` immutable bindings/definitions, `:=` mutable locals, `=`
+   assignment only, and no `let`/`fn` keywords.
+   Import v4 amendment (0.9.0): several packages per file, imports scoped to
+   a package block, package-addressed imports, and `from "key"` for
+   dependencies. The import declaration spellings below are name-first.
+   See docs/spec.md and docs/import-v4.md.
    Notation: EBNF, `,` = sequence, `[ ]` = optional, `{ }` = zero or more,
            `|` = alternative.
    ===================================================================== *)
@@ -13,69 +16,85 @@
 
 Program        = { PackageDecl } , EOF ;
 
-(* A file may hold several packages. Imports are scoped to the package block.
-   An import names a PACKAGE, never a file: `import shop` resolves inside the
-   same dependency, `import shop from "acme"` resolves dependency key `acme`
-   from lt.toml. The package name is stated explicitly and verified.
-   Entries may stand alone or be grouped in one `( ... )` block, one entry per
-   line without commas. `export import` stands alone only, must have an item
-   list, and may not appear inside a group. *)
-Import         = [ "export" ] , "import" ,
-                 ( ImportEntry | ImportGroup ) ;
+(* A file contains only package declarations; one or more per file. There are
+   no bare declarations and no top-level imports. The package declaration is
+   `name :: package { ... }` and takes no `export`, `api`, or `:=`.
+   The package name is `lowercase_snake`: [a-z][a-z0-9_]*. *)
+PackageDecl    = Identifier , "::" , "package" , "{" , { ImportDecl } , { PackageItem } , "}" ;
 
-ImportGroup    = "(" , { ImportEntry } , ")" ;
+(* Imports are declarations inside the package block and must precede the first
+   non-import item. One import is one declaration; `import (...)` groups do not
+   exist. `:=` on an import is a compile error (it is not in this production).
 
-ImportEntry    = Identifier , [ "as" , Identifier ] ,
-                 [ "{" , ImportList , "}" ] , [ "from" , StringLit ] ;
+   - The LHS binding is the local qualifier/binding name (`lowercase_snake` or
+     `snake_case`).
+   - `source` is the source package name; if omitted it defaults to the LHS
+     binding. If LHS differs from source, write source on the right:
+       cash { P :: Price } :: import money from "wallet"
+   - `from "key"` selects the dependency key.
+   - `export` re-exports and requires an item list:
+       export money { P :: Price } :: import from "wallet"
+   - Import item aliases are written `local :: source`, e.g. `P :: Price`. *)
+ImportDecl     = [ "export" ] , Identifier , [ "{" , ImportList , "}" ] ,
+                 "::" , "import" , [ Identifier ] , [ "from" , StringLit ] ;
 
 ImportList     = ImportItem , { "," , ImportItem } ;
 
-ImportItem     = Identifier , [ "as" , Identifier ] ;
+ImportItem     = Identifier , [ "::" , Identifier ] ;
 
-(* Must wrap every declaration. No bare declarations at top level, no nested
-   packages. One or more package blocks per file. *)
-PackageDecl    = "package" , Identifier , "{" , { Import | PackageItem } , "}" ;
-
-PackageItem    = StructDecl | EnumDecl | FnDecl | Binding | TestDecl ;
+(* Every value-bearing package item is name-first with `::`. `export` and `api`
+   are prefix modifiers in canonical order `export api`. `struct`, `enum`,
+   `handle`, `binding`, `procedure`, `test`, and `import` are the allowed RHS
+   declaration forms. `api` applies to struct, enum, handle, and procedure only;
+   it does not apply to bindings, tests, or imports. *)
+PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | BindingDecl | TestDecl ;
 
 (* ---------- Declarations ---------- *)
 
-StructDecl     = [ "export" ] , [ "api" ] , "struct" , Identifier , [ Generics ] ,
-                 "{" , { FieldDecl } , "}" ;
+StructDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+                 "::" , "struct" , "{" , { FieldDecl } , "}" ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
-EnumDecl       = [ "export" ] , [ "api" ] , "enum" , Identifier , [ Generics ] ,
-                 "{" , { Variant } , "}" ;
+EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+                 "::" , "enum" , "{" , { Variant } , "}" ;
 
-(* A handle is always a contract type: `api handle Name`; it has no body. *)
-HandleDecl     = [ "export" ] , "api" , "handle" , Identifier ;
+(* Opaque handles are contract types: `Name :: handle` with `api`.
+   Example: `export api Store :: handle`. *)
+HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
-(* No methods inside types. Receiver functions are ordinary functions whose
-   first parameter is of struct/enum type, and must live in the same package as
-   that type. *)
-FnDecl         = [ "export" ] , [ "api" ] , "fn" , Identifier , [ Generics ] ,
-                 "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
+(* Procedures have no `fn` keyword. Generics attach to the name:
+     format_price :: (p: Price) -> Str { ... }
+     map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
+   `-> Ret` is optional for Unit/no result.
+   Receiver functions are ordinary procedures whose first parameter is of
+   struct/enum type, and they must live in the same package as that type. *)
+ProcDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+                 "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
 ParamList      = Param , { "," , Param } ;
 
 Param          = Identifier , ":" , Type ;
 
-(* Package-level binding: immutable, eager, without initialization cycles. *)
-Binding        = [ "export" ] , "let" , Identifier , [ ":" , Type ] , "=" , Expr ;
+(* Package-level binding: immutable, eager, and without initialization cycles.
+   Typed form: `lookup: Map<Str, Int> :: map.empty()`. `::` may contain a
+   runtime expression; it is not a compile-time-only constant. *)
+BindingDecl    = [ "export" ] , Identifier , [ ":" , Type ] , "::" , Expr ;
 
-(* Test titles are string literals, unique per package. *)
-TestDecl       = "test" , StringLit , Block ;
+(* Tests have a single snake_case identifier name (no string title), share the
+   package namespace, and reject `export`/`api`. *)
+TestDecl       = Identifier , "::" , "test" , Block ;
 
 (* ---------- Types ---------- *)
 
-(* Dimensions are written outermost first: `Int[2][4]` is two rows of four. *)
+(* Dimensions are written outermost first: `Int[2][4]` is two rows of four.
+   Function types use `(A) -> B`, with no `fn` keyword. *)
 Type           = TypePath , [ Generics ] , { "[" , IntLit , "]" } , [ "?" ]
-               | "fn" , "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
+               | "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
 
 (* At most 3 segments: package.Type , package.Type.Variant , package.fn.
    This limit is enforced semantically, not syntactically. *)
@@ -83,24 +102,26 @@ TypePath       = Identifier , { "." , Identifier } ;
 
 Generics       = "<" , Type , { "," , Type } , ">" ;
 
-(* ---------- Statement ---------- *)
+(* ---------- Statements ---------- *)
 
 Block          = "{" , { Stmt } , "}" ;
 
-Stmt           = LetStmt | AssignStmt | ReturnStmt
+Stmt           = LocalDecl | DestructureDecl | AssignStmt | ReturnStmt
                | IfStmt | ForStmt | WhileStmt | BreakStmt | ContinueStmt | ExprStmt ;
 
-(* Statements are separated by newlines inside a Block. *)
-BreakStmt      = "break" ;
+(* Statements are separated by newlines inside a Block. `::` is an immutable
+   binding, `:=` declares a mutable local variable, and `=` is assignment only.
+   `:=` is legal only for local declarations (including destructuring). *)
+LocalDecl      = Identifier , [ ":" , Type ] , ( "::" | ":=" ) , Expr ;
 
-ContinueStmt   = "continue" ;
+(* Destructuring uses the same operators and alias direction `local :: source`:
+     Point { h :: x, y } :: p
+     Point { h :: x, y } := p
+   The second form makes the local bindings mutable. *)
+DestructureDecl = TypePath , "{" , [ FieldBind , { "," , FieldBind } ] , "}" ,
+                  ( "::" | ":=" ) , Expr ;
 
-LetStmt        = "let" , [ "mut" ] , LetBinding , [ ":" , Type ] , "=" , Expr ;
-
-LetBinding     = Identifier
-               | TypePath , "{" , [ FieldBind , { "," , FieldBind } ] , "}" ;
-
-FieldBind      = Identifier , [ "as" , Identifier ] ;
+FieldBind      = Identifier , [ "::" , Identifier ] ;
 
 AssignStmt     = Identifier , "=" , Expr ;
 
@@ -113,6 +134,10 @@ ForStmt        = "for" , Identifier , "in" , Expr , Block ;
 
 WhileStmt      = "while" , Expr , Block ;
 
+BreakStmt      = "break" ;
+
+ContinueStmt   = "continue" ;
+
 ExprStmt       = Expr ;
 
 (* ---------- Expressions ----------
@@ -121,7 +146,12 @@ ExprStmt       = Expr ;
 
 Expr           = Lambda | OrExpr ;
 
-Lambda         = "fn" , "(" , [ LambdaParams ] , ")" , "=>" , ( Expr | Block ) ;
+(* Anonymous procedure values use `=>` followed by an expression or block.
+   Named procedures use the `ProcDecl` form ending in `-> Ret { ... }`.
+   The parser disambiguates `( ... ) =>` from a parenthesized expression and
+   `->` from a procedure declaration by position and lookahead. `=>` also
+   remains the match-arm arrow. *)
+Lambda         = "(" , [ LambdaParams ] , ")" , "=>" , ( Expr | Block ) ;
 
 LambdaParams   = LambdaParam , { "," , LambdaParam } ;
 
@@ -224,22 +254,32 @@ Escape         = "\\" , ( "n" | "t" | "r" | "\\" | '"' | "`" | "$" )
 Comment        = "//" , { any - newline } , newline
                | "/*" , { any - "*/" } , "*/" ;     (* not nested *)
 
-(* ---------- Keywords (reserved) ---------- *)
-(* package api export struct enum fn test let mut break continue return if else
-   for in while match import from as true false None _  *)
+(* Tokens: `:` , `::` (immutable definition/binding) , `:=` (mutable local
+   declaration) , `=` (assignment only) , `->` , `=>`. Lexing uses longest match
+   for `:` / `::` / `:=`. *)
 
-(* v1 keywords that were removed STAY reserved so the errors are clear:
-   class pub static self  *)
+(* ---------- Keywords (reserved) ---------- *)
+(* Active keyword set:
+   package import from export api struct enum test break continue return
+   if else for in while match true false None _
+*)
+
+(* `from` and `in` remain soft-name capable in name positions. `test` and
+   `handle` are contextual after `::`; `handle` is not in the active keyword
+   set. Freed identifiers (no longer keywords): let fn mut as class pub static
+   self. They are ordinary identifiers and can be used as source names. *)
 
 (* `embed` is not a full keyword: it is only a marker when followed by a name
    and `:` inside a struct body; `embed` can still be a field name. *)
 
-(* Soft keywords (see spec §7). Positions that are definitely names accept
+(* Soft keywords (see spec §3). Positions that are definitely names accept
    keywords: after ".", and before ":" (field, label, parameter, JSX attribute).
-   Function/binding/package names and import items only accept from, as, in. *)
+   Function/procedure/binding/package names and import items accept `from` and
+   `in` in addition to ordinary identifiers; the freed dead keywords are now
+   ordinary identifiers. *)
 NameAfterDot   = Identifier | Keyword ;   (* b.from, b.match *)
 
-SoftName       = Identifier | "from" | "as" | "in" ;
+SoftName       = Identifier | "from" | "in" ;
 
 FieldName      = NameAfterDot ;           (* always followed by ":" *)
 AttrName       = NameAfterDot ;           (* always followed by "=" *)
