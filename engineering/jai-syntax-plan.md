@@ -1,6 +1,6 @@
 # LT Jai-style declaration syntax — locked design & implementation plan
 
-> Status: **planned / in progress** (pre-1.0 clean break).
+> Status: **implemented** (pre-1.0 clean break).
 > This plan records the decisions agreed in the design grilling. It supersedes the
 > declaration, binding, import-alias, test, keyword, and naming sections of
 > [`docs/spec.md`](../docs/spec.md) and [`docs/grammar.ebnf`](../docs/grammar.ebnf)

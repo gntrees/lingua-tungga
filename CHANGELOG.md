@@ -71,9 +71,11 @@
   bindings and destructuring, `fn` lambdas/function types, test titles
   (slugified to snake_case identifiers with collision deduplication), and
   import declarations/groups/aliases. It preserves comments and is not shipped
-  in the `lt` binary. `lt migrate` still rewrites v3 path/URL imports to v4
-  package addressing. Docs, examples, tests, playground, and conformance
-  sources move to the new syntax.
+  in the `lt` binary; package-level bindings must still be renamed to
+  `UPPER_SNAKE_CASE` (and normalized collisions resolved) after migration.
+  `lt migrate` still rewrites v3 path/URL imports to v4 package addressing.
+  Docs, examples, tests, playground, and conformance sources move to the new
+  syntax.
 
 ### Added
 
