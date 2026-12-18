@@ -1,13 +1,13 @@
 package arithmetic {
-  export api fn add(first: Int, second: Int) -> Int {
+  export api fn add(first: Int, second: Int) -> Result<Int, NumError> {
     first + second
   }
 
-  export api fn total(first: Int, second: Int) -> Int {
+  export api fn total(first: Int, second: Int) -> Result<Int, NumError> {
     first + second * 2
   }
 
-  export api fn subtract(first: Int, second: Int) -> Int {
+  export api fn subtract(first: Int, second: Int) -> Result<Int, NumError> {
     first - second
   }
 

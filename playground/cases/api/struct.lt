@@ -4,7 +4,7 @@ package api_struct {
     currency: Str
   }
 
-  api enum Rounding {
+  api enum Mode {
     Exact
     Up(Int)
   }
@@ -14,13 +14,17 @@ package api_struct {
   }
 
   export api fn bump(p: Price, step: Int) -> Price {
-    Price(amount: p.amount + step, currency: p.currency)
+    let amount = match p.amount + step {
+      Ok(value) => value
+      Err(_) => p.amount
+    }
+    Price(amount: amount, currency: p.currency)
   }
 
-  export api fn rank(r: Rounding) -> Int {
+  export api fn rank(r: Mode) -> Int {
     match r {
-      Rounding.Exact => 0
-      Rounding.Up(n) => n
+      Mode.Exact => 0
+      Mode.Up(n) => n
     }
   }
 
@@ -28,7 +32,7 @@ package api_struct {
     let p = Price(amount: 1250, currency: "IDR")
     expect.eq(format(p), "1250 IDR")
     expect.eq(bump(p, 50).amount, 1300)
-    expect.eq(rank(Rounding.Up(2)), 2)
-    expect.eq(rank(Rounding.Exact), 0)
+    expect.eq(rank(Mode.Up(2)), 2)
+    expect.eq(rank(Mode.Exact), 0)
   }
 }

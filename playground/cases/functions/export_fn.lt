@@ -3,7 +3,7 @@ package export_fn {
     `Hello, ${name}!`
   }
 
-  export api fn twice(n: Int) -> Int {
+  export api fn twice(n: Int) -> Result<Int, NumError> {
     n * 2
   }
 

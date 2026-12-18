@@ -4,7 +4,11 @@ package receiver {
   }
 
   export api fn bump(c: Counter) -> Counter {
-    Counter(value: c.value + 1)
+    let value = match c.value + 1 {
+      Ok(next) => next
+      Err(_) => c.value
+    }
+    Counter(value: value)
   }
 
   test "calls as a function" {

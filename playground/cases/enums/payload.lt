@@ -4,7 +4,7 @@ package payload {
     Rect(Int, Int)
   }
 
-  export api fn area(shape: Shape) -> Int {
+  export api fn area(shape: Shape) -> Result<Int, NumError> {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height

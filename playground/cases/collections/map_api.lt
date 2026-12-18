@@ -45,8 +45,9 @@ package map_api {
     keys(sample()).join(",")
   }
 
-  export api fn value_sum() -> Int {
-    values(sample()).fold(0, fn(total, x) => total + x)
+  export api fn value_sum() -> Result<Int, NumError> {
+    let start: Result<Int, NumError> = Ok(0)
+    values(sample()).fold(start, fn(total, x) => total + x)
   }
 
   export api fn entries() -> Str {

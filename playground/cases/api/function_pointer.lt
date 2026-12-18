@@ -6,7 +6,10 @@ package api_fn_ptr {
   }
 
   export api fn add(a: Int, b: Int) -> Int {
-    a + b
+    match a + b {
+      Ok(value) => value
+      Err(_) => 0
+    }
   }
 
   export api fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {

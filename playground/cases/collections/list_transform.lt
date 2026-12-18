@@ -1,18 +1,25 @@
 package list_transform {
   fn doubled(xs: List<Int>) -> List<Int> {
-    xs.map(fn(x) => x * 2)
+    xs.map(fn(x) => match x * 2 {
+      Ok(value) => value
+      Err(_) => 0
+    })
   }
 
   fn evens(xs: List<Int>) -> List<Int> {
-    xs.filter(fn(x) => x % 2 == 0)
+    xs.filter(fn(x) => match x % 2 {
+      Ok(rem) => rem == 0
+      Err(_) => false
+    })
   }
 
   fn appended(xs: List<Int>, x: Int) -> List<Int> {
     xs.push(x)
   }
 
-  export api fn doubled_sum(a: Int, b: Int) -> Int {
-    doubled([a, b]).fold(0, fn(total, x) => total + x)
+  export api fn doubled_sum(a: Int, b: Int) -> Result<Int, NumError> {
+    let start: Result<Int, NumError> = Ok(0)
+    doubled([a, b]).fold(start, fn(total, x) => total + x)
   }
 
   export api fn even_count(a: Int, b: Int, c: Int) -> Int {

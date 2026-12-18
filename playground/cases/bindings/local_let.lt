@@ -1,15 +1,15 @@
 package local_let {
-  export api fn count_up(limit: Int) -> Int {
+  export api fn count_up(limit: Int) -> Result<Int, NumError> {
     let mut total = 0
     let mut index = 0
     while index < limit {
-      total = total + index
-      index = index + 1
+      total = (total + index)?
+      index = (index + 1)?
     }
-    total
+    Ok(total)
   }
 
-  export api fn doubled(n: Int) -> Int {
+  export api fn doubled(n: Int) -> Result<Int, NumError> {
     let result = n * 2
     result
   }

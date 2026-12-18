@@ -3,7 +3,7 @@ package loops_case {
     "v"
   }
 
-  fn sum_until(xs: List<Int>) -> Int {
+  fn sum_until(xs: List<Int>) -> Result<Int, NumError> {
     let mut total = 0
     for x in xs {
       if x < 0 {
@@ -12,12 +12,12 @@ package loops_case {
       if x > 100 {
         break
       }
-      total = total + x
+      total = (total + x)?
     }
-    total
+    Ok(total)
   }
 
-  export api fn stopped_sum() -> Int {
+  export api fn stopped_sum() -> Result<Int, NumError> {
     sum_until([1, -2, 3, 200, 4])
   }
 

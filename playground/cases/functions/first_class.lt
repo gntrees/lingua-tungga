@@ -1,13 +1,13 @@
 package first_class {
-  fn apply(f: fn(Int) -> Int, x: Int) -> Int {
+  fn apply(f: fn(Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
     f(x)
   }
 
-  export api fn twice(x: Int) -> Int {
+  export api fn twice(x: Int) -> Result<Int, NumError> {
     apply(fn(n: Int) => n * 2, x)
   }
 
-  export api fn compose_step() -> Int {
+  export api fn compose_step() -> Result<Int, NumError> {
     (fn(n: Int) => n + 1)(41)
   }
 
@@ -21,7 +21,10 @@ package first_class {
   export api fn parse_twice(text: Str) -> Result<Int, Str> {
     let parse = fn(input: Str) => {
       let value = parse_value(input)?
-      Ok(value + 1)
+      match value + 1 {
+        Ok(next) => Ok(next)
+        Err(_) => Err("overflow")
+      }
     }
     parse(text)
   }

@@ -3,7 +3,10 @@ package mutual {
     if n == 0 {
       true
     } else {
-      is_odd(n - 1)
+      match n - 1 {
+        Ok(next) => is_odd(next)
+        Err(_) => false
+      }
     }
   }
 
@@ -11,7 +14,10 @@ package mutual {
     if n == 0 {
       false
     } else {
-      is_even(n - 1)
+      match n - 1 {
+        Ok(next) => is_even(next)
+        Err(_) => false
+      }
     }
   }
 

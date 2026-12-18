@@ -13,7 +13,7 @@ package destructuring_case {
     label: Str
   }
 
-  export api fn sum_coords(horizontal: Int, vertical: Int) -> Int {
+  export api fn sum_coords(horizontal: Int, vertical: Int) -> Result<Int, NumError> {
     let p = Point(x: horizontal, y: vertical)
     let Point { x, y as py } = p
     x + py

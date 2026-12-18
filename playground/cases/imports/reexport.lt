@@ -8,7 +8,11 @@ package reexport_case {
   }
 
   export api fn doubled(amount: Int) -> Str {
-    let price: Price = Price(amount: amount * 2)
+    let scaled = match amount * 2 {
+      Ok(value) => value
+      Err(_) => amount
+    }
+    let price: Price = Price(amount: scaled)
     money.label(price)
   }
 

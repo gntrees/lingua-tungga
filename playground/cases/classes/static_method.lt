@@ -1,5 +1,5 @@
 package static_method {
-  export api fn double(x: Int) -> Int {
+  export api fn double(x: Int) -> Result<Int, NumError> {
     x * 2
   }
 

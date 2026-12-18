@@ -1,12 +1,12 @@
 package capture_case {
-  fn snapshot() -> List<Int> {
+  fn snapshot() -> List<Result<Int, NumError>> {
     let mut total = 1
     let add = fn(x: Int) => x + total
     total = 100
     [add(1), add(2)]
   }
 
-  fn nested() -> Int {
+  fn nested() -> Result<Int, NumError> {
     let outer = 2
     let make = fn(x: Int) => {
       let inner = fn(y: Int) => x + y + outer
@@ -15,20 +15,21 @@ package capture_case {
     make(3)
   }
 
-  fn make_adder(base: Int) -> fn(Int) -> Int {
+  fn make_adder(base: Int) -> fn(Int) -> Result<Int, NumError> {
     fn(x) => x + base
   }
 
   // A snapshot keeps the value it saw: the copy sums 2 + 3, not 101 + 102.
-  export api fn snapshot_sum() -> Int {
-    snapshot().fold(0, fn(total, x) => total + x)
+  export api fn snapshot_sum() -> Result<Int, NumError> {
+    let start: Result<Int, NumError> = Ok(0)
+    snapshot().fold(start, fn(total, x) => total + x)
   }
 
-  export api fn nested_total() -> Int {
+  export api fn nested_total() -> Result<Int, NumError> {
     nested()
   }
 
-  export api fn adder_total(base: Int, value: Int) -> Int {
+  export api fn adder_total(base: Int, value: Int) -> Result<Int, NumError> {
     make_adder(base)(value)
   }
 
