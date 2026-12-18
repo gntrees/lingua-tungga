@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use lt_hir::{check_entries, MapLoader};
 
-/// Wrap a package body in `package <name> { … }`.
+/// Wrap a package body in `<name> :: package { … }`.
 fn pkg(name: &str, body: &str) -> String {
-    format!("package {name} {{\n{body}\n}}\n")
+    format!("{name} :: package {{\n{body}\n}}\n")
 }
 
 /// A file with imports scoped to its single package block (v4).
 fn file(imports: &str, name: &str, body: &str) -> String {
-    format!("package {name} {{\n{imports}\n\n{body}\n}}\n")
+    format!("{name} :: package {{\n{imports}\n\n{body}\n}}\n")
 }
 
 fn run(files: &[(&str, String)], entry: &str) -> Vec<String> {
@@ -44,27 +44,27 @@ fn one(name: &str, body: &str) -> Vec<(&'static str, String)> {
 }
 
 const USER: &str = r#"
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   role: Role
 }
 
-export fn greet(u: User) -> Str {
+export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Int {
+export older :: (u: User) -> Int {
   u.age + 1
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -72,7 +72,7 @@ export fn label(u: User) -> Str {
   }
 }
 
-export fn anonymous() -> User {
+export anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Guest)
 }
 "#;
@@ -85,16 +85,16 @@ fn package_with_struct_enum_and_functions() {
 #[test]
 fn receiver_sugar_calls_package_function() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-export fn len(p: Point) -> Int {
+export len :: (p: Point) -> Int {
   p.x + p.y
 }
 
-export fn use_it(p: Point) -> Int {
+export use_it :: (p: Point) -> Int {
   p.len()
 }
 "#;
@@ -104,15 +104,15 @@ export fn use_it(p: Point) -> Int {
 #[test]
 fn receiver_function_must_take_its_type_first() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn len(n: Int) -> Int {
+export len :: (n: Int) -> Int {
   n
 }
 
-export fn use_it(p: Point) -> Int {
+export use_it :: (p: Point) -> Int {
   p.len()
 }
 "#;
@@ -122,11 +122,11 @@ export fn use_it(p: Point) -> Int {
 #[test]
 fn construction_requires_named_arguments() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn origin() -> Point {
+export origin :: () -> Point {
   Point(0)
 }
 "#;
@@ -136,12 +136,12 @@ export fn origin() -> Point {
 #[test]
 fn construction_requires_every_field() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-export fn origin() -> Point {
+export origin :: () -> Point {
   Point(x: 0)
 }
 "#;
@@ -151,11 +151,11 @@ export fn origin() -> Point {
 #[test]
 fn construction_rejects_unknown_field() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn origin() -> Point {
+export origin :: () -> Point {
   Point(x: 0, z: 1)
 }
 "#;
@@ -165,7 +165,7 @@ export fn origin() -> Point {
 #[test]
 fn duplicate_field_is_reported() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
   x: Str
 }
@@ -176,11 +176,11 @@ export struct Point {
 #[test]
 fn one_namespace_per_package() {
     let body = r#"
-export struct Data {
+export Data :: struct {
   value: Int
 }
 
-export fn data(d: Data) -> Int {
+export data :: (d: Data) -> Int {
   d.value
 }
 "#;
@@ -189,21 +189,21 @@ export fn data(d: Data) -> Int {
 
 #[test]
 fn type_names_are_pascal_case() {
-    let body = "export struct user {\n  name: Str\n}\n";
+    let body = "export user :: struct {\n  name: Str\n}\n";
     assert_has(&one("shapes", body), "shapes.lt", "PascalCase");
 }
 
 #[test]
 fn value_names_are_snake_case() {
-    let body = "export fn DoThing() -> Int {\n  1\n}\n";
+    let body = "export DoThing :: () -> Int {\n  1\n}\n";
     assert_has(&one("shapes", body), "shapes.lt", "snake_case");
 }
 
 #[test]
 fn local_names_are_snake_case() {
     let body = r#"
-export fn f() -> Int {
-  let Bad_Name = 2
+export f :: () -> Int {
+  Bad_Name :: 2
   Bad_Name
 }
 "#;
@@ -217,7 +217,7 @@ export fn f() -> Int {
 #[test]
 fn for_error_text_names_set() {
     let body = r#"
-export fn f() -> Int {
+export f :: () -> Int {
   for x in 1 {
   }
   0
@@ -233,8 +233,8 @@ export fn f() -> Int {
 #[test]
 fn an_inferred_option_cannot_hold_a_function() {
     let body = r#"
-export fn f() -> Int {
-  let g = Some(fn(x: Int) => x + 1)
+export f :: () -> Int {
+  g :: Some((x: Int) => x + 1)
   1
 }
 "#;
@@ -248,8 +248,8 @@ export fn f() -> Int {
 #[test]
 fn an_inferred_list_cannot_hold_a_function() {
     let body = r#"
-export fn f() -> Int {
-  let gs = [fn(x: Int) => x + 1]
+export f :: () -> Int {
+  gs :: [(x: Int) => x + 1]
   1
 }
 "#;
@@ -263,8 +263,8 @@ export fn f() -> Int {
 #[test]
 fn an_annotated_function_container_reports_once() {
     let body = r#"
-export fn f() -> Int {
-  let g: Option<fn(Int) -> Int> = Some(fn(x: Int) => x + 1)
+export f :: () -> Int {
+  g: Option<(Int) -> Int> :: Some((x: Int) => x + 1)
   1
 }
 "#;
@@ -280,9 +280,9 @@ export fn f() -> Int {
 #[test]
 fn reading_a_function_container_does_not_report_again() {
     let body = r#"
-export fn f() -> Int {
-  let gs = [fn(x: Int) => x + 1]
-  let first = gs[0]
+export f :: () -> Int {
+  gs :: [(x: Int) => x + 1]
+  first :: gs[0]
   1
 }
 "#;
@@ -293,8 +293,8 @@ export fn f() -> Int {
 #[test]
 fn an_inferred_nominal_cannot_hold_a_function() {
     let body = r#"
-export fn f() -> Int {
-  let p = Pair(first: fn(x: Int) => x + 1, second: 1)
+export f :: () -> Int {
+  p :: Pair(first: (x: Int) => x + 1, second: 1)
   1
 }
 "#;
@@ -308,8 +308,8 @@ export fn f() -> Int {
 #[test]
 fn an_unknown_annotated_container_reports_only_the_unknown_type() {
     let body = r#"
-export fn f() -> Int {
-  let h: Option<Missing> = Some(fn(x: Int) => x + 1)
+export f :: () -> Int {
+  h: Option<Missing> :: Some((x: Int) => x + 1)
   1
 }
 "#;
@@ -324,8 +324,8 @@ export fn f() -> Int {
 #[test]
 fn lambda_parameters_are_snake_case() {
     let body = r#"
-export fn f(xs: List<Int>) -> Int {
-  xs.map(fn(Bad_Name) => Bad_Name).len()
+export f :: (xs: List<Int>) -> Int {
+  xs.map((Bad_Name) => Bad_Name).len()
 }
 "#;
     assert_has(
@@ -338,15 +338,15 @@ export fn f(xs: List<Int>) -> Int {
 #[test]
 fn every_local_binding_route_checks_snake_case() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn f(xs: List<Int>, o: Option<Int>, p: Point) -> Int {
-  let g = fn(Bad_Cb: Int) => Bad_Cb
-  let Point { x as Bad_Alias } = p
+export f :: (xs: List<Int>, o: Option<Int>, p: Point) -> Int {
+  g :: (Bad_Cb: Int) => Bad_Cb
+  Point { Bad_Alias :: x } :: p
   for Bad_For in xs {
-    let unused = Bad_For
+    unused :: Bad_For
   }
   match o {
     Some(Bad_Match) => Bad_Match
@@ -367,13 +367,16 @@ export fn f(xs: List<Int>, o: Option<Int>, p: Point) -> Int {
 #[test]
 fn destructured_import_requires_export() {
     let files = [
-        ("models.lt", pkg("models", "struct User {\n  name: Str\n}")),
+        (
+            "models.lt",
+            pkg("models", "User :: struct {\n  name: Str\n}"),
+        ),
         (
             "app.lt",
             file(
-                "import models { User }",
+                "models { User } :: import",
                 "app",
-                "export fn f(u: User) -> Str {\n  u.name\n}",
+                "export f :: (u: User) -> Str {\n  u.name\n}",
             ),
         ),
     ];
@@ -387,9 +390,9 @@ fn destructured_import_is_enough() {
         (
             "app.lt",
             file(
-                "import models { User, greet }",
+                "models { User, greet } :: import",
                 "app",
-                "export fn hello(u: User) -> Str {\n  greet(u)\n}",
+                "export hello :: (u: User) -> Str {\n  greet(u)\n}",
             ),
         ),
     ];
@@ -403,15 +406,15 @@ fn qualified_paths_reach_types_functions_and_bindings() {
             "models.lt",
             pkg(
                 "models",
-                "export let origin: Str = \"local\"\n\nexport struct User {\n  name: Str\n}",
+                "export origin: Str :: \"local\"\n\nexport User :: struct {\n  name: Str\n}",
             ),
         ),
         (
             "app.lt",
             file(
-                "import models",
+                "models :: import",
                 "app",
-                "export fn make() -> models.User {\n  models.User(name: models.origin)\n}",
+                "export make :: () -> models.User {\n  models.User(name: models.origin)\n}",
             ),
         ),
     ];
@@ -421,13 +424,13 @@ fn qualified_paths_reach_types_functions_and_bindings() {
 #[test]
 fn private_binding_is_not_reachable_by_qualifier() {
     let files = [
-        ("models.lt", pkg("models", "let origin: Str = \"local\"")),
+        ("models.lt", pkg("models", "origin: Str :: \"local\"")),
         (
             "app.lt",
             file(
-                "import models",
+                "models :: import",
                 "app",
-                "export fn read() -> Str {\n  models.origin\n}",
+                "export read :: () -> Str {\n  models.origin\n}",
             ),
         ),
     ];
@@ -437,8 +440,8 @@ fn private_binding_is_not_reachable_by_qualifier() {
 #[test]
 fn import_must_name_a_package_that_exists() {
     let files = [
-        ("alpha.lt", pkg("alpha", "export fn f() -> Int {\n  1\n}")),
-        ("beta.lt", file("import missing { f }", "beta", "")),
+        ("alpha.lt", pkg("alpha", "export f :: () -> Int {\n  1\n}")),
+        ("beta.lt", file("missing { f } :: import", "beta", "")),
     ];
     assert_has(&files, "beta.lt", "was not found in the root project");
 }
@@ -448,18 +451,18 @@ fn package_names_are_unique_per_build() {
     let files = [
         (
             "one/shared.lt",
-            pkg("shared", "export fn f() -> Int {\n  1\n}"),
+            pkg("shared", "export f :: () -> Int {\n  1\n}"),
         ),
         (
             "two/shared.lt",
-            pkg("shared", "export fn g() -> Int {\n  2\n}"),
+            pkg("shared", "export g :: () -> Int {\n  2\n}"),
         ),
         (
             "app.lt",
             file(
-                "import shared { f }\nimport shared",
+                "shared { f } :: import\nshared :: import",
                 "app",
-                "export fn h() -> Int {\n  f()\n}",
+                "export h :: () -> Int {\n  f()\n}",
             ),
         ),
     ];
@@ -473,9 +476,9 @@ fn import_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "import models { User }",
+                "models { User } :: import",
                 "app",
-                "export struct User {\n  id: Int\n}\n\nexport fn make() -> User {\n  User(id: 1)\n}",
+                "export User :: struct {\n  id: Int\n}\n\nexport make :: () -> User {\n  User(id: 1)\n}",
             ),
         ),
     ];
@@ -493,9 +496,9 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
         (
             "app.lt",
             file(
-                "import models",
+                "models :: import",
                 "app",
-                "let models: Int = 1\n\nexport fn read() -> Int {\n  models\n}",
+                "models: Int :: 1\n\nexport read :: () -> Int {\n  models\n}",
             ),
         ),
     ];
@@ -509,13 +512,13 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
 #[test]
 fn one_name_cannot_be_imported_twice() {
     let files = [
-        ("alpha.lt", pkg("alpha", "export fn f() -> Int {\n  1\n}")),
+        ("alpha.lt", pkg("alpha", "export f :: () -> Int {\n  1\n}")),
         (
             "beta.lt",
             file(
-                "import alpha { f, f as f }",
+                "alpha { f, f :: f } :: import",
                 "beta",
-                "export fn g() -> Int {\n  f()\n}",
+                "export g :: () -> Int {\n  f()\n}",
             ),
         ),
     ];
@@ -527,14 +530,14 @@ fn destructured_name_cannot_repeat_the_qualifier() {
     let files = [
         (
             "alpha.lt",
-            pkg("alpha", "export fn alpha() -> Int {\n  1\n}"),
+            pkg("alpha", "export alpha :: () -> Int {\n  1\n}"),
         ),
         (
             "beta.lt",
             file(
-                "import alpha { alpha }",
+                "alpha { alpha } :: import",
                 "beta",
-                "export fn g() -> Int {\n  alpha()\n}",
+                "export g :: () -> Int {\n  alpha()\n}",
             ),
         ),
     ];
@@ -544,15 +547,15 @@ fn destructured_name_cannot_repeat_the_qualifier() {
 #[test]
 fn to_string_override_is_used_by_interpolation() {
     let body = r#"
-export struct Price {
+export Price :: struct {
   amount: Int
 }
 
-export fn to_string(p: Price) -> Str {
+export to_string :: (p: Price) -> Str {
   `${p.amount}`
 }
 
-export fn show(p: Price) -> Str {
+export show :: (p: Price) -> Str {
   `price: ${p}`
 }
 "#;
@@ -562,12 +565,12 @@ export fn show(p: Price) -> Str {
 #[test]
 fn non_exhaustive_match_is_reported() {
     let body = r#"
-export enum Role {
+export Role :: enum {
   Admin
   Guest
 }
 
-export fn label(r: Role) -> Str {
+export label :: (r: Role) -> Str {
   match r {
     Role.Admin => "admin"
   }
@@ -579,11 +582,11 @@ export fn label(r: Role) -> Str {
 #[test]
 fn generic_struct_is_usable() {
     let body = r#"
-export struct Box<T> {
+export Box<T> :: struct {
   value: T
 }
 
-export fn unbox(b: Box<Int>) -> Int {
+export unbox :: (b: Box<Int>) -> Int {
   b.value
 }
 "#;
@@ -593,9 +596,9 @@ export fn unbox(b: Box<Int>) -> Int {
 #[test]
 fn package_level_bindings_are_inferred() {
     let body = r#"
-let limit = 10
+limit :: 10
 
-export fn at_limit(n: Int) -> Bool {
+export at_limit :: (n: Int) -> Bool {
   n >= limit
 }
 "#;
@@ -605,13 +608,13 @@ export fn at_limit(n: Int) -> Bool {
 #[test]
 fn bindings_are_immutable() {
     let files = [
-        ("config.lt", pkg("config", "export let limit = 10")),
+        ("config.lt", pkg("config", "export limit :: 10")),
         (
             "app.lt",
             file(
-                "import config { limit }",
+                "config { limit } :: import",
                 "app",
-                "export fn bump() -> Int {\n  limit = 11\n  limit\n}",
+                "export bump :: () -> Int {\n  limit = 11\n  limit\n}",
             ),
         ),
     ];
@@ -621,7 +624,7 @@ fn bindings_are_immutable() {
 #[test]
 fn expect_is_only_available_in_tests() {
     let body = r#"
-export fn f() -> Int {
+export f :: () -> Int {
   expect.eq(1, 1)
   0
 }
@@ -632,11 +635,11 @@ export fn f() -> Int {
 #[test]
 fn test_declaration_uses_expect() {
     let body = r#"
-export fn double(n: Int) -> Int {
+export double :: (n: Int) -> Int {
   n * 2
 }
 
-test "doubles" {
+doubles :: test {
   expect.eq(double(2), 4)
 }
 "#;
@@ -646,11 +649,11 @@ test "doubles" {
 #[test]
 fn tagged_template_tag_is_a_package_function() {
     let body = r#"
-export fn query(parts: List<Str>, values: List<Int>) -> Str {
+export query :: (parts: List<Str>, values: List<Int>) -> Str {
   "q"
 }
 
-export fn find(id: Int) -> Str {
+export find :: (id: Int) -> Str {
   query`select ${id}`
 }
 "#;
@@ -660,12 +663,12 @@ export fn find(id: Int) -> Str {
 #[test]
 fn jsx_tag_is_a_struct() {
     let body = r#"
-export struct Element {
+export Element :: struct {
   tag: Str
   children: List<Str>
 }
 
-export fn render() -> Element {
+export render :: () -> Element {
   <Element tag="div">hello</Element>
 }
 "#;
@@ -675,7 +678,7 @@ export fn render() -> Element {
 #[test]
 fn jsx_rejects_unknown_tag() {
     let body = r#"
-export fn render() -> Int {
+export render :: () -> Int {
   <Missing tag="div" />
   0
 }
@@ -686,12 +689,12 @@ export fn render() -> Int {
 #[test]
 fn jsx_empty_children_must_still_be_a_list() {
     let body = r#"
-export struct Label {
+export Label :: struct {
   text: Str
   children: Str
 }
 
-export fn render() -> Label {
+export render :: () -> Label {
   <Label text="hello" />
 }
 "#;
@@ -705,12 +708,12 @@ export fn render() -> Label {
 #[test]
 fn jsx_empty_children_accepts_a_list() {
     let body = r#"
-export struct Label {
+export Label :: struct {
   text: Str
   children: List<Str>
 }
 
-export fn render() -> Label {
+export render :: () -> Label {
   <Label text="hello" />
 }
 "#;
@@ -720,8 +723,8 @@ export fn render() -> Label {
 #[test]
 fn assigning_to_a_non_mut_local_is_reported() {
     let body = r#"
-export fn f() -> Int {
-  let x = 1
+export f :: () -> Int {
+  x :: 1
   x = 2
   x
 }
@@ -732,11 +735,11 @@ export fn f() -> Int {
 #[test]
 fn struct_field_types_are_checked() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn bad() -> Point {
+export bad :: () -> Point {
   Point(x: "no")
 }
 "#;
@@ -746,13 +749,16 @@ export fn bad() -> Point {
 #[test]
 fn importing_a_missing_name_is_reported() {
     let files = [
-        ("models.lt", pkg("models", "export fn f() -> Int {\n  1\n}")),
+        (
+            "models.lt",
+            pkg("models", "export f :: () -> Int {\n  1\n}"),
+        ),
         (
             "app.lt",
             file(
-                "import models { nowhere }",
+                "models { nowhere } :: import",
                 "app",
-                "export fn g() -> Int {\n  1\n}",
+                "export g :: () -> Int {\n  1\n}",
             ),
         ),
     ];
@@ -766,15 +772,15 @@ fn receiver_sugar_respects_export() {
             "geo.lt",
             pkg(
                 "geo",
-                "export struct Point {\n  x: Int\n}\n\nfn secret(p: Point) -> Int {\n  42\n}",
+                "export Point :: struct {\n  x: Int\n}\n\nsecret :: (p: Point) -> Int {\n  42\n}",
             ),
         ),
         (
             "app.lt",
             file(
-                "import geo { Point }",
+                "geo { Point } :: import",
                 "app",
-                "export fn peek(p: Point) -> Int {\n  p.secret()\n}",
+                "export peek :: (p: Point) -> Int {\n  p.secret()\n}",
             ),
         ),
     ];
@@ -784,15 +790,15 @@ fn receiver_sugar_respects_export() {
 #[test]
 fn private_receiver_functions_work_inside_their_package() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-fn secret(p: Point) -> Int {
+secret :: (p: Point) -> Int {
   42
 }
 
-export fn peek(p: Point) -> Int {
+export peek :: (p: Point) -> Int {
   p.secret()
 }
 "#;
@@ -801,31 +807,31 @@ export fn peek(p: Point) -> Int {
 
 #[test]
 fn ordering_is_a_surface_type() {
-    let body = "export fn compare(a: Int, b: Int) -> Ordering {\n  ord.cmp(a, b)\n}\n";
+    let body = "export compare :: (a: Int, b: Int) -> Ordering {\n  ord.cmp(a, b)\n}\n";
     assert_ok(&one("compare", body), "compare.lt");
 }
 
 #[test]
 fn embed_field_satisfies_the_base_parameter() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
 }
 
-export struct IntColumn {
+export IntColumn :: struct {
   name: Str
 }
 
-export fn use_table(t: TableInfo) -> Str {
+export use_table :: (t: TableInfo) -> Str {
   t.name
 }
 
-export fn call_it(u: UsersTable) -> Str {
+export call_it :: (u: UsersTable) -> Str {
   use_table(u)
 }
 "#;
@@ -835,36 +841,36 @@ export fn call_it(u: UsersTable) -> Str {
 #[test]
 fn unrelated_struct_does_not_satisfy_the_base_parameter() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct OtherTable {
+export OtherTable :: struct {
   embed table_info: String
 }
 
-export struct IntColumn {
+export IntColumn :: struct {
   name: Str
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: IntColumn
 }
 
-export fn use_table(t: TableInfo) -> Str {
+export use_table :: (t: TableInfo) -> Str {
   t.name
 }
 
-export fn call_it(u: UsersTable) -> Str {
+export call_it :: (u: UsersTable) -> Str {
   use_table(u)
 }
 
-export struct Unrelated {
+export Unrelated :: struct {
   name: Str
 }
 
-export fn bad(u: Unrelated) -> Str {
+export bad :: (u: Unrelated) -> Str {
   use_table(u)
 }
 "#;
@@ -880,16 +886,16 @@ export fn bad(u: Unrelated) -> Str {
 #[test]
 fn embed_does_not_promote_fields() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: Int
 }
 
-export fn table_name(u: UsersTable) -> Str {
+export table_name :: (u: UsersTable) -> Str {
   u.name
 }
 "#;
@@ -903,11 +909,11 @@ export fn table_name(u: UsersTable) -> Str {
 #[test]
 fn embed_field_name_must_be_unique() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   table_info: Str
 }
@@ -922,12 +928,12 @@ export struct UsersTable {
 #[test]
 fn a_column_can_still_be_named_embed() {
     let body = r#"
-export struct Row {
+export Row :: struct {
   embed: Str
   id: Int
 }
 
-export fn value(r: Row) -> Str {
+export value :: (r: Row) -> Str {
   r.embed
 }
 "#;
@@ -937,7 +943,7 @@ export fn value(r: Row) -> Str {
 #[test]
 fn embed_requires_a_struct_type() {
     let body = r#"
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: Str
   id: Int
 }
@@ -952,25 +958,25 @@ export struct UsersTable {
 #[test]
 fn embed_is_not_transitive() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct UsersBase {
+export UsersBase :: struct {
   embed table_info: TableInfo
   id: Int
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed users_base: UsersBase
   name: Str
 }
 
-export fn use_table(t: TableInfo) -> Str {
+export use_table :: (t: TableInfo) -> Str {
   t.name
 }
 
-export fn bad(u: UsersTable) -> Str {
+export bad :: (u: UsersTable) -> Str {
   use_table(u)
 }
 "#;
@@ -986,20 +992,20 @@ export fn bad(u: UsersTable) -> Str {
 #[test]
 fn embed_does_not_widen_into_an_inference_variable() {
     let body = r#"
-export struct TableInfo {
+export TableInfo :: struct {
   name: Str
 }
 
-export struct UsersTable {
+export UsersTable :: struct {
   embed table_info: TableInfo
   id: Int
 }
 
-export fn pair<T>(a: T, b: T) -> T {
+export pair<T> :: (a: T, b: T) -> T {
   a
 }
 
-export fn call_it(t: TableInfo, u: UsersTable) -> TableInfo {
+export call_it :: (t: TableInfo, u: UsersTable) -> TableInfo {
   pair(t, u)
 }
 "#;
@@ -1015,16 +1021,16 @@ export fn call_it(t: TableInfo, u: UsersTable) -> TableInfo {
 #[test]
 fn embed_does_not_widen_between_if_branches() {
     let body = r#"
-export struct Base {
+export Base :: struct {
   label: Str
 }
 
-export struct Derived {
+export Derived :: struct {
   embed base: Base
   count: Int
 }
 
-export fn pick(flag: Bool) -> Base {
+export pick :: (flag: Bool) -> Base {
   if flag { Base(label: "a") } else { Derived(base: Base(label: "b"), count: 1) }
 }
 "#;
@@ -1034,21 +1040,21 @@ export fn pick(flag: Bool) -> Base {
 #[test]
 fn embed_does_not_widen_between_match_arms() {
     let body = r#"
-export struct Base {
+export Base :: struct {
   label: Str
 }
 
-export struct Derived {
+export Derived :: struct {
   embed base: Base
   count: Int
 }
 
-export enum Flag {
+export Flag :: enum {
   On
   Off
 }
 
-export fn pick(flag: Flag) -> Base {
+export pick :: (flag: Flag) -> Base {
   match flag {
     Flag.On => Base(label: "a")
     Flag.Off => Derived(base: Base(label: "b"), count: 1)
@@ -1061,11 +1067,11 @@ export fn pick(flag: Flag) -> Base {
 #[test]
 fn embed_allows_at_most_one_field() {
     let body = r#"
-export struct Base {
+export Base :: struct {
   label: Str
 }
 
-export struct Derived {
+export Derived :: struct {
   embed first: Base
   embed second: Base
 }
@@ -1080,11 +1086,11 @@ export struct Derived {
 #[test]
 fn embed_cycles_are_an_error() {
     let body = r#"
-export struct A {
+export A :: struct {
   embed b: B
 }
 
-export struct B {
+export B :: struct {
   embed a: A
 }
 "#;
@@ -1094,20 +1100,20 @@ export struct B {
 #[test]
 fn embed_does_not_widen_into_the_error_type_of_try() {
     let body = r#"
-export struct Base {
+export Base :: struct {
   label: Str
 }
 
-export struct Derived {
+export Derived :: struct {
   embed base: Base
   count: Int
 }
 
-export fn inner() -> Result<Int, Derived> {
+export inner :: () -> Result<Int, Derived> {
   Err(Derived(base: Base(label: "x"), count: 1))
 }
 
-export fn outer() -> Result<Int, Base> {
+export outer :: () -> Result<Int, Base> {
   inner()?
 }
 "#;
@@ -1121,7 +1127,7 @@ export fn outer() -> Result<Int, Base> {
 #[test]
 fn payload_wildcard_does_not_close_a_match() {
     let body = r#"
-export fn f(o: Option<Int>) -> Int {
+export f :: (o: Option<Int>) -> Int {
   match o {
     Some(_) => 1
   }
@@ -1133,7 +1139,7 @@ export fn f(o: Option<Int>) -> Int {
 #[test]
 fn nested_payload_pattern_does_not_close_a_match() {
     let body = r#"
-export fn f(o: Option<Option<Int>>) -> Int {
+export f :: (o: Option<Option<Int>>) -> Int {
   match o {
     Some(None) => 1
   }
@@ -1145,7 +1151,7 @@ export fn f(o: Option<Option<Int>>) -> Int {
 #[test]
 fn payload_wildcard_still_covers_its_variant() {
     let body = r#"
-export fn f(o: Option<Int>) -> Int {
+export f :: (o: Option<Int>) -> Int {
   match o {
     Some(_) => 1
     None => 0
@@ -1158,15 +1164,15 @@ export fn f(o: Option<Int>) -> Int {
 #[test]
 fn a_receiver_must_match_the_receiver_type() {
     let body = r#"
-export struct Box<T> {
+export Box<T> :: struct {
   v: T
 }
 
-export fn show(b: Box<Int>) -> Str {
+export show :: (b: Box<Int>) -> Str {
   "int"
 }
 
-export fn g(b: Box<Str>) -> Str {
+export g :: (b: Box<Str>) -> Str {
   b.show()
 }
 "#;
@@ -1176,16 +1182,16 @@ export fn g(b: Box<Str>) -> Str {
 #[test]
 fn receiver_generics_follow_the_parameter_order() {
     let body = r#"
-export struct Couple<A, B> {
+export Couple<A, B> :: struct {
   first: A
   second: B
 }
 
-export fn swap<X, Y>(p: Couple<Y, X>) -> Couple<X, Y> {
+export swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
   Couple(first: p.second, second: p.first)
 }
 
-export fn swapped(p: Couple<Int, Str>) -> Couple<Str, Int> {
+export swapped :: (p: Couple<Int, Str>) -> Couple<Str, Int> {
   p.swap()
 }
 "#;
@@ -1195,15 +1201,15 @@ export fn swapped(p: Couple<Int, Str>) -> Couple<Str, Int> {
 #[test]
 fn a_plain_generic_function_is_not_a_receiver() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn wrap<T>(v: T) -> List<T> {
+export wrap<T> :: (v: T) -> List<T> {
   [v]
 }
 
-export fn f(p: Point) -> List<Point> {
+export f :: (p: Point) -> List<Point> {
   p.wrap()
 }
 "#;
@@ -1213,16 +1219,16 @@ export fn f(p: Point) -> List<Point> {
 #[test]
 fn a_receiver_generic_may_be_inferred_from_a_later_argument() {
     let body = r#"
-export struct Duo<A, B> {
+export Duo<A, B> :: struct {
   first: A
   second: B
 }
 
-export fn with_value<X, Y>(p: Duo<X, X>, other: Y) -> Y {
+export with_value<X, Y> :: (p: Duo<X, X>, other: Y) -> Y {
   other
 }
 
-export fn f(p: Duo<Int, Int>) -> Int {
+export f :: (p: Duo<Int, Int>) -> Int {
   p.with_value(5)
 }
 "#;
@@ -1232,8 +1238,8 @@ export fn f(p: Duo<Int, Int>) -> Int {
 #[test]
 fn a_builtin_lambda_has_its_own_result_type() {
     let body = r#"
-export fn g(xs: List<Option<Int>>) -> Option<List<Int>> {
-  Some(xs.map(fn(x) => x?))
+export g :: (xs: List<Option<Int>>) -> Option<List<Int>> {
+  Some(xs.map((x) => x?))
 }
 "#;
     assert_has(&one("opt", body), "opt.lt", "as the lambda result");
@@ -1242,8 +1248,8 @@ export fn g(xs: List<Option<Int>>) -> Option<List<Int>> {
 #[test]
 fn return_inside_a_builtin_lambda_binds_its_own_result() {
     let body = r#"
-export fn g(o: Option<Int>) -> Option<Int> {
-  o.and_then(fn(x) => {
+export g :: (o: Option<Int>) -> Option<Int> {
+  o.and_then((x) => {
     if x < 0 {
       return None
     }
@@ -1257,11 +1263,11 @@ export fn g(o: Option<Int>) -> Option<Int> {
 #[test]
 fn a_dict_field_is_instantiated_with_its_struct_generic() {
     let body = r#"
-export struct Box<T> {
+export Box<T> :: struct {
   items: Dict<T>
 }
 
-export fn g(b: Box<Int>) -> Int {
+export g :: (b: Box<Int>) -> Int {
   b.items.get("a").unwrap_or(0)
 }
 "#;
@@ -1271,24 +1277,24 @@ export fn g(b: Box<Int>) -> Int {
 #[test]
 fn a_function_typed_parameter_is_instantiated_with_its_generic() {
     let body = r#"
-export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export fn inc(v: Int) -> Int {
+export inc :: (v: Int) -> Int {
   v + 1
 }
 
-export fn call_inc() -> Int {
+export call_inc :: () -> Int {
   apply(inc, 1)
 }
 
-export fn call_lambda() -> Int {
-  apply(fn(v: Int) => v + 1, 1)
+export call_lambda :: () -> Int {
+  apply((v: Int) => v + 1, 1)
 }
 
-export fn call_inferred() -> Int {
-  apply(fn(v) => v, 1)
+export call_inferred :: () -> Int {
+  apply((v) => v, 1)
 }
 "#;
     assert_ok(&one("apply", body), "apply.lt");
@@ -1297,13 +1303,13 @@ export fn call_inferred() -> Int {
 #[test]
 fn two_forward_referenced_bindings_may_meet() {
     let body = r#"
-export fn get() -> Int {
+export get :: () -> Int {
   total
 }
 
-let total = a + b
-let a = 1
-let b = 2
+total :: a + b
+a :: 1
+b :: 2
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1311,16 +1317,16 @@ let b = 2
 #[test]
 fn a_forward_referenced_binding_may_be_a_receiver() {
     let body = r#"
-export struct Vec2 {
+export Vec2 :: struct {
   x: Int
   y: Int
 }
 
-export fn get_x() -> Int {
+export get_x :: () -> Int {
   p.x
 }
 
-let p = Vec2(x: 1, y: 2)
+p :: Vec2(x: 1, y: 2)
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1328,8 +1334,8 @@ let p = Vec2(x: 1, y: 2)
 #[test]
 fn a_binding_cycle_is_reported() {
     let body = r#"
-let a: Int = b + 1
-let b: Int = a + 1
+a: Int :: b + 1
+b: Int :: a + 1
 "#;
     assert_has(&one("cycle", body), "cycle.lt", "initialization cycle");
 }
@@ -1337,12 +1343,12 @@ let b: Int = a + 1
 #[test]
 fn a_binding_may_be_used_before_it_is_declared() {
     let body = r#"
-export fn read() -> Int {
+export read :: () -> Int {
   total
 }
 
-let total = base + 1
-let base = 10
+total :: base + 1
+base :: 10
 "#;
     let files = one("order", body);
     let mut loader = MapLoader::new();
@@ -1362,18 +1368,18 @@ let base = 10
 #[test]
 fn a_struct_pattern_field_name_does_not_shadow_a_binding() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-let x = 10
-let p = Point(x: 1, y: 2)
-let total = match p {
+x :: 10
+p :: Point(x: 1, y: 2)
+total :: match p {
   Point { x: y } => x + y
 }
 
-export fn get() -> Int {
+export get :: () -> Int {
   total
 }
 "#;
@@ -1395,15 +1401,15 @@ export fn get() -> Int {
 #[test]
 fn a_struct_pattern_must_name_the_matched_struct() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export struct Other {
+export Other :: struct {
   x: Int
 }
 
-export fn f(p: Point) -> Int {
+export f :: (p: Point) -> Int {
   match p {
     Other { x } => x
   }
@@ -1423,15 +1429,15 @@ fn a_qualified_struct_pattern_must_name_the_matched_struct() {
             "models.lt",
             pkg(
                 "models",
-                "export struct Point {\n  x: Int\n}\n\nexport struct Other {\n  x: Int\n}",
+                "export Point :: struct {\n  x: Int\n}\n\nexport Other :: struct {\n  x: Int\n}",
             ),
         ),
         (
             "app.lt",
             file(
-                "import models { Point }",
+                "models { Point } :: import",
                 "app",
-                "export fn good(p: Point) -> Int {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nexport fn bad(p: Point) -> Int {\n  match p {\n    models.Other { x } => x\n  }\n}",
+                "export good :: (p: Point) -> Int {\n  match p {\n    models.Point { x } => x\n  }\n}\n\nexport bad :: (p: Point) -> Int {\n  match p {\n    models.Other { x } => x\n  }\n}",
             ),
         ),
     ];
@@ -1446,9 +1452,9 @@ fn a_qualified_struct_pattern_must_name_the_matched_struct() {
 #[test]
 fn a_self_referential_binding_is_a_cycle() {
     let body = r#"
-let a = a + 1
+a :: a + 1
 
-export fn get() -> Int {
+export get :: () -> Int {
   a
 }
 "#;
@@ -1458,9 +1464,9 @@ export fn get() -> Int {
 #[test]
 fn a_binding_downstream_of_a_cycle_says_so() {
     let body = r#"
-let a: Int = b + 1
-let b: Int = a + 1
-let dependent: Int = a + 10
+a: Int :: b + 1
+b: Int :: a + 1
+dependent: Int :: a + 10
 "#;
     assert_has(
         &one("cycle", body),
@@ -1472,18 +1478,18 @@ let dependent: Int = a + 10
 #[test]
 fn a_shorthand_struct_pattern_field_is_a_local() {
     let body = r#"
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-let x: Int = total + 1
-let p = Point(x: 1, y: 2)
-let total = match p {
+x: Int :: total + 1
+p :: Point(x: 1, y: 2)
+total :: match p {
   Point { x } => x + 1
 }
 
-export fn get() -> Int {
+export get :: () -> Int {
   total
 }
 "#;
@@ -1493,19 +1499,19 @@ export fn get() -> Int {
 #[test]
 fn a_local_ordering_uses_its_own_variants() {
     let body = r#"
-export enum Ordering {
+export Ordering :: enum {
   Low
   High
 }
 
-export fn rank(o: Ordering) -> Int {
+export rank :: (o: Ordering) -> Int {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export fn compare(a: Int, b: Int) -> Int {
+export compare :: (a: Int, b: Int) -> Int {
   match ord.cmp(a, b) {
     Ordering.Less => -1
     Ordering.Equal => 0
@@ -1523,15 +1529,15 @@ fn a_package_binding_of_function_type_can_be_called() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "export fn inc(v: Int) -> Int {\n  v + 1\n}\n\nexport let bump: fn(Int) -> Int = inc",
+                "export inc :: (v: Int) -> Int {\n  v + 1\n}\n\nexport bump: (Int) -> Int :: inc",
             ),
         ),
         (
             "app.lt",
             file(
-                "import s12lib",
+                "s12lib :: import",
                 "app",
-                "export fn run() -> Int {\n  s12lib.bump(1)\n}",
+                "export run :: () -> Int {\n  s12lib.bump(1)\n}",
             ),
         ),
     ];
@@ -1545,15 +1551,15 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "fn inc(v: Int) -> Int {\n  v + 1\n}\n\nlet bump: fn(Int) -> Int = inc",
+                "inc :: (v: Int) -> Int {\n  v + 1\n}\n\nbump: (Int) -> Int :: inc",
             ),
         ),
         (
             "app.lt",
             file(
-                "import s12lib",
+                "s12lib :: import",
                 "app",
-                "export fn run() -> Int {\n  s12lib.bump(1)\n}",
+                "export run :: () -> Int {\n  s12lib.bump(1)\n}",
             ),
         ),
     ];
@@ -1563,16 +1569,16 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
 #[test]
 fn a_local_enum_shadows_the_prelude() {
     let body = r#"
-export enum Value {
+export Value :: enum {
   Num(Int)
   Text(Str)
 }
 
-export fn make() -> Value {
+export make :: () -> Value {
   Value.Num(1)
 }
 
-export fn number(v: Value) -> Int {
+export number :: (v: Value) -> Int {
   match v {
     Value.Num(n) => n
     Value.Text(_) => 0
@@ -1585,15 +1591,15 @@ export fn number(v: Value) -> Int {
 #[test]
 fn a_local_struct_shadows_the_prelude() {
     let body = r#"
-export struct Pair {
+export Pair :: struct {
   first: Int
 }
 
-export fn make() -> Pair {
+export make :: () -> Pair {
   Pair(first: 1)
 }
 
-export fn first(p: Pair) -> Int {
+export first :: (p: Pair) -> Int {
   p.first
 }
 "#;
@@ -1603,7 +1609,7 @@ export fn first(p: Pair) -> Int {
 #[test]
 fn a_block_ending_in_return_has_the_function_result_type() {
     let body = r#"
-export fn f(x: Int) -> Int {
+export f :: (x: Int) -> Int {
   return x
 }
 "#;
@@ -1613,7 +1619,7 @@ export fn f(x: Int) -> Int {
 #[test]
 fn both_returning_if_branches_have_the_function_result_type() {
     let body = r#"
-export fn sign(x: Int) -> Int {
+export sign :: (x: Int) -> Int {
   if x < 0 {
     return -1
   } else {
@@ -1627,7 +1633,7 @@ export fn sign(x: Int) -> Int {
 #[test]
 fn a_returning_match_arm_does_not_constrain_the_other_arm() {
     let body = r#"
-export fn pick(o: Option<Int>) -> Int {
+export pick :: (o: Option<Int>) -> Int {
   match o {
     Some(_) => { return 99 }
     None => 0
@@ -1640,7 +1646,7 @@ export fn pick(o: Option<Int>) -> Int {
 #[test]
 fn an_if_without_else_still_must_produce_the_function_result() {
     let body = r#"
-export fn f(x: Int) -> Int {
+export f :: (x: Int) -> Int {
   if x > 0 {
     return 1
   }
@@ -1654,22 +1660,22 @@ fn re_export_makes_a_name_part_of_the_facade_api() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export struct Price {\n  amount: Int\n}"),
+            pkg("money", "export Price :: struct {\n  amount: Int\n}"),
         ),
         (
             "facade.lt",
             file(
-                "export import money { Price as P }",
+                "export money { P :: Price } :: import",
                 "facade",
-                "export fn label() -> Str {\n  \"facade\"\n}",
+                "export label :: () -> Str {\n  \"facade\"\n}",
             ),
         ),
         (
             "app.lt",
             file(
-                "import facade { P }",
+                "facade { P } :: import",
                 "app",
-                "export fn make() -> P {\n  P(amount: 1)\n}",
+                "export make :: () -> P {\n  P(amount: 1)\n}",
             ),
         ),
     ];
@@ -1681,22 +1687,22 @@ fn re_export_keeps_the_original_nominal_type() {
     let files = [
         (
             "money.lt",
-            pkg("money", "export struct Price {\n  amount: Int\n}"),
+            pkg("money", "export Price :: struct {\n  amount: Int\n}"),
         ),
         (
             "facade.lt",
             file(
-                "export import money { Price as P }",
+                "export money { P :: Price } :: import",
                 "facade",
-                "export fn id(p: P) -> P {\n  p\n}",
+                "export id :: (p: P) -> P {\n  p\n}",
             ),
         ),
         (
             "app.lt",
             file(
-                "import money { Price }\nimport facade { P }",
+                "money { Price } :: import\nfacade { P } :: import",
                 "app",
-                "export fn same(p: Price) -> P {\n  facade.id(p)\n}",
+                "export same :: (p: Price) -> P {\n  facade.id(p)\n}",
             ),
         ),
     ];
@@ -1708,14 +1714,14 @@ fn re_export_cannot_expose_a_private_name() {
     let files = [
         (
             "money.lt",
-            pkg("money", "struct Hidden {\n  amount: Int\n}"),
+            pkg("money", "Hidden :: struct {\n  amount: Int\n}"),
         ),
         (
             "facade.lt",
             file(
-                "export import money { Hidden }",
+                "export money { Hidden } :: import",
                 "facade",
-                "export fn label() -> Str {\n  \"facade\"\n}",
+                "export label :: () -> Str {\n  \"facade\"\n}",
             ),
         ),
     ];
@@ -1726,7 +1732,7 @@ fn re_export_cannot_expose_a_private_name() {
 fn a_file_may_declare_several_packages() {
     let files = [(
         "multi.lt",
-        "package alpha {\n}\n\npackage beta {\n}\n".to_string(),
+        "alpha :: package {\n}\n\nbeta :: package {\n}\n".to_string(),
     )];
     assert_ok(&files, "multi.lt");
 
@@ -1737,25 +1743,25 @@ fn a_file_may_declare_several_packages() {
 #[test]
 fn api_surface_accepts_scalars_records_enums_and_options() {
     let body = r#"
-api struct Book {
+api Book :: struct {
   title: Str
   pages: Int
 }
 
-api enum Genre {
+api Genre :: enum {
   Fiction
   Reference(Int)
 }
 
-export api fn parse(s: Str) -> Option<Book> {
+export api parse :: (s: Str) -> Option<Book> {
   None
 }
 
-api fn label(b: Book) -> Genre {
+api label :: (b: Book) -> Genre {
   Genre.Fiction
 }
 
-api fn score(g: Genre) -> Result<Int, Str> {
+api score :: (g: Genre) -> Result<Int, Str> {
   match g {
     Genre.Fiction => Ok(1)
     Genre.Reference(n) => Ok(n)
@@ -1768,7 +1774,7 @@ api fn score(g: Genre) -> Result<Int, Str> {
 #[test]
 fn api_struct_can_hold_a_collection() {
     let body = r#"
-api struct Catalog {
+api Catalog :: struct {
   books: List<Int>
 }
 "#;
@@ -1778,11 +1784,11 @@ api struct Catalog {
 #[test]
 fn api_signature_cannot_name_a_non_api_type() {
     let body = r#"
-export struct Book {
+export Book :: struct {
   title: Str
 }
 
-api fn title(b: Book) -> Str {
+api title :: (b: Book) -> Str {
   b.title
 }
 "#;
@@ -1792,7 +1798,7 @@ api fn title(b: Book) -> Str {
 #[test]
 fn api_declarations_can_be_generic() {
     let body = r#"
-api fn identity<T>(value: T) -> T {
+api identity<T> :: (value: T) -> T {
   value
 }
 "#;
@@ -1802,7 +1808,7 @@ api fn identity<T>(value: T) -> T {
 #[test]
 fn api_types_cannot_be_recursive() {
     let body = r#"
-api struct Node {
+api Node :: struct {
   next: Node
 }
 "#;
@@ -1812,11 +1818,11 @@ api struct Node {
 #[test]
 fn api_recursion_through_generic_argument_is_rejected() {
     let body = r#"
-api struct Box<T> {
+api Box<T> :: struct {
   value: T
 }
 
-api struct Node {
+api Node :: struct {
   box: Box<Node>
 }
 "#;
@@ -1825,14 +1831,14 @@ api struct Node {
 
 #[test]
 fn api_does_not_apply_to_bindings() {
-    let body = "api let limit = 10\n";
+    let body = "api limit :: 10\n";
     assert_has(&one("shop", body), "shop.lt", "does not apply to bindings");
 }
 
 #[test]
 fn api_without_export_is_allowed() {
     let body = r#"
-api fn secret() -> Int {
+api secret :: () -> Int {
   1
 }
 "#;
@@ -1842,7 +1848,7 @@ api fn secret() -> Int {
 #[test]
 fn array_literal_must_match_the_declared_length() {
     let body = r#"
-api fn bad() -> Int[2] {
+api bad :: () -> Int[2] {
   [1, 2, 3]
 }
 "#;
@@ -1852,11 +1858,11 @@ api fn bad() -> Int[2] {
 #[test]
 fn api_records_may_hold_fixed_arrays() {
     let body = r#"
-api struct Grid {
+api Grid :: struct {
   cells: Int[2]
 }
 
-api fn cell(g: Grid, i: Int) -> Option<Int> {
+api cell :: (g: Grid, i: Int) -> Option<Int> {
   g.cells[i]
 }
 "#;
@@ -1865,7 +1871,7 @@ api fn cell(g: Grid, i: Int) -> Option<Int> {
 
 #[test]
 fn one_file_may_declare_several_packages() {
-    let body = "package alpha {\n  import beta { tool }\n\n  export fn a() -> Int {\n    tool()\n  }\n}\n\npackage beta {\n  export fn tool() -> Int {\n    1\n  }\n}\n";
+    let body = "alpha :: package {\n  beta { tool } :: import\n\n  export a :: () -> Int {\n    tool()\n  }\n}\n\nbeta :: package {\n  export tool :: () -> Int {\n    1\n  }\n}\n";
     assert_ok(&[("multi.lt", body.to_string())], "multi.lt");
 }
 
@@ -1876,10 +1882,10 @@ fn a_package_in_another_file_is_addressed_by_name() {
             "alpha.lt",
             pkg(
                 "alpha",
-                "import beta { tool }\n\nexport fn a() -> Int {\n  tool()\n}",
+                "beta { tool } :: import\n\nexport a :: () -> Int {\n  tool()\n}",
             ),
         ),
-        ("beta.lt", pkg("beta", "export fn tool() -> Int {\n  1\n}")),
+        ("beta.lt", pkg("beta", "export tool :: () -> Int {\n  1\n}")),
     ];
     assert_ok(&files, "alpha.lt");
 }
@@ -1887,22 +1893,22 @@ fn a_package_in_another_file_is_addressed_by_name() {
 #[test]
 fn api_structs_accept_runtime_free_function_pointers() {
     let body = r#"
-api struct Handler {
+api Handler :: struct {
   tag: Int
-  run: fn(Int, Int) -> Int
-  maybe: Option<fn(Int) -> Int>
-  many: fn(Int) -> Int[2]
+  run: (Int, Int) -> Int
+  maybe: Option<(Int) -> Int>
+  many: (Int) -> Int[2]
 }
 
-api fn apply(h: Handler, x: Int) -> Int {
+api apply :: (h: Handler, x: Int) -> Int {
   h.run(h.tag, x)
 }
 
-api fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
+api make :: (tag: Int, f: (Int, Int) -> Int) -> Handler {
   Handler(tag: tag, run: f, maybe: None, many: zero)
 }
 
-api fn zero(x: Int) -> Int[2] {
+api zero :: (x: Int) -> Int[2] {
   [x, x]
 }
 "#;
@@ -1912,10 +1918,10 @@ api fn zero(x: Int) -> Int[2] {
 #[test]
 fn api_function_pointers_allow_option_result_and_fixed_arrays() {
     let body = r#"
-api struct Callbacks {
-  maybe: Option<fn(Int) -> Int>
-  outcome: Result<fn(Int) -> Int, Str>
-  many: fn(Int) -> Int[2]
+api Callbacks :: struct {
+  maybe: Option<(Int) -> Int>
+  outcome: Result<(Int) -> Int, Str>
+  many: (Int) -> Int[2]
 }
 "#;
     assert_ok(&one("ffi", body), "ffi.lt");
@@ -1924,8 +1930,8 @@ api struct Callbacks {
 #[test]
 fn api_function_pointers_allow_collection_parameters() {
     let body = r#"
-api struct Callbacks {
-  run: fn(List<Int>) -> Int
+api Callbacks :: struct {
+  run: (List<Int>) -> Int
 }
 "#;
     assert_ok(&one("bad", body), "bad.lt");
@@ -1934,12 +1940,12 @@ api struct Callbacks {
 #[test]
 fn api_function_pointers_reject_non_api_named_types() {
     let body = r#"
-struct Private {
+Private :: struct {
   value: Int
 }
 
-api struct Bad {
-  run: fn(Private) -> Int
+api Bad :: struct {
+  run: (Private) -> Int
 }
 "#;
     assert_has(&one("bad", body), "bad.lt", "which is not an `api` type");
@@ -1947,22 +1953,22 @@ api struct Bad {
 
 #[test]
 fn ordinary_structs_still_reject_function_fields() {
-    let body = "struct Holder {\n  run: fn(Int) -> Int\n}\n";
+    let body = "Holder :: struct {\n  run: (Int) -> Int\n}\n";
     assert_has(&one("plain", body), "plain.lt", "cannot hold a function");
 }
 
 #[test]
 fn contract_function_pointers_need_an_api_function() {
     let body = r#"
-api struct Handler {
-  run: fn(Int) -> Int
+api Handler :: struct {
+  run: (Int) -> Int
 }
 
-fn helper(x: Int) -> Int {
+helper :: (x: Int) -> Int {
   x
 }
 
-api fn make() -> Handler {
+api make :: () -> Handler {
   Handler(run: helper)
 }
 "#;
@@ -1972,15 +1978,15 @@ api fn make() -> Handler {
 #[test]
 fn contract_function_pointers_cannot_be_compared_or_displayed() {
     let body = r#"
-api struct Handler {
-  run: fn(Int) -> Int
+api Handler :: struct {
+  run: (Int) -> Int
 }
 
-api fn same(a: Handler, b: Handler) -> Bool {
+api same :: (a: Handler, b: Handler) -> Bool {
   a == b
 }
 
-api fn show(h: Handler) -> Str {
+api show :: (h: Handler) -> Str {
   h.to_string()
 }
 "#;
@@ -2002,12 +2008,12 @@ api fn show(h: Handler) -> Str {
 #[test]
 fn api_function_pointers_can_be_enum_payloads_and_called_after_matching() {
     let body = r#"
-api enum Action {
+api Action :: enum {
   Skip
-  Call(fn(Int) -> Int)
+  Call((Int) -> Int)
 }
 
-api fn run(a: Action, x: Int) -> Option<Int> {
+api run :: (a: Action, x: Int) -> Option<Int> {
   match a {
     Action.Skip => None
     Action.Call(f) => Some(f(x))
@@ -2020,8 +2026,8 @@ api fn run(a: Action, x: Int) -> Option<Int> {
 #[test]
 fn api_recursion_through_a_function_pointer_is_finite() {
     let body = r#"
-api struct Node {
-  next: fn() -> Node
+api Node :: struct {
+  next: () -> Node
 }
 "#;
     assert_ok(&one("ffi", body), "ffi.lt");
@@ -2030,16 +2036,16 @@ api struct Node {
 #[test]
 fn api_function_pointers_can_be_wrapped_in_some_and_ok() {
     let body = r#"
-api struct Holder {
-  maybe: Option<fn(Int) -> Int>
-  result: Result<fn(Int) -> Int, Str>
+api Holder :: struct {
+  maybe: Option<(Int) -> Int>
+  result: Result<(Int) -> Int, Str>
 }
 
-api fn one(x: Int) -> Int {
+api one :: (x: Int) -> Int {
   x
 }
 
-api fn make() -> Holder {
+api make :: () -> Holder {
   Holder(maybe: Some(one), result: Ok(one))
 }
 "#;
@@ -2050,7 +2056,7 @@ api fn make() -> Holder {
 fn handle_cannot_be_constructed() {
     let source = pkg(
         "h",
-        "api handle Catalog\n\napi fn make() -> Catalog { Catalog() }",
+        "api Catalog :: handle\n\napi make :: () -> Catalog { Catalog() }",
     );
     assert_has(&[("h.lt", source)], "h.lt", "opaque handle");
 }
@@ -2059,53 +2065,53 @@ fn handle_cannot_be_constructed() {
 fn handle_cannot_be_compared() {
     let source = pkg(
         "h",
-        "api handle Catalog\n\napi fn same(a: Catalog, b: Catalog) -> Bool { a == b }",
+        "api Catalog :: handle\n\napi same :: (a: Catalog, b: Catalog) -> Bool { a == b }",
     );
     assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
 }
 
 #[test]
 fn unused_imports_are_checked_per_package() {
-    let source = "package a {\n  import b { helper }\n\n  export fn one() -> Int { 1 }\n}\n\npackage b {\n  export fn helper() -> Int { 2 }\n}\n";
+    let source = "a :: package {\n  b { helper } :: import\n\n  export one :: () -> Int { 1 }\n}\n\nb :: package {\n  export helper :: () -> Int { 2 }\n}\n";
     assert_has(&[("two.lt", source.to_string())], "two.lt", "is never used");
 }
 
 #[test]
 fn duplicate_test_titles_are_rejected() {
     let body = r#"
-test "same title" {
+duplicate_test :: test {
   expect.true(true)
 }
 
-test "same title" {
+duplicate_test :: test {
   expect.true(true)
 }
 "#;
     assert_has(
         &one("dup", body),
         "dup.lt",
-        "test title `same title` is used more than once in this package",
+        "test name `duplicate_test` is used more than once in this package",
     );
 }
 
 #[test]
 fn canonical_pseudo_package_calls_typecheck() {
     let body = r#"
-export struct Point { x: Int }
-export fn run(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
-  let a: Int[2] = [1, 2]
-  let ys = list.map(xs, fn(x) => x + 1)
-  let z = list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, fn(acc, x) => acc + x)
-  let v1 = str.len(s)
-  let v2 = str.slice(s, 0, 1)
-  let v3 = option.unwrap_or(map.get(m, "k"), 0)
-  let v4 = option.unwrap_or(dict.get(d, "k"), 0)
-  let empty_set: Set<Int> = set.empty()
-  let v5 = set.insert(empty_set, 1)
-  let ok: Result<Int, Str> = Ok(1)
-  let v6 = result.unwrap_or(result.map(ok, fn(x) => x), 0)
-  let v7 = display.to_string(p)
-  let v8 = ord.cmp(1, 2)
+export Point :: struct { x: Int }
+export run :: (xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
+  a: Int[2] :: [1, 2]
+  ys :: list.map(xs, (x) => x + 1)
+  z :: list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, (acc, x) => acc + x)
+  v1 :: str.len(s)
+  v2 :: str.slice(s, 0, 1)
+  v3 :: option.unwrap_or(map.get(m, "k"), 0)
+  v4 :: option.unwrap_or(dict.get(d, "k"), 0)
+  empty_set: Set<Int> :: set.empty()
+  v5 :: set.insert(empty_set, 1)
+  ok: Result<Int, Str> :: Ok(1)
+  v6 :: result.unwrap_or(result.map(ok, (x) => x), 0)
+  v7 :: display.to_string(p)
+  v8 :: ord.cmp(1, 2)
   display.to_string(z)
 }
 "#;
@@ -2114,16 +2120,16 @@ export fn run(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -
 
 #[test]
 fn canonical_namespace_rejects_wrong_receiver() {
-    let body = "export fn run(x: Int) -> Int { str.len(x) }";
+    let body = "export run :: (x: Int) -> Int { str.len(x) }";
     assert_has(&one("canon", body), "canon.lt", "needs `Str`");
-    let body = "export fn run(xs: List<Int>) -> Bool { str.contains(xs, \"a\") }";
+    let body = "export run :: (xs: List<Int>) -> Bool { str.contains(xs, \"a\") }";
     assert_has(&one("canon", body), "canon.lt", "needs `Str`");
 }
 
 #[test]
 fn reserved_pseudo_package_names_are_rejected() {
     for name in ["str", "list", "array", "display", "bytes"] {
-        let source = pkg(name, "export fn one() -> Int { 1 }");
+        let source = pkg(name, "export one :: () -> Int { 1 }");
         let path: &'static str = Box::leak(format!("{name}.lt").into_boxed_str());
         assert_has(
             &[(path, source)],
@@ -2137,23 +2143,23 @@ fn reserved_pseudo_package_names_are_rejected() {
 fn json_parse_rejects_nul_at_runtime_contract() {
     // The checker accepts the source; the runtime test in conformance covers
     // the returned `Err`. Here we only ensure the literal escape is rejected.
-    let source = one("canon", "export fn f() -> Str { \"\\u{0}\" }");
+    let source = one("canon", "export f :: () -> Str { \"\\u{0}\" }");
     assert_has(&source, "canon.lt", "NUL (U+0000) is not allowed");
 }
 
 #[test]
 fn bytes_stdlib_and_api_typecheck() {
     let body = r#"
-export fn run(b: Bytes, s: Str) -> Str {
-  let empty = bytes.empty()
-  let encoded = bytes.from_str(s)
-  let n = bytes.len(encoded) + b.len()
-  let first = option.unwrap_or(bytes.get(b, 0), 0)
-  let part = bytes.slice(b, 0, n)
-  let joined = bytes.concat(b.concat(encoded), part)
-  let same = joined == empty
-  let ordered = part < b
-  let text = bytes.to_str(joined)
+export run :: (b: Bytes, s: Str) -> Str {
+  empty :: bytes.empty()
+  encoded :: bytes.from_str(s)
+  n :: bytes.len(encoded) + b.len()
+  first :: option.unwrap_or(bytes.get(b, 0), 0)
+  part :: bytes.slice(b, 0, n)
+  joined :: bytes.concat(b.concat(encoded), part)
+  same :: joined == empty
+  ordered :: part < b
+  text :: bytes.to_str(joined)
   if same && ordered && first >= 0 {
     display.to_string(text)
   } else {
@@ -2161,19 +2167,19 @@ export fn run(b: Bytes, s: Str) -> Str {
   }
 }
 
-api struct Payload {
+api Payload :: struct {
   data: Bytes
 }
 
-api enum Chunk {
+api Chunk :: enum {
   Raw(Bytes)
 }
 
-api fn echo_bytes(b: Bytes) -> Bytes {
+api echo_bytes :: (b: Bytes) -> Bytes {
   bytes.concat(b, bytes.empty())
 }
 
-api fn maybe_bytes(b: Bytes) -> Option<Bytes> {
+api maybe_bytes :: (b: Bytes) -> Option<Bytes> {
   Some(b)
 }
 "#;
@@ -2182,19 +2188,19 @@ api fn maybe_bytes(b: Bytes) -> Option<Bytes> {
 
 #[test]
 fn bytes_reserved_type_name_and_generic_are_rejected() {
-    let body = "export struct Bytes {\n  x: Int\n}\n";
+    let body = "export Bytes :: struct {\n  x: Int\n}\n";
     assert_has(
         &one("reserved_type", body),
         "reserved_type.lt",
         "reserved built-in type name",
     );
-    let body = "export enum Bytes {\n  A\n}\n";
+    let body = "export Bytes :: enum {\n  A\n}\n";
     assert_has(
         &one("reserved_enum", body),
         "reserved_enum.lt",
         "reserved built-in type name",
     );
-    let body = "export struct Box<Bytes> {\n  value: Bytes\n}\n";
+    let body = "export Box<Bytes> :: struct {\n  value: Bytes\n}\n";
     assert_has(
         &one("reserved_generic", body),
         "reserved_generic.lt",
@@ -2204,25 +2210,25 @@ fn bytes_reserved_type_name_and_generic_are_rejected() {
 
 #[test]
 fn bytes_misuse_and_json_are_rejected() {
-    let body = "export fn f() -> Str { json.stringify(bytes.empty()) }\n";
+    let body = "export f :: () -> Str { json.stringify(bytes.empty()) }\n";
     assert_has(
         &one("bytes_json", body),
         "bytes_json.lt",
         "in `json.stringify`",
     );
-    let body = "export fn f() -> Bytes { bytes.from_str(1) }\n";
+    let body = "export f :: () -> Bytes { bytes.from_str(1) }\n";
     assert_has(
         &one("bytes_arg", body),
         "bytes_arg.lt",
         "in `bytes.from_str`",
     );
-    let body = "export fn f() -> Bytes { bytes.empty().bogus() }\n";
+    let body = "export f :: () -> Bytes { bytes.empty().bogus() }\n";
     assert_has(
         &one("bytes_method", body),
         "bytes_method.lt",
         "`Bytes` has no method `bogus`",
     );
-    let body = "export fn f() -> Bool { bytes.empty() < 1 }\n";
+    let body = "export f :: () -> Bool { bytes.empty() < 1 }\n";
     assert_has(
         &one("bytes_ord", body),
         "bytes_ord.lt",
