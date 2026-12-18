@@ -83,4 +83,12 @@ bool lt_decimal_json_string(lt_decimal d, char *buf, size_t cap);
 int lt_decimal_cmp(lt_decimal a, lt_decimal b);
 bool lt_decimal_eq(lt_decimal a, lt_decimal b);
 
+/* --- checked Int arithmetic (i64) --------------------------------------- */
+bool lt_int_add(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
+bool lt_int_sub(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
+bool lt_int_mul(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
+bool lt_int_div(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
+bool lt_int_rem(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
+bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err);
+
 #endif

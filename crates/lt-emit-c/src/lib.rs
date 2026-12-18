@@ -26,6 +26,8 @@ pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
 pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
 pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
 pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
+pub const RUNTIME_DECIMAL_H: &str = include_str!("../../../runtimes/c/decimal.h");
+pub const RUNTIME_DECIMAL_C: &str = include_str!("../../../runtimes/c/decimal.c");
 pub const RUNTIME_DISPLAY_H: &str = include_str!("../../../runtimes/c/display.h");
 pub const RUNTIME_MAP_H: &str = include_str!("../../../runtimes/c/map.h");
 pub const RUNTIME_DICT_H: &str = include_str!("../../../runtimes/c/dict.h");
@@ -883,11 +885,20 @@ impl<'a> Ctx<'a> {
     /// same `lt_api.h`/`lt_gen.c` pair.
     pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
         let json_file = self.json_file();
-        let has_bytes = lt_ir::used_domains(self.program).bytes;
+        let domains = lt_ir::used_domains(self.program);
+        let has_bytes = domains.bytes;
+        let has_decimal = domains.decimal || domains.num;
         let mut runtime_header = RUNTIME_H.to_string();
+        let mut extra_includes = String::new();
         if has_bytes {
+            extra_includes.push_str("#include \"lt_bytes.h\"\n");
+        }
+        if has_decimal {
+            extra_includes.push_str("#include \"lt_decimal.h\"\n");
+        }
+        if !extra_includes.is_empty() {
             if let Some(index) = runtime_header.rfind("#endif") {
-                runtime_header.insert_str(index, "#include \"lt_bytes.h\"\n\n");
+                runtime_header.insert_str(index, &(extra_includes + "\n"));
             }
         }
         let mut files = vec![
@@ -959,6 +970,16 @@ impl<'a> Ctx<'a> {
             files.push(EmittedFile {
                 path: PathBuf::from("lt_bytes.c"),
                 contents: RUNTIME_BYTES_C.to_string(),
+            });
+        }
+        if has_decimal {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_decimal.h"),
+                contents: RUNTIME_DECIMAL_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_decimal.c"),
+                contents: RUNTIME_DECIMAL_C.to_string(),
             });
         }
         for module in &self.program.modules {

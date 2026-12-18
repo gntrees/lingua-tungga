@@ -427,10 +427,20 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
-            IrExpr::Decimal(value) => Frag::plain(format!(
-                "lt_decimal_literal(\"{}\", {})",
-                value.coef, value.scale
-            )),
+            IrExpr::Decimal(value) => {
+                let bits = value.coef as u128;
+                let lo = bits as u64;
+                let hi = (bits >> 64) as u64;
+                let hi_lit = if hi <= i64::MAX as u64 {
+                    format!("{}LL", hi as i64)
+                } else {
+                    format!("((int64_t)0x{hi:x}ULL)")
+                };
+                Frag::plain(format!(
+                    "((lt_decimal){{ .lo = 0x{lo:x}ULL, .hi = {hi_lit}, .scale = {} }})",
+                    value.scale
+                ))
+            }
             IrExpr::Str(value) => Frag::plain(c_string(value)),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
@@ -1535,6 +1545,65 @@ impl<'a> Ctx<'a> {
 
     /* --- builtins ------------------------------------------------------- */
 
+    fn checked_result(
+        &mut self,
+        mut prelude: Vec<String>,
+        call_template: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let (ok_ty, err_ty) = match &result_ty {
+            Ty::Result(ok, err) => ((**ok).clone(), (**err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let result_c = self.type_ref(&result_ty);
+        let ok_c = self.type_ref(&ok_ty);
+        let err_c = self.type_ref(&err_ty);
+        let out = self.temp("num_out");
+        let err = self.temp("num_err");
+        let ok = self.temp("num_ok");
+        let res = self.temp("num_res");
+        prelude.push(format!("{ok_c} {out} = {{0}};"));
+        prelude.push(format!("lt_num_error {err} = LT_NUM_OVERFLOW;"));
+        let call = call_template
+            .replace("__OUT__", &out)
+            .replace("__ERR__", &err);
+        prelude.push(format!("bool {ok} = {call};"));
+        prelude.push(format!(
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {out} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
+        ));
+        Frag {
+            prelude,
+            code: res,
+        }
+    }
+
+    fn checked_option(
+        &mut self,
+        mut prelude: Vec<String>,
+        call_template: &str,
+        result_ty: &Ty,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let inner = match &result_ty {
+            Ty::Option(inner) => (**inner).clone(),
+            _ => Ty::Error,
+        };
+        let option = self.type_ref(&result_ty);
+        let inner_c = self.type_ref(&inner);
+        let out = self.temp("opt_out");
+        let res = self.temp("opt_res");
+        prelude.push(format!("{inner_c} {out} = {{0}};"));
+        let call = call_template.replace("__OUT__", &out);
+        prelude.push(format!(
+            "{option} {res} = {call} ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};"
+        ));
+        Frag {
+            prelude,
+            code: res,
+        }
+    }
+
     fn builtin(
         &mut self,
         kind: Builtin,
@@ -1674,31 +1743,125 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrParseDecimal
-            | Builtin::IntAdd
-            | Builtin::IntSub
-            | Builtin::IntMul
-            | Builtin::IntDiv
-            | Builtin::IntRem
-            | Builtin::IntNeg
-            | Builtin::DecimalFromInt
-            | Builtin::DecimalToInt
-            | Builtin::DecimalScale
-            | Builtin::DecimalAdd
-            | Builtin::DecimalSub
-            | Builtin::DecimalMul
-            | Builtin::DecimalDiv
-            | Builtin::DecimalRem
-            | Builtin::DecimalNeg
-            | Builtin::DecimalAbs
-            | Builtin::DecimalRound
-            | Builtin::DecimalAddRound
-            | Builtin::DecimalSubRound
-            | Builtin::DecimalMulRound
-            | Builtin::DecimalDivRound => Frag {
+            Builtin::StrParseDecimal => {
+                self.checked_option(prelude, &format!("lt_decimal_parse({}, &__OUT__)", recv.code), &result_ty)
+            }
+            Builtin::DecimalFromInt => Frag {
                 prelude,
-                code: "((lt_decimal){0})".to_string(),
+                code: format!("lt_decimal_from_i64({})", recv.code),
             },
+            Builtin::DecimalToInt => {
+                self.checked_option(prelude, &format!("lt_decimal_to_i64({}, &__OUT__)", recv.code), &result_ty)
+            }
+            Builtin::DecimalScale => Frag {
+                prelude,
+                code: format!("lt_decimal_scale({})", recv.code),
+            },
+            Builtin::DecimalAdd => self.checked_result(
+                prelude,
+                &format!("lt_decimal_add({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::DecimalSub => self.checked_result(
+                prelude,
+                &format!("lt_decimal_sub({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::DecimalMul => self.checked_result(
+                prelude,
+                &format!("lt_decimal_mul({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::DecimalDiv => self.checked_result(
+                prelude,
+                &format!("lt_decimal_div({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::DecimalRem => self.checked_result(
+                prelude,
+                &format!("lt_decimal_rem({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::DecimalNeg => self.checked_result(
+                prelude,
+                &format!("lt_decimal_neg({}, &__OUT__, &__ERR__)", recv.code),
+                &result_ty,
+            ),
+            Builtin::DecimalAbs => self.checked_result(
+                prelude,
+                &format!("lt_decimal_abs({}, &__OUT__, &__ERR__)", recv.code),
+                &result_ty,
+            ),
+            Builtin::DecimalRound => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_decimal_round({}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
+                    recv.code, rendered[0], rendered[1]
+                ),
+                &result_ty,
+            ),
+            Builtin::DecimalAddRound => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_decimal_add_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
+                    recv.code, rendered[0], rendered[1], rendered[2]
+                ),
+                &result_ty,
+            ),
+            Builtin::DecimalSubRound => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_decimal_sub_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
+                    recv.code, rendered[0], rendered[1], rendered[2]
+                ),
+                &result_ty,
+            ),
+            Builtin::DecimalMulRound => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_decimal_mul_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
+                    recv.code, rendered[0], rendered[1], rendered[2]
+                ),
+                &result_ty,
+            ),
+            Builtin::DecimalDivRound => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_decimal_div_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
+                    recv.code, rendered[0], rendered[1], rendered[2]
+                ),
+                &result_ty,
+            ),
+            Builtin::IntAdd => self.checked_result(
+                prelude,
+                &format!("lt_int_add({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::IntSub => self.checked_result(
+                prelude,
+                &format!("lt_int_sub({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::IntMul => self.checked_result(
+                prelude,
+                &format!("lt_int_mul({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::IntDiv => self.checked_result(
+                prelude,
+                &format!("lt_int_div({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::IntRem => self.checked_result(
+                prelude,
+                &format!("lt_int_rem({}, {}, &__OUT__, &__ERR__)", recv.code, rendered[0]),
+                &result_ty,
+            ),
+            Builtin::IntNeg => self.checked_result(
+                prelude,
+                &format!("lt_int_neg({}, &__OUT__, &__ERR__)", recv.code),
+                &result_ty,
+            ),
             Builtin::StrParseInt => {
                 let option = self.type_ref(&result_ty);
                 let out = self.temp("parsed");
@@ -2849,6 +3012,7 @@ impl<'a> Ctx<'a> {
                     Ty::Int | Ty::Bool => format!("({left} == {right})"),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
+                    Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
                         format!("LtEq_{mangle}({left}, {right})")
@@ -2879,6 +3043,15 @@ impl<'a> Ctx<'a> {
                     };
                     return format!("(lt_bytes_cmp({left}, {right}) {symbol} 0)");
                 }
+                if matches!(ty, Ty::Decimal) {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!("(lt_decimal_cmp({left}, {right}) {symbol} 0)");
+                }
                 let symbol = match op {
                     BinOp::Lt => "<",
                     BinOp::Le => "<=",
@@ -2907,9 +3080,11 @@ impl<'a> Ctx<'a> {
         let pad = "    ".repeat(level);
         match &ty {
             Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
+            Ty::Decimal => lines.push(format!(
+                "{pad}if (!lt_decimal_valid({expr})) lt_panic(\"invalid Decimal\");"
+            )),
             Ty::Bytes
             | Ty::Int
-            | Ty::Decimal
             | Ty::Bool
             | Ty::Unit
             | Ty::Fn(_, _)

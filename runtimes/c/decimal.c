@@ -1136,3 +1136,66 @@ int lt_decimal_cmp(lt_decimal a, lt_decimal b) {
 bool lt_decimal_eq(lt_decimal a, lt_decimal b) {
     return lt_decimal_cmp(a, b) == 0;
 }
+
+/* --- checked Int arithmetic --------------------------------------------- */
+
+static bool lt_int_from_decimal(lt_decimal d, int64_t *out, lt_num_error *err) {
+    if (!lt_decimal_to_i64(d, out)) {
+        if (err != NULL) *err = LT_NUM_OVERFLOW;
+        return false;
+    }
+    return true;
+}
+
+bool lt_int_add(int64_t a, int64_t b, int64_t *out, lt_num_error *err) {
+    lt_decimal d;
+    if (!lt_decimal_add(lt_decimal_from_i64(a), lt_decimal_from_i64(b), &d, err)) return false;
+    return lt_int_from_decimal(d, out, err);
+}
+
+bool lt_int_sub(int64_t a, int64_t b, int64_t *out, lt_num_error *err) {
+    lt_decimal d;
+    if (!lt_decimal_sub(lt_decimal_from_i64(a), lt_decimal_from_i64(b), &d, err)) return false;
+    return lt_int_from_decimal(d, out, err);
+}
+
+bool lt_int_mul(int64_t a, int64_t b, int64_t *out, lt_num_error *err) {
+    lt_decimal d;
+    if (!lt_decimal_mul(lt_decimal_from_i64(a), lt_decimal_from_i64(b), &d, err)) return false;
+    return lt_int_from_decimal(d, out, err);
+}
+
+bool lt_int_div(int64_t a, int64_t b, int64_t *out, lt_num_error *err) {
+    if (b == 0) {
+        if (err != NULL) *err = LT_NUM_DIVISION_BY_ZERO;
+        return false;
+    }
+    if (a == INT64_MIN && b == -1) {
+        if (err != NULL) *err = LT_NUM_OVERFLOW;
+        return false;
+    }
+    *out = a / b;
+    return true;
+}
+
+bool lt_int_rem(int64_t a, int64_t b, int64_t *out, lt_num_error *err) {
+    if (b == 0) {
+        if (err != NULL) *err = LT_NUM_DIVISION_BY_ZERO;
+        return false;
+    }
+    if (a == INT64_MIN && b == -1) {
+        *out = 0;
+        return true;
+    }
+    *out = a % b;
+    return true;
+}
+
+bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err) {
+    if (a == INT64_MIN) {
+        if (err != NULL) *err = LT_NUM_OVERFLOW;
+        return false;
+    }
+    *out = -a;
+    return true;
+}
