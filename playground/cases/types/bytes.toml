@@ -1,0 +1,5 @@
+title = "Bytes: immutable byte sequences"
+feature = "types/bytes"
+why = "Bytes stores arbitrary bytes without a text encoding; bytes.* reads UTF-8 in and validates text out, and Display is Bytes(1, 2)."
+try = "Change the slice bounds in sliced_text and watch an invalid UTF-8 prefix return invalid."
+docs = "/docs/stdlib#bytes"

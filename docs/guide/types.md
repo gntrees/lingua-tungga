@@ -6,7 +6,8 @@
 |---|---|
 | `Int` | 64-bit signed, two's complement, wrapping overflow. The only numeric type. |
 | `Bool` | `true` or `false`. |
-| `Str` | Immutable Unicode text. Length and indexing count code points, not bytes or grapheme clusters. |
+| `Str` | Immutable UTF-8 Unicode text, without U+0000. Length and indexing count code points, not bytes or grapheme clusters. Canonical utilities use `str.*` (`str.len(s)`, `str.slice(s, 0, 2)`); receiver sugar `s.len()` is equivalent. |
+| `Bytes` | Immutable byte sequence with no literal syntax. Canonical utilities use `bytes.*` (`bytes.from_str(s)`, `bytes.len(b)`, `bytes.slice(b, 0, 2)`, `bytes.concat(a, b)`); `Bytes` displays as `Bytes(1, 2)` and compares by unsigned byte order. |
 
 ## Numbers
 
@@ -57,7 +58,7 @@ let grid: Int[2][2] = [[1, 2], [3, 4]]
 - `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an
   index, or a `List` when the length is dynamic.
 - `Eq`, `Ord`, and `Display` are structural; arrays display as `Array(1, 2)`.
-- In an `api` position the array is a plain host array and stays runtime-free.
+- In an `api` position the array is a plain host array where the target supports it.
 
 ## Structs and enums
 
@@ -112,7 +113,7 @@ Function types are written `fn(A, B) -> R`. A lambda is `fn(x: Int) => x + 1`; p
 - A function value can live in a local, parameter, return value, or package binding, and is called as `f(x)`.
 - Closures cannot be stored in struct fields, enum payloads, or collections.
 - In an `api` position, `fn(A, B) -> R` is a **thin C function pointer** instead: no captured
-  environment, `ApiTy` parameters and result, and a plain host function pointer across the
+  environment, valid `api` parameters and result, and a plain host function pointer across the
   contract boundary. It may appear in an `api struct` field, an `api enum` payload, an array,
   `Option`, `Result`, or an `api fn` signature. Only a top-level `api fn` can be used as its
   value; a lambda is rejected.

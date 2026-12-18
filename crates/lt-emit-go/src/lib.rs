@@ -6,7 +6,17 @@ use std::path::PathBuf;
 
 use lt_ir::IrProgram;
 
-pub const RUNTIME: &str = include_str!("../../../runtimes/go/runtime.go");
+pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/go/core.go");
+pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/go/option.go");
+pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/go/result.go");
+pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/go/list.go");
+pub const RUNTIME_SET: &str = include_str!("../../../runtimes/go/set.go");
+pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/go/map.go");
+pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/go/dict.go");
+pub const RUNTIME_STR: &str = include_str!("../../../runtimes/go/str.go");
+pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/go/bytes.go");
+pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/go/json.go");
+pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/go/expect.go");
 
 #[derive(Debug, Clone)]
 pub struct EmittedFile {
@@ -23,14 +33,92 @@ fn module_base(name: &str) -> &str {
 }
 
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
+    let d = lt_ir::used_domains(program);
+    let skip_prelude = !lt_ir::prelude_is_referenced(program);
+    let mut selected = std::collections::HashSet::new();
+    selected.insert("core");
+    if d.option || d.list || d.set || d.map || d.dict || d.str_ || d.json || d.bytes {
+        selected.insert("option");
+    }
+    if d.result || d.json {
+        selected.insert("result");
+    }
+    if d.list || d.set || d.map || d.dict || d.str_ || d.json || d.ord {
+        selected.insert("list");
+    }
+    if d.set {
+        selected.insert("set");
+    }
+    if d.map {
+        selected.insert("map");
+    }
+    if d.dict || d.json {
+        selected.insert("dict");
+        selected.insert("map");
+    }
+    if d.str_ {
+        selected.insert("str");
+    }
+    if d.bytes {
+        selected.insert("bytes");
+    }
+    if d.json {
+        selected.insert("json");
+    }
+    if d.expect {
+        selected.insert("expect");
+    }
+    if !skip_prelude {
+        // The prelude module emits Value/Pair/Entry and references List/Dict.
+        selected.insert("list");
+        selected.insert("dict");
+        selected.insert("option");
+    }
+    // Transitive closure over Go runtime file dependencies.
+    loop {
+        let before = selected.len();
+        if selected.contains("list") || selected.contains("bytes") || selected.contains("str") {
+            selected.insert("option");
+        }
+        if selected.contains("set")
+            || selected.contains("map")
+            || selected.contains("dict")
+            || selected.contains("str")
+            || selected.contains("json")
+        {
+            selected.insert("list");
+            selected.insert("option");
+        }
+        if selected.contains("json") {
+            selected.insert("result");
+            selected.insert("dict");
+            selected.insert("list");
+            selected.insert("option");
+        }
+        if selected.contains("dict") {
+            selected.insert("map");
+        }
+        if selected.len() == before {
+            break;
+        }
+    }
+    let modules = [
+        ("core", RUNTIME_CORE),
+        ("option", RUNTIME_OPTION),
+        ("result", RUNTIME_RESULT),
+        ("list", RUNTIME_LIST),
+        ("set", RUNTIME_SET),
+        ("map", RUNTIME_MAP),
+        ("dict", RUNTIME_DICT),
+        ("str", RUNTIME_STR),
+        ("bytes", RUNTIME_BYTES),
+        ("json", RUNTIME_JSON),
+        ("expect", RUNTIME_EXPECT),
+    ];
     let mut files = vec![
         EmittedFile {
             path: PathBuf::from("go.mod"),
             contents: "module linguatungga\n\ngo 1.22\n".to_string(),
-        },
-        EmittedFile {
-            path: PathBuf::from("lt/runtime.go"),
-            contents: RUNTIME.to_string(),
         },
         EmittedFile {
             path: PathBuf::from("gen/contract/contract.go"),
@@ -38,9 +126,15 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
                 .to_string(),
         },
     ];
+    for (name, source) in modules {
+        if selected.contains(name) {
+            files.push(EmittedFile {
+                path: PathBuf::from(format!("lt/{name}.go")),
+                contents: source.to_string(),
+            });
+        }
+    }
 
-    let skip_prelude =
-        !lt_ir::prelude_is_referenced(program) && !go::api_references_prelude(program);
     for module in &program.modules {
         if skip_prelude && module.is_root && module.name == "value" {
             continue;

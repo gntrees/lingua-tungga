@@ -516,7 +516,12 @@ export default function Playground(props: { embedded?: boolean } = {}) {
 
   function outputRank(file: CompiledFile) {
     if (isUsage(file.path)) return 0;
-    if (/(?:^|\/)(?:_lingua_rt|lt_runtime|runtime)\.(?:ts|py|go|c|h)$/.test(file.path)) return 3;
+    if (
+      /(?:^|\/)(?:_lingua_rt|lt_runtime|lt)\//.test(file.path) ||
+      /(?:^|\/)(?:lt_runtime\.c|lt_[a-z]+\.(?:h|c)|runtime\.(?:ts|py|go))$/.test(file.path)
+    ) {
+      return 3;
+    }
     if (/(?:^|\/)(?:src|gen)\//.test(file.path) && /\.(?:ts|py|go|c|h|rs)$/.test(file.path)) {
       return /(?:^|\/)__init__\.py$/.test(file.path) || file.contents.trim() === "" ? 4 : 1;
     }
@@ -901,7 +906,7 @@ export default function Playground(props: { embedded?: boolean } = {}) {
             )}
           </For>
           <Show when={corpus()!.stale}>
-            <Badge variant="destructive">evidence stale — run scripts/playground.sh</Badge>
+            <Badge variant="destructive">evidence stale — run ./scripts/playground.sh --refresh</Badge>
           </Show>
         </div>
       </Show>
@@ -1170,8 +1175,8 @@ export default function Playground(props: { embedded?: boolean } = {}) {
                       when={recordedStdout().length > 0}
                       fallback={
                         <p class="mt-2 text-xs text-muted-foreground">
-                          No recorded stdout for this target; recorded output covers
-                          TypeScript, Python, and Go.
+                          No recorded stdout for this target. Run ./scripts/playground.sh --refresh
+                          to record all five targets.
                         </p>
                       }
                     >

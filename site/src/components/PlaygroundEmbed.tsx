@@ -45,7 +45,7 @@ function PlaygroundPreview(props: { embedded?: boolean }) {
   }
 
   test "answers" {
-    expect.eq(answer(), 48)
+    expect.eq(answer(), 42)
   }
 }`}</code>
             </pre>

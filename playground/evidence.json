@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-16T08:40:28Z",
+  "generated_at": "2026-12-18T03:42:59Z",
   "git": {
-    "commit": "fd33f54",
+    "commit": "9278213",
     "dirty": true
   },
   "tools": {
@@ -15,38 +15,38 @@
   "targets": {
     "ts": {
       "suite": "vitest",
-      "cases": 85,
-      "passed": 85,
-      "conformance": 130,
-      "conformance_passed": 130
+      "cases": 89,
+      "passed": 89,
+      "conformance": 152,
+      "conformance_passed": 152
     },
     "py": {
       "suite": "pytest+mypy",
-      "cases": 85,
-      "passed": 85,
-      "conformance": 130,
-      "conformance_passed": 130
+      "cases": 89,
+      "passed": 89,
+      "conformance": 152,
+      "conformance_passed": 152
     },
     "go": {
       "suite": "go test+vet",
-      "cases": 85,
-      "passed": 85,
-      "conformance": 130,
-      "conformance_passed": 130
+      "cases": 89,
+      "passed": 89,
+      "conformance": 152,
+      "conformance_passed": 152
     },
     "c": {
       "suite": "cc+run usage",
-      "cases": 85,
-      "passed": 85,
-      "conformance": 130,
-      "conformance_passed": 130
+      "cases": 89,
+      "passed": 89,
+      "conformance": 152,
+      "conformance_passed": 152
     },
     "rs": {
       "suite": "cargo run --example",
-      "cases": 85,
-      "passed": 85,
-      "conformance": 130,
-      "conformance_passed": 130
+      "cases": 89,
+      "passed": 89,
+      "conformance": 152,
+      "conformance_passed": 152
     }
   },
   "case_targets": [
@@ -57,6 +57,13 @@
     "rs"
   ],
   "cases": {
+    "api/collections": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
     "api/fixed_array": {
       "ts": true,
       "py": true,
@@ -295,6 +302,13 @@
       "c": true,
       "rs": true
     },
+    "enums/to_string": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
     "functions/capture": {
       "ts": true,
       "py": true,
@@ -512,6 +526,13 @@
       "c": true,
       "rs": true
     },
+    "stdlib/canonical": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
     "strings/indent": {
       "ts": true,
       "py": true,
@@ -597,6 +618,13 @@
       "rs": true
     },
     "types/bool": {
+      "ts": true,
+      "py": true,
+      "go": true,
+      "c": true,
+      "rs": true
+    },
+    "types/bytes": {
       "ts": true,
       "py": true,
       "go": true,

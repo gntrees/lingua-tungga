@@ -1,0 +1,538 @@
+// Package lt is the Lingua Tungga runtime (core).
+package lt
+
+import (
+	"fmt"
+	"reflect"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// --- Variant: enums, Option and Result -------------------------------------
+
+type Variant struct {
+	Tag   string
+	Order int
+	// Type is the enum that declared Tag; empty for Option and Result, whose
+	// names are fixed. Package disambiguates same-named enums across packages.
+	Type    string
+	Package string
+	Values  []any
+}
+
+type Cmper interface {
+	LtCmp(any) int
+}
+
+// LtDisplay renders the variant structurally: the value carries no renderer,
+// only the name of the enum that owns it, so one implementation covers every
+// enum.
+func (v Variant) String() string { return v.LtDisplay() }
+
+var displayOverrides = map[string]func(Variant) string{}
+
+// RegisterDisplay installs a user `to_string` override for an enum type.
+func RegisterDisplay(packageName string, typeName string, fn func(Variant) string) {
+	displayOverrides[packageName+"."+typeName] = fn
+}
+
+func (v Variant) LtDisplay() string {
+	if v.Type != "" {
+		if fn, ok := displayOverrides[v.Package+"."+v.Type]; ok {
+			return fn(v)
+		}
+	}
+	head := v.Tag
+	switch {
+	case v.Type != "":
+		head = v.Type + "." + v.Tag
+	default:
+		if name, ok := builtinVariant[v.Tag]; ok {
+			head = name
+		}
+	}
+	if len(v.Values) == 0 {
+		return head
+	}
+	parts := make([]string, len(v.Values))
+	for index, value := range v.Values {
+		parts[index] = Disp(value)
+	}
+	return head + "(" + strings.Join(parts, ", ") + ")"
+}
+
+var builtinVariant = map[string]string{
+	"some": "Some",
+	"none": "None",
+	"ok":   "Ok",
+	"err":  "Err",
+}
+
+func (v Variant) LtEq(other any) bool {
+	o, ok := other.(Variant)
+	if !ok || o.Tag != v.Tag || len(o.Values) != len(v.Values) {
+		return false
+	}
+	for index := range v.Values {
+		if !Eq(v.Values[index], o.Values[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+type Eqer interface {
+	LtEq(any) bool
+}
+
+type Displayer interface {
+	LtDisplay() string
+}
+
+func bytesDisplay(value []byte) string {
+	parts := make([]string, len(value))
+	for index, byte := range value {
+		parts[index] = strconv.Itoa(int(byte))
+	}
+	return "Bytes(" + strings.Join(parts, ", ") + ")"
+}
+
+func bytesEq(left []byte, right []byte) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
+func bytesCmp(left []byte, right []byte) int {
+	limit := len(left)
+	if len(right) < limit {
+		limit = len(right)
+	}
+	for index := 0; index < limit; index++ {
+		if left[index] != right[index] {
+			if left[index] < right[index] {
+				return -1
+			}
+			return 1
+		}
+	}
+	return compareOrdered(len(left) < len(right), len(left) > len(right))
+}
+
+func Eq(a, b any) bool {
+	if left, ok := a.([]byte); ok {
+		right, ok := b.([]byte)
+		return ok && bytesEq(left, right)
+	}
+	if _, ok := b.([]byte); ok {
+		return false
+	}
+	if left, ok := a.(Eqer); ok {
+		return left.LtEq(b)
+	}
+	if right, ok := b.(Eqer); ok {
+		return right.LtEq(a)
+	}
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	left, right := reflect.ValueOf(a), reflect.ValueOf(b)
+	if left.Kind() != right.Kind() {
+		return false
+	}
+	switch left.Kind() {
+	case reflect.Array:
+		return eqArray(left, right)
+	case reflect.Slice:
+		return eqSlice(left, right)
+	case reflect.Map:
+		return eqMap(left, right)
+	}
+	if left.Type() != right.Type() {
+		return false
+	}
+	return left.Interface() == right.Interface()
+}
+
+func eqArray(a, b reflect.Value) bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	for index := 0; index < a.Len(); index++ {
+		if !Eq(a.Index(index).Interface(), b.Index(index).Interface()) {
+			return false
+		}
+	}
+	return true
+}
+
+func eqSlice(a, b reflect.Value) bool {
+	if a.Len() != b.Len() {
+		return false
+	}
+	for index := 0; index < a.Len(); index++ {
+		if !Eq(a.Index(index).Interface(), b.Index(index).Interface()) {
+			return false
+		}
+	}
+	return true
+}
+
+func eqMap(a, b reflect.Value) bool {
+	if a.Type() != b.Type() || a.Len() != b.Len() {
+		return false
+	}
+	for _, key := range a.MapKeys() {
+		value := b.MapIndex(key)
+		if !value.IsValid() || !Eq(a.MapIndex(key).Interface(), value.Interface()) {
+			return false
+		}
+	}
+	return true
+}
+
+func isSetMap(t reflect.Type) bool {
+	return t.Kind() == reflect.Map &&
+		t.Elem().Kind() == reflect.Struct &&
+		t.Elem().NumField() == 0 &&
+		t.Elem().Name() == ""
+}
+
+func Print(value any) {
+	fmt.Println(Disp(value))
+}
+
+func Disp(value any) string {
+	if value == nil {
+		return "None"
+	}
+	if bytes, ok := value.([]byte); ok {
+		return bytesDisplay(bytes)
+	}
+	if displayer, ok := value.(Displayer); ok {
+		return displayer.LtDisplay()
+	}
+	switch v := value.(type) {
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case string:
+		return v
+	}
+	reflected := reflect.ValueOf(value)
+	switch reflected.Kind() {
+	case reflect.Array:
+		parts := make([]string, reflected.Len())
+		for index := 0; index < reflected.Len(); index++ {
+			parts[index] = Disp(reflected.Index(index).Interface())
+		}
+		return "Array(" + strings.Join(parts, ", ") + ")"
+	case reflect.Slice:
+		parts := make([]string, reflected.Len())
+		for index := 0; index < reflected.Len(); index++ {
+			parts[index] = Disp(reflected.Index(index).Interface())
+		}
+		return "List(" + strings.Join(parts, ", ") + ")"
+	case reflect.Map:
+		keys := sortedMapKeys(reflected)
+		parts := make([]string, len(keys))
+		if isSetMap(reflected.Type()) {
+			for index, key := range keys {
+				parts[index] = Disp(key)
+			}
+			return "Set(" + strings.Join(parts, ", ") + ")"
+		}
+		for index, key := range keys {
+			parts[index] = Disp(key) + ": " + Disp(reflected.MapIndex(reflect.ValueOf(key)).Interface())
+		}
+		return "Map(" + strings.Join(parts, ", ") + ")"
+	}
+	return fmt.Sprint(value)
+}
+
+func sortedMapKeys(value reflect.Value) []any {
+	keys := make([]any, 0, value.Len())
+	for _, key := range value.MapKeys() {
+		keys = append(keys, key.Interface())
+	}
+	sort.SliceStable(keys, func(left, right int) bool {
+		return Cmp(keys[left], keys[right]) < 0
+	})
+	return keys
+}
+
+func cmpArray(a, b reflect.Value) int {
+	limit := a.Len()
+	if b.Len() < limit {
+		limit = b.Len()
+	}
+	for index := 0; index < limit; index++ {
+		if step := Cmp(a.Index(index).Interface(), b.Index(index).Interface()); step != 0 {
+			return step
+		}
+	}
+	return a.Len() - b.Len()
+}
+
+func cmpSlice(a, b reflect.Value) int {
+	limit := a.Len()
+	if b.Len() < limit {
+		limit = b.Len()
+	}
+	for index := 0; index < limit; index++ {
+		if step := Cmp(a.Index(index).Interface(), b.Index(index).Interface()); step != 0 {
+			return step
+		}
+	}
+	return a.Len() - b.Len()
+}
+
+func cmpMap(a, b reflect.Value) int {
+	if a.Type() != b.Type() {
+		return strings.Compare(Disp(a.Interface()), Disp(b.Interface()))
+	}
+	leftKeys := sortedMapKeys(a)
+	rightKeys := sortedMapKeys(b)
+	limit := len(leftKeys)
+	if len(rightKeys) < limit {
+		limit = len(rightKeys)
+	}
+	isSet := isSetMap(a.Type())
+	for index := 0; index < limit; index++ {
+		if step := Cmp(leftKeys[index], rightKeys[index]); step != 0 {
+			return step
+		}
+		if !isSet {
+			leftValue := a.MapIndex(reflect.ValueOf(leftKeys[index])).Interface()
+			rightValue := b.MapIndex(reflect.ValueOf(rightKeys[index])).Interface()
+			if step := Cmp(leftValue, rightValue); step != 0 {
+				return step
+			}
+		}
+	}
+	return len(leftKeys) - len(rightKeys)
+}
+
+func Cmp(a, b any) int {
+	if left, ok := a.(Cmper); ok {
+		return left.LtCmp(b)
+	}
+	if leftBytes, ok := a.([]byte); ok {
+		if rightBytes, ok := b.([]byte); ok {
+			return bytesCmp(leftBytes, rightBytes)
+		}
+	}
+	if left, right := reflect.ValueOf(a), reflect.ValueOf(b); left.IsValid() && right.IsValid() {
+		if left.Kind() == reflect.Array && right.Kind() == reflect.Array {
+			return cmpArray(left, right)
+		}
+		if left.Kind() == reflect.Slice && right.Kind() == reflect.Slice {
+			return cmpSlice(left, right)
+		}
+		if left.Kind() == reflect.Map && right.Kind() == reflect.Map {
+			return cmpMap(left, right)
+		}
+	}
+	if left, ok := a.(Variant); ok {
+		if right, ok := b.(Variant); ok {
+			if left.Order != right.Order {
+				return compareOrdered(left.Order < right.Order, left.Order > right.Order)
+			}
+			limit := len(left.Values)
+			if len(right.Values) < limit {
+				limit = len(right.Values)
+			}
+			for index := 0; index < limit; index++ {
+				if step := Cmp(left.Values[index], right.Values[index]); step != 0 {
+					return step
+				}
+			}
+			return len(left.Values) - len(right.Values)
+		}
+	}
+	switch left := a.(type) {
+	case int64:
+		if right, ok := b.(int64); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case string:
+		if right, ok := b.(string); ok {
+			return strings.Compare(left, right)
+		}
+	case bool:
+		if right, ok := b.(bool); ok {
+			if left == right {
+				return 0
+			}
+			if !left {
+				return -1
+			}
+			return 1
+		}
+	}
+	return strings.Compare(Disp(a), Disp(b))
+}
+
+func compareOrdered(less, greater bool) int {
+	if less {
+		return -1
+	}
+	if greater {
+		return 1
+	}
+	return 0
+}
+
+// Copy deep-copies mutable host containers while preserving opaque pointers.
+func Copy[T any](value T) T {
+	if !reflect.ValueOf(&value).Elem().IsValid() {
+		var zero T
+		return zero
+	}
+	return deepCopy(reflect.ValueOf(value)).Interface().(T)
+}
+
+func deepCopy(value reflect.Value) reflect.Value {
+	if !value.IsValid() {
+		return value
+	}
+	switch value.Kind() {
+	case reflect.Interface:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		copied := deepCopy(value.Elem())
+		out := reflect.New(value.Type()).Elem()
+		out.Set(copied)
+		return out
+	case reflect.Slice:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+		for index := 0; index < value.Len(); index++ {
+			out.Index(index).Set(deepCopy(value.Index(index)))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(value.Type()).Elem()
+		for index := 0; index < value.Len(); index++ {
+			out.Index(index).Set(deepCopy(value.Index(index)))
+		}
+		return out
+	case reflect.Map:
+		if value.IsNil() {
+			return reflect.Zero(value.Type())
+		}
+		out := reflect.MakeMapWithSize(value.Type(), value.Len())
+		iter := value.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(deepCopy(iter.Key()), deepCopy(iter.Value()))
+		}
+		return out
+	case reflect.Ptr:
+		return value
+	case reflect.Struct:
+		out := reflect.New(value.Type()).Elem()
+		for index := 0; index < value.NumField(); index++ {
+			field := out.Field(index)
+			if !field.CanSet() {
+				continue
+			}
+			field.Set(deepCopy(value.Field(index)))
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+// ValidateStr rejects host strings that do not satisfy the LT Str invariant.
+func ValidateStr(value string) {
+	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
+		panic("invalid Str: expected valid UTF-8 without U+0000")
+	}
+}
+
+// ValidateAny validates a value whose generic type parameter is erased at the
+// Go API boundary, mirroring Rust's `T: LtValidate` bound.
+func ValidateAny(value any) {
+	validateAnyValue(reflect.ValueOf(value), make(map[uintptr]bool))
+}
+
+func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
+	if !value.IsValid() {
+		return
+	}
+	switch value.Kind() {
+	case reflect.Interface:
+		if !value.IsNil() {
+			validateAnyValue(value.Elem(), seen)
+		}
+	case reflect.Pointer:
+		if value.IsNil() {
+			return
+		}
+		ptr := value.Pointer()
+		if seen[ptr] {
+			return
+		}
+		seen[ptr] = true
+		validateAnyValue(value.Elem(), seen)
+	case reflect.String:
+		ValidateStr(value.String())
+	case reflect.Slice:
+		if value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8 {
+			return
+		}
+		ptr := value.Pointer()
+		if ptr != 0 {
+			if seen[ptr] {
+				return
+			}
+			seen[ptr] = true
+		}
+		for index := 0; index < value.Len(); index++ {
+			validateAnyValue(value.Index(index), seen)
+		}
+	case reflect.Array:
+		for index := 0; index < value.Len(); index++ {
+			validateAnyValue(value.Index(index), seen)
+		}
+	case reflect.Map:
+		if value.IsNil() {
+			return
+		}
+		ptr := value.Pointer()
+		if ptr != 0 {
+			if seen[ptr] {
+				return
+			}
+			seen[ptr] = true
+		}
+		iter := value.MapRange()
+		for iter.Next() {
+			validateAnyValue(iter.Key(), seen)
+			validateAnyValue(iter.Value(), seen)
+		}
+	case reflect.Struct:
+		for index := 0; index < value.NumField(); index++ {
+			field := value.Field(index)
+			if field.CanInterface() {
+				validateAnyValue(field, seen)
+			}
+		}
+	}
+}

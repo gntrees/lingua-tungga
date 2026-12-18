@@ -2,8 +2,70 @@
 
 ## Unreleased
 
+### Added
+
+- **Native host collections for TypeScript, Python, and Go.** `List<T>` is a
+  readonly native array / `list` / `[]T`; `Dict<V>` is a native `Map` / `dict`
+  in TypeScript/Python and the generated insertion-ordered `lt.Dict[V]`
+  wrapper in Go; primitive-key `Map`/`Set` use native `Map`/`Set`, `dict`/`set`,
+  or `map[K]V`/`map[T]struct{}` with sorted helpers. Composite, unhashable, or
+  non-comparable keys/elements use minimal ordered-entry fallbacks
+  (`lt.LMap`/`lt.LSet`, `_lt.LMap`/`_lt.LSet`, `lt.Map`/`lt.Set`). Display,
+  equality, and ordering keep `List`/array, sorted `Map`/`Set`, and
+  insertion-ordered `Dict` semantics, API boundaries copy mutable collections,
+  and `lt api --target` maps the new representations consistently. Existing
+  `Bytes` and M1-M5 behavior are unchanged.
+- **Canonical type-scoped stdlib calls.** `str.len(s)`, `list.map(xs, f)`,
+  `map.get(m, k)`, `dict.get(d, k)`, `set.*`, `array.len/get`, `option.*`,
+  `result.*`, `display.to_string(v)`, and `ord.cmp` are accepted alongside
+  receiver sugar, which lowers to the same builtin.
+- **`Bytes` builtin primitive and `bytes.*` namespace.** Immutable byte
+  sequences with no literal syntax and no UTF-8/NUL invariant; native
+  representations are `Vec<u8>` in Rust, `bytes` in Python, `Uint8Array` in
+  TypeScript, `[]byte` in Go, and `lt_bytes` in C (`lt_bytes.{h,c}` emitted
+  selectively). Calls: `bytes.empty`, `bytes.from_str`, `bytes.to_str`,
+  `bytes.len`, `bytes.get`, `bytes.slice`, `bytes.concat`, with receiver sugar
+  where applicable. Structural `Eq`/`Ord` compare unsigned bytes, `Display` is
+  `Bytes(1, 2)` (`Bytes()` empty), and `Bytes` is accepted in `api`
+  parameters, fields, payloads, and returns. `Bytes` and `bytes` are reserved
+  type/namespace names; `Bytes` is not JSON data and cannot contain functions.
+- **Pseudo-package names are reserved** (`str`, `list`, `map`, `dict`, `set`,
+  `array`, `option`, `result`, `display`, `ord`, `json`, `expect`, `bytes`, `value`).
+- **Native `api` for Rust and Go.** Rust `api` items are ordinary native Rust
+  items inside package modules (`String`/`Vec`/`BTreeMap`/`BTreeSet`/`Option`/
+  `Result`); the C header, `LtStr`, and `staticlib` ABI are removed from default
+  Rust output. Go `api` and non-`api` now share one representation; the old
+  `Impl`/`LtTo*`/`LtFrom*` dual shape is removed.
+- **C `Str` is native `const char *`** (UTF-8, NUL-terminated); generated C uses
+  ordinary string literals and no longer emits `LT_STR` or `lt_str` structs.
+- **`api` accepts collections and generics** (explicit `api` type closure
+  remains; recursive `api` graphs are still rejected).
+- **`Str` forbids U+0000 globally**: lexer rejects `\u{0}`, all five runtimes
+  reject JSON `\u0000` in `json.parse`.
+- **`api` boundary validation**: generated `api` entry points trap on host
+  `Str` values carrying U+0000 or invalid UTF-8/lone surrogates; C
+  `Option<Str>` uses the null niche (`NULL` = `None`).
+
+### Changed
+
+- **Runtime output is split per domain and emitted selectively** (TypeScript
+  `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C per-domain headers with
+  `lt_runtime.c` with selective `lt_bytes.{h,c}`, Rust inline `lt::*` modules);
+  only used domains plus core are emitted.
+- **`lt api --target <ts|py|go|c|rs>`** emits per-target mapped names/types;
+  default remains the canonical semantic manifest.
+- **Dead C-ABI helper code removed** from the Rust and Go emitters; the blanket
+  `#![allow(dead_code)]` suppressions are gone.
+
 ### Fixed
 
+- **Enum `to_string` overrides now win for Display.** A receiver `to_string`
+  declared for an enum is honored by `display.to_string`, `${…}` interpolation,
+  and derived display in all five targets.
+- **Nested `api` strings are validated recursively** across `Option`, `Result`,
+  collections, arrays, structs, and enums; opaque `handle` leaves are skipped.
+- **`json.parse` rejects unpaired surrogate escapes** consistently in all five
+  runtimes instead of emitting invalid `Str` values or diverging.
 - **Stale playground hints point at `./scripts/playground.sh --refresh`.**
   `lt playground` and the stale-evidence error no longer tell the reader to run
   the script bare, which now verifies read-only and exits non-zero.

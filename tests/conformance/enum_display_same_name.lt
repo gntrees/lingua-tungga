@@ -1,0 +1,36 @@
+package enum_override_a {
+  export enum Color {
+    Red
+    Blue
+  }
+
+  fn to_string(color: Color) -> Str {
+    match color {
+      Color.Red => "a-red!"
+      Color.Blue => "a-blue!"
+    }
+  }
+
+  export fn label_a() -> Str {
+    `${Color.Red}`
+  }
+
+  test "override wins for enum_override_a" {
+    expect.eq(label_a(), "a-red!")
+  }
+}
+
+package enum_override_b {
+  export enum Color {
+    Red
+    Blue
+  }
+
+  export fn label_b() -> Str {
+    `${Color.Red}`
+  }
+
+  test "same-named enum in another package keeps structural display" {
+    expect.eq(label_b(), "Color.Red")
+  }
+}

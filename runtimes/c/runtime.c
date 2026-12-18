@@ -78,76 +78,95 @@ static size_t lt_utf8_width(unsigned char lead) {
     return 1;
 }
 
-static size_t lt_utf8_offset(lt_str value, size_t index) {
+static size_t lt_utf8_offset(const char *value, size_t bytes, size_t index) {
     size_t offset = 0;
     size_t count = 0;
-    while (offset < value.bytes && count < index) {
-        offset += lt_utf8_width((unsigned char)value.ptr[offset]);
+    while (offset < bytes && count < index) {
+        offset += lt_utf8_width((unsigned char)value[offset]);
         count++;
     }
-    if (offset > value.bytes) offset = value.bytes;
+    if (offset > bytes) offset = bytes;
     return offset;
 }
 
 lt_str lt_str_lit(const char *ptr, size_t bytes) {
-    lt_str value = {ptr, bytes};
-    return value;
+    (void)bytes;
+    return ptr == NULL ? "" : ptr;
 }
 
 lt_str lt_str_cstr(const char *ptr) {
-    lt_str value = {ptr, ptr == NULL ? 0 : strlen(ptr)};
-    return value;
+    return ptr == NULL ? "" : ptr;
 }
 
 size_t lt_str_len(lt_str value) {
+    if (value == NULL) return 0;
+    size_t bytes = strlen(value);
     size_t count = 0;
     size_t offset = 0;
-    while (offset < value.bytes) {
-        offset += lt_utf8_width((unsigned char)value.ptr[offset]);
+    while (offset < bytes) {
+        size_t width = lt_utf8_width((unsigned char)value[offset]);
+        if (width > bytes - offset) width = bytes - offset;
+        offset += width;
         count++;
     }
     return count;
 }
 
+static lt_str lt_str_copy_range(const char *value, size_t start, size_t len) {
+    char *data = (char *)lt_alloc(len + 1);
+    if (len > 0) memcpy(data, value + start, len);
+    data[len] = '\0';
+    return data;
+}
+
 lt_str lt_str_slice(lt_str value, int64_t start, int64_t end) {
     int64_t chars = (int64_t)lt_str_len(value);
-    // A negative index counts from the end, as the managed targets do.
     if (start < 0) start += chars;
     if (end < 0) end += chars;
     if (start < 0) start = 0;
     if (end > chars) end = chars;
     if (end < 0) end = 0;
     if (start > end) start = end;
-    size_t from = lt_utf8_offset(value, (size_t)start);
-    size_t to = lt_utf8_offset(value, (size_t)end);
-    lt_str out = {value.ptr + from, to - from};
-    return out;
+    size_t bytes = value == NULL ? 0 : strlen(value);
+    size_t from = lt_utf8_offset(value == NULL ? "" : value, bytes, (size_t)start);
+    size_t to = lt_utf8_offset(value == NULL ? "" : value, bytes, (size_t)end);
+    if (to == bytes) return value + from;
+    return lt_str_copy_range(value == NULL ? "" : value, from, to - from);
 }
 
 int lt_str_cmp(lt_str left, lt_str right) {
-    size_t limit = left.bytes < right.bytes ? left.bytes : right.bytes;
-    int step = memcmp(left.ptr, right.ptr, limit);
+    if (left == NULL) left = "";
+    if (right == NULL) right = "";
+    size_t lb = strlen(left);
+    size_t rb = strlen(right);
+    size_t limit = lb < rb ? lb : rb;
+    int step = limit == 0 ? 0 : memcmp(left, right, limit);
     if (step != 0) return step < 0 ? -1 : 1;
-    if (left.bytes == right.bytes) return 0;
-    return left.bytes < right.bytes ? -1 : 1;
+    if (lb == rb) return 0;
+    return lb < rb ? -1 : 1;
 }
 
 bool lt_str_eq(lt_str left, lt_str right) {
-    return left.bytes == right.bytes && memcmp(left.ptr, right.ptr, left.bytes) == 0;
+    if (left == NULL) left = "";
+    if (right == NULL) right = "";
+    return strcmp(left, right) == 0;
 }
 
 lt_str lt_str_concat(lt_str left, lt_str right) {
-    char *data = (char *)lt_alloc(left.bytes + right.bytes + 1);
-    memcpy(data, left.ptr, left.bytes);
-    memcpy(data + left.bytes, right.ptr, right.bytes);
-    data[left.bytes + right.bytes] = '\0';
-    lt_str out = {data, left.bytes + right.bytes};
-    return out;
+    if (left == NULL) left = "";
+    if (right == NULL) right = "";
+    size_t lb = strlen(left);
+    size_t rb = strlen(right);
+    char *data = (char *)lt_alloc(lb + rb + 1);
+    memcpy(data, left, lb);
+    memcpy(data + lb, right, rb);
+    data[lb + rb] = '\0';
+    return data;
 }
 
 lt_str lt_str_from_buf(char *ptr, size_t bytes) {
-    lt_str out = {ptr, bytes};
-    return out;
+    (void)bytes;
+    return ptr == NULL ? "" : ptr;
 }
 
 /* --- builder ----------------------------------------------------------- */
@@ -169,11 +188,17 @@ static void lt_buf_reserve(lt_buf *buf, size_t extra) {
     buf->cap = cap;
 }
 
-void lt_buf_str(lt_buf *buf, lt_str value) {
-    lt_buf_reserve(buf, value.bytes);
-    memcpy(buf->data + buf->len, value.ptr, value.bytes);
-    buf->len += value.bytes;
+static void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes) {
+    if (bytes == 0) return;
+    lt_buf_reserve(buf, bytes);
+    memcpy(buf->data + buf->len, data, bytes);
+    buf->len += bytes;
     buf->data[buf->len] = '\0';
+}
+
+void lt_buf_str(lt_buf *buf, lt_str value) {
+    if (value == NULL) return;
+    lt_buf_bytes(buf, value, strlen(value));
 }
 
 void lt_buf_cstr(lt_buf *buf, const char *value) {
@@ -221,8 +246,7 @@ void lt_buf_bool(lt_buf *buf, bool value) {
 lt_str lt_buf_finish(lt_buf *buf) {
     lt_buf_reserve(buf, 0);
     buf->data[buf->len] = '\0';
-    lt_str out = {buf->data, buf->len};
-    return out;
+    return buf->data;
 }
 
 /* --- display ----------------------------------------------------------- */
@@ -233,8 +257,7 @@ lt_str lt_disp_i64(int64_t value) {
     size_t len = strlen(text);
     char *data = (char *)lt_alloc(len + 1);
     memcpy(data, text, len + 1);
-    lt_str out = {data, len};
-    return out;
+    return data;
 }
 
 lt_str lt_disp_bool(bool value) {
@@ -250,10 +273,33 @@ lt_str lt_disp_unit(void) {
 }
 
 void lt_print(lt_str text) {
-    if (text.bytes > 0) {
-        fwrite(text.ptr, 1, text.bytes, stdout);
-    }
+    if (text == NULL) text = "";
+    fputs(text, stdout);
     fputc('\n', stdout);
+}
+
+void lt_validate_str(const char *value) {
+    if (value == NULL) lt_panic("Str is NULL");
+    const unsigned char *p = (const unsigned char *)value;
+    while (*p != 0) {
+        unsigned char lead = *p++;
+        if (lead < 0x80) continue;
+        int need = 0;
+        uint32_t cp = 0;
+        uint32_t min = 0;
+        if ((lead & 0xE0) == 0xC0) { need = 1; cp = lead & 0x1F; min = 0x80; }
+        else if ((lead & 0xF0) == 0xE0) { need = 2; cp = lead & 0x0F; min = 0x800; }
+        else if ((lead & 0xF8) == 0xF0) { need = 3; cp = lead & 0x07; min = 0x10000; }
+        else lt_panic("Str is not valid UTF-8");
+        for (int i = 0; i < need; i++) {
+            if ((p[i] & 0xC0) != 0x80) lt_panic("Str is not valid UTF-8");
+            cp = (cp << 6) | (uint32_t)(p[i] & 0x3F);
+        }
+        p += need;
+        if (cp < min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            lt_panic("Str is not valid UTF-8");
+        }
+    }
 }
 
 /* --- Int --------------------------------------------------------------- */
@@ -289,66 +335,78 @@ int64_t lt_ineg(int64_t value) {
 /* --- Str stdlib -------------------------------------------------------- */
 
 lt_str lt_str_trim(lt_str value) {
+    if (value == NULL) value = "";
+    size_t bytes = strlen(value);
     size_t start = 0;
-    size_t end = value.bytes;
-    while (start < end && (unsigned char)value.ptr[start] <= ' ') start++;
-    while (end > start && (unsigned char)value.ptr[end - 1] <= ' ') end--;
-    lt_str out = {value.ptr + start, end - start};
-    return out;
+    size_t end = bytes;
+    while (start < end && (unsigned char)value[start] <= ' ') start++;
+    while (end > start && (unsigned char)value[end - 1] <= ' ') end--;
+    if (end == bytes) return value + start;
+    return lt_str_copy_range(value, start, end - start);
 }
 
 lt_str lt_str_lower(lt_str value) {
-    char *data = (char *)lt_alloc(value.bytes + 1);
-    for (size_t index = 0; index < value.bytes; index++) {
-        unsigned char byte = (unsigned char)value.ptr[index];
+    if (value == NULL) value = "";
+    size_t bytes = strlen(value);
+    char *data = (char *)lt_alloc(bytes + 1);
+    for (size_t index = 0; index < bytes; index++) {
+        unsigned char byte = (unsigned char)value[index];
         data[index] = (byte >= 'A' && byte <= 'Z') ? (char)(byte + 32) : (char)byte;
     }
-    data[value.bytes] = '\0';
-    lt_str out = {data, value.bytes};
-    return out;
+    data[bytes] = '\0';
+    return data;
 }
 
 lt_str lt_str_upper(lt_str value) {
-    char *data = (char *)lt_alloc(value.bytes + 1);
-    for (size_t index = 0; index < value.bytes; index++) {
-        unsigned char byte = (unsigned char)value.ptr[index];
+    if (value == NULL) value = "";
+    size_t bytes = strlen(value);
+    char *data = (char *)lt_alloc(bytes + 1);
+    for (size_t index = 0; index < bytes; index++) {
+        unsigned char byte = (unsigned char)value[index];
         data[index] = (byte >= 'a' && byte <= 'z') ? (char)(byte - 32) : (char)byte;
     }
-    data[value.bytes] = '\0';
-    lt_str out = {data, value.bytes};
-    return out;
+    data[bytes] = '\0';
+    return data;
 }
 
 bool lt_str_starts_with(lt_str value, lt_str prefix) {
-    return value.bytes >= prefix.bytes &&
-           memcmp(value.ptr, prefix.ptr, prefix.bytes) == 0;
+    if (value == NULL) value = "";
+    if (prefix == NULL) prefix = "";
+    size_t vb = strlen(value);
+    size_t pb = strlen(prefix);
+    return vb >= pb && memcmp(value, prefix, pb) == 0;
 }
 
 bool lt_str_ends_with(lt_str value, lt_str suffix) {
-    return value.bytes >= suffix.bytes &&
-           memcmp(value.ptr + value.bytes - suffix.bytes, suffix.ptr, suffix.bytes) == 0;
+    if (value == NULL) value = "";
+    if (suffix == NULL) suffix = "";
+    size_t vb = strlen(value);
+    size_t sb = strlen(suffix);
+    return vb >= sb && memcmp(value + vb - sb, suffix, sb) == 0;
 }
 
 bool lt_str_contains(lt_str value, lt_str needle) {
-    if (needle.bytes == 0) return true;
-    if (value.bytes < needle.bytes) return false;
-    for (size_t index = 0; index + needle.bytes <= value.bytes; index++) {
-        if (memcmp(value.ptr + index, needle.ptr, needle.bytes) == 0) return true;
-    }
-    return false;
+    if (value == NULL) value = "";
+    if (needle == NULL) needle = "";
+    return strstr(value, needle) != NULL;
 }
 
 lt_str lt_str_replace(lt_str value, lt_str from, lt_str to) {
-    if (from.bytes == 0) return value;
+    if (value == NULL) value = "";
+    if (from == NULL) from = "";
+    if (to == NULL) to = "";
+    size_t from_bytes = strlen(from);
+    if (from_bytes == 0) return value;
+    size_t value_bytes = strlen(value);
     lt_buf out = lt_buf_new();
     size_t index = 0;
-    while (index < value.bytes) {
-        if (index + from.bytes <= value.bytes &&
-            memcmp(value.ptr + index, from.ptr, from.bytes) == 0) {
+    while (index < value_bytes) {
+        if (index + from_bytes <= value_bytes &&
+            memcmp(value + index, from, from_bytes) == 0) {
             lt_buf_str(&out, to);
-            index += from.bytes;
+            index += from_bytes;
         } else {
-            lt_buf_char(&out, (unsigned char)value.ptr[index]);
+            lt_buf_char(&out, (unsigned char)value[index]);
             index++;
         }
     }
@@ -376,8 +434,8 @@ void lt_expect_ne_i64(int64_t left, int64_t right, const char *where) {
 void lt_expect_eq_str(lt_str left, lt_str right, const char *where) {
     if (!lt_str_eq(left, right)) {
         lt_failures++;
-        fprintf(stderr, "FAIL %s: %.*s != %.*s\n", where, (int)left.bytes, left.ptr,
-                (int)right.bytes, right.ptr);
+        fprintf(stderr, "FAIL %s: %s != %s\n", where,
+                left == NULL ? "" : left, right == NULL ? "" : right);
     }
 }
 
@@ -1095,16 +1153,18 @@ typedef struct {
 } lt_line;
 
 lt_str lt_str_trim_indent(lt_str value) {
+    if (value == NULL) value = "";
+    size_t value_bytes = strlen(value);
     size_t line_count = 1;
-    for (size_t i = 0; i < value.bytes; i++) {
-        if (value.ptr[i] == '\n') line_count++;
+    for (size_t i = 0; i < value_bytes; i++) {
+        if (value[i] == '\n') line_count++;
     }
     lt_line *lines = (lt_line *)lt_alloc(line_count * sizeof(lt_line));
     size_t n = 0;
     size_t start = 0;
-    for (size_t i = 0; i <= value.bytes; i++) {
-        if (i == value.bytes || value.ptr[i] == '\n') {
-            lines[n].ptr = value.ptr + start;
+    for (size_t i = 0; i <= value_bytes; i++) {
+        if (i == value_bytes || value[i] == '\n') {
+            lines[n].ptr = value + start;
             lines[n].bytes = i - start;
             n++;
             start = i + 1;
@@ -1146,38 +1206,43 @@ lt_str lt_str_trim_indent(lt_str value) {
                lt_line_indent_char((unsigned char)lines[i].ptr[skip])) {
             skip++;
         }
-        lt_str line = {lines[i].ptr + skip, lines[i].bytes - skip};
-        lt_buf_str(&buf, line);
+        lt_buf_bytes(&buf, lines[i].ptr + skip, lines[i].bytes - skip);
     }
     return lt_buf_finish(&buf);
 }
 
 lt_list lt_str_split(lt_str value, lt_str separator) {
-    if (separator.bytes == 0) return lt_str_chars(value);
+    if (value == NULL) value = "";
+    if (separator == NULL) separator = "";
+    size_t sep_bytes = strlen(separator);
+    if (sep_bytes == 0) return lt_str_chars(value);
+    size_t value_bytes = strlen(value);
     lt_list list = lt_list_new(sizeof(lt_str));
     size_t start = 0;
     size_t index = 0;
-    while (index + separator.bytes <= value.bytes) {
-        if (memcmp(value.ptr + index, separator.ptr, separator.bytes) == 0) {
-            lt_str part = {value.ptr + start, index - start};
+    while (index + sep_bytes <= value_bytes) {
+        if (memcmp(value + index, separator, sep_bytes) == 0) {
+            lt_str part = lt_str_copy_range(value, start, index - start);
             list = lt_list_push(list, &part);
-            index += separator.bytes;
+            index += sep_bytes;
             start = index;
         } else {
             index++;
         }
     }
-    lt_str tail = {value.ptr + start, value.bytes - start};
+    lt_str tail = start == 0 && sep_bytes == 0 ? value : lt_str_copy_range(value, start, value_bytes - start);
     return lt_list_push(list, &tail);
 }
 
 lt_list lt_str_chars(lt_str value) {
+    if (value == NULL) value = "";
+    size_t value_bytes = strlen(value);
     lt_list list = lt_list_new(sizeof(lt_str));
     size_t offset = 0;
-    while (offset < value.bytes) {
-        size_t width = lt_utf8_width((unsigned char)value.ptr[offset]);
-        if (width > value.bytes - offset) width = value.bytes - offset;
-        lt_str ch = {value.ptr + offset, width};
+    while (offset < value_bytes) {
+        size_t width = lt_utf8_width((unsigned char)value[offset]);
+        if (width > value_bytes - offset) width = value_bytes - offset;
+        lt_str ch = lt_str_copy_range(value, offset, width);
         list = lt_list_push(list, &ch);
         offset += width;
     }
@@ -1185,16 +1250,17 @@ lt_list lt_str_chars(lt_str value) {
 }
 
 bool lt_str_char_at(lt_str value, int64_t index, lt_str *out) {
+    if (value == NULL) value = "";
     if (index < 0) return false;
+    size_t value_bytes = strlen(value);
     size_t offset = 0;
     size_t current = 0;
-    while (offset < value.bytes) {
-        size_t width = lt_utf8_width((unsigned char)value.ptr[offset]);
-        if (width > value.bytes - offset) width = value.bytes - offset;
+    while (offset < value_bytes) {
+        size_t width = lt_utf8_width((unsigned char)value[offset]);
+        if (width > value_bytes - offset) width = value_bytes - offset;
         if (current == (size_t)index) {
             if (out != NULL) {
-                lt_str ch = {value.ptr + offset, width};
-                *out = ch;
+                *out = lt_str_copy_range(value, offset, width);
             }
             return true;
         }
@@ -1205,21 +1271,23 @@ bool lt_str_char_at(lt_str value, int64_t index, lt_str *out) {
 }
 
 bool lt_str_parse_i64(lt_str value, int64_t *out) {
+    if (value == NULL) value = "";
+    size_t value_bytes = strlen(value);
     size_t start = 0;
-    size_t end = value.bytes;
-    while (start < end && lt_ascii_space((unsigned char)value.ptr[start])) start++;
-    while (end > start && lt_ascii_space((unsigned char)value.ptr[end - 1])) end--;
+    size_t end = value_bytes;
+    while (start < end && lt_ascii_space((unsigned char)value[start])) start++;
+    while (end > start && lt_ascii_space((unsigned char)value[end - 1])) end--;
     if (start == end) return false;
     bool negative = false;
-    if (value.ptr[start] == '+' || value.ptr[start] == '-') {
-        negative = value.ptr[start] == '-';
+    if (value[start] == '+' || value[start] == '-') {
+        negative = value[start] == '-';
         start++;
     }
     if (start == end) return false;
     uint64_t limit = negative ? (uint64_t)INT64_MAX + 1u : (uint64_t)INT64_MAX;
     uint64_t acc = 0;
     for (size_t i = start; i < end; i++) {
-        unsigned char c = (unsigned char)value.ptr[i];
+        unsigned char c = (unsigned char)value[i];
         if (c < '0' || c > '9') return false;
         uint64_t digit = (uint64_t)(c - '0');
         if (acc > (limit - digit) / 10) return false;
@@ -1240,9 +1308,9 @@ bool lt_str_parse_i64(lt_str value, int64_t *out) {
 void lt_expect_true_str(bool value, lt_str detail, const char *where) {
     if (value) return;
     lt_failures++;
-    if (detail.bytes == 0) {
+    if (detail == NULL || detail[0] == '\0') {
         fprintf(stderr, "FAIL %s\n", where);
     } else {
-        fprintf(stderr, "FAIL %s: %.*s\n", where, (int)detail.bytes, detail.ptr);
+        fprintf(stderr, "FAIL %s: %s\n", where, detail);
     }
 }

@@ -1,4 +1,4 @@
-package display {
+package classes_display_case {
   export api struct User {
     name: Str
     age: Int

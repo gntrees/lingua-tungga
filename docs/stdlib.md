@@ -1,123 +1,167 @@
 # Standard library
 
-The standard library is built into the compiler. There is no import and no package to install. Every function is called through **receiver sugar**: `xs.map(…)`, `s.len()`, `m.get(k)`, `o.is_some()`.
+The standard library is built into the compiler. There is no import and no package to install. Every utility has a **canonical type-scoped path**: `str.len(s)`, `list.map(xs, f)`, `map.get(m, k)`, `option.unwrap(o)`, `display.to_string(v)`.
 
-The qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available. The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `ord`, `json.*`, and `expect.*`.
+Receiver sugar (`xs.map(…)`, `s.len()`, `m.get(k)`, `o.is_some()`) is a pure desugaring to the same canonical call. The qualified form accepts the receiver as its first positional argument (`list.map(xs, …)`, `str.len(s)`).
+
+Pseudo-package names are reserved: `str`, `list`, `map`, `dict`, `set`, `array`, `option`, `result`, `display`, `ord`, `json`, `expect`, `bytes`.
 
 ## Universal
 
 | Call | Result |
 |---|---|
-| `value.to_string()` | `Str` for every value with `Display` |
-| `to_string(value)` equivalent | uses a user-defined `to_string(receiver)` when the type declares one, including inside `${…}` |
+| `display.to_string(value)` | `Str` for every value with `Display`; receiver sugar `value.to_string()` |
+| user `to_string(receiver)` | overrides derived `Display`, including inside `${…}` |
 
 ## `Str`
 
-| Method | Result |
+`Str` is immutable UTF-8 text measured in Unicode code points and free of U+0000.
+String literals containing `\u{0}` are rejected, and `json.parse` rejects `\u0000`.
+
+| Method (`str.*`) | Result |
 |---|---|
-| `len()` | `Int`, number of Unicode code points |
-| `trim()`, `trim_indent()` | `Str` |
-| `lower()`, `upper()` | `Str` |
-| `split(sep)` | `List<Str>` |
-| `starts_with(prefix)`, `ends_with(suffix)`, `contains(needle)` | `Bool` |
-| `replace(from, to)` | `Str` |
-| `slice(start, end)` | `Str`, code-point indices |
-| `chars()` | `List<Str>` |
-| `parse_int()` | `Option<Int>` |
+| `len(s)` | `Int`, number of Unicode code points |
+| `trim(s)`, `trim_indent(s)` | `Str` |
+| `lower(s)`, `upper(s)` | `Str` |
+| `split(s, sep)` | `List<Str>` |
+| `starts_with(s, prefix)`, `ends_with(s, suffix)`, `contains(s, needle)` | `Bool` |
+| `replace(s, from, to)` | `Str` |
+| `slice(s, start, end)` | `Str`, code-point indices |
+| `chars(s)` | `List<Str>` |
+| `parse_int(s)` | `Option<Int>` |
+
+## `Bytes`
+
+`Bytes` is an immutable byte sequence with no encoding or NUL invariant and no
+literal syntax. Equality and ordering compare unsigned bytes lexicographically;
+`Display` is `Bytes(1, 2)` (`Bytes()` when empty). `Bytes` is not JSON data.
+
+| Method (`bytes.*`) | Result |
+|---|---|
+| `empty()` | `Bytes`, empty sequence |
+| `from_str(s)` | `Bytes`, UTF-8 bytes of `Str` |
+| `to_str(b)` | `Option<Str>`: `Some` only for valid UTF-8 without U+0000; `None` otherwise |
+| `len(b)` | `Int`, byte count; receiver sugar `b.len()` |
+| `get(b, i)` | `Option<Int>`, unsigned byte 0..255; negative or out of range is `None` |
+| `slice(b, start, end)` | `Bytes`, byte indices; negative counts from end and clamps like `str.slice`; receiver sugar `b.slice(...)` |
+| `concat(a, b)` | `Bytes`, concatenation; receiver sugar `a.concat(b)` |
+
+`b.to_str()` and `b.get(i)` are receiver sugar for the same canonical calls. `Bytes`
+is comparable and hashable, so it works as a `Map` key or `Set` element; it cannot
+contain function values and has no user `to_string` override.
 
 ## `List<T>`
 
-| Method | Result |
+| Method (`list.*`) | Result |
 |---|---|
-| `len()` | `Int` |
-| `get(index)` | `T?` |
-| `push(value)` | `List<T>` |
-| `pop()` | `T?` |
-| `map(fn)` | `List<U>` |
-| `filter(fn)` | `List<T>` |
-| `fold(initial, fn)` | accumulator type |
-| `any(fn)`, `all(fn)` | `Bool` |
-| `sort()`, `reverse()` | `List<T>` |
-| `sort_by(fn)` | `List<T>` |
-| `enumerate()` | `List<Pair<Int, T>>` |
-| `zip(other)` | `List<Pair<T, U>>` |
-| `concat(other)` | `List<T>` |
-| `contains(value)` | `Bool` |
-| `index_of(value)` | `Int?` |
-| `join(sep)` | `Str`, only for `List<Str>` |
+| `len(xs)` | `Int` |
+| `get(xs, index)` | `T?` |
+| `push(xs, value)` | `List<T>` |
+| `pop(xs)` | `T?` |
+| `map(xs, fn)` | `List<U>` |
+| `filter(xs, fn)` | `List<T>` |
+| `fold(xs, initial, fn)` | accumulator type |
+| `any(xs, fn)`, `all(xs, fn)` | `Bool` |
+| `sort(xs)`, `reverse(xs)` | `List<T>` |
+| `sort_by(xs, fn)` | `List<T>` |
+| `enumerate(xs)` | `List<Pair<Int, T>>` |
+| `zip(xs, other)` | `List<Pair<T, U>>` |
+| `concat(xs, other)` | `List<T>` |
+| `contains(xs, value)` | `Bool` |
+| `index_of(xs, value)` | `Int?` |
+| `join(xs, sep)` | `Str`, only for `List<Str>` |
+
+## Fixed-size arrays
+
+| Method (`array.*`) | Result |
+|---|---|
+| `len(xs)` | `Int` |
+| `get(xs, index)` | `T?` (same as `xs[index]`) |
+
+## Collection representations
+
+Semantics are identical across targets, while generated libraries use native
+host containers where the host preserves them. `List<T>` is a readonly array in
+TypeScript, `list` in Python, and `[]T` in Go; `Dict<V>` is a native `Map` /
+`dict` in TypeScript and Python and an insertion-ordered `lt.Dict` wrapper in
+Go. Primitive-key `Map`/`Set` values use native `Map`/`Set` (TypeScript),
+`dict`/`set` (Python), or `map` (Go) with sorted helpers; composite or
+unhashable/non-comparable keys and elements use the minimal ordered-entry
+fallback wrappers (`lt.LMap`/`lt.LSet`, `_lt.LMap`/`_lt.LSet`,
+`lt.Map`/`lt.Set`). Display, `Eq`, and `Ord` keep `List` versus fixed `Array`,
+sorted `Map`/`Set` versus insertion-ordered `Dict`, and structural key
+semantics on every target. See [native-types.md](design/native-types.md).
 
 ## `Map<K, V>` and `Set<T>`
 
-`Map` is ordered by key. Build one from `map.empty()`; there is no literal.
+`Map` is ordered by key and `Set` by element. Build one from `map.empty()` / `set.empty()`; there is no literal.
 
-| `Map<K, V>` | Result |
+| `Map<K, V>` (`map.*`) | Result |
 |---|---|
-| `len()` | `Int` |
-| `get(key)` | `V?` |
-| `insert(key, value)` | `Map<K, V>` |
-| `remove(key)` | `Map<K, V>` |
-| `keys()` | `List<K>` |
-| `values()` | `List<V>` |
-| `entries()` | `List<Pair<K, V>>` |
-| `contains_key(key)` | `Bool` |
+| `len(m)` | `Int` |
+| `get(m, key)` | `V?` |
+| `insert(m, key, value)` | `Map<K, V>` |
+| `remove(m, key)` | `Map<K, V>` |
+| `keys(m)` | `List<K>` |
+| `values(m)` | `List<V>` |
+| `entries(m)` | `List<Pair<K, V>>` |
+| `contains_key(m, key)` | `Bool` |
 
 `map.from(entries)` builds a map from `List<Entry<K, V>>`. `Entry` comes from the prelude.
 
-| `Set<T>` | Result |
+| `Set<T>` (`set.*`) | Result |
 |---|---|
-| `len()` | `Int` |
-| `insert(value)` | `Set<T>` |
-| `remove(value)` | `Set<T>` |
-| `contains(value)` | `Bool` |
-| `union(other)`, `intersect(other)`, `difference(other)` | `Set<T>` |
-
-`Set` iterates in sorted order. Build one from `set.empty()`.
+| `len(s)` | `Int` |
+| `insert(s, value)` | `Set<T>` |
+| `remove(s, value)` | `Set<T>` |
+| `contains(s, value)` | `Bool` |
+| `union(a, b)`, `intersect(a, b)`, `difference(a, b)` | `Set<T>` |
 
 ## `Dict<V>`
 
 `Dict` has `Str` keys and preserves insertion order. It is built from a literal: `["a": 1, "b": 2]`, or `[:]` for empty.
 
-| Method | Result |
+| Method (`dict.*`) | Result |
 |---|---|
-| `len()` | `Int` |
-| `get(key)` | `V?` |
-| `insert(key, value)` | `Dict<V>` |
-| `remove(key)` | `Dict<V>` |
-| `keys()` | `List<Str>` |
-| `values()` | `List<V>` |
-| `entries()` | `List<Pair<Str, V>>` |
-| `contains_key(key)` | `Bool` |
+| `len(d)` | `Int` |
+| `get(d, key)` | `V?` |
+| `insert(d, key, value)` | `Dict<V>` |
+| `remove(d, key)` | `Dict<V>` |
+| `keys(d)` | `List<Str>` |
+| `values(d)` | `List<V>` |
+| `entries(d)` | `List<Pair<Str, V>>` |
+| `contains_key(d, key)` | `Bool` |
 
 Equality ignores order; display and iteration follow insertion order. Inserting an existing key keeps its position and replaces the value.
 
 ## `Option<T>` and `Result<T, E>`
 
-| `Option<T>` | Result |
+| `Option<T>` (`option.*`) | Result |
 |---|---|
-| `is_some()`, `is_none()` | `Bool` |
-| `unwrap()` | `T`, traps on `None` |
-| `unwrap_or(default)` | `T` |
-| `map(fn)` | `Option<U>` |
-| `and_then(fn)` | `Option<U>`; the lambda must return an `Option` |
+| `is_some(o)`, `is_none(o)` | `Bool` |
+| `unwrap(o)` | `T`, traps on `None` |
+| `unwrap_or(o, default)` | `T` |
+| `map(o, fn)` | `Option<U>` |
+| `and_then(o, fn)` | `Option<U>`; the lambda must return an `Option` |
 
-| `Result<T, E>` | Result |
+| `Result<T, E>` (`result.*`) | Result |
 |---|---|
-| `is_ok()`, `is_err()` | `Bool` |
-| `unwrap()` | `T`, traps on `Err` |
-| `unwrap_or(default)` | `T` |
-| `map(fn)` | `Result<U, E>` |
-| `map_err(fn)` | `Result<T, F>` |
-| `and_then(fn)` | `Result<U, E>`; the lambda must return a `Result` |
+| `is_ok(r)`, `is_err(r)` | `Bool` |
+| `unwrap(r)` | `T`, traps on `Err` |
+| `unwrap_or(r, default)` | `T` |
+| `map(r, fn)` | `Result<U, E>` |
+| `map_err(r, fn)` | `Result<T, F>` |
+| `and_then(r, fn)` | `Result<U, E>`; the lambda must return a `Result` |
 
 ## `json`
 
-| Call | Result |
+| Call (`json.*`) | Result |
 |---|---|
 | `json.parse(text)` | `Result<Value, Str>` |
 | `json.stringify(value)` | `Str` |
 | `json.pretty(value, indent)` | `Str` |
 
-`json.parse` reads integer numbers that fit in i64 as `Value.Int`; numbers with a fraction or exponent, and integers outside i64, are errors. Objects become `Value.Object(Dict<Value>)`, preserving key order. The last duplicate key wins. Trailing garbage and nesting deeper than 128 are errors.
+`json.parse` reads integral numbers that fit in i64 as `Value.Int`, and objects as `Value.Object(Dict<Value>)`, preserving key order. Fractions, exponents, out-of-range integers, `\u0000`, trailing garbage, and nesting deeper than 128 are errors.
 
 `json.stringify` writes compact JSON, follows `Dict` key order, and leaves non-ASCII text as-is.
 

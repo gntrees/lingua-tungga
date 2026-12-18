@@ -1,4 +1,4 @@
-package set {
+package collections_set_case {
   fn dedupe(xs: List<Int>) -> Set<Int> {
     let empty: Set<Int> = set.empty()
     xs.fold(empty, fn(acc, x) => acc.insert(x))

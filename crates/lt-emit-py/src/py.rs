@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use lt_hir::types::substitute;
 use lt_hir::{ModuleId, Ty};
 use lt_ir::*;
 
@@ -16,7 +17,7 @@ const RESERVED: &[&str] = &[
 /// declaration whose generated name would equal this one is renamed instead.
 const RUNTIME_ALIAS: &str = "_lt";
 
-fn snake(name: &str) -> String {
+pub fn snake(name: &str) -> String {
     let mut out = String::new();
     for (index, ch) in name.chars().enumerate() {
         if ch.is_uppercase() {
@@ -40,7 +41,9 @@ fn snake(name: &str) -> String {
 /// Package-level functions and bindings that shadow a Python builtin, so type
 /// annotations in the same module must be qualified (`builtins.int`).
 fn module_shadowed(module: &IrModule) -> BTreeSet<String> {
-    const PRIMITIVES: [&str; 7] = ["int", "bool", "str", "list", "dict", "set", "object"];
+    const PRIMITIVES: [&str; 8] = [
+        "int", "bool", "str", "bytes", "list", "dict", "set", "object",
+    ];
     let mut out = BTreeSet::new();
     let mut consider = |name: String| {
         if PRIMITIVES.contains(&name.as_str()) {
@@ -78,7 +81,7 @@ pub fn test_name(title: &str) -> String {
     format!("test_{}", out.trim_matches('_'))
 }
 
-fn member(name: &str) -> String {
+pub fn member(name: &str) -> String {
     let mut out = snake(name);
     if RESERVED.contains(&out.as_str()) {
         out.push('_');
@@ -91,7 +94,7 @@ fn member(name: &str) -> String {
 /// the method.
 const STRUCT_MEMBERS: &[&str] = &["lt_cmp", "to_display", "__str__"];
 
-fn field_member(name: &str) -> String {
+pub fn field_member(name: &str) -> String {
     let out = member(name);
     if STRUCT_MEMBERS.contains(&out.as_str()) {
         format!("{out}_")
@@ -116,7 +119,7 @@ fn top_name(package_slug: &str, name: &str, is_export: bool, is_api: bool) -> St
 /// names gets a trailing `_` so it does not shadow them.
 const ENUM_MEMBERS: &[&str] = &["tag", "values", "order", "to_display", "__str__"];
 
-fn variant_member(name: &str) -> String {
+pub fn variant_member(name: &str) -> String {
     let out = member(name);
     if ENUM_MEMBERS.contains(&out.as_str()) {
         format!("{out}_")
@@ -610,19 +613,246 @@ impl<'a> Emitter<'a> {
     fn display_expr(&self, value: &IrExpr, code: &str) -> String {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
-            Some(Ty::Array(..)) => format!("_lt.disp({code})"),
+            Some(Ty::Int | Ty::Str | Ty::Named(..)) => format!("str({code})"),
             Some(
-                Ty::Int
-                | Ty::Str
-                | Ty::Named(..)
+                ty @ (Ty::Array(..)
                 | Ty::Option(_)
                 | Ty::Result(_, _)
                 | Ty::List(_)
                 | Ty::Set(_)
                 | Ty::Map(_, _)
-                | Ty::Dict(_),
-            ) => format!("str({code})"),
+                | Ty::Dict(_)),
+            ) => {
+                format!("_lt.disp_desc({code}, {})", self.descriptor(&ty))
+            }
+            Some(Ty::Bytes) => format!("_lt.disp({code})"),
             _ => format!("_lt.disp({code})"),
+        }
+    }
+
+    fn native_key(&self, ty: &Ty) -> bool {
+        matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+    }
+
+    fn descriptor(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Int => "(\"int\",)".to_string(),
+            Ty::Bool => "(\"bool\",)".to_string(),
+            Ty::Str => "(\"str\",)".to_string(),
+            Ty::Bytes => "(\"bytes\",)".to_string(),
+            Ty::Unit => "(\"unit\",)".to_string(),
+            Ty::Handle(_) => "(\"handle\",)".to_string(),
+            Ty::List(inner) => format!("(\"list\", {})", self.descriptor(inner)),
+            Ty::Array(inner, _) => format!("(\"array\", {})", self.descriptor(inner)),
+            Ty::Set(inner) => format!("(\"set\", {})", self.descriptor(inner)),
+            Ty::Map(key, value) => format!(
+                "(\"map\", {}, {})",
+                self.descriptor(key),
+                self.descriptor(value)
+            ),
+            Ty::Dict(value) => format!("(\"dict\", {})", self.descriptor(value)),
+            Ty::Option(inner) => format!("(\"option\", {})", self.descriptor(inner)),
+            Ty::Result(ok, err) => format!(
+                "(\"result\", {}, {})",
+                self.descriptor(ok),
+                self.descriptor(err)
+            ),
+            Ty::Named(..) => {
+                let safe = !self.ty_contains_handle(ty, &mut std::collections::HashSet::new());
+                format!("(\"named\", {})", if safe { "True" } else { "False" })
+            }
+            Ty::Fn(..) | Ty::FnPtr(..) | Ty::Generic(_) | Ty::Var(_) | Ty::Error => {
+                "(\"opaque\",)".to_string()
+            }
+        }
+    }
+
+    fn struct_field_descs(&self, module: ModuleId, name: &str, args: &[Ty]) -> Vec<String> {
+        if args.is_empty() {
+            return Vec::new();
+        }
+        let Some(target) = self.program.modules.iter().find(|m| m.id == module) else {
+            return Vec::new();
+        };
+        let Some(decl) = target.structs.iter().find(|s| s.name == name) else {
+            return Vec::new();
+        };
+        let subst: std::collections::HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        decl.fields
+            .iter()
+            .map(|field| self.descriptor(&substitute(&field.ty, &subst)))
+            .collect()
+    }
+
+    fn enum_variant_descs(
+        &self,
+        module: ModuleId,
+        name: &str,
+        variant: &str,
+        args: &[Ty],
+    ) -> Vec<String> {
+        if args.is_empty() {
+            return Vec::new();
+        }
+        let Some(target) = self.program.modules.iter().find(|m| m.id == module) else {
+            return Vec::new();
+        };
+        let Some(decl) = target.enums.iter().find(|e| e.name == name) else {
+            return Vec::new();
+        };
+        let Some(variant) = decl.variants.iter().find(|v| v.name == variant) else {
+            return Vec::new();
+        };
+        let subst: std::collections::HashMap<String, Ty> = decl
+            .generics
+            .iter()
+            .cloned()
+            .zip(args.iter().cloned())
+            .collect();
+        variant
+            .payload
+            .iter()
+            .map(|payload| self.descriptor(&substitute(payload, &subst)))
+            .collect()
+    }
+
+    fn ty_contains_handle(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::Handle(_) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_contains_handle(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_contains_handle(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_contains_handle(key, seen) || self.ty_contains_handle(value, seen)
+            }
+            Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+                params
+                    .iter()
+                    .any(|param| self.ty_contains_handle(param, seen))
+                    || self.ty_contains_handle(ret, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_contains_handle(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_contains_handle(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            _ => false,
+        }
+    }
+
+    fn ty_needs_copy(&self, ty: &Ty) -> bool {
+        self.ty_needs_copy_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    fn ty_needs_copy_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::List(_) | Ty::Dict(_) | Ty::Map(_, _) | Ty::Set(_) => true,
+            Ty::Array(inner, _) => self.ty_needs_copy_in(inner, seen),
+            Ty::Option(inner) => self.ty_needs_copy_in(inner, seen),
+            Ty::Result(ok, err) => {
+                self.ty_needs_copy_in(ok, seen) || self.ty_needs_copy_in(err, seen)
+            }
+            Ty::Named(name, args) => {
+                if self.ty_contains_handle(ty, &mut std::collections::HashSet::new()) {
+                    return false;
+                }
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_needs_copy_in(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_needs_copy_in(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            Ty::Int
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Generic(_)
+            | Ty::Var(_)
+            | Ty::Error => false,
+        }
+    }
+
+    fn copy_expr(&self, ty: &Ty, code: &str) -> String {
+        if self.ty_needs_copy(ty) {
+            format!("_lt.copy_desc({code}, {})", self.descriptor(ty))
+        } else {
+            code.to_string()
         }
     }
 
@@ -631,8 +861,12 @@ impl<'a> Emitter<'a> {
             Ty::Int => self.primitive("int"),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
+            Ty::Bytes => self.primitive("bytes"),
             Ty::Unit => "None".to_string(),
-            Ty::List(inner) => format!("_lt.LList[{}]", self.type_ref(inner)),
+            Ty::List(inner) => {
+                let inner_ref = self.type_ref(inner);
+                format!("{}[{inner_ref}]", self.primitive("list"))
+            }
             Ty::Array(inner, dims) => {
                 let mut text = self.type_ref(inner);
                 for _ in dims {
@@ -640,11 +874,31 @@ impl<'a> Emitter<'a> {
                 }
                 text
             }
-            Ty::Set(inner) => format!("_lt.LSet[{}]", self.type_ref(inner)),
-            Ty::Map(key, value) => {
-                format!("_lt.LMap[{}, {}]", self.type_ref(key), self.type_ref(value))
+            Ty::Set(inner) => {
+                let inner_ref = self.type_ref(inner);
+                if self.native_key(inner) {
+                    format!("{}[{inner_ref}]", self.primitive("set"))
+                } else {
+                    format!("_lt.LSet[{inner_ref}]")
+                }
             }
-            Ty::Dict(value) => format!("_lt.LDict[{}]", self.type_ref(value)),
+            Ty::Map(key, value) => {
+                let key_ref = self.type_ref(key);
+                let value_ref = self.type_ref(value);
+                if self.native_key(key) {
+                    format!("{}[{key_ref}, {value_ref}]", self.primitive("dict"))
+                } else {
+                    format!("_lt.LMap[{key_ref}, {value_ref}]")
+                }
+            }
+            Ty::Dict(value) => {
+                let value_ref = self.type_ref(value);
+                format!(
+                    "{}[{}, {value_ref}]",
+                    self.primitive("dict"),
+                    self.primitive("str")
+                )
+            }
             Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> =
                     params.iter().map(|param| self.type_ref(param)).collect();
@@ -767,6 +1021,20 @@ impl<'a> Emitter<'a> {
     // --------------------------------------------------------------- decls
 
     fn enum_decl(&mut self, decl: &IrEnum) -> String {
+        let shadow_names: Vec<String> = decl
+            .variants
+            .iter()
+            .map(|variant| variant_member(&variant.name))
+            .filter(|name| {
+                matches!(
+                    name.as_str(),
+                    "int" | "bool" | "str" | "bytes" | "list" | "dict" | "set" | "object"
+                )
+            })
+            .collect();
+        for name in &shadow_names {
+            self.shadowed.insert(name.clone());
+        }
         let mut out = String::new();
         let target = self.type_target(self.module.id, &decl.name);
         out.push_str("@dataclass(frozen=True)\n");
@@ -782,35 +1050,57 @@ impl<'a> Emitter<'a> {
         }
         out.push('\n');
 
-        // Display stays structural: the type name is known statically, so the
-        // method carries the whole rendering and no module-level helper exists.
+        // Display stays structural unless a receiver `to_string` override exists.
         let display_ret = self.primitive("str");
+        let overrides_display = self.module.functions.iter().any(|function| {
+            function.name == "to_string"
+                && function.is_receiver
+                && matches!(
+                    function.params.first().map(|param| &param.ty),
+                    Some(Ty::Named(owner, _)) if owner.name == decl.name
+                )
+        });
         out.push_str(&format!("    def to_display(self) -> {display_ret}:\n"));
-        for variant in &decl.variants {
-            out.push_str(&format!(
-                "        if self.tag == {}:\n",
-                quote(&variant.name)
-            ));
-            if variant.payload.is_empty() {
-                out.push_str(&format!(
-                    "            return {}\n",
-                    quote(&format!("{}.{}", decl.name, variant.name))
-                ));
-            } else {
-                let mut expression = quote(&format!("{}.{}(", decl.name, variant.name));
-                for index in 0..variant.payload.len() {
-                    if index > 0 {
-                        expression.push_str(" + \", \"");
-                    }
-                    expression.push_str(&format!(" + _lt.disp(self.values[{index}])"));
-                }
-                expression.push_str(" + \")\"");
-                out.push_str(&format!("            return {}\n", expression));
+        if overrides_display {
+            let target = self.value_target(self.module.id, "to_string");
+            out.push_str(&format!("        return {target}(self)\n"));
+        } else {
+            if !decl.generics.is_empty() {
+                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
             }
+            for variant in &decl.variants {
+                out.push_str(&format!(
+                    "        if self.tag == {}:\n",
+                    quote(&variant.name)
+                ));
+                if variant.payload.is_empty() {
+                    out.push_str(&format!(
+                        "            return {}\n",
+                        quote(&format!("{}.{}", decl.name, variant.name))
+                    ));
+                } else {
+                    let mut expression = quote(&format!("{}.{}(", decl.name, variant.name));
+                    for (index, payload_ty) in variant.payload.iter().enumerate() {
+                        if index > 0 {
+                            expression.push_str(" + \", \"");
+                        }
+                        let desc = self.descriptor(payload_ty);
+                        let desc = if decl.generics.is_empty() {
+                            desc
+                        } else {
+                            format!("(_descs[{index}] if _descs is not None else {desc})")
+                        };
+                        expression
+                            .push_str(&format!(" + _lt.disp_desc(self.values[{index}], {desc})"));
+                    }
+                    expression.push_str(" + \")\"");
+                    out.push_str(&format!("            return {}\n", expression));
+                }
+            }
+            out.push_str("        raise AssertionError(\"unreachable\")\n");
         }
-        out.push_str("        raise AssertionError(\"unreachable\")\n\n");
         out.push_str(&format!(
-            "    def __str__(self) -> {display_ret}:\n        return self.to_display()\n"
+            "\n    def __str__(self) -> {display_ret}:\n        return self.to_display()\n"
         ));
 
         // One namespace per enum: `Shape.rect(...)` instead of a module-level
@@ -847,6 +1137,9 @@ impl<'a> Emitter<'a> {
                 variant_member(&variant.name),
                 quote(&variant.name)
             ));
+        }
+        for name in &shadow_names {
+            self.shadowed.remove(name);
         }
         out
     }
@@ -953,13 +1246,22 @@ impl<'a> Emitter<'a> {
         } else if class.fields.is_empty() {
             out.push_str(&format!("        return {}\n", quote(&class.name)));
         } else {
+            if !class.generics.is_empty() {
+                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+            }
             let mut expression = quote(&format!("{}(", class.name));
             for (index, field) in class.fields.iter().enumerate() {
                 if index > 0 {
                     expression.push_str(" + \", \"");
                 }
+                let desc = self.descriptor(&field.ty);
+                let desc = if class.generics.is_empty() {
+                    desc
+                } else {
+                    format!("(_descs[{index}] if _descs is not None else {desc})")
+                };
                 expression.push_str(&format!(
-                    " + {} + _lt.disp(self.{})",
+                    " + {} + _lt.disp_desc(self.{}, {desc})",
                     quote(&format!("{}: ", field.name)),
                     field_member(&field.name)
                 ));
@@ -972,6 +1274,237 @@ impl<'a> Emitter<'a> {
         ));
 
         out
+    }
+
+    fn ty_needs_validation(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::Str => true,
+            Ty::Int
+            | Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Error
+            | Ty::Var(_) => false,
+            Ty::Generic(_) => true,
+            Ty::Dict(_) => true,
+            Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
+                self.ty_needs_validation(inner, seen)
+            }
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_needs_validation(key, seen) || self.ty_needs_validation(value, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_needs_validation(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_needs_validation(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+        }
+    }
+
+    fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
+        if !self.ty_needs_validation(ty, &mut std::collections::HashSet::new()) {
+            return;
+        }
+        let pad = "    ".repeat(level);
+        match ty {
+            Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
+            Ty::Int
+            | Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Var(_)
+            | Ty::Error => {}
+            Ty::Generic(_) => lines.push(format!("{pad}_lt.validate_any({expr})")),
+            Ty::Array(inner, dims) => {
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}for {loop_var} in {expr}:"));
+                let inner_ty = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                self.emit_validation(lines, &inner_ty, &loop_var, level + 1);
+            }
+            Ty::List(inner) => {
+                let tmp = self.temp("v");
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                lines.push(format!("{pad}for {loop_var} in {tmp}:"));
+                self.emit_validation(lines, inner, &loop_var, level + 1);
+            }
+            Ty::Set(inner) => {
+                let tmp = self.temp("v");
+                let loop_var = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                if self.native_key(inner) {
+                    lines.push(format!("{pad}for {loop_var} in {tmp}:"));
+                } else {
+                    lines.push(format!("{pad}for {loop_var} in {tmp}.items:"));
+                }
+                self.emit_validation(lines, inner, &loop_var, level + 1);
+            }
+            Ty::Map(key, value) => {
+                let tmp = self.temp("v");
+                let entry = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                if self.native_key(key) {
+                    lines.push(format!("{pad}for {entry} in {tmp}.items():"));
+                } else {
+                    lines.push(format!("{pad}for {entry} in {tmp}.entries:"));
+                }
+                self.emit_validation(lines, key, &format!("{entry}[0]"), level + 1);
+                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
+            }
+            Ty::Dict(value) => {
+                let tmp = self.temp("v");
+                let entry = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                lines.push(format!("{pad}for {entry} in {tmp}.items():"));
+                lines.push(format!("{pad}    _lt.validate_str({entry}[0])"));
+                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
+            }
+            Ty::Option(inner) => {
+                let tmp = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                lines.push(format!("{pad}if {tmp}.tag == \"some\":"));
+                self.emit_validation(lines, inner, &format!("{tmp}.values[0]"), level + 1);
+            }
+            Ty::Result(ok, err) => {
+                let ok_needs = self.ty_needs_validation(ok, &mut std::collections::HashSet::new());
+                let err_needs =
+                    self.ty_needs_validation(err, &mut std::collections::HashSet::new());
+                let tmp = self.temp("v");
+                lines.push(format!("{pad}{tmp} = {expr}"));
+                if ok_needs && err_needs {
+                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
+                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
+                    lines.push(format!("{pad}else:"));
+                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
+                } else if ok_needs {
+                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
+                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
+                } else if err_needs {
+                    lines.push(format!("{pad}if {tmp}.tag == \"err\":"));
+                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
+                }
+            }
+            Ty::Named(name, args) => {
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let fields: Vec<(String, Ty)> = decl
+                            .fields
+                            .iter()
+                            .map(|field| (field.name.clone(), substitute(&field.ty, &subst)))
+                            .collect();
+                        let tmp = self.temp("v");
+                        lines.push(format!("{pad}{tmp} = {expr}"));
+                        for (field_name, field_ty) in fields {
+                            let access = format!("{tmp}.{}", field_member(&field_name));
+                            self.emit_validation(lines, &field_ty, &access, level);
+                        }
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let variants: Vec<(String, Vec<Ty>)> = decl
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                (
+                                    variant.name.clone(),
+                                    variant
+                                        .payload
+                                        .iter()
+                                        .map(|payload| substitute(payload, &subst))
+                                        .collect(),
+                                )
+                            })
+                            .collect();
+                        let needed: Vec<(String, Vec<Ty>)> = variants
+                            .into_iter()
+                            .filter(|(_, payload)| {
+                                payload.iter().any(|ty| {
+                                    self.ty_needs_validation(
+                                        ty,
+                                        &mut std::collections::HashSet::new(),
+                                    )
+                                })
+                            })
+                            .collect();
+                        if !needed.is_empty() {
+                            let tmp = self.temp("v");
+                            lines.push(format!("{pad}{tmp} = {expr}"));
+                            for (index, (variant, payload)) in needed.iter().enumerate() {
+                                let kw = if index == 0 { "if" } else { "elif" };
+                                lines.push(format!("{pad}{kw} {tmp}.tag == {}:", quote(variant)));
+                                for (pos, payload_ty) in payload.iter().enumerate() {
+                                    if self.ty_needs_validation(
+                                        payload_ty,
+                                        &mut std::collections::HashSet::new(),
+                                    ) {
+                                        self.emit_validation(
+                                            lines,
+                                            payload_ty,
+                                            &format!("{tmp}.values[{pos}]"),
+                                            level + 1,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
@@ -991,6 +1524,21 @@ impl<'a> Emitter<'a> {
             function.is_api,
         );
         let mut out = format!("def {name}({}) -> {ret}:\n", params.join(", "));
+        if function.is_api {
+            let mut validation_lines = Vec::new();
+            for param in &function.params {
+                let local = member(&param.name);
+                self.emit_validation(&mut validation_lines, &param.ty, &local, 1);
+                if self.ty_needs_copy(&param.ty) {
+                    let copied = self.copy_expr(&param.ty, &local);
+                    validation_lines.push(format!("    {local} = {copied}"));
+                }
+            }
+            for line in validation_lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
         let tail = if matches!(function.ret, Ty::Unit) {
             Tail::Plain
         } else {
@@ -1097,7 +1645,7 @@ impl<'a> Emitter<'a> {
                 if let Some(scope) = self.aliases.last_mut() {
                     scope.insert(var.clone(), local.clone());
                 }
-                lines.push(format!("{pad}for {local} in {}.items:", frag.code));
+                lines.push(format!("{pad}for {local} in {}:", frag.code));
                 lines.extend(self.indented_block(body, level + 1, &Tail::Plain));
                 self.aliases.pop();
                 lines
@@ -1481,7 +2029,7 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: self.alias(name),
             },
-            IrExpr::BindingRef { module, name, .. } => {
+            IrExpr::BindingRef { module, name, ty } => {
                 let code = if *module == self.module.id && !self.tests_mode {
                     if self
                         .module
@@ -1506,6 +2054,7 @@ impl<'a> Emitter<'a> {
                     };
                     self.qualify(*module, &target)
                 };
+                let code = self.copy_expr(ty, &code);
                 Frag {
                     prelude: Vec::new(),
                     code,
@@ -1529,7 +2078,7 @@ impl<'a> Emitter<'a> {
                 let code = if matches!(ty, Ty::Array(_, _)) {
                     tuple
                 } else {
-                    format!("_lt.LList({tuple})")
+                    format!("[{}]", rendered.join(", "))
                 };
                 Frag { prelude, code }
             }
@@ -1645,14 +2194,21 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::MapFrom {
-                entries, prelude, ..
+                entries,
+                prelude,
+                ty,
+                ..
             } => {
                 self.use_module(*prelude);
                 let frag = self.expr(entries, level);
+                let call = match ty {
+                    Ty::Map(key, _) if self.native_key(key) => "_lt.native_map_from",
+                    _ => "_lt.map_from",
+                };
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "_lt.map_from({}, lambda __entry: __entry.key, lambda __entry: __entry.value)",
+                        "{call}({}, lambda __entry: __entry.key, lambda __entry: __entry.value)",
                         frag.code
                     ),
                 }
@@ -1702,44 +2258,52 @@ impl<'a> Emitter<'a> {
                         format!("({}, {})", key_frag.code, value_frag.code)
                     })
                     .collect();
-                let tuple = if rendered.len() == 1 {
-                    format!("({},)", rendered[0])
-                } else {
-                    format!("({})", rendered.join(", "))
-                };
                 Frag {
                     prelude,
-                    code: format!("_lt.LDict.of({tuple})"),
+                    code: format!("_lt.dict_of([{}])", rendered.join(", ")),
                 }
             }
             IrExpr::EmptyCollection { ty } => {
                 let code = match ty {
-                    Ty::Map(_, _) => "_lt.LMap.empty()".to_string(),
-                    Ty::Set(_) => "_lt.LSet.empty()".to_string(),
-                    _ => "_lt.LList(())".to_string(),
+                    Ty::Bytes => "_lt.bytes_empty()".to_string(),
+                    Ty::List(_) => "[]".to_string(),
+                    Ty::Dict(_) => "_lt.dict_empty()".to_string(),
+                    Ty::Map(key, value) if self.native_key(key) => "{}".to_string(),
+                    Ty::Map(key, value) => {
+                        let key_ref = self.type_ref(key);
+                        let value_ref = self.type_ref(value);
+                        format!("_lt.LMap[{key_ref}, {value_ref}](())")
+                    }
+                    Ty::Set(inner) if self.native_key(inner) => "set()".to_string(),
+                    Ty::Set(inner) => {
+                        let inner_ref = self.type_ref(inner);
+                        format!("_lt.LSet[{inner_ref}](())")
+                    }
+                    _ => "[]".to_string(),
                 };
                 Frag {
                     prelude: Vec::new(),
                     code,
                 }
             }
-            IrExpr::Field { base, name, .. }
+            IrExpr::Field { base, name, ty }
             | IrExpr::Upcast {
                 value: base,
                 field: name,
-                ..
+                ty,
             } => {
                 let frag = self.expr(base, level);
+                let code = self.copy_expr(ty, &format!("{}.{}", frag.code, field_member(name)));
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{}.{}", frag.code, field_member(name)),
+                    code,
                 }
             }
             IrExpr::StructNew {
                 module,
                 strukt,
                 args,
-                ..
+                ty,
             } => {
                 let class_ref = self.struct_ref(*module, strukt);
                 let mut prelude = Vec::new();
@@ -1751,16 +2315,25 @@ impl<'a> Emitter<'a> {
                         format!("{}={}", field_member(name), frag.code)
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("{class_ref}({})", fields.join(", ")),
+                let mut code = format!("{class_ref}({})", fields.join(", "));
+                if let Ty::Named(_, type_args) = ty {
+                    let descs = self.struct_field_descs(*module, strukt, type_args);
+                    if !descs.is_empty() {
+                        let helper = if self.usage_mode {
+                            "contract.with_desc"
+                        } else {
+                            "_lt.with_desc"
+                        };
+                        code = format!("{helper}({code}, ({},))", descs.join(", "));
+                    }
                 }
+                Frag { prelude, code }
             }
             IrExpr::NewVariant {
                 target,
                 variant,
                 args,
-                ..
+                ty,
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -1777,27 +2350,43 @@ impl<'a> Emitter<'a> {
                 } else {
                     ("Some", "None_", "Ok", "Err")
                 };
+                let kind_desc = self.descriptor(ty);
                 let code = match target {
                     VariantRef::Option => {
                         if variant == "Some" {
-                            format!("{module}.{some}({})", rendered.join(", "))
+                            format!("{module}.{some}({}, {kind_desc})", rendered.join(", "))
                         } else {
-                            format!("{module}.{none}()")
+                            format!("{module}.{none}({kind_desc})")
                         }
                     }
                     VariantRef::Result => {
                         if variant == "Ok" {
-                            format!("{module}.{ok}({})", rendered.join(", "))
+                            format!("{module}.{ok}({}, {kind_desc})", rendered.join(", "))
                         } else {
-                            format!("{module}.{err}({})", rendered.join(", "))
+                            format!("{module}.{err}({}, {kind_desc})", rendered.join(", "))
                         }
                     }
                     VariantRef::Enum { module, name } => {
                         let reference = self.variant_ref(*module, name, variant);
-                        if rendered.is_empty() {
+                        let base = if rendered.is_empty() {
                             reference
                         } else {
                             format!("{reference}({})", rendered.join(", "))
+                        };
+                        if let Ty::Named(_, type_args) = ty {
+                            let descs = self.enum_variant_descs(*module, name, variant, type_args);
+                            if !descs.is_empty() {
+                                let helper = if self.usage_mode {
+                                    "contract.with_desc"
+                                } else {
+                                    "_lt.with_desc"
+                                };
+                                format!("{helper}({base}, ({},))", descs.join(", "))
+                            } else {
+                                base
+                            }
+                        } else {
+                            base
                         }
                     }
                 };
@@ -1831,6 +2420,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Builtin {
                 kind,
                 receiver,
+                recv_ty,
                 args,
                 ..
             } => {
@@ -1846,7 +2436,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 Frag {
                     prelude,
-                    code: self.builtin(*kind, &recv.code, &rendered),
+                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered),
                 }
             }
             IrExpr::Expect { name, args, .. } => {
@@ -1877,12 +2467,27 @@ impl<'a> Emitter<'a> {
                 // goes in as is; a bool must still render as `true`/`false`.
                 let code = match self.expr_ty(value) {
                     Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
-                    Some(Ty::Array(..)) | Some(Ty::Unit) | Some(Ty::Fn(..))
-                    | Some(Ty::FnPtr(..)) | Some(Ty::Handle(_)) | Some(Ty::Generic(_))
-                    | Some(Ty::Var(_)) | Some(Ty::Error) | None => {
+                    Some(
+                        Ty::Int
+                        | Ty::Str
+                        | Ty::Named(..)
+                        | Ty::Array(..)
+                        | Ty::Bytes
+                        | Ty::Option(_)
+                        | Ty::Result(_, _)
+                        | Ty::List(_)
+                        | Ty::Set(_)
+                        | Ty::Map(_, _)
+                        | Ty::Dict(_),
+                    ) => {
+                        let shown = self.display_expr(value, &frag.code);
+                        format!("print({shown})")
+                    }
+                    Some(Ty::Unit) | Some(Ty::Fn(..)) | Some(Ty::FnPtr(..))
+                    | Some(Ty::Handle(_)) | Some(Ty::Generic(_)) | Some(Ty::Var(_))
+                    | Some(Ty::Error) | None => {
                         format!("_lt.print_value({})", frag.code)
                     }
-                    Some(_) => format!("print({})", frag.code),
                 };
                 Frag {
                     prelude: frag.prelude,
@@ -2085,12 +2690,32 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn builtin(&mut self, kind: Builtin, recv: &str, args: &[String]) -> String {
-        let call = |name: &str| format!("{recv}.{name}({})", args.join(", "));
+    fn builtin(&mut self, kind: Builtin, recv: &str, recv_ty: &Ty, args: &[String]) -> String {
+        let map_native = match recv_ty {
+            Ty::Map(key, _) => self.native_key(key),
+            _ => false,
+        };
+        let set_native = match recv_ty {
+            Ty::Set(inner) => self.native_key(inner),
+            _ => false,
+        };
         match kind {
+            Builtin::BytesFromStr => format!("_lt.bytes_from_str({recv})"),
+            Builtin::BytesToStr => format!("_lt.bytes_to_str({recv})"),
+            Builtin::BytesLen => format!("_lt.bytes_len({recv})"),
+            Builtin::BytesGet => format!("_lt.bytes_get({recv}, {})", args.join(", ")),
+            Builtin::BytesSlice => format!("_lt.bytes_slice({recv}, {})", args.join(", ")),
+            Builtin::BytesConcat => format!("_lt.bytes_concat({recv}, {})", args.join(", ")),
             Builtin::StrLen => format!("_lt.str_len({recv})"),
             Builtin::StrChar => format!("_lt.str_char({recv}, {})", args.join(", ")),
-            Builtin::SetItems => format!("_lt.LList({recv}.items)"),
+            Builtin::SetItems => {
+                if set_native {
+                    format!("_lt.set_items({recv})")
+                } else {
+                    let list = self.primitive("list");
+                    format!("{list}({recv}.items)")
+                }
+            }
             Builtin::StrTrim => format!("{recv}.strip()"),
             Builtin::StrTrimIndent => format!("_lt.str_trim_indent({recv})"),
             Builtin::StrLower => format!("{recv}.lower()"),
@@ -2103,25 +2728,25 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("_lt.str_slice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("_lt.str_chars({recv})"),
             Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
-            Builtin::ListLen => format!("{recv}.len()"),
+            Builtin::ListLen => format!("_lt.list_len({recv})"),
             Builtin::ArrayLen => format!("builtins.len({recv})"),
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
-            Builtin::ListGet => call("get"),
-            Builtin::ListPush => call("push"),
-            Builtin::ListPop => format!("{recv}.pop()"),
-            Builtin::ListMap => call("map"),
-            Builtin::ListFilter => call("filter"),
-            Builtin::ListFold => call("fold"),
-            Builtin::ListAny => call("any"),
-            Builtin::ListAll => call("all"),
-            Builtin::ListSort => format!("{recv}.sort()"),
-            Builtin::ListSortBy => format!("{recv}.sort_by({})", args.join(", ")),
+            Builtin::ListGet => format!("_lt.list_get({recv}, {})", args.join(", ")),
+            Builtin::ListPush => format!("_lt.list_push({recv}, {})", args.join(", ")),
+            Builtin::ListPop => format!("_lt.list_pop({recv})"),
+            Builtin::ListMap => format!("_lt.list_map({recv}, {})", args.join(", ")),
+            Builtin::ListFilter => format!("_lt.list_filter({recv}, {})", args.join(", ")),
+            Builtin::ListFold => format!("_lt.list_fold({recv}, {})", args.join(", ")),
+            Builtin::ListAny => format!("_lt.list_any({recv}, {})", args.join(", ")),
+            Builtin::ListAll => format!("_lt.list_all({recv}, {})", args.join(", ")),
+            Builtin::ListSort => format!("_lt.list_sort({recv})"),
+            Builtin::ListSortBy => format!("_lt.list_sort_by({recv}, {})", args.join(", ")),
             Builtin::ListEnumerate => {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.enumerate(lambda __i, __v: m{prelude}.{pair}(first=__i, second=__v))"
+                    "_lt.list_enumerate({recv}, lambda __i, __v: m{prelude}.{pair}(first=__i, second=__v))"
                 )
             }
             Builtin::ListZip => {
@@ -2129,7 +2754,7 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "{recv}.zip({}, lambda __a, __b: m{prelude}.{pair}(first=__a, second=__b))",
+                    "_lt.list_zip({recv}, {}, lambda __a, __b: m{prelude}.{pair}(first=__a, second=__b))",
                     args.join(", ")
                 )
             }
@@ -2137,36 +2762,132 @@ impl<'a> Emitter<'a> {
                 let prelude = self.prelude_id();
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
-                format!(
-                    "{recv}.entries_pairs(lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
-                )
+                if matches!(kind, Builtin::DictEntries) {
+                    format!(
+                        "_lt.dict_entries({recv}, lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                    )
+                } else if map_native {
+                    format!(
+                        "_lt.map_entries({recv}, lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                    )
+                } else {
+                    format!(
+                        "{recv}.entries_pairs(lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                    )
+                }
             }
-            Builtin::ListReverse => format!("{recv}.reverse()"),
-            Builtin::ListConcat => call("concat"),
-            Builtin::ListContains => call("contains"),
-            Builtin::ListIndexOf => format!("{recv}.index_of({})", args.join(", ")),
-            Builtin::ListJoin => call("join"),
-            Builtin::SetLen => format!("{recv}.len()"),
-            Builtin::SetInsert => call("insert"),
-            Builtin::SetRemove => call("remove"),
-            Builtin::SetContains => call("contains"),
-            Builtin::SetUnion => call("union"),
-            Builtin::SetIntersect => call("intersect"),
-            Builtin::SetDifference => call("difference"),
-            Builtin::MapLen => format!("{recv}.len()"),
-            Builtin::MapGet => call("get"),
-            Builtin::MapInsert => call("insert"),
-            Builtin::MapRemove => call("remove"),
-            Builtin::MapKeys => format!("{recv}.keys()"),
-            Builtin::MapValues => format!("{recv}.values()"),
-            Builtin::MapContainsKey => format!("{recv}.contains_key({})", args.join(", ")),
-            Builtin::DictLen => format!("{recv}.len()"),
-            Builtin::DictGet => call("get"),
-            Builtin::DictInsert => call("insert"),
-            Builtin::DictRemove => call("remove"),
-            Builtin::DictKeys => format!("{recv}.keys()"),
-            Builtin::DictValues => format!("{recv}.values()"),
-            Builtin::DictContainsKey => format!("{recv}.contains_key({})", args.join(", ")),
+            Builtin::ListReverse => format!("_lt.list_reverse({recv})"),
+            Builtin::ListConcat => format!("_lt.list_concat({recv}, {})", args.join(", ")),
+            Builtin::ListContains => format!("_lt.list_contains({recv}, {})", args.join(", ")),
+            Builtin::ListIndexOf => format!("_lt.list_index_of({recv}, {})", args.join(", ")),
+            Builtin::ListJoin => format!("_lt.list_join({recv}, {})", args.join(", ")),
+            Builtin::SetLen => {
+                if set_native {
+                    format!("_lt.set_len({recv})")
+                } else {
+                    format!("{recv}.len()")
+                }
+            }
+            Builtin::SetInsert => {
+                if set_native {
+                    format!("_lt.set_insert({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.insert({})", args.join(", "))
+                }
+            }
+            Builtin::SetRemove => {
+                if set_native {
+                    format!("_lt.set_remove({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.remove({})", args.join(", "))
+                }
+            }
+            Builtin::SetContains => {
+                if set_native {
+                    format!("_lt.set_contains({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.contains({})", args.join(", "))
+                }
+            }
+            Builtin::SetUnion => {
+                if set_native {
+                    format!("_lt.set_union({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.union({})", args.join(", "))
+                }
+            }
+            Builtin::SetIntersect => {
+                if set_native {
+                    format!("_lt.set_intersect({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.intersect({})", args.join(", "))
+                }
+            }
+            Builtin::SetDifference => {
+                if set_native {
+                    format!("_lt.set_difference({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.difference({})", args.join(", "))
+                }
+            }
+            Builtin::MapLen => {
+                if map_native {
+                    format!("_lt.map_len({recv})")
+                } else {
+                    format!("{recv}.len()")
+                }
+            }
+            Builtin::MapGet => {
+                if map_native {
+                    format!("_lt.map_get({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.get({})", args.join(", "))
+                }
+            }
+            Builtin::MapInsert => {
+                if map_native {
+                    format!("_lt.map_insert({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.insert({})", args.join(", "))
+                }
+            }
+            Builtin::MapRemove => {
+                if map_native {
+                    format!("_lt.map_remove({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.remove({})", args.join(", "))
+                }
+            }
+            Builtin::MapKeys => {
+                if map_native {
+                    format!("_lt.map_keys({recv})")
+                } else {
+                    format!("{recv}.keys()")
+                }
+            }
+            Builtin::MapValues => {
+                if map_native {
+                    format!("_lt.map_values({recv})")
+                } else {
+                    format!("{recv}.values()")
+                }
+            }
+            Builtin::MapContainsKey => {
+                if map_native {
+                    format!("_lt.map_contains_key({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.contains_key({})", args.join(", "))
+                }
+            }
+            Builtin::DictLen => format!("_lt.dict_len({recv})"),
+            Builtin::DictGet => format!("_lt.dict_get({recv}, {})", args.join(", ")),
+            Builtin::DictInsert => format!("_lt.dict_insert({recv}, {})", args.join(", ")),
+            Builtin::DictRemove => format!("_lt.dict_remove({recv}, {})", args.join(", ")),
+            Builtin::DictKeys => format!("_lt.dict_keys({recv})"),
+            Builtin::DictValues => format!("_lt.dict_values({recv})"),
+            Builtin::DictContainsKey => {
+                format!("_lt.dict_contains_key({recv}, {})", args.join(", "))
+            }
             Builtin::OptionIsSome => format!("_lt.opt_is_some({recv})"),
             Builtin::OptionIsNone => format!("_lt.opt_is_none({recv})"),
             Builtin::OptionUnwrap => format!("_lt.opt_unwrap({recv})"),

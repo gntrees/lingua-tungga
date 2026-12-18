@@ -62,7 +62,7 @@ usage:
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
   lt build -t ts|py|go|c|rs [--offline] <entry>  compile to a package (default out/<target>)
-  lt api [--offline] <entry>     print the `api` surface manifest as JSON
+  lt api [--offline] [--target ts|py|go|c|rs] <entry>  print the `api` manifest as JSON
   lt test -t ts|py|go|c|rs [--offline] <entry>...  emit + run the conformance suite
                                (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
@@ -269,6 +269,34 @@ fn test_name_validation(target: &str, ir: &IrProgram) -> Option<String> {
 fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
     if target != "c" && target != "rs" {
         return None;
+    }
+    if target == "c" {
+        for module in &ir.modules {
+            for strukt in &module.structs {
+                if strukt.is_api && !strukt.generics.is_empty() {
+                    return Some(format!(
+                        "target `c` cannot represent generic `api struct {}`; make it non-generic or target another language",
+                        strukt.name
+                    ));
+                }
+            }
+            for enumeration in &module.enums {
+                if enumeration.is_api && !enumeration.generics.is_empty() {
+                    return Some(format!(
+                        "target `c` cannot represent generic `api enum {}`; make it non-generic or target another language",
+                        enumeration.name
+                    ));
+                }
+            }
+            for function in &module.functions {
+                if function.is_api && !function.generics.is_empty() {
+                    return Some(format!(
+                        "target `c` cannot represent generic `api fn {}`; make it non-generic or target another language",
+                        function.name
+                    ));
+                }
+            }
+        }
     }
     let mut seen = std::collections::HashSet::new();
     for module in &ir.modules {
@@ -1031,14 +1059,527 @@ fn cmd_build(args: &[String]) -> i32 {
     0
 }
 
+fn api_package(program: &lt_hir::Program, module: lt_hir::ModuleId) -> String {
+    program
+        .modules
+        .iter()
+        .find(|m| m.id == module)
+        .map(|m| m.name.rsplit('/').next().unwrap_or(&m.name).to_string())
+        .unwrap_or_default()
+}
+
+fn api_is_api_type(program: &lt_hir::Program, name: &lt_hir::TypeName) -> bool {
+    program
+        .modules
+        .iter()
+        .find(|m| m.id == name.module)
+        .map(|m| {
+            m.structs.iter().any(|s| s.name == name.name && s.is_api)
+                || m.enums.iter().any(|e| e.name == name.name && e.is_api)
+        })
+        .unwrap_or(false)
+}
+
+fn api_is_enum(program: &lt_hir::Program, name: &lt_hir::TypeName) -> bool {
+    program
+        .modules
+        .iter()
+        .find(|m| m.id == name.module)
+        .map(|m| m.enums.iter().any(|e| e.name == name.name))
+        .unwrap_or(false)
+}
+
+fn api_member_name(name: &str, target: &str) -> String {
+    match target {
+        "ts" => lt_emit_ts::ts::camel(name),
+        "py" => lt_emit_py::py::field_member(name),
+        "go" => lt_emit_go::go::field_name(name),
+        "c" => lt_emit_c::field(name),
+        _ => name.to_string(),
+    }
+}
+
+fn api_param_name(name: &str, target: &str) -> String {
+    match target {
+        "ts" => lt_emit_ts::ts::camel(name),
+        "py" => lt_emit_py::py::member(name),
+        "go" => lt_emit_go::go::local_name(name),
+        "c" => lt_emit_c::local(name),
+        _ => name.to_string(),
+    }
+}
+
+fn api_item_name(name: &str, target: &str, package: &str, is_fn: bool) -> String {
+    match target {
+        "ts" => lt_emit_ts::ts::camel(name),
+        "py" => {
+            if is_fn {
+                lt_emit_py::py::snake(name)
+            } else {
+                name.to_string()
+            }
+        }
+        "go" => lt_emit_go::go::export_name(name),
+        "c" => {
+            if is_fn {
+                lt_emit_c::function_base(package, name, true)
+            } else {
+                lt_emit_c::named_base(package, name, true)
+            }
+        }
+        _ => name.to_string(),
+    }
+}
+
+fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
+    match ty {
+        Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
+        Ty::Int => "i".to_string(),
+        Ty::Bool => "b".to_string(),
+        Ty::Str => "s".to_string(),
+        Ty::Bytes => "by".to_string(),
+        Ty::Unit => "u".to_string(),
+        Ty::List(inner) => format!("l_{}", api_c_mangle(inner, program)),
+        Ty::Map(k, v) => format!(
+            "m_{}_{}",
+            api_c_mangle(k, program),
+            api_c_mangle(v, program)
+        ),
+        Ty::Set(inner) => format!("st_{}", api_c_mangle(inner, program)),
+        Ty::Dict(inner) => format!("d_{}", api_c_mangle(inner, program)),
+        Ty::Array(inner, dims) => {
+            let mut out = format!("a_{}", api_c_mangle(inner, program));
+            for dim in dims {
+                out.push('_');
+                out.push_str(&dim.to_string());
+            }
+            out
+        }
+        Ty::Option(inner) => format!("o_{}", api_c_mangle(inner, program)),
+        Ty::Result(ok, err) => format!(
+            "r_{}_{}",
+            api_c_mangle(ok, program),
+            api_c_mangle(err, program)
+        ),
+        Ty::Fn(params, ret) => {
+            let mut out = String::from("fn_");
+            for p in params {
+                out.push_str(&api_c_mangle(p, program));
+                out.push('_');
+            }
+            out.push_str(&api_c_mangle(ret, program));
+            out
+        }
+        Ty::FnPtr(params, ret) => {
+            let mut out = String::from("fp_");
+            for p in params {
+                out.push_str(&api_c_mangle(p, program));
+                out.push('_');
+            }
+            out.push_str(&api_c_mangle(ret, program));
+            out
+        }
+        Ty::Named(name, args) => {
+            let pkg = api_package(program, name.module);
+            let mut out = format!(
+                "n_{}_{}",
+                lt_emit_c::c_ident(&pkg),
+                lt_emit_c::c_ident(&name.name)
+            );
+            for arg in args {
+                out.push('_');
+                out.push_str(&api_c_mangle(arg, program));
+            }
+            out
+        }
+        Ty::Generic(name) => format!("g_{}", lt_emit_c::c_ident(name)),
+        Ty::Var(_) => "v".to_string(),
+        Ty::Error => "e".to_string(),
+    }
+}
+
+fn ts_native_key(ty: &Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+}
+
+fn py_native_key(ty: &Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+}
+
+fn go_native_key(ty: &Ty) -> bool {
+    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+}
+
+fn ts_list_element(text: String) -> String {
+    if text.contains("=>") || text.contains(' ') || text.contains('[') {
+        format!("({text})")
+    } else {
+        text
+    }
+}
+
+#[allow(clippy::only_used_in_recursion)]
+fn api_type(
+    ty: &Ty,
+    target: &str,
+    package: &str,
+    program: &lt_hir::Program,
+    module: lt_hir::ModuleId,
+) -> String {
+    match ty {
+        Ty::Int => match target {
+            "ts" => "bigint",
+            "py" => "int",
+            "go" => "int64",
+            "c" => "int64_t",
+            _ => "i64",
+        }
+        .to_string(),
+        Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),
+        Ty::Str => match target {
+            "ts" => "string",
+            "py" => "str",
+            "go" => "string",
+            "c" => "lt_str",
+            _ => "String",
+        }
+        .to_string(),
+        Ty::Bytes => match target {
+            "ts" => "Uint8Array",
+            "py" => "bytes",
+            "go" => "[]byte",
+            "c" => "lt_bytes",
+            _ => "Vec<u8>",
+        }
+        .to_string(),
+        Ty::Unit => match target {
+            "ts" | "c" => "void",
+            "py" => "None",
+            "go" => "struct{}",
+            _ => "()",
+        }
+        .to_string(),
+        Ty::List(inner) => match target {
+            "ts" => {
+                let element = api_type(inner, target, package, program, module);
+                format!("readonly {}[]", ts_list_element(element))
+            }
+            "py" => format!(
+                "list[{}]",
+                api_type(inner, target, package, program, module)
+            ),
+            "go" => format!("[]{}", api_type(inner, target, package, program, module)),
+            "c" => "lt_list".to_string(),
+            _ => format!("Vec<{}>", api_type(inner, target, package, program, module)),
+        },
+        Ty::Map(k, v) => match target {
+            "ts" => {
+                let key = api_type(k, target, package, program, module);
+                let value = api_type(v, target, package, program, module);
+                if ts_native_key(k) {
+                    format!("Map<{key}, {value}>")
+                } else {
+                    format!("lt.LMap<{key}, {value}>")
+                }
+            }
+            "py" => {
+                let key = api_type(k, target, package, program, module);
+                let value = api_type(v, target, package, program, module);
+                if py_native_key(k) {
+                    format!("dict[{key}, {value}]")
+                } else {
+                    format!("_lt.LMap[{key}, {value}]")
+                }
+            }
+            "go" => {
+                let key = api_type(k, target, package, program, module);
+                let value = api_type(v, target, package, program, module);
+                if go_native_key(k) {
+                    format!("map[{key}]{value}")
+                } else {
+                    format!("lt.Map[{key}, {value}]")
+                }
+            }
+            "c" => "lt_map".to_string(),
+            _ => format!(
+                "BTreeMap<{}, {}>",
+                api_type(k, target, package, program, module),
+                api_type(v, target, package, program, module)
+            ),
+        },
+        Ty::Set(inner) => match target {
+            "ts" => {
+                let item = api_type(inner, target, package, program, module);
+                if ts_native_key(inner) {
+                    format!("Set<{item}>")
+                } else {
+                    format!("lt.LSet<{item}>")
+                }
+            }
+            "py" => {
+                let item = api_type(inner, target, package, program, module);
+                if py_native_key(inner) {
+                    format!("set[{item}]")
+                } else {
+                    format!("_lt.LSet[{item}]")
+                }
+            }
+            "go" => {
+                let item = api_type(inner, target, package, program, module);
+                if go_native_key(inner) {
+                    format!("map[{item}]struct{{}}")
+                } else {
+                    format!("lt.Set[{item}]")
+                }
+            }
+            "c" => "lt_set".to_string(),
+            _ => format!(
+                "BTreeSet<{}>",
+                api_type(inner, target, package, program, module)
+            ),
+        },
+        Ty::Dict(inner) => match target {
+            "ts" => format!(
+                "Map<string, {}>",
+                api_type(inner, target, package, program, module)
+            ),
+            "py" => format!(
+                "dict[str, {}]",
+                api_type(inner, target, package, program, module)
+            ),
+            "go" => format!(
+                "lt.Dict[{}]",
+                api_type(inner, target, package, program, module)
+            ),
+            "c" => "lt_dict".to_string(),
+            _ => format!(
+                "LtDict<{}>",
+                api_type(inner, target, package, program, module)
+            ),
+        },
+        Ty::Array(inner, dims) => match target {
+            "ts" => {
+                let mut text = api_type(inner, target, package, program, module);
+                for _ in dims {
+                    text = format!("ReadonlyArray<{text}>");
+                }
+                text
+            }
+            "py" => {
+                let mut text = api_type(inner, target, package, program, module);
+                for _ in dims {
+                    text = format!("tuple[{text}, ...]");
+                }
+                text
+            }
+            "go" => {
+                let mut text = api_type(inner, target, package, program, module);
+                for dim in dims.iter().rev() {
+                    text = format!("[{dim}]{text}");
+                }
+                text
+            }
+            "c" => format!("Lt_{}", api_c_mangle(ty, program)),
+            _ => {
+                let mut text = api_type(inner, target, package, program, module);
+                for dim in dims.iter().rev() {
+                    text = format!("[{text}; {dim}]");
+                }
+                text
+            }
+        },
+        Ty::Option(inner) => match target {
+            "ts" => format!(
+                "lt.Opt<{}>",
+                api_type(inner, target, package, program, module)
+            ),
+            "py" => format!(
+                "_lt.Opt[{}]",
+                api_type(inner, target, package, program, module)
+            ),
+            "go" => "lt.Variant".to_string(),
+            "c" => {
+                if matches!(**inner, Ty::Str | Ty::Handle(_) | Ty::FnPtr(..)) {
+                    api_type(inner, target, package, program, module)
+                } else {
+                    format!("Lt_{}", api_c_mangle(ty, program))
+                }
+            }
+            _ => format!(
+                "Option<{}>",
+                api_type(inner, target, package, program, module)
+            ),
+        },
+        Ty::Result(ok, err) => match target {
+            "ts" => format!(
+                "lt.Res<{}, {}>",
+                api_type(ok, target, package, program, module),
+                api_type(err, target, package, program, module)
+            ),
+            "py" => format!(
+                "_lt.Res[{}, {}]",
+                api_type(ok, target, package, program, module),
+                api_type(err, target, package, program, module)
+            ),
+            "go" => "lt.Variant".to_string(),
+            "c" => format!("Lt_{}", api_c_mangle(ty, program)),
+            _ => format!(
+                "Result<{}, {}>",
+                api_type(ok, target, package, program, module),
+                api_type(err, target, package, program, module)
+            ),
+        },
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => match target {
+            "ts" => {
+                let rendered: Vec<String> = params
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| {
+                        format!("_p{i}: {}", api_type(p, target, package, program, module))
+                    })
+                    .collect();
+                format!(
+                    "({}) => {}",
+                    rendered.join(", "),
+                    api_type(ret, target, package, program, module)
+                )
+            }
+            "py" => format!(
+                "Callable[[{}], {}]",
+                params
+                    .iter()
+                    .map(|p| api_type(p, target, package, program, module))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                api_type(ret, target, package, program, module)
+            ),
+            "go" => format!(
+                "func({}) {}",
+                params
+                    .iter()
+                    .map(|p| api_type(p, target, package, program, module))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                api_type(ret, target, package, program, module)
+            ),
+            "c" => format!("Lt_{}", api_c_mangle(ty, program)),
+            _ => format!(
+                "fn({}) -> {}",
+                params
+                    .iter()
+                    .map(|p| api_type(p, target, package, program, module))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                api_type(ret, target, package, program, module)
+            ),
+        },
+        Ty::Named(name, args) => {
+            let is_enum = api_is_enum(program, name);
+            match target {
+                "go" => {
+                    if is_enum {
+                        return "lt.Variant".to_string();
+                    }
+                    let base = lt_emit_go::go::export_name(&name.name);
+                    if args.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}[{}]",
+                            args.iter()
+                                .map(|a| api_type(a, target, package, program, module))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }
+                }
+                "py" => {
+                    let base = name.name.clone();
+                    let _ = args;
+                    if name.module == module {
+                        base
+                    } else {
+                        format!("m{}.{}", name.module, base)
+                    }
+                }
+                "ts" => {
+                    let base = name.name.clone();
+                    let base = if name.module == module {
+                        base
+                    } else {
+                        format!("m{}.{}", name.module, base)
+                    };
+                    if args.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}<{}>",
+                            args.iter()
+                                .map(|a| api_type(a, target, package, program, module))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }
+                }
+                "c" => {
+                    let pkg = api_package(program, name.module);
+                    let mut base =
+                        lt_emit_c::named_base(&pkg, &name.name, api_is_api_type(program, name));
+                    for arg in args {
+                        base.push('_');
+                        base.push_str(&api_c_mangle(arg, program));
+                    }
+                    base
+                }
+                _ => {
+                    let base = name.name.clone();
+                    if args.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}<{}>",
+                            args.iter()
+                                .map(|a| api_type(a, target, package, program, module))
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        )
+                    }
+                }
+            }
+        }
+        Ty::Handle(_) => match target {
+            "c" => "void *",
+            "go" => "any",
+            "ts" => "unknown",
+            "py" => "object",
+            _ => "*mut core::ffi::c_void",
+        }
+        .to_string(),
+        Ty::Generic(name) => name.clone(),
+        Ty::Var(_) | Ty::Error => "()".to_string(),
+    }
+}
+
 /// `lt api`: the contract surface of the root packages, as deterministic JSON.
 /// Only `api` declarations appear; `export` without `api` is ABI-internal.
 fn cmd_api(args: &[String]) -> i32 {
     let mut entry: Option<PathBuf> = None;
     let mut offline = false;
-    for arg in args {
+    let mut target: Option<String> = None;
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
         match arg.as_str() {
             "--offline" => offline = true,
+            "--target" => {
+                let Some(value) = iter.next() else {
+                    eprintln!("lt: `--target` needs one of ts, py, go, c, rs");
+                    return 2;
+                };
+                target = Some(value.clone());
+            }
+            value if value.starts_with("--target=") => {
+                target = Some(value["--target=".len()..].to_string());
+            }
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -1050,6 +1591,12 @@ fn cmd_api(args: &[String]) -> i32 {
                 }
                 entry = Some(PathBuf::from(path));
             }
+        }
+    }
+    if let Some(t) = &target {
+        if !matches!(t.as_str(), "ts" | "py" | "go" | "c" | "rs") {
+            eprintln!("lt: unknown target `{t}` (expected ts, py, go, c, or rs)");
+            return 2;
         }
     }
     let Some(entry) = entry else {
@@ -1069,6 +1616,12 @@ fn cmd_api(args: &[String]) -> i32 {
             continue;
         }
         let mut items = Vec::new();
+        let pkg = module
+            .name
+            .rsplit('/')
+            .next()
+            .unwrap_or(&module.name)
+            .to_string();
         for strukt in &module.structs {
             if !strukt.is_api {
                 continue;
@@ -1077,24 +1630,30 @@ fn cmd_api(args: &[String]) -> i32 {
                 .fields
                 .iter()
                 .map(|field| {
-                    serde_json::json!({
-                        "name": field.name,
-                        "type": field.ty.to_string(),
-                    })
+                    let name = match target.as_deref() {
+                        Some(t) => api_member_name(&field.name, t),
+                        None => field.name.clone(),
+                    };
+                    let ty = match target.as_deref() {
+                        Some(t) => api_type(&field.ty, t, &pkg, &checked.program, module.id),
+                        None => field.ty.to_string(),
+                    };
+                    serde_json::json!({ "name": name, "type": ty })
                 })
                 .collect();
             if strukt.is_handle {
-                items.push(serde_json::json!({
-                    "kind": "handle",
-                    "name": strukt.name,
-                }));
+                let name = match target.as_deref() {
+                    Some(t) => api_item_name(&strukt.name, t, &pkg, false),
+                    None => strukt.name.clone(),
+                };
+                items.push(serde_json::json!({ "kind": "handle", "name": name }));
                 continue;
             }
-            items.push(serde_json::json!({
-                "kind": "struct",
-                "name": strukt.name,
-                "fields": fields,
-            }));
+            let name = match target.as_deref() {
+                Some(t) => api_item_name(&strukt.name, t, &pkg, false),
+                None => strukt.name.clone(),
+            };
+            items.push(serde_json::json!({ "kind": "struct", "name": name, "fields": fields }));
         }
         for enumeration in &module.enums {
             if !enumeration.is_api {
@@ -1104,17 +1663,30 @@ fn cmd_api(args: &[String]) -> i32 {
                 .variants
                 .iter()
                 .map(|variant| {
-                    serde_json::json!({
-                        "name": variant.name,
-                        "payload": variant.payload.iter().map(Ty::to_string).collect::<Vec<_>>(),
-                    })
+                    let payload: Vec<String> = variant
+                        .payload
+                        .iter()
+                        .map(|ty| match target.as_deref() {
+                            Some(t) => api_type(ty, t, &pkg, &checked.program, module.id),
+                            None => ty.to_string(),
+                        })
+                        .collect();
+                    let variant_name = match target.as_deref() {
+                        Some("py") => lt_emit_py::py::variant_member(&variant.name),
+                        Some("go") => lt_emit_go::go::export_name(&format!(
+                            "{}_{}",
+                            enumeration.name, variant.name
+                        )),
+                        _ => variant.name.clone(),
+                    };
+                    serde_json::json!({ "name": variant_name, "payload": payload })
                 })
                 .collect();
-            items.push(serde_json::json!({
-                "kind": "enum",
-                "name": enumeration.name,
-                "variants": variants,
-            }));
+            let name = match target.as_deref() {
+                Some(t) => api_item_name(&enumeration.name, t, &pkg, false),
+                None => enumeration.name.clone(),
+            };
+            items.push(serde_json::json!({ "kind": "enum", "name": name, "variants": variants }));
         }
         for function in &module.functions {
             if !function.is_api {
@@ -1124,18 +1696,28 @@ fn cmd_api(args: &[String]) -> i32 {
                 .params
                 .iter()
                 .map(|(name, ty, _)| {
-                    serde_json::json!({
-                        "name": name,
-                        "type": ty.to_string(),
-                    })
+                    let n = match target.as_deref() {
+                        Some(t) => api_param_name(name, t),
+                        None => name.clone(),
+                    };
+                    let ty = match target.as_deref() {
+                        Some(t) => api_type(ty, t, &pkg, &checked.program, module.id),
+                        None => ty.to_string(),
+                    };
+                    serde_json::json!({ "name": n, "type": ty })
                 })
                 .collect();
-            items.push(serde_json::json!({
-                "kind": "fn",
-                "name": function.name,
-                "params": params,
-                "ret": function.ret.to_string(),
-            }));
+            let name = match target.as_deref() {
+                Some(t) => api_item_name(&function.name, t, &pkg, true),
+                None => function.name.clone(),
+            };
+            let ret = match target.as_deref() {
+                Some(t) => api_type(&function.ret, t, &pkg, &checked.program, module.id),
+                None => function.ret.to_string(),
+            };
+            items.push(
+                serde_json::json!({ "kind": "fn", "name": name, "params": params, "ret": ret }),
+            );
         }
         packages.push(serde_json::json!({
             "name": module.name,
@@ -1143,10 +1725,11 @@ fn cmd_api(args: &[String]) -> i32 {
         }));
     }
 
-    let manifest = serde_json::json!({
-        "version": 1,
-        "packages": packages,
-    });
+    let manifest = if let Some(t) = &target {
+        serde_json::json!({ "version": 1, "target": t, "packages": packages })
+    } else {
+        serde_json::json!({ "version": 1, "packages": packages })
+    };
     match serde_json::to_string_pretty(&manifest) {
         Ok(text) => {
             println!("{text}");

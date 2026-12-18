@@ -16,7 +16,7 @@ class _lt_user_Role:
         if self.tag == "Admin":
             return "Role.Admin"
         if self.tag == "Member":
-            return "Role.Member(" + _lt.disp(self.values[0]) + ")"
+            return "Role.Member(" + _lt.disp_desc(self.values[0], ("int",)) + ")"
         raise AssertionError("unreachable")
 
     def __str__(self) -> str:
@@ -43,7 +43,7 @@ class _lt_user_User:
         return 0
 
     def to_display(self) -> str:
-        return "User(" + "name: " + _lt.disp(self.name) + ", " + "role: " + _lt.disp(self.role) + ")"
+        return "User(" + "name: " + _lt.disp_desc(self.name, ("str",)) + ", " + "role: " + _lt.disp_desc(self.role, ("named", True)) + ")"
 
     def __str__(self) -> str:
         return self.to_display()

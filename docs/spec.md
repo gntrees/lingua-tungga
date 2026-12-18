@@ -7,8 +7,10 @@ fixed-size arrays (§5.2a) in 0.8.0; v2.3 replaces import v3 with import v4 in
 per file. v2.4 adds C as a first-class target in 0.10.0, with plain-ABI api
 types and a thread-local arena for runtime values. v2.5 adds Rust in 0.11.0:
 idiomatic Rust for non-`api` declarations, `#[repr(C)]` tag-plus-union shapes
-for `api`, native generics, and a plain C caller over the generated staticlib.
-v2.6 adds runtime-free function pointers in `api` positions (0.12.0) and opaque
+for `api`, native generics, and target-native `api` surfaces (Rust/Go emit
+native types; TS/Python/C use their host types with runtime fallbacks). A
+future C-compatible FFI profile is separate. v2.6 adds function pointers in
+`api` positions (0.12.0) and opaque
 `api handle` values (0.13.0). The source of truth for package addressing is
 [`import-v4.md`](./import-v4.md); the dependency, manifest, and lock design is in
 [`import-v3.md`](./import-v3.md). The rationale for `api` is in
@@ -17,6 +19,8 @@ changes is in [`v2-decisions.md`](../engineering/v2-decisions.md). Formal gramma
 [`grammar.ebnf`](./grammar.ebnf). Project plan: [`../PLAN.md`](../PLAN.md).
 
 Biggest change from v2.6: **`Float` is removed**. `Int` is the only numeric primitive; decimal literals and the former `math` package no longer exist. JSON accepts integer numbers only.
+
+The 0.16.x line also makes the default `api` surface target-native for all five targets, adds the `Bytes` primitive and canonical type-scoped stdlib calls (`str.len`, `list.map`, `bytes.from_str`, …), and splits generated runtime helpers into per-domain modules. See [`design/native-types.md`](./design/native-types.md).
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
@@ -31,7 +35,7 @@ A file may declare several packages; an import names a package, not a file, and
 lives inside the importing package block.
 
 Biggest change from v2.1: **the target contract is explicit**. `api` marks the
-declarations generated code promises, with a runtime-free shape; `export` alone
+declarations generated code promises, with a target-native shape; `export` alone
 is no longer the contract. Fixed-size arrays `T[N]` let the contract carry
 bounded data without a runtime collection.
 
@@ -47,7 +51,7 @@ C, and Rust libraries.
 - `package` (nominal namespace; one or more per file, with package-scoped imports)
 - `struct` (nominal record) and `enum` (sum type)
 - Package-level functions, including receiver functions (replacement for methods)
-- Primitive types `Int`, `Bool`, `Str`; collections `List`, `Map`, `Set`; `Option`, `Result`
+- Primitive types `Int`, `Bool`, `Str`, `Bytes`; collections `List`, `Map`, `Set`; `Option`, `Result`
 - Generics on `struct`s, `enum`s, and functions
 - Package-level bindings (immutable)
 - Template literals, tagged templates, JSX (struct literal)
@@ -181,7 +185,8 @@ The formatter (`lt fmt`) produces the canonical form:
 |---|---|
 | `Int` | i64, two's complement, **overflow wrapping**. The only numeric type. |
 | `Bool` | `true`/`false`. |
-| `Str` | Immutable, **Unicode code point** order (not bytes, not grapheme clusters). `len()` = number of code points. |
+| `Str` | Immutable **UTF-8** Unicode text, compared by code point (not bytes or grapheme clusters), **without U+0000**. `str.len(s)` counts code points; `\u{0}` and JSON `\u0000` are rejected. |
+| `Bytes` | Immutable byte sequence with no encoding or NUL invariant and no literal syntax. `bytes.len(b)` counts bytes; equality and ordering compare unsigned bytes lexicographically; `Display` is `Bytes(1, 2)` (`Bytes()` when empty). `bytes.*` reads and builds values (`bytes.empty`, `bytes.from_str`, `bytes.to_str`, `bytes.get`, `bytes.slice`, `bytes.concat`); `Bytes` is not JSON data and cannot contain function values. |
 
 There is no `Float` or other decimal type. Decimal literals are rejected at lex time; use `Int`, for example minor units for money.
 
@@ -196,8 +201,13 @@ There is no `Float` or other decimal type. Decimal literals are rejected at lex 
 
 Indexing: `xs[i]`, `s[i]`, `m[k]`, and `d["k"]` are partial lookups and always
 return `Option<T>`; an out-of-bounds index or a missing key becomes `None` (not a
-panic). For `Str`, indexing counts code points and costs O(n). `Set` cannot be indexed. `[` only attaches to an expression on the same line — `xs` followed by `[0]` on the
+panic). For `Str`, indexing counts code points and costs O(n). `Bytes` is not indexed with `b[i]`; use `bytes.get(b, i)`. `Set` cannot be indexed. `[` only attaches to an expression on the same line — `xs` followed by `[0]` on the
 next line is two statements.
+
+Standard-library operations have a canonical type-scoped form
+`str.len(s)`, `list.map(xs, f)`, `map.get(m, k)`, `option.unwrap(o)`,
+`display.to_string(v)`, and so on; receiver sugar (`s.len()`, `xs.map(f)`,
+`m.get(k)`) desugars to the same operation.
 
 `Dict` ignores order when compared (`["a": 1, "b": 2]` = `["b": 2, "a": 1]`), but
 its `Display` follows the written order. `keys()`/`values()` also follow that order.
@@ -228,7 +238,7 @@ let grid: Int[2][2] = [[1, 2], [3, 4]]
   index, or `List` when the length is dynamic.
 - `Eq`, `Ord`, and `Display` are structural and lexicographic; `Display` is
   `Array(1, 2)`.
-- In an `api` position arrays are plain host arrays and stay runtime-free
+- In an `api` position arrays are plain host arrays where the target supports them
   (§6.7).
 
 ### 5.3 Option & Result
@@ -296,7 +306,7 @@ Restrictions that keep `Eq`/`Ord` total:
 - Closures **must not** be stored in struct fields, enum payloads, or inside
   `List`/`Set`/`Map`/`Dict`/`Option`/`Result`.
 - In an `api` position, `fn(A, B) -> R` instead means a **thin C function
-  pointer**: no captured environment, parameters and result are `ApiTy`, and
+  pointer**: no captured environment, parameters and result are `api`-legal types, and
   the value crosses the contract boundary as a plain host function pointer.
   `Option<fn(...) -> R>` is a nullable pointer: `None` is `NULL` and `Some`
   is the pointer, in both C and Rust. A non-`Option` pointer is never null. Only a top-level `api fn` can be used as such a value.
@@ -471,45 +481,37 @@ fn scratch()                                  // private to the package
 and `api import` do not exist: a binding cannot be expressed in a target header
 without an init function, and a facade package cannot re-export contract items.
 
-**Shape rule.** Every type in an `api` signature, field, or payload must be an
-`ApiTy`:
-
-```
-ApiTy ::= Int | Bool | Str | Unit
-        | Option<ApiTy>
-        | Result<ApiTy, ApiTy>
-        | ApiTy[N]
-        | fn(ApiTy, ...) -> ApiTy   (thin C function pointer)
-        | api struct name   (no type parameters)
-        | api enum name     (no type parameters)
-        | api handle name   (opaque, pointer-sized)
-```
-
-`List`, `Map`, `Set`, `Dict`, closures, generics, and non-`api` types are
-rejected with an error naming the offending type. An `api` type graph must be
-acyclic: recursion needs a pointer, and a pointer is runtime. A function
-pointer breaks that cycle because only its signature names the recursive type,
-not its by-value layout.
+**Surface rule.** `api` is the public target-native surface, not a C ABI. Every
+named user type in an `api` signature, field, or payload must itself be declared
+`api` (explicit closure); built-ins and prelude types are always allowed.
+Collections (`List`, `Map`, `Set`, `Dict`), `Bytes`, generics, fixed arrays, function
+values, and `api handle` may appear in `api` declarations. Each target emits its
+own native representation: Rust uses `String`/`Vec`/`BTreeMap`/`BTreeSet`/
+`Option`/`Result`; TypeScript uses readonly arrays/`Map`/`Set`, Python uses
+native `list`/`dict`/`set`, and Go uses slices plus native primitive-key
+`map`s — each with minimal ordered-entry wrappers only for composite keys,
+unhashable values, Go's insertion-ordered `Dict`, and sum types where the host
+lacks them. C uses plain C aggregates plus its runtime for collections. An
+`api` type graph must still be acyclic where a target lays types out by value;
+recursion is rejected with a diagnostic.
 
 **Opaque handles.** `api handle Name` declares a pointer-sized opaque value
 owned by the host. It has no fields and no constructor; LT never allocates or
-frees it. `Option<Handle>` is the nullable form (`NULL` in C and Rust). A handle
+frees it. `Option<Handle>` is the nullable form (`NULL` in C). A handle
 cannot be compared, ordered, or displayed, and a type containing one loses
 `Eq`/`Ord`/`Display`. The manifest lists the declaration as `kind: "handle"` and
 references the type as `handle(Name)`.
 
-Variable-length data still uses fixed capacity plus a count
-(`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
-
-**Emission.** `api` declarations keep a stable target name and a plain shape:
-scalars, arrays, api records, api enums (tag plus typed payload fields), and
-generated plain `Option`/`Result` types. An `api handle` is `void *` in C,
-`*mut c_void` in Rust, and an opaque host value in TypeScript/Python/Go.
-`export` without `api` keeps working for
-LT imports and generated tests, but is renamed: `_lt_<package>_<name>` in
-TypeScript/Python, `Lt_<Package><Name>` in Go. Generated Go helper names use the
-package name, never a build-order index. `lt api <entry>` prints the contract
-manifest as deterministic JSON; the manifest lists only `api` declarations.
+**Emission.** `api` declarations keep stable target names and use the same
+representation as non-`api` declarations. `export` without `api` stays visible
+to LT imports and generated tests but leaves the contract namespace:
+`_lt_<package>_<name>` in TypeScript/Python, `Lt_<Package><Name>` in Go.
+`lt api <entry>` prints the canonical semantic manifest as deterministic JSON;
+the manifest lists only `api` declarations. At `api` entry points, host-provided
+`Str` values are validated and trap on U+0000 (and on invalid UTF-8 or lone
+surrogates where the target string type can carry them). A C-compatible FFI
+profile is a separate future adapter over this manifest, not part of the
+default output.
 
 ---
 
@@ -577,8 +579,8 @@ resolution.
 | `/` (Int) | Integer division, **truncating toward zero** (`-7 / 2 == -3`). Divisor 0 = **trap**. |
 | `%` (Int) | Remainder, **sign follows the dividend** (`-7 % 2 == -1`). Divisor 0 = trap. |
 | `-` unary (Int) | Wrap: `-Int.min == Int.min`. |
-| `== !=` | Value. Struct/enum: structural by content. |
-| `< <= > >=` | `Int`, `Str` (lexicographic per code point). Requires `Ord`. |
+| `== !=` | Value. Struct/enum: structural by content. `Bytes`: byte-for-byte. |
+| `< <= > >=` | `Int`; `Str` (lexicographic per code point); `Bytes` (lexicographic unsigned byte sequence). Requires `Ord`. |
 | `&& \|\|` | `Bool`, short-circuit. |
 | `!` | `Bool`. |
 
@@ -605,16 +607,19 @@ Three traits are known to the compiler. All are **derived automatically** for ev
 
 | Trait | Default behavior |
 |---|---|
-| `Display` | Structural format: `User(name: "Ana", age: 30)`, `Role.Member(3)`. |
+| `Display` | Structural format: `User(name: "Ana", age: 30)`, `Role.Member(3)`, `Bytes(1, 2)`. |
 | `Eq` | Structural comparison of all fields/variants. |
 | `Ord` | Lexicographic over fields in declaration order; enum variants sorted in declaration order. |
+
+`Bytes` has built-in `Display` (`Bytes(1, 2)`, empty `Bytes()`), `Eq`, and unsigned byte `Ord`; `to_string` cannot be overridden for `Bytes`.
 
 - **`Eq` and `Ord` cannot be overridden.** Both are used by `sort`, `Map`, and `Set`, and all
   targets implement them through different paths (`sort.Slice`, `__lt__`, a C comparator); allowing
   them to be overridden would break parity.
 - **`Display` can be overridden** by declaring a receiver function named `to_string` in the
   package where the type is declared:
-  `export fn to_string(p: Price) -> Str { … }`.
+  `export fn to_string(p: Price) -> Str { … }`. The canonical call is
+  `display.to_string(v)`; `v.to_string()` is receiver sugar.
 - Every value that has `Display` can be converted through `to_string()`. A user `to_string`
   wins over the built-in version, **including inside `${…}` interpolation**.
 - `Ordering` is a prelude enum: `Ordering.Less`, `Ordering.Equal`, and
@@ -870,29 +875,27 @@ as normal flow.
   `PascalCase` for exported Go names with `camelCase` for private ones.
 - **Naming.** `api` declarations keep a stable target name. `export` without `api` is renamed to
   `_lt_<package>_<name>` in TypeScript/Python and `Lt_<Package><Name>` in Go; C uses
-  `Lt_<package>_<name>` for both non-api exports and private declarations, while Rust
-  keeps ordinary Rust item names for non-api declarations and package-prefixed
-  `extern "C"` symbols for `api`. Private declarations
-  use the target's private convention (`_name` in Python/TypeScript, lowercase in Go). In the
+  `Lt_<package>_<name>` for non-api exports and private declarations. Private declarations use
+  the target's private convention (`_name` in Python/TypeScript, lowercase in Go). In the
   TypeScript `lt test` tree private declarations are exported so generated tests can call them;
-  `lt build` keeps them module-local. Generated
-  Go helper types for `Option`/`Result` in contract positions are named from the package, never
-  from a build-order index.
-- **Contract shape.** For an `api` declaration the emitted signature is runtime-free: scalars,
-  arrays, plain api records, tag-plus-payload api enums, generated plain `Option`/`Result`
-  types, and thin C function pointers (`R (*)(A, B)` in C, `extern "C" fn(...)` in Rust).
-  TypeScript, Python, and Go render a function pointer as their host function value; they
-  remain managed-tier and do not promise the C ABI.
-  In Go the public type/function is a plain wrapper over a `*Impl` used by LT code; public
-  signatures contain no `lt.Variant`, `lt.List`, or `[]any`. C emits plain structs, tag-plus-payload
-  enums, array wrapper structs, and tagged `Option`/`Result` structs, except `Option<fn>` and
-  `Option<handle>`, which are nullable pointers, with no `lt_list`/`lt_map` in an `api`
-  signature. Rust emits idiomatic types for non-api declarations and the same plain shapes for
-  `api`, with `#[no_mangle] extern "C"` functions; its `Option<fn>`/`Option<handle>` are also
-  nullable pointers. TS and Python have no
-  ABI and emit their host shapes.
-- Every output tree has one runtime (`_lingua_rt.ts`, `lt_runtime.py`, `lt/runtime.go`,
-  `lt_runtime.c` plus `lt_api.h`, or the inline `lt` module in the Rust crate).
+  `lt build` keeps them module-local.
+- **Contract shape.** `api` and non-`api` declarations use the same target-native
+  representation. Rust uses `String`/`Vec`/`BTreeMap`/`BTreeSet`/`Option`/`Result` and native
+  structs/enums/arrays inside package modules; there is no default C header or staticlib
+  contract. Go uses native slices (`[]T`), primitive-key `map[K]V`/`map[T]struct{}` plus
+  `lt.Map`/`lt.Set` ordered-entry fallbacks for composite or non-comparable keys/elements, and
+  the generated `lt.Dict` insertion-order wrapper plus `lt.Variant` for sums (no
+  `*Impl`/`LtTo*`/`LtFrom*` boundary). TypeScript uses native readonly arrays (`List`), native
+  `Map` for `Dict` and primitive-key `Map`, native `Set` for primitive-element `Set`, and
+  `lt.LMap`/`lt.LSet` ordered-entry fallbacks for composite/object keys or elements; Python uses
+  native `list`/`dict`/`set` with ordered-entry fallbacks for composite/unhashable keys or
+  elements. Both distinguish `List`/array and `Map`/`Dict` display kinds through type-aware
+  helpers/metadata, and copy collections at value boundaries. C uses plain structs,
+  `const char *` strings, array wrappers, tag-plus-payload enums, and runtime containers;
+  `Option<fn>`, `Option<handle>`, and `Option<Str>` are nullable pointers. Host strings crossing
+  `api` are validated recursively for U+0000 and target-specific UTF-8/surrogate validity. A
+  future C-compatible FFI profile is a separate adapter over the semantic manifest.
+- Every output tree has a self-contained runtime split into per-domain modules (only the used domains plus core are emitted, including `bytes` when `Bytes` is used): TypeScript `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C `lt_runtime.{h,c}` with per-domain headers and `lt_bytes.{h,c}`, and inline `lt::*` modules in the Rust crate.
 - Type & construction mapping table: see [PLAN.md §5](../PLAN.md).
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.
   Canonical formatter: `lt fmt`.
@@ -905,16 +908,29 @@ as normal flow.
 ## 17. Stdlib v2
 
 v1 pseudo-classes become lowercase **pseudo-packages**, consistent with the package naming
-rules. All are available without `import`.
+rules. All are available without `import`. The canonical call form is
+`pseudo_package.function(receiver, …)`:
+
+```lt
+str.len(s)          list.map(xs, fn(x) => x + 1)     map.get(m, k)
+dict.get(d, "k")    set.union(a, b)                  array.len(a)
+option.unwrap(o)    result.map(r, f)                 display.to_string(v)
+ord.cmp(a, b)       json.parse(text)                 bytes.len(b)
+```
+
+Receiver sugar (`s.len()`, `xs.map(f)`, `m.get(k)`, `v.to_string()`) is a pure
+desugaring to the same canonical operation and remains valid.
 
 | Surface | Contents |
 |---|---|
-| Universal functions | `to_string() -> Str` for every value with `Display`; a user `to_string` wins, including in interpolation |
+| `display` | `to_string(value) -> Str` for every value with `Display`; a user receiver `to_string` wins, including in interpolation |
 | `str` | `len`, `trim`, `trim_indent`, `lower`, `upper`, `split`, `starts_with`, `ends_with`, `contains`, `replace`, `slice`, `chars`, `parse_int` |
+| `bytes` | `empty() -> Bytes`, `from_str(Str) -> Bytes`, `to_str(Bytes) -> Option<Str>`, `len(Bytes) -> Int`, `get(Bytes, Int) -> Option<Int>`, `slice(Bytes, Int, Int) -> Bytes`, `concat(Bytes, Bytes) -> Bytes`; receiver sugar `b.len()`, `b.get(i)`, `b.slice(start, end)`, `b.concat(other)`, `b.to_str()` |
 | `list` | `len`, `get(Int) -> T?`, `push`, `pop`, `map`, `filter`, `fold`, `any`, `all`, `sort`, `sort_by(Key)`, `enumerate() -> List<Pair<Int, T>>`, `zip(List<U>) -> List<Pair<T, U>>`, `reverse`, `concat`, `contains`, `index_of`, `join(Str) -> Str` (only `List<Str>`) |
-| `map` | `empty()`, `from(List<Entry>K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
+| `map` | `empty()`, `from(List<Entry<K, V>>)`, `len`, `get(K) -> V?`, `insert`, `remove`, `keys`, `values`, `entries() -> List<Pair<K, V>>`, `contains_key` |
 | `dict` | `len`, `get(Str) -> V?`, `insert(Str, V)`, `remove(Str)`, `keys() -> List<Str>`, `values() -> List<V>`, `entries() -> List<Pair<Str, V>>`, `contains_key(Str)`; built from the literal `["k": v]` |
 | `set` | `empty()`, `len`, `insert`, `remove`, `contains`, `union`, `intersect`, `difference` |
+| `array` | `len`, `get(Int) -> T?` (fixed-size arrays; indexing also works) |
 | `option` | `is_some`, `is_none`, `unwrap`, `unwrap_or`, `map`, `and_then` |
 | `result` | `is_ok`, `is_err`, `unwrap`, `unwrap_or`, `map`, `map_err`, `and_then` |
 | `ord` | `cmp(A, A) -> Ordering` |
@@ -923,13 +939,11 @@ rules. All are available without `import`.
 | `expect` | `eq`, `not_equal`, `true`, `false` (only valid inside a `test`) |
 | Built-in enums | `Ordering` (`Less`, `Equal`, `Greater`) and `Value` (see the table above) — both from the prelude |
 
-`json.parse` accepts integer numbers that fit in i64 as `Value.Int`; numbers containing a fraction or exponent, and integers outside i64, are errors. Objects become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins; trailing garbage and depth over 128 are errors. `json.stringify` writes compact JSON without spaces, follows the `Dict` key order, and writes non-ASCII as-is. The package name `value` is reserved for the prelude.
+`json.parse` accepts integer numbers that fit in i64 as `Value.Int`; numbers containing a fraction or exponent, and integers outside i64, are errors. `\u0000` is rejected because `Str` forbids U+0000. Objects become `Value.Object(Dict<Value>)` so key order is preserved; duplicate keys: last wins; trailing garbage, `\u0000`, and depth over 128 are errors. `json.stringify` writes compact JSON without spaces, follows the `Dict` key order, and writes non-ASCII as-is. `Bytes` is not JSON data: `json.stringify` accepts only `Value`, and `json.parse` never returns `Bytes`. The package name `value` is reserved for the prelude.
 
-Usage: collection and string builtins are called through receiver sugar (`xs.map(…)`, `s.len()`,
-`m.get(k)`, `o.is_some()`); the qualified forms (`list.map(xs, …)`, `str.len(s)`) are not available.
-The qualified paths that exist are `map.from()`, `map.empty()`, `set.empty()`, `ord`,
-`json.*`, and `expect.*`.
-Pseudo-package names are reserved keywords: declaring your own `package str { … }` =
-compile error.
+Pseudo-package names are reserved keywords: declaring your own
+`package str { … }` = compile error. They are `str`, `list`, `map`, `dict`,
+`set`, `array`, `option`, `result`, `display`, `ord`, `json`, `expect`, `bytes`
+(and `value` for the prelude). `Bytes` is also a reserved built-in type name.
 
 Stdlib changes are not breaking changes as long as old signatures are preserved.

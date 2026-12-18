@@ -1,0 +1,37 @@
+package api_collections {
+  export api struct Item {
+    name: Str
+    count: Int
+  }
+
+  export api enum Status {
+    Open
+    Closed(Int)
+  }
+
+  export api fn summarize(items: List<Item>, status: Status) -> Str {
+    let parts = items.map(fn(item) => `${item.name}:${item.count}`)
+    let label = match status {
+      Status.Open => "open"
+      Status.Closed(code) => `closed:${code}`
+    }
+    `${list.join(parts, ",")}|${label}`
+  }
+
+  export api fn positive(items: List<Item>) -> List<Item> {
+    items.filter(fn(item) => item.count > 0).map(fn(item) => Item(name: item.name, count: item.count + 1))
+  }
+
+  export api fn open_status() -> Status {
+    Status.Open
+  }
+
+  test "list and enum cross the api boundary" {
+    let items = [Item(name: "a", count: 1), Item(name: "b", count: 0)]
+    expect.eq(summarize(items, open_status()), "a:1,b:0|open")
+    expect.eq(summarize(items, Status.Closed(3)), "a:1,b:0|closed:3")
+    let updated = positive(items)
+    expect.eq(list.len(updated), 1)
+    expect.eq(option.unwrap(list.get(updated, 0)).count, 2)
+  }
+}

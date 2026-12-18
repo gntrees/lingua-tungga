@@ -1,0 +1,62 @@
+// Lingua Tungga runtime (option domain).
+import { Opt, VariantMeta, disp, order } from "./core";
+
+// --- Option ----------------------------------------------------------------
+const noneDisplay = (value: any): string =>
+  value.tag === "none" ? "None" : `Some(${disp(value.values[0])})`;
+const noneMeta: VariantMeta = { order: 0, display: noneDisplay };
+const someMeta: VariantMeta = { order: 1, display: noneDisplay };
+
+const noneValue: Opt<never> = {
+  tag: "none",
+  values: [],
+  __lt_meta: noneMeta,
+  toString(): string {
+    return disp(this);
+  },
+};
+
+export function Some<T>(value: T): Opt<T> {
+  return {
+    tag: "some",
+    values: [value],
+    __lt_meta: someMeta,
+    toString(): string {
+      return disp(this);
+    },
+  };
+}
+
+export function None<T>(): Opt<T> {
+  return noneValue as Opt<T>;
+}
+
+export function arrayGet<T>(items: readonly T[], index: bigint): Opt<T> {
+  const position = Number(index);
+  if (position < 0 || position >= items.length) return None<T>();
+  return Some(items[position]);
+}
+
+export const optIsSome = <T>(value: Opt<T>): boolean => value.tag === "some";
+export const optIsNone = <T>(value: Opt<T>): boolean => value.tag === "none";
+
+export function optUnwrap<T>(value: Opt<T>): T {
+  if (value.tag === "none") throw new Error("unwrap on None");
+  return value.values[0];
+}
+
+export function optUnwrapOr<T>(value: Opt<T>, fallback: T): T {
+  return value.tag === "some" ? value.values[0] : fallback;
+}
+
+export function optMap<T, U>(value: Opt<T>, f: (value: T) => U): Opt<U> {
+  return value.tag === "some" ? Some(f(value.values[0])) : None<U>();
+}
+
+export function optAndThen<T, U>(value: Opt<T>, f: (value: T) => Opt<U>): Opt<U> {
+  return value.tag === "some" ? f(value.values[0]) : None<U>();
+}
+
+export function optCopy<T>(value: Opt<T>, copy: (value: T) => T): Opt<T> {
+  return value.tag === "some" ? Some(copy(value.values[0])) : None<T>();
+}

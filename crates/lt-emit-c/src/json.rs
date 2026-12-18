@@ -160,12 +160,21 @@ static bool jp_string(Jp *j, lt_str *out) {
             case 'u': {
                 uint32_t code = 0;
                 if (!jp_hex4(j, &code)) return false;
-                if (code >= 0xD800 && code <= 0xDBFF && j->i + 2 <= j->n && j->p[j->i] == '\\' && j->p[j->i + 1] == 'u') {
+                if (code >= 0xD800 && code <= 0xDBFF) {
+                    if (!(j->i + 2 <= j->n && j->p[j->i] == '\\' && j->p[j->i + 1] == 'u')) {
+                        return jp_fail(j, "unpaired surrogate");
+                    }
                     j->i += 2;
                     uint32_t low = 0;
                     if (!jp_hex4(j, &low)) return false;
+                    if (low < 0xDC00 || low > 0xDFFF) {
+                        return jp_fail(j, "unpaired surrogate");
+                    }
                     code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00);
+                } else if (code >= 0xDC00 && code <= 0xDFFF) {
+                    return jp_fail(j, "unpaired surrogate");
                 }
+                if (code == 0) return jp_fail(j, "NUL is not allowed in a Str");
                 lt_buf_char(&buf, code);
                 break;
             }
@@ -331,7 +340,7 @@ static __R__ jp_error(Jp *j) {
 }
 
 __R__ LtJson_parse(lt_str text) {
-    Jp j = { .p = text.ptr, .n = text.bytes, .i = 0, .error = {0}, .error_pos = 0 };
+    Jp j = { .p = text == NULL ? "" : text, .n = text == NULL ? 0 : strlen(text), .i = 0, .error = {0}, .error_pos = 0 };
     __V__ value;
     if (!jp_value(&j, &value, 0)) return jp_error(&j);
     jp_ws(&j);
@@ -344,8 +353,9 @@ __R__ LtJson_parse(lt_str text) {
 
 static void jp_escape(lt_buf *buf, lt_str text) {
     lt_buf_char(buf, '"');
-    for (size_t i = 0; i < text.bytes; i++) {
-        unsigned char c = (unsigned char)text.ptr[i];
+    size_t text_bytes = text == NULL ? 0 : strlen(text);
+    for (size_t i = 0; i < text_bytes; i++) {
+        unsigned char c = (unsigned char)text[i];
         switch (c) {
             case '"': lt_buf_cstr(buf, "\\\""); break;
             case '\\': lt_buf_cstr(buf, "\\\\"); break;

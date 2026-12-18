@@ -20,6 +20,17 @@ use lt_ir::*;
 use crate::emit::Tail;
 
 pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
+pub const RUNTIME_CORE_H: &str = include_str!("../../../runtimes/c/core.h");
+pub const RUNTIME_INT_H: &str = include_str!("../../../runtimes/c/int.h");
+pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
+pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
+pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
+pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
+pub const RUNTIME_DISPLAY_H: &str = include_str!("../../../runtimes/c/display.h");
+pub const RUNTIME_MAP_H: &str = include_str!("../../../runtimes/c/map.h");
+pub const RUNTIME_DICT_H: &str = include_str!("../../../runtimes/c/dict.h");
+pub const RUNTIME_SET_H: &str = include_str!("../../../runtimes/c/set.h");
+pub const RUNTIME_EXPECT_H: &str = include_str!("../../../runtimes/c/expect.h");
 pub const RUNTIME_C: &str = include_str!("../../../runtimes/c/runtime.c");
 
 #[derive(Debug, Clone)]
@@ -30,7 +41,7 @@ pub struct EmittedFile {
 
 /* --- names ------------------------------------------------------------- */
 
-pub(crate) fn c_ident(name: &str) -> String {
+pub fn c_ident(name: &str) -> String {
     let mut out = String::new();
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -106,7 +117,7 @@ pub(crate) fn package_of(program: &IrProgram, module: ModuleId) -> String {
         .unwrap_or_else(|| format!("m{module}"))
 }
 
-pub(crate) fn named_base(package: &str, name: &str, is_api: bool) -> String {
+pub fn named_base(package: &str, name: &str, is_api: bool) -> String {
     if is_api {
         format!("{}_{}", c_ident(package), c_ident(name))
     } else {
@@ -114,7 +125,7 @@ pub(crate) fn named_base(package: &str, name: &str, is_api: bool) -> String {
     }
 }
 
-pub(crate) fn function_base(package: &str, name: &str, is_api: bool) -> String {
+pub fn function_base(package: &str, name: &str, is_api: bool) -> String {
     if is_api {
         format!("{}_{}", c_ident(package), c_ident(name))
     } else {
@@ -122,11 +133,11 @@ pub(crate) fn function_base(package: &str, name: &str, is_api: bool) -> String {
     }
 }
 
-pub(crate) fn local(name: &str) -> String {
+pub fn local(name: &str) -> String {
     format!("l_{}", c_ident(name))
 }
 
-pub(crate) fn field(name: &str) -> String {
+pub fn field(name: &str) -> String {
     c_ident(name)
 }
 
@@ -386,6 +397,7 @@ impl<'a> Ctx<'a> {
             Ty::Int => "int64_t".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
+            Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),
             Ty::Map(_, _) => "lt_map".to_string(),
@@ -407,7 +419,9 @@ impl<'a> Ctx<'a> {
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
             Ty::Option(inner)
-                if matches!(**inner, Ty::FnPtr(..)) || matches!(**inner, Ty::Handle(..)) =>
+                if matches!(**inner, Ty::FnPtr(..))
+                    || matches!(**inner, Ty::Handle(..))
+                    || matches!(**inner, Ty::Str) =>
             {
                 // A nullable contract pointer is just the pointer; `NULL` is
                 // `None`. This matches the Rust null niche.
@@ -501,6 +515,7 @@ impl<'a> Ctx<'a> {
             Ty::Int => "i".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
+            Ty::Bytes => "by".to_string(),
             Ty::Unit => "u".to_string(),
             Ty::List(inner) => format!("l_{}", self.mangle(inner)),
             Ty::Map(key, value) => format!("m_{}_{}", self.mangle(key), self.mangle(value)),
@@ -865,10 +880,53 @@ impl<'a> Ctx<'a> {
     /// same `lt_api.h`/`lt_gen.c` pair.
     pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
         let json_file = self.json_file();
+        let has_bytes = lt_ir::used_domains(self.program).bytes;
+        let mut runtime_header = RUNTIME_H.to_string();
+        if has_bytes {
+            if let Some(index) = runtime_header.rfind("#endif") {
+                runtime_header.insert_str(index, "#include \"lt_bytes.h\"\n\n");
+            }
+        }
         let mut files = vec![
             EmittedFile {
                 path: PathBuf::from("lt_runtime.h"),
-                contents: RUNTIME_H.to_string(),
+                contents: runtime_header,
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_core.h"),
+                contents: RUNTIME_CORE_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_int.h"),
+                contents: RUNTIME_INT_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_list.h"),
+                contents: RUNTIME_LIST_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_str.h"),
+                contents: RUNTIME_STR_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_display.h"),
+                contents: RUNTIME_DISPLAY_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_map.h"),
+                contents: RUNTIME_MAP_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_dict.h"),
+                contents: RUNTIME_DICT_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_set.h"),
+                contents: RUNTIME_SET_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_expect.h"),
+                contents: RUNTIME_EXPECT_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_runtime.c"),
@@ -889,6 +947,16 @@ impl<'a> Ctx<'a> {
         ];
         if let Some(file) = json_file {
             files.push(file);
+        }
+        if has_bytes {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_bytes.h"),
+                contents: RUNTIME_BYTES_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_bytes.c"),
+                contents: RUNTIME_BYTES_C.to_string(),
+            });
         }
         for module in &self.program.modules {
             let package = package_name(module);

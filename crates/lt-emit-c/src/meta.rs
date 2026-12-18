@@ -265,7 +265,24 @@ impl<'a> Ctx<'a> {
 
     fn generate_meta_body(&mut self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Unit => self.primitive_meta(ty, kind, ctype, name),
+            Ty::Option(inner) if matches!(**inner, Ty::Str) => {
+                let head = meta_signature(kind, ctype, name);
+                let body = match kind {
+                    MetaKind::Eq => {
+                        "return (a == NULL && b == NULL) || (a != NULL && b != NULL && lt_str_eq(a, b));"
+                    }
+                    MetaKind::Cmp => {
+                        "if (a == NULL || b == NULL) return (a == b) ? 0 : (a == NULL ? -1 : 1); return lt_str_cmp(a, b);"
+                    }
+                    MetaKind::Disp => {
+                        "if (a == NULL) return lt_disp_str(\"None\"); lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_str(&buf, a); lt_buf_cstr(&buf, \")\"); return lt_buf_finish(&buf);"
+                    }
+                };
+                format!("{head} {{ {body} }}\n")
+            }
+            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
+                self.primitive_meta(ty, kind, ctype, name)
+            }
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
                 self.container_meta(ty, kind, ctype, name)
             }
@@ -301,6 +318,9 @@ impl<'a> Ctx<'a> {
             (Ty::Str, MetaKind::Eq) => "return lt_str_eq(a, b);".to_string(),
             (Ty::Str, MetaKind::Cmp) => "return lt_str_cmp(a, b);".to_string(),
             (Ty::Str, MetaKind::Disp) => "return lt_disp_str(a);".to_string(),
+            (Ty::Bytes, MetaKind::Eq) => "return lt_bytes_eq(a, b);".to_string(),
+            (Ty::Bytes, MetaKind::Cmp) => "return lt_bytes_cmp(a, b);".to_string(),
+            (Ty::Bytes, MetaKind::Disp) => "return lt_disp_bytes(a);".to_string(),
             (Ty::Unit, MetaKind::Eq) => "return true;".to_string(),
             (Ty::Unit, MetaKind::Cmp) => "return 0;".to_string(),
             (Ty::Unit, MetaKind::Disp) => "return lt_disp_unit();".to_string(),
@@ -380,6 +400,12 @@ impl<'a> Ctx<'a> {
             }
             (NodeKind::Struct { fields }, _) => {
                 self.struct_meta(&ctype, &display_name, fields, kind, &head)
+            }
+            (NodeKind::Enum { variants }, MetaKind::Disp) => {
+                if let Some(symbol) = self.display_override(&node.ty) {
+                    return format!("{head} {{ return {symbol}(a); }}\n");
+                }
+                self.enum_meta(&ctype, &display_name, variants, kind, &head)
             }
             (NodeKind::Enum { variants }, _) => {
                 self.enum_meta(&ctype, &display_name, variants, kind, &head)
@@ -666,20 +692,34 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn makefile(&self) -> String {
         let json = self.json_value_ty.is_some();
-        let sources = if json { " lt_json.c" } else { "" };
+        let bytes = lt_ir::used_domains(self.program).bytes;
+        let sources = format!(
+            "{}{}",
+            if json { " lt_json.c" } else { "" },
+            if bytes { " lt_bytes.c" } else { "" }
+        );
         let compile_json = if json {
             "\t$(CC) $(CFLAGS) -c lt_json.c -o lt_json.o\n"
         } else {
             ""
         };
-        let objects = if json { " lt_json.o" } else { "" };
-        let clean_json = if json { " lt_json.o" } else { "" };
+        let compile_bytes = if bytes {
+            "\t$(CC) $(CFLAGS) -c lt_bytes.c -o lt_bytes.o\n"
+        } else {
+            ""
+        };
+        let objects = format!(
+            "{}{}",
+            if json { " lt_json.o" } else { "" },
+            if bytes { " lt_bytes.o" } else { "" }
+        );
+        let clean_extra = format!(
+            "{}{}",
+            if json { " lt_json.o" } else { "" },
+            if bytes { " lt_bytes.o" } else { "" }
+        );
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{json_src}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_json}\n.PHONY: all clean\n",
-            json_src = sources,
-            compile_json = compile_json,
-            objects = objects,
-            clean_json = clean_json,
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
         )
     }
 
@@ -761,7 +801,9 @@ impl<'a> Ctx<'a> {
     fn dep_node_name(&self, ty: &Ty) -> Option<String> {
         let resolved = self.resolve(ty);
         match &resolved {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => self.dep_node_name(inner),
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Str) => {
+                self.dep_node_name(inner)
+            }
             Ty::Array(..)
             | Ty::Option(_)
             | Ty::Result(_, _)
@@ -880,13 +922,14 @@ impl<'a> Ctx<'a> {
         match &ty {
             Ty::Int => "int64_t".to_string(),
             Ty::Bool => "bool".to_string(),
-            Ty::Str => "lt_str".to_string(),
+            Ty::Str => "const char *".to_string(),
+            Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),
             Ty::Dict(_) => "lt_dict".to_string(),
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..)) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Str) => {
                 self.type_name_no_register(inner)
             }
             Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {

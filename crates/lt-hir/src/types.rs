@@ -38,6 +38,8 @@ pub enum Ty {
     Int,
     Bool,
     Str,
+    /// Immutable byte sequence (no NUL / UTF-8 invariant).
+    Bytes,
     Unit,
     List(Box<Ty>),
     /// String-keyed, insertion-ordered map built from `["a": 1]` literals.
@@ -114,6 +116,7 @@ impl fmt::Display for Ty {
             Ty::Int => f.write_str("Int"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
+            Ty::Bytes => f.write_str("Bytes"),
             Ty::Unit => f.write_str("Unit"),
             Ty::List(inner) => write!(f, "List<{inner}>"),
             Ty::Map(key, value) => write!(f, "Map<{key}, {value}>"),

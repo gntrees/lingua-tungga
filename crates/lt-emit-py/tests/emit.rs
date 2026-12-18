@@ -94,7 +94,7 @@ fn emits_a_python_package() {
     let files = emit(&[("user.lt", USER)], "user.lt", false);
     assert!(files
         .iter()
-        .any(|file| file.path == Path::new("lt_runtime.py")));
+        .any(|file| file.path == Path::new("lt_runtime/core.py")));
     assert!(files
         .iter()
         .any(|file| file.path == Path::new("pyproject.toml")));

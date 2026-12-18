@@ -1,0 +1,67 @@
+// Shared traits and scalar runtime implementations.
+pub trait LtDisp {
+    fn lt_disp(&self) -> String;
+}
+
+pub trait LtValidate {
+    fn lt_validate(&self) {}
+}
+
+impl LtValidate for i64 {}
+impl LtValidate for bool {}
+impl LtValidate for () {}
+impl LtValidate for *mut core::ffi::c_void {}
+impl LtValidate for *const core::ffi::c_void {}
+
+macro_rules! imply_validate_fn {
+    () => {
+        impl<R> LtValidate for fn() -> R {}
+        impl<R> LtValidate for extern "C" fn() -> R {}
+    };
+    ($($arg:ident),+) => {
+        impl<R, $($arg),+> LtValidate for fn($($arg),+) -> R {}
+        impl<R, $($arg),+> LtValidate for extern "C" fn($($arg),+) -> R {}
+    };
+}
+imply_validate_fn!();
+imply_validate_fn!(A);
+imply_validate_fn!(A, B);
+imply_validate_fn!(A, B, C);
+imply_validate_fn!(A, B, C, D);
+imply_validate_fn!(A, B, C, D, E);
+imply_validate_fn!(A, B, C, D, E, F);
+imply_validate_fn!(A, B, C, D, E, F, G);
+imply_validate_fn!(A, B, C, D, E, F, G, H);
+imply_validate_fn!(A, B, C, D, E, F, G, H, I);
+imply_validate_fn!(A, B, C, D, E, F, G, H, I, J);
+imply_validate_fn!(A, B, C, D, E, F, G, H, I, J, K);
+imply_validate_fn!(A, B, C, D, E, F, G, H, I, J, K, L);
+impl LtValidate for String {
+    fn lt_validate(&self) { validate_str(self); }
+}
+impl LtValidate for str {
+    fn lt_validate(&self) { validate_str(self); }
+}
+
+/// Host strings crossing `api` must satisfy the LT `Str` invariant.
+pub fn validate_str(value: &str) {
+    if value.as_bytes().contains(&0) {
+        panic!("Str contains U+0000");
+    }
+}
+
+impl LtDisp for i64 {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for bool {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for String {
+    fn lt_disp(&self) -> String { self.clone() }
+}
+impl LtDisp for str {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for () {
+    fn lt_disp(&self) -> String { "()".to_string() }
+}

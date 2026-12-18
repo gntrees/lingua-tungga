@@ -4,9 +4,11 @@
 //! semantic question (which class, which variant, which builtin) is already
 //! answered. Emitters render that tree; they never re-analyse the source.
 
+pub mod domains;
 pub mod ir;
 pub mod lower;
 
+pub use domains::{used_domains, Domains};
 pub use ir::*;
 pub use lower::{lower, LowerOutput};
 

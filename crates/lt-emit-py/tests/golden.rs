@@ -49,7 +49,7 @@ fn emit() -> Vec<(PathBuf, String)> {
 
     let mut files: Vec<(PathBuf, String)> = emit_package(&ir)
         .into_iter()
-        .filter(|file| file.path != std::path::Path::new("lt_runtime.py"))
+        .filter(|file| !file.path.starts_with("lt_runtime/"))
         .map(|file| (file.path, file.contents))
         .collect();
     files.extend(

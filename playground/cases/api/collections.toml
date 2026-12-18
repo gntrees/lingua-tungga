@@ -1,0 +1,5 @@
+title = "Collections cross the native api boundary"
+feature = "api/collections"
+why = "The api surface accepts collections and uses each target's native containers; api types keep their explicit closure."
+try = "Add a Dict field to Item and inspect the generated TypeScript, Python, Go, C, and Rust outputs."
+docs = "/docs/design/native-types"

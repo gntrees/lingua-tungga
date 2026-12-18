@@ -1,0 +1,31 @@
+package stdlib_canonical_case {
+  export api fn summarize(xs: List<Int>, label: Str) -> Str {
+    let mapped = list.map(xs, fn(x) => x + 1)
+    let text_len = str.len(label)
+    let empty_map: Map<Str, Int> = map.empty()
+    let lookup_map = map.insert(empty_map, label, text_len)
+    let ordered: Dict<Int> = ["n": list.len(mapped)]
+    let item_count = set.len(set.insert(set.empty(), 4))
+    let maybe = option.map(Some(text_len), fn(x) => x * 2)
+    let ok: Result<Int, Str> = Ok(3)
+    let mapped_result = result.unwrap_or(result.map(ok, fn(x) => x + 1), 0)
+    let fixed: Int[2] = [4, 5]
+    let last = option.unwrap_or(array.get(fixed, 1), 0)
+    let joined = list.join(list.map(mapped, fn(x) => display.to_string(x)), ",")
+    let stored = option.unwrap_or(map.get(lookup_map, label), 0)
+    let dict_value = option.unwrap_or(dict.get(ordered, "n"), 0)
+    let doubled = option.unwrap_or(maybe, 0)
+    `${joined}|${stored}|${dict_value}|${item_count}|${last}|${doubled}|${mapped_result}|${ord.cmp(1, 2)}`
+  }
+
+  test "canonical calls match receiver sugar" {
+    expect.eq(summarize([1, 2], "hi"), "2,3|2|2|1|5|4|4|Ordering.Less")
+  }
+
+  test "receiver sugar lowers to the same builtins" {
+    expect.eq(str.len("😀"), 1)
+    expect.eq(list.len([1, 2, 3]), 3)
+    expect.eq(option.is_some(Some(1)), true)
+    expect.eq(display.to_string(7), "7")
+  }
+}

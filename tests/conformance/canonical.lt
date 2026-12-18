@@ -1,0 +1,97 @@
+package canonical {
+  export fn demo(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str) -> Str {
+    let ys = list.map(xs, fn(x) => x + 1)
+    let n = str.len(s)
+    let v = option.unwrap_or(map.get(m, "a"), 0)
+    let p = display.to_string(n + v)
+    let a: Int[2] = [1, 2]
+    let first = option.unwrap_or(array.get(a, 0), 0)
+    let dict_n = option.unwrap_or(dict.get(d, "k"), 0)
+    let set_n = set.len(set.insert(set.empty(), 4))
+    let ok: Result<Int, Str> = Ok(3)
+    let r = result.unwrap_or(result.map(ok, fn(x) => x * 2), 0)
+    let strs = list.map(list.push(ys, first), fn(x) => display.to_string(x))
+    `${list.join(strs, ",")}/${p}/${dict_n}/${set_n}/${r}/${ord.cmp(1, 2)}`
+  }
+
+  test "canonical type-scoped calls match receiver sugar" {
+    expect.eq(
+      demo([1, 2], map.from([Entry(key: "a", value: 5)]), ["k": 7], "hi"),
+      "2,3,1/7/7/1/6/Ordering.Less",
+    )
+    expect.eq(str.len("👍é"), 2)
+    expect.eq(list.len([1, 2, 3]), 3)
+    expect.eq(option.is_some(Some(1)), true)
+    let ok_one: Result<Int, Str> = Ok(1)
+    expect.eq(result.is_ok(ok_one), true)
+  }
+
+  test "json namespace still works" {
+    expect.eq(json.stringify(Value.Str("ok")), "\"ok\"")
+  }
+
+  test "json rejects embedded NUL" {
+    expect.eq(
+      match json.parse("\"\\u0000\"") {
+        Ok(_) => false
+        Err(_) => true
+      },
+      true,
+    )
+  }
+
+  test "astral code points and NUL-free strings" {
+    expect.eq(str.len("😀"), 1)
+    expect.eq(str.slice("a😀b", 1, 2), "😀")
+    expect.eq(str.chars("a😀"), ["a", "😀"])
+    expect.eq(str.len("e\u{301}"), 2)
+  }
+
+  export fn max_int() -> Int {
+    9223372036854775807
+  }
+
+  test "Int wrapping and empty option string" {
+    expect.eq(max_int() + 1, -9223372036854775807 - 1)
+    let empty: Option<Str> = Some("")
+    expect.eq(option.is_none(empty), false)
+    expect.eq(option.unwrap(empty), "")
+    let missing: Option<Str> = None
+    expect.eq(option.is_none(missing), true)
+  }
+
+  export enum Signal {
+    Go
+    Stop
+  }
+
+  fn to_string(signal: Signal) -> Str {
+    match signal {
+      Signal.Go => "go!"
+      Signal.Stop => "stop!"
+    }
+  }
+
+  test "enum display override wins everywhere" {
+    expect.eq(display.to_string(Signal.Go), "go!")
+    expect.eq(Signal.Stop.to_string(), "stop!")
+    expect.eq(`${Signal.Go}`, "go!")
+  }
+
+  test "json rejects unpaired surrogates" {
+    expect.eq(
+      match json.parse("\"\\uD800\"") {
+        Ok(_) => false
+        Err(_) => true
+      },
+      true,
+    )
+    expect.eq(
+      match json.parse("\"\\uD83D\\uDE00\"") {
+        Ok(Value.Str(s)) => s == "😀"
+        _ => false
+      },
+      true,
+    )
+  }
+}
