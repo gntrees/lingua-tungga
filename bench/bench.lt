@@ -1,33 +1,35 @@
 // Workload for scripts/bench.sh. It prints a checksum so the work cannot be
 // optimised away; the timing comes from the host, not from the program.
 package bench {
-  export fn fill(n: Int) -> Map<Int, Int> {
+  export fn fill(n: Int) -> Result<Map<Int, Int>, NumError> {
     let mut pairs: List<Entry<Int, Int>> = []
     let mut i = 0
     while i < n {
-      pairs = pairs.push(Entry(key: i, value: i * 2))
-      i = i + 1
+      let doubled = (i * 2)?
+      pairs = pairs.push(Entry(key: i, value: doubled))
+      i = (i + 1)?
     }
-    map.from(pairs)
+    Ok(map.from(pairs))
   }
 
-  export fn lookups(table: Map<Int, Int>, rounds: Int) -> Int {
+  export fn lookups(table: Map<Int, Int>, rounds: Int) -> Result<Int, NumError> {
     let mut total = 0
     let mut i = 0
     let size = table.len()
     while i < rounds {
-      match table.get(i % size) {
+      let key = (i % size)?
+      match table.get(key) {
         Some(value) => {
-          total = total + value
+          total = (total + value)?
         }
         None => {}
       }
-      i = i + 1
+      i = (i + 1)?
     }
-    total
+    Ok(total)
   }
 
-  export fn dict_round_trip(n: Int) -> Int {
+  export fn dict_round_trip(n: Int) -> Result<Int, NumError> {
     let mut counts: Dict<Int> = [:]
     let mut i = 0
     while i < n {
@@ -36,21 +38,22 @@ package bench {
         Some(value) => value
         None => 0
       }
-      counts = counts.insert(key, current + 1)
-      i = i + 1
+      counts = counts.insert(key, (current + 1)?)
+      i = (i + 1)?
     }
-    counts.len()
+    Ok(counts.len())
   }
 
-  export fn sort_and_json(n: Int) -> Int {
+  export fn sort_and_json(n: Int) -> Result<Int, NumError> {
     let mut xs: List<Int> = []
     let mut i = 0
     while i < n {
-      xs = xs.push((i * 7919) % 100003)
-      i = i + 1
+      xs = xs.push(((i * 7919)? % 100003)?)
+      i = (i + 1)?
     }
     let sorted = xs.sort()
-    let top = match sorted.get(sorted.len() - 1) {
+    let last_index = (sorted.len() - 1)?
+    let top = match sorted.get(last_index) {
       Some(value) => value
       None => 0
     }
@@ -58,16 +61,23 @@ package bench {
     fields = fields.insert("top", Value.Int(top))
     fields = fields.insert("size", Value.Int(sorted.len()))
     match json.parse(json.stringify(Value.Object(fields))) {
-      Ok(_) => top
-      Err(_) => 0
+      Ok(_) => Ok(top)
+      Err(_) => Ok(0)
     }
   }
 
   test "benchmark checksum" {
-    let table = fill(1000)
-    expect.eq(table.len(), 1000)
-    expect.eq(lookups(table, 2000), 1999000)
+    match fill(1000) {
+      Ok(table) => {
+        expect.eq(table.len(), 1000)
+        expect.eq(lookups(table, 2000), 1999000)
+      }
+      Err(_) => expect.true(false)
+    }
     expect.eq(dict_round_trip(1000), 100)
-    expect.true(sort_and_json(500) > 0)
+    expect.true(match sort_and_json(500) {
+      Ok(value) => value > 0
+      Err(_) => false
+    })
   }
 }
