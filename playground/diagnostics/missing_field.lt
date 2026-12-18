@@ -1,10 +1,10 @@
-package missing_field {
-  export struct Point {
+missing_field :: package {
+  export Point :: struct {
     x: Int
     y: Int
   }
 
-  export fn f() -> Point {
+  export f :: () -> Point {
     Point(x: 1)
   }
 }

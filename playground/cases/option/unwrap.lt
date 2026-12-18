@@ -1,18 +1,18 @@
-package unwrap {
-  export api fn sure(value: Option<Int>) -> Int {
+unwrap :: package {
+  export api sure :: (value: Option<Int>) -> Int {
     value.unwrap()
   }
 
-  export api fn fallback(value: Option<Int>) -> Int {
+  export api fallback :: (value: Option<Int>) -> Int {
     value.unwrap_or(9)
   }
 
-  test "unwrap some" {
+  unwrap_some :: test {
     expect.eq(sure(Some(5)), 5)
   }
 
-  test "unwrap or none" {
-    let none: Option<Int> = None
+  unwrap_or_none :: test {
+    none: Option<Int> :: None
     expect.eq(fallback(none), 9)
   }
 }

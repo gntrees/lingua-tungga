@@ -1,44 +1,44 @@
-package collections_set_case {
-  fn dedupe(xs: List<Int>) -> Set<Int> {
-    let empty: Set<Int> = set.empty()
-    xs.fold(empty, fn(acc, x) => acc.insert(x))
+collections_set_case :: package {
+  dedupe :: (xs: List<Int>) -> Set<Int> {
+    empty: Set<Int> :: set.empty()
+    xs.fold(empty, (acc, x) => acc.insert(x))
   }
 
-  fn listed(s: Set<Int>) -> Str {
-    let mut out: List<Str> = []
+  listed :: (s: Set<Int>) -> Str {
+    out: List<Str> := []
     for value in s {
       out = out.push(`${value}`)
     }
     out.join(",")
   }
 
-  export api fn deduped_size(a: Int, b: Int, c: Int) -> Int {
+  export api deduped_size :: (a: Int, b: Int, c: Int) -> Int {
     dedupe([a, b, c]).len()
   }
 
-  export api fn union_text(a: Int, b: Int) -> Str {
-    let left = dedupe([a, b])
-    let right = dedupe([b, a])
+  export api union_text :: (a: Int, b: Int) -> Str {
+    left :: dedupe([a, b])
+    right :: dedupe([b, a])
     listed(left.union(right))
   }
 
-  export api fn shared_size(a: Int, b: Int) -> Int {
-    let left = dedupe([a, b])
-    let right = dedupe([b])
+  export api shared_size :: (a: Int, b: Int) -> Int {
+    left :: dedupe([a, b])
+    right :: dedupe([b])
     left.intersect(right).len()
   }
 
-  export api fn difference_text(a: Int, b: Int) -> Str {
-    let left = dedupe([a, b])
-    let right = dedupe([b])
+  export api difference_text :: (a: Int, b: Int) -> Str {
+    left :: dedupe([a, b])
+    right :: dedupe([b])
     listed(left.difference(right))
   }
 
-  test "deduplicates" {
+  deduplicates :: test {
     expect.eq(deduped_size(1, 1, 2), 2)
   }
 
-  test "combines" {
+  combines :: test {
     expect.eq(union_text(1, 2), "1,2")
     expect.eq(shared_size(1, 2), 1)
     expect.eq(difference_text(1, 2), "1")

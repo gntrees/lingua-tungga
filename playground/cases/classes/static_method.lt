@@ -1,9 +1,9 @@
-package static_method {
-  export api fn double(x: Int) -> Int {
+static_method :: package {
+  export api double :: (x: Int) -> Int {
     x * 2
   }
 
-  test "calls package function" {
+  calls_package_function :: test {
     expect.eq(double(21), 42)
   }
 }

@@ -1,16 +1,16 @@
-package tagged {
-  export enum SqlArg {
+tagged :: package {
+  export SqlArg :: enum {
     I(Int)
     S(Str)
   }
 
-  export struct Query {
+  export Query :: struct {
     text: Str
   }
 
-  fn compose(parts: List<Str>, values: List<SqlArg>) -> Query {
-    let rendered = values.map(
-      fn(value) => (match value {
+  compose :: (parts: List<Str>, values: List<SqlArg>) -> Query {
+    rendered :: values.map(
+      (value) => (match value {
         SqlArg.I(n) => `i${n}`
         SqlArg.S(s) => `s${s}`
       }),
@@ -18,12 +18,12 @@ package tagged {
     Query(text: `${parts.join("|")}::${rendered.join("|")}`)
   }
 
-  export api fn compose_named(id: Int, name: Str) -> Str {
-    let query = compose`id = ${SqlArg.I(id)} and name = ${SqlArg.S(name)}`
+  export api compose_named :: (id: Int, name: Str) -> Str {
+    query :: compose`id = ${SqlArg.I(id)} and name = ${SqlArg.S(name)}`
     query.text
   }
 
-  test "splits parts and typed values" {
+  splits_parts_and_typed_values :: test {
     expect.eq(compose_named(7, "bo"), "id = | and name = |::i7|sbo")
   }
 }

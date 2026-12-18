@@ -1,33 +1,33 @@
-package basics {
-  export fn max_int() -> Int {
+basics :: package {
+  export max_int :: () -> Int {
     9223372036854775807
   }
 
-  export fn min_int() -> Int {
+  export min_int :: () -> Int {
     -9223372036854775807 - 1
   }
 
-  test "int wraps at i64" {
+  int_wraps_at_i64 :: test {
     expect.eq(max_int() + 1, min_int())
   }
 
-  test "division truncates toward zero" {
+  division_truncates_toward_zero :: test {
     expect.eq(-7 / 2, -3)
     expect.eq(-7 % 2, -1)
     expect.eq(7 / 2, 3)
   }
 
-  test "strings count code points" {
+  strings_count_code_points :: test {
     expect.eq("héllo".len(), 5)
     expect.eq("👍".len(), 1)
     expect.eq("héllo".slice(1, 3), "él")
   }
 
-  test "template uses display" {
+  template_uses_display :: test {
     expect.eq(`a${1 + 1}b`, "a2b")
   }
 
-  test "equality is structural" {
+  equality_is_structural :: test {
     expect.eq(max_int(), 9223372036854775807)
     expect.not_equal(1, 2)
   }

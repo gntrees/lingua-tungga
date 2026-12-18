@@ -1,18 +1,18 @@
-package guards_case {
-  export enum E {
+guards_case :: package {
+  export E :: enum {
     A(Int)
     B(Int)
     C
   }
 
-  export fn pick(e: E) -> Int {
+  export pick :: (e: E) -> Int {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0
     }
   }
 
-  export fn positive(o: Option<Int>) -> Int {
+  export positive :: (o: Option<Int>) -> Int {
     match o {
       Some(n) if n > 0 => n
       Some(n) => 0 - n
@@ -20,28 +20,28 @@ package guards_case {
     }
   }
 
-  test "or patterns share bindings" {
+  or_patterns_share_bindings :: test {
     expect.eq(pick(E.A(2)), 2)
     expect.eq(pick(E.B(3)), 3)
     expect.eq(pick(E.C), 0)
   }
 
-  fn guard_lambda_snapshot(k: Int, e: E) -> Int {
+  guard_lambda_snapshot :: (k: Int, e: E) -> Int {
     match e {
-      E.A(n) if (fn(_x: Int) => k + 1)(0) == k + 1 => n
+      E.A(n) if ((_x: Int) => k + 1)(0) == k + 1 => n
       E.A(n) => 0 - n
       E.B(n) => n
       E.C => 0
     }
   }
 
-  test "guards fall through" {
+  guards_fall_through :: test {
     expect.eq(positive(Some(4)), 4)
     expect.eq(positive(Some(-4)), 4)
     expect.eq(positive(None), 0)
   }
 
-  test "a guard lambda reads its captured value" {
+  a_guard_lambda_reads_its_captured_value :: test {
     expect.eq(guard_lambda_snapshot(41, E.A(7)), 7)
     expect.eq(guard_lambda_snapshot(41, E.B(8)), 8)
   }

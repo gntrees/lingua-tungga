@@ -1,25 +1,25 @@
-package list_sort {
-  fn sorted(xs: List<Int>) -> List<Int> {
+list_sort :: package {
+  sorted :: (xs: List<Int>) -> List<Int> {
     xs.sort()
   }
 
-  fn reversed(xs: List<Int>) -> List<Int> {
+  reversed :: (xs: List<Int>) -> List<Int> {
     xs.reverse()
   }
 
-  export api fn smallest(a: Int, b: Int, c: Int) -> Int {
+  export api smallest :: (a: Int, b: Int, c: Int) -> Int {
     sorted([a, b, c])[0].unwrap()
   }
 
-  export api fn last_of(a: Int, b: Int, c: Int) -> Int {
+  export api last_of :: (a: Int, b: Int, c: Int) -> Int {
     reversed([a, b, c])[0].unwrap()
   }
 
-  test "sorts ints" {
+  sorts_ints :: test {
     expect.eq(smallest(3, 1, 2), 1)
   }
 
-  test "reverses" {
+  reverses :: test {
     expect.eq(last_of(1, 2, 3), 3)
   }
 }

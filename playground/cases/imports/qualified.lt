@@ -1,11 +1,11 @@
-package qualified {
-  import wallet
+qualified :: package {
+  wallet :: import
 
-  export api fn checkout(subtotal: Int) -> Str {
+  export api checkout :: (subtotal: Int) -> Str {
     wallet.format(wallet.add_vat(wallet.Money(amount: subtotal)))
   }
 
-  test "qualified access reaches types, bindings and functions" {
+  qualified_access_reaches_types_bindings_and_functions :: test {
     expect.eq(checkout(100), "Rp111")
   }
 }

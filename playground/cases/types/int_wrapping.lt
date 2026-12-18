@@ -1,21 +1,21 @@
-package int_wrapping {
-  export api fn max_int() -> Int {
+int_wrapping :: package {
+  export api max_int :: () -> Int {
     9223372036854775807
   }
 
-  export api fn min_int() -> Int {
+  export api min_int :: () -> Int {
     -9223372036854775807 - 1
   }
 
-  export api fn wraps() -> Int {
+  export api wraps :: () -> Int {
     max_int() + 1
   }
 
-  test "max_int is the i64 boundary" {
+  max_int_is_the_i64_boundary :: test {
     expect.eq(max_int(), 9223372036854775807)
   }
 
-  test "wraps" {
+  wraps_2 :: test {
     expect.eq(wraps(), min_int())
   }
 }

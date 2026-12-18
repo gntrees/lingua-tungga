@@ -1,13 +1,13 @@
-package nominal_mismatch {
-  export struct Cost {
+nominal_mismatch :: package {
+  export Cost :: struct {
     amount: Int
   }
 
-  export struct Price {
+  export Price :: struct {
     amount: Int
   }
 
-  export fn total(p: Price) -> Cost {
+  export total :: (p: Price) -> Cost {
     p
   }
 }

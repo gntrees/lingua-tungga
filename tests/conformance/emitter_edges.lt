@@ -5,14 +5,14 @@
 // - functions named after Python builtins (`int`, `str`) and after the runtime
 // alias (`lt`)
 // - a `match` binding that is never used (Go rejects unused locals)
-package emitter_edges {
-  export enum Shape {
+emitter_edges :: package {
+  export Shape :: enum {
     Circle(Int)
     Square(Int)
     Named(Str, Int)
   }
 
-  export fn area(shape: Shape) -> Int {
+  export area :: (shape: Shape) -> Int {
     match shape {
       Shape.Circle(r) => r * r * 3
       Shape.Square(side) => side * side
@@ -20,10 +20,10 @@ package emitter_edges {
     }
   }
 
-  export fn describe(shape: Shape) -> Str {
+  export describe :: (shape: Shape) -> Str {
     match shape {
       Shape.Circle(r) => {
-        let text = if r > 10 {
+        text :: if r > 10 {
           "big"
         } else {
           "small"
@@ -31,7 +31,7 @@ package emitter_edges {
         `circle ${text}`
       }
       Shape.Square(side) => {
-        let text = if side > 10 {
+        text :: if side > 10 {
           "big"
         } else {
           "small"
@@ -42,19 +42,19 @@ package emitter_edges {
     }
   }
 
-  export fn int() -> Int {
+  export int :: () -> Int {
     1
   }
 
-  export fn str() -> Str {
+  export str :: () -> Str {
     "s"
   }
 
-  export fn lt() -> Bool {
+  export lt :: () -> Bool {
     true
   }
 
-  fn unused_binding(shape: Shape) -> Str {
+  unused_binding :: (shape: Shape) -> Str {
     match shape {
       Shape.Circle(_) => "circle"
       Shape.Square(_) => "square"
@@ -62,20 +62,20 @@ package emitter_edges {
     }
   }
 
-  test "same binding names" {
+  same_binding_names :: test {
     expect.eq(area(Shape.Circle(2)), 12)
     expect.eq(area(Shape.Square(3)), 9)
     expect.eq(describe(Shape.Circle(2)), "circle small")
     expect.eq(describe(Shape.Square(20)), "square big")
   }
 
-  test "builtin named functions" {
+  builtin_named_functions :: test {
     expect.eq(int(), 1)
     expect.eq(str(), "s")
     expect.true(lt())
   }
 
-  test "unused match binding" {
+  unused_match_binding :: test {
     expect.eq(unused_binding(Shape.Circle(1)), "circle")
   }
 }

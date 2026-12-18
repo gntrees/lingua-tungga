@@ -1,15 +1,15 @@
-package basic {
-  export api struct User {
+basic :: package {
+  export api User :: struct {
     name: Str
     age: Int
   }
 
-  export api fn greeting(name: Str, age: Int) -> Str {
-    let user = User(name: name, age: age)
+  export api greeting :: (name: Str, age: Int) -> Str {
+    user :: User(name: name, age: age)
     `Hi ${user.name}, age ${user.age}`
   }
 
-  test "interpolates" {
+  interpolates :: test {
     expect.eq(greeting("Ada", 36), "Hi Ada, age 36")
   }
 }

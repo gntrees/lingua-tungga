@@ -1,24 +1,24 @@
-package jsx {
-  export struct Label {
+jsx :: package {
+  export Label :: struct {
     value: Str
     children: List<Str>
   }
 
-  export fn make_label(prefix: Str, text: Str) -> Label {
+  export make_label :: (prefix: Str, text: Str) -> Label {
     <Label value="prefix">{prefix}</Label>
   }
 
-  export fn plain() -> Label {
+  export plain :: () -> Label {
     <Label value="plain"></Label>
   }
 
-  test "expression child" {
-    let node = make_label("hi", "ignored")
+  expression_child :: test {
+    node :: make_label("hi", "ignored")
     expect.eq(node.value, "prefix")
     expect.eq(node.children, ["hi"])
   }
 
-  test "empty children" {
+  empty_children :: test {
     expect.eq(plain().children.len(), 0)
   }
 }

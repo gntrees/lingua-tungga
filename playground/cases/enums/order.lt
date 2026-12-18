@@ -1,19 +1,19 @@
-package order {
-  export api enum Grade {
+order :: package {
+  export api Grade :: enum {
     Low
     Mid
     High
   }
 
-  fn sorted() -> List<Grade> {
+  sorted :: () -> List<Grade> {
     [Grade.High, Grade.Low, Grade.Mid].sort()
   }
 
-  export api fn sorted_text() -> Str {
-    sorted().map(fn(grade) => `${grade}`).join(",")
+  export api sorted_text :: () -> Str {
+    sorted().map((grade) => `${grade}`).join(",")
   }
 
-  test "sorts by declaration" {
+  sorts_by_declaration :: test {
     expect.eq(sorted_text(), "Grade.Low,Grade.Mid,Grade.High")
   }
 }

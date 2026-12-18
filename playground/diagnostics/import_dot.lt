@@ -1,7 +1,7 @@
-import . "./_helper"
+import_dot :: package {
+  . :: import from "./_helper"
 
-package import_dot {
-  export fn label() -> Str {
+  export label :: () -> Str {
     "dot"
   }
 }

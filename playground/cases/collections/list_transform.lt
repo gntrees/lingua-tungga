@@ -1,40 +1,40 @@
-package list_transform {
-  fn doubled(xs: List<Int>) -> List<Int> {
-    xs.map(fn(x) => x * 2)
+list_transform :: package {
+  doubled :: (xs: List<Int>) -> List<Int> {
+    xs.map((x) => x * 2)
   }
 
-  fn evens(xs: List<Int>) -> List<Int> {
-    xs.filter(fn(x) => x % 2 == 0)
+  evens :: (xs: List<Int>) -> List<Int> {
+    xs.filter((x) => x % 2 == 0)
   }
 
-  fn appended(xs: List<Int>, x: Int) -> List<Int> {
+  appended :: (xs: List<Int>, x: Int) -> List<Int> {
     xs.push(x)
   }
 
-  export api fn doubled_sum(a: Int, b: Int) -> Int {
-    doubled([a, b]).fold(0, fn(total, x) => total + x)
+  export api doubled_sum :: (a: Int, b: Int) -> Int {
+    doubled([a, b]).fold(0, (total, x) => total + x)
   }
 
-  export api fn even_count(a: Int, b: Int, c: Int) -> Int {
+  export api even_count :: (a: Int, b: Int, c: Int) -> Int {
     evens([a, b, c]).len()
   }
 
   // The original list stays two long; only the copy grows.
-  export api fn appended_lengths(a: Int, b: Int, extra: Int) -> Str {
-    let xs = [a, b]
-    let ys = appended(xs, extra)
+  export api appended_lengths :: (a: Int, b: Int, extra: Int) -> Str {
+    xs :: [a, b]
+    ys :: appended(xs, extra)
     `${xs.len()},${ys.len()}`
   }
 
-  test "maps" {
+  maps :: test {
     expect.eq(doubled_sum(1, 2), 6)
   }
 
-  test "filters" {
+  filters :: test {
     expect.eq(even_count(1, 2, 4), 2)
   }
 
-  test "original unchanged" {
+  original_unchanged :: test {
     expect.eq(appended_lengths(1, 2, 3), "2,3")
   }
 }

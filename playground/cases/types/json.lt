@@ -1,19 +1,19 @@
-package json_case {
-  export api fn compact(text: Str) -> Str {
+json_case :: package {
+  export api compact :: (text: Str) -> Str {
     match json.parse(text) {
       Err(message) => `error: ${message}`
       Ok(value) => json.stringify(value)
     }
   }
 
-  export api fn kind(text: Str) -> Str {
+  export api kind :: (text: Str) -> Str {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
     }
   }
 
-  fn describe(value: Value) -> Str {
+  describe :: (value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
       Value.Str(s) => `str ${s}`
@@ -24,16 +24,16 @@ package json_case {
     }
   }
 
-  test "numbers are integers" {
+  numbers_are_integers :: test {
     expect.eq(kind("1"), "int 1")
     expect.eq(kind("1.0"), "non-integer numbers are not supported at offset 0")
   }
 
-  test "objects keep their key order and round trip" {
+  objects_keep_their_key_order_and_round_trip :: test {
     expect.eq(compact(`{"b": 2, "a": [1, "x", true, null]}`), `{"b":2,"a":[1,"x",true,null]}`)
   }
 
-  test "invalid input is an error, not a panic" {
+  invalid_input_is_an_error_not_a_panic :: test {
     expect.eq(kind("{"), "expected a key at offset 1")
   }
 }

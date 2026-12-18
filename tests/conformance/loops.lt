@@ -1,15 +1,15 @@
-package loops {
-  export fn sum(xs: List<Int>) -> Int {
-    let mut total = 0
+loops :: package {
+  export sum :: (xs: List<Int>) -> Int {
+    total := 0
     for x in xs {
       total = total + x
     }
     total
   }
 
-  export fn count_down(start: Int) -> Int {
-    let mut left = start
-    let mut steps = 0
+  export count_down :: (start: Int) -> Int {
+    left := start
+    steps := 0
     while left > 0 {
       left = left - 1
       steps = steps + 1
@@ -17,7 +17,7 @@ package loops {
     steps
   }
 
-  export fn first_negative(xs: List<Int>) -> Int {
+  export first_negative :: (xs: List<Int>) -> Int {
     for x in xs {
       if x < 0 {
         return x
@@ -26,17 +26,17 @@ package loops {
     0
   }
 
-  test "for loop accumulates" {
+  for_loop_accumulates :: test {
     expect.eq(sum([1, 2, 3]), 6)
     expect.eq(sum([]), 0)
   }
 
-  test "while loop counts" {
+  while_loop_counts :: test {
     expect.eq(count_down(3), 3)
     expect.eq(count_down(0), 0)
   }
 
-  test "early return inside loop" {
+  early_return_inside_loop :: test {
     expect.eq(first_negative([1, -2, 3]), -2)
     expect.eq(first_negative([1, 2]), 0)
   }

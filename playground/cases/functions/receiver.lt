@@ -1,17 +1,17 @@
-package receiver {
-  export api struct Counter {
+receiver :: package {
+  export api Counter :: struct {
     value: Int
   }
 
-  export api fn bump(c: Counter) -> Counter {
+  export api bump :: (c: Counter) -> Counter {
     Counter(value: c.value + 1)
   }
 
-  test "calls as a function" {
+  calls_as_a_function :: test {
     expect.eq(bump(Counter(value: 1)), Counter(value: 2))
   }
 
-  test "calls as a method" {
+  calls_as_a_method :: test {
     expect.eq(Counter(value: 1).bump(), Counter(value: 2))
   }
 }

@@ -1,7 +1,7 @@
-package import_path {
-  import x { X } "x"
+import_path :: package {
+  x { X } :: import from "x"
 
-  export struct A {
+  export A :: struct {
     x: X
   }
 }

@@ -1,14 +1,14 @@
-package geometry {
-  export api struct Point {
+geometry :: package {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  fn abs(value: Int) -> Int {
+  abs :: (value: Int) -> Int {
     if value < 0 { 0 - value } else { value }
   }
 
-  export api fn distance(a: Point, b: Point) -> Int {
+  export api distance :: (a: Point, b: Point) -> Int {
     abs(b.x - a.x) + abs(b.y - a.y)
   }
 }

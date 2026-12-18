@@ -1,21 +1,21 @@
-package helpers {
-  export fn double(x: Int) -> Int {
+helpers :: package {
+  export double :: (x: Int) -> Int {
     x * 2
   }
 
-  fn double_twice(x: Int) -> Int {
+  double_twice :: (x: Int) -> Int {
     double(double(x))
   }
 
-  fn quadruple(x: Int) -> Int {
+  quadruple :: (x: Int) -> Int {
     double_twice(x)
   }
 
-  test "calls a helper" {
+  calls_a_helper :: test {
     expect.eq(double_twice(3), 12)
   }
 
-  test "helper calls helper" {
+  helper_calls_helper :: test {
     expect.eq(quadruple(2), 8)
   }
 }

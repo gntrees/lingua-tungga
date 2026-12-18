@@ -1,5 +1,5 @@
-package str_nul {
-  export fn bad() -> Str {
+str_nul :: package {
+  export bad :: () -> Str {
     "a\u{0}b"
   }
 }

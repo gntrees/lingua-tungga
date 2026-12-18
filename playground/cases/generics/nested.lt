@@ -1,20 +1,20 @@
-package nested {
-  export struct Box<T> {
+nested :: package {
+  export Box<T> :: struct {
     value: T
   }
 
-  fn get<T>(b: Box<T>) -> T {
+  get<T> :: (b: Box<T>) -> T {
     b.value
   }
 
-  export api fn nested_get(value: Int) -> Int {
-    let inner: Box<Int> = Box(value: value)
-    let outer: Box<Box<Int>> = Box(value: inner)
-    let out: Int = get(get(outer))
+  export api nested_get :: (value: Int) -> Int {
+    inner: Box<Int> :: Box(value: value)
+    outer: Box<Box<Int>> :: Box(value: inner)
+    out: Int :: get(get(outer))
     out
   }
 
-  test "nested get" {
+  nested_get_2 :: test {
     expect.eq(nested_get(5), 5)
   }
 }

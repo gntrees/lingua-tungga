@@ -1,31 +1,31 @@
-package strings {
-  test "split and join round trip" {
+strings :: package {
+  split_and_join_round_trip :: test {
     expect.eq("a,b,c".split(","), ["a", "b", "c"])
     expect.eq("a,b,c".split(",").join("-"), "a-b-c")
   }
 
-  test "replace and slice" {
+  replace_and_slice :: test {
     expect.eq("a-b".replace("-", "+"), "a+b")
     expect.eq("héllo".slice(1, 3), "él")
   }
 
-  test "predicates" {
+  predicates :: test {
     expect.true("hello".contains("ell"))
     expect.true("hello".starts_with("he"))
     expect.false("hello".ends_with("lo!"))
   }
 
-  test "case and trim" {
+  case_and_trim :: test {
     expect.eq("  Hi  ".trim().lower(), "hi")
     expect.eq("abc".upper(), "ABC")
   }
 
-  test "chars are code points" {
+  chars_are_code_points :: test {
     expect.eq("ab".chars(), ["a", "b"])
     expect.eq("👍".chars().len(), 1)
   }
 
-  test "trim_indent removes common indent" {
+  trim_indent_removes_common_indent :: test {
     expect.eq(
       `
   a
@@ -35,7 +35,7 @@ package strings {
     )
   }
 
-  test "parse helpers" {
+  parse_helpers :: test {
     expect.eq(" 42 ".parse_int(), Some(42))
     expect.eq("nope".parse_int(), None)
   }

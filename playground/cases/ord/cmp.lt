@@ -1,10 +1,10 @@
-package ord_cmp {
-  export api struct Size {
+ord_cmp :: package {
+  export api Size :: struct {
     width: Int
     height: Int
   }
 
-  export api fn ints(a: Int, b: Int) -> Str {
+  export api ints :: (a: Int, b: Int) -> Str {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -12,7 +12,7 @@ package ord_cmp {
     }
   }
 
-  export api fn texts(a: Str, b: Str) -> Str {
+  export api texts :: (a: Str, b: Str) -> Str {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -20,7 +20,7 @@ package ord_cmp {
     }
   }
 
-  export api fn sizes(a: Size, b: Size) -> Str {
+  export api sizes :: (a: Size, b: Size) -> Str {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -28,22 +28,22 @@ package ord_cmp {
     }
   }
 
-  test "orders ints" {
+  orders_ints :: test {
     expect.eq(ints(1, 2), "less")
     expect.eq(ints(2, 2), "equal")
     expect.eq(ints(3, 2), "greater")
   }
 
-  test "orders strings" {
+  orders_strings :: test {
     expect.eq(texts("apple", "banana"), "less")
     expect.eq(texts("same", "same"), "equal")
     expect.eq(texts("zebra", "apple"), "greater")
   }
 
-  test "orders structs by fields" {
-    let small = Size(width: 1, height: 2)
-    let same = Size(width: 1, height: 2)
-    let large = Size(width: 1, height: 3)
+  orders_structs_by_fields :: test {
+    small :: Size(width: 1, height: 2)
+    same :: Size(width: 1, height: 2)
+    large :: Size(width: 1, height: 3)
     expect.eq(sizes(small, large), "less")
     expect.eq(sizes(small, same), "equal")
     expect.eq(sizes(large, small), "greater")

@@ -1,19 +1,19 @@
-package short_circuit {
-  export api fn and_skips() -> Bool {
-    let zero = 0
+short_circuit :: package {
+  export api and_skips :: () -> Bool {
+    zero :: 0
     false && 1 / zero == 0
   }
 
-  export api fn or_skips() -> Bool {
-    let zero = 0
+  export api or_skips :: () -> Bool {
+    zero :: 0
     true || 1 / zero == 0
   }
 
-  test "and skips right" {
+  and_skips_right :: test {
     expect.false(and_skips())
   }
 
-  test "or skips right" {
+  or_skips_right :: test {
     expect.true(or_skips())
   }
 }

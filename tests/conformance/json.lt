@@ -1,19 +1,19 @@
-package json_case {
-  export fn round_trip(text: Str) -> Str {
+json_case :: package {
+  export round_trip :: (text: Str) -> Str {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => `error: ${message}`
     }
   }
 
-  export fn kind(text: Str) -> Str {
+  export kind :: (text: Str) -> Str {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
     }
   }
 
-  fn describe(value: Value) -> Str {
+  describe :: (value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
       Value.Str(s) => `str ${s}`
@@ -24,7 +24,7 @@ package json_case {
     }
   }
 
-  test "json round trip" {
+  json_round_trip :: test {
     expect.eq(round_trip(`{"b": 2, "a": [1, "x", true, null]}`), `{"b":2,"a":[1,"x",true,null]}`)
     expect.eq(kind("1"), "int 1")
     expect.eq(kind(`"hi"`), "str hi")
@@ -34,7 +34,7 @@ package json_case {
     expect.eq(kind("true"), "bool true")
   }
 
-  test "non-integer numbers are rejected" {
+  non_integer_numbers_are_rejected :: test {
     expect.eq(round_trip("1.0"), "error: non-integer numbers are not supported at offset 0")
     expect.eq(round_trip("2.5"), "error: non-integer numbers are not supported at offset 0")
     expect.eq(round_trip("1e2"), "error: non-integer numbers are not supported at offset 0")

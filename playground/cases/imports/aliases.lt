@@ -1,12 +1,12 @@
-package aliases {
-  import money as cash { Price as P, label as format }
+aliases :: package {
+  cash { P :: Price, format :: label } :: import money
 
-  export api fn tag(amount: Int) -> Str {
-    let price: P = cash.Price(amount: amount)
+  export api tag :: (amount: Int) -> Str {
+    price: P :: cash.Price(amount: amount)
     format(price)
   }
 
-  test "aliased qualifier and names" {
+  aliased_qualifier_and_names :: test {
     expect.eq(tag(12), "Rp12")
     expect.eq(cash.Price(amount: 7).amount, 7)
   }
