@@ -510,7 +510,7 @@ fn c_rejects_generic_api_declarations() {
     assert!(!output.status.success(), "generic api fn must fail for C");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("cannot represent generic `api fn identity`"),
+        stderr.contains("cannot represent generic `api identity :: ...`"),
         "unexpected stderr: {stderr}"
     );
 }

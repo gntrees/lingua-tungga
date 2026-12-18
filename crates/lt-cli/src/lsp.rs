@@ -1179,6 +1179,14 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
 
 // ------------------------------------------------------------------ rename
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameRule {
+    PascalCase,
+    SnakeCase,
+    UpperSnakeCase,
+    LowercaseSnake,
+}
+
 struct RenameTarget {
     module: usize,
     /// Declaration identity used by the checker's reference table.
@@ -1186,7 +1194,7 @@ struct RenameTarget {
     name: String,
     /// The identifier itself, which is narrower than `decl` for package items.
     name_span: Span,
-    is_type: bool,
+    name_rule: NameRule,
     /// Set when the rename is driven by spans instead of the reference table
     /// (import aliases, whose qualifier uses the checker does not record).
     explicit: Option<Vec<Span>>,
@@ -1260,30 +1268,52 @@ fn is_snake_case(name: &str) -> bool {
             .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
 }
 
+fn is_upper_snake_case(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_uppercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+}
+
+fn is_lowercase_snake(name: &str) -> bool {
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+}
+
 /// Name and name span of a declaration span. Local bindings are stored as the
 /// identifier itself; package items store the whole item.
-fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(String, Span, bool)> {
+fn decl_name(
+    output: &CheckOutput,
+    module_id: usize,
+    decl: Span,
+) -> Option<(String, Span, NameRule)> {
     let module = output.program.modules.get(module_id)?;
-    let mut found: Option<(String, bool)> = None;
+    let mut found: Option<(String, NameRule)> = None;
     if let Some(declaration) = module.structs.iter().find(|item| item.span == decl) {
-        found = Some((declaration.name.clone(), true));
+        found = Some((declaration.name.clone(), NameRule::PascalCase));
     } else if let Some(declaration) = module.enums.iter().find(|item| item.span == decl) {
-        found = Some((declaration.name.clone(), true));
+        found = Some((declaration.name.clone(), NameRule::PascalCase));
     } else if let Some(declaration) = module.functions.iter().find(|item| item.span == decl) {
-        found = Some((declaration.name.clone(), false));
+        found = Some((declaration.name.clone(), NameRule::SnakeCase));
     } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
-        found = Some((declaration.name.clone(), false));
+        found = Some((declaration.name.clone(), NameRule::UpperSnakeCase));
     } else {
         for strukt in &module.structs {
             if let Some(field) = strukt.fields.iter().find(|item| item.span == decl) {
-                found = Some((field.name.clone(), false));
+                found = Some((field.name.clone(), NameRule::SnakeCase));
                 break;
             }
         }
         if found.is_none() {
             for enumeration in &module.enums {
                 if let Some(variant) = enumeration.variants.iter().find(|item| item.span == decl) {
-                    found = Some((variant.name.clone(), true));
+                    found = Some((variant.name.clone(), NameRule::PascalCase));
                     break;
                 }
             }
@@ -1293,16 +1323,16 @@ fn decl_name(output: &CheckOutput, module_id: usize, decl: Span) -> Option<(Stri
         // A local binding is stored as the identifier span itself.
         if let Some(text) = module.source.get(decl.start..decl.end) {
             if is_identifier(text) {
-                found = Some((text.to_string(), false));
+                found = Some((text.to_string(), NameRule::SnakeCase));
             }
         }
     }
-    let (name, is_type) = found?;
+    let (name, rule) = found?;
     let name_span = word_spans(&module.source, decl, &name)
         .into_iter()
         .next()
         .unwrap_or(decl);
-    Some((name, name_span, is_type))
+    Some((name, name_span, rule))
 }
 
 /// The identifier span of a declaration: package items store the whole item,
@@ -1327,7 +1357,7 @@ fn rename_target(
         .or_else(|| output.program.modules.iter().position(|m| m.source == text))?;
 
     if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
-        let (name, name_span, is_type) = decl_name(output, decl_module, decl)?;
+        let (name, name_span, name_rule) = decl_name(output, decl_module, decl)?;
         // A different word means this position is an import alias or a field,
         // which refers to the declaration but is not the same name.
         if name != word {
@@ -1338,7 +1368,7 @@ fn rename_target(
             decl,
             name,
             name_span,
-            is_type,
+            name_rule,
             explicit: None,
         });
     }
@@ -1353,26 +1383,26 @@ fn rename_target(
     let items = module
         .structs
         .iter()
-        .map(|item| (&item.name, item.span, true))
+        .map(|item| (&item.name, item.span, NameRule::PascalCase))
         .chain(
             module
                 .enums
                 .iter()
-                .map(|item| (&item.name, item.span, true)),
+                .map(|item| (&item.name, item.span, NameRule::PascalCase)),
         )
         .chain(
             module
                 .functions
                 .iter()
-                .map(|item| (&item.name, item.span, false)),
+                .map(|item| (&item.name, item.span, NameRule::SnakeCase)),
         )
         .chain(
             module
                 .bindings
                 .iter()
-                .map(|item| (&item.name, item.span, false)),
+                .map(|item| (&item.name, item.span, NameRule::UpperSnakeCase)),
         );
-    for (name, decl, is_type) in items {
+    for (name, decl, name_rule) in items {
         if name != &word {
             continue;
         }
@@ -1385,7 +1415,7 @@ fn rename_target(
                 decl,
                 name: word,
                 name_span,
-                is_type,
+                name_rule,
                 explicit: None,
             });
         }
@@ -1402,7 +1432,7 @@ fn rename_target(
                     decl: field.span,
                     name: field.name.clone(),
                     name_span,
-                    is_type: false,
+                    name_rule: NameRule::SnakeCase,
                     explicit: None,
                 });
             }
@@ -1424,7 +1454,7 @@ fn rename_target(
                     decl: variant.span,
                     name: variant.name.clone(),
                     name_span,
-                    is_type: true,
+                    name_rule: NameRule::PascalCase,
                     explicit: None,
                 });
             }
@@ -1439,7 +1469,7 @@ fn rename_target(
                 decl: cursor,
                 name: word,
                 name_span: cursor,
-                is_type: false,
+                name_rule: NameRule::SnakeCase,
                 explicit: None,
             });
         }
@@ -1528,7 +1558,7 @@ fn import_alias_target(module: &lt_hir::Module, word: &str, cursor: Span) -> Opt
             decl: alias_span,
             name: import.binding.clone(),
             name_span: alias_span,
-            is_type: false,
+            name_rule: NameRule::LowercaseSnake,
             explicit: Some(spans),
         });
     }
@@ -1579,11 +1609,22 @@ fn validate_new_name(target: &RenameTarget, new_name: &str) -> Result<(), String
             "`{new_name}` is a keyword; rename it to `{new_name}_`"
         ));
     }
-    if target.is_type && !is_pascal_case(new_name) {
-        return Err(format!("type `{new_name}` must be `PascalCase`"));
-    }
-    if !target.is_type && !is_snake_case(new_name) {
-        return Err(format!("name `{new_name}` must be `snake_case`"));
+    match target.name_rule {
+        NameRule::PascalCase if !is_pascal_case(new_name) => {
+            return Err(format!("type `{new_name}` must be `PascalCase`"));
+        }
+        NameRule::SnakeCase if !is_snake_case(new_name) => {
+            return Err(format!("name `{new_name}` must be `snake_case`"));
+        }
+        NameRule::UpperSnakeCase if !is_upper_snake_case(new_name) => {
+            return Err(format!("binding `{new_name}` must be `UPPER_SNAKE_CASE`"));
+        }
+        NameRule::LowercaseSnake if !is_lowercase_snake(new_name) => {
+            return Err(format!(
+                "import binding `{new_name}` must be `lowercase_snake`"
+            ));
+        }
+        _ => {}
     }
     Ok(())
 }

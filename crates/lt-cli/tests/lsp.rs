@@ -573,6 +573,52 @@ fn renames_a_function_in_every_file_that_uses_it() {
 }
 
 #[test]
+fn renames_a_package_binding_with_upper_snake_case() {
+    let text = "demo :: package {\n  MAX_SECONDS :: 60\n\n  export minutes :: () -> Int {\n    MAX_SECONDS / 60\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let use_line = lines
+        .iter()
+        .position(|line| line.contains("MAX_SECONDS /"))
+        .unwrap();
+    let use_col = lines[use_line].find("MAX_SECONDS").unwrap();
+    let responses = open_text("rename-binding", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": use_line, "character": use_col + 1},
+                "newName": "MAX_TOTAL"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": use_line, "character": use_col + 1},
+                "newName": "max_total"
+            }}),
+        ]
+    });
+    let changes = &response(&responses, 2)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|object| object.values().next())
+        .and_then(Value::as_array)
+        .expect("one file with edits");
+    assert_eq!(edits.len(), 2, "declaration and use: {changes}");
+    assert!(
+        edits
+            .iter()
+            .all(|edit| edit["newText"] == json!("MAX_TOTAL")),
+        "binding rename rewritten as MAX_TOTAL: {changes}"
+    );
+    let rejected = raw_response(&responses, 3);
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("UPPER_SNAKE_CASE"),
+        "a binding name must stay UPPER_SNAKE_CASE: {rejected}"
+    );
+}
+
+#[test]
 fn rename_stops_at_a_shadowing_lambda_parameter() {
     let text = "demo :: package {\n  export outer :: (n: Int) -> Int {\n    bump :: (n: Int) => n + 1\n    bump(n)\n  }\n}\n";
     let lines: Vec<&str> = text.lines().collect();
@@ -802,6 +848,11 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
                 "position": {"line": 3, "character": use_col},
                 "newName": "lib2"
             }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": file_uri(&main)},
+                "position": {"line": 3, "character": use_col},
+                "newName": "Lib2"
+            }}),
         ],
     );
     let changes = &response(&responses, 2)["changes"];
@@ -812,6 +863,14 @@ fn renames_an_import_alias_and_its_qualifier_uses() {
         "alias declaration and qualifier use: {changes}"
     );
     assert!(edits.iter().all(|edit| edit["newText"] == json!("lib2")));
+    let rejected = raw_response(&responses, 3);
+    assert!(
+        rejected["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("lowercase_snake"),
+        "import qualifier must stay lowercase_snake: {rejected}"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

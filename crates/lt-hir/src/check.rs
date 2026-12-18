@@ -138,14 +138,14 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                 api.check(
                     ty,
                     *span,
-                    &format!("parameter `{name}` of `api fn {}`", function.name),
+                    &format!("parameter `{name}` of `api {} :: ...`", function.name),
                 );
             }
             if !matches!(function.ret, Ty::Unit) {
                 api.check(
                     &function.ret,
                     function.span,
-                    &format!("return type of `api fn {}`", function.name),
+                    &format!("return type of `api {} :: ...`", function.name),
                 );
             }
         }
@@ -423,10 +423,12 @@ fn is_lowercase_snake(name: &str) -> bool {
 }
 
 fn is_upper_snake_case(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .chars()
-            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
+    let mut chars = name.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_uppercase() => {}
+        _ => return false,
+    }
+    chars.all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '_')
 }
 
 /// Casefolded, underscore-less key used for package-scope uniqueness.
@@ -479,6 +481,14 @@ fn check_reserved_generics(
                     .to_string(),
             );
         }
+        if !is_pascal_case(generic) {
+            diag(
+                diagnostics,
+                source,
+                span,
+                format!("type parameter `{generic}` must be `PascalCase`"),
+            );
+        }
     }
 }
 
@@ -512,6 +522,75 @@ fn check_binding_name(diagnostics: &mut Vec<Diagnostic>, source: &str, span: Spa
 
 // -------------------------------------------------------------- declarations
 
+struct ReservedName {
+    description: String,
+    derived: bool,
+}
+
+fn reserve_primary_name(
+    taken: &mut HashMap<String, ReservedName>,
+    diagnostics: &mut Vec<Diagnostic>,
+    source: &str,
+    span: Span,
+    name: &str,
+    description: String,
+) -> bool {
+    let key = collision_key(name);
+    if let Some(existing) = taken.get(&key) {
+        let message = if existing.derived {
+            format!(
+                "`{name}` is declared more than once in this package: {description} collides with {}",
+                existing.description
+            )
+        } else {
+            format!("`{name}` is declared more than once in this package")
+        };
+        diag(diagnostics, source, span, message);
+        false
+    } else {
+        taken.insert(
+            key,
+            ReservedName {
+                description,
+                derived: false,
+            },
+        );
+        true
+    }
+}
+
+fn reserve_derived_name(
+    taken: &mut HashMap<String, ReservedName>,
+    diagnostics: &mut Vec<Diagnostic>,
+    source: &str,
+    span: Span,
+    derived_name: &str,
+    description: String,
+) -> bool {
+    let key = collision_key(derived_name);
+    if let Some(existing) = taken.get(&key) {
+        diag(
+            diagnostics,
+            source,
+            span,
+            format!(
+                "`{derived_name}` is declared more than once in this package: {description} collides with {}",
+                existing.description
+            ),
+        );
+        false
+    } else {
+        taken.insert(
+            key,
+            ReservedName {
+                description,
+                derived: true,
+            },
+        );
+        true
+    }
+}
+
 fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
     for module_id in 0..program.modules.len() {
         let mut structs: Vec<StructInfo> = Vec::new();
@@ -522,7 +601,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         let mut local = Vec::new();
         // One namespace per package, casefolded with underscores removed
         // because host target names can collide across case/underscore styles.
-        let mut taken: HashSet<String> = HashSet::new();
+        let mut taken: HashMap<String, ReservedName> = HashMap::new();
 
         {
             let module = &program.modules[module_id];
@@ -541,20 +620,24 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
             }
 
             for (index, item) in module.ast.items.iter().enumerate() {
-                let (name, span): (&str, Span) = match item {
-                    ast::PackageItem::Struct(decl) => (&decl.name, decl.span),
-                    ast::PackageItem::Enum(decl) => (&decl.name, decl.span),
-                    ast::PackageItem::Fn(decl) => (&decl.name, decl.span),
-                    ast::PackageItem::Binding(decl) => (&decl.name, decl.span),
-                    ast::PackageItem::Test(decl) => (&decl.name, decl.span),
+                let (name, span, description): (&str, Span, String) = match item {
+                    ast::PackageItem::Struct(decl) => {
+                        (&decl.name, decl.span, format!("struct `{}`", decl.name))
+                    }
+                    ast::PackageItem::Enum(decl) => {
+                        (&decl.name, decl.span, format!("enum `{}`", decl.name))
+                    }
+                    ast::PackageItem::Fn(decl) => {
+                        (&decl.name, decl.span, format!("function `{}`", decl.name))
+                    }
+                    ast::PackageItem::Binding(decl) => {
+                        (&decl.name, decl.span, format!("binding `{}`", decl.name))
+                    }
+                    ast::PackageItem::Test(decl) => {
+                        (&decl.name, decl.span, format!("test `{}`", decl.name))
+                    }
                 };
-                if !taken.insert(collision_key(name)) {
-                    diag(
-                        &mut local,
-                        source,
-                        span,
-                        format!("`{name}` is declared more than once in this package"),
-                    );
+                if !reserve_primary_name(&mut taken, &mut local, source, span, name, description) {
                     continue;
                 }
                 match item {
@@ -573,6 +656,20 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     }
                     ast::PackageItem::Enum(decl) => {
                         check_type_name(&mut local, source, decl.span, &decl.name, "enum");
+                        for variant in &decl.variants {
+                            let derived = format!("{}_{}", decl.name, variant.name);
+                            reserve_derived_name(
+                                &mut taken,
+                                &mut local,
+                                source,
+                                variant.span,
+                                &derived,
+                                format!(
+                                    "enum variant `{}.{}` (derived target `{derived}`)",
+                                    decl.name, variant.name
+                                ),
+                            );
+                        }
                         enums.push(EnumInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -608,6 +705,15 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     }
                     ast::PackageItem::Test(decl) => {
                         check_value_name(&mut local, source, decl.span, &decl.name, "test");
+                        let derived = format!("test_{}", decl.name);
+                        reserve_derived_name(
+                            &mut taken,
+                            &mut local,
+                            source,
+                            decl.span,
+                            &derived,
+                            format!("test `{}` (derived target `{derived}`)", decl.name),
+                        );
                         tests.push(TestInfo {
                             title: decl.name.clone(),
                             span: decl.span,
@@ -993,7 +1099,7 @@ fn resolve_type(
         );
         return Ty::Error;
     }
-    // `fn(A, B) -> R`
+    // `(A, B) -> R`
     if ty.path == ["fn"] {
         let params: Vec<Ty> = ty
             .args
@@ -1005,7 +1111,7 @@ fn resolve_type(
             None => Ty::Unit,
         };
         if in_api {
-            // In a contract position `fn` is a thin, environment-free
+            // In a contract position `(A, B) -> R` is a thin, environment-free
             // function pointer. Its parameters and result are themselves
             // contract types; `ApiCheck` validates that. Fixed arrays and
             // `?` are ordinary contract structure around the pointer.
@@ -1029,7 +1135,7 @@ fn resolve_type(
                 diagnostics,
                 source,
                 ty.span,
-                "a function type cannot be optional; use a plain `fn(...) -> T`".to_string(),
+                "a function type cannot be optional; use a plain `(A) -> B`".to_string(),
             );
         }
         return Ty::function(params, ret);
@@ -1393,7 +1499,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
         // item bindings are emitted into the package namespace, so they use the
         // normalized collision key; qualifiers are source-only names and keep
         // exact source-name uniqueness (allowing `user { User }`).
-        let mut declared_names: Vec<&str> = module
+        let declared_exact: HashSet<&str> = module
             .structs
             .iter()
             .map(|decl| decl.name.as_str())
@@ -1402,12 +1508,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
             .collect();
-        declared_names.sort_unstable();
-        let declared_exact: HashSet<&str> = declared_names.iter().copied().collect();
-        let declared: HashSet<String> = declared_names
-            .iter()
-            .map(|name| collision_key(name))
-            .collect();
+        let declared: HashSet<String> = declared_exact.iter().copied().map(collision_key).collect();
         let mut seen: HashSet<String> = HashSet::new();
         let mut seen_items: HashSet<String> = HashSet::new();
         for import in &module.imports {
@@ -1500,8 +1601,9 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             for item in &import.items {
                 let is_type = find_public_struct(program, import.module, &item.name).is_some()
                     || find_public_enum(program, import.module, &item.name).is_some();
-                let is_value = find_public_fn(program, import.module, &item.name).is_some()
-                    || find_public_binding(program, import.module, &item.name).is_some();
+                let is_value = !is_type
+                    && (find_public_fn(program, import.module, &item.name).is_some()
+                        || find_public_binding(program, import.module, &item.name).is_some());
 
                 if is_type || is_value {
                     // Only explicit aliases are validated against the bound
@@ -3005,7 +3107,7 @@ impl<'a> Checker<'a> {
                                     self.diag(
                                         *span,
                                         format!(
-                                            "`{name}` cannot be used as a contract function pointer; declare it `api fn`"
+                                            "`{name}` cannot be used as a contract function pointer; declare it `api {name} :: ...`"
                                         ),
                                     );
                                     Ty::Error
@@ -4278,7 +4380,7 @@ impl<'a> Checker<'a> {
                 self.call_method(&receiver_ty, name, args, span)
             }
             _ => {
-                // `(fn(x) => x)(1)` — the callee is any expression.
+                // `((x) => x)(1)` — the callee is any expression.
                 let callee_ty = self.check_expr(callee, None);
                 self.call_value(&callee_ty, args, span)
             }
@@ -5915,7 +6017,7 @@ impl<'a> Checker<'a> {
         else {
             self.diag(
                 expr.span(),
-                format!("`{context}` needs a lambda argument, e.g. `fn(x) => ...`"),
+                format!("`{context}` needs a lambda argument, e.g. `(x) => ...`"),
             );
             return None;
         };
@@ -5937,7 +6039,7 @@ impl<'a> Checker<'a> {
         let previous = self.in_lambda;
         self.in_lambda = true;
         // A builtin lambda has its own result type. Without this swap, `?` and
-        // `return` inside `xs.map(fn(x) => …)` were checked against the
+        // `return` inside `xs.map((x) => …)` were checked against the
         // enclosing function and either passed wrongly or named the wrong type.
         let ret = self.fresh();
         let previous_ret = std::mem::replace(&mut self.ret, ret.clone());

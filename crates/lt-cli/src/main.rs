@@ -265,7 +265,7 @@ fn target_validation(target: &str, ir: &IrProgram) -> Option<String> {
             for function in &module.functions {
                 if function.is_api && !function.generics.is_empty() {
                     return Some(format!(
-                        "target `c` cannot represent generic `api fn {}`; make it non-generic or target another language",
+                        "target `c` cannot represent generic `api {} :: ...`; make it non-generic or target another language",
                         function.name
                     ));
                 }
@@ -1436,7 +1436,7 @@ fn api_type(
             ),
             "c" => format!("Lt_{}", api_c_mangle(ty, program)),
             _ => format!(
-                "fn({}) -> {}",
+                "({}) -> {}",
                 params
                     .iter()
                     .map(|p| api_type(p, target, package, program, module))

@@ -210,7 +210,7 @@ export read :: () -> Int {
 "#;
     assert_ok(&one("money", body), "money.lt");
 
-    for name in ["limit", "maxAmount", "max_amount"] {
+    for name in ["limit", "maxAmount", "max_amount", "__", "_1", "_FOO"] {
         let body = format!("{name} :: 1\n");
         let messages = run(&one("money", &body), "money.lt");
         assert!(
@@ -269,6 +269,108 @@ MAX_AMOUNT :: 1
         &one("dup", body),
         "dup.lt",
         "`MAX_AMOUNT` is declared more than once in this package",
+    );
+}
+
+#[test]
+fn derived_enum_variant_target_collides_with_binding() {
+    let body = r#"
+export Role :: enum {
+  Admin
+  Member(Int)
+  Guest
+}
+
+export ROLE_ADMIN :: 1
+"#;
+    let messages = run(&one("roles", body), "roles.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("Role_Admin")
+                && message.contains("Role.Admin")
+                && message.contains("ROLE_ADMIN")
+                && message.contains("collides")
+        }),
+        "expected an enum-variant derived collision, got {messages:#?}"
+    );
+
+    // The same collision is reported when the binding comes first.
+    let body = r#"
+export ROLE_ADMIN :: 1
+
+export Role :: enum {
+  Admin
+}
+"#;
+    let messages = run(&one("roles", body), "roles.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("ROLE_ADMIN")
+                && message.contains("Role_Admin")
+                && message.contains("Role.Admin")
+                && message.contains("collides")
+        }),
+        "expected an enum-variant derived collision in reverse order, got {messages:#?}"
+    );
+}
+
+#[test]
+fn test_target_name_collides_with_binding_and_function() {
+    let body = r#"
+x :: test {
+  expect.true(true)
+}
+
+TEST_X :: 1
+"#;
+    let messages = run(&one("tests", body), "tests.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("test_x")
+                && message.contains("test `x`")
+                && message.contains("TEST_X")
+                && message.contains("collides")
+        }),
+        "expected a test target collision with a binding, got {messages:#?}"
+    );
+
+    let body = r#"
+x :: test {
+  expect.true(true)
+}
+
+test_x :: () -> Int {
+  1
+}
+"#;
+    let messages = run(&one("tests", body), "tests.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("test_x")
+                && message.contains("test `x`")
+                && message.contains("function `test_x`")
+                && message.contains("collides")
+        }),
+        "expected a test target collision with a function, got {messages:#?}"
+    );
+}
+
+#[test]
+fn derived_enum_variant_targets_are_normalized() {
+    let body = r#"
+export Code :: enum {
+  A_B
+  AB
+}
+"#;
+    let messages = run(&one("codes", body), "codes.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("Code_AB")
+                && message.contains("Code_A_B")
+                && message.contains("collides")
+        }),
+        "expected `A_B` and `AB` variants to collide, got {messages:#?}"
     );
 }
 
@@ -942,6 +1044,40 @@ export f :: () -> Int {
 }
 "#;
     assert_has(&one("app", body), "app.lt", "immutable");
+}
+
+#[test]
+fn mutable_destructuring_bindings_can_be_assigned() {
+    let body = r#"
+export Point :: struct {
+  x: Int
+  y: Int
+}
+
+export bump :: (p: Point) -> Int {
+  Point { x, y } := p
+  x = y + 1
+  x
+}
+"#;
+    assert_ok(&one("app", body), "app.lt");
+}
+
+#[test]
+fn immutable_destructuring_bindings_reject_assignment() {
+    let body = r#"
+export Point :: struct {
+  x: Int
+  y: Int
+}
+
+export bump :: (p: Point) -> Int {
+  Point { x, y } :: p
+  x = y + 1
+  x
+}
+"#;
+    assert_has(&one("app", body), "app.lt", "is immutable");
 }
 
 #[test]
@@ -2184,7 +2320,11 @@ api make :: () -> Handler {
   Handler(run: helper)
 }
 "#;
-    assert_has(&one("ffi", body), "ffi.lt", "declare it `api fn`");
+    assert_has(
+        &one("ffi", body),
+        "ffi.lt",
+        "declare it `api helper :: ...`",
+    );
 }
 
 #[test]
@@ -2418,6 +2558,32 @@ fn bytes_reserved_type_name_and_generic_are_rejected() {
         "reserved_generic.lt",
         "cannot be a type parameter",
     );
+}
+
+#[test]
+fn type_parameters_must_be_pascal_case() {
+    for body in [
+        "export Box<t> :: struct {\n  value: Int\n}\n",
+        "export Maybe<t> :: enum {\n  Empty\n  Full(t)\n}\n",
+        "export id<t> :: (value: t) -> t {\n  value\n}\n",
+    ] {
+        assert_has(
+            &one("generics", body),
+            "generics.lt",
+            "type parameter `t` must be `PascalCase`",
+        );
+    }
+
+    let body = r#"
+export Box<T> :: struct {
+  value: T
+}
+
+export identity<T> :: (value: T) -> T {
+  value
+}
+"#;
+    assert_ok(&one("generics", body), "generics.lt");
 }
 
 #[test]
