@@ -7,7 +7,7 @@ package audit_2026_12_rust_closures {
   export fn snapshot_write() -> List<Int> {
     let mut total = 1
     let inc = fn() => {
-      total = total + 1
+      total = result.unwrap_or(total + 1, total)
       total
     }
     total = 100
@@ -18,7 +18,7 @@ package audit_2026_12_rust_closures {
     let mut total = 1
     let outer = fn() => {
       let inner = fn() => {
-        total = total + 1
+        total = result.unwrap_or(total + 1, total)
         total
       }
       inner()

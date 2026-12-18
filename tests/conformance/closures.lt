@@ -1,18 +1,18 @@
 package closures {
   export fn snapshot() -> List<Int> {
     let mut total = 1
-    let add = fn(x: Int) => x + total
+    let add = fn(x: Int) => result.unwrap_or(x + total, 0)
     total = 100
     [add(1), add(2)]
   }
 
-  export fn capture_immutable() -> Int {
+  export fn capture_immutable() -> Result<Int, NumError> {
     let base = 10
     let add = fn(x: Int) => x + base
     add(5)
   }
 
-  export fn nested() -> Int {
+  export fn nested() -> Result<Int, NumError> {
     let outer = 2
     let make = fn(x: Int) => {
       let inner = fn(y: Int) => x + y + outer

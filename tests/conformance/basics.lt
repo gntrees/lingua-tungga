@@ -4,17 +4,20 @@ package basics {
   }
 
   export fn min_int() -> Int {
-    -9223372036854775807 - 1
+    -9223372036854775808
   }
 
-  test "int wraps at i64" {
-    expect.eq(max_int() + 1, min_int())
+  test "int overflow is checked at i64" {
+    expect.eq(max_int() + 1, Err(NumError.Overflow))
+    expect.eq(min_int() - 1, Err(NumError.Overflow))
+    expect.eq(-min_int(), Err(NumError.Overflow))
   }
 
   test "division truncates toward zero" {
     expect.eq(-7 / 2, -3)
     expect.eq(-7 % 2, -1)
     expect.eq(7 / 2, 3)
+    expect.eq(7 / 0, Err(NumError.DivisionByZero))
   }
 
   test "strings count code points" {
@@ -24,7 +27,8 @@ package basics {
   }
 
   test "template uses display" {
-    expect.eq(`a${1 + 1}b`, "a2b")
+    let two = result.unwrap_or(1 + 1, 0)
+    expect.eq(`a${two}b`, "a2b")
   }
 
   test "equality is structural" {

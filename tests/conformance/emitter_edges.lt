@@ -12,11 +12,11 @@ package emitter_edges {
     Named(Str, Int)
   }
 
-  export fn area(shape: Shape) -> Int {
+  export fn area(shape: Shape) -> Result<Int, NumError> {
     match shape {
       Shape.Circle(r) => r * r * 3
       Shape.Square(side) => side * side
-      Shape.Named(label, size) => size
+      Shape.Named(label, size) => Ok(size)
     }
   }
 

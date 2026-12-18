@@ -8,9 +8,9 @@ package collections {
   }
 
   test "list transformations" {
-    expect.eq(numbers().map(fn(x) => x * 2), [6, 2, 4])
+    expect.eq(numbers().map(fn(x) => result.unwrap_or(x * 2, 0)), [6, 2, 4])
     expect.eq(numbers().filter(fn(x) => x > 1), [3, 2])
-    expect.eq(numbers().fold(0, fn(acc, x) => acc + x), 6)
+    expect.eq(numbers().fold(0, fn(acc, x) => result.unwrap_or(acc + x, 0)), 6)
     expect.eq(numbers().sort(), [1, 2, 3])
     expect.eq(numbers().reverse(), [2, 1, 3])
     expect.eq(numbers().concat([4]), [3, 1, 2, 4])

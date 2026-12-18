@@ -1,5 +1,5 @@
 package control_flow {
-  export fn sum_until_big(xs: List<Int>) -> Int {
+  export fn sum_until_big(xs: List<Int>) -> Result<Int, NumError> {
     let mut total = 0
     for x in xs {
       if x < 0 {
@@ -8,9 +8,9 @@ package control_flow {
       if x > 100 {
         break
       }
-      total = total + x
+      total = (total + x)?
     }
-    total
+    Ok(total)
   }
 
   export fn keys_of(d: Dict<Int>, m: Map<Str, Int>) -> Str {

@@ -15,12 +15,16 @@ package arrays {
     xs.len()
   }
 
-  export fn total(p: Point) -> Int {
-    p.coords[0].unwrap() + p.coords[1].unwrap()
+  export fn total(p: Point) -> Result<Int, NumError> {
+    let a = option.unwrap_or(p.coords[0], 0)
+    let b = option.unwrap_or(p.coords[1], 0)
+    a + b
   }
 
   export fn swap(p: Point) -> Point {
-    Point(coords: [p.coords[1].unwrap(), p.coords[0].unwrap()])
+    let a = option.unwrap_or(p.coords[0], 0)
+    let b = option.unwrap_or(p.coords[1], 0)
+    Point(coords: [b, a])
   }
 
   export fn same(a: Point, b: Point) -> Bool {
@@ -46,7 +50,13 @@ package arrays {
 
   test "nested arrays" {
     let grid: Int[2][2] = [[1, 2], [3, 4]]
-    expect.eq(grid[1].unwrap()[0].unwrap(), 3)
+    expect.eq(
+      match grid[1] {
+        Some(row) => option.unwrap_or(row[0], 0)
+        None => 0
+      },
+      3,
+    )
     expect.eq(grid.to_string(), "Array(Array(1, 2), Array(3, 4))")
   }
 }

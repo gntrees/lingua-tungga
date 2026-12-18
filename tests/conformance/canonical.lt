@@ -1,15 +1,15 @@
 package canonical {
   export fn demo(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str) -> Str {
-    let ys = list.map(xs, fn(x) => x + 1)
+    let ys = list.map(xs, fn(x) => result.unwrap_or(x + 1, 0))
     let n = str.len(s)
     let v = option.unwrap_or(map.get(m, "a"), 0)
-    let p = display.to_string(n + v)
+    let p = display.to_string(result.unwrap_or(n + v, 0))
     let a: Int[2] = [1, 2]
     let first = option.unwrap_or(array.get(a, 0), 0)
     let dict_n = option.unwrap_or(dict.get(d, "k"), 0)
     let set_n = set.len(set.insert(set.empty(), 4))
     let ok: Result<Int, Str> = Ok(3)
-    let r = result.unwrap_or(result.map(ok, fn(x) => x * 2), 0)
+    let r = result.unwrap_or(result.map(ok, fn(x) => result.unwrap_or(x * 2, 0)), 0)
     let strs = list.map(list.push(ys, first), fn(x) => display.to_string(x))
     `${list.join(strs, ",")}/${p}/${dict_n}/${set_n}/${r}/${ord.cmp(1, 2)}`
   }
@@ -51,13 +51,15 @@ package canonical {
     9223372036854775807
   }
 
-  test "Int wrapping and empty option string" {
-    expect.eq(max_int() + 1, -9223372036854775807 - 1)
+  test "checked Int overflow and empty option string" {
+    expect.eq(max_int() + 1, Err(NumError.Overflow))
+    expect.eq(-9223372036854775807 - 1, -9223372036854775808)
     let empty: Option<Str> = Some("")
     expect.eq(option.is_none(empty), false)
-    expect.eq(option.unwrap(empty), "")
+    expect.eq(option.unwrap_or(empty, "missing"), "")
     let missing: Option<Str> = None
     expect.eq(option.is_none(missing), true)
+    expect.eq(option.unwrap_or(missing, "fallback"), "fallback")
   }
 
   export enum Signal {

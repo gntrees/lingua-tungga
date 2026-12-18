@@ -5,11 +5,11 @@ package enums {
     Point
   }
 
-  export fn area(shape: Shape) -> Int {
+  export fn area(shape: Shape) -> Result<Int, NumError> {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height
-      Shape.Point => 0
+      Shape.Point => Ok(0)
     }
   }
 

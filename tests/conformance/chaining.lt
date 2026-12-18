@@ -16,7 +16,7 @@ package chaining {
   }
 
   export fn total(xs: List<Str>) -> Int {
-    xs.map(fn(x) => x.len()).fold(0, fn(acc, n) => acc + n)
+    xs.map(fn(x) => x.len()).fold(0, fn(acc, n) => result.unwrap_or(acc + n, 0))
   }
 
   export fn number(text: Str) -> Int {
@@ -32,7 +32,7 @@ package chaining {
   }
 
   export fn doubled(xs: List<Int>) -> Int {
-    xs.filter(fn(x) => x > 0).map(fn(x) => x * 2).len()
+    xs.filter(fn(x) => x > 0).map(fn(x) => result.unwrap_or(x * 2, 0)).len()
   }
 
   test "chains list methods" {
