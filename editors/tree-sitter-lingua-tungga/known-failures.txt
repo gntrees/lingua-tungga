@@ -2,9 +2,9 @@
 #
 # Lingua Tungga ends a statement at a newline; tree-sitter has no newline
 # token, so a statement whose next line starts with `[` is greedily read as an
-# index expression. In these files a `let mut` assignment is followed by a list
-# literal, which the grammar reads as `100[add(1), add(2)]`. A proper fix needs
-# an external scanner that makes newlines significant.
+# index expression. In these files a mutable binding (`:=`) is followed by a
+# list literal, which the grammar reads as `100[add(1), add(2)]`. A proper
+# fix needs an external scanner that makes newlines significant.
 
 tests/conformance/closures.lt
 tests/conformance/audit_2026_12.lt

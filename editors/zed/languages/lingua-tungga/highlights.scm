@@ -5,27 +5,36 @@
 
 (identifier) @variable
 
-(parameter (identifier) @variable.parameter)
-(lambda_parameter (identifier) @variable.parameter)
-(named_argument (identifier) @variable.parameter)
-(let_statement (identifier) @variable)
-(for_statement (identifier) @variable)
-(destructure_pattern (identifier) @variable)
-(field (identifier) @property)
-(field_pattern (identifier) @property)
-(jsx_attribute (identifier) @property)
+(parameter name: (identifier) @variable.parameter)
+(lambda_parameter name: (identifier) @variable.parameter)
+(named_argument name: (identifier) @variable.parameter)
+(binding_statement name: (identifier) @variable)
+(binding_declaration name: (identifier) @variable)
+(destructure_item local: (identifier) @variable)
+(destructure_item source: (identifier) @property)
+(for_statement name: (identifier) @variable)
+(assignment target: (identifier) @variable)
+(field name: (identifier) @property)
+(field_pattern name: (identifier) @property)
+(jsx_attribute name: (identifier) @property)
 
-(function_declaration (identifier) @function)
+(function_declaration name: (identifier) @function)
+(test_declaration name: (identifier) @function)
 (call_expression (identifier) @function)
-(call_expression (field_expression (identifier) @function))
-(field_expression (identifier) @property)
-(import_items (identifier) @variable.import)
+(call_expression (field_expression field: (identifier) @function))
+(field_expression field: (identifier) @property)
+(import_declaration binding: (identifier) @variable.import)
+(import_declaration source: (identifier) @variable.import)
+(import_item local: (identifier) @variable.import)
+(import_item source: (identifier) @variable.import)
 
-(struct_declaration (identifier) @type)
-(enum_declaration (identifier) @type)
+(struct_declaration name: (identifier) @type)
+(enum_declaration name: (identifier) @type)
+(handle_declaration name: (identifier) @type)
 (named_type (type_path (identifier) @type))
 (generic_type (type_path (identifier) @type))
-(variant (identifier) @constructor)
+(generics (identifier) @type.parameter)
+(variant name: (identifier) @constructor)
 (jsx_element (type_path (identifier) @type))
 (variant_pattern (pattern_path (identifier) @constructor))
 (struct_pattern (pattern_path (identifier) @type))
@@ -41,13 +50,11 @@
 [
   "package"
   "import"
+  "from"
   "export"
+  "api"
   "struct"
   "enum"
-  "fn"
-  "test"
-  "let"
-  "mut"
   "return"
   "if"
   "else"
@@ -55,14 +62,16 @@
   "in"
   "while"
   "match"
-  "as"
-  "from"
 ] @keyword
+
+(test_declaration "test" @keyword)
+(handle_declaration "handle" @keyword)
+(embed) @keyword
 
 (break_statement) @keyword
 (continue_statement) @keyword
 
-["->" "=>" "?"] @operator
+["->" "=>" "?" "::" ":=" "="] @operator
 ["+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "&&" "||" "!" "|"] @operator
 
 ["(" ")" "{" "}" "[" "]" "<" ">"] @punctuation.bracket
