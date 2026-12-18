@@ -83,9 +83,55 @@ fn binop_of(kind: &TokenKind) -> Option<(BinOp, u8)> {
     })
 }
 
+/// For every opening delimiter token, record the index of its matching closer.
+///
+/// Each delimiter family has its own stack so a malformed brace never hides a
+/// perfectly balanced parenthesised procedure header (and vice versa).  Missing
+/// closers, stray closers, and interpolation tokens simply leave entries as
+/// `None` instead of panicking or falling back to repeated linear scans.
+fn build_delimiter_matches(tokens: &[Token]) -> Vec<Option<usize>> {
+    let mut matches = vec![None; tokens.len()];
+    let mut parens = Vec::new();
+    let mut brackets = Vec::new();
+    let mut braces = Vec::new();
+    let mut interps = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            TokenKind::LParen => parens.push(index),
+            TokenKind::RParen => {
+                if let Some(open) = parens.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::LBracket => brackets.push(index),
+            TokenKind::RBracket => {
+                if let Some(open) = brackets.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::LBrace => braces.push(index),
+            TokenKind::RBrace => {
+                if let Some(open) = braces.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::InterpStart => interps.push(index),
+            TokenKind::InterpEnd => {
+                if let Some(open) = interps.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    matches
+}
+
 struct Parser<'a> {
     src: &'a str,
     tokens: Vec<Token>,
+    /// Precomputed matching-closer index for each opener token.
+    matching_delimiters: Vec<Option<usize>>,
     pos: usize,
     errors: Vec<Diagnostic>,
     bracket_depth: u32,
@@ -95,9 +141,11 @@ struct Parser<'a> {
 
 impl<'a> Parser<'a> {
     fn new(src: &'a str, tokens: Vec<Token>) -> Self {
+        let matching_delimiters = build_delimiter_matches(&tokens);
         Self {
             src,
             tokens,
+            matching_delimiters,
             pos: 0,
             errors: Vec::new(),
             bracket_depth: 0,
@@ -336,21 +384,8 @@ impl<'a> Parser<'a> {
         if !same_kind(&self.peek().kind, &TokenKind::LParen) {
             return None;
         }
-        let mut depth = 0usize;
-        for index in self.pos..self.tokens.len() {
-            match &self.tokens[index].kind {
-                TokenKind::LParen => depth += 1,
-                TokenKind::RParen => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return self.tokens.get(index + 1);
-                    }
-                }
-                TokenKind::Eof => return None,
-                _ => {}
-            }
-        }
-        None
+        let close = self.matching_delimiters.get(self.pos).copied().flatten()?;
+        self.tokens.get(close + 1)
     }
 
     /// `( … ) =>` starts a procedure literal in expression position.
@@ -386,27 +421,10 @@ impl<'a> Parser<'a> {
             self.tokens.get(index).map(|t| &t.kind),
             Some(TokenKind::LBrace)
         ) {
-            let mut depth = 0usize;
-            let mut closed = false;
-            while let Some(token) = self.tokens.get(index) {
-                match &token.kind {
-                    TokenKind::LBrace => depth += 1,
-                    TokenKind::RBrace => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            index += 1;
-                            closed = true;
-                            break;
-                        }
-                    }
-                    TokenKind::Eof => return false,
-                    _ => {}
-                }
-                index += 1;
-            }
-            if !closed {
+            let Some(close) = self.matching_delimiters.get(index).copied().flatten() else {
                 return false;
-            }
+            };
+            index = close + 1;
         }
         matches!(
             self.tokens.get(index).map(|t| &t.kind),
@@ -1216,24 +1234,10 @@ impl<'a> Parser<'a> {
         ) {
             return false;
         }
-        let mut depth = 0usize;
-        let mut after = None;
-        while let Some(token) = self.tokens.get(index) {
-            match &token.kind {
-                TokenKind::LBrace => depth += 1,
-                TokenKind::RBrace => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        after = self.tokens.get(index + 1);
-                        break;
-                    }
-                }
-                TokenKind::Eof => return false,
-                _ => {}
-            }
-            index += 1;
-        }
-        after.is_some_and(|token| {
+        let Some(close) = self.matching_delimiters.get(index).copied().flatten() else {
+            return false;
+        };
+        self.tokens.get(close + 1).is_some_and(|token| {
             same_kind(&token.kind, &TokenKind::ColonColon)
                 || same_kind(&token.kind, &TokenKind::ColonEq)
         })

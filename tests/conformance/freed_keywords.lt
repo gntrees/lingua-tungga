@@ -47,6 +47,13 @@ freed_keywords :: package {
     let(0) + fn(0) + mut(0) + as(0) + class(0) + pub(0) + static(0) + self(0)
   }
 
+  export ignore :: (x: Int) {}
+
+  export apply_unit :: (f: (Int)) -> Int {
+    f(0)
+    42
+  }
+
   export read_bindings :: () -> Int {
     MAX_AMOUNT + LIMIT
   }
@@ -71,6 +78,7 @@ freed_keywords :: package {
     expect.eq(l.static, 7)
     expect.eq(l.self, 8)
     expect.eq(call_freed_functions(), 36)
+    expect.eq(apply_unit(ignore), 42)
     expect.eq(read_bindings(), 1_000_000 + 42)
   }
 }

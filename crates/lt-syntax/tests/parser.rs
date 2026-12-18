@@ -1185,6 +1185,30 @@ fn function_types_may_omit_unit_return() {
 }
 
 #[test]
+fn nested_parentheses_keep_procedure_lookahead() {
+    let file = parse_ok(
+        r#"a :: package {
+  export add_one :: (x: Int) -> Int { x + 1 }
+  export make :: () -> (Int) -> Int {
+    ((x) => add_one(x))
+  }
+  run :: () -> Int {
+    make()(1)
+  }
+}"#,
+    );
+    let package = first_package(&file);
+    let make = package_fn(package, "make");
+    let ret = make.ret.as_ref().expect("return type");
+    assert_eq!(ret.path, vec!["fn".to_string()]);
+    assert_eq!(ret.args.len(), 1);
+    assert_eq!(ret.ret.as_ref().map(|t| t.name()), Some("Int".into()));
+    assert_eq!(make.body.stmts.len(), 1);
+    let run = package_fn(package, "run");
+    assert_eq!(run.body.stmts.len(), 1);
+}
+
+#[test]
 fn procedure_literals_and_block_bodies() {
     let file = parse_ok(
         r#"a :: package {

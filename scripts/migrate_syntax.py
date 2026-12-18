@@ -574,17 +574,235 @@ def migrate_named_functions(src: str) -> str:
     return apply_edits(src, edits)
 
 
+def _matching_delim(
+    toks: List[Token],
+    start: int,
+    open_text: str,
+    close_text: str,
+    limit: Optional[int] = None,
+) -> Optional[int]:
+    if limit is None:
+        limit = len(toks)
+    if start >= limit or toks[start].text != open_text:
+        return None
+    depth = 0
+    for i in range(start, limit):
+        text = toks[i].text
+        if text == open_text:
+            depth += 1
+        elif text == close_text:
+            depth -= 1
+            if depth == 0:
+                return i
+    return None
+
+
+def _is_type_name(text: str) -> bool:
+    """Strict PascalCase-ish type name: uppercase start, no underscores."""
+    return bool(text) and text[0].isupper() and "_" not in text and all(
+        ch.isalnum() for ch in text
+    )
+
+
+def _parse_type_tokens(toks: List[Token], pos: int, limit: int) -> Optional[int]:
+    """Consume one old/new type within toks[pos:limit]; return the next index."""
+    if pos >= limit:
+        return None
+    text = toks[pos].text
+    if text == "fn":
+        pos += 1
+        if pos >= limit or toks[pos].text != "(":
+            return None
+        close = _matching_delim(toks, pos, "(", ")", limit)
+        if close is None:
+            return None
+        if not _is_type_list_tokens(toks, pos + 1, close):
+            return None
+        pos = close + 1
+        if pos < limit and toks[pos].text == "->":
+            pos += 1
+            return _parse_type_tokens(toks, pos, limit)
+        return pos
+    if text == "(":
+        close = _matching_delim(toks, pos, "(", ")", limit)
+        if close is None:
+            return None
+        if not _is_type_list_tokens(toks, pos + 1, close):
+            return None
+        pos = close + 1
+        if pos < limit and toks[pos].text == "->":
+            pos += 1
+            return _parse_type_tokens(toks, pos, limit)
+        return pos
+    if toks[pos].kind != "ident":
+        return None
+    segments = [toks[pos].text]
+    pos += 1
+    while pos + 1 < limit and toks[pos].text == "." and toks[pos + 1].kind == "ident":
+        segments.append(toks[pos + 1].text)
+        pos += 2
+    if not _is_type_name(segments[-1]):
+        return None
+    if pos < limit and toks[pos].text == "<":
+        close = _matching_delim(toks, pos, "<", ">", limit)
+        if close is None:
+            return None
+        if not _is_type_list_tokens(toks, pos + 1, close):
+            return None
+        pos = close + 1
+    while pos < limit and toks[pos].text == "[":
+        close = _matching_delim(toks, pos, "[", "]", limit)
+        if close is None:
+            return None
+        if close != pos + 2 or toks[pos + 1].kind != "number":
+            return None
+        pos = close + 1
+    if pos < limit and toks[pos].text == "?":
+        pos += 1
+    return pos
+
+
+def _is_type_list_tokens(toks: List[Token], start: int, end: int) -> bool:
+    if start == end:
+        return True
+    pos = start
+    while pos < end:
+        nxt = _parse_type_tokens(toks, pos, end)
+        if nxt is None or nxt <= pos:
+            return False
+        pos = nxt
+        if pos == end:
+            return True
+        if toks[pos].text != ",":
+            return False
+        pos += 1
+        if pos == end:
+            return False
+    return pos == end
+
+
+def _paren_is_type_list(toks: List[Token], open_idx: int) -> bool:
+    close = _matching_delim(toks, open_idx, "(", ")")
+    if close is None:
+        return False
+    if close + 1 < len(toks) and toks[close + 1].text in ("=>", "->"):
+        return True
+    if open_idx > 0 and toks[open_idx - 1].text in ("fn", "::"):
+        return True
+    return False
+
+
+def _innermost_group(toks: List[Token], index: int) -> Optional[Tuple[str, int]]:
+    stack: List[Tuple[str, int]] = []
+    closers = {")": "(", "]": "[", "}": "{"}
+    for i in range(index):
+        text = toks[i].text
+        if text in ("(", "[", "{"):
+            stack.append((text, i))
+        elif text in closers:
+            if stack and stack[-1][0] == closers[text]:
+                stack.pop()
+    return stack[-1] if stack else None
+
+
+def _colon_is_type_annotation(toks: List[Token], colon_idx: int) -> bool:
+    if colon_idx == 0:
+        return False
+    before = toks[colon_idx - 1]
+    if before.kind in ("string", "template", "number"):
+        return False
+    group = _innermost_group(toks, colon_idx)
+    if group is not None:
+        kind, open_idx = group
+        if kind == "(" and not _paren_is_type_list(toks, open_idx):
+            # Named argument / struct constructor field, not a type annotation.
+            return False
+        if kind == "[":
+            return False
+    return True
+
+
+def _generic_angle_at(toks: List[Token], lt_idx: int) -> bool:
+    if lt_idx <= 0:
+        return False
+    before = toks[lt_idx - 1]
+    if before.kind != "ident" or not _is_type_name(before.text):
+        return False
+    return matching_angle(toks, lt_idx) is not None
+
+
+def _in_type_angle(toks: List[Token], index: int) -> bool:
+    depth = 0
+    for j in range(index - 1, -1, -1):
+        text = toks[j].text
+        if text == ">":
+            depth += 1
+        elif text == "<":
+            if depth == 0:
+                return _generic_angle_at(toks, j)
+            depth -= 1
+    return False
+
+
+def _comma_is_type_context(toks: List[Token], comma_idx: int) -> bool:
+    if _in_type_angle(toks, comma_idx):
+        return True
+    group = _innermost_group(toks, comma_idx)
+    if group is not None:
+        kind, open_idx = group
+        if kind == "(":
+            return _paren_is_type_list(toks, open_idx)
+    return False
+
+
+def _fn_in_type_position(toks: List[Token], fn_idx: int) -> bool:
+    if fn_idx == 0:
+        return False
+    prev = toks[fn_idx - 1].text
+    if prev == ":":
+        return _colon_is_type_annotation(toks, fn_idx - 1)
+    if prev == "->":
+        return True
+    if prev == "<":
+        return _generic_angle_at(toks, fn_idx - 1)
+    if prev == ",":
+        return _comma_is_type_context(toks, fn_idx - 1)
+    if prev == "(":
+        return _paren_is_type_list(toks, fn_idx - 1)
+    return False
+
+
 def migrate_proc_literals(src: str) -> str:
-    """Remove remaining `fn` before `(` (lambdas and function types)."""
+    """Remove remaining old `fn` before `(` without touching new `fn(...)` calls.
+
+    Old lambdas (`fn(...) =>`) and function types (`fn(...) -> ...`) are
+    unambiguous from the following arrow.  A Unit-returning function type
+    (`fn(Int)`) has no arrow, so it is only rewritten when it sits in a type
+    position and its contents are a valid type list, leaving calls such as
+    `fn(0)`, `foo(fn(x))` and `fn(User(...))` alone.
+    """
     toks = tokenize(src)
     edits: List[Tuple[int, int, str]] = []
     for i, tok in enumerate(toks):
         if tok.text != "fn":
             continue
-        if i > 0 and toks[i - 1].text == "::":
+        if i > 0 and toks[i - 1].text in ("::", ".", "?."):
             continue
-        if i + 1 < len(toks) and toks[i + 1].text == "(":
-            edits.append((tok.start, toks[i + 1].start, ""))
+        if i + 1 >= len(toks) or toks[i + 1].text != "(":
+            continue
+        open_idx = i + 1
+        close = _matching_delim(toks, open_idx, "(", ")")
+        if close is None:
+            continue
+        after = toks[close + 1].text if close + 1 < len(toks) else ""
+        if after in ("=>", "->"):
+            edits.append((tok.start, toks[open_idx].start, ""))
+            continue
+        if not _fn_in_type_position(toks, i):
+            continue
+        if not _is_type_list_tokens(toks, open_idx + 1, close):
+            continue
+        edits.append((tok.start, toks[open_idx].start, ""))
     return apply_edits(src, edits)
 
 
@@ -875,6 +1093,45 @@ def migrate_source(src: str) -> str:
     return src
 
 
+def self_test() -> None:
+    """Lightweight regression checks for the codemod's tricky rewrites."""
+    cases = [
+        ("let f: fn(Int) = fn(x) => x", "let f: (Int) = (x) => x"),
+        ("x: fn(Int) :: v", "x: (Int) :: v"),
+        ("f :: (g: fn(Int)) -> Int { g(1) }", "f :: (g: (Int)) -> Int { g(1) }"),
+        ("X: fn() :: v", "X: () :: v"),
+        ("X: fn(Int) -> Str :: v", "X: (Int) -> Str :: v"),
+        ("X: Box<fn(Int)> :: v", "X: Box<(Int)> :: v"),
+        ("X: Map<Str, fn(Int)> :: v", "X: Map<Str, (Int)> :: v"),
+        ("X: fn(fn(Int)) :: v", "X: ((Int)) :: v"),
+        ("X: fn(Str, fn(Int)) -> Bool :: v", "X: (Str, (Int)) -> Bool :: v"),
+        ("fn(0)", "fn(0)"),
+        ("x :: fn(0)\n", "x :: fn(0)\n"),
+        ("foo(fn(x))", "foo(fn(x))"),
+        ("fn(User(x: 1))", "fn(User(x: 1))"),
+        ("let x = fn(User(x: 1))", "let x = fn(User(x: 1))"),
+        ("Point(x: fn(Int))", "Point(x: fn(Int))"),
+        ("obj.fn(Int)", "obj.fn(Int)"),
+        ("x < fn(Int)", "x < fn(Int)"),
+        ("foo(1, fn(Int))", "foo(1, fn(Int))"),
+        ("let y = fn(x) => x", "let y = (x) => x"),
+        ("let z: fn() = fn() => 1", "let z: () = () => 1"),
+    ]
+    for src, expected in cases:
+        got = migrate_proc_literals(src)
+        assert got == expected, f"{src!r} -> {got!r}, expected {expected!r}"
+        assert migrate_proc_literals(got) == got, f"not idempotent: {got!r}"
+
+    already_new = (
+        'freed_keywords :: package {\n'
+        '  fn :: (x: Int) -> Int { x + 1 }\n'
+        '  call :: () -> Int { fn(0) }\n'
+        '  use :: () -> Int { foo(fn(x)) + fn(User(x: 1)) }\n'
+        '}\n'
+    )
+    assert migrate_source(already_new) == already_new
+
+
 DEFAULT_PATHS = ("examples", "tests/conformance", "playground", "bench")
 
 
@@ -903,8 +1160,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", "--dry-run", dest="check", action="store_true",
                         help="report files that would change without writing")
+    parser.add_argument("--self-test", dest="self_test", action="store_true",
+                        help="run the codemod regression checks and exit")
     parser.add_argument("paths", nargs="*", help="files or directories to migrate")
     args = parser.parse_args(argv)
+
+    if args.self_test:
+        self_test()
+        print("self-test: ok")
+        return 0
 
     paths = args.paths
     if not paths:

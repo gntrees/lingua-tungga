@@ -19,9 +19,17 @@ destructuring_case :: package {
     x + y
   }
 
+  export swap :: (p: Point) -> Point {
+    Point { x, y } := p
+    x = p.y
+    y = p.x
+    Point(x: x, y: y)
+  }
+
   destructuring_binds_fields :: test {
     expect.eq(sum(Point(x: 1, y: 2)), 3)
     expect.eq(renamed(Point(x: 5, y: 2)), 3)
     expect.eq(from_call(), 3)
+    expect.eq(swap(Point(x: 1, y: 2)), Point(x: 2, y: 1))
   }
 }
