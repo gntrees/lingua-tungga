@@ -3099,10 +3099,19 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        let element = self.check_expr(&items[0], None);
+        let mut element = self.check_expr(&items[0], None);
         for item in &items[1..] {
             let item_ty = self.check_expr(item, Some(&element));
-            self.expect(item.span(), &element, &item_ty, " in this list element");
+            let element_res = self.resolve_deep(&element);
+            let item_res = self.resolve_deep(&item_ty);
+            if matches!(
+                (&element_res, &item_res),
+                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+            ) {
+                element = Ty::Decimal;
+            } else {
+                self.expect(item.span(), &element, &item_ty, " in this list element");
+            }
         }
         Ty::list(element)
     }
@@ -3132,10 +3141,19 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        let value = self.check_expr(&entries[0].1, None);
+        let mut value = self.check_expr(&entries[0].1, None);
         for (_, entry) in &entries[1..] {
             let entry_ty = self.check_expr(entry, Some(&value));
-            self.expect(entry.span(), &value, &entry_ty, " in this dict value");
+            let value_res = self.resolve_deep(&value);
+            let entry_res = self.resolve_deep(&entry_ty);
+            if matches!(
+                (&value_res, &entry_res),
+                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+            ) {
+                value = Ty::Decimal;
+            } else {
+                self.expect(entry.span(), &value, &entry_ty, " in this dict value");
+            }
         }
         Ty::dict(value)
     }
@@ -3193,6 +3211,14 @@ impl<'a> Checker<'a> {
                 }
             }
             BinOp::Eq | BinOp::Ne => {
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -3222,6 +3248,14 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -4390,6 +4424,26 @@ impl<'a> Checker<'a> {
                             let right = self.check_expr(items[1], None);
                             let left_res = self.resolve_deep(&left);
                             let right_res = self.resolve_deep(&right);
+                            if matches!(&left_res, Ty::Result(_, _))
+                                || matches!(&right_res, Ty::Result(_, _))
+                            {
+                                self.diag(
+                                    span,
+                                    "Result operand must be handled with ? or match before comparison"
+                                        .to_string(),
+                                );
+                                return if name == "cmp" {
+                                    Ty::Named(
+                                        TypeName {
+                                            module: prelude,
+                                            name: "Ordering".to_string(),
+                                        },
+                                        Vec::new(),
+                                    )
+                                } else {
+                                    Ty::Bool
+                                };
+                            }
                             if contains_function(&left_res)
                                 || contains_function(&right_res)
                                 || self.type_contains_fnptr(&left_res)
@@ -5371,6 +5425,13 @@ impl<'a> Checker<'a> {
         let right = self.check_expr(items[1], None);
         let left_res = self.resolve_deep(&left);
         let right_res = self.resolve_deep(&right);
+        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+            self.diag(
+                span,
+                "Result operand must be handled with ? or match before comparison".to_string(),
+            );
+            return Ty::Bool;
+        }
         if contains_function(&left_res)
             || contains_function(&right_res)
             || self.type_contains_fnptr(&left_res)

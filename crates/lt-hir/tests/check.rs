@@ -2299,7 +2299,11 @@ export fn f(a: Decimal, b: Decimal) -> Bool {
 }
 "#,
     );
-    assert_has(&wrong_error, "dec_bad_result.lt", "cannot compare");
+    assert_has(
+        &wrong_error,
+        "dec_bad_result.lt",
+        "Result operand must be handled",
+    );
 
     let wrong_round = one(
         "dec_bad_round",
@@ -2347,6 +2351,135 @@ export fn differ(a: Int, b: Int) -> Bool {
         "export fn f() -> Bool { ord.lt(true, false) }",
     );
     assert_has(&bad_ord, "bad_ord_arg.lt", "ord.lt");
+}
+
+#[test]
+fn mixed_int_decimal_collection_literals_typecheck() {
+    let files = one(
+        "mixed_collections",
+        r#"
+export fn decimal_list() -> List<Decimal> {
+  let xs = [1, 2.5]
+  xs
+}
+
+export fn decimal_list_reversed() -> List<Decimal> {
+  let xs = [2.5, 1]
+  xs
+}
+
+export fn decimal_dict() -> Dict<Decimal> {
+  let d = ["a": 1, "b": 2.5]
+  d
+}
+
+export fn decimal_dict_reversed() -> Dict<Decimal> {
+  let d = ["a": 2.5, "b": 1]
+  d
+}
+
+export fn typed_list() -> List<Decimal> {
+  let xs: List<Decimal> = [1, 2.5]
+  xs
+}
+
+export fn typed_dict() -> Dict<Decimal> {
+  let d: Dict<Decimal> = ["a": 1, "b": 2.5]
+  d
+}
+"#,
+    );
+    assert_ok(&files, "mixed_collections.lt");
+}
+
+#[test]
+fn incompatible_collection_literals_are_rejected() {
+    let bad_list = one(
+        "bad_mixed_list",
+        r#"
+export fn f() -> Int {
+  let xs = [1, "a"]
+  0
+}
+"#,
+    );
+    assert_has(&bad_list, "bad_mixed_list.lt", "in this list element");
+
+    let bad_dict = one(
+        "bad_mixed_dict",
+        r#"
+export fn f() -> Int {
+  let d = ["a": 1, "b": "x"]
+  0
+}
+"#,
+    );
+    assert_has(&bad_dict, "bad_mixed_dict.lt", "in this dict value");
+}
+
+#[test]
+fn result_operands_are_rejected_in_comparisons() {
+    let cases = [
+        ("cmp_eq", "export fn f() -> Bool { (1 + 2) == (2 + 1) }"),
+        (
+            "cmp_ne",
+            "export fn f(a: Int, b: Int) -> Bool { (a + b) != 0 }",
+        ),
+        (
+            "cmp_lt",
+            "export fn f(a: Int, b: Int) -> Bool { (a + b) < b }",
+        ),
+        (
+            "eq_eq",
+            "export fn f(r: Result<Int, NumError>, p: Int) -> Bool { eq.eq(r, p) }",
+        ),
+        (
+            "eq_ne",
+            "export fn f(r: Result<Int, NumError>, s: Result<Int, NumError>) -> Bool { eq.ne(r, s) }",
+        ),
+        (
+            "ord_cmp",
+            "export fn f(r: Result<Int, NumError>) -> Ordering { ord.cmp(r, 1) }",
+        ),
+        (
+            "ord_cmp_mix",
+            "export fn f(r: Result<Int, NumError>) -> Ordering { ord.cmp(1.5, r) }",
+        ),
+        (
+            "ord_lt",
+            "export fn f(r: Result<Int, NumError>, s: Result<Int, NumError>) -> Bool { ord.lt(r, s) }",
+        ),
+        (
+            "ord_ge_mix",
+            "export fn f(r: Result<Int, NumError>) -> Bool { ord.ge(r, 1.5) }",
+        ),
+    ];
+    for (name, body) in cases {
+        let files = one(name, body);
+        assert_has(
+            &files,
+            &format!("{name}.lt"),
+            "Result operand must be handled",
+        );
+    }
+}
+
+#[test]
+fn expect_eq_and_not_equal_still_unwrap_numeric_results() {
+    let files = one(
+        "expect_results",
+        r#"
+export fn double(n: Int) -> Result<Int, NumError> {
+  n * 2
+}
+
+test "numeric results" {
+  expect.eq(double(2), 4)
+  expect.not_equal(double(2), 5)
+}
+"#,
+    );
+    assert_ok(&files, "expect_results.lt");
 }
 
 #[test]
