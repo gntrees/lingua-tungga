@@ -3283,6 +3283,13 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             UnOp::Neg => {
+                if matches!(value, ast::Expr::Int { .. } | ast::Expr::Decimal { .. }) {
+                    return match value {
+                        ast::Expr::Int { .. } => Ty::Int,
+                        ast::Expr::Decimal { .. } => Ty::Decimal,
+                        _ => unreachable!(),
+                    };
+                }
                 let Some((base, wrapped)) =
                     self.numeric_operand(&resolved, value.span(), "`-`")
                 else {

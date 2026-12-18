@@ -2023,6 +2023,46 @@ impl<'a> Lowerer<'a> {
             ast::Expr::Unary { op, value, .. } => {
                 let ty = self.ty_of(expr);
                 if matches!(op, AstUnOp::Neg) {
+                    match value.as_ref() {
+                        ast::Expr::Int { raw, span } => {
+                            let clean = raw.replace('_', "");
+                            let value = if clean == "9223372036854775808" {
+                                i64::MIN
+                            } else {
+                                match clean.parse::<i64>() {
+                                    Ok(positive) => -positive,
+                                    Err(_) => {
+                                        self.diag(
+                                            *span,
+                                            "negated integer literal does not fit in `Int` (i64)",
+                                        );
+                                        0
+                                    }
+                                }
+                            };
+                            return IrExpr::Int(value);
+                        }
+                        ast::Expr::Decimal { raw, span } => {
+                            match parse_decimal_literal(raw) {
+                                Ok(literal) => {
+                                    return IrExpr::Decimal(lt_hir::DecimalLit {
+                                        coef: -literal.coef,
+                                        scale: literal.scale,
+                                    });
+                                }
+                                Err(message) => {
+                                    self.diag(*span, message);
+                                    return IrExpr::Decimal(lt_hir::DecimalLit {
+                                        coef: 0,
+                                        scale: 0,
+                                    });
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if matches!(op, AstUnOp::Neg) {
                     let neg_base = match &ty {
                         Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
                         Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
