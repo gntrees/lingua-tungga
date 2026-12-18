@@ -19,7 +19,13 @@ api_collections :: package {
   }
 
   export api positive :: (items: List<Item>) -> List<Item> {
-    items.filter((item) => item.count > 0).map((item) => Item(name: item.name, count: item.count + 1))
+    items.filter((item) => item.count > 0).map((item) => {
+      count :: match item.count + 1 {
+        Ok(value) => value
+        Err(_) => item.count
+      }
+      Item(name: item.name, count: count)
+    })
   }
 
   export api open_status :: () -> Status {
@@ -32,6 +38,10 @@ api_collections :: package {
     expect.eq(summarize(items, Status.Closed(3)), "a:1,b:0|closed:3")
     updated :: positive(items)
     expect.eq(list.len(updated), 1)
-    expect.eq(option.unwrap(list.get(updated, 0)).count, 2)
+    first :: match list.get(updated, 0) {
+      Some(item) => item
+      None => Item(name: "", count: 0)
+    }
+    expect.eq(first.count, 2)
   }
 }

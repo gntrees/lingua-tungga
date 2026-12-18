@@ -953,6 +953,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Str
             | Ty::Unit
@@ -1133,6 +1134,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64".to_string(),
+            Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Bytes => "[]byte".to_string(),
@@ -1212,6 +1214,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
@@ -1530,7 +1533,7 @@ impl<'a> Emitter<'a> {
     /// Whether values crossing the Go api boundary need type-directed validation.
     fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Str => true,
+            Ty::Str | Ty::Decimal => true,
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -1593,6 +1596,7 @@ impl<'a> Emitter<'a> {
         let pad = indent(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
+            Ty::Decimal => lines.push(format!("{pad}lt.ValidateDecimal({expr})")),
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -2368,6 +2372,18 @@ impl<'a> Emitter<'a> {
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
             },
+            IrExpr::Decimal(value) => {
+                let bits = value.coef as u128;
+                let lo = bits as u64;
+                let hi = (bits >> 64) as u64 as i64;
+                Frag {
+                    prelude: Vec::new(),
+                    code: format!(
+                        "lt.Decimal{{Lo: 0x{lo:x}, Hi: {hi}, Scale: {}}}",
+                        value.scale
+                    ),
+                }
+            }
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.fn_target(*module, name);
@@ -2487,11 +2503,12 @@ impl<'a> Emitter<'a> {
                         self.qualify(*prelude, &target)
                     };
                     format!(
-                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Str: {}, Array: {}, Object: {}}})",
+                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Decimal: {}, Str: {}, Array: {}, Object: {}}})",
                         rendered.join(", "),
                         v("Null"),
                         v("Bool"),
                         v("Int"),
+                        v("Decimal"),
                         v("Str"),
                         v("Array"),
                         v("Object")
@@ -3109,6 +3126,28 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.StrSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.StrChars({recv})"),
             Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
+            Builtin::StrParseDecimal => format!("lt.DecimalParse({recv})"),
+            Builtin::IntAdd => format!("lt.IntAdd({recv}, {})", args.join(", ")),
+            Builtin::IntSub => format!("lt.IntSub({recv}, {})", args.join(", ")),
+            Builtin::IntMul => format!("lt.IntMul({recv}, {})", args.join(", ")),
+            Builtin::IntDiv => format!("lt.IntDiv({recv}, {})", args.join(", ")),
+            Builtin::IntRem => format!("lt.IntRem({recv}, {})", args.join(", ")),
+            Builtin::IntNeg => format!("lt.IntNeg({recv})"),
+            Builtin::DecimalFromInt => format!("lt.DecimalFromInt({recv})"),
+            Builtin::DecimalToInt => format!("lt.DecimalToInt({recv})"),
+            Builtin::DecimalScale => format!("lt.DecimalScale({recv})"),
+            Builtin::DecimalAdd => format!("lt.DecimalAdd({recv}, {})", args.join(", ")),
+            Builtin::DecimalSub => format!("lt.DecimalSub({recv}, {})", args.join(", ")),
+            Builtin::DecimalMul => format!("lt.DecimalMul({recv}, {})", args.join(", ")),
+            Builtin::DecimalDiv => format!("lt.DecimalDiv({recv}, {})", args.join(", ")),
+            Builtin::DecimalRem => format!("lt.DecimalRem({recv}, {})", args.join(", ")),
+            Builtin::DecimalNeg => format!("lt.DecimalNeg({recv})"),
+            Builtin::DecimalAbs => format!("lt.DecimalAbs({recv})"),
+            Builtin::DecimalRound => format!("lt.DecimalRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalAddRound => format!("lt.DecimalAddRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalSubRound => format!("lt.DecimalSubRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalMulRound => format!("lt.DecimalMulRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalDivRound => format!("lt.DecimalDivRound({recv}, {})", args.join(", ")),
             Builtin::ListLen => format!("lt.ListLen({recv})"),
             Builtin::ArrayLen => format!("int64(len({recv}))"),
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
@@ -3290,10 +3329,6 @@ impl<'a> Emitter<'a> {
             // consumer works on it directly instead of the runtime helpers.
             Builtin::OptionIsSome => format!("lt.OptIsSome({recv})"),
             Builtin::OptionIsNone => format!("lt.OptIsNone({recv})"),
-            Builtin::OptionUnwrap => {
-                let ty = self.type_ref(&option_inner());
-                format!("lt.OptUnwrap[{ty}]({recv})")
-            }
             Builtin::OptionUnwrapOr => {
                 let ty = self.type_ref(&option_inner());
                 format!("lt.OptUnwrapOr[{ty}]({recv}, {})", args.join(", "))
@@ -3310,11 +3345,6 @@ impl<'a> Emitter<'a> {
             }
             Builtin::ResultIsOk => format!("lt.ResIsOk({recv})"),
             Builtin::ResultIsErr => format!("lt.ResIsErr({recv})"),
-            Builtin::ResultUnwrap => {
-                let ok = self.type_ref(&result_ok());
-                let err = self.type_ref(&result_err());
-                format!("lt.ResUnwrap[{ok}, {err}]({recv})")
-            }
             Builtin::ResultUnwrapOr => {
                 let ok = self.type_ref(&result_ok());
                 let err = self.type_ref(&result_err());
@@ -3537,7 +3567,11 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
                 IrLambdaBody::Block(block) => block_reads_name(block, name),
             }
         }
-        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::EmptyCollection { .. } => false,
+        IrExpr::Int(_)
+        | IrExpr::Decimal(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_)
+        | IrExpr::EmptyCollection { .. } => false,
     }
 }
 
@@ -3560,7 +3594,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
             params.iter().any(unresolved_ty) || unresolved_ty(ret)
         }
         Ty::Named(_, args) => args.iter().any(unresolved_ty),
-        Ty::Handle(_) | Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
+        Ty::Handle(_) | Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
     }
 }
 

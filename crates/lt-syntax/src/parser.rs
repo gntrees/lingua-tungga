@@ -1584,6 +1584,13 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 })
             }
+            TokenKind::Decimal => {
+                self.bump();
+                Some(Expr::Decimal {
+                    raw: token.span.text(self.src).to_string(),
+                    span: token.span,
+                })
+            }
             TokenKind::Str(value) => {
                 self.bump();
                 Some(Expr::Str {

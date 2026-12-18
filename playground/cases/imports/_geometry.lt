@@ -5,10 +5,28 @@ geometry :: package {
   }
 
   abs :: (value: Int) -> Int {
-    if value < 0 { 0 - value } else { value }
+    if value < 0 {
+      match 0 - value {
+        Ok(result) => result
+        Err(_) => value
+      }
+    } else {
+      value
+    }
   }
 
   export api distance :: (a: Point, b: Point) -> Int {
-    abs(b.x - a.x) + abs(b.y - a.y)
+    dx :: match b.x - a.x {
+      Ok(value) => value
+      Err(_) => 0
+    }
+    dy :: match b.y - a.y {
+      Ok(value) => value
+      Err(_) => 0
+    }
+    match abs(dx) + abs(dy) {
+      Ok(value) => value
+      Err(_) => 0
+    }
   }
 }

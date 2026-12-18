@@ -4,7 +4,7 @@
 //! its final type; resolution decisions (which struct, which function, which
 //! enum variant) are already made, so an emitter only has to render.
 
-use lt_hir::{ModuleId, Ty, TypeName};
+use lt_hir::{DecimalLit, ModuleId, Ty, TypeName};
 
 #[derive(Debug, Clone)]
 pub struct IrProgram {
@@ -155,6 +155,7 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum IrExpr {
     Int(i64),
+    Decimal(DecimalLit),
     Str(String),
     Bool(bool),
     List {
@@ -397,6 +398,28 @@ pub enum Builtin {
     StrSlice,
     StrChars,
     StrParseInt,
+    StrParseDecimal,
+    IntAdd,
+    IntSub,
+    IntMul,
+    IntDiv,
+    IntRem,
+    IntNeg,
+    DecimalFromInt,
+    DecimalToInt,
+    DecimalScale,
+    DecimalAdd,
+    DecimalSub,
+    DecimalMul,
+    DecimalDiv,
+    DecimalRem,
+    DecimalNeg,
+    DecimalAbs,
+    DecimalRound,
+    DecimalAddRound,
+    DecimalSubRound,
+    DecimalMulRound,
+    DecimalDivRound,
     BytesFromStr,
     BytesToStr,
     BytesLen,
@@ -450,13 +473,11 @@ pub enum Builtin {
     MapContainsKey,
     OptionIsSome,
     OptionIsNone,
-    OptionUnwrap,
     OptionUnwrapOr,
     OptionMap,
     OptionAndThen,
     ResultIsOk,
     ResultIsErr,
-    ResultUnwrap,
     ResultUnwrapOr,
     ResultMap,
     ResultMapErr,
@@ -480,6 +501,7 @@ impl Builtin {
             (Ty::Str, "slice") => StrSlice,
             (Ty::Str, "chars") => StrChars,
             (Ty::Str, "parse_int") => StrParseInt,
+            (Ty::Str, "parse_decimal") => StrParseDecimal,
             (Ty::Bytes, "len") => BytesLen,
             (Ty::Bytes, "get") => BytesGet,
             (Ty::Bytes, "slice") => BytesSlice,
@@ -530,13 +552,11 @@ impl Builtin {
             (Ty::Map(_, _), "contains_key") => MapContainsKey,
             (Ty::Option(_), "is_some") => OptionIsSome,
             (Ty::Option(_), "is_none") => OptionIsNone,
-            (Ty::Option(_), "unwrap") => OptionUnwrap,
             (Ty::Option(_), "unwrap_or") => OptionUnwrapOr,
             (Ty::Option(_), "map") => OptionMap,
             (Ty::Option(_), "and_then") => OptionAndThen,
             (Ty::Result(_, _), "is_ok") => ResultIsOk,
             (Ty::Result(_, _), "is_err") => ResultIsErr,
-            (Ty::Result(_, _), "unwrap") => ResultUnwrap,
             (Ty::Result(_, _), "unwrap_or") => ResultUnwrapOr,
             (Ty::Result(_, _), "map") => ResultMap,
             (Ty::Result(_, _), "map_err") => ResultMapErr,

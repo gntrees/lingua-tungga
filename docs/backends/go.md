@@ -7,7 +7,8 @@ passes in `go test`.
 
 | LT | Go |
 |---|---|
-| `Int` (i64) | `int64` — overflow wrapping is built into Go |
+| `Int` (i64) | `int64` + checked `lt.IntAdd/IntSub/IntMul/IntDiv/IntRem/IntNeg` returning `lt.Variant` Result |
+| `Decimal` | `lt.Decimal` (`Lo uint64`, `Hi int64`, `Scale uint8`); `lt.Decimal*` helpers return `lt.Variant` Result |
 | `Str` | `string`; code point operations use `lt.StrLen/StrSlice/StrChars/...` |
 | `Bytes` | `[]byte`; helpers live in `lt/bytes.go`, with `lt.BytesCopy` for value isolation |
 | `Bool` | `bool` |

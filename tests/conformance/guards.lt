@@ -12,11 +12,11 @@ guards_case :: package {
     }
   }
 
-  export positive :: (o: Option<Int>) -> Int {
+  export positive :: (o: Option<Int>) -> Result<Int, NumError> {
     match o {
-      Some(n) if n > 0 => n
+      Some(n) if n > 0 => Ok(n)
       Some(n) => 0 - n
-      None => 0
+      None => Ok(0)
     }
   }
 
@@ -26,12 +26,12 @@ guards_case :: package {
     expect.eq(pick(E.C), 0)
   }
 
-  guard_lambda_snapshot :: (k: Int, e: E) -> Int {
+  guard_lambda_snapshot :: (k: Int, e: E) -> Result<Int, NumError> {
     match e {
-      E.A(n) if ((_x: Int) => k + 1)(0) == k + 1 => n
+      E.A(n) if result.unwrap_or(((_x: Int) => k + 1)(0), 0) == result.unwrap_or(k + 1, 0) => Ok(n)
       E.A(n) => 0 - n
-      E.B(n) => n
-      E.C => 0
+      E.B(n) => Ok(n)
+      E.C => Ok(0)
     }
   }
 

@@ -8,7 +8,12 @@ option_predicates :: package {
   }
 
   export api doubled :: (value: Option<Int>) -> Option<Int> {
-    value.map((x) => x * 2)
+    value.map((x) =>
+      match x * 2 {
+        Ok(double) => double
+        Err(_) => 0
+      }
+    )
   }
 
   some_is_present_and_not_absent :: test {

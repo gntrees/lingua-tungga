@@ -1,6 +1,11 @@
 option_map_case :: package {
   export api tripled :: (value: Option<Int>) -> Option<Int> {
-    value.map((x) => x * 3)
+    value.map((x) =>
+      match x * 3 {
+        Ok(triple) => triple
+        Err(_) => 0
+      }
+    )
   }
 
   maps_some :: test {

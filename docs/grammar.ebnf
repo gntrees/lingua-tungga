@@ -1,9 +1,12 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v3.0 (Jai-style declaration syntax)
+   Lingua Tungga — Grammar v4.0 (Jai-style declaration syntax)
    Scope: pre-1.0 syntax cut — `name :: package { ... }` packages,
    `[export] [api] Name [<Generics>] :: <declaration>` package items,
    `::` immutable bindings/definitions, `:=` mutable locals, `=`
    assignment only, and no `let`/`fn` keywords.
+   v4 adds exact `Decimal` literals (`digits.digits`, no exponent) and
+   checked numeric arithmetic returning `Result<T, NumError>`; see
+   docs/spec.md §5.1a/§5.1b.
    Import v4 amendment (0.9.0): several packages per file, imports scoped to
    a package block, package-addressed imports, and `from "key"` for
    dependencies. The import declaration spellings below are name-first.
@@ -185,7 +188,7 @@ ArgList        = NamedArg , { "," , NamedArg }
 
 NamedArg       = Identifier , ":" , Expr ;    (* only valid in struct construction / JSX *)
 
-Primary        = IntLit | StringLit | BoolLit
+Primary        = IntLit | DecimalLit | StringLit | BoolLit
                | "None"
                | Identifier , [ Generics ]      (* variable / type reference *)
                | ListLit
@@ -240,7 +243,14 @@ JsxText        = { Character - ( "<" | "{" ) } ;
 
 Identifier     = letter , { letter | digit | "_" } ;
 
-IntLit         = digit , { digit | "_" } ;   (* decimal literals like `1.0` are rejected: Float was removed *)
+IntLit         = digit , { digit | "_" } ;   (* decimal integers; `_` only inside digit runs *)
+
+(* Decimal literal: digits.digits, no exponent literal. `1.` is Int field access,
+   not a decimal literal, and `.5` is invalid. Raw input with more than 28
+   fractional digits is accepted only when trimming excess trailing zeros
+   minimally reaches scale 28; a non-zero digit beyond scale 28 is a compile
+   error (never rounded). *)
+DecimalLit     = digit , { digit | "_" } , "." , digit , { digit | "_" } ;
 
 BoolLit        = "true" | "false" ;
 

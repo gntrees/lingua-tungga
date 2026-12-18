@@ -6,7 +6,10 @@ words_case :: package {
     for word in words_of(text) {
       current :: counts.get(word)
       next :: match current {
-        Some(n) => n + 1
+        Some(n) => match n + 1 {
+          Ok(value) => value
+          Err(_) => n
+        }
         None => 1
       }
       counts = counts.insert(word, next)
@@ -23,7 +26,7 @@ words_case :: package {
 
   export ranked :: (text: Str) -> List<Pair<Str, Int>> {
     // Ties keep the dict's order; `sort_by` is stable.
-    count(text).entries().sort_by((entry) => 0 - entry.second)
+    count(text).entries().sort_by((entry) => result.unwrap_or(0 - entry.second, 0))
   }
 
   export report :: (text: Str, limit: Int) -> Str {
@@ -34,7 +37,10 @@ words_case :: package {
         break
       }
       fields = fields.insert(entry.first, Value.Int(entry.second))
-      taken = taken + 1
+      taken = match taken + 1 {
+        Ok(value) => value
+        Err(_) => taken
+      }
     }
     json.stringify(Value.Object(fields))
   }

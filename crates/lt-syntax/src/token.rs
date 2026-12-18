@@ -6,6 +6,7 @@ use crate::span::Span;
 pub enum TokenKind {
     // Literals & identifiers
     Int,
+    Decimal,
     Str(String),
     Ident(String),
 
@@ -87,6 +88,7 @@ impl TokenKind {
     pub fn describe(&self) -> String {
         match self {
             TokenKind::Int => "an integer literal".into(),
+            TokenKind::Decimal => "a decimal literal".into(),
             TokenKind::Str(_) => "a string literal".into(),
             TokenKind::Ident(name) => format!("identifier `{name}`"),
             TokenKind::TemplateStart => "` (template start)".into(),
@@ -107,6 +109,7 @@ impl TokenKind {
     /// Fixed spelling for punctuation/keywords; empty for value-carrying tokens.
     pub fn spelling(&self) -> &'static str {
         match self {
+            TokenKind::Int | TokenKind::Decimal => "",
             TokenKind::Package => "package",
             TokenKind::Export => "export",
             TokenKind::Api => "api",

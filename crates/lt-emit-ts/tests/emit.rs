@@ -60,7 +60,7 @@ export greet :: (u: User) -> Str {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export older :: (u: User) -> Int {
+export older :: (u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -110,7 +110,7 @@ fn emits_a_typed_package() {
     assert!(user.contains("export class _lt_user_User"));
     assert!(user.contains("readonly age: bigint;"));
     assert!(user.contains("export function _lt_user_greet(u: _lt_user_User): string"));
-    assert!(user.contains("lt.iadd(u.age, 1n)"), "{user}");
+    assert!(user.contains("lt.intAdd(u.age, 1n)"), "{user}");
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
@@ -187,7 +187,7 @@ main :: package {
 
 go :: (x: Option<Int>) -> Option<Int> {
   value :: x?
-  Some(value + 1)
+  Some(value)
 }
 
 }
@@ -207,7 +207,7 @@ fn errors_and_lists_render() {
 main :: package {
 
 total :: (xs: List<Int>) -> Int {
-  xs.fold(0, (acc, x) => acc + x)
+  xs.fold(0, (acc, x) => x)
 }
 
 names :: (xs: List<Str>) -> Str {
@@ -218,10 +218,8 @@ names :: (xs: List<Str>) -> Str {
 "#;
     let files = emit(&[("main.lt", src)], "main.lt");
     let main = find(&files, "src/main.ts");
-    assert!(
-        main.contains("(acc: bigint, x: bigint)") && main.contains("lt.iadd(acc, x)"),
-        "{main}"
-    );
+    assert!(main.contains("(acc: bigint, x: bigint)"), "{main}");
+    assert!(main.contains("lt.listFold("), "{main}");
     assert!(main.contains("lt.listJoin(lt.listCopy(xs"), "{main}");
 }
 
@@ -324,7 +322,7 @@ guard :: package {
 
   export pick :: (k: Int, t: Tagged) -> Str {
     match t {
-      Tagged.Labeled(label) if ((_x: Int) => k + 1)(0) == k + 1 => label
+      Tagged.Labeled(label) if ((_x: Int) => k)(0) == k => label
       Tagged.Labeled(other) => other
       Tagged.Plain => "plain"
     }
@@ -358,7 +356,7 @@ fn unit_functions_and_lambdas_use_void() {
     let source = r#"
 unit :: package {
   tick :: (x: Int) {
-    y :: x + 1
+    y :: x
   }
 
   export apply :: (f: (Int)) -> Int {
@@ -405,7 +403,7 @@ names :: package {
   }
 
   export pick :: (_foo: Int, __foo: Int) -> Int {
-    _foo + __foo
+    if _foo == __foo { _foo } else { __foo }
   }
 
   count :: () -> Int {
@@ -417,7 +415,7 @@ names :: package {
   export tails :: () -> Int {
     a_1 :: 1
     a1 :: 2
-    a_1 + a1 + count() + BONUS
+    if a_1 == a1 { count() } else { BONUS }
   }
 }
 "#;
@@ -453,11 +451,11 @@ priv :: package {
   SECRET: Int :: 2
 
   export total :: (p: Point, k: Kind) -> Int {
-    helper() + SECRET + p.x
+    if helper() < SECRET { p.x } else { 0 }
   }
 
   total_2 :: test {
-    expect.eq(total(Point(x: 1), Kind.A), 4)
+    expect.eq(total(Point(x: 1), Kind.A), 1)
   }
 }
 "#;
@@ -495,14 +493,17 @@ fn a_local_named_lt_does_not_shadow_the_runtime() {
     let source = r#"
 shadow :: package {
   export f :: (lt: Int) -> Int {
-    lt + 1
+    match lt + 1 {
+      Ok(value) => value
+      Err(_) => lt
+    }
   }
 }
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
     let module = find(&files, "src/shadow.ts");
     assert!(module.contains("(lt$: bigint): bigint"), "{module}");
-    assert!(module.contains("lt.iadd(lt$, 1n)"), "{module}");
+    assert!(module.contains("lt.intAdd(lt$, 1n)"), "{module}");
 }
 
 #[test]
@@ -511,17 +512,14 @@ fn a_let_may_shadow_a_parameter() {
     let source = r#"
 shadow :: package {
   export f :: (x: Int) -> Int {
-    x :: x + 1
+    x :: x
     x
   }
 }
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
     let module = find(&files, "src/shadow.ts");
-    assert!(
-        module.contains("const x_2: bigint = lt.iadd(x, 1n);"),
-        "{module}"
-    );
+    assert!(module.contains("const x_2: bigint = x;"), "{module}");
     assert!(module.contains("return x_2;"), "{module}");
 }
 
@@ -647,7 +645,7 @@ shadow :: package {
   export f :: (e: E) -> Int {
     match e {
       E.A(x) => {
-        x :: x + 1
+        x :: x
         x
       }
       E.B => 0
@@ -658,10 +656,7 @@ shadow :: package {
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
     let module = find(&files, "src/shadow.ts");
     assert!(module.contains("const x: bigint = __Match"), "{module}");
-    assert!(
-        module.contains("const x_2: bigint = lt.iadd(x, 1n);"),
-        "{module}"
-    );
+    assert!(module.contains("const x_2: bigint = x;"), "{module}");
     assert!(module.contains("return x_2;"), "{module}");
 }
 
@@ -677,7 +672,7 @@ temps :: package {
       Some(n) => n
       None => 0
     }
-    __match1 + y
+    __match1
   }
 }
 "#;
@@ -685,7 +680,7 @@ temps :: package {
     let module = find(&files, "src/temps.ts");
     assert!(module.contains("const __match1: bigint = 9n;"), "{module}");
     assert!(module.contains("const __Match2"), "{module}");
-    assert!(module.contains("lt.iadd(__match1, y)"), "{module}");
+    assert!(module.contains("return __match1;"), "{module}");
 }
 
 #[test]
@@ -696,7 +691,7 @@ money :: package {
   LIMIT :: 42
 
   export read :: () -> Int {
-    MAX_AMOUNT + LIMIT
+    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 
   reads_binding :: test {
@@ -722,7 +717,7 @@ app :: package {
     assert!(money.contains("const _LIMIT: bigint = 42n;"), "{money}");
     assert!(!money.contains("max_amount"), "{money}");
     assert!(
-        money.contains("return lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT);"),
+        money.contains("if ((_lt_money_MAX_AMOUNT === _LIMIT))"),
         "{money}"
     );
     let app = find(&files, "src/app.ts");
@@ -746,12 +741,13 @@ keywords :: package {
   }
 
   class :: (let: Int) -> Int {
-    let :: let + 1
+    let :: let
     let
   }
 
   export run :: () -> Int {
-    class(1) + S(let: 1, class: 2, static: 3, self: 4).class
+    s :: S(let: 1, class: 2, static: 3, self: 4)
+    if class(1) == s.class { class(1) } else { s.class }
   }
 }
 "#;
@@ -765,8 +761,5 @@ keywords :: package {
         module.contains("function _class$(let$: bigint): bigint"),
         "{module}"
     );
-    assert!(
-        module.contains("const let$_2: bigint = lt.iadd(let$, 1n);"),
-        "{module}"
-    );
+    assert!(module.contains("const let$_2: bigint = let$;"), "{module}");
 }

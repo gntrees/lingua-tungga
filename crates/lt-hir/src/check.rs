@@ -11,7 +11,8 @@ use crate::program::{
     StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, mentions_any_generic, substitute, Refs, Subst, Ty, TypeName, TypeTable,
+    contains_function, mentions_any_generic, parse_decimal_literal, parse_signed_decimal_literal,
+    substitute, Refs, Subst, Ty, TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -45,6 +46,12 @@ fn mentions_any_var(ty: &Ty) -> bool {
         Ty::Named(_, args) => args.iter().any(mentions_any_var),
         _ => false,
     }
+}
+
+#[derive(Clone, Debug)]
+enum ExPat {
+    Wild,
+    Ctor(String, Vec<ExPat>),
 }
 
 /// Does this type contain the poison value anywhere?
@@ -99,6 +106,7 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             module_id: module.id,
             source,
             api_types: &api_types,
+            prelude: program.prelude(),
             diagnostics,
         };
         for strukt in &module.structs {
@@ -217,6 +225,7 @@ struct ApiCheck<'a, 'b> {
     module_id: ModuleId,
     source: &'a str,
     api_types: &'a HashSet<TypeName>,
+    prelude: Option<ModuleId>,
     diagnostics: &'b mut Vec<(ModuleId, Diagnostic)>,
 }
 
@@ -231,7 +240,7 @@ impl ApiCheck<'_, '_> {
 
     fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit | Ty::Error => {}
+            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit | Ty::Error => {}
             Ty::Handle(_) => {}
             Ty::Array(inner, _) => self.check(inner, span, where_),
             Ty::Result(ok, err) => {
@@ -239,7 +248,10 @@ impl ApiCheck<'_, '_> {
                 self.check(err, span, where_);
             }
             Ty::Named(name, args) => {
-                if TypeName::is_builtin_enum(name) || self.api_types.contains(name) {
+                if TypeName::is_builtin_enum(name)
+                    || self.api_types.contains(name)
+                    || self.prelude == Some(name.module)
+                {
                     for arg in args {
                         self.check(arg, span, where_);
                     }
@@ -446,13 +458,19 @@ fn check_type_name(
     span: Span,
     name: &str,
     kind: &str,
+    is_prelude: bool,
 ) {
-    if name == "Bytes" && (kind == "struct" || kind == "enum") {
+    if !is_prelude
+        && matches!(name, "Bytes" | "Decimal" | "NumError" | "Rounding")
+        && (kind == "struct" || kind == "enum")
+    {
         diag(
             diagnostics,
             source,
             span,
-            format!("`Bytes` is a reserved built-in type name; `{kind} Bytes` cannot be declared"),
+            format!(
+                "`{name}` is a reserved built-in type name; `{kind} {name}` cannot be declared"
+            ),
         );
     }
     if !is_pascal_case(name) {
@@ -472,13 +490,17 @@ fn check_reserved_generics(
     generics: &[String],
 ) {
     for generic in generics {
-        if generic == "Bytes" {
+        if matches!(
+            generic.as_str(),
+            "Bytes" | "Decimal" | "NumError" | "Rounding"
+        ) {
             diag(
                 diagnostics,
                 source,
                 span,
-                "`Bytes` is a reserved built-in type name and cannot be a type parameter"
-                    .to_string(),
+                format!(
+                    "`{generic}` is a reserved built-in type name and cannot be a type parameter"
+                ),
             );
         }
         if !is_pascal_case(generic) {
@@ -606,6 +628,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         {
             let module = &program.modules[module_id];
             let source = &module.source;
+            let is_prelude = module.path.to_str() == Some(crate::loader::PRELUDE_PATH);
 
             if !is_lowercase_snake(&module.name) {
                 diag(
@@ -642,7 +665,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                 }
                 match item {
                     ast::PackageItem::Struct(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "struct");
+                        check_type_name(
+                            &mut local, source, decl.span, &decl.name, "struct", is_prelude,
+                        );
                         structs.push(StructInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -655,7 +680,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         });
                     }
                     ast::PackageItem::Enum(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "enum");
+                        check_type_name(
+                            &mut local, source, decl.span, &decl.name, "enum", is_prelude,
+                        );
                         let package_label = module.name.rsplit('/').next().unwrap_or(&module.name);
                         for variant in &decl.variants {
                             let derived = format!("{}_{}", decl.name, variant.name);
@@ -960,6 +987,7 @@ fn resolve_enum(
             variant.span,
             &variant.name,
             "enum variant",
+            false,
         );
         if !seen.insert(variant.name.to_lowercase()) {
             diag(
@@ -1281,6 +1309,7 @@ fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
+        "Decimal" => Some(Ty::Decimal),
         "Bool" => Some(Ty::Bool),
         "Str" => Some(Ty::Str),
         "Bytes" => Some(Ty::Bytes),
@@ -1961,6 +1990,7 @@ impl IdentScan {
             }
             ast::Expr::Unary { value, .. } => self.expr(value),
             ast::Expr::Int { .. }
+            | ast::Expr::Decimal { .. }
             | ast::Expr::Str { .. }
             | ast::Expr::Bool { .. }
             | ast::Expr::NoneLit { .. } => {}
@@ -2371,6 +2401,68 @@ impl<'a> Checker<'a> {
         self.resolve_deep(ty).to_string()
     }
 
+    fn prelude_ty(&self, name: &str) -> Ty {
+        let module = self.program.prelude().unwrap_or(usize::MAX);
+        Ty::Named(
+            TypeName {
+                module,
+                name: name.to_string(),
+            },
+            Vec::new(),
+        )
+    }
+
+    fn num_error_ty(&self) -> Ty {
+        self.prelude_ty("NumError")
+    }
+
+    fn rounding_ty(&self) -> Ty {
+        self.prelude_ty("Rounding")
+    }
+
+    fn numeric_operand(&mut self, ty: &Ty, span: Span, context: &str) -> Option<(Ty, bool)> {
+        let resolved = self.resolve_deep(ty);
+        if resolved.is_error() {
+            return None;
+        }
+        let (base, wrapped) = match resolved {
+            Ty::Result(ok, err) => {
+                let err = self.resolve_deep(&err);
+                let expected = self.num_error_ty();
+                if !matches!(err, Ty::Error) && err != expected {
+                    self.diag(
+                        span,
+                        format!(
+                            "{context} has a Result error type `{err}`; numeric arithmetic requires `NumError`"
+                        ),
+                    );
+                    return None;
+                }
+                (*ok, true)
+            }
+            other => (other, false),
+        };
+        let base = self.resolve_deep(&base);
+        if base.is_error() {
+            return None;
+        }
+        if !matches!(base, Ty::Int | Ty::Decimal) {
+            self.diag(
+                span,
+                format!("{context} needs `Int` or `Decimal`, found `{base}`"),
+            );
+            return None;
+        }
+        Some((base, wrapped))
+    }
+
+    fn int_widens_to_decimal(&self, actual: &Ty, expected: &Ty) -> bool {
+        matches!(
+            (self.resolve_deep(expected), self.resolve_deep(actual)),
+            (Ty::Decimal, Ty::Int)
+        )
+    }
+
     fn unify(&mut self, left: &Ty, right: &Ty) -> bool {
         let left = self.resolve_deep(left);
         let right = self.resolve_deep(right);
@@ -2386,6 +2478,7 @@ impl<'a> Checker<'a> {
                 true
             }
             (Ty::Int, Ty::Int)
+            | (Ty::Decimal, Ty::Decimal)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Str, Ty::Str)
             | (Ty::Bytes, Ty::Bytes)
@@ -2442,6 +2535,7 @@ impl<'a> Checker<'a> {
         if !self.unify(expected, actual)
             && !self.embed_widening(actual, expected)
             && !wraps_into_closure
+            && !self.int_widens_to_decimal(actual, expected)
         {
             let expected = self.display_ty(expected);
             let actual = self.display_ty(actual);
@@ -3068,6 +3162,12 @@ impl<'a> Checker<'a> {
     fn check_expr_shallow(&mut self, expr: &ast::Expr, expected: Option<&Ty>) -> Ty {
         match expr {
             ast::Expr::Int { .. } => Ty::Int,
+            ast::Expr::Decimal { raw, span } => {
+                if let Err(message) = parse_decimal_literal(raw) {
+                    self.diag(*span, message);
+                }
+                Ty::Decimal
+            }
             ast::Expr::Str { .. } => Ty::Str,
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
@@ -3225,10 +3325,19 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        let element = self.check_expr(&items[0], None);
+        let mut element = self.check_expr(&items[0], None);
         for item in &items[1..] {
             let item_ty = self.check_expr(item, Some(&element));
-            self.expect(item.span(), &element, &item_ty, " in this list element");
+            let element_res = self.resolve_deep(&element);
+            let item_res = self.resolve_deep(&item_ty);
+            if matches!(
+                (&element_res, &item_res),
+                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+            ) {
+                element = Ty::Decimal;
+            } else {
+                self.expect(item.span(), &element, &item_ty, " in this list element");
+            }
         }
         Ty::list(element)
     }
@@ -3258,10 +3367,19 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        let value = self.check_expr(&entries[0].1, None);
+        let mut value = self.check_expr(&entries[0].1, None);
         for (_, entry) in &entries[1..] {
             let entry_ty = self.check_expr(entry, Some(&value));
-            self.expect(entry.span(), &value, &entry_ty, " in this dict value");
+            let value_res = self.resolve_deep(&value);
+            let entry_res = self.resolve_deep(&entry_ty);
+            if matches!(
+                (&value_res, &entry_res),
+                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+            ) {
+                value = Ty::Decimal;
+            } else {
+                self.expect(entry.span(), &value, &entry_ty, " in this dict value");
+            }
         }
         Ty::dict(value)
     }
@@ -3300,21 +3418,33 @@ impl<'a> Checker<'a> {
         let right = self.resolve_deep(&right);
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                match (&left, &right) {
-                    (Ty::Int, Ty::Int) => Ty::Int,
-                    (Ty::Error, _) | (_, Ty::Error) => Ty::Error,
-                    _ => {
-                        self.diag(
-                            span,
-                            format!(
-                                "arithmetic needs `Int` on both sides, found `{left}` and `{right}`"
-                            ),
-                        );
-                        Ty::Error
-                    }
+                let Some((left_base, left_wrapped)) =
+                    self.numeric_operand(&left, lhs.span(), "arithmetic")
+                else {
+                    return Ty::Error;
+                };
+                let Some((right_base, right_wrapped)) =
+                    self.numeric_operand(&right, rhs.span(), "arithmetic")
+                else {
+                    return Ty::Error;
+                };
+                let error = self.num_error_ty();
+                if left_base == Ty::Int && right_base == Ty::Int {
+                    let _ = (left_wrapped, right_wrapped);
+                    Ty::result(Ty::Int, error)
+                } else {
+                    Ty::result(Ty::Decimal, error)
                 }
             }
             BinOp::Eq | BinOp::Ne => {
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -3327,7 +3457,11 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Bool;
                 }
-                if !self.unify(&left, &right) {
+                let numeric_mix = matches!(
+                    (&left, &right),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                );
+                if !numeric_mix && !self.unify(&left, &right) {
                     self.diag(
                         span,
                         format!(
@@ -3340,6 +3474,14 @@ impl<'a> Checker<'a> {
                 Ty::Bool
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -3352,12 +3494,17 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::Bool;
                 }
-                let comparable = matches!(left, Ty::Int | Ty::Str | Ty::Bytes);
-                if !comparable || !self.unify(&left, &right) {
+                let comparable = matches!(left, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes)
+                    && matches!(right, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes);
+                let numeric_mix = matches!(
+                    (&left, &right),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                );
+                if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
                     self.diag(
                         span,
                         format!(
-                            "comparison needs both sides to be `Int`, `Str`, or `Bytes`, found `{}` and `{}`",
+                            "comparison needs both sides to be `Int`, `Decimal`, `Str`, or `Bytes`, found `{}` and `{}`",
                             self.display_ty(&left),
                             self.display_ty(&right)
                         ),
@@ -3384,6 +3531,35 @@ impl<'a> Checker<'a> {
     }
 
     fn check_unary(&mut self, op: UnOp, value: &ast::Expr, span: Span) -> Ty {
+        if matches!(op, UnOp::Neg) {
+            match value {
+                ast::Expr::Int {
+                    raw,
+                    span: lit_span,
+                } => {
+                    let clean = raw.replace('_', "");
+                    if clean != "9223372036854775808" && clean.parse::<i64>().is_err() {
+                        self.diag(
+                            *lit_span,
+                            "negated integer literal does not fit in `Int` (i64)".to_string(),
+                        );
+                    }
+                    self.record_type(value, &Ty::Int);
+                    return Ty::Int;
+                }
+                ast::Expr::Decimal {
+                    raw,
+                    span: lit_span,
+                } => {
+                    if let Err(message) = parse_signed_decimal_literal(raw, true) {
+                        self.diag(*lit_span, message);
+                    }
+                    self.record_type(value, &Ty::Decimal);
+                    return Ty::Decimal;
+                }
+                _ => {}
+            }
+        }
         let ty = self.check_expr(value, None);
         let resolved = self.resolve_deep(&ty);
         match op {
@@ -3391,15 +3567,19 @@ impl<'a> Checker<'a> {
                 self.expect(span, &Ty::Bool, &resolved, " after `!`");
                 Ty::Bool
             }
-            UnOp::Neg => match resolved {
-                Ty::Int => Ty::Int,
-                Ty::Error => Ty::Error,
-                other => {
-                    let other = other.to_string();
-                    self.diag(span, format!("`-` needs `Int`, found `{other}`"));
-                    Ty::Error
+            UnOp::Neg => {
+                let Some((base, wrapped)) = self.numeric_operand(&resolved, value.span(), "`-`")
+                else {
+                    return Ty::Error;
+                };
+                let error = self.num_error_ty();
+                let _ = wrapped;
+                match base {
+                    Ty::Int => Ty::result(Ty::Int, error),
+                    Ty::Decimal => Ty::result(Ty::Decimal, error),
+                    _ => Ty::Error,
                 }
-            },
+            }
         }
     }
 
@@ -3414,7 +3594,7 @@ impl<'a> Checker<'a> {
         let cond_ty = self.check_expr(cond, Some(&Ty::Bool));
         self.expect(cond.span(), &Ty::Bool, &cond_ty, " in an `if` condition");
         let then_diverges = block_diverges(then_block);
-        let then_ty = self.check_block(then_block, if then_diverges { expected } else { None });
+        let then_ty = self.check_block(then_block, expected);
 
         match else_branch {
             None => {
@@ -3433,7 +3613,7 @@ impl<'a> Checker<'a> {
             }
             Some(ast::ElseBranch::Block(block)) => {
                 let else_diverges = block_diverges(block);
-                let else_ty = self.check_block(block, if else_diverges { expected } else { None });
+                let else_ty = self.check_block(block, expected);
                 self.combine_branches(
                     block.span,
                     then_ty,
@@ -3445,7 +3625,7 @@ impl<'a> Checker<'a> {
             }
             Some(ast::ElseBranch::If(nested)) => {
                 let else_diverges = expr_diverges(nested);
-                let else_ty = self.check_expr(nested, if else_diverges { expected } else { None });
+                let else_ty = self.check_expr(nested, expected);
                 self.combine_branches(
                     nested.span(),
                     then_ty,
@@ -3469,13 +3649,32 @@ impl<'a> Checker<'a> {
         else_diverges: bool,
         expected: Option<&Ty>,
     ) -> Ty {
+        let widen_expected = |checker: &Self, ty: Ty| -> Ty {
+            if let Some(expected) = expected {
+                if matches!(
+                    (checker.resolve_deep(expected), checker.resolve_deep(&ty)),
+                    (Ty::Decimal, Ty::Int)
+                ) {
+                    return Ty::Decimal;
+                }
+            }
+            ty
+        };
         match (then_diverges, else_diverges) {
             (true, true) => expected.cloned().unwrap_or(Ty::Unit),
-            (true, false) => else_ty,
-            (false, true) => then_ty,
+            (true, false) => widen_expected(self, else_ty),
+            (false, true) => widen_expected(self, then_ty),
             (false, false) => {
+                let then_resolved = self.resolve_deep(&then_ty);
+                let else_resolved = self.resolve_deep(&else_ty);
+                if matches!(
+                    (&then_resolved, &else_resolved),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                ) {
+                    return Ty::Decimal;
+                }
                 self.expect_same(span, &then_ty, &else_ty, " in this `else` branch");
-                then_ty
+                widen_expected(self, then_ty)
             }
         }
     }
@@ -3535,6 +3734,229 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn constructors_of(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match self.resolve_deep(ty) {
+            Ty::Option(inner) => Some(vec![
+                ("Some".to_string(), vec![*inner]),
+                ("None".to_string(), Vec::new()),
+            ]),
+            Ty::Result(ok, err) => Some(vec![
+                ("Ok".to_string(), vec![*ok]),
+                ("Err".to_string(), vec![*err]),
+            ]),
+            Ty::Named(name, args) => {
+                if let Some(decl) = self.program.struct_of(&name) {
+                    let subst: Subst = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let payload = decl
+                        .fields
+                        .iter()
+                        .map(|field| substitute(&field.ty, &subst))
+                        .collect();
+                    return Some(vec![("__struct".to_string(), payload)]);
+                }
+                if let Some(decl) = self.program.enum_of(&name) {
+                    let subst: Subst = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let variants = decl
+                        .variants
+                        .iter()
+                        .map(|variant| {
+                            (
+                                variant.name.clone(),
+                                variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| substitute(payload, &subst))
+                                    .collect(),
+                            )
+                        })
+                        .collect();
+                    return Some(variants);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn normalize_patterns(&self, pattern: &Pattern, ty: &Ty) -> Vec<ExPat> {
+        match pattern {
+            Pattern::Wildcard { .. } => vec![ExPat::Wild],
+            Pattern::NoneLit { .. } => vec![ExPat::Ctor("None".to_string(), Vec::new())],
+            Pattern::Or { patterns, .. } => patterns
+                .iter()
+                .flat_map(|inner| self.normalize_patterns(inner, ty))
+                .collect(),
+            Pattern::Struct { fields, .. } => {
+                let Some(ctors) = self.constructors_of(ty) else {
+                    return vec![ExPat::Wild];
+                };
+                let Some((_, payload)) = ctors.first() else {
+                    return vec![ExPat::Wild];
+                };
+                let mut rows = vec![Vec::new()];
+                for (index, field_ty) in payload.iter().enumerate() {
+                    let field_name = match self.resolve_deep(ty) {
+                        Ty::Named(name, _) => self
+                            .program
+                            .struct_of(&name)
+                            .and_then(|decl| decl.fields.get(index))
+                            .map(|field| field.name.clone()),
+                        _ => None,
+                    };
+                    let subpatterns = field_name
+                        .and_then(|field_name| {
+                            fields
+                                .iter()
+                                .find(|(name, _)| *name == field_name)
+                                .map(|(_, pattern)| pattern)
+                        })
+                        .map(|pattern| self.normalize_patterns(pattern, field_ty))
+                        .unwrap_or_else(|| vec![ExPat::Wild]);
+                    let mut next = Vec::new();
+                    for row in &rows {
+                        for pat in &subpatterns {
+                            let mut extended = row.clone();
+                            extended.push(pat.clone());
+                            next.push(extended);
+                        }
+                    }
+                    rows = next;
+                }
+                rows.into_iter()
+                    .map(|args| ExPat::Ctor("__struct".to_string(), args))
+                    .collect()
+            }
+            Pattern::Variant { path, args, .. } => {
+                let name = path.last().cloned().unwrap_or_default();
+                let Some(ctors) = self.constructors_of(ty) else {
+                    return vec![ExPat::Wild];
+                };
+                let Some((_, payload)) = ctors.iter().find(|(variant, _)| *variant == name) else {
+                    if path.len() == 1 && args.is_empty() {
+                        return vec![ExPat::Wild];
+                    }
+                    return vec![ExPat::Wild];
+                };
+                let mut rows = vec![Vec::new()];
+                for (index, payload_ty) in payload.iter().enumerate() {
+                    let subpatterns = args
+                        .get(index)
+                        .map(|pattern| self.normalize_patterns(pattern, payload_ty))
+                        .unwrap_or_else(|| vec![ExPat::Wild]);
+                    let mut next = Vec::new();
+                    for row in &rows {
+                        for pat in &subpatterns {
+                            let mut extended = row.clone();
+                            extended.push(pat.clone());
+                            next.push(extended);
+                        }
+                    }
+                    rows = next;
+                }
+                rows.into_iter()
+                    .map(|args| ExPat::Ctor(name.clone(), args))
+                    .collect()
+            }
+        }
+    }
+
+    fn exhaustive_rows(&self, patterns: &[Pattern], types: &[Ty]) -> bool {
+        if types.is_empty() {
+            return !patterns.is_empty();
+        }
+        let rows: Vec<Vec<ExPat>> = patterns
+            .iter()
+            .flat_map(|pattern| {
+                self.normalize_patterns(pattern, &types[0])
+                    .into_iter()
+                    .map(|head| vec![head])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut rows: Vec<Vec<ExPat>> = rows;
+        for row in &mut rows {
+            // Single-column rows only here; nested columns are built when
+            // specializing constructors below.
+            while row.len() < types.len() {
+                row.push(ExPat::Wild);
+            }
+        }
+        self.exhaustive_matrix(&rows, types, 0)
+    }
+
+    fn exhaustive_matrix(&self, rows: &[Vec<ExPat>], types: &[Ty], depth: usize) -> bool {
+        if depth > 256 {
+            return false;
+        }
+        if rows
+            .iter()
+            .any(|row| row.iter().all(|pat| matches!(pat, ExPat::Wild)))
+        {
+            return true;
+        }
+        let Some((first_ty, rest_types)) = types.split_first() else {
+            return !rows.is_empty();
+        };
+        let Some(ctors) = self.constructors_of(first_ty) else {
+            let narrowed: Vec<Vec<ExPat>> = rows
+                .iter()
+                .filter_map(|row| {
+                    let (head, tail) = row.split_first()?;
+                    if matches!(head, ExPat::Wild) {
+                        Some(tail.to_vec())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if narrowed.is_empty() {
+                return false;
+            }
+            return self.exhaustive_matrix(&narrowed, rest_types, depth + 1);
+        };
+        for (name, payload) in &ctors {
+            let mut specialized: Vec<Vec<ExPat>> = Vec::new();
+            for row in rows {
+                let Some((head, tail)) = row.split_first() else {
+                    continue;
+                };
+                match head {
+                    ExPat::Wild => {
+                        let mut new_row = vec![ExPat::Wild; payload.len()];
+                        new_row.extend_from_slice(tail);
+                        specialized.push(new_row);
+                    }
+                    ExPat::Ctor(ctor, args) if ctor == name => {
+                        let mut new_row = args.clone();
+                        while new_row.len() < payload.len() {
+                            new_row.push(ExPat::Wild);
+                        }
+                        new_row.truncate(payload.len());
+                        new_row.extend_from_slice(tail);
+                        specialized.push(new_row);
+                    }
+                    _ => {}
+                }
+            }
+            let mut next_types = payload.clone();
+            next_types.extend_from_slice(rest_types);
+            if !self.exhaustive_matrix(&specialized, &next_types, depth + 1) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn check_match(
         &mut self,
         scrutinee: &ast::Expr,
@@ -3565,23 +3987,21 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
         }
-        let variants = variants.unwrap_or_default();
-
-        let mut covered: Vec<String> = Vec::new();
-        let mut exhaustive = false;
+        let mut unguarded_patterns: Vec<Pattern> = Vec::new();
         let mut result: Option<Ty> = None;
 
         for arm in arms {
             // A guarded arm cannot close the match: the guard may be false.
-            let mut arm_covered: Vec<String> = Vec::new();
+            let mut ignored_covered: Vec<String> = Vec::new();
             let mut bindings = Vec::new();
-            let wildcard =
-                self.bind_pattern(&arm.pattern, &scrutinee_ty, &mut bindings, &mut arm_covered);
+            let _ = self.bind_pattern(
+                &arm.pattern,
+                &scrutinee_ty,
+                &mut bindings,
+                &mut ignored_covered,
+            );
             if arm.guard.is_none() {
-                if wildcard {
-                    exhaustive = true;
-                }
-                covered.extend(arm_covered);
+                unguarded_patterns.push(arm.pattern.clone());
             }
 
             self.scopes.push(HashMap::new());
@@ -3597,43 +4017,54 @@ impl<'a> Checker<'a> {
                 MatchBody::Block(block) => block_diverges(block),
             };
             let body_ty = match &arm.body {
-                MatchBody::Expr(expr) => {
-                    self.check_expr(expr, if body_diverges { expected } else { None })
-                }
-                MatchBody::Block(block) => {
-                    self.check_block(block, if body_diverges { expected } else { None })
-                }
+                MatchBody::Expr(expr) => self.check_expr(expr, expected),
+                MatchBody::Block(block) => self.check_block(block, expected),
             };
             self.scopes.pop();
 
             if body_diverges {
                 continue;
             }
+            let widen_expected = |checker: &Self, ty: Ty| -> Ty {
+                if let Some(expected) = expected {
+                    if matches!(
+                        (checker.resolve_deep(expected), checker.resolve_deep(&ty)),
+                        (Ty::Decimal, Ty::Int)
+                    ) {
+                        return Ty::Decimal;
+                    }
+                }
+                ty
+            };
             match &result {
-                None => result = Some(body_ty),
+                None => result = Some(widen_expected(self, body_ty)),
                 Some(existing) => {
                     let existing = existing.clone();
-                    self.expect_same(
-                        arm.pattern.span(),
-                        &existing,
-                        &body_ty,
-                        " in this match arm",
-                    );
+                    let existing_resolved = self.resolve_deep(&existing);
+                    let body_resolved = self.resolve_deep(&body_ty);
+                    if matches!(
+                        (&existing_resolved, &body_resolved),
+                        (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                    ) {
+                        result = Some(Ty::Decimal);
+                    } else {
+                        self.expect_same(
+                            arm.pattern.span(),
+                            &existing,
+                            &body_ty,
+                            " in this match arm",
+                        );
+                        result = Some(widen_expected(self, existing));
+                    }
                 }
             }
         }
 
-        if !exhaustive {
-            let missing: Vec<String> = variants
-                .iter()
-                .filter(|(name, _)| !covered.iter().any(|c| c == name))
-                .map(|(name, _)| name.clone())
-                .collect();
-            if !missing.is_empty() {
-                self.diag(
-                    span,
-                    format!("`match` is not exhaustive; missing {}", missing.join(", ")),
-                );
+        if !scrutinee_ty.is_error() {
+            let rows =
+                self.exhaustive_rows(&unguarded_patterns, std::slice::from_ref(&scrutinee_ty));
+            if !rows {
+                self.diag(span, "`match` is not exhaustive".to_string());
             }
         }
 
@@ -4248,7 +4679,7 @@ impl<'a> Checker<'a> {
                             };
                         }
                         "ord" => {
-                            if name != "cmp" {
+                            if !matches!(name.as_str(), "cmp" | "lt" | "le" | "gt" | "ge") {
                                 self.diag(span, format!("`ord` has no function `{name}`"));
                                 return Ty::Error;
                             }
@@ -4256,7 +4687,7 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             if items.len() != 2 {
-                                self.diag(span, "`ord.cmp` expects 2 arguments");
+                                self.diag(span, format!("`ord.{name}` expects 2 arguments"));
                                 return Ty::Error;
                             }
                             let Some(prelude) = self.program.prelude() else {
@@ -4264,26 +4695,85 @@ impl<'a> Checker<'a> {
                                 return Ty::Error;
                             };
                             let left = self.check_expr(items[0], None);
-                            let right = self.check_expr(items[1], Some(&left));
-                            self.expect_same(items[1].span(), &left, &right, " in `ord.cmp`");
-                            if contains_function(&left) || self.type_contains_fnptr(&left) {
+                            let right = self.check_expr(items[1], None);
+                            let left_res = self.resolve_deep(&left);
+                            let right_res = self.resolve_deep(&right);
+                            if matches!(&left_res, Ty::Result(_, _))
+                                || matches!(&right_res, Ty::Result(_, _))
+                            {
+                                self.diag(
+                                    span,
+                                    "Result operand must be handled with ? or match before comparison"
+                                        .to_string(),
+                                );
+                                return if name == "cmp" {
+                                    Ty::Named(
+                                        TypeName {
+                                            module: prelude,
+                                            name: "Ordering".to_string(),
+                                        },
+                                        Vec::new(),
+                                    )
+                                } else {
+                                    Ty::Bool
+                                };
+                            }
+                            if contains_function(&left_res)
+                                || contains_function(&right_res)
+                                || self.type_contains_fnptr(&left_res)
+                                || self.type_contains_fnptr(&right_res)
+                            {
                                 self.diag(span, "functions cannot be ordered".to_string());
                                 return Ty::Error;
                             }
-                            return Ty::Named(
-                                TypeName {
-                                    module: prelude,
-                                    name: "Ordering".to_string(),
-                                },
-                                Vec::new(),
+                            let numeric_mix = matches!(
+                                (&left_res, &right_res),
+                                (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
                             );
+                            if name == "cmp" {
+                                if !numeric_mix {
+                                    self.expect_same(
+                                        items[1].span(),
+                                        &left,
+                                        &right,
+                                        " in `ord.cmp`",
+                                    );
+                                }
+                                return Ty::Named(
+                                    TypeName {
+                                        module: prelude,
+                                        name: "Ordering".to_string(),
+                                    },
+                                    Vec::new(),
+                                );
+                            }
+                            let comparable =
+                                matches!(left_res, Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes)
+                                    && matches!(
+                                        right_res,
+                                        Ty::Int | Ty::Decimal | Ty::Str | Ty::Bytes
+                                    );
+                            if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
+                                self.diag(
+                                    span,
+                                    format!(
+                                        "`ord.{name}` needs both sides to be `Int`, `Decimal`, `Str`, or `Bytes`, found `{}` and `{}`",
+                                        self.display_ty(&left),
+                                        self.display_ty(&right)
+                                    ),
+                                );
+                            }
+                            return Ty::Bool;
                         }
+                        "eq" => return self.call_eq_namespace(name, args, span),
+                        "int" => return self.call_int_namespace(name, args, span),
                         "expect" => return self.call_expect(name, args, span),
                         "display" => return self.call_display(name, args, span),
                         "str" | "list" | "map" | "dict" | "set" | "array" | "option" | "result" => {
                             return self.call_builtin_namespace(owner, name, args, span);
                         }
                         "bytes" => return self.call_bytes_namespace(name, args, span),
+                        "decimal" => return self.call_decimal_namespace(name, args, span),
                         "json" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
@@ -5193,6 +5683,239 @@ impl<'a> Checker<'a> {
         self.builtin_method(&receiver_ty, name, &rest_args, span)
     }
 
+    fn call_eq_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        if !matches!(name, "eq" | "ne") {
+            self.diag(span, format!("`eq` has no function `{name}`"));
+            return Ty::Error;
+        }
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        if items.len() != 2 {
+            self.diag(span, format!("`eq.{name}` expects 2 arguments"));
+            return Ty::Error;
+        }
+        let left = self.check_expr(items[0], None);
+        let right = self.check_expr(items[1], None);
+        let left_res = self.resolve_deep(&left);
+        let right_res = self.resolve_deep(&right);
+        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+            self.diag(
+                span,
+                "Result operand must be handled with ? or match before comparison".to_string(),
+            );
+            return Ty::Bool;
+        }
+        if contains_function(&left_res)
+            || contains_function(&right_res)
+            || self.type_contains_fnptr(&left_res)
+            || self.type_contains_fnptr(&right_res)
+        {
+            self.diag(
+                span,
+                "values containing a function or opaque handle cannot be compared".to_string(),
+            );
+            return Ty::Bool;
+        }
+        let numeric_mix = matches!(
+            (&left_res, &right_res),
+            (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+        );
+        if !numeric_mix && !self.unify(&left, &right) {
+            self.diag(
+                span,
+                format!(
+                    "cannot compare `{}` with `{}`",
+                    self.display_ty(&left),
+                    self.display_ty(&right)
+                ),
+            );
+        }
+        Ty::Bool
+    }
+
+    fn call_int_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        let check_count = |checker: &mut Self, count: usize| -> bool {
+            if items.len() != count {
+                checker.diag(
+                    span,
+                    format!(
+                        "`int.{name}` expects {count} argument(s), found {}",
+                        items.len()
+                    ),
+                );
+                return false;
+            }
+            true
+        };
+        let int_arg = |checker: &mut Self, item: &ast::Expr, which: &str| -> bool {
+            let ty = checker.check_expr(item, None);
+            let Some((base, _wrapped)) =
+                checker.numeric_operand(&ty, item.span(), &format!("`int.{name}` {which}"))
+            else {
+                return false;
+            };
+            if base != Ty::Int {
+                checker.diag(
+                    item.span(),
+                    format!("`int.{name}` needs `Int`, found `{base}`"),
+                );
+                return false;
+            }
+            true
+        };
+        match name {
+            "add" | "sub" | "mul" | "div" | "rem" => {
+                if !check_count(self, 2)
+                    || !int_arg(self, items[0], "left argument")
+                    || !int_arg(self, items[1], "right argument")
+                {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Int, self.num_error_ty())
+            }
+            "neg" => {
+                if !check_count(self, 1) || !int_arg(self, items[0], "argument") {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Int, self.num_error_ty())
+            }
+            _ => {
+                self.diag(span, format!("`int` has no function `{name}`"));
+                Ty::Error
+            }
+        }
+    }
+
+    fn call_decimal_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        let error = self.num_error_ty();
+        let check_args = |checker: &mut Self, count: usize| -> bool {
+            if items.len() != count {
+                checker.diag(
+                    span,
+                    format!(
+                        "`decimal.{name}` expects {count} argument(s), found {}",
+                        items.len()
+                    ),
+                );
+                return false;
+            }
+            true
+        };
+        let decimal_arg = |checker: &mut Self,
+                           item: &ast::Expr,
+                           which: &str|
+         -> Option<(Ty, bool)> {
+            let ty = checker.check_expr(item, None);
+            let (base, wrapped) =
+                checker.numeric_operand(&ty, item.span(), &format!("`decimal.{name}` {which}"))?;
+            let mapped = if base == Ty::Int { Ty::Decimal } else { base };
+            Some((mapped, wrapped))
+        };
+        let plain_int = |checker: &mut Self, item: &ast::Expr, which: &str| -> bool {
+            let ty = checker.check_expr(item, Some(&Ty::Int));
+            let before = checker.diags.len();
+            checker.expect(item.span(), &Ty::Int, &ty, which);
+            checker.diags.len() == before
+        };
+        let plain_rounding = |checker: &mut Self, item: &ast::Expr| -> bool {
+            let expected = checker.rounding_ty();
+            let ty = checker.check_expr(item, Some(&expected));
+            let before = checker.diags.len();
+            checker.expect(item.span(), &expected, &ty, " in `decimal` rounding mode");
+            checker.diags.len() == before
+        };
+        match name {
+            "from_int" => {
+                if !check_args(self, 1) {
+                    return Ty::Error;
+                }
+                let ty = self.check_expr(items[0], Some(&Ty::Int));
+                self.expect(items[0].span(), &Ty::Int, &ty, " in `decimal.from_int`");
+                Ty::Decimal
+            }
+            "to_int" | "scale" => {
+                if !check_args(self, 1) {
+                    return Ty::Error;
+                }
+                let Some((base, wrapped)) = decimal_arg(self, items[0], "argument") else {
+                    return Ty::Error;
+                };
+                if wrapped || !matches!(base, Ty::Decimal) {
+                    if wrapped {
+                        self.diag(
+                            items[0].span(),
+                            format!(
+                                "`decimal.{name}` takes a plain `Decimal` (handle a Result first)"
+                            ),
+                        );
+                    }
+                    return Ty::Error;
+                }
+                if name == "to_int" {
+                    Ty::option(Ty::Int)
+                } else {
+                    Ty::Int
+                }
+            }
+            "add" | "sub" | "mul" | "div" | "rem" => {
+                if !check_args(self, 2) {
+                    return Ty::Error;
+                }
+                if decimal_arg(self, items[0], "left argument").is_none()
+                    || decimal_arg(self, items[1], "right argument").is_none()
+                {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Decimal, error)
+            }
+            "neg" | "abs" => {
+                if !check_args(self, 1) {
+                    return Ty::Error;
+                }
+                if decimal_arg(self, items[0], "argument").is_none() {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Decimal, error)
+            }
+            "round" => {
+                if !check_args(self, 3) {
+                    return Ty::Error;
+                }
+                if decimal_arg(self, items[0], "value").is_none()
+                    || !plain_int(self, items[1], " in `decimal.round` scale")
+                    || !plain_rounding(self, items[2])
+                {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Decimal, error)
+            }
+            "add_round" | "sub_round" | "mul_round" | "div_round" => {
+                if !check_args(self, 4) {
+                    return Ty::Error;
+                }
+                if decimal_arg(self, items[0], "left argument").is_none()
+                    || decimal_arg(self, items[1], "right argument").is_none()
+                    || !plain_int(self, items[2], " in `decimal` scale")
+                    || !plain_rounding(self, items[3])
+                {
+                    return Ty::Error;
+                }
+                Ty::result(Ty::Decimal, error)
+            }
+            _ => {
+                self.diag(span, format!("`decimal` has no function `{name}`"));
+                Ty::Error
+            }
+        }
+    }
+
     /// Canonical `bytes.*` calls that do not take a `Bytes` receiver:
     /// `bytes.empty()` and `bytes.from_str(s)`. The other operations route
     /// through `call_builtin_namespace` so receiver sugar shares one checker.
@@ -5278,9 +6001,40 @@ impl<'a> Checker<'a> {
                     self.diag(span, format!("`expect.{name}` expects 2 arguments"));
                     return Ty::Error;
                 }
-                let left = self.check_expr(items[0], None);
-                let right = self.check_expr(items[1], Some(&left));
-                self.expect_same(items[1].span(), &left, &right, " in this assertion");
+                let left_raw = self.check_expr(items[0], None);
+                let right_raw = self.check_expr(items[1], None);
+                let unwrap_num_result = |checker: &Self, ty: &Ty| -> Option<Ty> {
+                    let resolved = checker.resolve_deep(ty);
+                    if let Ty::Result(ok, err) = resolved {
+                        let err = checker.resolve_deep(&err);
+                        if err == checker.num_error_ty() {
+                            return Some(*ok);
+                        }
+                    }
+                    None
+                };
+                let left_unwrapped = unwrap_num_result(self, &left_raw);
+                let right_unwrapped = unwrap_num_result(self, &right_raw);
+                let both_results = left_unwrapped.is_some() && right_unwrapped.is_some();
+                let left = if both_results {
+                    left_raw.clone()
+                } else {
+                    left_unwrapped.unwrap_or_else(|| left_raw.clone())
+                };
+                let right = if both_results {
+                    right_raw.clone()
+                } else {
+                    right_unwrapped.unwrap_or_else(|| right_raw.clone())
+                };
+                let left_resolved = self.resolve_deep(&left);
+                let right_resolved = self.resolve_deep(&right);
+                let numeric_mix = matches!(
+                    (&left_resolved, &right_resolved),
+                    (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
+                );
+                if !numeric_mix {
+                    self.expect_same(items[1].span(), &left, &right, " in this assertion");
+                }
                 Ty::Unit
             }
             "true" | "false" => {
@@ -5307,7 +6061,7 @@ impl<'a> Checker<'a> {
                 let arity = match name {
                     "len" => 0,
                     "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
-                    "parse_int" => 0,
+                    "parse_int" | "parse_decimal" => 0,
                     "split" | "starts_with" | "ends_with" | "contains" => 1,
                     "replace" | "slice" => 2,
                     _ => {
@@ -5357,6 +6111,7 @@ impl<'a> Checker<'a> {
                     "len" => Ty::Int,
                     "chars" => Ty::list(Ty::Str),
                     "parse_int" => Ty::option(Ty::Int),
+                    "parse_decimal" => Ty::option(Ty::Decimal),
                     _ => Ty::Str,
                 }
             }
@@ -5569,10 +6324,6 @@ impl<'a> Checker<'a> {
                         self.require_arity(args, span, 0, name);
                         Ty::Bool
                     }
-                    "unwrap" => {
-                        self.require_arity(args, span, 0, name);
-                        inner
-                    }
                     "unwrap_or" => {
                         let Some(items) = self.positional(args, span, name) else {
                             return Ty::Error;
@@ -5634,10 +6385,6 @@ impl<'a> Checker<'a> {
                     "is_ok" | "is_err" => {
                         self.require_arity(args, span, 0, name);
                         Ty::Bool
-                    }
-                    "unwrap" => {
-                        self.require_arity(args, span, 0, name);
-                        ok
                     }
                     "unwrap_or" => {
                         let Some(items) = self.positional(args, span, name) else {

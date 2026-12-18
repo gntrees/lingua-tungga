@@ -8,11 +8,11 @@ list_sort :: package {
   }
 
   export api smallest :: (a: Int, b: Int, c: Int) -> Int {
-    sorted([a, b, c])[0].unwrap()
+    option.unwrap_or(sorted([a, b, c])[0], 0)
   }
 
   export api last_of :: (a: Int, b: Int, c: Int) -> Int {
-    reversed([a, b, c])[0].unwrap()
+    option.unwrap_or(reversed([a, b, c])[0], 0)
   }
 
   sorts_ints :: test {

@@ -1,37 +1,38 @@
 while_case :: package {
-  export api count_to :: (limit: Int) -> Int {
+  export api count_to :: (limit: Int) -> Result<Int, NumError> {
     index := 0
     total := 0
     while index < limit {
-      total = total + index
-      index = index + 1
+      total = (total + index)?
+      index = (index + 1)?
     }
-    total
+    Ok(total)
   }
 
   positive :: (n: Int) -> Bool {
     n > 0
   }
 
-  export api steps_until_zero :: (start: Int) -> Int {
+  export api steps_until_zero :: (start: Int) -> Result<Int, NumError> {
     n := start
     steps := 0
     while positive(n) {
-      n = n - 2
-      steps = steps + 1
+      n = (n - 2)?
+      steps = (steps + 1)?
     }
-    steps
+    Ok(steps)
   }
 
-  export api first_square_over :: (limit: Int) -> Int {
+  export api first_square_over :: (limit: Int) -> Result<Int, NumError> {
     n := 0
     while n < 100 {
-      if n * n > limit {
+      square :: (n * n)?
+      if square > limit {
         break
       }
-      n = n + 1
+      n = (n + 1)?
     }
-    n
+    Ok(n)
   }
 
   counter_loop_accumulates :: test {

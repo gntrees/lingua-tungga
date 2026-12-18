@@ -47,14 +47,14 @@ audit_2026_12 :: package {
 
   export snapshot_block :: () -> List<Int> {
     total := 1
-    add :: (x: Int) => { x + total }
+    add :: (x: Int) => { result.unwrap_or(x + total, 0) }
     total = 100
     [add(1), add(2)]
   }
 
   export if_condition :: () -> Int {
     offset :: 10
-    if ((x: Int) => x + offset)(1) == 11 { 1 } else { 2 }
+    if ((x: Int) => result.unwrap_or(x + offset, 0))(1) == 11 { 1 } else { 2 }
   }
 
   export match_scrutinee :: () -> Int {
@@ -68,14 +68,14 @@ audit_2026_12 :: package {
   export while_condition :: () -> Int {
     n := 0
     while (if n < 2 { true } else { false }) {
-      n = n + 1
+      n = result.unwrap_or(n + 1, n)
       if n > 5 { break }
     }
     n
   }
 
   export short_circuit :: (o: Option<Int>) -> Bool {
-    o.is_some() && o.unwrap() > 0
+    o.is_some() && option.unwrap_or(o, 0) > 0
   }
 
   export else_if :: (b: Bool) -> Int {
@@ -101,11 +101,13 @@ audit_2026_12 :: package {
   }
 
   export slice_tail :: () -> Str {
-    "abc".slice(0, 0 - 1)
+    offset :: result.unwrap_or(0 - 1, 0)
+    "abc".slice(0, offset)
   }
 
   export slice_last :: () -> Str {
-    "abc".slice(0 - 1, 3)
+    offset :: result.unwrap_or(0 - 1, 0)
+    "abc".slice(offset, 3)
   }
 
   export Price :: struct {
@@ -123,12 +125,12 @@ audit_2026_12 :: package {
     inner: Option<T>
   }
 
-  unwrap_generic<T> :: (o: Option<T>) -> T {
-    o.unwrap()
+  unwrap_or_generic<T> :: (o: Option<T>, fallback: T) -> T {
+    option.unwrap_or(o, fallback)
   }
 
   export nested_callback :: (xs: List<Int>) -> List<Int> {
-    xs.map((x: Int) => ((y: Int) => y + x)(1))
+    xs.map((x: Int) => ((y: Int) => result.unwrap_or(y + x, 0))(1))
   }
 
   nullary_variant_payload_is_a_variant :: test {
@@ -181,13 +183,13 @@ audit_2026_12 :: package {
   package_bindings_and_generic_calls :: test {
     expect.eq(PICKED, 1)
     box :: Holder(inner: Some(7))
-    expect.eq(unwrap_generic(box.inner), 7)
+    expect.eq(unwrap_or_generic(box.inner, 0), 7)
     expect.eq(nested_callback([10, 20]), [11, 21])
   }
 }
 
 ts2 :: package {
-  export count :: (xs: List<Option<Int>>) -> Int {
+  export count :: (xs: List<Option<Int>>) -> Result<Int, NumError> {
     total := 0
     for x in xs {
       match x {
@@ -195,14 +197,14 @@ ts2 :: package {
           if v == 0 {
             break
           }
-          total = total + v
+          total = (total + v)?
         }
         None => {
-          total = total + 1
+          total = (total + 1)?
         }
       }
     }
-    total
+    Ok(total)
   }
 
   break_inside_a_match_arm_exits_the_loop :: test {
@@ -309,12 +311,12 @@ wave3_ir :: package {
     Pair(left: 1, right: 2)
   }
 
-  export sum :: (p: Pair) -> Int {
+  export sum :: (p: Pair) -> Result<Int, NumError> {
     p.left + p.right
   }
 
-  A: Int :: B + 1
-  B: Int :: base() * 2
+  A: Result<Int, NumError> :: B + 1
+  B: Result<Int, NumError> :: base() * 2
 
   base :: () -> Int {
     21
@@ -328,7 +330,7 @@ wave3_ir :: package {
 }
 
 wave3_names :: package {
-  export shadow :: (xs: Int[2], len: Int, string: Int) -> Int {
+  export shadow :: (xs: Int[2], len: Int, string: Int) -> Result<Int, NumError> {
     xs.len() + len + string
   }
 
@@ -360,7 +362,7 @@ wave3_ir_nits :: package {
     <Boxed><Derived b={Base(id: 1)} extra={2} /></Boxed>
   }
 
-  export collide :: () -> Int {
+  export collide :: () -> Result<Int, NumError> {
     __capture1 :: 5
     add :: (x: Int) => x + __capture1
     add(1)

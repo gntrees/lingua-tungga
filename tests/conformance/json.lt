@@ -16,6 +16,7 @@ json_case :: package {
   describe :: (value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
+      Value.Decimal(d) => `decimal ${d}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
       Value.Array(items) => `array ${items.len()}`
@@ -34,10 +35,23 @@ json_case :: package {
     expect.eq(kind("true"), "bool true")
   }
 
-  non_integer_numbers_are_rejected :: test {
-    expect.eq(round_trip("1.0"), "error: non-integer numbers are not supported at offset 0")
-    expect.eq(round_trip("2.5"), "error: non-integer numbers are not supported at offset 0")
-    expect.eq(round_trip("1e2"), "error: non-integer numbers are not supported at offset 0")
-    expect.eq(round_trip("9223372036854775808"), "error: integer is out of range at offset 0")
+  fractional_and_exponent_numbers_are_exact_decimals :: test {
+    expect.eq(round_trip("1.0"), "1.0")
+    expect.eq(round_trip("2.5"), "2.5")
+    expect.eq(round_trip("1e2"), "100e0")
+    expect.eq(round_trip("1.50e1"), "15.0")
+    expect.eq(round_trip("1.5e-1"), "0.15")
+    expect.eq(kind("2.5"), "decimal 2.5")
+  }
+
+  integers_outside_i64_become_decimals :: test {
+    expect.eq(round_trip("9223372036854775808"), "9223372036854775808e0")
+    expect.eq(round_trip("-9223372036854775809"), "-9223372036854775809e0")
+    expect.eq(kind("9223372036854775808"), "decimal 9223372036854775808")
+  }
+
+  out_of_range_and_malformed_numbers_are_rejected :: test {
+    expect.eq(round_trip("170141183460469231731687303715884105728"), "error: number is out of range at offset 0")
+    expect.eq(round_trip("1e"), "error: invalid number at offset 0")
   }
 }

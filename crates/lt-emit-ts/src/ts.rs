@@ -616,6 +616,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
@@ -653,6 +654,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "bigint".to_string(),
+            Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Bytes => "Uint8Array".to_string(),
@@ -706,6 +708,11 @@ impl<'a> Emitter<'a> {
             }
             Ty::Handle(_) => "unknown".to_string(),
             Ty::Named(name, args) => {
+                if name.module == self.prelude_id()
+                    && matches!(name.name.as_str(), "NumError" | "Rounding")
+                {
+                    return format!("lt.{}", name.name);
+                }
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);
                 let base = if self.is_local(name.module) {
@@ -843,6 +850,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Str
             | Ty::Unit
@@ -920,6 +928,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
+        if module == self.prelude_id() && matches!(enum_name, "NumError" | "Rounding") {
+            return format!("lt.{enum_name}.{variant}");
+        }
         self.use_module(module);
         let local = format!("{}.{variant}", self.type_target(module, enum_name));
         if self.is_local(module) {
@@ -1261,7 +1272,7 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::Str => true,
+            Ty::Str | Ty::Decimal => true,
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -1322,6 +1333,7 @@ impl<'a> Emitter<'a> {
         let pad = "  ".repeat(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.validateStr({expr});")),
+            Ty::Decimal => lines.push(format!("{pad}lt.validateDecimal({expr});")),
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -1884,6 +1896,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: format!("{value}n"),
             },
+            IrExpr::Decimal(value) => Frag {
+                prelude: Vec::new(),
+                code: format!("new lt.Decimal({}n, {})", value.coef, value.scale),
+            },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let callee = self.value_target(*module, name);
@@ -2348,10 +2364,17 @@ impl<'a> Emitter<'a> {
                     _ => "err",
                 };
                 prelude.push(format!("{pad}const {temp} = {};", frag.code));
-                prelude.push(format!(
-                    "{pad}if ({temp}.tag === {}) return {temp};",
-                    quote(error_tag)
-                ));
+                if error_tag == "err" {
+                    let runtime = if self.usage_mode { "contract" } else { "lt" };
+                    prelude.push(format!(
+                        "{pad}if ({temp}.tag === \"err\") return {runtime}.Err({temp}.values[0] as any);"
+                    ));
+                } else {
+                    prelude.push(format!(
+                        "{pad}if ({temp}.tag === {}) return {temp};",
+                        quote(error_tag)
+                    ));
+                }
                 Frag {
                     prelude,
                     code: format!("{temp}.values[0]"),
@@ -2504,10 +2527,19 @@ impl<'a> Emitter<'a> {
                 };
                 format!("({left} {symbol} {right})")
             }
-            BinOp::Lt => format!("(lt.order({left}, {right}) < 0)"),
-            BinOp::Le => format!("(lt.order({left}, {right}) <= 0)"),
-            BinOp::Gt => format!("(lt.order({left}, {right}) > 0)"),
-            BinOp::Ge => format!("(lt.order({left}, {right}) >= 0)"),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let symbol = match op {
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)) {
+                    format!("(lt.order({left}, {right}) {symbol} 0)")
+                } else {
+                    format!("(lt.cmp({left}, {right}) {symbol} 0)")
+                }
+            }
             BinOp::And => format!("({left} && {right})"),
             BinOp::Or => format!("({left} || {right})"),
         }
@@ -2536,6 +2568,36 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("lt.strSlice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("lt.strChars({recv})"),
             Builtin::StrParseInt => format!("lt.strParseInt({recv})"),
+            Builtin::StrParseDecimal => format!("lt.decimalParse({recv})"),
+            Builtin::IntAdd => format!("lt.intAdd({recv}, {})", args.join(", ")),
+            Builtin::IntSub => format!("lt.intSub({recv}, {})", args.join(", ")),
+            Builtin::IntMul => format!("lt.intMul({recv}, {})", args.join(", ")),
+            Builtin::IntDiv => format!("lt.intDiv({recv}, {})", args.join(", ")),
+            Builtin::IntRem => format!("lt.intRem({recv}, {})", args.join(", ")),
+            Builtin::IntNeg => format!("lt.intNeg({recv})"),
+            Builtin::DecimalFromInt => format!("lt.decimalFromInt({recv})"),
+            Builtin::DecimalToInt => format!("lt.decimalToInt({recv})"),
+            Builtin::DecimalScale => format!("lt.decimalScale({recv})"),
+            Builtin::DecimalAdd => format!("lt.decimalAdd({recv}, {})", args.join(", ")),
+            Builtin::DecimalSub => format!("lt.decimalSub({recv}, {})", args.join(", ")),
+            Builtin::DecimalMul => format!("lt.decimalMul({recv}, {})", args.join(", ")),
+            Builtin::DecimalDiv => format!("lt.decimalDiv({recv}, {})", args.join(", ")),
+            Builtin::DecimalRem => format!("lt.decimalRem({recv}, {})", args.join(", ")),
+            Builtin::DecimalNeg => format!("lt.decimalNeg({recv})"),
+            Builtin::DecimalAbs => format!("lt.decimalAbs({recv})"),
+            Builtin::DecimalRound => format!("lt.decimalRound({recv}, {})", args.join(", ")),
+            Builtin::DecimalAddRound => {
+                format!("lt.decimalAddRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalSubRound => {
+                format!("lt.decimalSubRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalMulRound => {
+                format!("lt.decimalMulRound({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalDivRound => {
+                format!("lt.decimalDivRound({recv}, {})", args.join(", "))
+            }
             Builtin::ListLen => format!("lt.listLen({recv})"),
             Builtin::ArrayLen => format!("lt.intOf({recv}.length)"),
             Builtin::ArrayGet => format!("lt.arrayGet({recv}, {})", args.join(", ")),
@@ -2610,13 +2672,11 @@ impl<'a> Emitter<'a> {
             Builtin::DictContainsKey => format!("lt.dictContainsKey({recv}, {})", args.join(", ")),
             Builtin::OptionIsSome => format!("lt.optIsSome({recv})"),
             Builtin::OptionIsNone => format!("lt.optIsNone({recv})"),
-            Builtin::OptionUnwrap => format!("lt.optUnwrap({recv})"),
             Builtin::OptionUnwrapOr => format!("lt.optUnwrapOr({recv}, {})", args.join(", ")),
             Builtin::OptionMap => format!("lt.optMap({recv}, {})", args.join(", ")),
             Builtin::OptionAndThen => format!("lt.optAndThen({recv}, {})", args.join(", ")),
             Builtin::ResultIsOk => format!("lt.resIsOk({recv})"),
             Builtin::ResultIsErr => format!("lt.resIsErr({recv})"),
-            Builtin::ResultUnwrap => format!("lt.resUnwrap({recv})"),
             Builtin::ResultUnwrapOr => format!("lt.resUnwrapOr({recv}, {})", args.join(", ")),
             Builtin::ResultMap => format!("lt.resMap({recv}, {})", args.join(", ")),
             Builtin::ResultMapErr => format!("lt.resMapErr({recv}, {})", args.join(", ")),

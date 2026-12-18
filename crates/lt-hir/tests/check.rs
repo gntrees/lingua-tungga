@@ -60,7 +60,7 @@ export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Int {
+export older :: (u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -90,11 +90,11 @@ export Point :: struct {
   y: Int
 }
 
-export len :: (p: Point) -> Int {
+export len :: (p: Point) -> Result<Int, NumError> {
   p.x + p.y
 }
 
-export use_it :: (p: Point) -> Int {
+export use_it :: (p: Point) -> Result<Int, NumError> {
   p.len()
 }
 "#;
@@ -718,7 +718,7 @@ fn import_qualifier_and_uppercase_binding_may_differ_by_case() {
             file(
                 "models :: import",
                 "app",
-                "MODELS: Int :: 1\n\nexport read :: () -> Int {\n  models.current() + MODELS\n}",
+                "MODELS: Int :: 1\n\nexport read :: () -> Result<Int, NumError> {\n  models.current() + MODELS\n}",
             ),
         ),
     ];
@@ -971,7 +971,7 @@ export f :: () -> Int {
 #[test]
 fn test_declaration_uses_expect() {
     let body = r#"
-export double :: (n: Int) -> Int {
+export double :: (n: Int) -> Result<Int, NumError> {
   n * 2
 }
 
@@ -1078,7 +1078,7 @@ export Point :: struct {
 
 export bump :: (p: Point) -> Int {
   Point { x, y } := p
-  x = y + 1
+  x = result.unwrap_or(y + 1, 0)
   x
 }
 "#;
@@ -1623,7 +1623,7 @@ export g :: (o: Option<Int>) -> Option<Int> {
     if x < 0 {
       return None
     }
-    Some(x + 1)
+    Some(result.unwrap_or(x + 1, 0))
   })
 }
 "#;
@@ -1652,7 +1652,7 @@ export apply<T> :: (f: (T) -> T, x: T) -> T {
 }
 
 export inc :: (v: Int) -> Int {
-  v + 1
+  result.unwrap_or(v + 1, 0)
 }
 
 export call_inc :: () -> Int {
@@ -1660,7 +1660,7 @@ export call_inc :: () -> Int {
 }
 
 export call_lambda :: () -> Int {
-  apply((v: Int) => v + 1, 1)
+  apply((v: Int) => result.unwrap_or(v + 1, 0), 1)
 }
 
 export call_inferred :: () -> Int {
@@ -1673,7 +1673,7 @@ export call_inferred :: () -> Int {
 #[test]
 fn two_forward_referenced_bindings_may_meet() {
     let body = r#"
-export get :: () -> Int {
+export get :: () -> Result<Int, NumError> {
   TOTAL
 }
 
@@ -1717,7 +1717,7 @@ export read :: () -> Int {
   TOTAL
 }
 
-TOTAL :: BASE + 1
+TOTAL :: result.unwrap_or(BASE + 1, 0)
 BASE :: 10
 "#;
     let files = one("order", body);
@@ -1746,7 +1746,7 @@ export Point :: struct {
 X :: 10
 P :: Point(x: 1, y: 2)
 TOTAL :: match P {
-  Point { x: y } => X + y
+  Point { x: y } => result.unwrap_or(X + y, 0)
 }
 
 export get :: () -> Int {
@@ -1853,10 +1853,10 @@ export Point :: struct {
   y: Int
 }
 
-X: Int :: TOTAL + 1
+X: Int :: result.unwrap_or(TOTAL + 1, 0)
 P :: Point(x: 1, y: 2)
 TOTAL :: match P {
-  Point { x } => x + 1
+  Point { x } => result.unwrap_or(x + 1, 0)
 }
 
 export get :: () -> Int {
@@ -1899,7 +1899,7 @@ fn a_package_binding_of_function_type_can_be_called() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "export inc :: (v: Int) -> Int {\n  v + 1\n}\n\nexport BUMP: (Int) -> Int :: inc",
+                "export inc :: (v: Int) -> Int {\n  result.unwrap_or(v + 1, 0)\n}\n\nexport BUMP: (Int) -> Int :: inc",
             ),
         ),
         (
@@ -1921,7 +1921,7 @@ fn a_private_package_binding_cannot_be_called_by_qualifier() {
             "s12lib.lt",
             pkg(
                 "s12lib",
-                "inc :: (v: Int) -> Int {\n  v + 1\n}\n\nBUMP: (Int) -> Int :: inc",
+                "inc :: (v: Int) -> Int {\n  result.unwrap_or(v + 1, 0)\n}\n\nBUMP: (Int) -> Int :: inc",
             ),
         ),
         (
@@ -2474,8 +2474,8 @@ fn canonical_pseudo_package_calls_typecheck() {
 export Point :: struct { x: Int }
 export run :: (xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
   a: Int[2] :: [1, 2]
-  ys :: list.map(xs, (x) => x + 1)
-  z :: list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, (acc, x) => acc + x)
+  ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
+  z :: list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, (acc, x) => result.unwrap_or(acc + x, 0))
   v1 :: str.len(s)
   v2 :: str.slice(s, 0, 1)
   v3 :: option.unwrap_or(map.get(m, "k"), 0)
@@ -2527,7 +2527,7 @@ fn bytes_stdlib_and_api_typecheck() {
 export run :: (b: Bytes, s: Str) -> Str {
   empty :: bytes.empty()
   encoded :: bytes.from_str(s)
-  n :: bytes.len(encoded) + b.len()
+  n :: result.unwrap_or(bytes.len(encoded) + b.len(), 0)
   first :: option.unwrap_or(bytes.get(b, 0), 0)
   part :: bytes.slice(b, 0, n)
   joined :: bytes.concat(b.concat(encoded), part)
@@ -2633,5 +2633,365 @@ fn bytes_misuse_and_json_are_rejected() {
         &one("bytes_ord", body),
         "bytes_ord.lt",
         "comparison needs both sides",
+    );
+}
+
+#[test]
+fn decimal_literals_and_primitive_type() {
+    let files = one(
+        "dec",
+        r#"
+export rate :: () -> Decimal {
+  1_000.50
+}
+
+export total :: () -> Decimal {
+  d: Decimal :: 0.000
+  d
+}
+"#,
+    );
+    assert_ok(&files, "dec.lt");
+
+    let bad = one(
+        "bad_dec_scale",
+        "export f :: () -> Decimal { 1.00000000000000000000000000001 }",
+    );
+    assert_has(&bad, "bad_dec_scale.lt", "more than 28 fractional digits");
+}
+
+#[test]
+fn decimal_namespace_and_operators_typecheck() {
+    let files = one(
+        "decops",
+        r#"
+export add :: (a: Decimal, b: Decimal) -> Result<Decimal, NumError> {
+  decimal.add(a, b)
+}
+
+export mixed :: (a: Int, b: Decimal) -> Result<Decimal, NumError> {
+  a + b
+}
+
+export nested :: (a: Decimal, b: Decimal, c: Decimal) -> Result<Decimal, NumError> {
+  a / (b / c)
+}
+
+export compare :: (a: Int, b: Decimal) -> Bool {
+  a < b
+}
+
+export rounded :: (a: Decimal) -> Result<Decimal, NumError> {
+  decimal.round(a, 2, Rounding.HalfEven)
+}
+
+export parse :: (s: Str) -> Option<Decimal> {
+  str.parse_decimal(s)
+}
+
+export widen :: (n: Int) -> Decimal {
+  d: Decimal :: n
+  d
+}
+"#,
+    );
+    assert_ok(&files, "decops.lt");
+
+    let wrong_error = one(
+        "dec_bad_result",
+        r#"
+export f :: (a: Decimal, b: Decimal) -> Bool {
+  (decimal.add(a, b)) == b
+}
+"#,
+    );
+    assert_has(
+        &wrong_error,
+        "dec_bad_result.lt",
+        "Result operand must be handled",
+    );
+
+    let wrong_round = one(
+        "dec_bad_round",
+        "export f :: (a: Decimal) -> Result<Decimal, NumError> { decimal.round(a, 2, 3) }",
+    );
+    assert_has(&wrong_round, "dec_bad_round.lt", "expected `Rounding`");
+}
+
+#[test]
+fn int_eq_ord_namespaces_typecheck() {
+    let files = one(
+        "numops",
+        r#"
+export add :: (a: Int, b: Int) -> Result<Int, NumError> {
+  int.add(a, b)
+}
+
+export negate :: (a: Int) -> Result<Int, NumError> {
+  int.neg(a)
+}
+
+export same :: (a: Int, b: Decimal) -> Bool {
+  eq.eq(a, b)
+}
+
+export ordered :: (a: Int, b: Decimal) -> Bool {
+  ord.lt(a, b) && ord.ge(a, b)
+}
+
+export differ :: (a: Int, b: Int) -> Bool {
+  eq.ne(a, b)
+}
+"#,
+    );
+    assert_ok(&files, "numops.lt");
+
+    let bad_int = one(
+        "bad_int_arg",
+        "export f :: () -> Result<Int, NumError> { int.add(1.5, 2) }",
+    );
+    assert_has(&bad_int, "bad_int_arg.lt", "needs `Int`");
+
+    let bad_ord = one(
+        "bad_ord_arg",
+        "export f :: () -> Bool { ord.lt(true, false) }",
+    );
+    assert_has(&bad_ord, "bad_ord_arg.lt", "ord.lt");
+}
+
+#[test]
+fn mixed_int_decimal_collection_literals_typecheck() {
+    let files = one(
+        "mixed_collections",
+        r#"
+export decimal_list :: () -> List<Decimal> {
+  xs :: [1, 2.5]
+  xs
+}
+
+export decimal_list_reversed :: () -> List<Decimal> {
+  xs :: [2.5, 1]
+  xs
+}
+
+export decimal_dict :: () -> Dict<Decimal> {
+  d :: ["a": 1, "b": 2.5]
+  d
+}
+
+export decimal_dict_reversed :: () -> Dict<Decimal> {
+  d :: ["a": 2.5, "b": 1]
+  d
+}
+
+export typed_list :: () -> List<Decimal> {
+  xs: List<Decimal> :: [1, 2.5]
+  xs
+}
+
+export typed_dict :: () -> Dict<Decimal> {
+  d: Dict<Decimal> :: ["a": 1, "b": 2.5]
+  d
+}
+"#,
+    );
+    assert_ok(&files, "mixed_collections.lt");
+}
+
+#[test]
+fn incompatible_collection_literals_are_rejected() {
+    let bad_list = one(
+        "bad_mixed_list",
+        r#"
+export f :: () -> Int {
+  xs :: [1, "a"]
+  0
+}
+"#,
+    );
+    assert_has(&bad_list, "bad_mixed_list.lt", "in this list element");
+
+    let bad_dict = one(
+        "bad_mixed_dict",
+        r#"
+export f :: () -> Int {
+  d :: ["a": 1, "b": "x"]
+  0
+}
+"#,
+    );
+    assert_has(&bad_dict, "bad_mixed_dict.lt", "in this dict value");
+}
+
+#[test]
+fn result_operands_are_rejected_in_comparisons() {
+    let cases = [
+        ("cmp_eq", "export f :: () -> Bool { (1 + 2) == (2 + 1) }"),
+        (
+            "cmp_ne",
+            "export f :: (a: Int, b: Int) -> Bool { (a + b) != 0 }",
+        ),
+        (
+            "cmp_lt",
+            "export f :: (a: Int, b: Int) -> Bool { (a + b) < b }",
+        ),
+        (
+            "eq_eq",
+            "export f :: (r: Result<Int, NumError>, p: Int) -> Bool { eq.eq(r, p) }",
+        ),
+        (
+            "eq_ne",
+            "export f :: (r: Result<Int, NumError>, s: Result<Int, NumError>) -> Bool { eq.ne(r, s) }",
+        ),
+        (
+            "ord_cmp",
+            "export f :: (r: Result<Int, NumError>) -> Ordering { ord.cmp(r, 1) }",
+        ),
+        (
+            "ord_cmp_mix",
+            "export f :: (r: Result<Int, NumError>) -> Ordering { ord.cmp(1.5, r) }",
+        ),
+        (
+            "ord_lt",
+            "export f :: (r: Result<Int, NumError>, s: Result<Int, NumError>) -> Bool { ord.lt(r, s) }",
+        ),
+        (
+            "ord_ge_mix",
+            "export f :: (r: Result<Int, NumError>) -> Bool { ord.ge(r, 1.5) }",
+        ),
+    ];
+    for (name, body) in cases {
+        let files = one(name, body);
+        assert_has(
+            &files,
+            &format!("{name}.lt"),
+            "Result operand must be handled",
+        );
+    }
+}
+
+#[test]
+fn expect_eq_and_not_equal_still_unwrap_numeric_results() {
+    let files = one(
+        "expect_results",
+        r#"
+export double :: (n: Int) -> Result<Int, NumError> {
+  n * 2
+}
+
+numeric_results :: test {
+  expect.eq(double(2), 4)
+  expect.not_equal(double(2), 5)
+}
+"#,
+    );
+    assert_ok(&files, "expect_results.lt");
+}
+
+#[test]
+fn nested_match_exhaustiveness_is_required() {
+    let missing_none = one(
+        "nested_missing_none",
+        r#"
+export f :: (o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(Some(n)) => n
+    None => 0
+  }
+}
+"#,
+    );
+    assert_has(&missing_none, "nested_missing_none.lt", "not exhaustive");
+
+    let missing_some = one(
+        "nested_missing_some",
+        r#"
+export f :: (o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(None) => 0
+    None => -1
+  }
+}
+"#,
+    );
+    assert_has(&missing_some, "nested_missing_some.lt", "not exhaustive");
+
+    let complete = one(
+        "nested_complete",
+        r#"
+export f :: (o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(Some(n)) => n
+    Some(None) => 0
+    None => -1
+  }
+}
+"#,
+    );
+    assert_ok(&complete, "nested_complete.lt");
+
+    let wildcard = one(
+        "nested_wild",
+        r#"
+export f :: (o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(_) => 1
+    None => 0
+  }
+}
+"#,
+    );
+    assert_ok(&wildcard, "nested_wild.lt");
+
+    let struct_partial = one(
+        "nested_struct",
+        r#"
+Box :: struct { inner: Option<Int> }
+export f :: (b: Box) -> Int {
+  match b {
+    Box { inner: Some(n) } => n
+  }
+}
+"#,
+    );
+    assert_has(&struct_partial, "nested_struct.lt", "not exhaustive");
+}
+
+#[test]
+fn decimal_if_branch_widening_and_min_literal() {
+    let files = one(
+        "dec_if_widen",
+        r#"
+export choose_a :: (c: Bool) -> Decimal {
+  if c { 1 } else { 2.5 }
+}
+
+export choose_b :: (c: Bool) -> Decimal {
+  if c { 2.5 } else { 1 }
+}
+
+export choose_c :: (c: Bool) -> Decimal {
+  if c { 1 } else { 2 }
+}
+
+export min_dec :: () -> Decimal {
+  -17014118346046923173168730371588410572.8
+}
+
+export nested :: (c: Bool, d: Bool) -> Decimal {
+  if c { 1 } else if d { 2.5 } else { 3 }
+}
+"#,
+    );
+    assert_ok(&files, "dec_if_widen.lt");
+
+    let bad_positive = one(
+        "dec_pos_min",
+        "export f :: () -> Decimal { 17014118346046923173168730371588410572.8 }",
+    );
+    assert_has(
+        &bad_positive,
+        "dec_pos_min.lt",
+        "does not fit in a signed 128-bit coefficient",
     );
 }

@@ -1,13 +1,14 @@
 list_fold :: package {
-  sum :: (xs: List<Int>) -> Int {
-    xs.fold(0, (total, x) => total + x)
+  sum :: (xs: List<Int>) -> Result<Int, NumError> {
+    start: Result<Int, NumError> :: Ok(0)
+    xs.fold(start, (total, x) => total + x)
   }
 
   concat :: (xs: List<Str>) -> Str {
     xs.fold("", (acc, x) => `${acc}${x}`)
   }
 
-  export api sum_of :: (a: Int, b: Int, c: Int) -> Int {
+  export api sum_of :: (a: Int, b: Int, c: Int) -> Result<Int, NumError> {
     sum([a, b, c])
   }
 

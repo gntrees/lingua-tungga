@@ -1,20 +1,20 @@
 loops :: package {
-  export sum :: (xs: List<Int>) -> Int {
+  export sum :: (xs: List<Int>) -> Result<Int, NumError> {
     total := 0
     for x in xs {
-      total = total + x
+      total = (total + x)?
     }
-    total
+    Ok(total)
   }
 
-  export count_down :: (start: Int) -> Int {
+  export count_down :: (start: Int) -> Result<Int, NumError> {
     left := start
     steps := 0
     while left > 0 {
-      left = left - 1
-      steps = steps + 1
+      left = (left - 1)?
+      steps = (steps + 1)?
     }
-    steps
+    Ok(steps)
   }
 
   export first_negative :: (xs: List<Int>) -> Int {

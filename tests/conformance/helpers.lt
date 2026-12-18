@@ -1,13 +1,13 @@
 helpers :: package {
-  export double :: (x: Int) -> Int {
+  export double :: (x: Int) -> Result<Int, NumError> {
     x * 2
   }
 
-  double_twice :: (x: Int) -> Int {
-    double(double(x))
+  double_twice :: (x: Int) -> Result<Int, NumError> {
+    double(double(x)?)
   }
 
-  quadruple :: (x: Int) -> Int {
+  quadruple :: (x: Int) -> Result<Int, NumError> {
     double_twice(x)
   }
 

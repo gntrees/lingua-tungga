@@ -18,14 +18,14 @@ freed_keywords :: package {
 
   LIMIT :: 42
 
-  let :: (x: Int) -> Int { x + 1 }
-  fn :: (x: Int) -> Int { x + 2 }
-  mut :: (x: Int) -> Int { x + 3 }
-  as :: (x: Int) -> Int { x + 4 }
-  class :: (x: Int) -> Int { x + 5 }
-  pub :: (x: Int) -> Int { x + 6 }
-  static :: (x: Int) -> Int { x + 7 }
-  self :: (x: Int) -> Int { x + 8 }
+  let :: (x: Int) -> Result<Int, NumError> { int.add(x, 1) }
+  fn :: (x: Int) -> Result<Int, NumError> { int.add(x, 2) }
+  mut :: (x: Int) -> Result<Int, NumError> { int.add(x, 3) }
+  as :: (x: Int) -> Result<Int, NumError> { int.add(x, 4) }
+  class :: (x: Int) -> Result<Int, NumError> { int.add(x, 5) }
+  pub :: (x: Int) -> Result<Int, NumError> { int.add(x, 6) }
+  static :: (x: Int) -> Result<Int, NumError> { int.add(x, 7) }
+  self :: (x: Int) -> Result<Int, NumError> { int.add(x, 8) }
 
   export use_freed_parameters :: (let: Int, fn: Int, mut: Int, as: Int, class: Int, pub: Int, static: Int, self: Int) -> Keywords {
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
@@ -43,8 +43,17 @@ freed_keywords :: package {
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
   }
 
-  export call_freed_functions :: () -> Int {
-    let(0) + fn(0) + mut(0) + as(0) + class(0) + pub(0) + static(0) + self(0)
+  export call_freed_functions :: () -> Result<Int, NumError> {
+    int.add(
+      int.add(
+        int.add(let(0)?, fn(0)?)?,
+        int.add(mut(0)?, as(0)?)?
+      )?,
+      int.add(
+        int.add(class(0)?, pub(0)?)?,
+        int.add(static(0)?, self(0)?)?
+      )?
+    )
   }
 
   export ignore :: (x: Int) {}
@@ -54,8 +63,8 @@ freed_keywords :: package {
     42
   }
 
-  export read_bindings :: () -> Int {
-    MAX_AMOUNT + LIMIT
+  export read_bindings :: () -> Result<Int, NumError> {
+    int.add(MAX_AMOUNT, LIMIT)
   }
 
   freed_keywords_round_trip :: test {
@@ -79,6 +88,6 @@ freed_keywords :: package {
     expect.eq(l.self, 8)
     expect.eq(call_freed_functions(), 36)
     expect.eq(apply_unit(ignore), 42)
-    expect.eq(read_bindings(), 1_000_000 + 42)
+    expect.eq(read_bindings(), 1_000_042)
   }
 }

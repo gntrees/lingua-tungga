@@ -45,8 +45,9 @@ map_api :: package {
     keys(sample()).join(",")
   }
 
-  export api value_sum :: () -> Int {
-    values(sample()).fold(0, (total, x) => total + x)
+  export api value_sum :: () -> Result<Int, NumError> {
+    start: Result<Int, NumError> :: Ok(0)
+    values(sample()).fold(start, (total, x) => total + x)
   }
 
   export api entries :: () -> Str {

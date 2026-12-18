@@ -3,12 +3,12 @@ str_and_set :: package {
     s[0]
   }
 
-  export count_set :: (xs: Set<Int>) -> Int {
+  export count_set :: (xs: Set<Int>) -> Result<Int, NumError> {
     n := 0
     for x in xs {
-      n = n + 1
+      n = (n + 1)?
     }
-    n
+    Ok(n)
   }
 
   string_indexing_counts_code_points :: test {

@@ -39,7 +39,7 @@ money :: package {
   LIMIT :: 42
 
   export read :: () -> Int {
-    MAX_AMOUNT + LIMIT
+    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
 "#;
@@ -54,7 +54,7 @@ money :: package {
         "{generated}"
     );
     assert!(
-        generated.contains("Lt_money_MAX_AMOUNT(), Lt_money_LIMIT()"),
+        generated.contains("if ((Lt_money_MAX_AMOUNT() == Lt_money_LIMIT()))"),
         "{generated}"
     );
     assert!(!generated.contains("bind_MAX_AMOUNT"), "{generated}");
@@ -89,8 +89,12 @@ keywords :: package {
   static :: (x: Int) -> Int { x }
 
   export run :: (static: Int, self: Int) -> Int {
-    local_static :: static + self
-    S(static: local_static, self: self).static + local_static
+    local_static :: if static == self { static } else { self }
+    if S(static: local_static, self: self).static == local_static {
+      S(static: local_static, self: self).static
+    } else {
+      local_static
+    }
   }
 }
 "#;

@@ -8,7 +8,11 @@ reexport_case :: package {
   }
 
   export api doubled :: (amount: Int) -> Str {
-    price: Price :: Price(amount: amount * 2)
+    scaled :: match amount * 2 {
+      Ok(value) => value
+      Err(_) => amount
+    }
+    price: Price :: Price(amount: scaled)
     money.label(price)
   }
 

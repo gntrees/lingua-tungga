@@ -8,7 +8,12 @@ and_then :: package {
   }
 
   export api chain :: (x: Int) -> Option<Int> {
-    positive(x).and_then((n) => positive(n + 1))
+    positive(x).and_then((n) =>
+      match n + 1 {
+        Ok(next) => positive(next)
+        Err(_) => None
+      }
+    )
   }
 
   returns_the_value_when_positive :: test {

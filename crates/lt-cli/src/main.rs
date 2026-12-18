@@ -1107,6 +1107,7 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
     match ty {
         Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
         Ty::Int => "i".to_string(),
+        Ty::Decimal => "dec".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
         Ty::Bytes => "by".to_string(),
@@ -1205,6 +1206,14 @@ fn api_type(
             "go" => "int64",
             "c" => "int64_t",
             _ => "i64",
+        }
+        .to_string(),
+        Ty::Decimal => match target {
+            "ts" => "lt.Decimal",
+            "py" => "_lt.Decimal",
+            "go" => "lt.Decimal",
+            "c" => "lt_decimal",
+            _ => "lt::Decimal",
         }
         .to_string(),
         Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),
@@ -1446,6 +1455,26 @@ fn api_type(
             ),
         },
         Ty::Named(name, args) => {
+            if program.prelude() == Some(name.module)
+                && matches!(name.name.as_str(), "NumError" | "Rounding")
+            {
+                return match target {
+                    "ts" => format!("lt.{}", name.name),
+                    "py" => format!("_lt.{}", name.name),
+                    "go" => "lt.Variant".to_string(),
+                    "c" => {
+                        let pkg = api_package(program, name.module);
+                        let mut base =
+                            lt_emit_c::named_base(&pkg, &name.name, api_is_api_type(program, name));
+                        for arg in args {
+                            base.push('_');
+                            base.push_str(&api_c_mangle(arg, program));
+                        }
+                        base
+                    }
+                    _ => format!("lt::{}", name.name),
+                };
+            }
             let is_enum = api_is_enum(program, name);
             match target {
                 "go" => {

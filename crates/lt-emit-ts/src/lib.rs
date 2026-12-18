@@ -11,6 +11,8 @@ pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/ts/option.ts");
 pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/ts/result.ts");
 pub const RUNTIME_STR: &str = include_str!("../../../runtimes/ts/str.ts");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/ts/bytes.ts");
+pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/ts/decimal.ts");
+pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/ts/num.ts");
 pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/ts/list.ts");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/ts/set.ts");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/ts/map.ts");
@@ -42,6 +44,7 @@ pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
 
 fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<EmittedFile> {
     let d = lt_ir::used_domains(program);
+    let prelude_referenced = lt_ir::prelude_is_referenced(program);
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
@@ -51,6 +54,14 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     }
     if d.bytes {
         selected.insert("bytes");
+    }
+    if d.num || d.decimal || d.json || prelude_referenced {
+        selected.insert("num");
+        selected.insert("option");
+        selected.insert("result");
+    }
+    if d.decimal || d.json || prelude_referenced {
+        selected.insert("decimal");
     }
     if d.list || d.json || d.map || d.dict || d.set {
         selected.insert("list");
@@ -82,6 +93,8 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("result", RUNTIME_RESULT),
         ("str", RUNTIME_STR),
         ("bytes", RUNTIME_BYTES),
+        ("decimal", RUNTIME_DECIMAL),
+        ("num", RUNTIME_NUM),
         ("list", RUNTIME_LIST),
         ("set", RUNTIME_SET),
         ("map", RUNTIME_MAP),

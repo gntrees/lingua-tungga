@@ -432,6 +432,7 @@ impl<'a> Lexer<'a> {
         }
 
         let mut is_decimal = false;
+        let mut trailing_underscore = self.src[mark.pos..self.pos].ends_with('_');
         if self.peek() == Some('.') && self.peek_at(1).is_some_and(|c| c.is_ascii_digit()) {
             is_decimal = true;
             self.bump();
@@ -442,33 +443,38 @@ impl<'a> Lexer<'a> {
                     break;
                 }
             }
+            if self.src[mark.pos..self.pos].ends_with('_') {
+                trailing_underscore = true;
+            }
             if matches!(self.peek(), Some('e') | Some('E')) {
-                let save = self.mark();
                 self.bump();
                 if matches!(self.peek(), Some('+') | Some('-')) {
                     self.bump();
                 }
-                if self.peek().is_some_and(|c| c.is_ascii_digit()) {
-                    while let Some(c) = self.peek() {
-                        if c.is_ascii_digit() || c == '_' {
-                            self.bump();
-                        } else {
-                            break;
-                        }
+                while let Some(c) = self.peek() {
+                    if c.is_ascii_digit() || c == '_' {
+                        self.bump();
+                    } else {
+                        break;
                     }
-                } else {
-                    self.error_at(save, "expected digits after exponent marker");
                 }
+                self.error_at(
+                    mark,
+                    "exponent notation is not allowed for Decimal literals",
+                );
             }
         }
 
-        if is_decimal {
-            self.error_at(mark, "`Float` has been removed; use `Int`");
-        } else if self.src[mark.pos..self.pos].ends_with('_') {
+        if trailing_underscore {
             self.error_at(mark, "numeric literal may not end with `_`");
         }
 
-        self.emit(TokenKind::Int, mark)
+        let kind = if is_decimal {
+            TokenKind::Decimal
+        } else {
+            TokenKind::Int
+        };
+        self.emit(kind, mark)
     }
 
     fn lex_ident(&mut self, mark: Mark) -> Token {
@@ -778,6 +784,7 @@ fn ends_expression(kind: &TokenKind) -> bool {
         kind,
         TokenKind::Ident(_)
             | TokenKind::Int
+            | TokenKind::Decimal
             | TokenKind::Str(_)
             | TokenKind::True
             | TokenKind::False

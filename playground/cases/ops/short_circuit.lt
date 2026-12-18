@@ -1,19 +1,21 @@
 short_circuit :: package {
-  export api and_skips :: () -> Bool {
+  export api and_skips :: () -> Result<Bool, NumError> {
     zero :: 0
-    false && 1 / zero == 0
+    result :: false && ((1 / zero)? == 0)
+    Ok(result)
   }
 
-  export api or_skips :: () -> Bool {
+  export api or_skips :: () -> Result<Bool, NumError> {
     zero :: 0
-    true || 1 / zero == 0
+    result :: true || ((1 / zero)? == 0)
+    Ok(result)
   }
 
   and_skips_right :: test {
-    expect.false(and_skips())
+    expect.eq(and_skips(), false)
   }
 
   or_skips_right :: test {
-    expect.true(or_skips())
+    expect.eq(or_skips(), true)
   }
 }

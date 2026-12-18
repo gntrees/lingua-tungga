@@ -1,10 +1,13 @@
 qualified_case :: package {
   shapes :: import
 
-  export api bump :: (p: shapes.Priority) -> shapes.Priority {
+  export api bump :: (p: shapes.Priority) -> Result<shapes.Priority, NumError> {
     match p {
-      shapes.Priority.Low => shapes.Priority.High(1)
-      shapes.Priority.High(level) => shapes.Priority.High(level + 1)
+      shapes.Priority.Low => Ok(shapes.Priority.High(1))
+      shapes.Priority.High(level) => match level + 1 {
+        Ok(next) => Ok(shapes.Priority.High(next))
+        Err(error) => Err(error)
+      }
     }
   }
 

@@ -3,8 +3,10 @@ fixed_array :: package {
     coords: Int[2]
   }
 
-  export api total :: (p: Point) -> Int {
-    p.coords[0].unwrap() + p.coords[1].unwrap()
+  export api total :: (p: Point) -> Result<Int, NumError> {
+    first :: option.unwrap_or(p.coords[0], 0)
+    second :: option.unwrap_or(p.coords[1], 0)
+    first + second
   }
 
   export api coord_count :: (p: Point) -> Int {
@@ -20,7 +22,10 @@ fixed_array :: package {
   }
 
   export api corner :: (values: Int[2][2]) -> Option<Int> {
-    values[1].unwrap()[0]
+    match values[1] {
+      Some(row) => row[0]
+      None => None
+    }
   }
 
   export api grid_text :: () -> Str {

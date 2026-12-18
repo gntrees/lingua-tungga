@@ -430,6 +430,7 @@ fn expr_ty_field(expr: &IrExpr) -> Option<Ty> {
         | IrExpr::Match { ty, .. }
         | IrExpr::Bin { ty, .. }
         | IrExpr::Un { ty, .. } => Some(ty.clone()),
+        IrExpr::Decimal(_) => Some(Ty::Decimal),
         IrExpr::Lambda { ret, .. } => Some(ret.clone()),
         _ => None,
     }
@@ -615,6 +616,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
@@ -641,7 +643,7 @@ impl<'a> Emitter<'a> {
             ) => {
                 format!("_lt.disp_desc({code}, {})", self.descriptor(&ty))
             }
-            Some(Ty::Bytes) => format!("_lt.disp({code})"),
+            Some(Ty::Bytes | Ty::Decimal) => format!("_lt.disp({code})"),
             _ => format!("_lt.disp({code})"),
         }
     }
@@ -653,6 +655,7 @@ impl<'a> Emitter<'a> {
     fn descriptor(&self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "(\"int\",)".to_string(),
+            Ty::Decimal => "(\"decimal\",)".to_string(),
             Ty::Bool => "(\"bool\",)".to_string(),
             Ty::Str => "(\"str\",)".to_string(),
             Ty::Bytes => "(\"bytes\",)".to_string(),
@@ -851,6 +854,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Str
             | Ty::Bytes
@@ -875,6 +879,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => self.primitive("int"),
+            Ty::Decimal => "_lt.Decimal".to_string(),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
             Ty::Bytes => self.primitive("bytes"),
@@ -938,6 +943,11 @@ impl<'a> Emitter<'a> {
             }
             Ty::Handle(_) => "object".to_string(),
             Ty::Named(name, _) => {
+                if name.module == self.prelude_id()
+                    && matches!(name.name.as_str(), "NumError" | "Rounding")
+                {
+                    return format!("_lt.{}", name.name);
+                }
                 self.use_module(name.module);
                 let target = self.type_target(name.module, &name.name);
                 self.qualify(name.module, &target)
@@ -1034,6 +1044,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn variant_ref(&mut self, module: ModuleId, enum_name: &str, variant: &str) -> String {
+        if module == self.prelude_id() && matches!(enum_name, "NumError" | "Rounding") {
+            return format!("_lt.{}.{}", enum_name, variant_member(variant));
+        }
         self.use_module(module);
         let local = format!(
             "{}.{}",
@@ -1307,7 +1320,7 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::Str => true,
+            Ty::Str | Ty::Decimal => true,
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -1370,6 +1383,7 @@ impl<'a> Emitter<'a> {
         let pad = "    ".repeat(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
+            Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
             Ty::Int
             | Ty::Bool
             | Ty::Bytes
@@ -2019,6 +2033,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
+            IrExpr::Decimal(value) => Frag {
+                prelude: Vec::new(),
+                code: format!("_lt.Decimal({}, {})", value.coef, value.scale),
+            },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let local = *module == self.module.id && !self.tests_mode;
@@ -2469,6 +2487,7 @@ impl<'a> Emitter<'a> {
                     Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
                     Some(
                         Ty::Int
+                        | Ty::Decimal
                         | Ty::Str
                         | Ty::Named(..)
                         | Ty::Array(..)
@@ -2534,7 +2553,10 @@ impl<'a> Emitter<'a> {
                     // `None` carries no value, so return the shared empty one.
                     prelude.push(format!("{}return _lt.None_()", indent(level + 1)));
                 } else {
-                    prelude.push(format!("{}return {temp}", indent(level + 1)));
+                    prelude.push(format!(
+                        "{}return _lt.Err({temp}.values[0])",
+                        indent(level + 1)
+                    ));
                 }
                 Frag {
                     prelude,
@@ -2681,10 +2703,19 @@ impl<'a> Emitter<'a> {
             }
             BinOp::Eq => format!("_lt.eq({left}, {right})"),
             BinOp::Ne => format!("(not _lt.eq({left}, {right}))"),
-            BinOp::Lt => format!("({left} < {right})"),
-            BinOp::Le => format!("({left} <= {right})"),
-            BinOp::Gt => format!("({left} > {right})"),
-            BinOp::Ge => format!("({left} >= {right})"),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let symbol = match op {
+                    BinOp::Lt => "<",
+                    BinOp::Le => "<=",
+                    BinOp::Gt => ">",
+                    _ => ">=",
+                };
+                if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)) {
+                    format!("({left} {symbol} {right})")
+                } else {
+                    format!("(_lt.cmp({left}, {right}) {symbol} 0)")
+                }
+            }
             BinOp::And => format!("({left} and {right})"),
             BinOp::Or => format!("({left} or {right})"),
         }
@@ -2728,6 +2759,36 @@ impl<'a> Emitter<'a> {
             Builtin::StrSlice => format!("_lt.str_slice({recv}, {})", args.join(", ")),
             Builtin::StrChars => format!("_lt.str_chars({recv})"),
             Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
+            Builtin::StrParseDecimal => format!("_lt.decimal_parse({recv})"),
+            Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
+            Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),
+            Builtin::IntMul => format!("_lt.int_mul({recv}, {})", args.join(", ")),
+            Builtin::IntDiv => format!("_lt.int_div({recv}, {})", args.join(", ")),
+            Builtin::IntRem => format!("_lt.int_rem({recv}, {})", args.join(", ")),
+            Builtin::IntNeg => format!("_lt.int_neg({recv})"),
+            Builtin::DecimalFromInt => format!("_lt.decimal_from_int({recv})"),
+            Builtin::DecimalToInt => format!("_lt.decimal_to_int({recv})"),
+            Builtin::DecimalScale => format!("_lt.decimal_scale({recv})"),
+            Builtin::DecimalAdd => format!("_lt.decimal_add({recv}, {})", args.join(", ")),
+            Builtin::DecimalSub => format!("_lt.decimal_sub({recv}, {})", args.join(", ")),
+            Builtin::DecimalMul => format!("_lt.decimal_mul({recv}, {})", args.join(", ")),
+            Builtin::DecimalDiv => format!("_lt.decimal_div({recv}, {})", args.join(", ")),
+            Builtin::DecimalRem => format!("_lt.decimal_rem({recv}, {})", args.join(", ")),
+            Builtin::DecimalNeg => format!("_lt.decimal_neg({recv})"),
+            Builtin::DecimalAbs => format!("_lt.decimal_abs({recv})"),
+            Builtin::DecimalRound => format!("_lt.decimal_round({recv}, {})", args.join(", ")),
+            Builtin::DecimalAddRound => {
+                format!("_lt.decimal_add_round({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalSubRound => {
+                format!("_lt.decimal_sub_round({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalMulRound => {
+                format!("_lt.decimal_mul_round({recv}, {})", args.join(", "))
+            }
+            Builtin::DecimalDivRound => {
+                format!("_lt.decimal_div_round({recv}, {})", args.join(", "))
+            }
             Builtin::ListLen => format!("_lt.list_len({recv})"),
             Builtin::ArrayLen => format!("builtins.len({recv})"),
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
@@ -2890,13 +2951,11 @@ impl<'a> Emitter<'a> {
             }
             Builtin::OptionIsSome => format!("_lt.opt_is_some({recv})"),
             Builtin::OptionIsNone => format!("_lt.opt_is_none({recv})"),
-            Builtin::OptionUnwrap => format!("_lt.opt_unwrap({recv})"),
             Builtin::OptionUnwrapOr => format!("_lt.opt_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::OptionMap => format!("_lt.opt_map({recv}, {})", args.join(", ")),
             Builtin::OptionAndThen => format!("_lt.opt_and_then({recv}, {})", args.join(", ")),
             Builtin::ResultIsOk => format!("_lt.res_is_ok({recv})"),
             Builtin::ResultIsErr => format!("_lt.res_is_err({recv})"),
-            Builtin::ResultUnwrap => format!("_lt.res_unwrap({recv})"),
             Builtin::ResultUnwrapOr => format!("_lt.res_unwrap_or({recv}, {})", args.join(", ")),
             Builtin::ResultMap => format!("_lt.res_map({recv}, {})", args.join(", ")),
             Builtin::ResultMapErr => format!("_lt.res_map_err({recv}, {})", args.join(", ")),

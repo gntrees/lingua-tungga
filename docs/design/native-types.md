@@ -1,7 +1,7 @@
 # Design note: native types, canonical namespaces, and target-native `api`
 
-Status: **implemented through M5 plus `Bytes` and M3 native host collections
-for TypeScript, Python, and Go** (M1 canonical namespace, M2 per-domain runtime
+Status: **implemented through M5 plus `Bytes`, M3 native host collections,
+and spec v4 `Decimal` / checked numeric `Result` across all five targets** (M1 canonical namespace, M2 per-domain runtime
 modules + selective emit, M3 native host collections with documented fallbacks,
 native `api`, C `const char*` / `Option<Str>` niche, recursive boundary
 validation, `Bytes` native type, and M5 test coverage; remaining follow-ups
@@ -20,6 +20,12 @@ Landed in the current tree:
   `dict.get`, `set.*`, `array.len/get`, `option.*`, `result.*`,
   `display.to_string`); receiver sugar remains valid; pseudo-package names are
   reserved; formatter/parser need no new token.
+- **Spec v4 numerics**: built-in `Decimal` primitive (signed 128-bit
+  coefficient, scale `0..=28`, preserved scale, literals, `Int -> Decimal`
+  widening), checked `Int`/`Decimal` arithmetic returning `Result<T, NumError>`
+  with auto-propagation, `int.*`/`decimal.*`/`eq.*`/`ord.*` namespaces,
+  `str.parse_decimal`, JSON `Value.Decimal`, and removal of
+  `option.unwrap`/`result.unwrap`.
 - **Str invariant**: lexer rejects `\u{0}` in string/template literals;
   `json.parse` rejects `\u0000` in all five runtimes.
 - **Rust**: `api` emits ordinary native Rust items (`String`, `Vec`,
@@ -69,10 +75,10 @@ Landed in the current tree:
   that violate the invariant (Rust NUL, Go/C invalid UTF-8 + NUL, Python NUL /
   lone surrogate, TypeScript NUL / lone surrogate).
 - **M5 coverage landed**: canonical conformance cases (astral code points,
-  `Int` wrapping, `Some("")` vs `None`), native-api host tests for Rust/Go/
-  Python/C value isolation and boundary validation, TypeScript typecheck +
-  validation source check, and per-target golden signature checks in
-  `crates/lt-cli/tests/api_surface.rs`.
+  checked `Int` overflow, `Decimal`, `Some("")` vs `None`), native-api host
+  tests for Rust/Go/Python/C value isolation and boundary validation,
+  TypeScript typecheck + validation source check, and per-target golden
+  signature checks in `crates/lt-cli/tests/api_surface.rs`.
 - **`Bytes`**: builtin immutable byte-sequence primitive, canonical `bytes.*`
   namespace plus receiver sugar, native representations (`Vec<u8>`, `bytes`,
   `Uint8Array`, `[]byte`, C `lt_bytes` in selective `lt_bytes.h`), structural
@@ -154,7 +160,7 @@ map.get(m, k)       map.insert(m, k, v)      map.empty()
 dict.get(d, "key")  dict.insert(d, "k", v)
 set.union(a, b)     set.contains(s, x)       set.empty()
 array.len(a)        array.get(a, i)
-option.unwrap(o)    option.unwrap_or(o, d)
+option.unwrap_or(o, d)
 result.map(r, f)    result.map_err(r, f)
 display.to_string(v) ord.cmp(a, b)
 json.parse(text)    json.stringify(v)            bytes.from_str(s)
@@ -223,7 +229,8 @@ generated helper type only when the host lacks a suitable type.
 
 | LT | Rust | TypeScript | Python | Go | C |
 |---|---|---|---|---|---|
-| `Int` | `i64` + wrapping helpers | `bigint` + `asIntN` helpers | `int` + 64-bit mask helpers | `int64` | `int64_t` + wrapping helpers |
+| `Int` | `i64` + checked helpers returning `Result<i64, NumError>` | `bigint` + checked helpers returning `Res<bigint, NumError>` | `int` + checked helpers returning `Res[int, NumError]` | `int64` + checked helpers returning `lt.Variant` Result | `int64_t` + checked helpers |
+| `Decimal` | `crate::lt::Decimal` (`i128` + scale) | `lt.Decimal` (`bigint` + scale) | `_lt.Decimal` (`int` + scale) | `lt.Decimal` (128-bit limbs + scale) | `lt_decimal` (limbs + scale) |
 | `Bool` | `bool` | `boolean` | `bool` | `bool` | `bool` |
 | `Str` | `String` | `string` | `str` | `string` | `const char *` (UTF-8, NUL-terminated) |
 | `Bytes` | `Vec<u8>` | `Uint8Array` | `bytes` | `[]byte` | `lt_bytes { const uint8_t *data; size_t len; }` |
@@ -296,7 +303,7 @@ store different units, so complexity varies:
 | `str.len` (code points) | O(n) | O(n) | O(n) | O(n) | O(1) |
 | `s[i]` / code-point index | O(n) | O(n) | O(n) | O(n) | O(1) |
 | `str.slice` (code-point range, length k) | O(n+k), suffix zero-copy | O(n+k) | O(n+k) | O(n+k) | O(k) |
-| `str.parse_int` / `parse_float` | O(n) | O(n) | O(n) | O(n) | O(n) |
+| `str.parse_int` / `str.parse_decimal` | O(n) | O(n) | O(n) | O(n) | O(n) |
 | `Eq`/`Ord`/`contains` worst case | O(n) | O(n) | O(n) | O(n) | O(n) |
 | `lower`/`upper`/`trim`/`split`/`replace` | O(n+output) | O(n+output) | O(n+output) | O(n+output) | O(n+output) |
 
@@ -372,7 +379,7 @@ must be updated accordingly.
    `Makefile`, Cargo layout).
 3. Route every builtin through canonical helper functions; remove any
    receiver-specific codegen in emitters. Verify that helper semantics
-   (code-point string ops, wrapping `Int`, ordering, display) are unchanged
+   (code-point string ops, checked `Int`/`Decimal`, ordering, display) are unchanged
    before changing representations.
 
 ### M3 — Native non-`api` representations
@@ -416,7 +423,7 @@ must be updated accordingly.
 1. Add the required conformance matrix to all five targets:
    - `Str` code-point `len`/`slice`/`chars` with emoji/astral characters;
    - rejection of `\u{0}` literals and `json.parse` of `\u0000`;
-   - `Int` 64-bit wrapping;
+   - checked `Int` overflow and exact `Decimal` arithmetic;
    - `Map`/`Set` ordering and `Dict` insertion order;
    - host mutation of returned `api` values does not affect LT state;
    - `""` vs `None` (`Some("")` is not `None`);

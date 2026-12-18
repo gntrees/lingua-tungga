@@ -10,18 +10,26 @@ Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x :=
 point :: Point(x: 1, y: 2)
 Point { pt_x :: x, y } :: point
 total := 0
-total = total + pt_x
+match total + pt_x {
+  Ok(next) => { total = next }
+  Err(_) => {}
+}
 ```
 
 - `::` is an immutable binding/definition; it may hold a runtime expression.
 - `:=` declares a mutable local variable and is legal only for local declarations (including destructuring), never at package scope.
 - `=` is assignment only and only to mutable locals.
 
+Checked arithmetic operators return `Result<T, NumError>` and accept `T` or
+`Result<T, NumError>` operands at expression level, evaluating left to right and returning
+the first `Err` operand directly before computing. This auto-propagation is expression-level
+only; user functions and other error types do not auto-propagate.
+
 Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
 
 ## `match`
 
-`match` must be exhaustive at the top variant level. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames.
+`match` must be exhaustive through nested patterns. Patterns are `_`, `None`, a variant, or a variant with nested patterns (`Some(Some(x))`, `Ok(Value.Int(n))`). Struct patterns are allowed for struct scrutinees: `Point { x, y }` binds fields by name, and `Point { x: px, y }` renames.
 
 ```lt
 match role {
@@ -34,7 +42,7 @@ match role {
 - Alternatives may share an arm with `|` when they bind the same names and types.
 - Guards use `pat if cond => …`, are evaluated after binding, and do not close exhaustiveness.
 - A struct pattern with only bindings and wildcards is irrefutable.
-- Nested exhaustiveness is not checked. An arm that does not match falls through; if nothing matches, the runtime reports an unreachable trap.
+- Exhaustiveness is checked recursively through nested patterns, including nested variant payloads and struct fields. A non-exhaustive `match` at any depth is a compile error; there is no runtime unmatched-match trap.
 
 ## Loops
 

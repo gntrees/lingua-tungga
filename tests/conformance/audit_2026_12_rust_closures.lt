@@ -7,7 +7,7 @@ audit_2026_12_rust_closures :: package {
   export snapshot_write :: () -> List<Int> {
     total := 1
     inc :: () => {
-      total = total + 1
+      total = result.unwrap_or(total + 1, total)
       total
     }
     total = 100
@@ -18,7 +18,7 @@ audit_2026_12_rust_closures :: package {
     total := 1
     outer :: () => {
       inner :: () => {
-        total = total + 1
+        total = result.unwrap_or(total + 1, total)
         total
       }
       inner()

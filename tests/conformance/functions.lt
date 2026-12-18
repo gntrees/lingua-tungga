@@ -1,9 +1,9 @@
 functions_case :: package {
-  apply :: (f: (Int) -> Int, x: Int) -> Int {
+  apply :: (f: (Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
     f(x)
   }
 
-  export double_all :: (xs: List<Int>) -> List<Int> {
+  export double_all :: (xs: List<Int>) -> List<Result<Int, NumError>> {
     twice :: (n: Int) => n * 2
     apply(twice, 3)
     xs.map((n) => n * 2)
@@ -25,18 +25,21 @@ functions_case :: package {
       Err(message) => Err(message)
       Ok(first) => match one(b) {
         Err(message) => Err(message)
-        Ok(second) => Ok(first + second)
+        Ok(second) => match first + second {
+          Ok(sum) => Ok(sum)
+          Err(_) => Err("numeric overflow")
+        }
       }
     }
   }
 
-  export composed :: () -> Int {
+  export composed :: () -> Result<Int, NumError> {
     ((n: Int) => n + 1)(41)
   }
 
   function_values :: test {
     expect.eq(apply((n) => n + 1, 1), 2)
-    expect.eq(double_all([1, 2]), [2, 4])
+    expect.eq(double_all([1, 2]), [Ok(2), Ok(4)])
     expect.eq(composed(), 42)
     expect.eq(parse_sum("1", "2"), Ok(3))
     expect.eq(parse_sum("x", "2"), Err("invalid int"))

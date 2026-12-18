@@ -8,8 +8,10 @@ keywords :: package {
     r.from
   }
 
-  export widen :: (r: Range, delta: Int) -> Range {
-    Range(from: r.from - delta, to: r.to + delta)
+  export widen :: (r: Range, delta: Int) -> Result<Range, NumError> {
+    from :: (r.from - delta)?
+    to :: (r.to + delta)?
+    Ok(Range(from: from, to: to))
   }
 
   export label :: () -> Str {
@@ -20,17 +22,21 @@ keywords :: package {
     `${from}..${to}`
   }
 
-  export shadow :: () -> Int {
+  export shadow :: () -> Result<Int, NumError> {
     from :: 7
-    in :: from + 1
-    as :: in * 2
-    as
+    in :: (from + 1)?
+    as :: (in * 2)?
+    Ok(as)
   }
 
   a_keyword_names_a_field_a_function_and_a_binding :: test {
     base :: Range(from: 10, to: 20)
     expect.eq(base.from(), 10)
-    expect.eq(widen(base, 5).from, 5)
+    widened :: match widen(base, 5) {
+      Ok(range) => range
+      Err(_) => Range(from: 0, to: 0)
+    }
+    expect.eq(widened.from, 5)
     expect.eq(label(), "<1..2>")
     expect.eq(shadow(), 16)
   }

@@ -3,15 +3,18 @@ import { Res } from "./core";
 import { Err, Ok } from "./result";
 import { list } from "./list";
 import { dictOf } from "./dict";
+import { decimalJsonString, decimalParseRaw, type Decimal } from "./decimal";
 
 // --- JSON -------------------------------------------------------------------
 // The reader builds the caller's `Value` directly through the constructor set,
-// so the runtime never needs to know that type. JSON numbers are integers
-// only; fractional and exponent forms are rejected.
+// so the runtime never needs to know that type. JSON numbers classify by
+// lexeme: plain integers that fit i64 become `Int`; other integers and
+// fractional/exponent tokens become exact `Decimal` values.
 export type ValueFactory<T> = {
   Null: T;
   Bool: (value: boolean) => T;
   Int: (value: bigint) => T;
+  Decimal: (value: Decimal) => T;
   Str: (value: string) => T;
   Array: (items: readonly T[]) => T;
   Object: (entries: Map<string, T>) => T;
@@ -122,29 +125,56 @@ class JsonReader<T> {
     const start = this.position;
     if (this.text[this.position] === "-") this.position += 1;
     const digitsStart = this.position;
-    while (this.position < this.text.length && /[0-9]/.test(this.text[this.position])) {
+    while (this.position < this.text.length && this.text[this.position] >= "0" && this.text[this.position] <= "9") {
       this.position += 1;
     }
     if (this.position === digitsStart) {
       this.position = start;
       this.fail("invalid number");
     }
-    const next = this.text[this.position];
-    if (next === "." || next === "e" || next === "E") {
-      this.position = start;
-      this.fail("non-integer numbers are not supported");
+    let isInteger = true;
+    if (this.text[this.position] === ".") {
+      isInteger = false;
+      this.position += 1;
+      const fractionStart = this.position;
+      while (this.position < this.text.length && this.text[this.position] >= "0" && this.text[this.position] <= "9") {
+        this.position += 1;
+      }
+      if (this.position === fractionStart) {
+        this.position = start;
+        this.fail("invalid number");
+      }
+    }
+    if (this.text[this.position] === "e" || this.text[this.position] === "E") {
+      isInteger = false;
+      this.position += 1;
+      if (this.text[this.position] === "+" || this.text[this.position] === "-") this.position += 1;
+      const exponentStart = this.position;
+      while (this.position < this.text.length && this.text[this.position] >= "0" && this.text[this.position] <= "9") {
+        this.position += 1;
+      }
+      if (this.position === exponentStart) {
+        this.position = start;
+        this.fail("invalid number");
+      }
     }
     const raw = this.text.slice(start, this.position);
-    if (!/^-?(0|[1-9][0-9]*)$/.test(raw)) {
+    if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(raw)) {
       this.position = start;
       this.fail("invalid number");
     }
-    const value = BigInt(raw);
-    if (value < -(1n << 63n) || value > (1n << 63n) - 1n) {
-      this.position = start;
-      this.fail("integer is out of range");
+    if (isInteger) {
+      const value = BigInt(raw);
+      if (value >= -(1n << 63n) && value <= (1n << 63n) - 1n) {
+        return this.make.Int(value);
+      }
     }
-    return this.make.Int(value);
+    const decimal = decimalParseRaw(raw);
+    if (decimal === null) {
+      this.position = start;
+      this.fail("number is out of range");
+    }
+    return this.make.Decimal(decimal);
   }
 
   private string(): string {
@@ -219,6 +249,8 @@ export function jsonStringify(value: unknown): string {
       return tagged.values[0] ? "true" : "false";
     case "Int":
       return (tagged.values[0] as bigint).toString();
+    case "Decimal":
+      return decimalJsonString(tagged.values[0] as Decimal);
     case "Str":
       return jsonQuote(tagged.values[0] as string);
     case "Array": {

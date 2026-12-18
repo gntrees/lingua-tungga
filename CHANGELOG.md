@@ -79,6 +79,24 @@
 
 ### Added
 
+- **Exact `Decimal` primitive and checked numeric arithmetic (spec v4.0).**
+  `Decimal` is an exact base-10 value with a signed 128-bit coefficient and
+  per-value scale `0..=28` (full `i128` range), preserved on display and
+  compared numerically; `Int` widens to `Decimal` implicitly. Decimal literals
+  (`1.5`, `1_000.50`, no exponent literal) return with excess trailing-zero
+  trimming only and no rounding. Arithmetic operators and `int.*`/`decimal.*`
+  functions are checked and return `Result<T, NumError>` with expression-level
+  auto-propagation of `Result<_, NumError>` operands; `NumError` and `Rounding`
+  are built-in enums, `int.*`, `decimal.*`, `eq.*`, and `ord.*` are canonical
+  namespaces, and `Int` no longer wraps. Explicit rounding is available via
+  `decimal.round` and `decimal.{add,sub,mul,div}_round`. `str.parse_decimal`
+  exists, `option.unwrap`/`result.unwrap` are removed, and non-exhaustive
+  `match` at nested pattern depth is a compile error. JSON gains
+  `Value.Decimal(Decimal)`: fractional/exponent numbers and integers beyond
+  i64 parse exactly when representable, and `json.stringify` preserves scale
+  (`e0` for scale 0). Negative numeric literals fold to `Int`/`Decimal`
+  constants (`-1`, `-1.5`) rather than `Result` values.
+
 - **Native host collections for TypeScript, Python, and Go.** `List<T>` is a
   readonly native array / `list` / `[]T`; `Dict<V>` is a native `Map` / `dict`
   in TypeScript/Python and the generated insertion-ordered `lt.Dict[V]`

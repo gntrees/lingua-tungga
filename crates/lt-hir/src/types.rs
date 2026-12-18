@@ -33,9 +33,72 @@ impl fmt::Display for TypeName {
     }
 }
 
+/// A parsed Decimal literal: coefficient and explicit fractional scale.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DecimalLit {
+    pub coef: i128,
+    pub scale: u8,
+}
+
+/// Parse a source decimal literal (`digits.digits`, `_` allowed inside digit
+/// runs). Excess trailing fractional zeros are trimmed only as far as needed to
+/// reach scale 28; non-zero precision beyond 28 is rejected, never rounded.
+pub fn parse_decimal_literal(raw: &str) -> Result<DecimalLit, String> {
+    parse_signed_decimal_literal(raw, false)
+}
+
+/// Parse a decimal literal with an optional leading minus folded into it.
+/// Negative literals may use the full `i128` range including `i128::MIN`
+/// (magnitude `2^127`), while positive literals stop at `i128::MAX`.
+pub fn parse_signed_decimal_literal(raw: &str, negative: bool) -> Result<DecimalLit, String> {
+    let clean = raw.replace('_', "");
+    let (int_part, frac_part) = clean
+        .split_once('.')
+        .ok_or_else(|| "decimal literal needs a decimal point".to_string())?;
+    if int_part.is_empty() || frac_part.is_empty() {
+        return Err("decimal literal needs digits on both sides of `.`".to_string());
+    }
+    let mut frac = frac_part.to_string();
+    while frac.len() > 28 && frac.ends_with('0') {
+        frac.pop();
+    }
+    if frac.len() > 28 {
+        return Err(
+            "decimal literal needs more than 28 fractional digits; trim it or use a rounded operation"
+                .to_string(),
+        );
+    }
+    let mut digits = String::with_capacity(int_part.len() + frac.len());
+    digits.push_str(int_part);
+    digits.push_str(&frac);
+    let magnitude = digits
+        .parse::<u128>()
+        .map_err(|_| "decimal literal does not fit in a signed 128-bit coefficient".to_string())?;
+    let coef = if negative {
+        let limit = 1u128 << 127;
+        if magnitude > limit {
+            return Err("decimal literal does not fit in a signed 128-bit coefficient".to_string());
+        } else if magnitude == limit {
+            i128::MIN
+        } else {
+            -(magnitude as i128)
+        }
+    } else {
+        if magnitude > i128::MAX as u128 {
+            return Err("decimal literal does not fit in a signed 128-bit coefficient".to_string());
+        }
+        magnitude as i128
+    };
+    Ok(DecimalLit {
+        coef,
+        scale: frac.len() as u8,
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    Decimal,
     Bool,
     Str,
     /// Immutable byte sequence (no NUL / UTF-8 invariant).
@@ -114,6 +177,7 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => f.write_str("Int"),
+            Ty::Decimal => f.write_str("Decimal"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
             Ty::Bytes => f.write_str("Bytes"),
@@ -355,5 +419,64 @@ impl Refs {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod decimal_tests {
+    use super::{parse_decimal_literal, DecimalLit};
+
+    #[test]
+    fn parses_and_preserves_scale() {
+        assert_eq!(
+            parse_decimal_literal("1_000.50"),
+            Ok(DecimalLit {
+                coef: 100050,
+                scale: 2
+            })
+        );
+        assert_eq!(
+            parse_decimal_literal("0.000"),
+            Ok(DecimalLit { coef: 0, scale: 3 })
+        );
+    }
+
+    #[test]
+    fn signed_literals_allow_i128_min_under_minus() {
+        use super::parse_signed_decimal_literal;
+        assert_eq!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.8", true),
+            Ok(DecimalLit {
+                coef: i128::MIN,
+                scale: 1
+            })
+        );
+        assert!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.8", false)
+                .is_err()
+        );
+        assert!(
+            parse_signed_decimal_literal("17014118346046923173168730371588410572.9", true).is_err()
+        );
+    }
+
+    #[test]
+    fn trims_only_excess_trailing_zeros() {
+        let raw = format!("1.{}", "0".repeat(30));
+        assert_eq!(
+            parse_decimal_literal(&raw),
+            Ok(DecimalLit {
+                coef: 10_i128.pow(28),
+                scale: 28
+            })
+        );
+        let at_limit = format!("1.{}1", "0".repeat(27));
+        assert!(parse_decimal_literal(&at_limit).is_ok());
+        let over_limit = format!("1.{}1", "0".repeat(28));
+        assert!(parse_decimal_literal(&over_limit).is_err());
+        assert!(parse_decimal_literal("1").is_err());
+        assert!(parse_decimal_literal("1.").is_err());
+        assert!(parse_decimal_literal(".5").is_err());
+        assert!(parse_decimal_literal(&format!("{}.0", "9".repeat(40))).is_err());
     }
 }

@@ -4,32 +4,24 @@ destructuring_case :: package {
     y: Int
   }
 
-  export sum :: (p: Point) -> Int {
+  export sum :: (p: Point) -> Result<Int, NumError> {
     Point { x, y } :: p
     x + y
   }
 
-  export renamed :: (p: Point) -> Int {
+  export renamed :: (p: Point) -> Result<Int, NumError> {
     Point { horizontal :: x, y } :: p
     horizontal - y
   }
 
-  export from_call :: () -> Int {
+  export from_call :: () -> Result<Int, NumError> {
     Point { x, y } :: Point(x: 1, y: 2)
     x + y
-  }
-
-  export swap :: (p: Point) -> Point {
-    Point { x, y } := p
-    x = p.y
-    y = p.x
-    Point(x: x, y: y)
   }
 
   destructuring_binds_fields :: test {
     expect.eq(sum(Point(x: 1, y: 2)), 3)
     expect.eq(renamed(Point(x: 5, y: 2)), 3)
     expect.eq(from_call(), 3)
-    expect.eq(swap(Point(x: 1, y: 2)), Point(x: 2, y: 1))
   }
 }

@@ -179,12 +179,12 @@ fn corpus_includes_import_helpers_as_files() {
     write(
         &root,
         "cases/demo/_helper.lt",
-        "helper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
+        "helper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: Int) -> Int {\n    twice(n) / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: Int) -> Result<Int, NumError> {\n    twice(n)? / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 
@@ -198,7 +198,7 @@ fn corpus_includes_import_helpers_as_files() {
     assert_eq!(case["entry"], "ok.lt");
     assert_eq!(
         case["files"]["_helper.lt"].as_str().unwrap(),
-        "helper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n"
+        "helper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n"
     );
 }
 
@@ -222,7 +222,7 @@ fn rejects_a_usage_test_that_calls_a_private_declaration() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  hidden :: () -> Int {\n    1\n  }\n\n  export identity :: (n: Int) -> Int {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  hidden :: () -> Int {\n    1\n  }\n\n  export identity :: (n: Int) -> Result<Int, NumError> {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `hidden`"), "{error}");
@@ -361,7 +361,7 @@ fn rejects_a_case_file_with_two_packages() {
     write(
         &root,
         "cases/demo/multi.lt",
-        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: Int) -> Int {\n    twice(twice(n))\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
+        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: Int) -> Result<Int, NumError> {\n    twice(twice(n)?)\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,

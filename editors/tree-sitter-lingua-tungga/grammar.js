@@ -183,7 +183,7 @@ module.exports = grammar({
         $.primitive_type,
       ),
 
-    primitive_type: ($) => choice("Int", "Bool", "Str"),
+    primitive_type: ($) => choice("Int", "Decimal", "Bool", "Str", "Bytes"),
 
     named_type: ($) => prec(-1, $.type_path),
 
@@ -276,6 +276,7 @@ module.exports = grammar({
 
     _primary: ($) =>
       choice(
+        $.decimal,
         $.integer,
         $.string,
         $.boolean,
@@ -287,6 +288,8 @@ module.exports = grammar({
         $.template,
         $.jsx_element,
       ),
+
+    decimal: ($) => token(prec(1, /[0-9][0-9_]*\.[0-9][0-9_]*/)),
 
     integer: ($) => token(/[0-9][0-9_]*/),
 

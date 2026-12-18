@@ -3,7 +3,7 @@ loops_case :: package {
     "v"
   }
 
-  sum_until :: (xs: List<Int>) -> Int {
+  sum_until :: (xs: List<Int>) -> Result<Int, NumError> {
     total := 0
     for x in xs {
       if x < 0 {
@@ -12,12 +12,12 @@ loops_case :: package {
       if x > 100 {
         break
       }
-      total = total + x
+      total = (total + x)?
     }
-    total
+    Ok(total)
   }
 
-  export api stopped_sum :: () -> Int {
+  export api stopped_sum :: () -> Result<Int, NumError> {
     sum_until([1, -2, 3, 200, 4])
   }
 

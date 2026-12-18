@@ -1,5 +1,8 @@
 rates :: package {
   export api to_idr :: (usd: Int) -> Int {
-    usd * 16000
+    match usd * 16000 {
+      Ok(value) => value
+      Err(_) => 0
+    }
   }
 }

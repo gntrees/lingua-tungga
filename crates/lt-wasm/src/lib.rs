@@ -461,7 +461,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "money :: package {\n  export double :: (n: Int) -> Int {\n    n * 2\n  }\n}\n",
+                "money :: package {\n  export double :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n}\n",
             )],
             "main.lt",
         ));
@@ -483,7 +483,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  export double :: (n: Int) -> Int { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n}\n",
+                    "main :: package {\n  export double :: (n: Int) -> Result<Int, NumError> { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n}\n",
                 ),
                 ("lt.toml", "[build]\nout = \"dist\"\n"),
             ],

@@ -280,7 +280,7 @@ impl<'a> Ctx<'a> {
                 };
                 format!("{head} {{ {body} }}\n")
             }
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
+            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
                 self.primitive_meta(ty, kind, ctype, name)
             }
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
@@ -312,6 +312,9 @@ impl<'a> Ctx<'a> {
             (Ty::Int, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Int, MetaKind::Cmp) => "return (a < b) ? -1 : ((a > b) ? 1 : 0);".to_string(),
             (Ty::Int, MetaKind::Disp) => "return lt_disp_i64(a);".to_string(),
+            (Ty::Decimal, MetaKind::Eq) => "return lt_decimal_eq(a, b);".to_string(),
+            (Ty::Decimal, MetaKind::Cmp) => "return lt_decimal_cmp(a, b);".to_string(),
+            (Ty::Decimal, MetaKind::Disp) => "lt_buf buf = lt_buf_new(); char tmp[64]; if (lt_decimal_format(a, tmp, sizeof tmp)) lt_buf_str(&buf, lt_str_cstr(tmp)); else lt_buf_cstr(&buf, \"?\"); return lt_buf_finish(&buf);".to_string(),
             (Ty::Bool, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Bool, MetaKind::Cmp) => "return (a == b) ? 0 : (a ? 1 : -1);".to_string(),
             (Ty::Bool, MetaKind::Disp) => "return lt_disp_bool(a);".to_string(),
@@ -692,11 +695,17 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn makefile(&self) -> String {
         let json = self.json_value_ty.is_some();
-        let bytes = lt_ir::used_domains(self.program).bytes;
+        let domains = lt_ir::used_domains(self.program);
+        let bytes = domains.bytes;
+        let decimal = domains.decimal
+            || domains.num
+            || domains.json
+            || lt_ir::prelude_is_referenced(self.program);
         let sources = format!(
-            "{}{}",
+            "{}{}{}",
             if json { " lt_json.c" } else { "" },
-            if bytes { " lt_bytes.c" } else { "" }
+            if bytes { " lt_bytes.c" } else { "" },
+            if decimal { " lt_decimal.c" } else { "" }
         );
         let compile_json = if json {
             "\t$(CC) $(CFLAGS) -c lt_json.c -o lt_json.o\n"
@@ -708,18 +717,25 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
+        let compile_decimal = if decimal {
+            "\t$(CC) $(CFLAGS) -c lt_decimal.c -o lt_decimal.o\n"
+        } else {
+            ""
+        };
         let objects = format!(
-            "{}{}",
+            "{}{}{}",
             if json { " lt_json.o" } else { "" },
-            if bytes { " lt_bytes.o" } else { "" }
+            if bytes { " lt_bytes.o" } else { "" },
+            if decimal { " lt_decimal.o" } else { "" }
         );
         let clean_extra = format!(
-            "{}{}",
+            "{}{}{}",
             if json { " lt_json.o" } else { "" },
-            if bytes { " lt_bytes.o" } else { "" }
+            if bytes { " lt_bytes.o" } else { "" },
+            if decimal { " lt_decimal.o" } else { "" }
         );
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}{compile_decimal}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
         )
     }
 
@@ -921,6 +937,7 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match &ty {
             Ty::Int => "int64_t".to_string(),
+            Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),
             Ty::Bytes => "lt_bytes".to_string(),

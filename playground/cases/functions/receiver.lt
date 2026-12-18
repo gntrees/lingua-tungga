@@ -4,7 +4,11 @@ receiver :: package {
   }
 
   export api bump :: (c: Counter) -> Counter {
-    Counter(value: c.value + 1)
+    value :: match c.value + 1 {
+      Ok(next) => next
+      Err(_) => c.value
+    }
+    Counter(value: value)
   }
 
   calls_as_a_function :: test {

@@ -6,7 +6,11 @@ wallet :: package {
   export VAT: Int :: 11
 
   export api add_vat :: (money: Money) -> Money {
-    Money(amount: money.amount + money.amount * VAT / 100)
+    amount :: match money.amount + money.amount * VAT / 100 {
+      Ok(value) => value
+      Err(_) => money.amount
+    }
+    Money(amount: amount)
   }
 
   export api format :: (money: Money) -> Str {

@@ -71,7 +71,7 @@ export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Int {
+export older :: (u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -182,7 +182,7 @@ main :: package {
 
 go :: (value: Option<Int>) -> Option<Int> {
   inner :: value?
-  Some(inner + 1)
+  Some(inner)
 }
 
 parse :: (text: Str) -> Result<Int, Str> {
@@ -211,11 +211,11 @@ fn lambdas_carry_parameter_and_result_types() {
 main :: package {
 
 total :: (xs: List<Int>) -> Int {
-  xs.fold(0, (acc, x) => acc + x)
+  xs.fold(0, (acc, x) => x)
 }
 
 doubled :: (xs: List<Int>) -> List<Int> {
-  xs.map((x) => x * 2)
+  xs.map((x) => x)
 }
 
 }
@@ -233,7 +233,7 @@ fn tests_become_go_test_functions() {
     let src = r#"
 suite :: package {
 
-export add :: (a: Int, b: Int) -> Int { a + b }
+export add :: (a: Int, b: Int) -> Result<Int, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
@@ -246,7 +246,11 @@ adds :: test {
     assert!(tests.contains("package suite"), "{tests}");
     assert!(tests.contains("func TestAdds(t *testing.T)"), "{tests}");
     assert!(
-        tests.contains("lt.ExpectEqual(Lt_SuiteAdd(int64(1), int64(2)), int64(3))"),
+        tests.contains("__match1 := Lt_SuiteAdd(int64(1), int64(2))"),
+        "{tests}"
+    );
+    assert!(
+        tests.contains("lt.ExpectEqual(ExpOk1_, int64(3))"),
         "{tests}"
     );
 
@@ -448,7 +452,7 @@ export apply<T> :: (f: (T) -> T, x: T) -> T {
 }
 
 export inc :: (v: Int) -> Int {
-  v + 1
+  v
 }
 
 export main :: () -> Int {
@@ -512,7 +516,7 @@ fn a_package_binding_of_function_type_is_called_through_its_module() {
 s12lib :: package {
 
 export inc :: (v: Int) -> Int {
-  v + 1
+  v
 }
 
 export BUMP: (Int) -> Int :: inc
@@ -540,6 +544,7 @@ export run :: () -> Int {
 }
 
 #[test]
+#[should_panic(expected = "not exhaustive")]
 fn a_guarded_irrefutable_arm_keeps_the_match_fallback() {
     let src = r#"
 a :: package {
@@ -557,12 +562,7 @@ f :: (p: P) -> Int {
 
 }
 "#;
-    let files = emit(&[("a.lt", src)], "a.lt", false);
-    let module = find(&files, "gen/a/a.go");
-    assert!(
-        module.contains("panic(\"unreachable\")"),
-        "a guarded arm is not exhaustive: {module}"
-    );
+    let _ = emit(&[("a.lt", src)], "a.lt", false);
 }
 
 #[test]
@@ -665,7 +665,7 @@ fn a_user_init_is_not_go_special_init() {
 a :: package {
 
 init :: (x: Int) -> Int {
-  x + 1
+  x
 }
 
 export run :: () -> Int {
@@ -754,7 +754,7 @@ fn usage_names_private_helpers_through_a_bridge() {
 a :: package {
 
 helper :: (x: Int) -> Int {
-  x + 1
+  x
 }
 
 export run :: () -> Int {
@@ -762,7 +762,7 @@ export run :: () -> Int {
 }
 
 call_helper :: test {
-  expect.eq(helper(1), 2)
+  expect.eq(helper(1), 1)
 }
 
 }
@@ -822,27 +822,27 @@ api Price :: struct {
   currency: Str
 }
 
-api Rounding :: enum {
+api Mode :: enum {
   Exact
   Up(Int)
 }
 
 export api bump :: (p: Price, step: Int) -> Price {
-  Price(amount: p.amount + step, currency: p.currency)
+  Price(amount: p.amount, currency: p.currency)
 }
 
-export api rank :: (r: Rounding) -> Int {
+export api rank :: (r: Mode) -> Int {
   match r {
-    Rounding.Exact => 0
-    Rounding.Up(n) => n
+    Mode.Exact => 0
+    Mode.Up(n) => n
   }
 }
 
 bumps_and_ranks :: test {
   p :: Price(amount: 1, currency: "IDR")
-  expect.eq(bump(p, 2).amount, 3)
-  expect.eq(rank(Rounding.Up(2)), 2)
-  expect.eq(rank(Rounding.Exact), 0)
+  expect.eq(bump(p, 2).amount, 1)
+  expect.eq(rank(Mode.Up(2)), 2)
+  expect.eq(rank(Mode.Exact), 0)
 }
 
 }
@@ -856,8 +856,8 @@ bumps_and_ranks :: test {
     for expected in [
         "a.NewPrice(int64(1), \"IDR\")",
         "a.Bump(p, int64(2)).Amount",
-        "a.Rank(a.RoundingUp(int64(2)))",
-        "a.Rank(a.RoundingExact)",
+        "a.Rank(a.ModeUp(int64(2)))",
+        "a.Rank(a.ModeExact)",
     ] {
         assert!(
             usage.contents.contains(expected),
@@ -933,7 +933,7 @@ money :: package {
   LIMIT :: 42
 
   export read :: () -> Int {
-    MAX_AMOUNT + LIMIT
+    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
 "#;
@@ -954,7 +954,7 @@ app :: package {
     );
     assert!(money.contains("var limit int64 = int64(42)"), "{money}");
     assert!(!money.contains("MAXAMOUNT"), "{money}");
-    assert!(money.contains("return (MaxAmount + limit)"), "{money}");
+    assert!(money.contains("if MaxAmount == limit {"), "{money}");
     let app = find(&files, "gen/app/app.go");
     assert!(app.contains("return m1.MaxAmount"), "{app}");
 }
@@ -973,8 +973,12 @@ keywords :: package {
   fn :: (mut: Int) -> Int { mut }
 
   export run :: (class: Int, self: Int) -> Int {
-    let :: class + self
-    S(let: let, class: class, static: let, self: self).let + fn(1)
+    let :: if class == self { class } else { self }
+    if S(let: let, class: class, static: let, self: self).let == fn(1) {
+      S(let: let, class: class, static: let, self: self).let
+    } else {
+      fn(1)
+    }
   }
 }
 "#;
@@ -984,7 +988,8 @@ keywords :: package {
         module.contains("func Lt_KeywordsRun(class int64, self_ int64) int64"),
         "{module}"
     );
-    assert!(module.contains("let := (class + self_)"), "{module}");
+    assert!(module.contains("if class == self_ {"), "{module}");
+    assert!(module.contains("NewS(let, class, let, self_)"), "{module}");
     assert!(module.contains("func fn(mut int64) int64"), "{module}");
     assert!(module.contains("Let:"), "{module}");
     assert!(module.contains("Self:"), "{module}");
@@ -997,27 +1002,27 @@ money :: package {
   MAX_AMOUNT :: 1_000_000
 
   export compute :: (max_amount: Int) -> Int {
-    before :: MAX_AMOUNT + max_amount
+    before :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
     max_amount :: 42
-    after :: MAX_AMOUNT + max_amount
-    before + after
+    after :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
+    if before == after { before } else { after }
   }
 
   export lambdas :: (xs: List<Int>) -> Int {
-    xs.fold(0, (acc, max_amount) => acc + MAX_AMOUNT + max_amount)
+    xs.fold(0, (acc, max_amount) => if acc == max_amount { acc } else { max_amount })
   }
 
   export loops :: (xs: List<Int>) -> Int {
     total := 0
     for max_amount in xs {
-      total = total + MAX_AMOUNT + max_amount
+      total = if max_amount == MAX_AMOUNT { max_amount } else { total }
     }
     total
   }
 
   export matches :: (value: Option<Int>) -> Int {
     match value {
-      Some(max_amount) => MAX_AMOUNT + max_amount
+      Some(max_amount) => if max_amount == MAX_AMOUNT { max_amount } else { 0 }
       None => 0
     }
   }
@@ -1033,15 +1038,14 @@ money :: package {
         module.contains("func Lt_MoneyCompute(maxAmount_ int64) int64"),
         "{module}"
     );
-    assert!(
-        module.contains("before := (maxAmount + maxAmount_)"),
-        "{module}"
-    );
+    assert!(module.contains("if maxAmount == maxAmount_ {"), "{module}");
+    assert!(module.contains("before := __if1"), "{module}");
     assert!(module.contains("maxAmount__2 := int64(42)"), "{module}");
     assert!(
-        module.contains("after := (maxAmount + maxAmount__2)"),
+        module.contains("if maxAmount == maxAmount__2 {"),
         "{module}"
     );
+    assert!(module.contains("after := __if2"), "{module}");
     assert!(
         module.contains("func(acc int64, maxAmount_ int64) int64"),
         "{module}"
@@ -1061,22 +1065,30 @@ self_pkg :: package {
   TYPE :: 6
 
   export from_param :: (self: Int, type: Int) -> Int {
-    SELF + TYPE + self + type
+    if SELF == TYPE {
+      if self == type { self } else { type }
+    } else {
+      SELF
+    }
   }
 
   export from_local :: () -> Int {
     self :: 7
     type :: 8
-    SELF + TYPE + self + type
+    if SELF == TYPE {
+      if self == type { self } else { type }
+    } else {
+      SELF
+    }
   }
 
   export lambdas :: (xs: List<Int>) -> Int {
-    xs.fold(0, (acc, self) => acc + SELF + self)
+    xs.fold(0, (acc, self) => if acc == SELF { self } else { SELF })
   }
 
   export matches :: (value: Option<Int>) -> Int {
     match value {
-      Some(self) => SELF + self
+      Some(self) => if self == SELF { self } else { SELF }
       None => 0
     }
   }
@@ -1091,7 +1103,9 @@ self_pkg :: package {
         "{module}"
     );
     assert!(
-        module.contains("return (((self_ + type_) + self__) + type__)"),
+        module.contains("if self_ == type_ {")
+            && module.contains("if self__ == type__ {")
+            && module.contains("return type__"),
         "{module}"
     );
     assert!(
@@ -1115,7 +1129,11 @@ suite :: package {
   SELF :: 1
 
   export combine :: (max_amount: Int, self: Int) -> Int {
-    MAX_AMOUNT + SELF + max_amount + self
+    if MAX_AMOUNT == SELF {
+      if max_amount == self { max_amount } else { self }
+    } else {
+      MAX_AMOUNT
+    }
   }
 
   uses_bindings :: test {
@@ -1123,7 +1141,11 @@ suite :: package {
     self :: 7
     expect.eq(
       combine(max_amount, self),
-      MAX_AMOUNT + SELF + max_amount + self,
+      if MAX_AMOUNT == SELF {
+        if max_amount == self { max_amount } else { self }
+      } else {
+        MAX_AMOUNT
+      },
     )
   }
 }
@@ -1146,9 +1168,7 @@ suite :: package {
         "{tests}"
     );
     assert!(
-        tests.contains("(maxAmount + self_)")
-            && tests.contains("maxAmount_")
-            && tests.contains("self__"),
+        tests.contains("if maxAmount == self_ {") && tests.contains("if maxAmount_ == self__ {"),
         "{tests}"
     );
 }
@@ -1161,16 +1181,16 @@ suite :: package {
   SELF :: 1
 
   export combine :: (max_amount: Int, self: Int) -> Int {
-    before :: MAX_AMOUNT + self
+    before :: if MAX_AMOUNT == self { MAX_AMOUNT } else { self }
     max_amount :: 42
     self :: 7
-    before + max_amount + SELF + self
+    if before == self { SELF } else { max_amount }
   }
 
   uses_bindings :: test {
     max_amount :: 5
     self :: 8
-    expect.eq(combine(max_amount, self), 1_000_000 + 8 + 42 + 1 + 7)
+    expect.eq(combine(max_amount, self), 42)
   }
 }
 "#;

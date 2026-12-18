@@ -30,7 +30,7 @@ the local fallback.
 Pin a version with `LT_VERSION`:
 
 ```sh
-LT_VERSION=v0.16.0 \
+LT_VERSION=v0.17.0 \
   curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
 ```
 

@@ -1,5 +1,5 @@
 title = "Canonical type-scoped stdlib calls"
 feature = "stdlib/canonical"
-why = "Every utility has one canonical path (str.len, list.map, option.unwrap); receiver sugar lowers to the same builtin."
+why = "Every utility has one canonical path (str.len, list.map, option.unwrap_or); receiver sugar lowers to the same builtin."
 try = "Rewrite one receiver call as a canonical call and compare the generated target output."
 docs = "/docs/stdlib"

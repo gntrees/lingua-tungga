@@ -289,6 +289,10 @@ pub enum Expr {
         raw: String,
         span: Span,
     },
+    Decimal {
+        raw: String,
+        span: Span,
+    },
     Str {
         value: String,
         span: Span,
@@ -379,6 +383,7 @@ impl Expr {
     pub fn span(&self) -> Span {
         match self {
             Expr::Int { span, .. }
+            | Expr::Decimal { span, .. }
             | Expr::Str { span, .. }
             | Expr::Bool { span, .. }
             | Expr::NoneLit { span }

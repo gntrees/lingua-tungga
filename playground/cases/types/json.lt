@@ -16,6 +16,7 @@ json_case :: package {
   describe :: (value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
+      Value.Decimal(d) => `decimal ${d}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
       Value.Array(items) => `array ${items.len()}`
@@ -24,9 +25,14 @@ json_case :: package {
     }
   }
 
-  numbers_are_integers :: test {
+  numbers_use_int_and_exact_decimal :: test {
     expect.eq(kind("1"), "int 1")
-    expect.eq(kind("1.0"), "non-integer numbers are not supported at offset 0")
+    expect.eq(kind("1.0"), "decimal 1.0")
+    expect.eq(kind("1.50e1"), "decimal 15.0")
+    expect.eq(kind("100000000000000000000"), "decimal 100000000000000000000")
+    expect.eq(compact("1.50"), "1.50")
+    expect.eq(compact("1e3"), "1000e0")
+    expect.eq(compact("100000000000000000000"), "100000000000000000000e0")
   }
 
   objects_keep_their_key_order_and_round_trip :: test {
@@ -35,5 +41,7 @@ json_case :: package {
 
   invalid_input_is_an_error_not_a_panic :: test {
     expect.eq(kind("{"), "expected a key at offset 1")
+    expect.eq(kind("1e999999999999"), "number is out of range at offset 0")
+    expect.eq(kind("1e"), "invalid number at offset 0")
   }
 }

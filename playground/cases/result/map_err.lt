@@ -1,6 +1,6 @@
 map_err :: package {
   export api bumped :: (value: Result<Int, Str>) -> Result<Int, Str> {
-    value.map((x) => x + 1)
+    value.map((x) => result.unwrap_or(x + 1, x))
   }
 
   export api annotated :: (value: Result<Int, Str>) -> Result<Int, Str> {

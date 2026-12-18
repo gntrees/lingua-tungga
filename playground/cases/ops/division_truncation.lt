@@ -1,5 +1,5 @@
 division_truncation :: package {
-  export api half :: (x: Int) -> Int {
+  export api half :: (x: Int) -> Result<Int, NumError> {
     x / 2
   }
 

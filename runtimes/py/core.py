@@ -108,6 +108,17 @@ def validate_any(value: Any, _seen: set[int] | None = None) -> None:
         for item in value:
             validate_any(item, _seen)
     elif is_dataclass(value):
+        if (
+            type(value).__name__ == "Decimal"
+            and hasattr(value, "coef")
+            and hasattr(value, "scale")
+        ):
+            coef = value.coef
+            scale = value.scale
+            ok_coef = isinstance(coef, int) and not isinstance(coef, bool) and -(1 << 127) <= coef <= (1 << 127) - 1
+            ok_scale = isinstance(scale, int) and not isinstance(scale, bool) and 0 <= scale <= 28
+            if not ok_coef or not ok_scale:
+                raise ValueError("invalid Decimal")
         for field in fields(value):
             validate_any(getattr(value, field.name), _seen)
 

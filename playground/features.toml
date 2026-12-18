@@ -10,7 +10,7 @@
 [[feature]]
 id = "types/int"
 group = "basic"
-title = "Int is i64 with wrapping"
+title = "Int is i64 with checked Result arithmetic"
 spec = "#5.1"
 
 [[feature]]
@@ -40,19 +40,19 @@ spec = "#5.4a"
 [[feature]]
 id = "ops/arithmetic"
 group = "basic"
-title = "Int arithmetic adds, subtracts, and multiplies"
+title = "Checked Int arithmetic returns Result"
 spec = "#8"
 
 [[feature]]
 id = "ops/division"
 group = "basic"
-title = "Int division truncates toward zero"
+title = "Checked Int division truncates toward zero"
 spec = "#8"
 
 [[feature]]
 id = "ops/remainder"
 group = "basic"
-title = "Remainder sign follows the dividend"
+title = "Checked remainder sign follows the dividend"
 spec = "#8"
 
 [[feature]]
@@ -214,7 +214,7 @@ spec = "#17"
 [[feature]]
 id = "option/unwrap"
 group = "basic"
-title = "unwrap and unwrap_or"
+title = "Safe Option and Result access without unwrap"
 spec = "#17"
 
 [[feature]]
@@ -298,7 +298,7 @@ spec = "#5.2"
 [[feature]]
 id = "types/json"
 group = "advanced"
-title = "JSON parses into Value"
+title = "JSON parses into Int and exact Decimal Value"
 spec = "#5.2"
 
 [[feature]]

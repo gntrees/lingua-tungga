@@ -289,6 +289,41 @@ func main() {
 }
 
 #[test]
+fn api_manifest_uses_emitted_c_names_for_prelude_enums() {
+    let dir = temp_dir("prelude-c");
+    let entry = dir.join("prelude.lt");
+    std::fs::write(
+        &entry,
+        r#"prelude_c :: package {
+  api keep_num_error :: (e: NumError) -> NumError { e }
+  api keep_rounding :: (r: Rounding) -> Rounding { r }
+}
+"#,
+    )
+    .unwrap();
+    let output = Command::new(bin())
+        .arg("api")
+        .arg("--target")
+        .arg("c")
+        .arg(&entry)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let items = value["packages"][0]["items"].as_array().unwrap();
+    let mut seen = std::collections::HashMap::new();
+    for item in items {
+        seen.insert(item["name"].as_str().unwrap().to_string(), item.clone());
+    }
+    let num_error = &seen["prelude_c_keep_num_error"];
+    assert_eq!(num_error["params"][0]["type"], "Lt_value_NumError");
+    assert_eq!(num_error["ret"], "Lt_value_NumError");
+    let rounding = &seen["prelude_c_keep_rounding"];
+    assert_eq!(rounding["params"][0]["type"], "Lt_value_Rounding");
+    assert_eq!(rounding["ret"], "Lt_value_Rounding");
+}
+
+#[test]
 fn api_manifest_matches_the_emitted_c_header_and_consumer() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let entry = root.join("tests/surface/shop.lt");
@@ -418,7 +453,10 @@ fn rust_plain_api_lowering_compiles() {
   api has :: (x: Option<Int>) -> Bool { x.is_some() }
   api next :: (x: Option<Int>) -> Option<Int> {
     y :: x?
-    Some(y + 1)
+    match y + 1 {
+      Ok(n) => Some(n)
+      Err(_) => None
+    }
   }
 }
 "#,
@@ -448,7 +486,7 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
     let entry = dir.join("only.lt");
     std::fs::write(
         &entry,
-        "only_fn :: package {\n  api add :: (a: Int, b: Int) -> Int { a + b }\n}\n",
+        "only_fn :: package {\n  api add :: (a: Int, b: Int) -> Int {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");

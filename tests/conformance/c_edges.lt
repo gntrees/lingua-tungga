@@ -1,6 +1,6 @@
 c_edges :: package {
   export make_adder :: (n: Int) -> (Int) -> Int {
-    (x) => x + n
+    (x) => result.unwrap_or(x + n, 0)
   }
 
   log :: (x: Int) {
@@ -26,7 +26,7 @@ c_edges :: package {
 
   short_circuit_skips_unwrap :: test {
     none: Option<Int> :: None
-    expect.eq(none.is_some() && none.unwrap() > 0, false)
+    expect.eq(none.is_some() && option.unwrap_or(none, 0) > 0, false)
   }
 
   dict_of_strings_literal :: test {
@@ -37,9 +37,9 @@ c_edges :: package {
   while_condition_is_re_evaluated :: test {
     x: Option<Int> := Some(3)
     n := 0
-    while x.unwrap() > 0 {
-      x = x.map((v) => v - 1)
-      n = n + 1
+    while option.unwrap_or(x, 0) > 0 {
+      x = x.map((v) => result.unwrap_or(v - 1, 0))
+      n = result.unwrap_or(n + 1, n)
     }
     expect.eq(n, 3)
   }

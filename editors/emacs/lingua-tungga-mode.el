@@ -85,6 +85,7 @@
      :feature 'constant
      '((boolean) @font-lock-constant-face
        (none) @font-lock-constant-face
+       (decimal) @font-lock-number-face
        (integer) @font-lock-number-face)
 
      :language 'lingua-tungga

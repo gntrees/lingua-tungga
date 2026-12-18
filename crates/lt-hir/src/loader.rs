@@ -169,9 +169,26 @@ value :: package {
     Null
     Bool(Bool)
     Int(Int)
+    Decimal(Decimal)
     Str(Str)
     Array(List<Value>)
     Object(Dict<Value>)
+  }
+
+  export NumError :: enum {
+    DivisionByZero
+    Overflow
+    ScaleOverflow
+    NonTerminating
+    InvalidScale
+  }
+
+  export Rounding :: enum {
+    HalfEven
+    HalfUp
+    Trunc
+    Floor
+    Ceil
   }
 }
 ";
@@ -272,7 +289,7 @@ pub fn load_with_dependencies(
     // Pseudo-package names are reserved for the stdlib namespaces.
     const PSEUDO_PACKAGES: &[&str] = &[
         "str", "list", "map", "dict", "set", "array", "option", "result", "display", "ord", "json",
-        "expect", "bytes",
+        "expect", "bytes", "int", "decimal", "eq",
     ];
     for module in &state.modules {
         if PSEUDO_PACKAGES.contains(&module.name.as_str()) {

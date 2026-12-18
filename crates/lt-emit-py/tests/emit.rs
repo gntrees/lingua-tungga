@@ -70,7 +70,7 @@ export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Int {
+export older :: (u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -112,7 +112,7 @@ fn emits_a_python_package() {
     assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_User:"));
     assert!(module.contains("    name: str\n"));
     assert!(module.contains("def _lt_user_greet(u: _lt_user_User) -> str:"));
-    assert!(module.contains("lt.iadd(u.age, 1)"));
+    assert!(module.contains("_lt.int_add(u.age, 1)"));
     assert!(module.contains("def to_display(self) -> str:"));
     assert!(module.contains("if not __matched") && module.contains("== \"Member\":"));
 }
@@ -164,7 +164,7 @@ main :: package {
 
 go :: (value: Option<Int>) -> Option<Int> {
   inner :: value?
-  Some(inner + 1)
+  Some(inner)
 }
 
 parse :: (text: Str) -> Result<Int, Str> {
@@ -185,10 +185,12 @@ run :: () -> Result<Int, Str> {
     let main = find(&files, "gen/main.py");
     assert!(main.contains("if __try1.tag == \"none\":"), "{main}");
     // `Option` carries no error payload, so the early return is the shared
-    // empty value; a `Result` returns the whole variant.
+    // empty value; a `Result` reconstructs `Err` so mypy sees the enclosing
+    // result's Ok type.
     assert!(main.contains("return _lt.None_()"), "{main}");
+    assert!(!main.contains("return __try"), "{main}");
     assert_eq!(
-        main.matches("return __try").count(),
+        main.matches("return _lt.Err(__try").count(),
         1,
         "only a Result early-return carries its payload: {main}"
     );
@@ -201,7 +203,7 @@ fn tests_are_emitted_to_pytest_files() {
     let src = r#"
 suite :: package {
 
-export add :: (a: Int, b: Int) -> Int { a + b }
+export add :: (a: Int, b: Int) -> Result<Int, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
@@ -215,9 +217,10 @@ adds :: test {
     assert!(tests.contains("import gen.suite as m0"), "{tests}");
     assert!(tests.contains("def test_adds() -> None:"), "{tests}");
     assert!(
-        tests.contains("_lt.expect_equal(m0._lt_suite_add(1, 2), 3)"),
+        tests.contains("__match1 = m0._lt_suite_add(1, 2)"),
         "{tests}"
     );
+    assert!(tests.contains("_lt.expect_equal(__exp_ok1, 3)"), "{tests}");
 
     // `emit_package` alone never emits tests.
     let library = emit(&[("suite.lt", src)], "suite.lt", false);
@@ -389,14 +392,14 @@ BAR: Int :: 2
 
 export MAX_AMOUNT :: 1
 
-export fns :: () -> Int { foo() + BAR + MAX_AMOUNT }
+export fns :: () -> Int { if foo() == BAR { BAR } else { MAX_AMOUNT } }
 
-export params :: (_x: Int, x: Int) -> Int { _x + x }
+export params :: (_x: Int, x: Int) -> Int { if _x == x { _x } else { x } }
 
 export fields :: () -> Int {
   f :: F(_z: 1, z: 2)
   _local :: 3
-  f._z + f.z + _local
+  if f._z == f.z { f._z } else { _local }
 }
 
 }
@@ -420,6 +423,7 @@ export fields :: () -> Int {
 }
 
 #[test]
+#[should_panic(expected = "not exhaustive")]
 fn a_guarded_irrefutable_struct_arm_keeps_the_fallback() {
     let src = r#"
 a :: package {
@@ -437,16 +441,7 @@ export run :: (p: P) -> Int {
 
 }
 "#;
-    let files = emit(&[("a.lt", src)], "a.lt", false);
-    let module = find(&files, "gen/a.py");
-    assert!(
-        module.contains("    if not __matched"),
-        "the guarded arm must not swallow the fallback: {module}"
-    );
-    assert!(
-        module.contains("        raise AssertionError(\"unreachable\")"),
-        "an unmatched guarded arm must raise: {module}"
-    );
+    let _ = emit(&[("a.lt", src)], "a.lt", false);
 }
 
 #[test]
@@ -524,7 +519,7 @@ fn upper_snake_bindings_keep_uppercase_and_references_agree() {
         &[
             (
                 "money.lt",
-                "money :: package {\n  export MAX_AMOUNT :: 1_000_000\n  LIMIT :: 42\n\n  export read :: () -> Int {\n    MAX_AMOUNT + LIMIT\n  }\n}\n",
+                "money :: package {\n  export MAX_AMOUNT :: 1_000_000\n  LIMIT :: 42\n\n  export read :: () -> Int {\n    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }\n  }\n}\n",
             ),
             (
                 "app.lt",
@@ -539,7 +534,7 @@ fn upper_snake_bindings_keep_uppercase_and_references_agree() {
     assert!(money.contains("_LIMIT = 42"), "{money}");
     assert!(!money.contains("max_amount"), "{money}");
     assert!(
-        money.contains("return _lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT)"),
+        money.contains("if (_lt_money_MAX_AMOUNT == _LIMIT):"),
         "{money}"
     );
     let app = find(&files, "gen/app.py");
@@ -560,8 +555,12 @@ keywords :: package {
 
   export run :: (as: Int, class: Int, self: Int) -> Int {
     let :: 1
-    class :: self + as
-    S(as: as, class: class, self: class).self + let
+    class :: if self == as { self } else { as }
+    if S(as: as, class: class, self: class).self == let {
+      S(as: as, class: class, self: class).self
+    } else {
+      let
+    }
   }
 }
 "#;
@@ -576,7 +575,7 @@ keywords :: package {
         "{module}"
     );
     assert!(
-        module.contains("class__2: int = _lt.iadd(self_, as_)"),
+        module.contains("if (self_ == as_):") && module.contains("class__2: int = __if1"),
         "{module}"
     );
     assert!(

@@ -1,14 +1,14 @@
 stdlib_canonical_case :: package {
   export api summarize :: (xs: List<Int>, label: Str) -> Str {
-    mapped :: list.map(xs, (x) => x + 1)
+    mapped :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
     text_len :: str.len(label)
     empty_map: Map<Str, Int> :: map.empty()
     lookup_map :: map.insert(empty_map, label, text_len)
     ordered: Dict<Int> :: ["n": list.len(mapped)]
     item_count :: set.len(set.insert(set.empty(), 4))
-    maybe :: option.map(Some(text_len), (x) => x * 2)
+    maybe :: option.map(Some(text_len), (x) => result.unwrap_or(x * 2, 0))
     ok: Result<Int, Str> :: Ok(3)
-    mapped_result :: result.unwrap_or(result.map(ok, (x) => x + 1), 0)
+    mapped_result :: result.unwrap_or(result.map(ok, (x) => result.unwrap_or(x + 1, 0)), 0)
     fixed: Int[2] :: [4, 5]
     last :: option.unwrap_or(array.get(fixed, 1), 0)
     joined :: list.join(list.map(mapped, (x) => display.to_string(x)), ",")

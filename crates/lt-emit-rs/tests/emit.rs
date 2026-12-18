@@ -39,7 +39,7 @@ money :: package {
   LIMIT :: 42
 
   export read :: () -> Int {
-    MAX_AMOUNT + LIMIT
+    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
 "#;
@@ -54,7 +54,7 @@ money :: package {
         "{generated}"
     );
     assert!(
-        generated.contains("(bind_MAX_AMOUNT()).wrapping_add(bind_LIMIT())"),
+        generated.contains("if (bind_MAX_AMOUNT() == bind_LIMIT())"),
         "{generated}"
     );
     assert!(!generated.contains("max_amount"), "{generated}");
@@ -73,7 +73,7 @@ keywords :: package {
   fn :: (mut: Int) -> Int { mut }
 
   export run :: (let: Int, self: Int) -> Int {
-    let :: let + self
+    let :: if let == self { let } else { self }
     S(let: let, self: self, static: let).let
   }
 }

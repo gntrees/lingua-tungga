@@ -13,7 +13,7 @@ destructuring_case :: package {
     label: Str
   }
 
-  export api sum_coords :: (horizontal: Int, vertical: Int) -> Int {
+  export api sum_coords :: (horizontal: Int, vertical: Int) -> Result<Int, NumError> {
     p :: Point(x: horizontal, y: vertical)
     Point { x, py :: y } :: p
     x + py

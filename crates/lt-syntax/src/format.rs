@@ -301,6 +301,7 @@ fn collect_expr(expr: &Expr, out: &mut Vec<Container>) {
         }
         Expr::Unary { value, .. } => collect_expr(value, out),
         Expr::Int { .. }
+        | Expr::Decimal { .. }
         | Expr::Str { .. }
         | Expr::Bool { .. }
         | Expr::NoneLit { .. }
@@ -894,7 +895,7 @@ impl Formatter<'_> {
 
     fn expr(&self, value: &Expr, indent: usize) -> String {
         match value {
-            Expr::Int { raw, .. } => raw.clone(),
+            Expr::Int { raw, .. } | Expr::Decimal { raw, .. } => raw.clone(),
             Expr::Str { value, .. } => format!("\"{}\"", escape_string(value)),
             Expr::Bool { value, .. } => value.to_string(),
             Expr::NoneLit { .. } => "None".to_string(),
@@ -1244,6 +1245,7 @@ fn precedence(expr: &Expr) -> u8 {
             BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
         },
         Expr::Unary { .. } => 7,
+        Expr::Int { .. } | Expr::Decimal { .. } => 8,
         Expr::If { .. } | Expr::Match { .. } | Expr::Lambda { .. } => 0,
         _ => 8,
     }

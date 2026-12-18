@@ -7,15 +7,15 @@ function_values :: package {
     Off
   }
 
-  export apply<T> :: (f: (T) -> T, x: T) -> T {
+  export apply<T> :: (f: (T) -> Result<T, NumError>, x: T) -> Result<T, NumError> {
     f(x)
   }
 
-  export inc :: (v: Int) -> Int {
+  export inc :: (v: Int) -> Result<Int, NumError> {
     v + 1
   }
 
-  hidden :: (v: Int) -> Int {
+  hidden :: (v: Int) -> Result<Int, NumError> {
     v + 5
   }
 
