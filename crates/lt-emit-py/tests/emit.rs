@@ -70,7 +70,7 @@ export fn greet(u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Int {
+export fn older(u: User) -> Result<Int, NumError> {
   u.age + 1
 }
 
@@ -112,7 +112,7 @@ fn emits_a_python_package() {
     assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_User:"));
     assert!(module.contains("    name: str\n"));
     assert!(module.contains("def _lt_user_greet(u: _lt_user_User) -> str:"));
-    assert!(module.contains("lt.iadd(u.age, 1)"));
+    assert!(module.contains("_lt.int_add(u.age, 1)"));
     assert!(module.contains("def to_display(self) -> str:"));
     assert!(module.contains("if not __matched") && module.contains("== \"Member\":"));
 }
@@ -164,7 +164,7 @@ package main {
 
 fn go(value: Option<Int>) -> Option<Int> {
   let inner = value?
-  Some(inner + 1)
+  Some(inner)
 }
 
 fn parse(text: Str) -> Result<Int, Str> {
@@ -201,7 +201,7 @@ fn tests_are_emitted_to_pytest_files() {
     let src = r#"
 package suite {
 
-export fn add(a: Int, b: Int) -> Int { a + b }
+export fn add(a: Int, b: Int) -> Result<Int, NumError> { a + b }
 
 test "adds" {
   expect.eq(add(1, 2), 3)
@@ -215,9 +215,10 @@ test "adds" {
     assert!(tests.contains("import gen.suite as m0"), "{tests}");
     assert!(tests.contains("def test_adds() -> None:"), "{tests}");
     assert!(
-        tests.contains("_lt.expect_equal(m0._lt_suite_add(1, 2), 3)"),
+        tests.contains("__match1 = m0._lt_suite_add(1, 2)"),
         "{tests}"
     );
+    assert!(tests.contains("_lt.expect_equal(__exp_ok1, 3)"), "{tests}");
 
     // `emit_package` alone never emits tests.
     let library = emit(&[("suite.lt", src)], "suite.lt", false);
@@ -391,15 +392,15 @@ let _bar: Int = 1
 
 let bar: Int = 2
 
-export fn fns() -> Int { _foo() + foo() }
+export fn fns() -> Int { if _foo() == foo() { _foo() } else { foo() } }
 
-export fn binds() -> Int { _bar + bar }
+export fn binds() -> Int { if _bar == bar { _bar } else { bar } }
 
-export fn params(_x: Int, x: Int) -> Int { _x + x }
+export fn params(_x: Int, x: Int) -> Int { if _x == x { _x } else { x } }
 
 export fn fields() -> Int {
   let f = F(_z: 1, z: 2)
-  f._z + f.z
+  if f._z == f.z { f._z } else { f.z }
 }
 
 }
