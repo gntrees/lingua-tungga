@@ -47,6 +47,36 @@ package decimal_cases {
     decimal.round(int.add(9223372036854775807, 1)?, int.div(1, 0)?, Rounding.HalfEven)
   }
 
+  export fn choose_a(c: Bool) -> Decimal {
+    if c { 1 } else { 2.5 }
+  }
+
+  export fn choose_b(c: Bool) -> Decimal {
+    if c { 2.5 } else { 1 }
+  }
+
+  export fn choose_c(c: Bool) -> Decimal {
+    if c { 1 } else { 2 }
+  }
+
+  export fn min_dec() -> Decimal {
+    -17014118346046923173168730371588410572.8
+  }
+
+  export fn mixed_list() -> List<Decimal> {
+    let xs = [1, 2.5]
+    xs
+  }
+
+  export fn mixed_dict() -> Decimal {
+    let d = ["a": 1, "b": 2.5]
+    option.unwrap_or(d.get("b"), 0.0)
+  }
+
+  export fn display_dec() -> Str {
+    `${1.50}`
+  }
+
   export fn parsed(s: Str) -> Option<Decimal> {
     str.parse_decimal(s)
   }
@@ -105,6 +135,24 @@ package decimal_cases {
     expect.eq(ord.cmp(2.5, 10), Ordering.Less)
     expect.eq(ord.cmp(10, 2.5), Ordering.Greater)
     expect.eq(ord.cmp(2, 2.0), Ordering.Equal)
+  }
+
+  test "branch widening, display, and i128 minimum" {
+    expect.eq(choose_a(true), 1.0)
+    expect.eq(choose_a(false), 2.5)
+    expect.eq(choose_b(true), 2.5)
+    expect.eq(choose_b(false), 1.0)
+    expect.eq(choose_c(false), 2.0)
+    let xs = mixed_list()
+    expect.eq(xs.get(0), Some(1.0))
+    expect.eq(xs.get(1), Some(2.5))
+    expect.eq(mixed_dict(), 2.5)
+    expect.eq(display.to_string(1.50), "1.50")
+    expect.eq(display_dec(), "1.50")
+    expect.eq(
+      display.to_string(min_dec()),
+      "-17014118346046923173168730371588410572.8"
+    )
   }
 
   test "parse and json" {

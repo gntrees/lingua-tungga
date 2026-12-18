@@ -1,8 +1,8 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-18T08:54:59Z",
+  "generated_at": "2026-12-18T09:56:59Z",
   "git": {
-    "commit": "78a3ffe",
+    "commit": "96719bc",
     "dirty": true
   },
   "tools": {
@@ -17,36 +17,36 @@
       "suite": "vitest",
       "cases": 89,
       "passed": 89,
-      "conformance": 157,
-      "conformance_passed": 157
+      "conformance": 159,
+      "conformance_passed": 159
     },
     "py": {
       "suite": "pytest+mypy",
       "cases": 89,
       "passed": 89,
-      "conformance": 157,
-      "conformance_passed": 157
+      "conformance": 159,
+      "conformance_passed": 159
     },
     "go": {
       "suite": "go test+vet",
       "cases": 89,
       "passed": 89,
-      "conformance": 157,
-      "conformance_passed": 157
+      "conformance": 159,
+      "conformance_passed": 159
     },
     "c": {
       "suite": "cc+run usage",
       "cases": 89,
       "passed": 89,
-      "conformance": 157,
-      "conformance_passed": 157
+      "conformance": 159,
+      "conformance_passed": 159
     },
     "rs": {
       "suite": "cargo run --example",
       "cases": 89,
       "passed": 89,
-      "conformance": 157,
-      "conformance_passed": 157
+      "conformance": 159,
+      "conformance_passed": 159
     }
   },
   "case_targets": [
