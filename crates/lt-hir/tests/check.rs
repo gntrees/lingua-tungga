@@ -2229,3 +2229,24 @@ fn bytes_misuse_and_json_are_rejected() {
         "comparison needs both sides",
     );
 }
+
+#[test]
+fn decimal_literals_and_primitive_type() {
+    let files = one(
+        "dec",
+        r#"
+export fn rate() -> Decimal {
+  1_000.50
+}
+
+export fn total() -> Decimal {
+  let d: Decimal = 0.000
+  d
+}
+"#,
+    );
+    assert_ok(&files, "dec.lt");
+
+    let bad = one("bad_dec_scale", "export fn f() -> Decimal { 1.00000000000000000000000000001 }");
+    assert_has(&bad, "bad_dec_scale.lt", "more than 28 fractional digits");
+}

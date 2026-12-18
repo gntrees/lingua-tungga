@@ -1135,6 +1135,7 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
     match ty {
         Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
         Ty::Int => "i".to_string(),
+        Ty::Decimal => "dec".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
         Ty::Bytes => "by".to_string(),
@@ -1233,6 +1234,14 @@ fn api_type(
             "go" => "int64",
             "c" => "int64_t",
             _ => "i64",
+        }
+        .to_string(),
+        Ty::Decimal => match target {
+            "ts" => "lt.Decimal",
+            "py" => "_lt.Decimal",
+            "go" => "lt.Decimal",
+            "c" => "lt_decimal",
+            _ => "lt::Decimal",
         }
         .to_string(),
         Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),

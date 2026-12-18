@@ -887,6 +887,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Str
             | Ty::Unit
@@ -1062,6 +1063,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64".to_string(),
+            Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Bytes => "[]byte".to_string(),
@@ -1141,6 +1143,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
@@ -1461,6 +1464,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str => true,
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1523,6 +1527,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -2291,6 +2296,10 @@ impl<'a> Emitter<'a> {
                 // Explicit conversion: an untyped constant would infer `int`
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
+            },
+            IrExpr::Decimal(_value) => Frag {
+                prelude: Vec::new(),
+                code: "lt.Decimal{}".to_string(),
             },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
@@ -3460,7 +3469,11 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
                 IrLambdaBody::Block(block) => block_reads_name(block, name),
             }
         }
-        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::EmptyCollection { .. } => false,
+        IrExpr::Int(_)
+        | IrExpr::Decimal(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_)
+        | IrExpr::EmptyCollection { .. } => false,
     }
 }
 
@@ -3483,7 +3496,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
             params.iter().any(unresolved_ty) || unresolved_ty(ret)
         }
         Ty::Named(_, args) => args.iter().any(unresolved_ty),
-        Ty::Handle(_) | Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
+        Ty::Handle(_) | Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
     }
 }
 

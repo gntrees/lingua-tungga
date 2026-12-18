@@ -280,7 +280,7 @@ impl<'a> Ctx<'a> {
                 };
                 format!("{head} {{ {body} }}\n")
             }
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
+            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
                 self.primitive_meta(ty, kind, ctype, name)
             }
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
@@ -921,6 +921,7 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match &ty {
             Ty::Int => "int64_t".to_string(),
+            Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),
             Ty::Bytes => "lt_bytes".to_string(),

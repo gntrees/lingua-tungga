@@ -11,7 +11,8 @@ use crate::program::{
     StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, mentions_any_generic, substitute, Refs, Subst, Ty, TypeName, TypeTable,
+    contains_function, mentions_any_generic, parse_decimal_literal, substitute, Refs, Subst, Ty,
+    TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -231,7 +232,7 @@ impl ApiCheck<'_, '_> {
 
     fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit | Ty::Error => {}
+            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit | Ty::Error => {}
             Ty::Handle(_) => {}
             Ty::Array(inner, _) => self.check(inner, span, where_),
             Ty::Result(ok, err) => {
@@ -1135,6 +1136,7 @@ fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
+        "Decimal" => Some(Ty::Decimal),
         "Bool" => Some(Ty::Bool),
         "Str" => Some(Ty::Str),
         "Bytes" => Some(Ty::Bytes),
@@ -1736,6 +1738,7 @@ impl IdentScan {
             }
             ast::Expr::Unary { value, .. } => self.expr(value),
             ast::Expr::Int { .. }
+            | ast::Expr::Decimal { .. }
             | ast::Expr::Str { .. }
             | ast::Expr::Bool { .. }
             | ast::Expr::NoneLit { .. } => {}
@@ -2161,6 +2164,7 @@ impl<'a> Checker<'a> {
                 true
             }
             (Ty::Int, Ty::Int)
+            | (Ty::Decimal, Ty::Decimal)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Str, Ty::Str)
             | (Ty::Bytes, Ty::Bytes)
@@ -2842,6 +2846,12 @@ impl<'a> Checker<'a> {
     fn check_expr_shallow(&mut self, expr: &ast::Expr, expected: Option<&Ty>) -> Ty {
         match expr {
             ast::Expr::Int { .. } => Ty::Int,
+            ast::Expr::Decimal { raw, span } => {
+                if let Err(message) = parse_decimal_literal(raw) {
+                    self.diag(*span, message);
+                }
+                Ty::Decimal
+            }
             ast::Expr::Str { .. } => Ty::Str,
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {

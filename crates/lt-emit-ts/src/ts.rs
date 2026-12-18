@@ -615,6 +615,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
@@ -652,6 +653,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "bigint".to_string(),
+            Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str => "string".to_string(),
             Ty::Bytes => "Uint8Array".to_string(),
@@ -842,6 +844,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Str
             | Ty::Unit
@@ -1262,6 +1265,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str => true,
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1322,6 +1326,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.validateStr({expr});")),
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1882,6 +1887,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(value) => Frag {
                 prelude: Vec::new(),
                 code: format!("{value}n"),
+            },
+            IrExpr::Decimal(value) => Frag {
+                prelude: Vec::new(),
+                code: format!("new lt.Decimal({}n, {})", value.coef, value.scale),
             },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {

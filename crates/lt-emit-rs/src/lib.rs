@@ -507,6 +507,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Handle(_) => "*mut core::ffi::c_void".to_string(),
             Ty::Int => "i64".to_string(),
+            Ty::Decimal => "crate::lt::Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "String".to_string(),
             Ty::Bytes => "Vec<u8>".to_string(),
@@ -729,6 +730,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str => true,
             Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1285,6 +1287,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
+            IrExpr::Decimal(_) => Ty::Decimal,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
@@ -1297,6 +1300,9 @@ impl<'a> Emitter<'a> {
     fn expr(&mut self, expr: &IrExpr) -> String {
         match expr {
             IrExpr::Int(value) => int_literal(*value),
+            IrExpr::Decimal(value) => {
+                format!("crate::lt::Decimal::new({}i128, {})", value.coef, value.scale)
+            }
             IrExpr::Str(value) => format!("String::from({})", rust_string(value)),
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
@@ -2435,6 +2441,7 @@ fn walk_expr(
             IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
         },
         IrExpr::Int(_)
+        | IrExpr::Decimal(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
@@ -2500,6 +2507,7 @@ fn is_void_expr(expr: &IrExpr) -> bool {
 fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
         IrExpr::Int(_) => Ty::Int,
+        IrExpr::Decimal(_) => Ty::Decimal,
         IrExpr::Str(_) => Ty::Str,
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,

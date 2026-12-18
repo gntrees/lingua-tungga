@@ -9,6 +9,7 @@ use crate::*;
 pub struct Domains {
     pub str_: bool,
     pub bytes: bool,
+    pub decimal: bool,
     pub list: bool,
     pub map: bool,
     pub dict: bool,
@@ -66,6 +67,7 @@ fn visit_ty(ty: &Ty, d: &mut Domains) {
     match ty {
         Ty::Str => d.str_ = true,
         Ty::Bytes => d.bytes = true,
+        Ty::Decimal => d.decimal = true,
         Ty::List(inner) => {
             d.list = true;
             visit_ty(inner, d);
@@ -142,6 +144,7 @@ fn visit_stmt(stmt: &IrStmt, d: &mut Domains) {
 
 fn visit_expr(expr: &IrExpr, d: &mut Domains) {
     match expr {
+        IrExpr::Decimal(_) => d.decimal = true,
         IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
         IrExpr::List { items, ty } => {
             visit_ty(ty, d);

@@ -427,6 +427,10 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
+            IrExpr::Decimal(value) => Frag::plain(format!(
+                "lt_decimal_literal(\"{}\", {})",
+                value.coef, value.scale
+            )),
             IrExpr::Str(value) => Frag::plain(c_string(value)),
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
@@ -2928,6 +2932,7 @@ impl<'a> Ctx<'a> {
             Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
             Ty::Bytes
             | Ty::Int
+            | Ty::Decimal
             | Ty::Bool
             | Ty::Unit
             | Ty::Fn(_, _)
@@ -3241,7 +3246,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
                 out.insert(name.clone());
             }
         }
-        IrExpr::BindingRef { .. } | IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::BindingRef { .. } | IrExpr::Int(_) | IrExpr::Decimal(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_free(item, bound, out);

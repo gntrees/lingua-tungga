@@ -4,7 +4,7 @@
 //! its final type; resolution decisions (which struct, which function, which
 //! enum variant) are already made, so an emitter only has to render.
 
-use lt_hir::{ModuleId, Ty, TypeName};
+use lt_hir::{DecimalLit, ModuleId, Ty, TypeName};
 
 #[derive(Debug, Clone)]
 pub struct IrProgram {
@@ -155,6 +155,7 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum IrExpr {
     Int(i64),
+    Decimal(DecimalLit),
     Str(String),
     Bool(bool),
     List {

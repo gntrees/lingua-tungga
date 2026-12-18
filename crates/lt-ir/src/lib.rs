@@ -86,7 +86,7 @@ fn rewrite_expr(expr: &mut IrExpr) {
         return;
     }
     match expr {
-        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::Int(_) | IrExpr::Decimal(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 rewrite_expr(item);

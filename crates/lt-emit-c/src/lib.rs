@@ -395,6 +395,7 @@ impl<'a> Ctx<'a> {
         match &ty {
             Ty::Handle(_) => "void *".to_string(),
             Ty::Int => "int64_t".to_string(),
+            Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
@@ -513,6 +514,7 @@ impl<'a> Ctx<'a> {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
+            Ty::Decimal => "dec".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
             Ty::Bytes => "by".to_string(),
@@ -812,6 +814,7 @@ impl<'a> Ctx<'a> {
     pub(crate) fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
+            IrExpr::Decimal(_) => Ty::Decimal,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),

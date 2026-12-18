@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
-    builtin_enum, types::substitute, BindingInfo, EnumInfo, FnInfo, ModuleId, Program, StructInfo,
-    Ty, TypeName, TypeTable,
+    builtin_enum, parse_decimal_literal, types::substitute, BindingInfo, EnumInfo, FnInfo,
+    ModuleId, Program, StructInfo, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -1182,6 +1182,13 @@ impl<'a> Lowerer<'a> {
                 Err(_) => {
                     self.diag(*span, "integer literal does not fit in `Int` (i64)");
                     IrExpr::Int(0)
+                }
+            },
+            ast::Expr::Decimal { raw, span } => match parse_decimal_literal(raw) {
+                Ok(value) => IrExpr::Decimal(value),
+                Err(message) => {
+                    self.diag(*span, message);
+                    IrExpr::Decimal(lt_hir::DecimalLit { coef: 0, scale: 0 })
                 }
             },
             ast::Expr::Str { value, .. } => IrExpr::Str(value.clone()),

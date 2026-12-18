@@ -21,7 +21,7 @@ pub use program::{
     builtin_enum, BindingInfo, DeclKind, Dependency, DependencyId, EnumInfo, FieldInfo, FnInfo,
     ImportInfo, ImportItemInfo, Module, ModuleId, Program, StructInfo, TestInfo, VariantInfo,
 };
-pub use types::{Refs, Ty, TypeName, TypeTable};
+pub use types::{parse_decimal_literal, DecimalLit, Refs, Ty, TypeName, TypeTable};
 
 /// A diagnostic together with the file it belongs to.
 #[derive(Debug, Clone)]
