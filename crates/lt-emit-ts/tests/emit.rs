@@ -761,8 +761,5 @@ keywords :: package {
         module.contains("function _class$(let$: bigint): bigint"),
         "{module}"
     );
-    assert!(
-        module.contains("const let$_2: bigint = let$;"),
-        "{module}"
-    );
+    assert!(module.contains("const let$_2: bigint = let$;"), "{module}");
 }

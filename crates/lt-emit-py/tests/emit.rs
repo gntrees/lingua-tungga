@@ -575,8 +575,7 @@ keywords :: package {
         "{module}"
     );
     assert!(
-        module.contains("if (self_ == as_):")
-            && module.contains("class__2: int = __if1"),
+        module.contains("if (self_ == as_):") && module.contains("class__2: int = __if1"),
         "{module}"
     );
     assert!(

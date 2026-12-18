@@ -1041,7 +1041,10 @@ money :: package {
     assert!(module.contains("if maxAmount == maxAmount_ {"), "{module}");
     assert!(module.contains("before := __if1"), "{module}");
     assert!(module.contains("maxAmount__2 := int64(42)"), "{module}");
-    assert!(module.contains("if maxAmount == maxAmount__2 {"), "{module}");
+    assert!(
+        module.contains("if maxAmount == maxAmount__2 {"),
+        "{module}"
+    );
     assert!(module.contains("after := __if2"), "{module}");
     assert!(
         module.contains("func(acc int64, maxAmount_ int64) int64"),
@@ -1165,8 +1168,7 @@ suite :: package {
         "{tests}"
     );
     assert!(
-        tests.contains("if maxAmount == self_ {")
-            && tests.contains("if maxAmount_ == self__ {"),
+        tests.contains("if maxAmount == self_ {") && tests.contains("if maxAmount_ == self__ {"),
         "{tests}"
     );
 }
