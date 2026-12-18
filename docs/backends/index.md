@@ -30,11 +30,11 @@ The package name, not the file name, determines the module. A file may declare o
 | `struct` | readonly class | frozen dataclass | struct + constructor | plain struct | struct + derives |
 | `enum` | tagged union | frozen dataclass | `Variant` | tag + union | native enum / tag + union |
 
-\* `Option<fn>` and `Option<handle>` are nullable pointers in C and Rust, not tagged structs.
+\* `Option<(..) -> ..>` and `Option<handle>` are nullable pointers in C and Rust, not tagged structs.
 
 `Int` arithmetic and `Decimal` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` and `Rounding` are built-in prelude enums. `Value` also has `Value.Decimal(Decimal)` for exact JSON numbers.
 
-Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation; a C-compatible FFI profile is a separate future adapter. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
+Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation; a C-compatible FFI profile is a separate future adapter. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
 
 ## Test runners
 

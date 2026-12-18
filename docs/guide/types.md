@@ -33,7 +33,7 @@ Arithmetic operators `+ - * / %` and unary `-` on non-literal operands are check
 `NumError` is a built-in enum with no payload or message function and deterministic structural `Display`:
 
 ```lt
-enum NumError {
+NumError :: enum {
   DivisionByZero
   Overflow
   ScaleOverflow

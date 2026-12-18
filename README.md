@@ -3,19 +3,21 @@
 One source for pure logic and data models that behave **identically** in TypeScript, Python, Go, C, and Rust.
 
 ```lt
-package money {
-  export struct Price {
+money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }
 
-  export fn format(p: Price) -> Result<Str, NumError> {
-    let whole = (p.amount / 100)?
-    let cents = (p.amount % 100)?
+  export format :: (p: Price) -> Result<Str, NumError> {
+    whole :: (p.amount / 100)?
+    cents :: (p.amount % 100)?
     Ok(`${whole}.${cents} ${p.currency}`)
   }
 }
 ```
+
+Declarations are Jai-shaped without Jai semantics: `name :: package { ... }` is the only top-level form; package items are name-first (`[export] [api] Name :: ...`); `::` is an immutable binding or definition (runtime expressions are allowed), `:=` declares a mutable local, `=` is assignment only, and procedures/lambdas/test declarations/imports use the same new forms (`f :: (params) -> Ret { }`, `(x) => expr`, `name :: test { }`, `binding { item } :: import ...`).
 
 The same file compiles to five ordinary libraries. There is no runtime to install, no interop layer, and no generated code to edit.
 
@@ -80,6 +82,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 - [`PLAN.md`](PLAN.md) — project decisions, architecture, milestones, risks
 - [`engineering/`](engineering/) — repository-only engineering notes (release, cache, audit, agent policy)
 - [`docs/import-v4.md`](docs/import-v4.md) — package addressing and import syntax
+- [`CHANGELOG.md`](CHANGELOG.md) — breaking syntax cut, naming/emitter changes, and migration script notes
 - [`docs/import-v3.md`](docs/import-v3.md) — dependency, manifest, and lock design
 
 ## Development

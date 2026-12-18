@@ -15,7 +15,7 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | `List<T>` | `readonly T[]` (native array, branded via `WeakSet` helpers) |
 | `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for `Int`/`Bool`/`Str` keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
 | `Dict<V>` | native `Map<string,V>` (insertion order) |
-| `fn(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
+| `(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
 | `Value` | prelude enum `value`, rendered like a regular enum (including `Decimal(Decimal)`); `json.parse/stringify` in `lt` |
 | `Set<T>` | native `Set<T>` with sorted helpers for `Int`/`Bool`/`Str` elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
@@ -25,7 +25,7 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for `export` without `api` |
 | private functions | `function _name(...)` in `lt build`; the `lt test` tree adds `export` so the separate test files can call it |
 | `export` types without `api` | renamed to `_lt_<pkg>_<Name>`; only `api` keeps the stable name |
-| package bindings | `export const name: T = …` (private: `_name`, not exported by `lt build`) |
+| package bindings | `export const MAX_AMOUNT: T = …` (uppercase `UPPER_SNAKE_CASE` kept; private: `_MAX_AMOUNT`, not exported by `lt build`) |
 | `package` | one module file: `src/<package>.ts` |
 | receiver functions | remain module functions; `p.len()` is lowered to `len(p)` |
 | `Display` | `lt.disp(value)` (including `Bytes(1, 2)` for `Uint8Array`); native `List(...)` and fixed `Array(...)` are distinguished by the `WeakSet` brand, and branded native maps distinguish sorted `Map(...)` from insertion-ordered `Dict(...)`. The owning package's `to_string` is called by `__lt_to_string`; generated classes, enum values, and `Opt`/`Res` carry `toString()` so `String(value)` matches. A usage example imports `_lingua_contract.ts` (re-exporting `Opt`, `Res`, `Some`, `None`, `Ok`, `Err`) instead of `_lingua_rt` |
@@ -36,7 +36,7 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | `match` | `switch (value.tag)` |
 | JSX | `new Struct({ field: …, children: lt.list([...]) })` |
 | `expect.eq` etc. | `lt.expectEqual` / `expectNotEqual` / `expectTrue` / `expectFalse` |
-| `test "title"` | `it("title", …)` in `tests/<package>.test.ts` |
+| `name :: test` | `it("humanized name", …)` in `tests/<package>.test.ts`; the display label humanises underscores to spaces (`formats_with_currency` → `formats with currency`) and identifiers/functions keep the source identifier |
 
 ### Native collections and fallbacks
 
@@ -75,10 +75,11 @@ That test tree is an artifact, not the publishable package.
 ## Naming
 
 - fields, functions, parameters, local variables: `snake_case` → `camelCase`
+- package-level bindings: keep `UPPER_SNAKE_CASE` (`MAX_AMOUNT`); private bindings get the `_` prefix
 - private functions/bindings: `_` prefix (`_doubleTwice`)
-- structs, enums, variants: keep `PascalCase`
-- TypeScript keywords get a `_` suffix
-- test titles are used verbatim in `it("…")`
+- structs, enums, variants, type parameters: keep `PascalCase`
+- TypeScript keywords and freed-keyword source names that the host reserves get a `_` suffix
+- test names derive from the `snake_case` identifier; the `it(...)` display label humanises underscores to spaces and identifiers/functions keep the source identifier
 
 ## Test
 

@@ -303,7 +303,7 @@ store different units, so complexity varies:
 | `str.len` (code points) | O(n) | O(n) | O(n) | O(n) | O(1) |
 | `s[i]` / code-point index | O(n) | O(n) | O(n) | O(n) | O(1) |
 | `str.slice` (code-point range, length k) | O(n+k), suffix zero-copy | O(n+k) | O(n+k) | O(n+k) | O(k) |
-| `str.parse_int` / `parse_float` | O(n) | O(n) | O(n) | O(n) | O(n) |
+| `str.parse_int` / `str.parse_decimal` | O(n) | O(n) | O(n) | O(n) | O(n) |
 | `Eq`/`Ord`/`contains` worst case | O(n) | O(n) | O(n) | O(n) | O(n) |
 | `lower`/`upper`/`trim`/`split`/`replace` | O(n+output) | O(n+output) | O(n+output) | O(n+output) | O(n+output) |
 

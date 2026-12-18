@@ -289,7 +289,7 @@ Only valid inside a `test` block:
 
 ## Reserved names
 
-Pseudo-package names are reserved keywords, so declaring your own `package str { … }` is
+Pseudo-package names are reserved keywords, so declaring your own `str :: package { … }` is
 a compile error. They are `int`, `decimal`, `eq`, `ord`, `str`, `list`, `map`, `dict`,
 `set`, `array`, `option`, `result`, `display`, `json`, `expect`, `bytes` (and `value` for
 the prelude). Reserved built-in type names are `Decimal`, `NumError`, `Rounding`, and
