@@ -1,0 +1,85 @@
+package decimal_cases {
+  export fn add() -> Result<Decimal, NumError> {
+    1.5 + 2.50
+  }
+
+  export fn exact_div() -> Result<Decimal, NumError> {
+    1 / 8.0
+  }
+
+  export fn mixed() -> Result<Decimal, NumError> {
+    2 + 0.5
+  }
+
+  export fn round_half_even() -> Result<Decimal, NumError> {
+    decimal.round(1.239, 2, Rounding.HalfEven)
+  }
+
+  export fn round_neg_even() -> Result<Decimal, NumError> {
+    decimal.round(-2.5, 0, Rounding.HalfEven)
+  }
+
+  export fn round_neg_up() -> Result<Decimal, NumError> {
+    decimal.round(-2.5, 0, Rounding.HalfUp)
+  }
+
+  export fn overflow_int() -> Result<Int, NumError> {
+    int.add(9223372036854775807, 1)
+  }
+
+  export fn div_zero_int() -> Result<Int, NumError> {
+    1 / 0
+  }
+
+  export fn nonterm() -> Result<Decimal, NumError> {
+    1.0 / 3.0
+  }
+
+  export fn parsed(s: Str) -> Option<Decimal> {
+    str.parse_decimal(s)
+  }
+
+  export fn json_round(s: Str) -> Str {
+    match json.parse(s) {
+      Ok(v) => json.stringify(v)
+      Err(e) => e
+    }
+  }
+
+  test "decimal arithmetic" {
+    expect.eq(add(), 4.0)
+    expect.eq(exact_div(), 0.125)
+    expect.eq(mixed(), 2.5)
+    expect.eq(round_half_even(), 1.24)
+    expect.eq(round_neg_even(), -2.0)
+    expect.eq(round_neg_up(), -3.0)
+  }
+
+  test "checked errors" {
+    match overflow_int() {
+      Ok(_) => expect.true(false)
+      Err(NumError.Overflow) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+    match div_zero_int() {
+      Ok(_) => expect.true(false)
+      Err(NumError.DivisionByZero) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+    match nonterm() {
+      Ok(_) => expect.true(false)
+      Err(NumError.NonTerminating) => expect.true(true)
+      Err(_) => expect.true(false)
+    }
+  }
+
+  test "parse and json" {
+    match parsed("1.50") {
+      Some(d) => expect.eq(d, 1.5)
+      None => expect.true(false)
+    }
+    expect.eq(json_round("1.50"), "1.50")
+    expect.eq(json_round("1e3"), "1000e0")
+    expect.eq(json_round("100000000000000000000"), "100000000000000000000e0")
+  }
+}
