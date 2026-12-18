@@ -1,14 +1,14 @@
 export_let :: package {
-  greeting: Str :: "hello"
+  GREETING: Str :: "hello"
 
-  sizes: List<Int> :: [1, 2, 3]
+  SIZES: List<Int> :: [1, 2, 3]
 
   export api greeting_text :: () -> Str {
-    greeting
+    GREETING
   }
 
   export api size_count :: () -> Int {
-    sizes.len()
+    SIZES.len()
   }
 
   reads_a_package_binding :: test {

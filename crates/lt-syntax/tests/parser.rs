@@ -1106,7 +1106,7 @@ fn package_items_export_api_handle_and_bindings() {
     Member(Int)
   }
   export MAX_AMOUNT :: 1_000_000
-  lookup: Map<Str, Int> :: map.empty()
+  LOOKUP: Map<Str, Int> :: map.empty()
   run :: () {}
 }"#,
     );
@@ -1171,9 +1171,9 @@ fn named_procedures_generics_and_function_types() {
 fn procedure_literals_and_block_bodies() {
     let file = parse_ok(
         r#"a :: package {
-  handler :: (u) => check(u)
-  block :: (u: Int) => { u + 1 }
-  typed: (Int) -> Str :: (n) => "x"
+  HANDLER :: (u) => check(u)
+  BLOCK :: (u: Int) => { u + 1 }
+  TYPED: (Int) -> Str :: (n) => "x"
 }"#,
     );
     let package = first_package(&file);

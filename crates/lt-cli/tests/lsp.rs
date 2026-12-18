@@ -284,7 +284,7 @@ fn references_work_from_a_local_declaration() {
 
 #[test]
 fn references_prefer_an_unused_local_over_a_top_level_name() {
-    let text = "demo :: package {\n  export total :: 99\n\n  export f :: (n: Int) -> Int {\n    total :: n + 1\n    n\n  }\n}\n";
+    let text = "demo :: package {\n  export TOTAL :: 99\n\n  export f :: (n: Int) -> Int {\n    total :: n + 1\n    n\n  }\n}\n";
     let line = text
         .lines()
         .position(|line| line.trim_start().starts_with("total ::"))

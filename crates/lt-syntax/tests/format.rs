@@ -65,7 +65,7 @@ b :: package {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  x: Int :: 1\n}\n";
+    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  X: Int :: 1\n}\n";
     let expected = "\
 c :: package {
   a { A } :: import
@@ -74,7 +74,7 @@ c :: package {
   y :: import
   z :: import
 
-  x: Int :: 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -83,13 +83,13 @@ c :: package {
 
 #[test]
 fn import_groups_are_removed_and_subgroups_sorted() {
-    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  x: Int :: 1\n}\n";
+    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  X: Int :: 1\n}\n";
     let expected = "\
 c :: package {
   a :: import from \"./a.lt\"
   b { M } :: import from \"./m.lt\"
 
-  x: Int :: 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -132,7 +132,7 @@ c :: package {
   b :: import
   a :: import
 
-  x: Int :: 1
+  X: Int :: 1
 }
 ";
     let expected = "\
@@ -142,7 +142,7 @@ c :: package {
   // imports
   b :: import
 
-  x: Int :: 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt_comments(src), expected);
@@ -268,11 +268,11 @@ checks_negative_age :: test {
 
 #[test]
 fn comments_are_reported_by_the_lexer() {
-    let out = lt_syntax::tokenize_full("// hello\na :: package { x: Int :: 1 }\n");
+    let out = lt_syntax::tokenize_full("// hello\na :: package { X: Int :: 1 }\n");
     assert_eq!(out.comments.len(), 1);
     let span = out.comments[0];
     assert_eq!(
-        span.text("// hello\na :: package { x: Int :: 1 }\n"),
+        span.text("// hello\na :: package { X: Int :: 1 }\n"),
         "// hello"
     );
 }
@@ -390,7 +390,7 @@ a :: package {
 
 #[test]
 fn rejects_inline_comments() {
-    let src = "a :: package { x: Int :: 1 } // trailing\n";
+    let src = "a :: package { X: Int :: 1 } // trailing\n";
     let lexed = lt_syntax::tokenize_full(src);
     let out = parse(src);
     let error = lt_syntax::format_file_with_comments(&out.file, src, &lexed.comments).unwrap_err();
@@ -570,14 +570,14 @@ a :: package {
 
 #[test]
 fn a_blank_line_between_single_imports_is_kept() {
-    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  x: Int :: 1\n}\n";
+    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  X: Int :: 1\n}\n";
     let expected = "\
 c :: package {
   b :: import
 
   a :: import
 
-  x: Int :: 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -651,11 +651,11 @@ fn formats_new_handle_binding_test_and_destructuring_forms() {
 shop :: package {
   export api Store :: handle
 
-  lookup :Map<Str,Int> :: map.empty()
+  LOOKUP :Map<Str,Int> :: map.empty()
 
   export MAX_AMOUNT :: 1_000_000
 
-  handler :: (x: Int) => x + 1
+  HANDLER :: (x: Int) => x + 1
 
   f :: (p: Point) {
     x :Int :: 1
@@ -673,11 +673,11 @@ shop :: package {
 shop :: package {
   export api Store :: handle
 
-  lookup: Map<Str, Int> :: map.empty()
+  LOOKUP: Map<Str, Int> :: map.empty()
 
   export MAX_AMOUNT :: 1_000_000
 
-  handler :: (x: Int) => x + 1
+  HANDLER :: (x: Int) => x + 1
 
   f :: (p: Point) {
     x: Int :: 1

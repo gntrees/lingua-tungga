@@ -23,7 +23,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"native_api :: package {
-  seed: List<Int> :: [7, 8]
+  SEED: List<Int> :: [7, 8]
 
   export api Holder :: struct {
     name: Str
@@ -38,7 +38,7 @@ const SOURCE: &str = r#"native_api :: package {
   }
 
   export api items :: () -> List<Int> { [1, 2] }
-  export api seed_copy :: () -> List<Int> { seed }
+  export api seed_copy :: () -> List<Int> { SEED }
   export api echo :: (s: Str) -> Str { s }
   export api some_empty :: () -> Option<Str> { Some("") }
   export api none_str :: () -> Option<Str> { None }
@@ -48,7 +48,7 @@ const SOURCE: &str = r#"native_api :: package {
   export api holder_name :: (h: Holder) -> Str { h.name }
   export api session_label :: (s: Session) -> Str { s.label }
 
-  seed_bytes: Bytes :: bytes.from_str("seed")
+  SEED_BYTES: Bytes :: bytes.from_str("seed")
 
   export api Blob :: struct {
     data: Bytes
@@ -61,7 +61,7 @@ const SOURCE: &str = r#"native_api :: package {
   }
 
   export api bytes_echo :: (b: Bytes) -> Bytes { b }
-  export api seed_bytes_copy :: () -> Bytes { seed_bytes }
+  export api seed_bytes_copy :: () -> Bytes { SEED_BYTES }
   export api bytes_to_str_opt :: (b: Bytes) -> Option<Str> { bytes.to_str(b) }
   export api bytes_len :: (b: Bytes) -> Int { bytes.len(b) }
   export api blob_data :: (b: Blob) -> Bytes { b.data }
@@ -75,15 +75,15 @@ const SOURCE: &str = r#"native_api :: package {
 "#;
 
 const COLLECTION_SOURCE: &str = r#"collections_api :: package {
-  seed_list: List<Int> :: [7, 8]
-  seed_dict: Dict<Int> :: ["b": 2, "a": 1]
-  seed_map: Map<Str, Int> :: map.empty().insert("b", 2).insert("a", 1)
-  seed_set: Set<Int> :: set.empty().insert(3).insert(1).insert(2)
-  seed_nested: List<List<Int>> :: [[1, 2], [3]]
-  seed_composite_map: Map<Point, Int> :: map.empty()
+  SEED_LIST: List<Int> :: [7, 8]
+  SEED_DICT: Dict<Int> :: ["b": 2, "a": 1]
+  SEED_MAP: Map<Str, Int> :: map.empty().insert("b", 2).insert("a", 1)
+  SEED_SET: Set<Int> :: set.empty().insert(3).insert(1).insert(2)
+  SEED_NESTED: List<List<Int>> :: [[1, 2], [3]]
+  SEED_COMPOSITE_MAP: Map<Point, Int> :: map.empty()
     .insert(Point(x: 2, y: 0), 2)
     .insert(Point(x: 1, y: 0), 1)
-  seed_composite_set: Set<Point> :: set.empty()
+  SEED_COMPOSITE_SET: Set<Point> :: set.empty()
     .insert(Point(x: 2, y: 0))
     .insert(Point(x: 1, y: 0))
 
@@ -97,32 +97,32 @@ const COLLECTION_SOURCE: &str = r#"collections_api :: package {
     lookup: Map<Str, Int>
   }
 
-  seed_holder: Holder :: Holder(
+  SEED_HOLDER: Holder :: Holder(
     items: [4, 5],
     lookup: map.empty().insert("x", 9)
   )
 
-  export api list_items :: () -> List<Int> { seed_list }
+  export api list_items :: () -> List<Int> { SEED_LIST }
   export api list_echo :: (xs: List<Int>) -> List<Int> { xs }
-  export api dict_items :: () -> Dict<Int> { seed_dict }
+  export api dict_items :: () -> Dict<Int> { SEED_DICT }
   export api dict_echo :: (d: Dict<Int>) -> Dict<Int> { d }
-  export api map_items :: () -> Map<Str, Int> { seed_map }
+  export api map_items :: () -> Map<Str, Int> { SEED_MAP }
   export api map_echo :: (m: Map<Str, Int>) -> Map<Str, Int> { m }
-  export api set_items :: () -> Set<Int> { seed_set }
+  export api set_items :: () -> Set<Int> { SEED_SET }
   export api set_echo :: (s: Set<Int>) -> Set<Int> { s }
-  export api nested_list :: () -> List<List<Int>> { seed_nested }
+  export api nested_list :: () -> List<List<Int>> { SEED_NESTED }
   export api nested_echo :: (xs: List<List<Int>>) -> List<List<Int>> { xs }
-  export api holder_items :: () -> Holder { seed_holder }
+  export api holder_items :: () -> Holder { SEED_HOLDER }
   export api holder_echo :: (h: Holder) -> Holder { h }
-  export api composite_map :: () -> Map<Point, Int> { seed_composite_map }
-  export api composite_map_keys :: () -> List<Point> { seed_composite_map.keys() }
-  export api composite_map_get :: (p: Point) -> Option<Int> { map.get(seed_composite_map, p) }
+  export api composite_map :: () -> Map<Point, Int> { SEED_COMPOSITE_MAP }
+  export api composite_map_keys :: () -> List<Point> { SEED_COMPOSITE_MAP.keys() }
+  export api composite_map_get :: (p: Point) -> Option<Int> { map.get(SEED_COMPOSITE_MAP, p) }
   export api composite_map_echo :: (m: Map<Point, Int>) -> Map<Point, Int> { m }
-  export api composite_set :: () -> Set<Point> { seed_composite_set }
-  export api composite_set_contains :: (p: Point) -> Bool { set.contains(seed_composite_set, p) }
+  export api composite_set :: () -> Set<Point> { SEED_COMPOSITE_SET }
+  export api composite_set_contains :: (p: Point) -> Bool { set.contains(SEED_COMPOSITE_SET, p) }
   export api composite_set_echo :: (s: Set<Point>) -> Set<Point> { s }
-  export api maybe_dict :: () -> Option<Dict<Int>> { Some(seed_dict) }
-  export api maybe_map :: () -> Option<Map<Str, Int>> { Some(seed_map) }
+  export api maybe_dict :: () -> Option<Dict<Int>> { Some(SEED_DICT) }
+  export api maybe_map :: () -> Option<Map<Str, Int>> { Some(SEED_MAP) }
   export api desc_list :: (xs: List<Int>) -> Str { `${xs}` }
   export api desc_dict :: (d: Dict<Int>) -> Str { `${d}` }
   export api desc_map :: (m: Map<Str, Int>) -> Str { `${m}` }

@@ -3,10 +3,10 @@ wallet :: package {
     amount: Int
   }
 
-  export vat: Int :: 11
+  export VAT: Int :: 11
 
   export api add_vat :: (money: Money) -> Money {
-    Money(amount: money.amount + money.amount * vat / 100)
+    Money(amount: money.amount + money.amount * VAT / 100)
   }
 
   export api format :: (money: Money) -> Str {

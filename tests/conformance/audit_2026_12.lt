@@ -116,8 +116,8 @@ audit_2026_12 :: package {
     `${p.cents} cents`
   }
 
-  flag: Bool :: true
-  export picked: Int :: if flag { 1 } else { 2 }
+  FLAG: Bool :: true
+  export PICKED: Int :: if FLAG { 1 } else { 2 }
 
   Holder<T> :: struct {
     inner: Option<T>
@@ -179,7 +179,7 @@ audit_2026_12 :: package {
   }
 
   package_bindings_and_generic_calls :: test {
-    expect.eq(picked, 1)
+    expect.eq(PICKED, 1)
     box :: Holder(inner: Some(7))
     expect.eq(unwrap_generic(box.inner), 7)
     expect.eq(nested_callback([10, 20]), [11, 21])
@@ -313,8 +313,8 @@ wave3_ir :: package {
     p.left + p.right
   }
 
-  a: Int :: b + 1
-  b: Int :: base() * 2
+  A: Int :: B + 1
+  B: Int :: base() * 2
 
   base :: () -> Int {
     21
@@ -322,8 +322,8 @@ wave3_ir :: package {
 
   a_local_pair_shadows_the_prelude_and_bindings_are_ordered :: test {
     expect.eq(sum(mk()), 3)
-    expect.eq(a, 43)
-    expect.eq(b, 42)
+    expect.eq(A, 43)
+    expect.eq(B, 42)
   }
 }
 
