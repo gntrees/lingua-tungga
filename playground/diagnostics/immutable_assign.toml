@@ -1,4 +1,4 @@
 title = "Assignment to an immutable binding"
 feature = "diagnostics/strict"
-why = "Only let mut may be reassigned."
+why = "Only `:=` bindings may be reassigned; `::` is immutable."
 expect = "immutable"

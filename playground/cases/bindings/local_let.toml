@@ -1,5 +1,5 @@
-title = "Local let and let mut"
+title = "Local bindings: `::` immutable, `:=` mutable"
 feature = "bindings/local-let"
-why = "Only let mut may be reassigned; a plain let is immutable."
-try = "Remove one mut and compile to see the error the compiler gives you."
+why = "Only `:=` bindings may be reassigned; `::` bindings are immutable."
+try = "Change `:=` to `::` and compile to see the error the compiler gives you."
 docs = "/docs/guide/expressions"

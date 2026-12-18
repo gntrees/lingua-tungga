@@ -17,36 +17,36 @@
       "suite": "vitest",
       "cases": 89,
       "passed": 89,
-      "conformance": 152,
-      "conformance_passed": 152
+      "conformance": 153,
+      "conformance_passed": 153
     },
     "py": {
       "suite": "pytest+mypy",
       "cases": 89,
       "passed": 89,
-      "conformance": 152,
-      "conformance_passed": 152
+      "conformance": 153,
+      "conformance_passed": 153
     },
     "go": {
       "suite": "go test+vet",
       "cases": 89,
       "passed": 89,
-      "conformance": 152,
-      "conformance_passed": 152
+      "conformance": 153,
+      "conformance_passed": 153
     },
     "c": {
       "suite": "cc+run usage",
       "cases": 89,
       "passed": 89,
-      "conformance": 152,
-      "conformance_passed": 152
+      "conformance": 153,
+      "conformance_passed": 153
     },
     "rs": {
       "suite": "cargo run --example",
       "cases": 89,
       "passed": 89,
-      "conformance": 152,
-      "conformance_passed": 152
+      "conformance": 153,
+      "conformance_passed": 153
     }
   },
   "case_targets": [

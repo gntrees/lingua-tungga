@@ -2,11 +2,11 @@ grouped :: package {
   rates { to_idr } :: import
   units { Price } :: import
 
-  export api price :: (usd: Int) -> Price {
+  export api price_of :: (usd: Int) -> Price {
     Price(amount: to_idr(usd))
   }
 
   a_group_is_several_imports_with_one_keyword :: test {
-    expect.eq(price(2).amount, 32000)
+    expect.eq(price_of(2).amount, 32000)
   }
 }

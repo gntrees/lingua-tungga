@@ -347,8 +347,7 @@ fn tracks_line_and_column() {
     assert!(errors.is_empty());
     let second = tokens
         .iter()
-        .filter(|t| t.kind == TokenKind::Ident("y".into()))
-        .next()
+        .find(|t| t.kind == TokenKind::Ident("y".into()))
         .expect("second binding");
     assert_eq!((second.line, second.col), (2, 1));
     let one = &tokens[2];

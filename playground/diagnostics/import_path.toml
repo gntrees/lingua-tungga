@@ -1,4 +1,4 @@
 title = "Import paths were removed"
 feature = "diagnostics/strict"
-why = "v4 addresses packages by name; a file path is ambiguous with several packages per file."
-expect = "path import `x` was removed in v4"
+why = "v4 addresses packages by name; a trailing file path is rejected."
+expect = "expected an identifier as package item name, found a string literal"

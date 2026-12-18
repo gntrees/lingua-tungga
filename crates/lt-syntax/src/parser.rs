@@ -484,12 +484,7 @@ impl<'a> Parser<'a> {
         {
             return None;
         }
-        if self
-            .expect(TokenKind::Import, "in an import declaration")
-            .is_none()
-        {
-            return None;
-        }
+        self.expect(TokenKind::Import, "in an import declaration")?;
 
         let mut source: Option<String> = None;
         if self.peek().line == self.last_end_line

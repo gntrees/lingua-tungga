@@ -1168,6 +1168,23 @@ fn named_procedures_generics_and_function_types() {
 }
 
 #[test]
+fn function_types_may_omit_unit_return() {
+    let file = parse_ok(
+        r#"lib :: package {
+  CALLBACK: (Int) :: (x) => x
+}"#,
+    );
+    let package = first_package(&file);
+    let PackageItem::Binding(binding) = &package.items[0] else {
+        panic!("expected a binding");
+    };
+    let ty = binding.ty.as_ref().expect("typed binding");
+    assert_eq!(ty.path, vec!["fn".to_string()]);
+    assert_eq!(ty.args.len(), 1);
+    assert!(ty.ret.is_none(), "omitted return means Unit");
+}
+
+#[test]
 fn procedure_literals_and_block_bodies() {
     let file = parse_ok(
         r#"a :: package {
