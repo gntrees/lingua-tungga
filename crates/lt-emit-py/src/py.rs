@@ -1295,9 +1295,8 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::Str => true,
+            Ty::Str | Ty::Decimal => true,
             Ty::Int
-            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1359,8 +1358,8 @@ impl<'a> Emitter<'a> {
         let pad = "    ".repeat(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
+            Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
             Ty::Int
-            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit

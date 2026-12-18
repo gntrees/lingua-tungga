@@ -400,6 +400,15 @@ export function validateAny(value: unknown, seen: Set<object> = new Set()): void
     for (const item of value) validateAny(item, seen);
     return;
   }
-  const object = value as Record<string, unknown>;
+  const object = value as any;
+  if (object.constructor && object.constructor.name === "Decimal") {
+    const coef = object.coef;
+    const scale = object.scale;
+    const okCoef =
+      typeof coef === "bigint" && coef >= -(1n << 127n) && coef <= (1n << 127n) - 1n;
+    const okScale = Number.isInteger(scale) && scale >= 0 && scale <= 28;
+    if (!okCoef || !okScale) throw new Error("invalid Decimal");
+    return;
+  }
   for (const key of Object.keys(object)) validateAny(object[key], seen);
 }

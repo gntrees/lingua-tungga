@@ -1483,6 +1483,16 @@ fn api_type(
             ),
         },
         Ty::Named(name, args) => {
+            if program.prelude() == Some(name.module)
+                && matches!(name.name.as_str(), "NumError" | "Rounding")
+            {
+                return match target {
+                    "ts" => format!("lt.{}", name.name),
+                    "py" => format!("_lt.{}", name.name),
+                    "go" => "lt.Variant".to_string(),
+                    _ => format!("lt::{}", name.name),
+                };
+            }
             let is_enum = api_is_enum(program, name);
             match target {
                 "go" => {

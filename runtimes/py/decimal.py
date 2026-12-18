@@ -429,3 +429,16 @@ __all__ = [
     "decimal_sub_round",
     "decimal_to_int",
 ]
+
+
+def validate_decimal(value: Any) -> None:
+    if not isinstance(value, Decimal):
+        raise ValueError("invalid Decimal")
+    if not _fits_i128(value.coef) or not (0 <= value.scale <= _SCALE_MAX):
+        raise ValueError("invalid Decimal")
+
+
+try:
+    __all__.append("validate_decimal")
+except NameError:
+    __all__ = ["validate_decimal"]

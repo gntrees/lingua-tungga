@@ -1462,9 +1462,8 @@ impl<'a> Emitter<'a> {
     /// Whether values crossing the Go api boundary need type-directed validation.
     fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Str => true,
+            Ty::Str | Ty::Decimal => true,
             Ty::Int
-            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1526,8 +1525,8 @@ impl<'a> Emitter<'a> {
         let pad = indent(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
+            Ty::Decimal => lines.push(format!("{pad}lt.ValidateDecimal({expr})")),
             Ty::Int
-            | Ty::Decimal
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit

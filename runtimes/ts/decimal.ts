@@ -376,3 +376,11 @@ export function decimalJsonString(d: Decimal): string {
   if (d.scale > 0) return d.__lt_to_string();
   return `${d.coef.toString()}e0`;
 }
+
+
+export function validateDecimal(value: unknown): void {
+  if (!(value instanceof Decimal)) throw new RangeError("invalid Decimal");
+  if (!validScale(value.scale) || !fitsI128(value.coef)) {
+    throw new RangeError("invalid Decimal");
+  }
+}
