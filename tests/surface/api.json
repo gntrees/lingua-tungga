@@ -34,11 +34,11 @@
             },
             {
               "name": "run",
-              "type": "fnptr(Int, Int) -> Int"
+              "type": "(Int, Int) -> Int"
             },
             {
               "name": "maybe",
-              "type": "Option<fnptr(Int) -> Int>"
+              "type": "Option<(Int) -> Int>"
             }
           ],
           "kind": "struct",
@@ -85,7 +85,7 @@
             },
             {
               "name": "f",
-              "type": "fnptr(Int, Int) -> Int"
+              "type": "(Int, Int) -> Int"
             }
           ],
           "ret": "Handler"
@@ -96,7 +96,7 @@
           "params": [
             {
               "name": "f",
-              "type": "fnptr(Int) -> Int"
+              "type": "(Int) -> Int"
             },
             {
               "name": "x",
