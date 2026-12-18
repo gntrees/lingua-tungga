@@ -1,25 +1,25 @@
-package str_and_set {
-  export fn first_char(s: Str) -> Option<Str> {
+str_and_set :: package {
+  export first_char :: (s: Str) -> Option<Str> {
     s[0]
   }
 
-  export fn count_set(xs: Set<Int>) -> Int {
-    let mut n = 0
+  export count_set :: (xs: Set<Int>) -> Int {
+    n := 0
     for x in xs {
       n = n + 1
     }
     n
   }
 
-  test "string indexing counts code points" {
+  string_indexing_counts_code_points :: test {
     expect.eq(first_char("héllo"), Some("h"))
     expect.eq(first_char(""), None)
   }
 
-  test "for walks a set in order" {
-    let base: Set<Int> = set.empty()
-    let xs = base.insert(3).insert(1).insert(2)
-    let mut order = ""
+  for_walks_a_set_in_order :: test {
+    base: Set<Int> :: set.empty()
+    xs :: base.insert(3).insert(1).insert(2)
+    order := ""
     for x in xs {
       order = `${order}${x}`
     }

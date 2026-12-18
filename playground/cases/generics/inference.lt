@@ -1,19 +1,19 @@
-package inference {
-  export struct Box<T> {
+inference :: package {
+  export Box<T> :: struct {
     value: T
   }
 
-  fn get<T>(b: Box<T>) -> T {
+  get<T> :: (b: Box<T>) -> T {
     b.value
   }
 
-  export api fn boxed(value: Int) -> Int {
+  export api boxed :: (value: Int) -> Int {
     // The binding's annotation is what picks the instantiation.
-    let out: Int = get(Box(value: value))
+    out: Int :: get(Box(value: value))
     out
   }
 
-  test "infers int" {
+  infers_int :: test {
     expect.eq(boxed(7), 7)
   }
 }

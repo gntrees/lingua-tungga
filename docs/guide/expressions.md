@@ -4,16 +4,20 @@
 
 Statements are separated by newlines. A semicolon is rejected, and two statements on one line are a compile error. An expression may continue onto the next line inside `(`, `[`, `<`, `{`, or after a binary operator.
 
-Statements: `let`, destructuring `let`, assignment to a `let mut`, `return`, `if`, `for`, `while`, `break`, `continue`, and expressions.
+Statements: immutable binding `x :: expr` or `x: T :: expr`, mutable local `x := expr` or `x: T := expr`, destructuring with `::` or `:=`, assignment `=` to a mutable local, `return`, `if`, `for`, `while`, `break`, `continue`, and expressions.
 
 ```lt
-let point = Point(x: 1, y: 2)
-let Point { x, y as py } = point
-let mut total = 0
-total = total + x
+point :: Point(x: 1, y: 2)
+Point { pt_x :: x, y } :: point
+total := 0
+total = total + pt_x
 ```
 
-Only the body of a function, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `let x = { … }` is illegal.
+- `::` is an immutable binding/definition; it may hold a runtime expression.
+- `:=` declares a mutable local variable and is legal only for local declarations (including destructuring), never at package scope.
+- `=` is assignment only and only to mutable locals.
+
+Only the body of a procedure, an `if` branch, and a `match` branch evaluates to their last expression. A standalone block is statement-only; `x :: { … }` is illegal. Lambdas are written `(x) => expr` or `(x) => { ... }`.
 
 ## `match`
 
@@ -42,7 +46,7 @@ for item in set { … }      // sorted order
 while ready { … }
 ```
 
-`break` and `continue` apply to the nearest loop. Loop state changes only through local `let mut`.
+`break` and `continue` apply to the nearest loop. Loop state changes only through a mutable local declared with `:=`.
 
 ## Templates
 
@@ -57,7 +61,7 @@ Multiline templates are verbatim: newlines and indentation are preserved. Use `.
 A **tagged template** calls a package-level function with signature `(List<Str>, List<T>) -> R`:
 
 ```lt
-let query = sql`SELECT * FROM users WHERE id = ${Arg.I(id)}`
+query :: sql`SELECT * FROM users WHERE id = ${Arg.I(id)}`
 ```
 
 Every `${…}` must be exactly `T`. There is no implicit `Display`, no automatic `Some`, and no automatic variant selection. Mixed types use an enum as `T`. The invariant `parts.len() == values.len() + 1` always holds.

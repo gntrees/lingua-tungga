@@ -1,5 +1,5 @@
-package and_then {
-  export api fn positive(x: Int) -> Option<Int> {
+and_then :: package {
+  export api positive :: (x: Int) -> Option<Int> {
     if x > 0 {
       Some(x)
     } else {
@@ -7,19 +7,19 @@ package and_then {
     }
   }
 
-  export api fn chain(x: Int) -> Option<Int> {
-    positive(x).and_then(fn(n) => positive(n + 1))
+  export api chain :: (x: Int) -> Option<Int> {
+    positive(x).and_then((n) => positive(n + 1))
   }
 
-  test "returns the value when positive" {
+  returns_the_value_when_positive :: test {
     expect.eq(positive(4), Some(4))
   }
 
-  test "chains some" {
+  chains_some :: test {
     expect.eq(chain(4), Some(5))
   }
 
-  test "short circuits" {
+  short_circuits :: test {
     expect.eq(chain(0), None)
   }
 }

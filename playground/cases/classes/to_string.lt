@@ -1,44 +1,44 @@
-package to_string_override {
-  export api struct Price {
+to_string_override :: package {
+  export api Price :: struct {
     cents: Int
   }
 
-  export api struct Label {
+  export api Label :: struct {
     text: Str
   }
 
-  export api fn to_string(p: Price) -> Str {
+  export api to_string :: (p: Price) -> Str {
     `${p.cents} cents`
   }
 
-  export api fn render(p: Price) -> Str {
+  export api render :: (p: Price) -> Str {
     `${p}`
   }
 
-  export api fn render_to_string(p: Price) -> Str {
+  export api render_to_string :: (p: Price) -> Str {
     p.to_string()
   }
 
-  export api fn label_text() -> Str {
-    let label = Label(text: "hi")
+  export api label_text :: () -> Str {
+    label :: Label(text: "hi")
     `${label}`
   }
 
-  export api fn label_to_string() -> Str {
+  export api label_to_string :: () -> Str {
     Label(text: "hi").to_string()
   }
 
-  test "interpolation uses the override" {
+  interpolation_uses_the_override :: test {
     expect.eq(render(Price(cents: 5)), "5 cents")
     expect.eq(render(Price(cents: 9)), "9 cents")
   }
 
-  test "the method uses the override" {
+  the_method_uses_the_override :: test {
     expect.eq(to_string(Price(cents: 7)), "7 cents")
     expect.eq(render_to_string(Price(cents: 7)), "7 cents")
   }
 
-  test "other structs keep structural display" {
+  other_structs_keep_structural_display :: test {
     expect.eq(label_text(), "Label(text: hi)")
     expect.eq(label_to_string(), "Label(text: hi)")
   }

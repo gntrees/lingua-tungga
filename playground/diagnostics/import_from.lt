@@ -1,7 +1,7 @@
-package import_from {
-  import user from "./user"
+import_from :: package {
+  user :: import from "./user"
 
-  export struct Account {
+  export Account :: struct {
     owner: Str
   }
 }

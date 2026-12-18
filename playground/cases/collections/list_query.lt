@@ -1,47 +1,47 @@
-package list_query {
-  fn index_of(xs: List<Int>, needle: Int) -> Option<Int> {
+list_query :: package {
+  index_of :: (xs: List<Int>, needle: Int) -> Option<Int> {
     xs.index_of(needle)
   }
 
-  fn at(xs: List<Int>, index: Int) -> Option<Int> {
+  at :: (xs: List<Int>, index: Int) -> Option<Int> {
     xs.get(index)
   }
 
-  fn has_big(xs: List<Int>) -> Bool {
-    xs.any(fn(x) => x > 1)
+  has_big :: (xs: List<Int>) -> Bool {
+    xs.any((x) => x > 1)
   }
 
-  export api fn position(a: Int, b: Int, needle: Int) -> Option<Int> {
+  export api position :: (a: Int, b: Int, needle: Int) -> Option<Int> {
     index_of([a, b], needle)
   }
 
-  export api fn value_at(a: Int, b: Int, index: Int) -> Option<Int> {
+  export api value_at :: (a: Int, b: Int, index: Int) -> Option<Int> {
     at([a, b], index)
   }
 
-  export api fn any_big(a: Int, b: Int) -> Bool {
+  export api any_big :: (a: Int, b: Int) -> Bool {
     has_big([a, b])
   }
 
-  export api fn has(a: Int, b: Int, c: Int, needle: Int) -> Bool {
+  export api has :: (a: Int, b: Int, c: Int, needle: Int) -> Bool {
     [a, b, c].contains(needle)
   }
 
-  export api fn all_big(a: Int, b: Int) -> Bool {
-    [a, b].all(fn(x) => x > 1)
+  export api all_big :: (a: Int, b: Int) -> Bool {
+    [a, b].all((x) => x > 1)
   }
 
-  test "contains and index" {
+  contains_and_index :: test {
     expect.true(has(1, 2, 3, 2))
     expect.eq(position(1, 3, 3), Some(1))
   }
 
-  test "safe get" {
+  safe_get :: test {
     expect.eq(value_at(1, 2, 1), Some(2))
     expect.eq(value_at(1, 2, 9), None)
   }
 
-  test "any and all" {
+  any_and_all :: test {
     expect.true(any_big(1, 2))
     expect.false(all_big(1, 2))
   }

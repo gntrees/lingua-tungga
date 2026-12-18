@@ -1,17 +1,17 @@
-package payload {
-  export api enum Shape {
+payload :: package {
+  export api Shape :: enum {
     Circle(Int)
     Rect(Int, Int)
   }
 
-  export api fn area(shape: Shape) -> Int {
+  export api area :: (shape: Shape) -> Int {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height
     }
   }
 
-  test "area of rect" {
+  area_of_rect :: test {
     expect.eq(area(Shape.Rect(2, 3)), 6)
   }
 }

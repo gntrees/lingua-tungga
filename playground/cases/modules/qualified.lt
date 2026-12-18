@@ -1,18 +1,18 @@
-package qualified_case {
-  import shapes
+qualified_case :: package {
+  shapes :: import
 
-  export api fn bump(p: shapes.Priority) -> shapes.Priority {
+  export api bump :: (p: shapes.Priority) -> shapes.Priority {
     match p {
       shapes.Priority.Low => shapes.Priority.High(1)
       shapes.Priority.High(level) => shapes.Priority.High(level + 1)
     }
   }
 
-  export api fn badge() -> shapes.Badge {
+  export api badge :: () -> shapes.Badge {
     <shapes.Badge label="new" />
   }
 
-  test "a package qualifier reaches variants and JSX tags" {
+  a_package_qualifier_reaches_variants_and_jsx_tags :: test {
     expect.eq(bump(shapes.Priority.Low), shapes.Priority.High(1))
     expect.eq(badge().label, "new")
   }

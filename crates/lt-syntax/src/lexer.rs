@@ -375,8 +375,16 @@ impl<'a> Lexer<'a> {
                 self.emit(TokenKind::Comma, mark)
             }
             ':' => {
-                self.bump();
-                self.emit(TokenKind::Colon, mark)
+                if self.peek_at(1) == Some(':') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::ColonColon, mark)
+                } else if self.peek_at(1) == Some('=') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::ColonEq, mark)
+                } else {
+                    self.bump();
+                    self.emit(TokenKind::Colon, mark)
+                }
             }
             '.' => {
                 self.bump();
@@ -478,16 +486,8 @@ impl<'a> Lexer<'a> {
             "export" => TokenKind::Export,
             "api" => TokenKind::Api,
             "struct" => TokenKind::Struct,
-            "as" => TokenKind::As,
-            "pub" => TokenKind::Pub,
-            "class" => TokenKind::Class,
             "test" => TokenKind::Test,
             "enum" => TokenKind::Enum,
-            "fn" => TokenKind::Fn,
-            "static" => TokenKind::Static,
-            "self" => TokenKind::SelfKw,
-            "let" => TokenKind::Let,
-            "mut" => TokenKind::Mut,
             "return" => TokenKind::Return,
             "break" => TokenKind::Break,
             "continue" => TokenKind::Continue,

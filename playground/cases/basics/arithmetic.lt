@@ -1,22 +1,22 @@
-package arithmetic {
-  export api fn add(first: Int, second: Int) -> Int {
+arithmetic :: package {
+  export api add :: (first: Int, second: Int) -> Int {
     first + second
   }
 
-  export api fn total(first: Int, second: Int) -> Int {
+  export api total :: (first: Int, second: Int) -> Int {
     first + second * 2
   }
 
-  export api fn subtract(first: Int, second: Int) -> Int {
+  export api subtract :: (first: Int, second: Int) -> Int {
     first - second
   }
 
-  test "adds and subtracts" {
+  adds_and_subtracts :: test {
     expect.eq(add(2, 3), 5)
     expect.eq(subtract(7, 4), 3)
   }
 
-  test "multiplies before it adds" {
+  multiplies_before_it_adds :: test {
     expect.eq(total(1, 2), 5)
   }
 }

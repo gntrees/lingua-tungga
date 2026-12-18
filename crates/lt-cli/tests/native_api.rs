@@ -22,50 +22,50 @@ fn temp_dir(tag: &str) -> PathBuf {
     dir
 }
 
-const SOURCE: &str = r#"package native_api {
-  let seed: List<Int> = [7, 8]
+const SOURCE: &str = r#"native_api :: package {
+  SEED: List<Int> :: [7, 8]
 
-  export api struct Holder {
+  export api Holder :: struct {
     name: Str
     note: Str
   }
 
-  export api handle Opaque
+  export api Opaque :: handle
 
-  export api struct Session {
+  export api Session :: struct {
     conn: Opaque
     label: Str
   }
 
-  export api fn items() -> List<Int> { [1, 2] }
-  export api fn seed_copy() -> List<Int> { seed }
-  export api fn echo(s: Str) -> Str { s }
-  export api fn some_empty() -> Option<Str> { Some("") }
-  export api fn none_str() -> Option<Str> { None }
-  export api fn opt_echo(v: Option<Str>) -> Str { option.unwrap_or(v, "") }
-  export api fn list_join(xs: List<Str>) -> Str { list.join(xs, ",") }
-  export api fn map_echo(m: Map<Str, Str>) -> Str { option.unwrap_or(map.get(m, "k"), "") }
-  export api fn holder_name(h: Holder) -> Str { h.name }
-  export api fn session_label(s: Session) -> Str { s.label }
+  export api items :: () -> List<Int> { [1, 2] }
+  export api seed_copy :: () -> List<Int> { SEED }
+  export api echo :: (s: Str) -> Str { s }
+  export api some_empty :: () -> Option<Str> { Some("") }
+  export api none_str :: () -> Option<Str> { None }
+  export api opt_echo :: (v: Option<Str>) -> Str { option.unwrap_or(v, "") }
+  export api list_join :: (xs: List<Str>) -> Str { list.join(xs, ",") }
+  export api map_echo :: (m: Map<Str, Str>) -> Str { option.unwrap_or(map.get(m, "k"), "") }
+  export api holder_name :: (h: Holder) -> Str { h.name }
+  export api session_label :: (s: Session) -> Str { s.label }
 
-  let seed_bytes: Bytes = bytes.from_str("seed")
+  SEED_BYTES: Bytes :: bytes.from_str("seed")
 
-  export api struct Blob {
+  export api Blob :: struct {
     data: Bytes
     label: Str
   }
 
-  export api enum Packet {
+  export api Packet :: enum {
     Raw(Bytes)
     Label(Str)
   }
 
-  export api fn bytes_echo(b: Bytes) -> Bytes { b }
-  export api fn seed_bytes_copy() -> Bytes { seed_bytes }
-  export api fn bytes_to_str_opt(b: Bytes) -> Option<Str> { bytes.to_str(b) }
-  export api fn bytes_len(b: Bytes) -> Int { bytes.len(b) }
-  export api fn blob_data(b: Blob) -> Bytes { b.data }
-  export api fn raw_payload(p: Packet) -> Bytes {
+  export api bytes_echo :: (b: Bytes) -> Bytes { b }
+  export api seed_bytes_copy :: () -> Bytes { SEED_BYTES }
+  export api bytes_to_str_opt :: (b: Bytes) -> Option<Str> { bytes.to_str(b) }
+  export api bytes_len :: (b: Bytes) -> Int { bytes.len(b) }
+  export api blob_data :: (b: Blob) -> Bytes { b.data }
+  export api raw_payload :: (p: Packet) -> Bytes {
     match p {
       Packet.Raw(data) => data
       Packet.Label(_) => bytes.empty()
@@ -74,59 +74,59 @@ const SOURCE: &str = r#"package native_api {
 }
 "#;
 
-const COLLECTION_SOURCE: &str = r#"package collections_api {
-  let seed_list: List<Int> = [7, 8]
-  let seed_dict: Dict<Int> = ["b": 2, "a": 1]
-  let seed_map: Map<Str, Int> = map.empty().insert("b", 2).insert("a", 1)
-  let seed_set: Set<Int> = set.empty().insert(3).insert(1).insert(2)
-  let seed_nested: List<List<Int>> = [[1, 2], [3]]
-  let seed_composite_map: Map<Point, Int> = map.empty()
+const COLLECTION_SOURCE: &str = r#"collections_api :: package {
+  SEED_LIST: List<Int> :: [7, 8]
+  SEED_DICT: Dict<Int> :: ["b": 2, "a": 1]
+  SEED_MAP: Map<Str, Int> :: map.empty().insert("b", 2).insert("a", 1)
+  SEED_SET: Set<Int> :: set.empty().insert(3).insert(1).insert(2)
+  SEED_NESTED: List<List<Int>> :: [[1, 2], [3]]
+  SEED_COMPOSITE_MAP: Map<Point, Int> :: map.empty()
     .insert(Point(x: 2, y: 0), 2)
     .insert(Point(x: 1, y: 0), 1)
-  let seed_composite_set: Set<Point> = set.empty()
+  SEED_COMPOSITE_SET: Set<Point> :: set.empty()
     .insert(Point(x: 2, y: 0))
     .insert(Point(x: 1, y: 0))
 
-  export api struct Point {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  export api struct Holder {
+  export api Holder :: struct {
     items: List<Int>
     lookup: Map<Str, Int>
   }
 
-  let seed_holder: Holder = Holder(
+  SEED_HOLDER: Holder :: Holder(
     items: [4, 5],
     lookup: map.empty().insert("x", 9)
   )
 
-  export api fn list_items() -> List<Int> { seed_list }
-  export api fn list_echo(xs: List<Int>) -> List<Int> { xs }
-  export api fn dict_items() -> Dict<Int> { seed_dict }
-  export api fn dict_echo(d: Dict<Int>) -> Dict<Int> { d }
-  export api fn map_items() -> Map<Str, Int> { seed_map }
-  export api fn map_echo(m: Map<Str, Int>) -> Map<Str, Int> { m }
-  export api fn set_items() -> Set<Int> { seed_set }
-  export api fn set_echo(s: Set<Int>) -> Set<Int> { s }
-  export api fn nested_list() -> List<List<Int>> { seed_nested }
-  export api fn nested_echo(xs: List<List<Int>>) -> List<List<Int>> { xs }
-  export api fn holder_items() -> Holder { seed_holder }
-  export api fn holder_echo(h: Holder) -> Holder { h }
-  export api fn composite_map() -> Map<Point, Int> { seed_composite_map }
-  export api fn composite_map_keys() -> List<Point> { seed_composite_map.keys() }
-  export api fn composite_map_get(p: Point) -> Option<Int> { map.get(seed_composite_map, p) }
-  export api fn composite_map_echo(m: Map<Point, Int>) -> Map<Point, Int> { m }
-  export api fn composite_set() -> Set<Point> { seed_composite_set }
-  export api fn composite_set_contains(p: Point) -> Bool { set.contains(seed_composite_set, p) }
-  export api fn composite_set_echo(s: Set<Point>) -> Set<Point> { s }
-  export api fn maybe_dict() -> Option<Dict<Int>> { Some(seed_dict) }
-  export api fn maybe_map() -> Option<Map<Str, Int>> { Some(seed_map) }
-  export api fn desc_list(xs: List<Int>) -> Str { `${xs}` }
-  export api fn desc_dict(d: Dict<Int>) -> Str { `${d}` }
-  export api fn desc_map(m: Map<Str, Int>) -> Str { `${m}` }
-  export api fn desc_set(s: Set<Int>) -> Str { `${s}` }
+  export api list_items :: () -> List<Int> { SEED_LIST }
+  export api list_echo :: (xs: List<Int>) -> List<Int> { xs }
+  export api dict_items :: () -> Dict<Int> { SEED_DICT }
+  export api dict_echo :: (d: Dict<Int>) -> Dict<Int> { d }
+  export api map_items :: () -> Map<Str, Int> { SEED_MAP }
+  export api map_echo :: (m: Map<Str, Int>) -> Map<Str, Int> { m }
+  export api set_items :: () -> Set<Int> { SEED_SET }
+  export api set_echo :: (s: Set<Int>) -> Set<Int> { s }
+  export api nested_list :: () -> List<List<Int>> { SEED_NESTED }
+  export api nested_echo :: (xs: List<List<Int>>) -> List<List<Int>> { xs }
+  export api holder_items :: () -> Holder { SEED_HOLDER }
+  export api holder_echo :: (h: Holder) -> Holder { h }
+  export api composite_map :: () -> Map<Point, Int> { SEED_COMPOSITE_MAP }
+  export api composite_map_keys :: () -> List<Point> { SEED_COMPOSITE_MAP.keys() }
+  export api composite_map_get :: (p: Point) -> Option<Int> { map.get(SEED_COMPOSITE_MAP, p) }
+  export api composite_map_echo :: (m: Map<Point, Int>) -> Map<Point, Int> { m }
+  export api composite_set :: () -> Set<Point> { SEED_COMPOSITE_SET }
+  export api composite_set_contains :: (p: Point) -> Bool { set.contains(SEED_COMPOSITE_SET, p) }
+  export api composite_set_echo :: (s: Set<Point>) -> Set<Point> { s }
+  export api maybe_dict :: () -> Option<Dict<Int>> { Some(SEED_DICT) }
+  export api maybe_map :: () -> Option<Map<Str, Int>> { Some(SEED_MAP) }
+  export api desc_list :: (xs: List<Int>) -> Str { `${xs}` }
+  export api desc_dict :: (d: Dict<Int>) -> Str { `${d}` }
+  export api desc_map :: (m: Map<Str, Int>) -> Str { `${m}` }
+  export api desc_set :: (s: Set<Int>) -> Str { `${s}` }
 }
 "#;
 
@@ -497,7 +497,7 @@ fn c_rejects_generic_api_declarations() {
     let entry = dir.join("generic.lt");
     std::fs::write(
         &entry,
-        "package generic_api {\n  api fn identity<T>(value: T) -> T { value }\n}\n",
+        "generic_api :: package {\n  api identity<T> :: (value: T) -> T { value }\n}\n",
     )
     .unwrap();
     let output = Command::new(bin())
@@ -510,7 +510,7 @@ fn c_rejects_generic_api_declarations() {
     assert!(!output.status.success(), "generic api fn must fail for C");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("cannot represent generic `api fn identity`"),
+        stderr.contains("cannot represent generic `api identity :: ...`"),
         "unexpected stderr: {stderr}"
     );
 }
@@ -521,17 +521,17 @@ fn rust_generic_api_validation_bounds_compile() {
     let entry = dir.join("generic.lt");
     std::fs::write(
         &entry,
-        r#"package generic_api {
-  export api struct Point {
+        r#"generic_api :: package {
+  export api Point :: struct {
     name: Str
     x: Int
   }
-  export api struct Named<T> {
+  export api Named<T> :: struct {
     name: Str
     value: T
   }
-  export api fn id<T>(value: T) -> T { value }
-  export api fn keep(n: Named<Point>) -> Str { n.name }
+  export api id<T> :: (value: T) -> T { value }
+  export api keep :: (n: Named<Point>) -> Str { n.name }
 }
 "#,
     )
@@ -555,7 +555,7 @@ fn native_targets_validate_generic_api_parameters() {
     let entry = dir.join("generic.lt");
     std::fs::write(
         &entry,
-        "package generic_api {\n  export api fn echo<T>(value: T) -> T { value }\n}\n",
+        "generic_api :: package {\n  export api echo<T> :: (value: T) -> T { value }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");
@@ -576,21 +576,21 @@ fn rust_handle_and_fn_leaves_build_in_api_validation() {
     let entry = dir.join("leaves.lt");
     std::fs::write(
         &entry,
-        r#"package leaves {
-  export api handle Opaque
-  export api struct Both<T> { value: T }
+        r#"leaves :: package {
+  export api Opaque :: handle
+  export api Both<T> :: struct { value: T }
 
-  export api fn res_handle(r: Result<Opaque, Str>) -> Int {
+  export api res_handle :: (r: Result<Opaque, Str>) -> Int {
     match r {
       Ok(_) => 1
       Err(_) => 0
     }
   }
 
-  export api fn list_handle(xs: List<Opaque>) -> Int { list.len(xs) }
-  export api fn map_handle(m: Map<Str, Opaque>) -> Int { map.len(m) }
-  export api fn both_handle(b: Both<Opaque>) -> Int { 1 }
-  export api fn both_fn(b: Both<fn(Int) -> Int>) -> Int { 1 }
+  export api list_handle :: (xs: List<Opaque>) -> Int { list.len(xs) }
+  export api map_handle :: (m: Map<Str, Opaque>) -> Int { map.len(m) }
+  export api both_handle :: (b: Both<Opaque>) -> Int { 1 }
+  export api both_fn :: (b: Both<(Int) -> Int>) -> Int { 1 }
 }
 "#,
     )

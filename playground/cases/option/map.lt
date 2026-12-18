@@ -1,14 +1,14 @@
-package option_map_case {
-  export api fn tripled(value: Option<Int>) -> Option<Int> {
-    value.map(fn(x) => x * 3)
+option_map_case :: package {
+  export api tripled :: (value: Option<Int>) -> Option<Int> {
+    value.map((x) => x * 3)
   }
 
-  test "maps some" {
+  maps_some :: test {
     expect.eq(tripled(Some(2)), Some(6))
   }
 
-  test "keeps none" {
-    let none: Option<Int> = None
+  keeps_none :: test {
+    none: Option<Int> :: None
     expect.eq(tripled(none), None)
   }
 }

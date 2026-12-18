@@ -543,94 +543,58 @@ impl Formatter<'_> {
         out
     }
 
-    /// Emit one `import ( … )` block, or a run of single `import` lines. Each
-    /// blank-line separated sub-group is sorted by path, so the output is stable
-    /// and independent of how the author ordered dependencies.
+    /// Emit one import per line. Each blank-line separated subgroup is sorted
+    /// by dependency/path/package, so the output is stable and independent of
+    /// how the author ordered dependencies. Import groups are exploded.
     fn import_block(&self, out: &mut String, block: &[&ImportDecl], indent: usize) {
-        let grouped = block.first().is_some_and(|import| import.group.is_some())
-            && !block.iter().any(|import| import.is_export);
-        // A comment written above `import (` belongs to the block, not to the
-        // first entry after sorting. The group opener sits after it, so the
-        // attachment offset separates the two cases.
-        let group_start = block
-            .first()
-            .and_then(|import| import.group_span.map(|span| span.start));
-        if grouped {
-            if let (Some(first), Some(group_start)) = (block.first(), group_start) {
-                self.comments_between(out, first.span.start, indent, None, Some(group_start));
-            }
-        }
         for (index, subgroup) in ImportBlocks::subgroups(block).iter().enumerate() {
-            if grouped {
-                if index == 0 {
-                    out.push_str(&pad(indent));
-                    out.push_str("import (\n");
-                } else {
-                    out.push('\n');
-                }
-                for import in subgroup {
-                    self.comments_between(out, import.span.start, indent + 1, group_start, None);
-                    out.push_str(&pad(indent + 1));
-                    out.push_str(&self.import_text(import));
-                    out.push('\n');
-                }
-            } else {
-                if index > 0 {
-                    out.push('\n');
-                }
-                for import in subgroup {
-                    self.comments(out, import.span.start, indent);
-                    out.push_str(&pad(indent));
-                    if import.is_export {
-                        out.push_str("export import ");
-                    } else {
-                        out.push_str("import ");
-                    }
-                    out.push_str(&self.import_text(import));
-                    out.push('\n');
-                }
+            if index > 0 {
+                out.push('\n');
             }
-        }
-        if grouped {
-            out.push_str(&pad(indent));
-            out.push_str(")\n");
+            for import in subgroup {
+                self.comments(out, import.span.start, indent);
+                out.push_str(&pad(indent));
+                out.push_str(&self.import_text(import));
+                out.push('\n');
+            }
         }
     }
 
     fn import_text(&self, import: &ImportDecl) -> String {
         let mut out = String::new();
-        out.push_str(&import.package);
-        if let Some(alias) = &import.alias {
-            out.push_str(" as ");
-            out.push_str(alias);
+        if import.is_export {
+            out.push_str("export ");
         }
+        let binding = import.binding();
+        out.push_str(binding);
         if !import.items.is_empty() {
             let items: Vec<String> = import
                 .items
                 .iter()
                 .map(|item| match &item.alias {
-                    Some(alias) => format!("{} as {}", item.name, alias),
-                    None => item.name.clone(),
+                    Some(alias) if alias != &item.name => format!("{alias} :: {}", item.name),
+                    _ => item.name.clone(),
                 })
                 .collect();
             out.push_str(" { ");
             out.push_str(&items.join(", "));
             out.push_str(" }");
         }
+        out.push_str(" :: import");
+        if binding != import.package {
+            out.push(' ');
+            out.push_str(&import.package);
+        }
         if let Some(from) = &import.from {
             out.push_str(" from \"");
             out.push_str(&escape_string(from));
-            out.push('"');
-        } else if !import.path.is_empty() {
-            out.push_str(" \"");
-            out.push_str(&escape_string(&import.path));
             out.push('"');
         }
         out
     }
 
     fn package_text(&self, package: &PackageDecl) -> String {
-        let head = format!("package {}", package.name);
+        let head = format!("{} :: package", package.name);
 
         let mut body = String::new();
         for (index, block) in ImportBlocks::scan(&package.imports).iter().enumerate() {
@@ -677,14 +641,13 @@ impl Formatter<'_> {
         if decl.is_api {
             head.push_str("api ");
         }
+        head.push_str(&decl.name);
         if decl.is_handle {
-            head.push_str("handle ");
-            head.push_str(&decl.name);
+            head.push_str(" :: handle");
             return head;
         }
-        head.push_str("struct ");
-        head.push_str(&decl.name);
         head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: struct");
 
         let inner = indent + 1;
         let mut body = String::new();
@@ -713,10 +676,9 @@ impl Formatter<'_> {
         if decl.is_api {
             out.push_str("api ");
         }
-        out.push_str("fn ");
         out.push_str(&decl.name);
         out.push_str(&generics_text(&decl.generics));
-        out.push('(');
+        out.push_str(" :: (");
 
         let params: Vec<String> = decl
             .params
@@ -756,23 +718,18 @@ impl Formatter<'_> {
         if decl.is_export {
             out.push_str("export ");
         }
-        out.push_str("let ");
         out.push_str(&decl.name);
         if let Some(ty) = &decl.ty {
             out.push_str(": ");
             out.push_str(&type_text(ty));
         }
-        out.push_str(" = ");
+        out.push_str(" :: ");
         out.push_str(&self.expr(&decl.value, indent));
         out
     }
 
     fn test_text(&self, decl: &TestDecl, indent: usize) -> String {
-        format!(
-            "test \"{}\" {}",
-            escape_string(&decl.title),
-            self.block(&decl.body, indent)
-        )
+        format!("{} :: test {}", decl.name, self.block(&decl.body, indent))
     }
 
     fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
@@ -783,9 +740,9 @@ impl Formatter<'_> {
         if decl.is_api {
             head.push_str("api ");
         }
-        head.push_str("enum ");
         head.push_str(&decl.name);
         head.push_str(&generics_text(&decl.generics));
+        head.push_str(" :: enum");
 
         let inner = indent + 1;
         let mut body = String::new();
@@ -867,16 +824,13 @@ impl Formatter<'_> {
                 value,
                 ..
             } => {
-                let mut out = String::from("let ");
-                if *mutable {
-                    out.push_str("mut ");
-                }
+                let mut out = String::new();
                 out.push_str(name);
                 if let Some(ty) = ty {
                     out.push_str(": ");
                     out.push_str(&type_text(ty));
                 }
-                out.push_str(" = ");
+                out.push_str(if *mutable { " := " } else { " :: " });
                 out.push_str(&self.expr(value, indent));
                 out
             }
@@ -884,6 +838,7 @@ impl Formatter<'_> {
                 format!("{name} = {}", self.expr(value, indent))
             }
             Stmt::LetDestructure {
+                mutable,
                 path,
                 fields,
                 value,
@@ -892,12 +847,13 @@ impl Formatter<'_> {
                 let rendered: Vec<String> = fields
                     .iter()
                     .map(|(field, alias)| match alias {
-                        Some(alias) => format!("{field} as {alias}"),
-                        None => field.clone(),
+                        Some(alias) if alias != field => format!("{alias} :: {field}"),
+                        _ => field.clone(),
                     })
                     .collect();
+                let op = if *mutable { ":=" } else { "::" };
                 format!(
-                    "let {} {{ {} }} = {}",
+                    "{} {{ {} }} {op} {}",
                     path.join("."),
                     rendered.join(", "),
                     self.expr(value, indent)
@@ -980,7 +936,7 @@ impl Formatter<'_> {
                     .iter()
                     .any(|param| self.has_comments(param.span.start));
                 if commented {
-                    let mut out = String::from("fn(\n");
+                    let mut out = String::from("(\n");
                     for (param, rendered) in params.iter().zip(&rendered) {
                         self.comments(&mut out, param.span.start, indent + 1);
                         out.push_str(&pad(indent + 1));
@@ -991,7 +947,7 @@ impl Formatter<'_> {
                     out.push_str(&format!(") => {body_text}"));
                     out
                 } else {
-                    format!("fn({}) => {body_text}", rendered.join(", "))
+                    format!("({}) => {body_text}", rendered.join(", "))
                 }
             }
             Expr::If {
@@ -1251,7 +1207,7 @@ fn generics_text(generics: &[String]) -> String {
 fn type_text(ty: &Type) -> String {
     let mut out = if ty.path == ["fn"] {
         let args: Vec<String> = ty.args.iter().map(type_text).collect();
-        format!("fn({})", args.join(", "))
+        format!("({})", args.join(", "))
     } else {
         let mut out = ty.path.join(".");
         if !ty.args.is_empty() {

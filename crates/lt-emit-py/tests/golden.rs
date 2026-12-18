@@ -5,26 +5,26 @@ use lt_hir::{check_entries, MapLoader};
 use lt_ir::lower_program;
 
 const PROGRAM: &str = r#"
-package user {
+user :: package {
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
 }
 
-export struct User {
+export User :: struct {
   name: Str
   role: Role
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
   }
 }
 
-test "label of admin" {
+label_of_admin :: test {
   expect.eq(label(User(name: "a", role: Role.Admin)), "admin")
 }
 

@@ -1,52 +1,52 @@
-package struct_embed {
-  export struct ColumnInfo {
+struct_embed :: package {
+  export ColumnInfo :: struct {
     name: Str
     sql_type: Str
   }
 
-  export struct IntColumn {
+  export IntColumn :: struct {
     name: Str
     sql_type: Str
   }
 
-  export struct StrColumn {
+  export StrColumn :: struct {
     name: Str
     sql_type: Str
   }
 
-  export struct TableInfo {
+  export TableInfo :: struct {
     name: Str
     schema: Option<Str>
     alias: Option<Str>
     columns: List<ColumnInfo>
   }
 
-  export struct UsersTable {
+  export UsersTable :: struct {
     embed table_info: TableInfo
     id: IntColumn
     name: StrColumn
     columns: StrColumn
   }
 
-  export struct Select {
+  export Select :: struct {
     sql: Str
   }
 
-  export fn select_all() -> Select {
+  export select_all :: () -> Select {
     Select(sql: "")
   }
 
-  export fn from(s: Select, t: TableInfo) -> Select {
-    let names = t.columns.map(fn(c) => c.name).join(",")
+  export from :: (s: Select, t: TableInfo) -> Select {
+    names :: t.columns.map((c) => c.name).join(",")
     Select(sql: `${s.sql}SELECT ${names} FROM ${t.name}`)
   }
 
-  export fn as_table(u: UsersTable) -> TableInfo {
+  export as_table :: (u: UsersTable) -> TableInfo {
     u
   }
 
-  test "embedded metadata satisfies the base parameter" {
-    let users = UsersTable(
+  embedded_metadata_satisfies_the_base_parameter :: test {
+    users :: UsersTable(
       table_info: TableInfo(
         name: "users",
         schema: None,
@@ -64,14 +64,14 @@ package struct_embed {
     expect.eq(users.table_info.name, "users")
   }
 
-  test "embedded field participates in equality, ordering and display" {
-    let a = UsersTable(
+  embedded_field_participates_in_equality_ordering_and_display :: test {
+    a :: UsersTable(
       table_info: TableInfo(name: "a", schema: None, alias: None, columns: []),
       id: IntColumn(name: "id", sql_type: "int"),
       name: StrColumn(name: "name", sql_type: "text"),
       columns: StrColumn(name: "columns", sql_type: "text"),
     )
-    let b = UsersTable(
+    b :: UsersTable(
       table_info: TableInfo(name: "a", schema: None, alias: None, columns: []),
       id: IntColumn(name: "id", sql_type: "int"),
       name: StrColumn(name: "name", sql_type: "text"),
@@ -81,15 +81,15 @@ package struct_embed {
     expect.true(a.to_string().starts_with("UsersTable(table_info: TableInfo("))
   }
 
-  test "annotated bindings, returns and list elements widen and keep base fields readable" {
-    let users = UsersTable(
+  annotated_bindings_returns_and_list_elements_widen_and_keep_base_fields_readable :: test {
+    users :: UsersTable(
       table_info: TableInfo(name: "users", schema: None, alias: None, columns: []),
       id: IntColumn(name: "id", sql_type: "int"),
       name: StrColumn(name: "name", sql_type: "text"),
       columns: StrColumn(name: "columns", sql_type: "text"),
     )
-    let info: TableInfo = users
-    let all: List<TableInfo> = [users]
+    info: TableInfo :: users
+    all: List<TableInfo> :: [users]
     expect.eq(info.name, "users")
     expect.eq(all[0], Some(users.table_info))
     expect.eq(as_table(users).name, "users")

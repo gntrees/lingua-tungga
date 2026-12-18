@@ -1,15 +1,15 @@
-package tree {
-  export struct Label {
+tree :: package {
+  export Label :: struct {
     value: Str
     children: List<Str>
   }
 
-  export api fn greeting_text(suffix: Str) -> Str {
-    let node = <Label value="greeting">{"hi"}</Label>
+  export api greeting_text :: (suffix: Str) -> Str {
+    node :: <Label value="greeting">{"hi"}</Label>
     `${node.value}:${node.children.join(",")}${suffix}`
   }
 
-  test "builds tree" {
+  builds_tree :: test {
     expect.eq(greeting_text("!"), "greeting:hi!")
   }
 }

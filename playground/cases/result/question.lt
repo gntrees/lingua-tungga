@@ -1,25 +1,25 @@
-package question {
-  export api fn number(text: Str) -> Result<Int, Str> {
+question :: package {
+  export api number :: (text: Str) -> Result<Int, Str> {
     match text.parse_int() {
       Some(value) => Ok(value)
       None => Err("not a number")
     }
   }
 
-  export api fn double(text: Str) -> Result<Int, Str> {
-    let value = number(text)?
+  export api double :: (text: Str) -> Result<Int, Str> {
+    value :: number(text)?
     Ok(value * 2)
   }
 
-  test "parses" {
+  parses :: test {
     expect.eq(number("7"), Ok(7))
   }
 
-  test "success" {
+  success :: test {
     expect.eq(double("21"), Ok(42))
   }
 
-  test "propagates error" {
+  propagates_error :: test {
     expect.eq(double("x"), Err("not a number"))
   }
 }

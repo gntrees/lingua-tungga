@@ -1,32 +1,32 @@
-package catalog_test {
-  import book { Book, Genre, describe }
-  import catalog { Catalog, add, empty, find_by_author, newest, size }
+catalog_test :: package {
+  book { Book, Genre, describe } :: import
+  catalog { Catalog, add, empty, find_by_author, newest, size } :: import
 
-  fn sample() -> Catalog {
-    let first = Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
-    let second = Book(title: "Code", author: "Ada", genre: Genre.Reference, year: 2020)
+  sample :: () -> Catalog {
+    first :: Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
+    second :: Book(title: "Code", author: "Ada", genre: Genre.Reference, year: 2020)
     add(add(empty(), first), second)
   }
 
-  test "describes a book" {
-    let book = Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
+  describes_a_book :: test {
+    book :: Book(title: "Dune", author: "Frank", genre: Genre.Fiction, year: 1965)
     expect.eq(describe(book), "\"Dune\" by Frank (1965, fiction)")
   }
 
-  test "adds books" {
+  adds_books :: test {
     expect.eq(size(sample()), 2)
   }
 
-  test "filters by author" {
+  filters_by_author :: test {
     expect.eq(find_by_author(sample(), "Ada").len(), 1)
     expect.eq(find_by_author(sample(), "Nobody").len(), 0)
   }
 
-  test "newest uses year" {
-    expect.eq(newest(sample()).map(fn(book) => book.title), Some("Code"))
+  newest_uses_year :: test {
+    expect.eq(newest(sample()).map((book) => book.title), Some("Code"))
   }
 
-  test "empty catalog has no newest" {
+  empty_catalog_has_no_newest :: test {
     expect.eq(newest(empty()), None)
   }
 }

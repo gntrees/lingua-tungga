@@ -3,13 +3,13 @@
 One source for pure logic and data models that behave **identically** in TypeScript, Python, Go, C, and Rust.
 
 ```lt
-package money {
-  export struct Price {
+money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }
 
-  export fn format(p: Price) -> Str {
+  export format :: (p: Price) -> Str {
     `${p.amount / 100}.${p.amount % 100} ${p.currency}`
   }
 }
@@ -33,6 +33,7 @@ Lingua Tungga owns the part of a program that must agree everywhere: business ru
 - **Ordinary output.** TypeScript, Python, Go, C, and Rust get ordinary modules, packages, headers, or crates with native host containers where the target has them. You import them like code you wrote.
 - **One stdlib spelling.** Canonical type-scoped calls (`str.len`, `list.map`, `bytes.from_str`) and receiver sugar lower to the same builtin, including `Bytes` for raw binary data.
 - **No drift.** The conformance suite runs the same `.lt` tests against all five targets.
+- **Jai-style declarations.** Packages are `name :: package { ... }`, items are name-first with `::`, `:=` declares mutable locals, and `=` is assignment only.
 
 ## Status
 

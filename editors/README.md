@@ -26,7 +26,7 @@ runs can be parsed by it (`scripts/grammar-drift.sh`).
 >
 > | Editor | Verified here | Needs a real editor run |
 > | --- | --- | --- |
-> | Neovim 0.10.4 | `:set ft?` → `lingua-tungga`; `:Inspect` on a type shows `@variable`/`@type` captures (541 highlight captures in `examples/words.lt`); `:checkhealth vim.lsp` lists `lingua_tungga`; `K` on `counts` floats `Dict<Int>`; `gd` on the `count(text)` call jumps to line 4 `export fn count` | visual colours (captures were inspected programmatically); everything else from issue #2 passed |
+> | Neovim 0.10.4 | `:set ft?` → `lingua-tungga`; `:Inspect` on a type shows `@variable`/`@type` captures (541 highlight captures in `examples/words.lt`); `:checkhealth vim.lsp` lists `lingua_tungga`; `K` on `counts` floats `Dict<Int>`; `gd` on the `count(text)` call jumps to line 4 `export count ::` | visual colours (captures were inspected programmatically); everything else from issue #2 passed |
 > | Helix 25.07.1 | `hx --health lingua-tungga` → server `lt lsp`, parser ✓, highlight queries ✓; a PTY session of `examples/words.lt` opened with zero diagnostics; `space k` on `taken` showed `Int`; `gd` on `count(text)` moved the cursor to `4:3` | visual colours; generic hover popups (`Dict<Int>`) are blank — see the Helix section |
 > | Emacs 30.1 | `emacs -Q --batch` loads the mode and reports `lingua-tungga-mode` with parser `(lingua-tungga)`; `treesit-explore-mode` opens `*tree-sitter explorer for words.lt*` starting `(source_file (comment) (comment) (package_declaration …`; Eglot connects to `lt lsp`; eldoc returns `Dict<Int>`; `xref-find-definitions "count"` lands on line 4 | interactive font-lock appearance and the echo-area popup; everything from issue #2 was observed programmatically |
 > | Zed | `scripts/zed-extension-wasm.sh` and `scripts/zed-dev-extension.sh`; `cargo build --release --target wasm32-wasip2`; extension component exports `language-server-command`; `scripts/grammar-wasm.sh` exports `tree_sitter_lingua_tungga`; `extension.toml` and `config.toml` parse; `out/zed-extension` points at the snapshot repo and SHA | `zed: install dev extension` on `out/zed-extension`, then confirm `lt lsp` starts (issue #2) |
@@ -75,11 +75,13 @@ done
 
 Notes and known gaps:
 
-- Lingua Tungga has **contextual keywords**: `from`, `to`, `in` and `as` are
-  legal field/function/binding names (`tests/conformance/keywords.lt`). The
-  grammar therefore does not set `word: $ => $.identifier`; tree-sitter's
-  state-dependent lexer resolves the ambiguity. If a corpus file fails to parse,
-  that is the first thing to adjust.
+- Lingua Tungga has **contextual keywords**: `from` and `in` remain soft-name
+  capable in name positions, and `test`/`handle` are contextual after `::`.
+  The freed keywords `let`, `fn`, `mut`, `as`, `class`, `pub`, `static` and
+  `self` are ordinary identifiers. The grammar therefore does not set
+  `word: $ => $.identifier`; tree-sitter's state-dependent lexer resolves the
+  ambiguity. If a corpus file fails to parse, that is the first thing to
+  adjust.
 - JSX children are expression children in braces (`<Label value="x">{x}</Label>`),
   not raw expressions.
 - Template strings (`\`a ${b}\``) and tagged templates (``tag`...` ``) have
@@ -87,7 +89,7 @@ Notes and known gaps:
   `injections.scm`.
 - **Newlines end statements.** The compiler stops a `return` value and a
   statement at a line break; tree-sitter has no newline token, so
-  `x = 100` followed by a line starting with `[` parses as an index expression.
+  `x := 100` followed by a line starting with `[` parses as an index expression.
   This is why `tests/conformance/closures.lt`,
   `tests/conformance/audit_2026_12.lt` and
   `tests/conformance/audit_2026_12_rust_closures.lt` are in
@@ -259,7 +261,7 @@ Observed in 0.10.4:
   `- lingua_tungga (id: 1)`, `Command: lt lsp`, `Attached buffers: 1`.
 - `K` on `counts` opens a float containing `Dict<Int>`.
 - `gd` on the `count(text)` call moves the cursor to `4:2`, line
-  `  export fn count(text: Str) -> Dict<Int> {`.
+  `  export count :: (text: Str) -> Dict<Int> {`.
 
 ## Helix
 
@@ -300,7 +302,7 @@ Observed in 25.07.1 with the grammar and `lt` on `PATH`:
   published zero diagnostics; there was no
   `Skipping syntax config ... parser's shared library does not exist` line in
   the Helix log.
-- `space k` on `taken` (`let mut taken = 0`) sent
+- `space k` on `taken` (`taken := 0`) sent
   `textDocument/hover` at `31:17` and drew `Int` in the popup.
 - `gd` on the `count(text)` call in `ranked` sent
   `textDocument/definition` at `26:5`; the server answered with `words.lt`
@@ -357,7 +359,7 @@ Observed with `examples/words.lt` open and Eglot connected to `lt lsp`:
 - Eglot's hover hook (`eglot-hover-eldoc-function`) on the `counts` binding
   returns `Dict<Int>` — this is the string eldoc displays.
 - `xref-find-definitions "count"` moves to `words.lt` line 4:
-  `export fn count(text: Str) -> Dict<Int> {`.
+  `export count :: (text: Str) -> Dict<Int> {`.
 
 What still needs an interactive frame: the visual font-lock result and the
 eldoc echo-area rendering itself, as opposed to the string its hook returns.

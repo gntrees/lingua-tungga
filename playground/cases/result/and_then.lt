@@ -1,6 +1,6 @@
-package result_and_then {
-  export api fn halve(value: Result<Int, Str>) -> Result<Int, Str> {
-    value.and_then(fn(x) =>
+result_and_then :: package {
+  export api halve :: (value: Result<Int, Str>) -> Result<Int, Str> {
+    value.and_then((x) =>
       if x % 2 == 0 {
         Ok(x / 2)
       } else {
@@ -9,7 +9,7 @@ package result_and_then {
     )
   }
 
-  export api fn status(value: Result<Int, Str>) -> Str {
+  export api status :: (value: Result<Int, Str>) -> Str {
     if value.is_ok() {
       "ok"
     } else if value.is_err() {
@@ -19,23 +19,23 @@ package result_and_then {
     }
   }
 
-  export api fn fallback(value: Result<Int, Str>) -> Int {
+  export api fallback :: (value: Result<Int, Str>) -> Int {
     value.unwrap_or(0)
   }
 
-  test "and_then continues from ok" {
+  and_then_continues_from_ok :: test {
     expect.eq(halve(Ok(8)), Ok(4))
   }
 
-  test "and_then short circuits an err" {
+  and_then_short_circuits_an_err :: test {
     expect.eq(halve(Err("bad")), Err("bad"))
   }
 
-  test "and_then turns ok into err" {
+  and_then_turns_ok_into_err :: test {
     expect.eq(halve(Ok(7)), Err("odd"))
   }
 
-  test "is_ok, is_err, and unwrap_or" {
+  is_ok_is_err_and_unwrap_or :: test {
     expect.eq(status(Ok(2)), "ok")
     expect.eq(status(Err("bad")), "err")
     expect.eq(fallback(Ok(5)), 5)

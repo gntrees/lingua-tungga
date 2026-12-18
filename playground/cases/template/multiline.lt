@@ -1,10 +1,10 @@
-package multiline {
-  export api fn leading_newline() -> Str {
+multiline :: package {
+  export api leading_newline :: () -> Str {
     `
 line`
   }
 
-  test "keeps newlines" {
+  keeps_newlines :: test {
     expect.eq(leading_newline(), "\nline")
   }
 }

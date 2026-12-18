@@ -43,7 +43,7 @@ spec = "#15"
     write(
         root,
         "cases/demo/ok.lt",
-        "package ok {\n\n  export fn identity(n: Int) -> Int {\n    n\n  }\n\n  test \"passes\" {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  export identity :: (n: Int) -> Int {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         root,
@@ -69,7 +69,7 @@ cases = ["diag/bad"]
     write(
         root,
         "diagnostics/bad.lt",
-        "package bad {\n\n  export struct A {\n    field: Missing\n  }\n\n}\n",
+        "bad :: package {\n\n  export A :: struct {\n    field: Missing\n  }\n\n}\n",
     );
     write(
         root,
@@ -179,12 +179,12 @@ fn corpus_includes_import_helpers_as_files() {
     write(
         &root,
         "cases/demo/_helper.lt",
-        "package helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
+        "helper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
         "cases/demo/ok.lt",
-        "package ok {\n\n  import helper { twice }\n\n  export fn identity(n: Int) -> Int {\n    twice(n) / 2\n  }\n\n  test \"passes\" {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: Int) -> Int {\n    twice(n) / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 
@@ -198,7 +198,7 @@ fn corpus_includes_import_helpers_as_files() {
     assert_eq!(case["entry"], "ok.lt");
     assert_eq!(
         case["files"]["_helper.lt"].as_str().unwrap(),
-        "package helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n"
+        "helper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n"
     );
 }
 
@@ -209,7 +209,7 @@ fn rejects_cases_that_export_nothing() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "package ok {\n\n  test \"passes\" {\n    expect.eq(1, 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  passes :: test {\n    expect.eq(1, 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("exports nothing"), "{error}");
@@ -222,7 +222,7 @@ fn rejects_a_usage_test_that_calls_a_private_declaration() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "package ok {\n\n  fn hidden() -> Int {\n    1\n  }\n\n  export fn identity(n: Int) -> Int {\n    hidden() + n\n  }\n\n  test \"passes\" {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  hidden :: () -> Int {\n    1\n  }\n\n  export identity :: (n: Int) -> Int {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `hidden`"), "{error}");
@@ -342,7 +342,7 @@ fn rejects_a_case_whose_module_is_skipped() {
     write(
         &root,
         "cases/demo/value.lt",
-        "package case_value {\n\n  export fn identity(n: Int) -> Int {\n    n\n  }\n\n  test \"passes\" {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "case_value :: package {\n\n  export identity :: (n: Int) -> Int {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         &root,
@@ -361,7 +361,7 @@ fn rejects_a_case_file_with_two_packages() {
     write(
         &root,
         "cases/demo/multi.lt",
-        "package multi {\n\n  import helper { twice }\n\n  export fn quadruple(n: Int) -> Int {\n    twice(twice(n))\n  }\n\n  test \"doubles twice\" {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\npackage helper {\n\n  export fn twice(n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
+        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: Int) -> Int {\n    twice(twice(n))\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: Int) -> Int {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
@@ -411,7 +411,7 @@ fn wrong_expect_reports_lowering_diagnostics() {
     write(
         &root,
         "diagnostics/bad.lt",
-        "package bad {\n\n  export fn big() -> Int {\n    99999999999999999999\n  }\n\n}\n",
+        "bad :: package {\n\n  export big :: () -> Int {\n    99999999999999999999\n  }\n\n}\n",
     );
     write(
         &root,
@@ -454,7 +454,7 @@ fn diagnostic_cases_under_cases_count_as_recorded() {
     write(
         &root,
         "cases/demo/bad.lt",
-        "package bad {\n\n  export struct A {\n    field: Missing\n  }\n\n}\n",
+        "bad :: package {\n\n  export A :: struct {\n    field: Missing\n  }\n\n}\n",
     );
     write(
         &root,

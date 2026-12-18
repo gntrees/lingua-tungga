@@ -148,24 +148,24 @@ pub struct LoadResult {
 pub const PRELUDE_PATH: &str = "__prelude__.lt";
 
 pub const PRELUDE_SOURCE: &str = "\
-package value {
-  export enum Ordering {
+value :: package {
+  export Ordering :: enum {
     Less
     Equal
     Greater
   }
 
-  export struct Pair<A, B> {
+  export Pair<A, B> :: struct {
     first: A
     second: B
   }
 
-  export struct Entry<K, V> {
+  export Entry<K, V> :: struct {
     key: K
     value: V
   }
 
-  export enum Value {
+  export Value :: enum {
     Null
     Bool(Bool)
     Int(Int)
@@ -491,6 +491,7 @@ impl<'a> Loader<'a> {
                                 .map(|item| crate::program::ImportItemInfo {
                                     name: item.name.clone(),
                                     binding: item.binding().to_string(),
+                                    alias: item.alias.clone(),
                                     span: item.span,
                                 })
                                 .collect(),

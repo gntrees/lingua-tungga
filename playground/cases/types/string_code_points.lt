@@ -1,18 +1,18 @@
-package string_code_points {
-  export api fn length(text: Str) -> Int {
+string_code_points :: package {
+  export api length :: (text: Str) -> Int {
     text.len()
   }
 
-  export api fn middle(text: Str) -> Str {
+  export api middle :: (text: Str) -> Str {
     text.slice(1, 3)
   }
 
-  test "counts code points" {
+  counts_code_points :: test {
     expect.eq(length("héllo"), 5)
     expect.eq(length("👍"), 1)
   }
 
-  test "slices code points" {
+  slices_code_points :: test {
     expect.eq(middle("héllo"), "él")
   }
 }

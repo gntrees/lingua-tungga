@@ -17,8 +17,8 @@ export const FLOW_TARGETS: FlowTarget[] = [
   { id: "rs", label: "Rust", file: "lib.rs", short: "RS" },
 ];
 
-const SOURCE_SAMPLE = `package money {
-  export struct Price {
+const SOURCE_SAMPLE = `money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }

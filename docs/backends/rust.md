@@ -31,13 +31,15 @@ by `lt test`.
 | `struct` | `struct` + derives |
 | `enum` | native `enum` |
 | `T[N]` | `[T; N]` |
-| `fn(..) -> ..` | `Box<dyn Fn(..) -> ..>`; in an `api` function type position, `fn(..) -> ..` |
-| `api handle` | `*mut c_void`; `Option<handle>` is nullable |
+| `(..) -> ..` | `Box<dyn Fn(..) -> ..>`; in an `api` function type position it stays a thin function-pointer type |
+| `api` handle (`Name :: handle`) | `*mut c_void`; `Option<handle>` is nullable |
 
 Plain structs/enums/arrays carry derived `PartialEq`/`Eq`/`PartialOrd`/`Ord`/
-`Debug` and the runtime `LtDisp`/`Display` when their fields do. `api` functions
+`Debug` and the runtime `LtDisp`/`Display` when their fields do. `api` procedures
 are ordinary `pub fn` items inside their package module; there is no C header
-and no `LtStr` conversion layer.
+and no `LtStr` conversion layer. Package-level bindings keep `UPPER_SNAKE_CASE`
+(`MAX_AMOUNT`), and source identifiers that collide with Rust keywords
+(including freed-keyword names such as `fn`, `self`, `static`, `as`) are escaped.
 
 `lt test -t rs --usage` emits an example that imports the package modules and
 prints with `println!`; no example imports the `lt` module or calls `lt_disp`

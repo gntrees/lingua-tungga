@@ -1,5 +1,5 @@
-package question_context {
-  export fn f(value: Option<Int>) -> Result<Int, Str> {
+question_context :: package {
+  export f :: (value: Option<Int>) -> Result<Int, Str> {
     value?
   }
 }

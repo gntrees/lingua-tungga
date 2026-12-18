@@ -42,29 +42,29 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 }
 
 const USER: &str = r#"
-package user {
+user :: package {
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   role: Role
 }
 
-export fn greet(u: User) -> Str {
+export greet :: (u: User) -> Str {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export fn older(u: User) -> Int {
+export older :: (u: User) -> Int {
   u.age + 1
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -72,7 +72,7 @@ export fn label(u: User) -> Str {
   }
 }
 
-export fn anonymous() -> User {
+export anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Guest)
 }
 
@@ -134,25 +134,25 @@ fn imports_between_modules_are_relative() {
 }
 
 const VALIDATOR: &str = r#"
-package validator {
-  import user { User }
+validator :: package {
+  user { User } :: import
 
-export fn check(u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Str> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export fn describe(u: User) -> Str {
+export describe :: (u: User) -> Str {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export fn all(users: List<User>) -> List<Result<User, Str>> {
-  users.map(fn(u) => check(u))
+export all :: (users: List<User>) -> List<Result<User, Str>> {
+  users.map((u) => check(u))
 }
 
 }
@@ -183,10 +183,10 @@ fn option_and_result_use_runtime_tags() {
 #[test]
 fn try_operator_returns_early() {
     let src = r#"
-package main {
+main :: package {
 
-fn go(x: Option<Int>) -> Option<Int> {
-  let value = x?
+go :: (x: Option<Int>) -> Option<Int> {
+  value :: x?
   Some(value + 1)
 }
 
@@ -204,13 +204,13 @@ fn go(x: Option<Int>) -> Option<Int> {
 #[test]
 fn errors_and_lists_render() {
     let src = r#"
-package main {
+main :: package {
 
-fn total(xs: List<Int>) -> Int {
-  xs.fold(0, fn(acc, x) => acc + x)
+total :: (xs: List<Int>) -> Int {
+  xs.fold(0, (acc, x) => acc + x)
 }
 
-fn names(xs: List<Str>) -> Str {
+names :: (xs: List<Str>) -> Str {
   xs.join(", ")
 }
 
@@ -241,9 +241,9 @@ fn emission_is_deterministic() {
 #[test]
 fn to_string_uses_the_display_runtime() {
     let src = r#"
-package a {
+a :: package {
 
-fn f(x: Int) -> Str {
+f :: (x: Int) -> Str {
   x.to_string()
 }
 
@@ -257,18 +257,18 @@ fn f(x: Int) -> Str {
 }
 
 const GENERIC_ENUM: &str = r#"
-package a {
+a :: package {
 
-export enum MaybeBox<T> {
+export MaybeBox<T> :: enum {
   Empty
   Value(T)
 }
 
-fn make() -> MaybeBox<Int> {
+make :: () -> MaybeBox<Int> {
   MaybeBox.Value(7)
 }
 
-fn unwrap(value: MaybeBox<Int>) -> Int {
+unwrap :: (value: MaybeBox<Int>) -> Int {
   match value {
     MaybeBox.Empty => 0
     MaybeBox.Value(n) => n
@@ -284,8 +284,8 @@ fn empty_collection_types_settle_before_emission() {
     // checker resolves the recorded type afterwards, so the emitter must never
     // print `unknown` here.
     let source = r#"
-package infer {
-  export fn build() -> Map<Str, Int> {
+infer :: package {
+  export build :: () -> Map<Str, Int> {
     map.empty().insert("a", 1)
   }
 }
@@ -316,15 +316,15 @@ fn a_guard_lambda_snapshot_is_declared_before_the_match() {
     // A lambda in a guard snapshots its captures; that declaration belongs
     // before the guard, not in the next arm's body.
     let source = r#"
-package guard {
-  export enum Tagged {
+guard :: package {
+  export Tagged :: enum {
     Labeled(Str)
     Plain
   }
 
-  export fn pick(k: Int, t: Tagged) -> Str {
+  export pick :: (k: Int, t: Tagged) -> Str {
     match t {
-      Tagged.Labeled(label) if (fn(_x: Int) => k + 1)(0) == k + 1 => label
+      Tagged.Labeled(label) if ((_x: Int) => k + 1)(0) == k + 1 => label
       Tagged.Labeled(other) => other
       Tagged.Plain => "plain"
     }
@@ -356,28 +356,28 @@ fn unit_functions_and_lambdas_use_void() {
     // agree, so a block body without an explicit return and a Unit function
     // passed as a value both type-check.
     let source = r#"
-package unit {
-  fn tick(x: Int) {
-    let y = x + 1
+unit :: package {
+  tick :: (x: Int) {
+    y :: x + 1
   }
 
-  export fn apply(f: fn(Int)) -> Int {
+  export apply :: (f: (Int)) -> Int {
     f(1)
     0
   }
 
-  export fn by_ref() -> Int {
+  export by_ref :: () -> Int {
     apply(tick)
   }
 
-  export fn by_lambda() -> Int {
-    let f = fn(x: Int) => tick(x)
+  export by_lambda :: () -> Int {
+    f :: (x: Int) => tick(x)
     f(1)
     0
   }
 
-  export fn by_block() -> Int {
-    let f = fn(x: Int) => { tick(x) }
+  export by_block :: () -> Int {
+    f :: (x: Int) => { tick(x) }
     f(1)
     0
   }
@@ -394,28 +394,30 @@ package unit {
 #[test]
 fn distinct_spellings_stay_distinct() {
     // S17: `foo`/`foo_`, `_foo`/`__foo` and `a_1`/`a1` are different source
-    // names and must not collapse to one TypeScript identifier.
+    // names in fields, parameters, and locals and must not collapse to one
+    // TypeScript identifier. Package-scope names no longer differ only by
+    // underscores or case under the HIR collision rule.
     let source = r#"
-package names {
-  export struct Pair {
+names :: package {
+  export Pair :: struct {
     foo: Int
     foo_: Int
   }
 
-  export fn pick(_foo: Int, __foo: Int) -> Int {
+  export pick :: (_foo: Int, __foo: Int) -> Int {
     _foo + __foo
   }
 
-  fn foo() -> Int {
+  count :: () -> Int {
     1
   }
 
-  let foo_: Int = 2
+  BONUS: Int :: 2
 
-  export fn tails() -> Int {
-    let a_1 = 1
-    let a1 = 2
-    a_1 + a1 + foo() + foo_
+  export tails :: () -> Int {
+    a_1 :: 1
+    a1 :: 2
+    a_1 + a1 + count() + BONUS
   }
 }
 "#;
@@ -426,35 +428,35 @@ package names {
     assert!(module.contains("(_foo: bigint, __foo: bigint)"), "{module}");
     assert!(module.contains("const a_1: bigint = 1n;"), "{module}");
     assert!(module.contains("const a1: bigint = 2n;"), "{module}");
-    assert!(module.contains("function _foo(): bigint"), "{module}");
-    assert!(!module.contains("export function _foo"), "{module}");
-    assert!(module.contains("const _foo_: bigint = 2n;"), "{module}");
-    assert!(!module.contains("export const _foo_"), "{module}");
+    assert!(module.contains("function _count(): bigint"), "{module}");
+    assert!(!module.contains("export function _count"), "{module}");
+    assert!(module.contains("const _BONUS: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _BONUS"), "{module}");
 }
 
 #[test]
 fn build_hides_private_declarations_and_test_output_exports_them() {
     let source = r#"
-package priv {
-  struct Point {
+priv :: package {
+  Point :: struct {
     x: Int
   }
 
-  enum Kind {
+  Kind :: enum {
     A
   }
 
-  fn helper() -> Int {
+  helper :: () -> Int {
     1
   }
 
-  let secret: Int = 2
+  SECRET: Int :: 2
 
-  export fn total(p: Point, k: Kind) -> Int {
-    helper() + secret + p.x
+  export total :: (p: Point, k: Kind) -> Int {
+    helper() + SECRET + p.x
   }
 
-  test "total" {
+  total_2 :: test {
     expect.eq(total(Point(x: 1), Kind.A), 4)
   }
 }
@@ -469,8 +471,8 @@ package priv {
     assert!(!module.contains("export const Kind"), "{module}");
     assert!(module.contains("function _helper(): bigint"), "{module}");
     assert!(!module.contains("export function _helper"), "{module}");
-    assert!(module.contains("const _secret: bigint = 2n;"), "{module}");
-    assert!(!module.contains("export const _secret"), "{module}");
+    assert!(module.contains("const _SECRET: bigint = 2n;"), "{module}");
+    assert!(!module.contains("export const _SECRET"), "{module}");
 
     let test = emit_with_tests(&[("priv.lt", source)], "priv.lt");
     let module = find(&test, "src/priv.ts");
@@ -482,7 +484,7 @@ package priv {
         "{module}"
     );
     assert!(
-        module.contains("export const _secret: bigint = 2n;"),
+        module.contains("export const _SECRET: bigint = 2n;"),
         "{module}"
     );
 }
@@ -491,8 +493,8 @@ package priv {
 fn a_local_named_lt_does_not_shadow_the_runtime() {
     // S6: `lt` is the runtime import, so a parameter of that name is escaped.
     let source = r#"
-package shadow {
-  export fn f(lt: Int) -> Int {
+shadow :: package {
+  export f :: (lt: Int) -> Int {
     lt + 1
   }
 }
@@ -507,9 +509,9 @@ package shadow {
 fn a_let_may_shadow_a_parameter() {
     // S18: TypeScript rejects a `const` that repeats a parameter's name.
     let source = r#"
-package shadow {
-  export fn f(x: Int) -> Int {
-    let x = x + 1
+shadow :: package {
+  export f :: (x: Int) -> Int {
+    x :: x + 1
     x
   }
 }
@@ -528,20 +530,20 @@ fn globals_are_reached_through_the_runtime() {
     // S19: a user `BigInt` or `Error` shadows the global in its own module,
     // so generated code goes through the runtime instead.
     let source = r#"
-package globals {
-  struct BigInt {
+globals :: package {
+  BigInt :: struct {
     x: Int
   }
 
-  struct Error {
+  Error :: struct {
     x: Int
   }
 
-  export fn size(xs: Int[3]) -> Int {
+  export size :: (xs: Int[3]) -> Int {
     xs.len()
   }
 
-  export fn pick(o: Option<Int>) -> Int {
+  export pick :: (o: Option<Int>) -> Int {
     match o {
       Some(n) => n
       None => 0
@@ -561,11 +563,11 @@ package globals {
 fn an_empty_enum_is_never() {
     // S12: an enum with no variants would emit an empty union.
     let source = r#"
-package empty {
-  export enum Nothing {
+empty :: package {
+  export Nothing :: enum {
   }
 
-  export fn count(value: Nothing) -> Int {
+  export count :: (value: Nothing) -> Int {
     match value {
     }
   }
@@ -588,12 +590,12 @@ fn ordering_operators_use_the_runtime() {
     // S20: raw `<` orders UTF-16 code units; the runtime orders code points
     // and keeps `NaN` unordered.
     let source = r#"
-package cmp {
-  export fn before(a: Str, b: Str) -> Bool {
+cmp :: package {
+  export before :: (a: Str, b: Str) -> Bool {
     a < b
   }
 
-  export fn after(a: Str, b: Str) -> Bool {
+  export after :: (a: Str, b: Str) -> Bool {
     a >= b
   }
 }
@@ -610,7 +612,7 @@ fn runtime_helpers_cover_the_audit_edges() {
     let files = emit(
         &[(
             "a.lt",
-            "package a {\nexport fn size(s: Str) -> Int { str.len(s) }\n}\n",
+            "a :: package {\nexport size :: (s: Str) -> Int { str.len(s) }\n}\n",
         )],
         "a.lt",
     );
@@ -636,16 +638,16 @@ fn a_let_may_shadow_a_match_binding() {
     // The pattern binding and a `let` of the same name in the arm body need
     // distinct TypeScript declarations, and the body reads the `let`.
     let source = r#"
-package shadow {
-  enum E {
+shadow :: package {
+  E :: enum {
     A(Int)
     B
   }
 
-  export fn f(e: E) -> Int {
+  export f :: (e: E) -> Int {
     match e {
       E.A(x) => {
-        let x = x + 1
+        x :: x + 1
         x
       }
       E.B => 0
@@ -668,10 +670,10 @@ fn generated_temps_do_not_collide_with_source_names() {
     // A local may be spelled like a lower-case temp; generated temps use a
     // capitalised prefix that `snake_case` cannot reach.
     let source = r#"
-package temps {
-  export fn f(o: Option<Int>) -> Int {
-    let __match1 = 9
-    let y = match o {
+temps :: package {
+  export f :: (o: Option<Int>) -> Int {
+    __match1 :: 9
+    y :: match o {
       Some(n) => n
       None => 0
     }
@@ -684,4 +686,87 @@ package temps {
     assert!(module.contains("const __match1: bigint = 9n;"), "{module}");
     assert!(module.contains("const __Match2"), "{module}");
     assert!(module.contains("lt.iadd(__match1, y)"), "{module}");
+}
+
+#[test]
+fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
+    let lib = r#"
+money :: package {
+  export MAX_AMOUNT :: 1_000_000
+  LIMIT :: 42
+
+  export read :: () -> Int {
+    MAX_AMOUNT + LIMIT
+  }
+
+  reads_binding :: test {
+    expect.eq(MAX_AMOUNT + LIMIT, 1_000_042)
+  }
+}
+"#;
+    let app = r#"
+app :: package {
+  money :: import
+
+  export total :: () -> Int {
+    money.MAX_AMOUNT
+  }
+}
+"#;
+    let files = emit(&[("money.lt", lib), ("app.lt", app)], "app.lt");
+    let money = find(&files, "src/money.ts");
+    assert!(
+        money.contains("export const _lt_money_MAX_AMOUNT: bigint = 1000000n;"),
+        "{money}"
+    );
+    assert!(money.contains("const _LIMIT: bigint = 42n;"), "{money}");
+    assert!(!money.contains("max_amount"), "{money}");
+    assert!(
+        money.contains("return lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT);"),
+        "{money}"
+    );
+    let app = find(&files, "src/app.ts");
+    assert!(app.contains("return m1._lt_money_MAX_AMOUNT;"), "{app}");
+
+    let with_tests = emit_with_tests(&[("money.lt", lib)], "money.lt");
+    let tests = find(&with_tests, "tests/money.test.ts");
+    assert!(tests.contains("it(\"reads binding\""), "{tests}");
+    assert!(tests.contains("m0._lt_money_MAX_AMOUNT"), "{tests}");
+}
+
+#[test]
+fn freed_keywords_escape_where_typescript_reserves_them() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    let: Int
+    class: Int
+    static: Int
+    self: Int
+  }
+
+  class :: (let: Int) -> Int {
+    let :: let + 1
+    let
+  }
+
+  export run :: () -> Int {
+    class(1) + S(let: 1, class: 2, static: 3, self: 4).class
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt");
+    let module = find(&files, "src/keywords.ts");
+    assert!(module.contains("readonly let$: bigint;"), "{module}");
+    assert!(module.contains("readonly class$: bigint;"), "{module}");
+    assert!(module.contains("readonly static$: bigint;"), "{module}");
+    assert!(module.contains("readonly self: bigint;"), "{module}");
+    assert!(
+        module.contains("function _class$(let$: bigint): bigint"),
+        "{module}"
+    );
+    assert!(
+        module.contains("const let$_2: bigint = lt.iadd(let$, 1n);"),
+        "{module}"
+    );
 }

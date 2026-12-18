@@ -1,11 +1,11 @@
-package exhaustive {
-  export api enum Color {
+exhaustive :: package {
+  export api Color :: enum {
     Red
     Green
     Blue
   }
 
-  export api fn label(color: Color) -> Str {
+  export api label :: (color: Color) -> Str {
     match color {
       Color.Red => "red"
       Color.Green => "green"
@@ -13,7 +13,7 @@ package exhaustive {
     }
   }
 
-  test "labels every variant" {
+  labels_every_variant :: test {
     expect.eq(label(Color.Green), "green")
   }
 }

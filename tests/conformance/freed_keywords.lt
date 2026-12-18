@@ -1,0 +1,84 @@
+// Freed keywords are ordinary identifiers again: `let`, `fn`, `mut`, `as`,
+// `class`, `pub`, `static`, and `self` must work as fields, parameters,
+// locals, and package-level names, and `UPPER_SNAKE_CASE` bindings keep their
+// target mapping.
+freed_keywords :: package {
+  export Keywords :: struct {
+    let: Int
+    fn: Int
+    mut: Int
+    as: Int
+    class: Int
+    pub: Int
+    static: Int
+    self: Int
+  }
+
+  export MAX_AMOUNT :: 1_000_000
+
+  LIMIT :: 42
+
+  let :: (x: Int) -> Int { x + 1 }
+  fn :: (x: Int) -> Int { x + 2 }
+  mut :: (x: Int) -> Int { x + 3 }
+  as :: (x: Int) -> Int { x + 4 }
+  class :: (x: Int) -> Int { x + 5 }
+  pub :: (x: Int) -> Int { x + 6 }
+  static :: (x: Int) -> Int { x + 7 }
+  self :: (x: Int) -> Int { x + 8 }
+
+  export use_freed_parameters :: (let: Int, fn: Int, mut: Int, as: Int, class: Int, pub: Int, static: Int, self: Int) -> Keywords {
+    Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
+  }
+
+  export use_freed_locals :: () -> Keywords {
+    let :: 1
+    fn :: 2
+    mut :: 3
+    as :: 4
+    class :: 5
+    pub :: 6
+    static :: 7
+    self :: 8
+    Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
+  }
+
+  export call_freed_functions :: () -> Int {
+    let(0) + fn(0) + mut(0) + as(0) + class(0) + pub(0) + static(0) + self(0)
+  }
+
+  export ignore :: (x: Int) {}
+
+  export apply_unit :: (f: (Int)) -> Int {
+    f(0)
+    42
+  }
+
+  export read_bindings :: () -> Int {
+    MAX_AMOUNT + LIMIT
+  }
+
+  freed_keywords_round_trip :: test {
+    p :: use_freed_parameters(10, 20, 30, 40, 50, 60, 70, 80)
+    l :: use_freed_locals()
+    expect.eq(p.let, 10)
+    expect.eq(p.fn, 20)
+    expect.eq(p.mut, 30)
+    expect.eq(p.as, 40)
+    expect.eq(p.class, 50)
+    expect.eq(p.pub, 60)
+    expect.eq(p.static, 70)
+    expect.eq(p.self, 80)
+    expect.eq(l.let, 1)
+    expect.eq(l.fn, 2)
+    expect.eq(l.mut, 3)
+    expect.eq(l.as, 4)
+    expect.eq(l.class, 5)
+    expect.eq(l.pub, 6)
+    expect.eq(l.static, 7)
+    expect.eq(l.self, 8)
+    expect.eq(call_freed_functions(), 36)
+    expect.eq(apply_unit(ignore), 42)
+    expect.eq(read_bindings(), 1_000_000 + 42)
+  }
+}

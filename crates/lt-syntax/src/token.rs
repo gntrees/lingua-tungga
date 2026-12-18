@@ -14,19 +14,8 @@ pub enum TokenKind {
     Export,
     Api,
     Struct,
-    As,
-    // Reserved: removed in v2 (`package` + `struct`, `export`, receiver params).
-    // The lexer still produces these so the parser can reject them with a
-    // message that names the replacement.
-    Pub,
-    Class,
     Test,
     Enum,
-    Fn,
-    Static,
-    SelfKw,
-    Let,
-    Mut,
     Return,
     Break,
     Continue,
@@ -52,6 +41,8 @@ pub enum TokenKind {
     RBracket,
     Comma,
     Colon,
+    ColonColon,
+    ColonEq,
     Dot,
     Question,
     Semicolon,
@@ -120,16 +111,8 @@ impl TokenKind {
             TokenKind::Export => "export",
             TokenKind::Api => "api",
             TokenKind::Struct => "struct",
-            TokenKind::As => "as",
-            TokenKind::Pub => "pub",
-            TokenKind::Class => "class",
             TokenKind::Test => "test",
             TokenKind::Enum => "enum",
-            TokenKind::Fn => "fn",
-            TokenKind::Static => "static",
-            TokenKind::SelfKw => "self",
-            TokenKind::Let => "let",
-            TokenKind::Mut => "mut",
             TokenKind::Return => "return",
             TokenKind::Break => "break",
             TokenKind::Continue => "continue",
@@ -153,6 +136,8 @@ impl TokenKind {
             TokenKind::RBracket => "]",
             TokenKind::Comma => ",",
             TokenKind::Colon => ":",
+            TokenKind::ColonColon => "::",
+            TokenKind::ColonEq => ":=",
             TokenKind::Dot => ".",
             TokenKind::Question => "?",
             TokenKind::Semicolon => ";",
@@ -187,16 +172,8 @@ impl TokenKind {
                 | TokenKind::Export
                 | TokenKind::Api
                 | TokenKind::Struct
-                | TokenKind::As
-                | TokenKind::Pub
-                | TokenKind::Class
                 | TokenKind::Test
                 | TokenKind::Enum
-                | TokenKind::Fn
-                | TokenKind::Static
-                | TokenKind::SelfKw
-                | TokenKind::Let
-                | TokenKind::Mut
                 | TokenKind::Return
                 | TokenKind::Break
                 | TokenKind::Continue

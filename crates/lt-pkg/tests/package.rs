@@ -51,7 +51,7 @@ fn git_project(tag: &str) -> PathBuf {
     write(&dir.join("lt.toml"), "[dependencies]\n");
     write(
         &dir.join("util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+        "util :: package {\n  export twice :: (x: Int) -> Int { x * 2 }\n}\n",
     );
     std::process::Command::new("git")
         .args(["init", "--quiet"])
@@ -127,7 +127,7 @@ fn path_dependency_is_live_and_transitive() {
     );
     write(
         &app.join("app.lt"),
-        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+        "app :: package {\n  export f :: () -> Int { 1 }\n}\n",
     );
     write(
         &utils.join("lt.toml"),
@@ -135,12 +135,12 @@ fn path_dependency_is_live_and_transitive() {
     );
     write(
         &utils.join("util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 2 }\n}\n",
+        "util :: package {\n  export twice :: (x: Int) -> Int { x * 2 }\n}\n",
     );
     write(&base.join("lt.toml"), "[dependencies]\n");
     write(
         &base.join("base.lt"),
-        "package base {\n  export fn one() -> Int { 1 }\n}\n",
+        "base :: package {\n  export one :: () -> Int { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -178,7 +178,7 @@ fn git_dependency_pins_and_verifies() {
     );
     write(
         &root.join("app.lt"),
-        "package app {\n  export fn f() -> Int { 1 }\n}\n",
+        "app :: package {\n  export f :: () -> Int { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -208,7 +208,7 @@ fn git_dependency_pins_and_verifies() {
         .join(&commit);
     write(
         &checkout.join("util.lt"),
-        "package util {\n  export fn twice(x: Int) -> Int { x * 3 }\n}\n",
+        "util :: package {\n  export twice :: (x: Int) -> Int { x * 3 }\n}\n",
     );
     let mut tampered = open_manager(&root, Mode::Locked, &cache);
     let error = tampered.resolve(&root, "util").unwrap_err();
@@ -262,7 +262,7 @@ fn add_and_remove_rewrite_manifest_and_lock() {
     write(&dep.join("lt.toml"), "[dependencies]\n");
     write(
         &dep.join("dep.lt"),
-        "package dep {\n  export fn one() -> Int { 1 }\n}\n",
+        "dep :: package {\n  export one :: () -> Int { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -335,7 +335,7 @@ fn transitive_requirements_pick_the_highest_satisfying_all() {
     write(&common.join("lt.toml"), "[dependencies]\n");
     write(
         &common.join("common.lt"),
-        "package common {\n  export fn one() -> Int { 1 }\n}\n",
+        "common :: package {\n  export one :: () -> Int { 1 }\n}\n",
     );
     std::process::Command::new("git")
         .args(["init", "--quiet"])
@@ -376,12 +376,12 @@ fn transitive_requirements_pick_the_highest_satisfying_all() {
         &a.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(
         &b.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"~1.2\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
@@ -452,9 +452,9 @@ fn update_all_drops_edges_removed_from_a_dependency_manifest() {
         &a.join("lt.toml"),
         "[dependencies]\nc = { path = \"../c\" }\n",
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(&c.join("lt.toml"), "[dependencies]\n");
-    write(&c.join("c.lt"), "package c {}\n");
+    write(&c.join("c.lt"), "c :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\n",
@@ -487,7 +487,7 @@ fn conflicting_non_semver_tags_are_rejected() {
     let root = temp_project("tag-conflict");
     let common = root.join("common");
     write(&common.join("lt.toml"), "[dependencies]\n");
-    write(&common.join("common.lt"), "package common {}\n");
+    write(&common.join("common.lt"), "common :: package {}\n");
     std::process::Command::new("git")
         .args(["init", "--quiet"])
         .current_dir(&common)
@@ -526,12 +526,12 @@ fn conflicting_non_semver_tags_are_rejected() {
         &a.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"release-a\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(
         &b.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"release-b\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
@@ -554,12 +554,12 @@ fn version_conflicts_name_the_parent_and_range() {
         &a.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(
         &b.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^2.0\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
@@ -577,9 +577,9 @@ fn one_source_cannot_expose_two_roots_in_one_build() {
     let repo = temp_project("two-roots");
     write(&repo.join("lt.toml"), "[dependencies]\n");
     write(&repo.join("ui/lt.toml"), "[dependencies]\n");
-    write(&repo.join("ui/ui.lt"), "package ui {}\n");
+    write(&repo.join("ui/ui.lt"), "ui :: package {}\n");
     write(&repo.join("core/lt.toml"), "[dependencies]\n");
-    write(&repo.join("core/core.lt"), "package core {}\n");
+    write(&repo.join("core/core.lt"), "core :: package {}\n");
     std::process::Command::new("git")
         .args(["init", "--quiet"])
         .current_dir(&repo)
@@ -651,9 +651,9 @@ fn update_key_drops_edges_removed_from_that_dependency_manifest() {
         &a.join("lt.toml"),
         "[dependencies]\nc = { path = \"../c\" }\n",
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(&c.join("lt.toml"), "[dependencies]\n");
-    write(&c.join("c.lt"), "package c {}\n");
+    write(&c.join("c.lt"), "c :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\n",
@@ -727,11 +727,11 @@ fn diamond_fixture(tag: &str, a_v1_d: &str, a_v2_d: &str) -> (PathBuf, String, S
     let root = temp_project(tag);
     let d = temp_project(&format!("{tag}-d"));
     write(&d.join("lt.toml"), "[dependencies]\n");
-    write(&d.join("d.lt"), "package d {}\n");
+    write(&d.join("d.lt"), "d :: package {}\n");
     git_init(&d);
     git_commit(&d, "d v1");
     git_tag(&d, "v1.0.0");
-    write(&d.join("d.lt"), "package d {  }\n");
+    write(&d.join("d.lt"), "d :: package {  }\n");
     git_commit(&d, "d v2");
     git_tag(&d, "v2.0.0");
     let d_url = file_url(&d);
@@ -741,7 +741,7 @@ fn diamond_fixture(tag: &str, a_v1_d: &str, a_v2_d: &str) -> (PathBuf, String, S
         &a.join("lt.toml"),
         &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"{a_v1_d}\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     git_init(&a);
     git_commit(&a, "a v1");
     git_tag(&a, "v1.0.0");
@@ -749,7 +749,7 @@ fn diamond_fixture(tag: &str, a_v1_d: &str, a_v2_d: &str) -> (PathBuf, String, S
         &a.join("lt.toml"),
         &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"{a_v2_d}\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {  }\n");
+    write(&a.join("a.lt"), "a :: package {  }\n");
     git_commit(&a, "a v2");
     git_tag(&a, "v2.0.0");
     let a_url = file_url(&a);
@@ -759,7 +759,7 @@ fn diamond_fixture(tag: &str, a_v1_d: &str, a_v2_d: &str) -> (PathBuf, String, S
         &b.join("lt.toml"),
         &format!("[dependencies]\na = {{ git = \"{a_url}\", version = \"^1.0\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     git_init(&b);
     git_commit(&b, "b v1");
     git_tag(&b, "v1.0.0");
@@ -829,7 +829,7 @@ fn update_key_reports_a_shared_dependency_conflict() {
     let root = temp_project("update-key-shared-conflict");
     let common = temp_project("update-key-shared-common");
     write(&common.join("lt.toml"), "[dependencies]\n");
-    write(&common.join("common.lt"), "package common {}\n");
+    write(&common.join("common.lt"), "common :: package {}\n");
     std::process::Command::new("git")
         .args(["init", "--quiet"])
         .current_dir(&common)
@@ -845,12 +845,12 @@ fn update_key_reports_a_shared_dependency_conflict() {
         &a.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(
         &b.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
@@ -861,7 +861,7 @@ fn update_key_reports_a_shared_dependency_conflict() {
     first.update_all().unwrap();
     first.save().unwrap();
 
-    write(&common.join("common.lt"), "package common {  }\n");
+    write(&common.join("common.lt"), "common :: package {  }\n");
     git_commit(&common, "v2");
     git_tag(&common, "v2.0.0");
     write(
@@ -880,7 +880,7 @@ fn update_key_rewalks_roots_sharing_an_updated_dependency() {
     let root = temp_project("update-key-shared-rewalk");
     let common = temp_project("update-key-rewalk-common");
     write(&common.join("lt.toml"), "[dependencies]\n");
-    write(&common.join("common.lt"), "package common {}\n");
+    write(&common.join("common.lt"), "common :: package {}\n");
     std::process::Command::new("git")
         .args(["init", "--quiet"])
         .current_dir(&common)
@@ -896,12 +896,12 @@ fn update_key_rewalks_roots_sharing_an_updated_dependency() {
         &a.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
     );
-    write(&a.join("a.lt"), "package a {}\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
     write(
         &b.join("lt.toml"),
         &format!("[dependencies]\ncommon = {{ git = \"{url}\", version = \"*\" }}\n"),
     );
-    write(&b.join("b.lt"), "package b {}\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
@@ -912,7 +912,7 @@ fn update_key_rewalks_roots_sharing_an_updated_dependency() {
     first.update_all().unwrap();
     first.save().unwrap();
 
-    write(&common.join("common.lt"), "package common {  }\n");
+    write(&common.join("common.lt"), "common :: package {  }\n");
     git_commit(&common, "v2");
     git_tag(&common, "v2.0.0");
     write(
@@ -949,7 +949,7 @@ fn failed_add_leaves_the_manifest_unchanged() {
     let root = temp_project("add-failure");
     let keep = root.join("keep");
     write(&keep.join("lt.toml"), "[dependencies]\n");
-    write(&keep.join("keep.lt"), "package keep {}\n");
+    write(&keep.join("keep.lt"), "keep :: package {}\n");
     write(
         &root.join("lt.toml"),
         "[dependencies]\nkeep = { path = \"keep\" }\n",
@@ -1202,10 +1202,10 @@ fn symlinks_do_not_pull_outside_content_into_the_lock() {
     use std::os::unix::fs::symlink;
 
     let outside = temp_project("symlink-outside");
-    write(&outside.join("x.lt"), "package x {}\n");
+    write(&outside.join("x.lt"), "x :: package {}\n");
     let repo = temp_project("symlink-repo");
     write(&repo.join("lt.toml"), "[dependencies]\n");
-    write(&repo.join("util.lt"), "package util {}\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
     symlink(&outside, repo.join("extra")).unwrap();
     symlink(outside.join("x.lt"), repo.join("linked.lt")).unwrap();
     git_init(&repo);
@@ -1256,8 +1256,8 @@ fn symlinks_do_not_pull_outside_content_into_the_lock() {
 fn lock_paths_are_slash_separated_on_every_platform() {
     let repo = temp_project("slash-paths");
     write(&repo.join("lt.toml"), "[dependencies]\n");
-    write(&repo.join("util.lt"), "package util {}\n");
-    write(&repo.join("src").join("util.lt"), "package util {}\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    write(&repo.join("src").join("util.lt"), "util :: package {}\n");
     git_init(&repo);
     git_commit(&repo, "initial");
     git_tag(&repo, "v1.0.0");
@@ -1289,7 +1289,7 @@ fn lock_paths_are_slash_separated_on_every_platform() {
 fn carets_and_tildes_follow_semver_precision() {
     let repo = temp_project("zero-versions");
     write(&repo.join("lt.toml"), "[dependencies]\n");
-    write(&repo.join("util.lt"), "package util {}\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
     git_init(&repo);
     git_commit(&repo, "initial");
     for tag in ["v0.0.3", "v0.0.9", "v0.9.0"] {

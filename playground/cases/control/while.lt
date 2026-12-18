@@ -1,7 +1,7 @@
-package while_case {
-  export api fn count_to(limit: Int) -> Int {
-    let mut index = 0
-    let mut total = 0
+while_case :: package {
+  export api count_to :: (limit: Int) -> Int {
+    index := 0
+    total := 0
     while index < limit {
       total = total + index
       index = index + 1
@@ -9,13 +9,13 @@ package while_case {
     total
   }
 
-  fn positive(n: Int) -> Bool {
+  positive :: (n: Int) -> Bool {
     n > 0
   }
 
-  export api fn steps_until_zero(start: Int) -> Int {
-    let mut n = start
-    let mut steps = 0
+  export api steps_until_zero :: (start: Int) -> Int {
+    n := start
+    steps := 0
     while positive(n) {
       n = n - 2
       steps = steps + 1
@@ -23,8 +23,8 @@ package while_case {
     steps
   }
 
-  export api fn first_square_over(limit: Int) -> Int {
-    let mut n = 0
+  export api first_square_over :: (limit: Int) -> Int {
+    n := 0
     while n < 100 {
       if n * n > limit {
         break
@@ -34,17 +34,17 @@ package while_case {
     n
   }
 
-  test "counter loop accumulates" {
+  counter_loop_accumulates :: test {
     expect.eq(count_to(4), 6)
     expect.eq(count_to(0), 0)
   }
 
-  test "condition function is re-evaluated" {
+  condition_function_is_re_evaluated :: test {
     expect.eq(steps_until_zero(5), 3)
     expect.eq(steps_until_zero(0), 0)
   }
 
-  test "break leaves the while" {
+  break_leaves_the_while :: test {
     expect.eq(first_square_over(10), 4)
   }
 }

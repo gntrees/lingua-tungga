@@ -1,23 +1,23 @@
-package audit_2026_12_regressions {
+audit_2026_12_regressions :: package {
   // Non-Float regressions from the 2026-12 Python audit that still apply.
 
-  export fn trailing_is_error() -> Bool {
+  export trailing_is_error :: () -> Bool {
     match json.parse("1 x") {
       Ok(_) => false
       Err(_) => true
     }
   }
 
-  test "json rejects trailing garbage" {
+  json_rejects_trailing_garbage :: test {
     expect.eq(trailing_is_error(), true)
   }
 
-  test "only ASCII digits parse" {
+  only_ascii_digits_parse :: test {
     expect.eq("١٢٣".parse_int(), None)
     expect.eq("²".parse_int(), None)
   }
 
-  test "empty separator splits code points" {
+  empty_separator_splits_code_points :: test {
     expect.eq("abc".split(""), ["a", "b", "c"])
   }
 }

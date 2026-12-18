@@ -50,7 +50,7 @@ scaffold `src/library.lt` and add the two files shown next.
 
 Things to note:
 
-- A file declares one or more `package` blocks; each block is a module with its own imports.
+- A file declares one or more `name :: package { ... }` blocks; each block is a module with its own imports.
 - A `struct` is only data. Behavior lives in package-level functions; `b.genre_label()` is sugar for `genre_label(b)`.
 - All fields are immutable. There is no `null`; absence uses `Option<T>`.
 - `match` must be exhaustive.
@@ -66,11 +66,11 @@ Things to note:
 
 Language notes:
 
-- Imports live inside the `package` block and name **packages**, not symbols or files: `import book { Book }` takes `Book` from the package `book` in the same dependency. Without `{ … }`, the package is bound as a qualifier (`book.Book`). A dependency adds `from "<key>"`, for example `import post { Post } from "blog"`.
+- Imports live inside the package block, before the first non-import item, and are name-first: `book { Book } :: import` takes `Book` from the package `book` in the same dependency (source defaults to the binding). Without `{ … }`, the package is bound as a qualifier (`book.Book`). A dependency adds `from "<key>"`, for example `post { Post } :: import from "blog"`.
 - Collections are immutable: `push` and `add` return a new value.
 - A function whose parameters are not struct-typed is an ordinary function: call `empty()`.
 - Parameter order determines the receiver: `add(c, book)` can be written `c.add(book)`.
-- `mut` is only for local variables; struct fields are never mutable.
+- `::` is an immutable binding/definition and may hold runtime expressions; `:=` declares a mutable local, and `=` is assignment only. Struct fields are never mutable.
 
 ## 5. Write tests
 
@@ -80,8 +80,8 @@ Language notes:
 {{#include ../examples/library/catalog_test.lt}}
 ```
 
-- Tests are package items written `test "title" { … }`; titles are unique per package.
-- `fn sample()` is a private helper because it has no `export`.
+- Tests are package items written `name :: test { … }` with a `snake_case` identifier; test names share the package namespace and collision rules.
+- `sample :: () -> Int { … }` is a private helper because it has no `export`.
 - Assertions use `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
 
 ## 6. Check and format
@@ -146,7 +146,7 @@ foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 The import uses the dependency key with `from` and the package name inside that repository:
 
 ```lt
-import user { User } from "foo"
+user { User } :: import from "foo"
 ```
 
 `lt update` resolves versions and writes `lt.lock` (commit and SHA-256). `lt build` and `lt check` never write the lock; an incomplete lock is an error. Related commands:

@@ -1,9 +1,9 @@
-package jsx_children {
-  export struct Element {
+jsx_children :: package {
+  export Element :: struct {
     tag: Str
   }
 
-  export fn render() -> Element {
+  export render :: () -> Element {
     <Element tag="div"><Element tag="span" /></Element>
   }
 }

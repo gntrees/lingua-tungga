@@ -1,12 +1,12 @@
-package indent {
-  export api fn menu() -> Str {
+indent :: package {
+  export api menu :: () -> Str {
     `
       a
       b
     `.trim_indent()
   }
 
-  test "removes common indent" {
+  removes_common_indent :: test {
     expect.eq(menu(), "a\nb")
   }
 }

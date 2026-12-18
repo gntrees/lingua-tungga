@@ -1,23 +1,23 @@
-package alternatives_case {
-  export api enum E {
+alternatives_case :: package {
+  export api E :: enum {
     A(Int)
     B(Int)
     C
   }
 
-  export api fn pick(e: E) -> Int {
+  export api pick :: (e: E) -> Int {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0
     }
   }
 
-  test "both payload variants share one arm" {
+  both_payload_variants_share_one_arm :: test {
     expect.eq(pick(E.A(2)), 2)
     expect.eq(pick(E.B(3)), 3)
   }
 
-  test "the nullary fallback stays separate" {
+  the_nullary_fallback_stays_separate :: test {
     expect.eq(pick(E.C), 0)
   }
 }

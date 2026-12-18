@@ -1,56 +1,56 @@
-package types_bytes_case {
-  export api fn encoded_len(text: Str) -> Int {
-    let data = bytes.from_str(text)
+types_bytes_case :: package {
+  export api encoded_len :: (text: Str) -> Int {
+    data :: bytes.from_str(text)
     bytes.len(data)
   }
 
-  export api fn byte_at(text: Str, index: Int) -> Option<Int> {
+  export api byte_at :: (text: Str, index: Int) -> Option<Int> {
     bytes.get(bytes.from_str(text), index)
   }
 
-  export api fn roundtrip(text: Str) -> Str {
+  export api roundtrip :: (text: Str) -> Str {
     match bytes.to_str(bytes.from_str(text)) {
       Some(value) => value
       None => "invalid"
     }
   }
 
-  export api fn sliced_text(text: Str, start: Int, end: Int) -> Str {
-    let data = bytes.slice(bytes.from_str(text), start, end)
+  export api sliced_text :: (text: Str, start: Int, end: Int) -> Str {
+    data :: bytes.slice(bytes.from_str(text), start, end)
     option.unwrap_or(bytes.to_str(data), "invalid")
   }
 
-  export api fn take_two_bytes(text: Str) -> Bytes {
+  export api take_two_bytes :: (text: Str) -> Bytes {
     bytes.slice(bytes.from_str(text), 0, 2)
   }
 
-  export api fn bytes_text(text: Str) -> Str {
+  export api bytes_text :: (text: Str) -> Str {
     display.to_string(bytes.from_str(text))
   }
 
-  export api fn prefix_join(left: Str, right: Str) -> Str {
-    let head = take_two_bytes(left)
-    let tail = bytes.from_str(right)
+  export api prefix_join :: (left: Str, right: Str) -> Str {
+    head :: take_two_bytes(left)
+    tail :: bytes.from_str(right)
     option.unwrap_or(bytes.to_str(bytes.concat(head, tail)), "invalid")
   }
 
-  export api fn same_bytes(left: Str, right: Str) -> Bool {
+  export api same_bytes :: (left: Str, right: Str) -> Bool {
     bytes.from_str(left) == bytes.from_str(right)
   }
 
-  test "utf-8 byte lengths and indexing" {
+  utf_8_byte_lengths_and_indexing :: test {
     expect.eq(encoded_len("A👍é"), 7)
     expect.eq(byte_at("A", 0), Some(65))
     expect.eq(byte_at("A", 5), None)
   }
 
-  test "roundtrip and slices use bytes" {
+  roundtrip_and_slices_use_bytes :: test {
     expect.eq(roundtrip("ok"), "ok")
     expect.eq(sliced_text("abcdef", -3, -1), "de")
     expect.eq(sliced_text("é", 0, 1), "invalid")
   }
 
-  test "concat, display, and equality" {
+  concat_display_and_equality :: test {
     expect.eq(prefix_join("abcd", "!"), "ab!")
     expect.eq(bytes_text("AB"), "Bytes(65, 66)")
     expect.true(same_bytes("x", "x"))

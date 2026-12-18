@@ -1,26 +1,26 @@
-package api_array {
-  api struct Grid {
+api_array :: package {
+  api Grid :: struct {
     cells: Int[2]
   }
 
-  export api fn make(a: Int, b: Int) -> Grid {
+  export api make :: (a: Int, b: Int) -> Grid {
     Grid(cells: [a, b])
   }
 
-  export api fn first(g: Grid) -> Option<Int> {
+  export api first :: (g: Grid) -> Option<Int> {
     g.cells[0]
   }
 
-  export api fn last(g: Grid) -> Option<Int> {
+  export api last :: (g: Grid) -> Option<Int> {
     g.cells[1]
   }
 
-  export api fn cell_count(g: Grid) -> Int {
+  export api cell_count :: (g: Grid) -> Int {
     g.cells.len()
   }
 
-  test "fixed arrays cross the contract" {
-    let g = make(3, 4)
+  fixed_arrays_cross_the_contract :: test {
+    g :: make(3, 4)
     expect.eq(cell_count(g), 2)
     expect.eq(first(g), Some(3))
     expect.eq(last(g), Some(4))

@@ -52,29 +52,29 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 }
 
 const USER: &str = r#"
-package user {
+user :: package {
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   role: Role
 }
 
-export fn greet(u: User) -> Str {
+export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Int {
+export older :: (u: User) -> Int {
   u.age + 1
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -82,7 +82,7 @@ export fn label(u: User) -> Str {
   }
 }
 
-export fn anonymous() -> User {
+export anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Admin)
 }
 
@@ -133,25 +133,25 @@ fn imports_between_modules_are_absolute() {
 }
 
 const VALIDATOR: &str = r#"
-package validator {
-  import user { User }
+validator :: package {
+  user { User } :: import
 
-export fn check(u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Str> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export fn describe(u: User) -> Str {
+export describe :: (u: User) -> Str {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export fn all(users: List<User>) -> List<Result<User, Str>> {
-  users.map(fn(u) => check(u))
+export all :: (users: List<User>) -> List<Result<User, Str>> {
+  users.map((u) => check(u))
 }
 
 }
@@ -160,22 +160,22 @@ export fn all(users: List<User>) -> List<Result<User, Str>> {
 #[test]
 fn try_option_and_result_use_tags() {
     let src = r#"
-package main {
+main :: package {
 
-fn go(value: Option<Int>) -> Option<Int> {
-  let inner = value?
+go :: (value: Option<Int>) -> Option<Int> {
+  inner :: value?
   Some(inner + 1)
 }
 
-fn parse(text: Str) -> Result<Int, Str> {
+parse :: (text: Str) -> Result<Int, Str> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("bad number")
   }
 }
 
-fn run() -> Result<Int, Str> {
-  let number = parse("42")?
+run :: () -> Result<Int, Str> {
+  number :: parse("42")?
   Ok(number)
 }
 
@@ -199,11 +199,11 @@ fn run() -> Result<Int, Str> {
 #[test]
 fn tests_are_emitted_to_pytest_files() {
     let src = r#"
-package suite {
+suite :: package {
 
-export fn add(a: Int, b: Int) -> Int { a + b }
+export add :: (a: Int, b: Int) -> Int { a + b }
 
-test "adds" {
+adds :: test {
   expect.eq(add(1, 2), 3)
 }
 
@@ -231,7 +231,7 @@ fn nested_modules_get_init_files() {
             ("models/user.lt", USER),
             (
                 "app.lt",
-                "package app {\n  import user { User }\n\n\nexport struct App {\n  user: User\n}\n}\n",
+                "app :: package {\n  user { User } :: import\n\n\nexport App :: struct {\n  user: User\n}\n}\n",
             ),
         ],
         "app.lt",
@@ -271,9 +271,9 @@ fn emission_is_deterministic() {
 #[test]
 fn to_string_uses_the_display_runtime() {
     let src = r#"
-package a {
+a :: package {
 
-fn f(x: Int) -> Str {
+f :: (x: Int) -> Str {
   x.to_string()
 }
 
@@ -289,14 +289,14 @@ fn f(x: Int) -> Str {
 #[test]
 fn a_named_catch_all_arm_keeps_the_body_at_the_binding_level() {
     let body = r#"
-package a {
+a :: package {
 
-export enum Color {
+export Color :: enum {
   Red
   Green
 }
 
-export fn pick(c: Color) -> Int {
+export pick :: (c: Color) -> Int {
   match c {
     Red => 1
     other => 2
@@ -316,13 +316,13 @@ export fn pick(c: Color) -> Int {
 #[test]
 fn a_lambda_parameter_shadows_an_arm_binding() {
     let src = r#"
-package a {
+a :: package {
 
-enum E { B(Int) }
+E :: enum { B(Int) }
 
-export fn run(x: Int, e: E) -> List<Int> {
+export run :: (x: Int, e: E) -> List<Int> {
   match e {
-    E.B(x) => [1, 2].map(fn(x: Int) => x)
+    E.B(x) => [1, 2].map((x: Int) => x)
   }
 }
 
@@ -343,15 +343,15 @@ export fn run(x: Int, e: E) -> List<Int> {
 #[test]
 fn a_private_name_does_not_overwrite_the_runtime_import() {
     let src = r#"
-package a {
+a :: package {
 
-struct T {
+T :: struct {
   y: Int
 }
 
-fn lt() -> Int { 1 }
+lt :: () -> Int { 1 }
 
-export fn run() -> Str {
+export run :: () -> Str {
   T(y: 1).to_string()
 }
 
@@ -376,30 +376,27 @@ export fn run() -> Str {
 #[test]
 fn leading_underscores_keep_names_distinct() {
     let src = r#"
-package a {
+a :: package {
 
-struct F {
+F :: struct {
   _z: Int
   z: Int
 }
 
-fn _foo() -> Int { 1 }
+foo :: () -> Int { 1 }
 
-fn foo() -> Int { 2 }
+BAR: Int :: 2
 
-let _bar: Int = 1
+export MAX_AMOUNT :: 1
 
-let bar: Int = 2
+export fns :: () -> Int { foo() + BAR + MAX_AMOUNT }
 
-export fn fns() -> Int { _foo() + foo() }
+export params :: (_x: Int, x: Int) -> Int { _x + x }
 
-export fn binds() -> Int { _bar + bar }
-
-export fn params(_x: Int, x: Int) -> Int { _x + x }
-
-export fn fields() -> Int {
-  let f = F(_z: 1, z: 2)
-  f._z + f.z
+export fields :: () -> Int {
+  f :: F(_z: 1, z: 2)
+  _local :: 3
+  f._z + f.z + _local
 }
 
 }
@@ -407,29 +404,32 @@ export fn fields() -> Int {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a.py");
     for expected in [
-        "def __foo() -> int:",
-        "\ndef _foo() -> int:",
-        "__bar = 1",
-        "\n_bar = 2",
+        "def _foo() -> int:",
+        "_BAR = 2",
+        "_lt_a_MAX_AMOUNT = 1",
         "def _lt_a_params(_x: int, x: int) -> int:",
         "    _z: int\n    z: int\n",
         "F(_z=1, z=2)",
+        "_local: int = 3",
+        "_BAR",
+        "_lt_a_MAX_AMOUNT",
     ] {
         assert!(module.contains(expected), "missing `{expected}`: {module}");
     }
+    assert!(!module.contains("max_amount"), "{module}");
 }
 
 #[test]
 fn a_guarded_irrefutable_struct_arm_keeps_the_fallback() {
     let src = r#"
-package a {
+a :: package {
 
-struct P {
+P :: struct {
   x: Int
 }
 
-export fn run(p: P) -> Int {
-  let y = match p {
+export run :: (p: P) -> Int {
+  y :: match p {
     P { x } if x > 0 => x
   }
   y
@@ -452,13 +452,13 @@ export fn run(p: P) -> Int {
 #[test]
 fn a_field_named_lt_cmp_is_renamed() {
     let src = r#"
-package a {
+a :: package {
 
-struct S {
+S :: struct {
   lt_cmp: Int
 }
 
-export fn run() -> List<S> {
+export run :: () -> List<S> {
   [S(lt_cmp: 2), S(lt_cmp: 10)].sort()
 }
 
@@ -483,17 +483,17 @@ export fn run() -> List<S> {
 #[test]
 fn a_unit_if_and_match_bind_none() {
     let src = r#"
-package a {
+a :: package {
 
-enum E { A B }
+E :: enum { A B }
 
-export fn if_value(flag: Bool) -> Bool {
-  let x = if flag { } else { }
+export if_value :: (flag: Bool) -> Bool {
+  x :: if flag { } else { }
   x == x
 }
 
-export fn match_value(e: E) -> Bool {
-  let y = match e {
+export match_value :: (e: E) -> Bool {
+  y :: match e {
     E.A => { }
     E.B => { }
   }
@@ -515,5 +515,72 @@ export fn match_value(e: E) -> Bool {
     assert!(
         !module.contains("__if"),
         "a Unit if must not use a value temp: {module}"
+    );
+}
+
+#[test]
+fn upper_snake_bindings_keep_uppercase_and_references_agree() {
+    let files = emit(
+        &[
+            (
+                "money.lt",
+                "money :: package {\n  export MAX_AMOUNT :: 1_000_000\n  LIMIT :: 42\n\n  export read :: () -> Int {\n    MAX_AMOUNT + LIMIT\n  }\n}\n",
+            ),
+            (
+                "app.lt",
+                "app :: package {\n  money :: import\n\n  export total :: () -> Int {\n    money.MAX_AMOUNT\n  }\n}\n",
+            ),
+        ],
+        "app.lt",
+        false,
+    );
+    let money = find(&files, "gen/money.py");
+    assert!(money.contains("_lt_money_MAX_AMOUNT = 1000000"), "{money}");
+    assert!(money.contains("_LIMIT = 42"), "{money}");
+    assert!(!money.contains("max_amount"), "{money}");
+    assert!(
+        money.contains("return _lt.iadd(_lt_money_MAX_AMOUNT, _LIMIT)"),
+        "{money}"
+    );
+    let app = find(&files, "gen/app.py");
+    assert!(app.contains("return m1._lt_money_MAX_AMOUNT"), "{app}");
+}
+
+#[test]
+fn freed_keywords_escape_python_keywords_and_self() {
+    let src = r#"
+keywords :: package {
+  S :: struct {
+    as: Int
+    class: Int
+    self: Int
+  }
+
+  class :: (as: Int) -> Int { as }
+
+  export run :: (as: Int, class: Int, self: Int) -> Int {
+    let :: 1
+    class :: self + as
+    S(as: as, class: class, self: class).self + let
+  }
+}
+"#;
+    let files = emit(&[("keywords.lt", src)], "keywords.lt", false);
+    let module = find(&files, "gen/keywords.py");
+    assert!(module.contains("    as_: int\n"), "{module}");
+    assert!(module.contains("    class_: int\n"), "{module}");
+    assert!(module.contains("    self_: int\n"), "{module}");
+    assert!(module.contains("def _class_(as_: int) -> int:"), "{module}");
+    assert!(
+        module.contains("def _lt_keywords_run(as_: int, class_: int, self_: int) -> int:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("class__2: int = _lt.iadd(self_, as_)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("S(as_=as_, class_=class__2, self_=class__2).self_"),
+        "{module}"
     );
 }

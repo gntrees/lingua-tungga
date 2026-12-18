@@ -20,17 +20,17 @@ src/money.lt
 The generated `src/money.lt` is a starting package. Replace it with:
 
 ```lt
-package money {
-  export struct Price {
+money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }
 
-  export fn format_price(p: Price) -> Str {
+  export format_price :: (p: Price) -> Str {
     `${p.amount / 100}.${p.amount % 100} ${p.currency}`
   }
 
-  export fn add(a: Price, b: Price) -> Price {
+  export add :: (a: Price, b: Price) -> Price {
     Price(amount: a.amount + b.amount, currency: a.currency)
   }
 }
@@ -38,11 +38,11 @@ package money {
 
 Rules that matter here:
 
-- A file may declare one or more `package` blocks. A file without one is a compile error; each block is an independent module.
+- A file may declare one or more `name :: package { ... }` blocks. A file without one is a compile error; each block is an independent module.
 - Fields are named at construction: `Price(amount: 1250, currency: "IDR")`.
-- `format_price` is a receiver function because its first parameter is a struct. `p.format_price()` is the same call.
+- `format_price` is a receiver procedure because its first parameter is a struct. `p.format_price()` is the same call.
 - `export` makes a declaration visible to other LT packages; `export api` also makes it part of the host-facing contract. A declaration without `export` stays private.
-- Local imports name the package directly: `import money`.
+- Imports live inside the package block and are name-first: `money :: import`. Package-level bindings use `UPPER_SNAKE_CASE`; procedures, fields, parameters, and locals use `snake_case`.
 
 `lt.toml` starts empty and holds external dependencies. It can also set the default
 output root used by `lt build` and `lt test`:
@@ -133,13 +133,13 @@ foo = { git = "https://github.com/foo/bar", version = "^1.2" }
 ```
 
 ```lt
-import user { User } from "foo"
+user { User } :: import from "foo"
 ```
 
 See [Packages and dependencies](package-manager.md).
 
 ## 5. Next
 
-- Add tests with `test "…" { … }` and run them with `lt test -t <target> … --run`.
+- Add tests with `name :: test { … }` (snake_case identifier, no string title) and run them with `lt test -t <target> … --run`.
 - Read the [language guide](guide/README.md) for types, `match`, `Option`, `Result`, and imports.
 - Use the [playground](/playground) to try a snippet without a local toolchain.
