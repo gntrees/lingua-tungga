@@ -638,6 +638,29 @@ fn migrate_removes_extension_and_moves_url_imports_to_the_manifest() {
 }
 
 #[test]
+fn migrate_rejects_unrelated_syntax_errors_with_legacy_import() {
+    let dir = temp_dir("migrate-syntax-error");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let file = src.join("app.lt");
+    let broken = "import util { twice }\n\napp :: package {\n  export broken :: ( {\n}\n";
+    std::fs::write(&file, broken).unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("cannot migrate a file with syntax errors"),
+        "{stderr}"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+}
+
+#[test]
 fn migrate_rewrites_v3_dependency_path_imports() {
     let dir = temp_dir("migrate-dep-path");
     let src = dir.join("src");

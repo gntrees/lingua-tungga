@@ -1088,6 +1088,24 @@ fn package_declaration_rejects_old_syntax_modifiers_and_mutable_op() {
 }
 
 #[test]
+fn package_bindings_starting_with_handle_expression_are_not_handles() {
+    let file = parse_ok(
+        r#"h :: package {
+  H :: handle()
+  J :: handle + 1
+  export api Store :: handle
+}"#,
+    );
+    let package = first_package(&file);
+    assert!(matches!(&package.items[0], PackageItem::Binding(binding) if binding.name == "H"));
+    assert!(matches!(&package.items[1], PackageItem::Binding(binding) if binding.name == "J"));
+    let PackageItem::Struct(handle) = &package.items[2] else {
+        panic!("expected handle");
+    };
+    assert!(handle.is_handle);
+}
+
+#[test]
 fn multiple_packages_per_file_are_legal() {
     let file = parse_ok("money :: package {}\nuser :: package {}\n");
     assert_eq!(file.packages.len(), 2);

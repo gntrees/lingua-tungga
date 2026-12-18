@@ -2301,6 +2301,13 @@ fn migrate_file(
         });
     }
     let migrated = migrate_to_v4(path, &source, &file, manifest)?;
+    let reparsed = parse(&migrated);
+    if !reparsed.diagnostics.is_empty() {
+        return Err(format!(
+            "{}: cannot migrate a file with syntax errors",
+            path.display()
+        ));
+    }
     if migrated == source {
         return Ok(Migration {
             writes: Vec::new(),

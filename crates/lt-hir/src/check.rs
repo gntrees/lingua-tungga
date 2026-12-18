@@ -656,6 +656,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     }
                     ast::PackageItem::Enum(decl) => {
                         check_type_name(&mut local, source, decl.span, &decl.name, "enum");
+                        let package_label = module.name.rsplit('/').next().unwrap_or(&module.name);
                         for variant in &decl.variants {
                             let derived = format!("{}_{}", decl.name, variant.name);
                             reserve_derived_name(
@@ -669,6 +670,21 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                                     decl.name, variant.name
                                 ),
                             );
+                            if decl.is_export && !decl.is_api {
+                                let prefixed =
+                                    format!("Lt_{package_label}{}{}", decl.name, variant.name);
+                                reserve_derived_name(
+                                    &mut taken,
+                                    &mut local,
+                                    source,
+                                    variant.span,
+                                    &prefixed,
+                                    format!(
+                                        "enum variant `{}.{}` (derived Go export target `{prefixed}`)",
+                                        decl.name, variant.name
+                                    ),
+                                );
+                            }
                         }
                         enums.push(EnumInfo {
                             name: decl.name.clone(),

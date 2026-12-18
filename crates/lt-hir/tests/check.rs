@@ -375,6 +375,28 @@ export Code :: enum {
 }
 
 #[test]
+fn exported_enum_variant_prefixed_go_target_collides_with_type() {
+    let body = r#"
+export Color :: enum {
+  Red
+}
+
+Lt_MoneyColorRed :: struct {
+  value: Int
+}
+"#;
+    let messages = run(&one("money", body), "money.lt");
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("Lt_MoneyColorRed")
+                && message.contains("Color.Red")
+                && message.contains("collides")
+        }),
+        "expected prefixed Go enum target collision, got {messages:#?}"
+    );
+}
+
+#[test]
 fn local_names_are_snake_case() {
     let body = r#"
 export f :: () -> Int {

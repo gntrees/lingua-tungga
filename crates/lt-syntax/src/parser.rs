@@ -728,27 +728,33 @@ impl<'a> Parser<'a> {
                 .map(PackageItem::Enum);
         }
         if matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
-            self.bump();
-            if !is_api {
-                self.error_here(
-                    "a handle must be a contract type: write `export api Name :: handle`",
-                );
+            let next = self.peek_at(1);
+            let handle_decl = is_api
+                || next.line > self.peek().line
+                || matches!(next.kind, TokenKind::RBrace | TokenKind::Eof);
+            if handle_decl {
+                self.bump();
+                if !is_api {
+                    self.error_here(
+                        "a handle must be a contract type: write `export api Name :: handle`",
+                    );
+                }
+                if !generics.is_empty() {
+                    self.error_here("handles cannot take generic parameters");
+                }
+                if self.at(&TokenKind::LBrace) {
+                    self.error_here("a handle has no fields; write `Name :: handle`");
+                }
+                return Some(PackageItem::Struct(StructDecl {
+                    is_export,
+                    is_api: true,
+                    is_handle: true,
+                    name,
+                    generics: Vec::new(),
+                    fields: Vec::new(),
+                    span: Span::new(start, self.last_end),
+                }));
             }
-            if !generics.is_empty() {
-                self.error_here("handles cannot take generic parameters");
-            }
-            if self.at(&TokenKind::LBrace) {
-                self.error_here("a handle has no fields; write `Name :: handle`");
-            }
-            return Some(PackageItem::Struct(StructDecl {
-                is_export,
-                is_api: true,
-                is_handle: true,
-                name,
-                generics: Vec::new(),
-                fields: Vec::new(),
-                span: Span::new(start, self.last_end),
-            }));
         }
         if self.at(&TokenKind::Import) {
             self.error_here(if is_api {
