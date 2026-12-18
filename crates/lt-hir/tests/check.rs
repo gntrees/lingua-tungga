@@ -571,7 +571,7 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
             file(
                 "models :: import",
                 "app",
-                "MODELS: Int :: 1\n\nexport read :: () -> Int {\n  models\n}",
+                "export models :: () -> Int {\n  1\n}\n\nexport read :: () -> Int {\n  models()\n}",
             ),
         ),
     ];
@@ -580,6 +580,25 @@ fn import_qualifier_may_not_shadow_a_local_declaration() {
         "app.lt",
         "`models` is declared in package `app`; an import may not shadow a local name",
     );
+}
+
+#[test]
+fn import_qualifier_and_uppercase_binding_may_differ_by_case() {
+    let files = [
+        (
+            "models.lt",
+            pkg("models", "export current :: () -> Int {\n  1\n}"),
+        ),
+        (
+            "app.lt",
+            file(
+                "models :: import",
+                "app",
+                "MODELS: Int :: 1\n\nexport read :: () -> Int {\n  models.current() + MODELS\n}",
+            ),
+        ),
+    ];
+    assert_ok(&files, "app.lt");
 }
 
 #[test]
@@ -615,6 +634,25 @@ fn destructured_name_cannot_repeat_the_qualifier() {
         ),
     ];
     assert_has(&files, "beta.lt", "`alpha` is imported twice in this file");
+}
+
+#[test]
+fn import_qualifier_and_imported_type_may_differ_by_case() {
+    let files = [
+        (
+            "user.lt",
+            pkg("user", "export User :: struct { name: Str }"),
+        ),
+        (
+            "app.lt",
+            file(
+                "user { User } :: import",
+                "app",
+                "export read :: (u: User) -> Str {\n  u.name\n}",
+            ),
+        ),
+    ];
+    assert_ok(&files, "app.lt");
 }
 
 #[test]

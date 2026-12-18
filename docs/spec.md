@@ -824,8 +824,10 @@ app :: package {
 - A package declared in the same file as the importer is addressed like any other package:
   `sibling :: import` (explicit; there is no implicit visibility inside a file).
 - An import name that clashes with a local declaration, or with another import binding name,
-  = compile error (there is no "local wins" rule). Import bindings also participate in the
-  casefold + underscore-insensitive package collision check.
+  = compile error (there is no "local wins" rule). Imported item bindings are emitted into the
+  package namespace and participate in the casefold + underscore-insensitive package collision
+  check; a qualifier is a source-only name and uses exact source-name uniqueness (so
+  `user { User } :: import` remains valid).
 - Using a type/procedure/binding from a package that is not imported = compile error.
 - An unused import = **compile error**, checked per package. An import declaration is considered
   used when at least one of its bindings is referenced; `export` imports are always considered

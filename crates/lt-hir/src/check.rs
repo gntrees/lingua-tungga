@@ -1389,10 +1389,11 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
         let module = &program.modules[module_id];
 
         // A file's imports are attached to every package it declares, so a name
-        // that is also declared in this package would be ambiguous. Spec §13
-        // says that is an error, and so is importing one name twice. Both are
-        // checked on the casefolded, underscore-less collision key.
-        let declared: HashSet<String> = module
+        // that is also declared in this package would be ambiguous. Imported
+        // item bindings are emitted into the package namespace, so they use the
+        // normalized collision key; qualifiers are source-only names and keep
+        // exact source-name uniqueness (allowing `user { User }`).
+        let mut declared_names: Vec<&str> = module
             .structs
             .iter()
             .map(|decl| decl.name.as_str())
@@ -1400,9 +1401,15 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             .chain(module.functions.iter().map(|decl| decl.name.as_str()))
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
-            .map(collision_key)
+            .collect();
+        declared_names.sort_unstable();
+        let declared_exact: HashSet<&str> = declared_names.iter().copied().collect();
+        let declared: HashSet<String> = declared_names
+            .iter()
+            .map(|name| collision_key(name))
             .collect();
         let mut seen: HashSet<String> = HashSet::new();
+        let mut seen_items: HashSet<String> = HashSet::new();
         for import in &module.imports {
             if !is_lowercase_snake(&import.binding) {
                 let loc = line_col_at(&module.source, import.span.start);
@@ -1420,17 +1427,46 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
                 ));
             }
             // Qualifier first, then destructured names, in source order.
-            let mut bindings: Vec<(&str, Span)> = vec![(import.binding.as_str(), import.span)];
+            let mut bindings: Vec<(&str, Span, bool)> =
+                vec![(import.binding.as_str(), import.span, false)];
             bindings.extend(
                 import
                     .items
                     .iter()
-                    .map(|item| (item.binding.as_str(), item.span)),
+                    .map(|item| (item.binding.as_str(), item.span, true)),
             );
-            for (name, span) in bindings {
+            for (name, span, is_item) in bindings {
                 let loc = line_col_at(&module.source, span.start);
-                let key = collision_key(name);
-                if declared.contains(&key) {
+                if is_item {
+                    let key = collision_key(name);
+                    if declared.contains(&key) {
+                        diagnostics.push((
+                            module_id,
+                            Diagnostic::error(
+                                format!(
+                                    "`{name}` is declared in package `{}`; an import may not shadow a local name",
+                                    module.name
+                                ),
+                                span,
+                                loc.line,
+                                loc.col,
+                            ),
+                        ));
+                        continue;
+                    }
+                    if !seen_items.insert(key) {
+                        diagnostics.push((
+                            module_id,
+                            Diagnostic::error(
+                                format!("`{name}` is imported twice in this file"),
+                                span,
+                                loc.line,
+                                loc.col,
+                            ),
+                        ));
+                        continue;
+                    }
+                } else if declared_exact.contains(name) {
                     diagnostics.push((
                         module_id,
                         Diagnostic::error(
@@ -1445,7 +1481,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
                     ));
                     continue;
                 }
-                if !seen.insert(key) {
+                if !seen.insert(name.to_string()) {
                     diagnostics.push((
                         module_id,
                         Diagnostic::error(
