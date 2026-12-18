@@ -12,12 +12,13 @@ import (
 // ValueFactory is the generated Value enum's constructor set. Passing it in keeps
 // the runtime independent of that type.
 type ValueFactory struct {
-	Null   Variant
-	Bool   func(bool) Variant
-	Int    func(int64) Variant
-	Str    func(string) Variant
-	Array  func([]Variant) Variant
-	Object func(Dict[Variant]) Variant
+	Null    Variant
+	Bool    func(bool) Variant
+	Int     func(int64) Variant
+	Decimal func(Decimal) Variant
+	Str     func(string) Variant
+	Array   func([]Variant) Variant
+	Object  func(Dict[Variant]) Variant
 }
 
 type jsonError string
@@ -174,21 +175,52 @@ func (r *jsonReader) number() Variant {
 		r.pos = start
 		r.fail("invalid number")
 	}
-	if r.pos < len(r.text) && (r.text[r.pos] == '.' || r.text[r.pos] == 'e' || r.text[r.pos] == 'E') {
-		r.pos = start
-		r.fail("non-integer numbers are not supported")
+	isInteger := true
+	if r.pos < len(r.text) && r.text[r.pos] == '.' {
+		isInteger = false
+		r.pos++
+		fractionDigits := 0
+		for r.pos < len(r.text) && r.text[r.pos] >= '0' && r.text[r.pos] <= '9' {
+			r.pos++
+			fractionDigits++
+		}
+		if fractionDigits == 0 {
+			r.pos = start
+			r.fail("invalid number")
+		}
+	}
+	if r.pos < len(r.text) && (r.text[r.pos] == 'e' || r.text[r.pos] == 'E') {
+		isInteger = false
+		r.pos++
+		if r.pos < len(r.text) && (r.text[r.pos] == '+' || r.text[r.pos] == '-') {
+			r.pos++
+		}
+		exponentDigits := 0
+		for r.pos < len(r.text) && r.text[r.pos] >= '0' && r.text[r.pos] <= '9' {
+			r.pos++
+			exponentDigits++
+		}
+		if exponentDigits == 0 {
+			r.pos = start
+			r.fail("invalid number")
+		}
 	}
 	raw := string(r.text[start:r.pos])
 	if !jsonNumberOK(raw) {
 		r.pos = start
 		r.fail("invalid number")
 	}
-	value, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		r.pos = start
-		r.fail("integer is out of range")
+	if isInteger {
+		if value, err := strconv.ParseInt(raw, 10, 64); err == nil {
+			return r.make.Int(value)
+		}
 	}
-	return r.make.Int(value)
+	decimal, ok := DecimalParseRaw(raw)
+	if !ok {
+		r.pos = start
+		r.fail("number is out of range")
+	}
+	return r.make.Decimal(decimal)
 }
 
 func jsonNumberOK(raw string) bool {
@@ -208,6 +240,29 @@ func jsonNumberOK(raw string) bool {
 		}
 	} else {
 		return false
+	}
+	if index < len(raw) && raw[index] == '.' {
+		index++
+		start := index
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+		if index == start {
+			return false
+		}
+	}
+	if index < len(raw) && (raw[index] == 'e' || raw[index] == 'E') {
+		index++
+		if index < len(raw) && (raw[index] == '+' || raw[index] == '-') {
+			index++
+		}
+		start := index
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+		if index == start {
+			return false
+		}
 	}
 	return index == len(raw)
 }
@@ -370,6 +425,8 @@ func JSONStringify(value Variant) string {
 		return "false"
 	case "Int":
 		return strconv.FormatInt(value.Values[0].(int64), 10)
+	case "Decimal":
+		return DecimalJSONString(value.Values[0].(Decimal))
 	case "Str":
 		return jsonQuote(value.Values[0].(string))
 	case "Array":

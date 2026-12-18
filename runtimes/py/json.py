@@ -6,14 +6,16 @@ import json
 import re
 from typing import Any
 
+from .decimal import decimal_json_string, decimal_parse_raw
 from .dict import dict_of
 from .result import Err, Ok, Res
 
 
 # --- JSON -------------------------------------------------------------------
 # The reader builds the caller's `Value` through that class, so the runtime never
-# needs to know the type. JSON numbers are integers only; fractional and
-# exponent forms are rejected.
+# needs to know the type. JSON numbers classify by lexeme: plain integers that
+# fit i64 become `Int`; other integers and fractional/exponent tokens become
+# exact `Decimal` values.
 
 
 class _JsonError(Exception):
@@ -113,27 +115,47 @@ class _JsonReader:
         if self.pos < len(self.text) and self.text[self.pos] == "-":
             self.pos += 1
         digits_start = self.pos
-        while self.pos < len(self.text) and self.text[self.pos].isdigit():
+        while self.pos < len(self.text) and "0" <= self.text[self.pos] <= "9":
             self.pos += 1
         if self.pos == digits_start:
             self.pos = start
             self.fail("invalid number")
-        if self.pos < len(self.text) and self.text[self.pos] in ".eE":
-            self.pos = start
-            self.fail("non-integer numbers are not supported")
+        is_integer = True
+        if self.pos < len(self.text) and self.text[self.pos] == ".":
+            is_integer = False
+            self.pos += 1
+            fraction_start = self.pos
+            while self.pos < len(self.text) and "0" <= self.text[self.pos] <= "9":
+                self.pos += 1
+            if self.pos == fraction_start:
+                self.pos = start
+                self.fail("invalid number")
+        if self.pos < len(self.text) and self.text[self.pos] in "eE":
+            is_integer = False
+            self.pos += 1
+            if self.pos < len(self.text) and self.text[self.pos] in "+-":
+                self.pos += 1
+            exponent_start = self.pos
+            while self.pos < len(self.text) and "0" <= self.text[self.pos] <= "9":
+                self.pos += 1
+            if self.pos == exponent_start:
+                self.pos = start
+                self.fail("invalid number")
         raw = self.text[start : self.pos]
-        if not re.fullmatch(r"-?(0|[1-9][0-9]*)", raw):
+        if not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", raw):
             self.pos = start
             self.fail("invalid number")
-        digits = raw[1:] if raw.startswith("-") else raw
-        if len(digits) > 19:
+        if is_integer:
+            digits = raw[1:] if raw.startswith("-") else raw
+            if len(digits) <= 19:
+                value = int(raw)
+                if -(1 << 63) <= value <= (1 << 63) - 1:
+                    return getattr(self.make, "int")(value)
+        decimal = decimal_parse_raw(raw)
+        if decimal is None:
             self.pos = start
-            self.fail("integer is out of range")
-        value = int(raw)
-        if value < -(1 << 63) or value > (1 << 63) - 1:
-            self.pos = start
-            self.fail("integer is out of range")
-        return getattr(self.make, "int")(value)
+            self.fail("number is out of range")
+        return getattr(self.make, "decimal")(decimal)
 
     def string(self) -> str:
         self.expect('"')
@@ -201,6 +223,8 @@ def json_stringify(value: Any) -> str:
         return "true" if value.values[0] else "false"
     if tag == "Int":
         return str(value.values[0])
+    if tag == "Decimal":
+        return decimal_json_string(value.values[0])
     if tag == "Str":
         return json.dumps(value.values[0], ensure_ascii=False)
     if tag == "Array":
