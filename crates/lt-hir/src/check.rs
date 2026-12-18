@@ -48,6 +48,12 @@ fn mentions_any_var(ty: &Ty) -> bool {
     }
 }
 
+#[derive(Clone, Debug)]
+enum ExPat {
+    Wild,
+    Ctor(String, Vec<ExPat>),
+}
+
 /// Does this type contain the poison value anywhere?
 fn contains_error(ty: &Ty) -> bool {
     match ty {
@@ -3430,6 +3436,229 @@ impl<'a> Checker<'a> {
         }
     }
 
+    fn constructors_of(&self, ty: &Ty) -> Option<Vec<(String, Vec<Ty>)>> {
+        match self.resolve_deep(ty) {
+            Ty::Option(inner) => Some(vec![
+                ("Some".to_string(), vec![*inner]),
+                ("None".to_string(), Vec::new()),
+            ]),
+            Ty::Result(ok, err) => Some(vec![
+                ("Ok".to_string(), vec![*ok]),
+                ("Err".to_string(), vec![*err]),
+            ]),
+            Ty::Named(name, args) => {
+                if let Some(decl) = self.program.struct_of(&name) {
+                    let subst: Subst = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let payload = decl
+                        .fields
+                        .iter()
+                        .map(|field| substitute(&field.ty, &subst))
+                        .collect();
+                    return Some(vec![("__struct".to_string(), payload)]);
+                }
+                if let Some(decl) = self.program.enum_of(&name) {
+                    let subst: Subst = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let variants = decl
+                        .variants
+                        .iter()
+                        .map(|variant| {
+                            (
+                                variant.name.clone(),
+                                variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| substitute(payload, &subst))
+                                    .collect(),
+                            )
+                        })
+                        .collect();
+                    return Some(variants);
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn normalize_patterns(&self, pattern: &Pattern, ty: &Ty) -> Vec<ExPat> {
+        match pattern {
+            Pattern::Wildcard { .. } => vec![ExPat::Wild],
+            Pattern::NoneLit { .. } => vec![ExPat::Ctor("None".to_string(), Vec::new())],
+            Pattern::Or { patterns, .. } => patterns
+                .iter()
+                .flat_map(|inner| self.normalize_patterns(inner, ty))
+                .collect(),
+            Pattern::Struct { fields, .. } => {
+                let Some(ctors) = self.constructors_of(ty) else {
+                    return vec![ExPat::Wild];
+                };
+                let Some((_, payload)) = ctors.first() else {
+                    return vec![ExPat::Wild];
+                };
+                let mut rows = vec![Vec::new()];
+                for (index, field_ty) in payload.iter().enumerate() {
+                    let field_name = match self.resolve_deep(ty) {
+                        Ty::Named(name, _) => self
+                            .program
+                            .struct_of(&name)
+                            .and_then(|decl| decl.fields.get(index))
+                            .map(|field| field.name.clone()),
+                        _ => None,
+                    };
+                    let subpatterns = field_name
+                        .and_then(|field_name| {
+                            fields
+                                .iter()
+                                .find(|(name, _)| *name == field_name)
+                                .map(|(_, pattern)| pattern)
+                        })
+                        .map(|pattern| self.normalize_patterns(pattern, field_ty))
+                        .unwrap_or_else(|| vec![ExPat::Wild]);
+                    let mut next = Vec::new();
+                    for row in &rows {
+                        for pat in &subpatterns {
+                            let mut extended = row.clone();
+                            extended.push(pat.clone());
+                            next.push(extended);
+                        }
+                    }
+                    rows = next;
+                }
+                rows.into_iter()
+                    .map(|args| ExPat::Ctor("__struct".to_string(), args))
+                    .collect()
+            }
+            Pattern::Variant { path, args, .. } => {
+                let name = path.last().cloned().unwrap_or_default();
+                let Some(ctors) = self.constructors_of(ty) else {
+                    return vec![ExPat::Wild];
+                };
+                let Some((_, payload)) = ctors.iter().find(|(variant, _)| *variant == name) else {
+                    if path.len() == 1 && args.is_empty() {
+                        return vec![ExPat::Wild];
+                    }
+                    return vec![ExPat::Wild];
+                };
+                let mut rows = vec![Vec::new()];
+                for (index, payload_ty) in payload.iter().enumerate() {
+                    let subpatterns = args
+                        .get(index)
+                        .map(|pattern| self.normalize_patterns(pattern, payload_ty))
+                        .unwrap_or_else(|| vec![ExPat::Wild]);
+                    let mut next = Vec::new();
+                    for row in &rows {
+                        for pat in &subpatterns {
+                            let mut extended = row.clone();
+                            extended.push(pat.clone());
+                            next.push(extended);
+                        }
+                    }
+                    rows = next;
+                }
+                rows.into_iter()
+                    .map(|args| ExPat::Ctor(name.clone(), args))
+                    .collect()
+            }
+        }
+    }
+
+    fn exhaustive_rows(&self, patterns: &[Pattern], types: &[Ty]) -> bool {
+        if types.is_empty() {
+            return !patterns.is_empty();
+        }
+        let rows: Vec<Vec<ExPat>> = patterns
+            .iter()
+            .flat_map(|pattern| {
+                self.normalize_patterns(pattern, &types[0])
+                    .into_iter()
+                    .map(|head| vec![head])
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        let mut rows: Vec<Vec<ExPat>> = rows;
+        for row in &mut rows {
+            // Single-column rows only here; nested columns are built when
+            // specializing constructors below.
+            while row.len() < types.len() {
+                row.push(ExPat::Wild);
+            }
+        }
+        self.exhaustive_matrix(&rows, types, 0)
+    }
+
+    fn exhaustive_matrix(&self, rows: &[Vec<ExPat>], types: &[Ty], depth: usize) -> bool {
+        if depth > 256 {
+            return false;
+        }
+        if rows
+            .iter()
+            .any(|row| row.iter().all(|pat| matches!(pat, ExPat::Wild)))
+        {
+            return true;
+        }
+        let Some((first_ty, rest_types)) = types.split_first() else {
+            return !rows.is_empty();
+        };
+        let Some(ctors) = self.constructors_of(first_ty) else {
+            let narrowed: Vec<Vec<ExPat>> = rows
+                .iter()
+                .filter_map(|row| {
+                    let (head, tail) = row.split_first()?;
+                    if matches!(head, ExPat::Wild) {
+                        Some(tail.to_vec())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if narrowed.is_empty() {
+                return false;
+            }
+            return self.exhaustive_matrix(&narrowed, rest_types, depth + 1);
+        };
+        for (name, payload) in &ctors {
+            let mut specialized: Vec<Vec<ExPat>> = Vec::new();
+            for row in rows {
+                let Some((head, tail)) = row.split_first() else {
+                    continue;
+                };
+                match head {
+                    ExPat::Wild => {
+                        let mut new_row = vec![ExPat::Wild; payload.len()];
+                        new_row.extend_from_slice(tail);
+                        specialized.push(new_row);
+                    }
+                    ExPat::Ctor(ctor, args) if ctor == name => {
+                        let mut new_row = args.clone();
+                        while new_row.len() < payload.len() {
+                            new_row.push(ExPat::Wild);
+                        }
+                        new_row.truncate(payload.len());
+                        new_row.extend_from_slice(tail);
+                        specialized.push(new_row);
+                    }
+                    _ => {}
+                }
+            }
+            let mut next_types = payload.clone();
+            next_types.extend_from_slice(rest_types);
+            if !self.exhaustive_matrix(&specialized, &next_types, depth + 1) {
+                return false;
+            }
+        }
+        true
+    }
+
     fn check_match(
         &mut self,
         scrutinee: &ast::Expr,
@@ -3460,23 +3689,21 @@ impl<'a> Checker<'a> {
                 return Ty::Error;
             }
         }
-        let variants = variants.unwrap_or_default();
-
-        let mut covered: Vec<String> = Vec::new();
-        let mut exhaustive = false;
+        let mut unguarded_patterns: Vec<Pattern> = Vec::new();
         let mut result: Option<Ty> = None;
 
         for arm in arms {
             // A guarded arm cannot close the match: the guard may be false.
-            let mut arm_covered: Vec<String> = Vec::new();
+            let mut ignored_covered: Vec<String> = Vec::new();
             let mut bindings = Vec::new();
-            let wildcard =
-                self.bind_pattern(&arm.pattern, &scrutinee_ty, &mut bindings, &mut arm_covered);
+            let _ = self.bind_pattern(
+                &arm.pattern,
+                &scrutinee_ty,
+                &mut bindings,
+                &mut ignored_covered,
+            );
             if arm.guard.is_none() {
-                if wildcard {
-                    exhaustive = true;
-                }
-                covered.extend(arm_covered);
+                unguarded_patterns.push(arm.pattern.clone());
             }
 
             self.scopes.push(HashMap::new());
@@ -3518,17 +3745,10 @@ impl<'a> Checker<'a> {
             }
         }
 
-        if !exhaustive {
-            let missing: Vec<String> = variants
-                .iter()
-                .filter(|(name, _)| !covered.iter().any(|c| c == name))
-                .map(|(name, _)| name.clone())
-                .collect();
-            if !missing.is_empty() {
-                self.diag(
-                    span,
-                    format!("`match` is not exhaustive; missing {}", missing.join(", ")),
-                );
+        if !scrutinee_ty.is_error() {
+            let rows = self.exhaustive_rows(&unguarded_patterns, &[scrutinee_ty.clone()]);
+            if !rows {
+                self.diag(span, "`match` is not exhaustive".to_string());
             }
         }
 

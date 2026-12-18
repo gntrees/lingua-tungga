@@ -2345,3 +2345,72 @@ export fn differ(a: Int, b: Int) -> Bool {
     );
     assert_has(&bad_ord, "bad_ord_arg.lt", "ord.lt");
 }
+
+#[test]
+fn nested_match_exhaustiveness_is_required() {
+    let missing_none = one(
+        "nested_missing_none",
+        r#"
+export fn f(o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(Some(n)) => n
+    None => 0
+  }
+}
+"#,
+    );
+    assert_has(&missing_none, "nested_missing_none.lt", "not exhaustive");
+
+    let missing_some = one(
+        "nested_missing_some",
+        r#"
+export fn f(o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(None) => 0
+    None => -1
+  }
+}
+"#,
+    );
+    assert_has(&missing_some, "nested_missing_some.lt", "not exhaustive");
+
+    let complete = one(
+        "nested_complete",
+        r#"
+export fn f(o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(Some(n)) => n
+    Some(None) => 0
+    None => -1
+  }
+}
+"#,
+    );
+    assert_ok(&complete, "nested_complete.lt");
+
+    let wildcard = one(
+        "nested_wild",
+        r#"
+export fn f(o: Option<Option<Int>>) -> Int {
+  match o {
+    Some(_) => 1
+    None => 0
+  }
+}
+"#,
+    );
+    assert_ok(&wildcard, "nested_wild.lt");
+
+    let struct_partial = one(
+        "nested_struct",
+        r#"
+struct Box { inner: Option<Int> }
+export fn f(b: Box) -> Int {
+  match b {
+    Box { inner: Some(n) } => n
+  }
+}
+"#,
+    );
+    assert_has(&struct_partial, "nested_struct.lt", "not exhaustive");
+}
