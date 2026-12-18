@@ -171,6 +171,20 @@ pub enum DeclKind {
 pub fn builtin_enum(name: &str) -> Option<&'static [(&'static str, usize)]> {
     match name {
         "Ordering" => Some(&[("Less", 0), ("Equal", 0), ("Greater", 0)]),
+        "NumError" => Some(&[
+            ("DivisionByZero", 0),
+            ("Overflow", 0),
+            ("ScaleOverflow", 0),
+            ("NonTerminating", 0),
+            ("InvalidScale", 0),
+        ]),
+        "Rounding" => Some(&[
+            ("HalfEven", 0),
+            ("HalfUp", 0),
+            ("Trunc", 0),
+            ("Floor", 0),
+            ("Ceil", 0),
+        ]),
         _ => None,
     }
 }

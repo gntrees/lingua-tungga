@@ -822,7 +822,7 @@ api struct Price {
   currency: Str
 }
 
-api enum Rounding {
+api enum Mode {
   Exact
   Up(Int)
 }
@@ -831,18 +831,18 @@ export api fn bump(p: Price, step: Int) -> Price {
   Price(amount: p.amount + step, currency: p.currency)
 }
 
-export api fn rank(r: Rounding) -> Int {
+export api fn rank(r: Mode) -> Int {
   match r {
-    Rounding.Exact => 0
-    Rounding.Up(n) => n
+    Mode.Exact => 0
+    Mode.Up(n) => n
   }
 }
 
 test "bumps and ranks" {
   let p = Price(amount: 1, currency: "IDR")
   expect.eq(bump(p, 2).amount, 3)
-  expect.eq(rank(Rounding.Up(2)), 2)
-  expect.eq(rank(Rounding.Exact), 0)
+  expect.eq(rank(Mode.Up(2)), 2)
+  expect.eq(rank(Mode.Exact), 0)
 }
 
 }
@@ -856,8 +856,8 @@ test "bumps and ranks" {
     for expected in [
         "a.NewPrice(int64(1), \"IDR\")",
         "a.Bump(p, int64(2)).Amount",
-        "a.Rank(a.RoundingUp(int64(2)))",
-        "a.Rank(a.RoundingExact)",
+        "a.Rank(a.ModeUp(int64(2)))",
+        "a.Rank(a.ModeExact)",
     ] {
         assert!(
             usage.contents.contains(expected),

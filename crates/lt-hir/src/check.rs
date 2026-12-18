@@ -100,6 +100,7 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             module_id: module.id,
             source,
             api_types: &api_types,
+            prelude: program.prelude(),
             diagnostics,
         };
         for strukt in &module.structs {
@@ -218,6 +219,7 @@ struct ApiCheck<'a, 'b> {
     module_id: ModuleId,
     source: &'a str,
     api_types: &'a HashSet<TypeName>,
+    prelude: Option<ModuleId>,
     diagnostics: &'b mut Vec<(ModuleId, Diagnostic)>,
 }
 
@@ -240,7 +242,10 @@ impl ApiCheck<'_, '_> {
                 self.check(err, span, where_);
             }
             Ty::Named(name, args) => {
-                if TypeName::is_builtin_enum(name) || self.api_types.contains(name) {
+                if TypeName::is_builtin_enum(name)
+                    || self.api_types.contains(name)
+                    || self.prelude == Some(name.module)
+                {
                     for arg in args {
                         self.check(arg, span, where_);
                     }
@@ -420,13 +425,19 @@ fn check_type_name(
     span: Span,
     name: &str,
     kind: &str,
+    is_prelude: bool,
 ) {
-    if name == "Bytes" && (kind == "struct" || kind == "enum") {
+    if !is_prelude
+        && matches!(name, "Bytes" | "Decimal" | "NumError" | "Rounding")
+        && (kind == "struct" || kind == "enum")
+    {
         diag(
             diagnostics,
             source,
             span,
-            format!("`Bytes` is a reserved built-in type name; `{kind} Bytes` cannot be declared"),
+            format!(
+                "`{name}` is a reserved built-in type name; `{kind} {name}` cannot be declared"
+            ),
         );
     }
     if !is_pascal_case(name) {
@@ -446,13 +457,14 @@ fn check_reserved_generics(
     generics: &[String],
 ) {
     for generic in generics {
-        if generic == "Bytes" {
+        if matches!(generic.as_str(), "Bytes" | "Decimal" | "NumError" | "Rounding") {
             diag(
                 diagnostics,
                 source,
                 span,
-                "`Bytes` is a reserved built-in type name and cannot be a type parameter"
-                    .to_string(),
+                format!(
+                    "`{generic}` is a reserved built-in type name and cannot be a type parameter"
+                ),
             );
         }
     }
@@ -493,6 +505,8 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         {
             let module = &program.modules[module_id];
             let source = &module.source;
+            let is_prelude =
+                module.path.to_str() == Some(crate::loader::PRELUDE_PATH);
 
             if !is_snake_case(&module.name) {
                 diag(
@@ -543,7 +557,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                 }
                 match item {
                     ast::PackageItem::Struct(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "struct");
+                        check_type_name(&mut local, source, decl.span, &decl.name, "struct", is_prelude);
                         structs.push(StructInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -556,7 +570,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         });
                     }
                     ast::PackageItem::Enum(decl) => {
-                        check_type_name(&mut local, source, decl.span, &decl.name, "enum");
+                        check_type_name(&mut local, source, decl.span, &decl.name, "enum", is_prelude);
                         enums.push(EnumInfo {
                             name: decl.name.clone(),
                             is_export: decl.is_export,
@@ -815,6 +829,7 @@ fn resolve_enum(
             variant.span,
             &variant.name,
             "enum variant",
+            false,
         );
         if !seen.insert(variant.name.to_lowercase()) {
             diag(
