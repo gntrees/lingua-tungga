@@ -53,29 +53,29 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 }
 
 const USER: &str = r#"
-package user {
+user :: package {
 
-export enum Role {
+export Role :: enum {
   Admin
   Member(Int)
   Guest
 }
 
-export struct User {
+export User :: struct {
   name: Str
   age: Int
   role: Role
 }
 
-export fn greet(u: User) -> Str {
+export greet :: (u: User) -> Str {
   `Hi ${u.name}`
 }
 
-export fn older(u: User) -> Int {
+export older :: (u: User) -> Int {
   u.age + 1
 }
 
-export fn label(u: User) -> Str {
+export label :: (u: User) -> Str {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -83,7 +83,7 @@ export fn label(u: User) -> Str {
   }
 }
 
-export fn anonymous() -> User {
+export anonymous :: () -> User {
   User(name: "?", age: 0, role: Role.Admin)
 }
 
@@ -151,25 +151,25 @@ fn imports_between_modules_use_go_import_paths() {
 }
 
 const VALIDATOR: &str = r#"
-package validator {
-  import user { User }
+validator :: package {
+  user { User } :: import
 
-export fn check(u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Str> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export fn describe(u: User) -> Str {
+export describe :: (u: User) -> Str {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export fn all(users: List<User>) -> List<Result<User, Str>> {
-  users.map(fn(u) => check(u))
+export all :: (users: List<User>) -> List<Result<User, Str>> {
+  users.map((u) => check(u))
 }
 
 }
@@ -178,22 +178,22 @@ export fn all(users: List<User>) -> List<Result<User, Str>> {
 #[test]
 fn option_and_result_use_variants() {
     let src = r#"
-package main {
+main :: package {
 
-fn go(value: Option<Int>) -> Option<Int> {
-  let inner = value?
+go :: (value: Option<Int>) -> Option<Int> {
+  inner :: value?
   Some(inner + 1)
 }
 
-fn parse(text: Str) -> Result<Int, Str> {
+parse :: (text: Str) -> Result<Int, Str> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("bad number")
   }
 }
 
-fn run() -> Result<Int, Str> {
-  let number = parse("42")?
+run :: () -> Result<Int, Str> {
+  number :: parse("42")?
   Ok(number)
 }
 
@@ -208,14 +208,14 @@ fn run() -> Result<Int, Str> {
 #[test]
 fn lambdas_carry_parameter_and_result_types() {
     let src = r#"
-package main {
+main :: package {
 
-fn total(xs: List<Int>) -> Int {
-  xs.fold(0, fn(acc, x) => acc + x)
+total :: (xs: List<Int>) -> Int {
+  xs.fold(0, (acc, x) => acc + x)
 }
 
-fn doubled(xs: List<Int>) -> List<Int> {
-  xs.map(fn(x) => x * 2)
+doubled :: (xs: List<Int>) -> List<Int> {
+  xs.map((x) => x * 2)
 }
 
 }
@@ -231,11 +231,11 @@ fn doubled(xs: List<Int>) -> List<Int> {
 #[test]
 fn tests_become_go_test_functions() {
     let src = r#"
-package suite {
+suite :: package {
 
-export fn add(a: Int, b: Int) -> Int { a + b }
+export add :: (a: Int, b: Int) -> Int { a + b }
 
-test "adds" {
+adds :: test {
   expect.eq(add(1, 2), 3)
 }
 
@@ -273,9 +273,9 @@ fn emission_is_deterministic() {
 #[test]
 fn to_string_uses_the_display_runtime() {
     let src = r#"
-package a {
+a :: package {
 
-fn f(x: Int) -> Str {
+f :: (x: Int) -> Str {
   x.to_string()
 }
 
@@ -289,18 +289,18 @@ fn f(x: Int) -> Str {
 }
 
 const GENERIC_ENUM: &str = r#"
-package a {
+a :: package {
 
-export enum MaybeBox<T> {
+export MaybeBox<T> :: enum {
   Empty
   Value(T)
 }
 
-fn make() -> MaybeBox<Int> {
+make :: () -> MaybeBox<Int> {
   MaybeBox.Value(7)
 }
 
-fn unwrap(value: MaybeBox<Int>) -> Int {
+unwrap :: (value: MaybeBox<Int>) -> Int {
   match value {
     MaybeBox.Empty => 0
     MaybeBox.Value(n) => n
@@ -331,14 +331,14 @@ fn generic_enum_constructors_declare_type_parameters() {
 #[test]
 fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
     let body = r#"
-package a {
+a :: package {
 
-export enum Color {
+export Color :: enum {
   Red
   Green
 }
 
-export fn pick(c: Color) -> Int {
+export pick :: (c: Color) -> Int {
   match c {
     Red => 1
     other => 2
@@ -359,13 +359,13 @@ export fn pick(c: Color) -> Int {
 #[test]
 fn a_named_catch_all_arm_over_a_struct_binds_the_value_directly() {
     let body = r#"
-package a {
+a :: package {
 
-export struct Point {
+export Point :: struct {
   x: Int
 }
 
-export fn pick(p: Point) -> Int {
+export pick :: (p: Point) -> Int {
   match p {
     Point { x } => x
     other => 0
@@ -386,14 +386,14 @@ export fn pick(p: Point) -> Int {
 #[test]
 fn an_inferred_lambda_takes_the_concrete_parameter_type() {
     let body = r#"
-package a {
+a :: package {
 
-export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export fn main() -> Int {
-  apply(fn(v) => v, 1)
+export main :: () -> Int {
+  apply((v) => v, 1)
 }
 
 }
@@ -409,19 +409,19 @@ export fn main() -> Int {
 #[test]
 fn a_struct_payload_is_cast_before_its_fields_are_read() {
     let body = r#"
-package a {
+a :: package {
 
-export struct Point {
+export Point :: struct {
   x: Int
   y: Int
 }
 
-export enum Maybe {
+export Maybe :: enum {
   At(Point)
   Nowhere
 }
 
-export fn f(m: Maybe) -> Int {
+export f :: (m: Maybe) -> Int {
   match m {
     At(Point { x }) => x
     Nowhere => 0
@@ -441,17 +441,17 @@ export fn f(m: Maybe) -> Int {
 #[test]
 fn a_named_function_used_as_a_value_keeps_its_exported_name() {
     let body = r#"
-package a {
+a :: package {
 
-export fn apply<T>(f: fn(T) -> T, x: T) -> T {
+export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export fn inc(v: Int) -> Int {
+export inc :: (v: Int) -> Int {
   v + 1
 }
 
-export fn main() -> Int {
+export main :: () -> Int {
   apply(inc, 1)
 }
 
@@ -468,21 +468,21 @@ export fn main() -> Int {
 #[test]
 fn a_local_ordering_is_not_the_prelude_ordering() {
     let body = r#"
-package a {
+a :: package {
 
-export enum Ordering {
+export Ordering :: enum {
   Low
   High
 }
 
-export fn rank(o: Ordering) -> Int {
+export rank :: (o: Ordering) -> Int {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export fn compare(a: Int, b: Int) -> Int {
+export compare :: (a: Int, b: Int) -> Int {
   match ord.cmp(a, b) {
     Ordering.Less => -1
     Ordering.Equal => 0
@@ -509,21 +509,21 @@ export fn compare(a: Int, b: Int) -> Int {
 #[test]
 fn a_package_binding_of_function_type_is_called_through_its_module() {
     let lib = r#"
-package s12lib {
+s12lib :: package {
 
-export fn inc(v: Int) -> Int {
+export inc :: (v: Int) -> Int {
   v + 1
 }
 
-export let bump: fn(Int) -> Int = inc
+export bump: (Int) -> Int :: inc
 
 }
 "#;
     let app = r#"
-package app {
-  import s12lib
+app :: package {
+  s12lib :: import
 
-export fn run() -> Int {
+export run :: () -> Int {
   s12lib.bump(1)
 }
 
@@ -542,13 +542,13 @@ export fn run() -> Int {
 #[test]
 fn a_guarded_irrefutable_arm_keeps_the_match_fallback() {
     let src = r#"
-package a {
+a :: package {
 
-struct P {
+P :: struct {
   x: Int
 }
 
-fn f(p: P) -> Int {
+f :: (p: P) -> Int {
   match p {
     P { x } if x > 0 => x
   }
@@ -568,13 +568,13 @@ fn f(p: P) -> Int {
 #[test]
 fn a_shadowed_binding_is_tracked_per_scope() {
     let outer_unused = r#"
-package a {
+a :: package {
 
-export fn f(c: Bool) -> Int {
-  let x = 1
+export f :: (c: Bool) -> Int {
+  x :: 1
   if c {
-    let x = 2
-    let y = x
+    x :: 2
+    y :: x
     y
   } else {
     0
@@ -596,13 +596,13 @@ export fn f(c: Bool) -> Int {
     );
 
     let inner_unused = r#"
-package a {
+a :: package {
 
-export fn f(c: Bool) -> Int {
-  let x = 1
+export f :: (c: Bool) -> Int {
+  x :: 1
   if c {
-    let x = 2
-    let y = 1
+    x :: 2
+    y :: 1
     y
   } else {
     0
@@ -624,10 +624,10 @@ export fn f(c: Bool) -> Int {
 #[test]
 fn locals_do_not_shadow_the_runtime_or_a_type() {
     let runtime = r#"
-package a {
+a :: package {
 
-export fn f() -> Option<Int> {
-  let lt = 3
+export f :: () -> Option<Int> {
+  lt :: 3
   Some(1)
 }
 
@@ -639,15 +639,15 @@ export fn f() -> Option<Int> {
     assert!(module.contains("lt.Some(int64(1))"), "{module}");
 
     let type_name = r#"
-package a {
+a :: package {
 
-struct Price {
+Price :: struct {
   value: Int
 }
 
-export fn f() -> Int {
-  let _price = Price(value: 1)
-  let xs: Price[1] = [_price]
+export f :: () -> Int {
+  _price :: Price(value: 1)
+  xs: Price[1] :: [_price]
   xs.len()
 }
 
@@ -662,13 +662,13 @@ export fn f() -> Int {
 #[test]
 fn a_user_init_is_not_go_special_init() {
     let src = r#"
-package a {
+a :: package {
 
-fn init(x: Int) -> Int {
+init :: (x: Int) -> Int {
   x + 1
 }
 
-export fn run() -> Int {
+export run :: () -> Int {
   init(1)
 }
 
@@ -683,13 +683,13 @@ export fn run() -> Int {
 #[test]
 fn a_field_named_after_a_generated_method_is_renamed() {
     let src = r#"
-package a {
+a :: package {
 
-struct S {
+S :: struct {
   lt_eq: Int
 }
 
-export fn f() -> Int {
+export f :: () -> Int {
   1
 }
 
@@ -707,13 +707,13 @@ export fn f() -> Int {
 #[test]
 fn public_struct_names_use_the_exported_spelling() {
     let src = r#"
-package a {
+a :: package {
 
-api struct Foo_Bar {
+api Foo_Bar :: struct {
   x: Int
 }
 
-api fn make() -> Foo_Bar {
+api make :: () -> Foo_Bar {
   Foo_Bar(x: 1)
 }
 
@@ -735,9 +735,9 @@ api fn make() -> Foo_Bar {
 #[test]
 fn a_package_named_main_is_a_library() {
     let src = r#"
-package main {
+main :: package {
 
-export fn f() -> Int {
+export f :: () -> Int {
   1
 }
 
@@ -751,17 +751,17 @@ export fn f() -> Int {
 #[test]
 fn usage_names_private_helpers_through_a_bridge() {
     let src = r#"
-package a {
+a :: package {
 
-fn helper(x: Int) -> Int {
+helper :: (x: Int) -> Int {
   x + 1
 }
 
-export fn run() -> Int {
+export run :: () -> Int {
   1
 }
 
-test "call helper" {
+call_helper :: test {
   expect.eq(helper(1), 2)
 }
 
@@ -792,9 +792,9 @@ test "call helper" {
 #[test]
 fn usage_does_not_import_a_module_it_never_mentions() {
     let src = r#"
-package a {
+a :: package {
 
-test "constant" {
+constant :: test {
   expect.eq(1, 1)
 }
 
@@ -815,31 +815,31 @@ test "constant" {
 #[test]
 fn usage_calls_api_declarations_by_their_public_name() {
     let src = r#"
-package a {
+a :: package {
 
-api struct Price {
+api Price :: struct {
   amount: Int
   currency: Str
 }
 
-api enum Rounding {
+api Rounding :: enum {
   Exact
   Up(Int)
 }
 
-export api fn bump(p: Price, step: Int) -> Price {
+export api bump :: (p: Price, step: Int) -> Price {
   Price(amount: p.amount + step, currency: p.currency)
 }
 
-export api fn rank(r: Rounding) -> Int {
+export api rank :: (r: Rounding) -> Int {
   match r {
     Rounding.Exact => 0
     Rounding.Up(n) => n
   }
 }
 
-test "bumps and ranks" {
-  let p = Price(amount: 1, currency: "IDR")
+bumps_and_ranks :: test {
+  p :: Price(amount: 1, currency: "IDR")
   expect.eq(bump(p, 2).amount, 3)
   expect.eq(rank(Rounding.Up(2)), 2)
   expect.eq(rank(Rounding.Exact), 0)
@@ -871,28 +871,28 @@ test "bumps and ranks" {
 #[test]
 fn usage_writes_api_option_values_in_the_plain_shape() {
     let src = r#"
-package a {
+a :: package {
 
-export api fn present(value: Option<Int>) -> Bool {
+export api present :: (value: Option<Int>) -> Bool {
   match value {
     None => false
     Some(_) => true
   }
 }
 
-test "keeps none" {
+keeps_none :: test {
   expect.eq(present(None), false)
 }
 
-test "keeps some" {
+keeps_some :: test {
   expect.eq(present(Some(1)), true)
 }
 
-export api fn some() -> Option<Int> {
+export api some :: () -> Option<Int> {
   Some(1)
 }
 
-test "matches a returned option" {
+matches_a_returned_option :: test {
   match some() {
     None => expect.true(false)
     Some(_) => expect.true(true)
