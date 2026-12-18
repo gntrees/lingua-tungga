@@ -1,5 +1,5 @@
-package nested_match_case {
-  export api fn unwrap_nested(x: Option<Option<Int>>) -> Int {
+nested_match_case :: package {
+  export api unwrap_nested :: (x: Option<Option<Int>>) -> Int {
     match x {
       Some(Some(n)) => n
       Some(None) => 0
@@ -7,7 +7,7 @@ package nested_match_case {
     }
   }
 
-  export api fn kind(text: Str) -> Str {
+  export api kind :: (text: Str) -> Str {
     match json.parse(text) {
       Ok(Value.Int(n)) => `int ${n}`
       Ok(Value.Str(s)) => `str ${s}`
@@ -16,7 +16,7 @@ package nested_match_case {
     }
   }
 
-  test "patterns nest to any depth" {
+  patterns_nest_to_any_depth :: test {
     expect.eq(unwrap_nested(Some(Some(3))), 3)
     expect.eq(unwrap_nested(Some(None)), 0)
     expect.eq(unwrap_nested(None), -1)

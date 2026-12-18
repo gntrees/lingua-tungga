@@ -1,17 +1,17 @@
-package precedence {
-  export api fn no_parens() -> Result<Int, NumError> {
+precedence :: package {
+  export api no_parens :: () -> Result<Int, NumError> {
     1 + 2 * 3
   }
 
-  export api fn with_parens() -> Result<Int, NumError> {
+  export api with_parens :: () -> Result<Int, NumError> {
     (1 + 2) * 3
   }
 
-  test "multiplication first" {
+  multiplication_first :: test {
     expect.eq(no_parens(), 7)
   }
 
-  test "parentheses" {
+  parentheses :: test {
     expect.eq(with_parens(), 9)
   }
 }

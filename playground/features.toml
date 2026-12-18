@@ -106,7 +106,7 @@ spec = "#6.5"
 [[feature]]
 id = "bindings/local-let"
 group = "basic"
-title = "Local let and let mut"
+title = "Local bindings: `::` immutable, `:=` mutable"
 spec = "#7"
 
 [[feature]]
@@ -406,7 +406,7 @@ spec = "#13"
 [[feature]]
 id = "imports/grouped"
 group = "advanced"
-title = "One `import ( … )` block holds many packages"
+title = "Several imports as one formatted block"
 spec = "#13"
 
 [[feature]]
@@ -430,7 +430,7 @@ spec = "#6.7"
 [[feature]]
 id = "bindings/destructuring"
 group = "basic"
-title = "Struct patterns bind fields at let"
+title = "Struct patterns bind fields at `::`"
 spec = "#7"
 
 [[feature]]

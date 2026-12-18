@@ -1,36 +1,36 @@
-package enum_override_a {
-  export enum Color {
+enum_override_a :: package {
+  export Color :: enum {
     Red
     Blue
   }
 
-  fn to_string(color: Color) -> Str {
+  to_string :: (color: Color) -> Str {
     match color {
       Color.Red => "a-red!"
       Color.Blue => "a-blue!"
     }
   }
 
-  export fn label_a() -> Str {
+  export label_a :: () -> Str {
     `${Color.Red}`
   }
 
-  test "override wins for enum_override_a" {
+  override_wins_for_enum_override_a :: test {
     expect.eq(label_a(), "a-red!")
   }
 }
 
-package enum_override_b {
-  export enum Color {
+enum_override_b :: package {
+  export Color :: enum {
     Red
     Blue
   }
 
-  export fn label_b() -> Str {
+  export label_b :: () -> Str {
     `${Color.Red}`
   }
 
-  test "same-named enum in another package keeps structural display" {
+  same_named_enum_in_another_package_keeps_structural_display :: test {
     expect.eq(label_b(), "Color.Red")
   }
 }

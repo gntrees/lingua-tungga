@@ -1,14 +1,14 @@
-package bool {
-  export api fn negate(value: Bool) -> Bool {
+bool :: package {
+  export api negate :: (value: Bool) -> Bool {
     !value
   }
 
-  test "negates" {
+  negates :: test {
     expect.true(negate(false))
     expect.false(negate(true))
   }
 
-  test "compares" {
+  compares :: test {
     expect.true(true == true)
     expect.false(true == false)
   }

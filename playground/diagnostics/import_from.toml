@@ -1,4 +1,4 @@
 title = "`from` names a dependency key"
 feature = "diagnostics/strict"
-why = "A quoted path is not a file address in v4; `from` selects a key declared in lt.toml."
-expect = "`./user`"
+why = "`from` names a dependency key; the key must be declared in lt.toml."
+expect = "external imports need an `lt.toml`"

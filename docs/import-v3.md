@@ -10,6 +10,13 @@
 > [`grammar.ebnf`](./grammar.ebnf). [`package-manager.md`](./package-manager.md)
 > is the operational summary. Implementation of phases 0–5 has landed; see
 > [`CHANGELOG.md`](../CHANGELOG.md).
+>
+> **Historical syntax note:** this ledger is preserved as the v3 design record.
+> Its code examples use the pre-cut file-level `package name { ... }`,
+> `import ...`, `export fn`, and `let` forms. Current syntax is Jai-style
+> (`name :: package { ... }`, name-first declarations with `::`/`:=`) and the
+> current import spelling lives in [`import-v4.md`](./import-v4.md) §3 and
+> [`spec.md`](./spec.md) §13.
 
 The change in one sentence: **package identity moves from a global name to
 `(dependency, path)`, external dependencies move to the manifest, and the lock
@@ -69,7 +76,7 @@ cycles, and the mapping of one package to one host module.
 
 ---
 
-## 3. Syntax
+## 3. Syntax (historical v3 ledger)
 
 ```lt
 // src/app.lt

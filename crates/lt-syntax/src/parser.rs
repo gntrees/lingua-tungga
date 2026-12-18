@@ -32,7 +32,7 @@ fn same_kind(a: &TokenKind, b: &TokenKind) -> bool {
 /// Keywords that may stand in for a declaration name: none of them can begin a
 /// statement, an expression, a type, or an item, so the position is unambiguous
 /// (`from` in particular is no longer part of the import grammar).
-const SOFT_KEYWORDS: &[&str] = &["from", "as", "in"];
+const SOFT_KEYWORDS: &[&str] = &["from", "in"];
 
 /// Where a name is being read, which decides how much a keyword may step in.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -83,29 +83,74 @@ fn binop_of(kind: &TokenKind) -> Option<(BinOp, u8)> {
     })
 }
 
+/// For every opening delimiter token, record the index of its matching closer.
+///
+/// Each delimiter family has its own stack so a malformed brace never hides a
+/// perfectly balanced parenthesised procedure header (and vice versa).  Missing
+/// closers, stray closers, and interpolation tokens simply leave entries as
+/// `None` instead of panicking or falling back to repeated linear scans.
+fn build_delimiter_matches(tokens: &[Token]) -> Vec<Option<usize>> {
+    let mut matches = vec![None; tokens.len()];
+    let mut parens = Vec::new();
+    let mut brackets = Vec::new();
+    let mut braces = Vec::new();
+    let mut interps = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        match &token.kind {
+            TokenKind::LParen => parens.push(index),
+            TokenKind::RParen => {
+                if let Some(open) = parens.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::LBracket => brackets.push(index),
+            TokenKind::RBracket => {
+                if let Some(open) = brackets.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::LBrace => braces.push(index),
+            TokenKind::RBrace => {
+                if let Some(open) = braces.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            TokenKind::InterpStart => interps.push(index),
+            TokenKind::InterpEnd => {
+                if let Some(open) = interps.pop() {
+                    matches[open] = Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    matches
+}
+
 struct Parser<'a> {
     src: &'a str,
     tokens: Vec<Token>,
+    /// Precomputed matching-closer index for each opener token.
+    matching_delimiters: Vec<Option<usize>>,
     pos: usize,
     errors: Vec<Diagnostic>,
     bracket_depth: u32,
     last_end: usize,
     last_end_line: u32,
-    /// Id handed to the next `import ( … )` block.
-    next_group: u32,
 }
 
 impl<'a> Parser<'a> {
     fn new(src: &'a str, tokens: Vec<Token>) -> Self {
+        let matching_delimiters = build_delimiter_matches(&tokens);
         Self {
             src,
             tokens,
+            matching_delimiters,
             pos: 0,
             errors: Vec::new(),
             bracket_depth: 0,
             last_end: 0,
             last_end_line: 1,
-            next_group: 0,
         }
     }
 
@@ -279,31 +324,29 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------- file
 
     fn parse_file(&mut self) -> File {
-        let mut imports = Vec::new();
-        let mut last_import_line: Option<u32> = None;
-        while self.at(&TokenKind::Import)
-            || (self.at(&TokenKind::Export) && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
-        {
-            let before = self.pos;
-            let mut parsed = self.parse_import(last_import_line);
-            if !parsed.is_empty() {
-                last_import_line = Some(self.last_end_line);
-            }
-            imports.append(&mut parsed);
-            if self.at_eof() {
-                break;
-            }
-            if self.pos == before {
-                self.bump();
-            }
-        }
-
         let mut packages = Vec::new();
         while !self.at_eof() {
             let before = self.pos;
-            match self.parse_package() {
-                Some(package) => packages.push(package),
-                None => self.recover_item(),
+            if self.at(&TokenKind::Import)
+                || (self.at(&TokenKind::Export)
+                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
+            {
+                self.error_here(
+                    "imports must be declared inside a package, before the first non-import item",
+                );
+                self.skip_line();
+            } else if self.at(&TokenKind::Export) || self.at(&TokenKind::Api) {
+                self.error_here(
+                    "package declarations take no `export` or `api` modifiers; write `name :: package { ... }`",
+                );
+                self.skip_line();
+            } else if self.starts_package_decl() {
+                if let Some(package) = self.parse_package() {
+                    packages.push(package);
+                }
+            } else {
+                self.error_here("expected a package declaration: `name :: package { ... }`");
+                self.recover_item();
             }
             if self.at_eof() {
                 break;
@@ -314,170 +357,123 @@ impl<'a> Parser<'a> {
         }
 
         File {
-            imports,
+            imports: Vec::new(),
             packages,
             span: Span::new(0, self.src.len()),
         }
     }
 
+    fn starts_package_decl(&self) -> bool {
+        is_soft_name_token(&self.peek().kind)
+            && (same_kind(&self.peek_at(1).kind, &TokenKind::ColonColon)
+                || same_kind(&self.peek_at(1).kind, &TokenKind::ColonEq))
+            && same_kind(&self.peek_at(2).kind, &TokenKind::Package)
+    }
+
     fn recover_item(&mut self) {
         while !self.at_eof() {
-            if self.at(&TokenKind::Package)
-                || self.at(&TokenKind::Import)
-                || self.at(&TokenKind::Class)
-                || self.at(&TokenKind::Pub)
-                || self.at(&TokenKind::Static)
-                || self.at(&TokenKind::SelfKw)
-            {
+            if self.starts_package_decl() {
                 return;
             }
             self.bump();
         }
     }
 
-    /// v1 keywords that v2 removed. Returning a hint lets the parser produce an
-    /// error that names the replacement instead of a generic "expected X".
-    fn removed_keyword(&self) -> Option<(&'static str, &'static str)> {
-        match self.peek().kind {
-            TokenKind::Class => Some(("class", "`package` + `struct`")),
-            TokenKind::Pub => Some(("pub", "`export`")),
-            TokenKind::Static => Some(("static", "an explicit receiver parameter")),
-            TokenKind::SelfKw => Some(("self", "an explicit receiver parameter")),
-            _ => None,
+    /// Token immediately after the `)` matching the `(` at `self.pos`.
+    fn token_after_matching_paren(&self) -> Option<&Token> {
+        if !same_kind(&self.peek().kind, &TokenKind::LParen) {
+            return None;
         }
+        let close = self.matching_delimiters.get(self.pos).copied().flatten()?;
+        self.tokens.get(close + 1)
     }
 
-    fn parse_import(&mut self, previous_line: Option<u32>) -> Vec<ImportDecl> {
-        let export = self.eat(&TokenKind::Export);
-        let export_start = export.as_ref().map(|token| token.span.start);
-        if self.expect(TokenKind::Import, "").is_none() {
-            return Vec::new();
-        }
-
-        if export.is_some() {
-            if self.at(&TokenKind::LParen) {
-                self.error_here(
-                    "`export import` must name one package and a non-empty item list; it cannot be grouped",
-                );
-                self.skip_line();
-                return Vec::new();
-            }
-            return self
-                .parse_import_entry(None, previous_line, true, export_start)
-                .into_iter()
-                .collect();
-        }
-
-        if self.at(&TokenKind::LParen) {
-            let open = self.bump();
-            let group = self.next_group;
-            self.next_group += 1;
-            let mut out = Vec::new();
-            let mut last_line = previous_line;
-            while !self.at(&TokenKind::RParen) && !self.at_eof() {
-                let before = self.pos;
-                match self.parse_import_entry(Some(group), last_line, false, None) {
-                    Some(import) => {
-                        last_line = Some(self.last_end_line);
-                        out.push(import);
-                    }
-                    None => self.recover_import_entry(),
-                }
-                if self.at_eof() {
-                    break;
-                }
-                if self.pos == before {
-                    self.bump();
-                }
-            }
-            let close = self.expect(TokenKind::RParen, "to close the import group");
-            if let Some(close) = &close {
-                let size = out.len();
-                let span = Span::new(open.span.start, close.span.end);
-                for import in &mut out {
-                    import.group_span = Some(span);
-                    import.group_size = size;
-                }
-            }
-            if out.is_empty() {
-                let end = close.map_or(open.span.end, |token| token.span.end);
-                self.error(
-                    "an empty import group does nothing; remove it".to_string(),
-                    Span::new(open.span.start, end),
-                    open.line,
-                    open.col,
-                );
-            }
-            return out;
-        }
-
-        self.parse_import_entry(None, previous_line, false, None)
-            .into_iter()
-            .collect()
+    /// `( … ) =>` starts a procedure literal in expression position.
+    fn lambda_follows(&self) -> bool {
+        self.token_after_matching_paren()
+            .is_some_and(|token| same_kind(&token.kind, &TokenKind::FatArrow))
     }
 
-    /// One `name [as alias] [{ items }] "specifier"` entry, inside a group or
-    /// on its own. `previous_line` is the last source line of the entry before
-    /// it, used to remember blank-line separated sub-groups. `start` overrides
-    /// the entry start when an `export` prefix was consumed.
-    fn parse_import_entry(
-        &mut self,
-        group: Option<u32>,
-        previous_line: Option<u32>,
-        is_export: bool,
-        start: Option<usize>,
-    ) -> Option<ImportDecl> {
-        // Go's dot and blank imports collapse the qualifier rules this language
-        // is built on, so reject them by name instead of "expected identifier".
-        match self.peek().kind {
-            TokenKind::Dot => {
-                self.error_here(
-                    "a dot import is not supported: every name is referenced through its package qualifier",
-                );
-                self.skip_line();
-                return None;
-            }
-            TokenKind::Underscore => {
-                self.error_here(
-                    "a blank import is not supported: packages are only loaded when a name from them is used",
-                );
-                self.skip_line();
-                return None;
-            }
-            _ => {}
-        }
+    /// `( … ) -> Ret {` or `( … ) {` is a named procedure declaration.
+    fn procedure_decl_follows(&self) -> bool {
+        self.token_after_matching_paren().is_some_and(|token| {
+            same_kind(&token.kind, &TokenKind::Arrow) || same_kind(&token.kind, &TokenKind::LBrace)
+        })
+    }
 
-        let start = start.unwrap_or_else(|| self.peek().span.start);
+    /// Name-first import: `[export] binding [{ items }] :: import …`.
+    fn starts_import_decl(&self) -> bool {
+        let mut index = self.pos;
+        if matches!(
+            self.tokens.get(index).map(|t| &t.kind),
+            Some(TokenKind::Export)
+        ) {
+            index += 1;
+        }
+        let Some(binding) = self.tokens.get(index) else {
+            return false;
+        };
+        if !is_soft_name_token(&binding.kind) {
+            return false;
+        }
+        index += 1;
+        if matches!(
+            self.tokens.get(index).map(|t| &t.kind),
+            Some(TokenKind::LBrace)
+        ) {
+            let Some(close) = self.matching_delimiters.get(index).copied().flatten() else {
+                return false;
+            };
+            index = close + 1;
+        }
+        matches!(
+            self.tokens.get(index).map(|t| &t.kind),
+            Some(TokenKind::ColonColon) | Some(TokenKind::ColonEq)
+        ) && matches!(
+            self.tokens.get(index + 1).map(|t| &t.kind),
+            Some(TokenKind::Import)
+        )
+    }
+
+    fn parse_import(&mut self, previous_line: Option<u32>) -> Option<ImportDecl> {
+        let start = self.peek().span.start;
+        let start_line = self.peek().line;
         let mut blank_before = false;
         if let Some(previous) = previous_line {
-            // Only a whitespace-only line separates subgroups; a comment
-            // between two entries does not, or every commented entry would be
-            // pushed into its own group with a spurious blank line.
-            let current = self.peek().line;
-            blank_before = (previous + 1..current).any(|line| self.line_is_blank(line));
+            blank_before = (previous + 1..start_line).any(|line| self.line_is_blank(line));
         }
-
-        let (package, _) = self.expect_soft_name("after `import`")?;
-        let alias = if self.eat(&TokenKind::As).is_some() {
-            Some(self.expect_soft_name("after `as`")?.0)
-        } else {
-            None
-        };
+        let is_export = self.eat(&TokenKind::Export).is_some();
+        let (binding, _) = self.expect_soft_name("as import binding")?;
 
         let mut items = Vec::new();
         if let Some(open) = self.eat(&TokenKind::LBrace) {
             while !self.at(&TokenKind::RBrace) && !self.at_eof() {
-                let (name, nspan) = self.expect_soft_name("as imported name")?;
-                let item_alias = if self.eat(&TokenKind::As).is_some() {
-                    Some(self.expect_soft_name("after `as`")?.0)
+                let (local, lspan) = self.expect_soft_name("as imported name")?;
+                if self.eat(&TokenKind::ColonColon).is_some() {
+                    let (source, _) = self.expect_soft_name("after `::` in an import item")?;
+                    items.push(ImportItem {
+                        name: source,
+                        alias: Some(local),
+                        span: Span::new(lspan.start, self.last_end),
+                    });
+                } else if self.at(&TokenKind::ColonEq) {
+                    self.error_here(
+                        "`:=` is not allowed in imports; alias an item with `local :: source`",
+                    );
+                    self.bump();
+                    let (source, _) = self.expect_soft_name("after `:=` in an import item")?;
+                    items.push(ImportItem {
+                        name: source,
+                        alias: Some(local),
+                        span: Span::new(lspan.start, self.last_end),
+                    });
                 } else {
-                    None
-                };
-                items.push(ImportItem {
-                    name,
-                    alias: item_alias,
-                    span: Span::new(nspan.start, self.last_end),
-                });
+                    items.push(ImportItem {
+                        name: local,
+                        alias: None,
+                        span: lspan,
+                    });
+                }
                 if self.eat(&TokenKind::Comma).is_none() {
                     break;
                 }
@@ -493,12 +489,30 @@ impl<'a> Parser<'a> {
             }
         } else if is_export {
             self.error_here(
-                "`export import` needs a non-empty item list; write `export import pkg { Item } \"…\"`",
+                "`export` imports need a non-empty item list; write `export pkg { Item } :: import …`",
             );
         }
 
+        if self.at(&TokenKind::ColonEq) {
+            self.error_here("`:=` is not allowed on imports; write `::`");
+            self.bump();
+        } else if self
+            .expect(TokenKind::ColonColon, "before `import`")
+            .is_none()
+        {
+            return None;
+        }
+        self.expect(TokenKind::Import, "in an import declaration")?;
+
+        let mut source: Option<String> = None;
+        if self.peek().line == self.last_end_line
+            && !self.at(&TokenKind::From)
+            && is_soft_name_token(&self.peek().kind)
+        {
+            source = Some(self.expect_soft_name("as import source package")?.0);
+        }
+
         let mut from = None;
-        let mut path = String::new();
         if self.eat(&TokenKind::From).is_some() {
             let token = self.peek().clone();
             match token.kind {
@@ -519,22 +533,23 @@ impl<'a> Parser<'a> {
                     return None;
                 }
             }
-        } else {
-            let token = self.peek().clone();
-            if let TokenKind::Str(value) = token.kind {
-                // Legacy v3 path import: parsed so `lt migrate` can rewrite it.
-                self.bump();
-                path = value;
-            }
         }
+
+        let package = source.unwrap_or_else(|| binding.clone());
+        let alias = if binding != package {
+            Some(binding)
+        } else {
+            None
+        };
+
         Some(ImportDecl {
             package,
             alias,
             items,
             is_export,
             from,
-            path,
-            group,
+            path: String::new(),
+            group: None,
             group_span: None,
             group_size: 0,
             blank_before,
@@ -542,24 +557,11 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// Skip to the next entry boundary after a malformed import.
-    fn recover_import_entry(&mut self) {
-        while !self.at_eof() {
-            if self.at(&TokenKind::Str(String::new()))
-                || self.at(&TokenKind::RParen)
-                || self.at(&TokenKind::Import)
-            {
-                return;
-            }
-            self.bump();
-        }
-    }
-
-    /// Consume the rest of the current line, so one rejected import does not
-    /// cascade into "expected `package`" for the leftover path string.
+    /// Consume the rest of the current line, so one rejected declaration does
+    /// not cascade into noise for the leftover tokens.
     fn skip_line(&mut self) {
         let line = self.peek().line;
-        while !self.at_eof() && self.peek().line == line && !self.at(&TokenKind::RParen) {
+        while !self.at_eof() && self.peek().line == line && !self.at(&TokenKind::RBrace) {
             self.bump();
         }
     }
@@ -567,19 +569,21 @@ impl<'a> Parser<'a> {
     // --------------------------------------------------------- packages
 
     fn parse_package(&mut self) -> Option<PackageDecl> {
-        if let Some((removed, replacement)) = self.removed_keyword() {
-            self.error_here(format!(
-                "`{removed}` was removed in v2; use {replacement} instead"
-            ));
-            return None;
-        }
-        let start = self.expect(TokenKind::Package, "")?.span.start;
+        let start = self.peek().span.start;
         let (name, _) = self.expect_soft_name("as package name")?;
+        if self.at(&TokenKind::ColonEq) {
+            self.error_here("`:=` is not allowed on package declarations; write `::`");
+            self.bump();
+        } else {
+            self.expect(TokenKind::ColonColon, "after the package name")?;
+        }
+        self.expect(TokenKind::Package, "after `::`")?;
         self.expect(TokenKind::LBrace, "to start the package body")?;
 
         let mut imports = Vec::new();
         let mut items = Vec::new();
         let mut last_import_line: Option<u32> = None;
+        let mut imports_closed = false;
         loop {
             if self.at(&TokenKind::RBrace) {
                 self.bump();
@@ -591,17 +595,41 @@ impl<'a> Parser<'a> {
             }
 
             let before = self.pos;
-            let is_import = self.at(&TokenKind::Import)
+            if self.at(&TokenKind::Import)
                 || (self.at(&TokenKind::Export)
-                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import));
-            if is_import {
+                    && same_kind(&self.peek_at(1).kind, &TokenKind::Import))
+            {
+                self.error_here(
+                    "imports are declarations inside the package: write `binding :: import` or `binding { items } :: import`; import groups are removed",
+                );
+                self.skip_line();
+                imports_closed = true;
+            } else if self.starts_import_decl() {
                 let parsed = self.parse_import(last_import_line);
-                if !parsed.is_empty() {
+                if imports_closed {
+                    let (span, line, col) = match &parsed {
+                        Some(import) => {
+                            let (line, col) = self.position(import.span.start);
+                            (import.span, line, col)
+                        }
+                        None => (self.peek().span, self.peek().line, self.peek().col),
+                    };
+                    self.error(
+                        "imports must appear before the first non-import item in a package"
+                            .to_string(),
+                        span,
+                        line,
+                        col,
+                    );
+                } else if let Some(import) = parsed {
                     last_import_line = Some(self.last_end_line);
+                    imports.push(import);
                 }
-                imports.extend(parsed);
             } else if let Some(item) = self.parse_package_item() {
+                imports_closed = true;
                 items.push(item);
+            } else {
+                imports_closed = true;
             }
             if self.pos == before {
                 self.bump();
@@ -616,101 +644,173 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Package-scope definition operator: `::` only. `:=` is only for locals.
+    fn expect_package_def_op(&mut self) {
+        if self.at(&TokenKind::ColonColon) {
+            self.bump();
+            return;
+        }
+        if self.at(&TokenKind::ColonEq) {
+            let next_is_import = same_kind(&self.peek_at(1).kind, &TokenKind::Import);
+            self.error_here(if next_is_import {
+                "`:=` is not allowed on imports; write `::`"
+            } else {
+                "`:=` is only allowed for local declarations; package items are immutable, use `::`"
+            });
+            self.bump();
+            return;
+        }
+        let token = self.peek().clone();
+        self.error(
+            format!("expected `::`, found {}", token.kind.describe()),
+            token.span,
+            token.line,
+            token.col,
+        );
+    }
+
     fn parse_package_item(&mut self) -> Option<PackageItem> {
         let start = self.peek().span.start;
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
         let is_api = self.eat(&TokenKind::Api).is_some();
         if is_api && self.at(&TokenKind::Export) {
-            self.error_here("`export` comes before `api`: write `export api fn …`");
+            self.error_here("`export` comes before `api`: write `export api Name :: …`");
             self.bump();
             is_export = true;
         }
         if is_api && self.at(&TokenKind::Api) {
-            self.error_here("`api` must be written once, after `export`: `export api fn …`");
+            self.error_here("`api` must be written once, after `export`: `export api Name :: …`");
             self.bump();
         }
 
-        if let Some((removed, replacement)) = self.removed_keyword() {
-            self.error_here(format!(
-                "`{removed}` was removed in v2; use {replacement} instead"
-            ));
-            return None;
-        }
+        let (name, _name_span) = self.expect_soft_name("as package item name")?;
+        let generics = if self.at(&TokenKind::Lt) {
+            self.parse_generic_params()?
+        } else {
+            Vec::new()
+        };
 
-        if is_api && matches!(self.peek().kind, TokenKind::Ident(ref name) if name == "handle") {
-            self.bump();
-            let (name, _) = self.expect_ident("as handle name")?;
-            if self.at(&TokenKind::LBrace) {
-                self.error_here("a handle has no fields; write `api handle Name`");
-                return None;
+        // Typed package binding: `name: Type :: expr`.
+        if self.eat(&TokenKind::Colon).is_some() {
+            let ty = self.parse_type()?;
+            if !generics.is_empty() {
+                self.error_here(
+                    "generics are only allowed on struct, enum, and procedure declarations",
+                );
             }
-            return Some(PackageItem::Struct(StructDecl {
+            if is_api {
+                self.error_here(
+                    "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+                );
+            }
+            self.expect_package_def_op();
+            let value = self.parse_expr()?;
+            return Some(PackageItem::Binding(BindingDecl {
                 is_export,
-                is_api: true,
-                is_handle: true,
                 name,
-                generics: Vec::new(),
-                fields: Vec::new(),
+                ty: Some(ty),
+                value,
                 span: Span::new(start, self.last_end),
             }));
         }
-        if !is_api && matches!(self.peek().kind, TokenKind::Ident(ref name) if name == "handle") {
-            self.error_here("a handle must be a contract type: write `api handle Name`");
-            return None;
-        }
+
+        self.expect_package_def_op();
+
         if self.at(&TokenKind::Struct) {
             return self
-                .parse_struct(start, is_export, is_api)
+                .parse_struct(start, is_export, is_api, name, generics)
                 .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
             return self
-                .parse_enum(start, is_export, is_api)
+                .parse_enum(start, is_export, is_api, name, generics)
                 .map(PackageItem::Enum);
         }
-        if self.at(&TokenKind::Fn) {
-            return self.parse_fn(start, is_export, is_api).map(PackageItem::Fn);
-        }
-        if self.at(&TokenKind::Let) {
-            if is_api {
-                self.error_here(
-                    "`api` does not apply to bindings: a package-level binding is not part of the contract (use a function)",
-                );
-                return None;
+        if matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
+            let next = self.peek_at(1);
+            let handle_decl = is_api
+                || next.line > self.peek().line
+                || matches!(next.kind, TokenKind::RBrace | TokenKind::Eof);
+            if handle_decl {
+                self.bump();
+                if !is_api {
+                    self.error_here(
+                        "a handle must be a contract type: write `export api Name :: handle`",
+                    );
+                }
+                if !generics.is_empty() {
+                    self.error_here("handles cannot take generic parameters");
+                }
+                if self.at(&TokenKind::LBrace) {
+                    self.error_here("a handle has no fields; write `Name :: handle`");
+                }
+                return Some(PackageItem::Struct(StructDecl {
+                    is_export,
+                    is_api: true,
+                    is_handle: true,
+                    name,
+                    generics: Vec::new(),
+                    fields: Vec::new(),
+                    span: Span::new(start, self.last_end),
+                }));
             }
-            return self
-                .parse_binding(start, is_export)
-                .map(PackageItem::Binding);
         }
         if self.at(&TokenKind::Import) {
-            if is_api {
-                self.error_here(
-                    "`api` does not apply to imports: a facade package cannot re-export contract items",
-                );
-                return None;
-            }
-            self.error_here("imports must appear before the first `package` block");
+            self.error_here(if is_api {
+                "`api` does not apply to imports: a facade package cannot re-export contract items"
+            } else {
+                "imports must appear before the first non-import item in a package"
+            });
             return None;
         }
         if self.at(&TokenKind::Test) {
             if is_api {
                 self.error_here("`api` does not apply to tests");
-                return None;
             }
-            if !is_export {
-                return self.parse_test(start).map(PackageItem::Test);
+            if is_export {
+                self.error_here("`export` does not apply to tests; tests stay package-private");
             }
+            if !generics.is_empty() {
+                self.error_here("tests cannot take generic parameters");
+            }
+            return self.parse_test(start, name).map(PackageItem::Test);
+        }
+        if self.at(&TokenKind::LParen) && self.procedure_decl_follows() {
+            return self
+                .parse_fn(start, is_export, is_api, name, generics)
+                .map(PackageItem::Fn);
         }
 
-        self.error_here("expected `struct`, `enum`, `fn`, `let`, or `test`");
-        None
+        if !generics.is_empty() {
+            self.error_here(
+                "generics are only allowed on struct, enum, and procedure declarations",
+            );
+        }
+        if is_api {
+            self.error_here(
+                "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
+            );
+        }
+        let value = self.parse_expr()?;
+        Some(PackageItem::Binding(BindingDecl {
+            is_export,
+            name,
+            ty: None,
+            value,
+            span: Span::new(start, self.last_end),
+        }))
     }
 
-    fn parse_struct(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<StructDecl> {
+    fn parse_struct(
+        &mut self,
+        start: usize,
+        is_export: bool,
+        is_api: bool,
+        name: String,
+        generics: Vec<String>,
+    ) -> Option<StructDecl> {
         self.expect(TokenKind::Struct, "")?;
-        let (name, _) = self.expect_ident("as struct name")?;
-        let generics = self.parse_generic_params()?;
         self.expect(TokenKind::LBrace, "to start the struct body")?;
 
         let mut fields = Vec::new();
@@ -738,10 +838,6 @@ impl<'a> Parser<'a> {
                 if let Some(field) = self.parse_field(field_start, false) {
                     fields.push(field);
                 }
-            } else if self.at(&TokenKind::Fn) || self.at(&TokenKind::Export) {
-                self.error_here(
-                    "structs hold data only; declare functions at package level and take the struct as the first parameter",
-                );
             } else {
                 self.error_here("expected a field declaration");
             }
@@ -781,10 +877,14 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_fn(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<FnDecl> {
-        self.expect(TokenKind::Fn, "to start a function")?;
-        let (name, _) = self.expect_soft_name("as function name")?;
-        let generics = self.parse_generic_params()?;
+    fn parse_fn(
+        &mut self,
+        start: usize,
+        is_export: bool,
+        is_api: bool,
+        name: String,
+        generics: Vec<String>,
+    ) -> Option<FnDecl> {
         self.expect(TokenKind::LParen, "to start parameters")?;
 
         let params = if self.at(&TokenKind::RParen) {
@@ -813,54 +913,11 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_binding(&mut self, start: usize, is_export: bool) -> Option<BindingDecl> {
-        self.expect(TokenKind::Let, "")?;
-        if self.at(&TokenKind::Mut) {
-            self.error_here("package-level bindings are immutable; `mut` is local-only");
-            return None;
-        }
-        let (name, _) = self.expect_soft_name("as binding name")?;
-        let ty = if self.eat(&TokenKind::Colon).is_some() {
-            Some(self.parse_type()?)
-        } else {
-            None
-        };
-        self.expect(TokenKind::Eq, "in a package-level binding")?;
-        let value = self.parse_expr()?;
-
-        Some(BindingDecl {
-            is_export,
-            name,
-            ty,
-            value,
-            span: Span::new(start, self.last_end),
-        })
-    }
-
-    fn parse_test(&mut self, start: usize) -> Option<TestDecl> {
+    fn parse_test(&mut self, start: usize, name: String) -> Option<TestDecl> {
         self.expect(TokenKind::Test, "")?;
-        let token = self.peek().clone();
-        let title = match token.kind {
-            TokenKind::Str(value) => {
-                self.bump();
-                value
-            }
-            _ => {
-                self.error(
-                    format!(
-                        "expected a string literal test title, found {}",
-                        token.kind.describe()
-                    ),
-                    token.span,
-                    token.line,
-                    token.col,
-                );
-                return None;
-            }
-        };
         let body = self.parse_block()?;
         Some(TestDecl {
-            title,
+            name,
             body,
             span: Span::new(start, self.last_end),
         })
@@ -887,10 +944,15 @@ impl<'a> Parser<'a> {
         Some(params)
     }
 
-    fn parse_enum(&mut self, start: usize, is_export: bool, is_api: bool) -> Option<EnumDecl> {
+    fn parse_enum(
+        &mut self,
+        start: usize,
+        is_export: bool,
+        is_api: bool,
+        name: String,
+        generics: Vec<String>,
+    ) -> Option<EnumDecl> {
         self.expect(TokenKind::Enum, "")?;
-        let (name, _) = self.expect_ident("as enum name")?;
-        let generics = self.parse_generic_params()?;
         self.expect(TokenKind::LBrace, "to start the enum body")?;
 
         let mut variants = Vec::new();
@@ -970,9 +1032,9 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------- types
 
     fn parse_type(&mut self) -> Option<Type> {
-        // `fn(Int, Str) -> Bool`
-        if let Some(fn_token) = self.eat(&TokenKind::Fn) {
-            self.expect(TokenKind::LParen, "to start function parameters")?;
+        // `(Int, Str) -> Bool` — function type, no `fn` keyword.
+        if self.at(&TokenKind::LParen) {
+            let open = self.bump();
             let mut params = Vec::new();
             while !self.at(&TokenKind::RParen) {
                 if self.at_eof() {
@@ -984,7 +1046,7 @@ impl<'a> Parser<'a> {
                     break;
                 }
             }
-            self.expect(TokenKind::RParen, "to close function parameters")?;
+            self.expect(TokenKind::RParen, "to close function type parameters")?;
             let ret = if self.eat(&TokenKind::Arrow).is_some() {
                 Some(Box::new(self.parse_type()?))
             } else {
@@ -996,7 +1058,7 @@ impl<'a> Parser<'a> {
                 array_dims: Vec::new(),
                 optional: false,
                 ret,
-                span: Span::new(fn_token.span.start, self.last_end),
+                span: Span::new(open.span.start, self.last_end),
             });
         }
         let (first, fspan) = self.expect_soft_name("as a type name")?;
@@ -1108,7 +1170,6 @@ impl<'a> Parser<'a> {
     fn sync_stmt(&mut self) {
         while !self.at_eof() {
             if self.at(&TokenKind::RBrace)
-                || self.at(&TokenKind::Let)
                 || self.at(&TokenKind::Return)
                 || self.at(&TokenKind::For)
                 || self.at(&TokenKind::While)
@@ -1121,7 +1182,6 @@ impl<'a> Parser<'a> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek().kind {
-            TokenKind::Let => self.parse_let(),
             TokenKind::Return => self.parse_return(),
             TokenKind::Break => {
                 let span = self.bump().span;
@@ -1134,7 +1194,11 @@ impl<'a> Parser<'a> {
             TokenKind::For => self.parse_for(),
             TokenKind::While => self.parse_while(),
             _ => {
-                if self.is_assign_start() {
+                if self.is_destructure_start() {
+                    self.parse_let_destructure()
+                } else if self.is_local_binding_start() {
+                    self.parse_let()
+                } else if self.is_assign_start() {
                     self.parse_assign()
                 } else {
                     let expr = self.parse_expr()?;
@@ -1144,55 +1208,123 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn is_local_binding_start(&self) -> bool {
+        is_soft_name_token(&self.peek().kind)
+            && matches!(
+                self.peek_at(1).kind,
+                TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq
+            )
+    }
+
+    fn is_destructure_start(&self) -> bool {
+        if !is_soft_name_token(&self.peek().kind) {
+            return false;
+        }
+        let mut index = self.pos + 1;
+        while matches!(
+            self.tokens.get(index).map(|t| &t.kind),
+            Some(TokenKind::Dot)
+        ) {
+            index += 1;
+            let Some(segment) = self.tokens.get(index) else {
+                return false;
+            };
+            if !is_name_token(&segment.kind) {
+                return false;
+            }
+            index += 1;
+        }
+        if !matches!(
+            self.tokens.get(index).map(|t| &t.kind),
+            Some(TokenKind::LBrace)
+        ) {
+            return false;
+        }
+        let Some(close) = self.matching_delimiters.get(index).copied().flatten() else {
+            return false;
+        };
+        self.tokens.get(close + 1).is_some_and(|token| {
+            same_kind(&token.kind, &TokenKind::ColonColon)
+                || same_kind(&token.kind, &TokenKind::ColonEq)
+        })
+    }
+
     fn is_assign_start(&self) -> bool {
         is_soft_name_token(&self.peek().kind) && same_kind(&self.peek_at(1).kind, &TokenKind::Eq)
     }
 
     fn parse_let(&mut self) -> Option<Stmt> {
-        let start = self.bump().span.start;
-        let mutable = self.eat(&TokenKind::Mut).is_some();
-        let (name, _) = self.expect_soft_name("after `let`")?;
-        // `let Point { x, y } = p`
-        if !mutable && self.at(&TokenKind::LBrace) {
-            let mut path = vec![name];
-            while self.eat(&TokenKind::Dot).is_some() {
-                path.push(self.expect_ident("after `.` in a destructuring path")?.0);
-            }
-            self.bump();
-            let mut fields = Vec::new();
-            while !self.at(&TokenKind::RBrace) {
-                let (field, _) = self.expect_any_name("as a field to destructure")?;
-                let alias = if self.eat(&TokenKind::As).is_some() {
-                    Some(self.expect_soft_name("after `as`")?.0)
-                } else {
-                    None
-                };
-                fields.push((field, alias));
-                if self.eat(&TokenKind::Comma).is_none() {
-                    break;
-                }
-            }
-            self.expect(TokenKind::RBrace, "to close the destructuring list")?;
-            self.expect(TokenKind::Eq, "in a `let` binding")?;
-            let value = self.parse_expr()?;
-            return Some(Stmt::LetDestructure {
-                path,
-                fields,
-                value,
-                span: Span::new(start, self.last_end),
-            });
-        }
+        let start = self.peek().span.start;
+        let (name, _) = self.expect_soft_name("as local binding name")?;
         let ty = if self.eat(&TokenKind::Colon).is_some() {
             Some(self.parse_type()?)
         } else {
             None
         };
-        self.expect(TokenKind::Eq, "in a `let` binding")?;
+        let mutable = if self.eat(&TokenKind::ColonColon).is_some() {
+            false
+        } else if self.eat(&TokenKind::ColonEq).is_some() {
+            true
+        } else {
+            self.error_here("expected `::` (immutable) or `:=` (mutable) in a local binding");
+            return None;
+        };
         let value = self.parse_expr()?;
         Some(Stmt::Let {
             mutable,
             name,
             ty,
+            value,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    fn parse_let_destructure(&mut self) -> Option<Stmt> {
+        let start = self.peek().span.start;
+        let (first, _) = self.expect_soft_name("as destructuring type")?;
+        let mut path = vec![first];
+        while self.eat(&TokenKind::Dot).is_some() {
+            path.push(self.expect_ident("after `.` in a destructuring path")?.0);
+        }
+        self.expect(TokenKind::LBrace, "to start the destructuring list")?;
+        let mut fields = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            if self.at_eof() {
+                self.error_here("unexpected end of file in a destructuring pattern");
+                return None;
+            }
+            let (first, _) = self.expect_any_name("as a field to destructure")?;
+            if self.eat(&TokenKind::ColonColon).is_some() {
+                let (source, _) = self.expect_any_name("after `::` in a destructuring alias")?;
+                fields.push((source, Some(first)));
+            } else if self.at(&TokenKind::ColonEq) {
+                self.error_here("`:=` cannot alias a destructured field; write `local :: field`");
+                self.bump();
+                let (source, _) = self.expect_any_name("after `:=` in a destructuring alias")?;
+                fields.push((source, Some(first)));
+            } else {
+                fields.push((first, None));
+            }
+            if self.eat(&TokenKind::Comma).is_none() {
+                break;
+            }
+        }
+        self.expect(TokenKind::RBrace, "to close the destructuring list")?;
+        let mutable = if self.eat(&TokenKind::ColonColon).is_some() {
+            false
+        } else if self.eat(&TokenKind::ColonEq).is_some() {
+            true
+        } else {
+            self.error_here(
+                "expected `::` (immutable) or `:=` (mutable) after a destructuring pattern",
+            );
+            return None;
+        };
+        let value = self.parse_expr()?;
+        Some(Stmt::LetDestructure {
+            mutable,
+            path,
+            fields,
             value,
             span: Span::new(start, self.last_end),
         })
@@ -1253,20 +1385,20 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------- expressions
 
     fn parse_expr(&mut self) -> Option<Expr> {
-        if self.at(&TokenKind::Fn) {
-            return self.parse_lambda();
-        }
         self.parse_binary(1)
     }
 
     fn parse_lambda(&mut self) -> Option<Expr> {
-        let start = self.expect(TokenKind::Fn, "to start a lambda")?;
-        self.expect(TokenKind::LParen, "to start lambda parameters")?;
+        let start = self.expect(TokenKind::LParen, "to start procedure parameters")?;
 
         // Types are optional; without them the expected type must supply them.
         let mut params = Vec::new();
         while !self.at(&TokenKind::RParen) {
-            let (name, span) = self.expect_any_name("as lambda parameter")?;
+            if self.at_eof() {
+                self.error_here("unexpected end of file in a procedure literal");
+                return None;
+            }
+            let (name, span) = self.expect_any_name("as procedure parameter")?;
             let ty = if self.eat(&TokenKind::Colon).is_some() {
                 Some(self.parse_type()?)
             } else {
@@ -1277,8 +1409,8 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(TokenKind::RParen, "to close lambda parameters")?;
-        self.expect(TokenKind::FatArrow, "after lambda parameters")?;
+        self.expect(TokenKind::RParen, "to close procedure parameters")?;
+        self.expect(TokenKind::FatArrow, "after procedure parameters")?;
 
         let body = if self.at(&TokenKind::LBrace) {
             LambdaBody::Block(self.parse_block()?)
@@ -1501,13 +1633,6 @@ impl<'a> Parser<'a> {
                     span: token.span,
                 })
             }
-            TokenKind::SelfKw => {
-                self.bump();
-                Some(Expr::Ident {
-                    name: "self".to_string(),
-                    span: token.span,
-                })
-            }
             TokenKind::LBracket => {
                 let start = self.bump().span.start;
                 // `[:]` is the empty dict; `[k: v, ...]` is a dict; everything
@@ -1570,6 +1695,9 @@ impl<'a> Parser<'a> {
                 Some(Expr::Jsx(element))
             }
             TokenKind::LParen => {
+                if self.lambda_follows() {
+                    return self.parse_lambda();
+                }
                 self.bump();
                 let expr = self.parse_expr()?;
                 self.expect(TokenKind::RParen, "to close the group")?;

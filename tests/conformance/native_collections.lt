@@ -1,13 +1,13 @@
-package native_collections {
-  export struct Point {
+native_collections :: package {
+  export Point :: struct {
     x: Int
     y: Int
   }
 
-  test "list and fixed array display and order" {
-    let xs: List<Int> = [3, 1, 2]
+  list_and_fixed_array_display_and_order :: test {
+    xs: List<Int> :: [3, 1, 2]
     expect.eq(`${xs}`, "List(3, 1, 2)")
-    let arr: Int[3] = [1, 2, 3]
+    arr: Int[3] :: [1, 2, 3]
     expect.eq(`${arr}`, "Array(1, 2, 3)")
     expect.eq(xs.sort(), [1, 2, 3])
     expect.eq(ord.cmp(1, 2), Ordering.Less)
@@ -15,16 +15,16 @@ package native_collections {
     expect.eq(ord.cmp(arr.len(), 4), Ordering.Less)
   }
 
-  test "native and fallback map display and equality" {
-    let native: Map<Int, Str> = map.empty().insert(2, "b").insert(1, "a")
+  native_and_fallback_map_display_and_equality :: test {
+    native: Map<Int, Str> :: map.empty().insert(2, "b").insert(1, "a")
     expect.eq(`${native}`, "Map(1: a, 2: b)")
     expect.eq(native.keys(), [1, 2])
     expect.true(native == map.empty().insert(1, "a").insert(2, "b"))
-    let nested: Map<Int, Map<Int, Int>> = map.empty()
+    nested: Map<Int, Map<Int, Int>> :: map.empty()
       .insert(2, map.empty().insert(2, 2))
       .insert(1, map.empty().insert(1, 1))
     expect.eq(`${nested}`, "Map(1: Map(1: 1), 2: Map(2: 2))")
-    let fallback: Map<Point, Str> = map.empty()
+    fallback: Map<Point, Str> :: map.empty()
       .insert(Point(x: 2, y: 0), "b")
       .insert(Point(x: 1, y: 0), "a")
     expect.eq(`${fallback}`, "Map(Point(x: 1, y: 0): a, Point(x: 2, y: 0): b)")
@@ -35,36 +35,36 @@ package native_collections {
     expect.eq(ord.cmp(fallback.len(), 2), Ordering.Equal)
   }
 
-  test "dict display preserves insertion order" {
-    let d: Dict<Int> = ["b": 2, "a": 1]
+  dict_display_preserves_insertion_order :: test {
+    d: Dict<Int> :: ["b": 2, "a": 1]
     expect.eq(`${d}`, "Dict(b: 2, a: 1)")
     expect.true(d == ["a": 1, "b": 2])
-    let nested: Dict<Dict<Int>> = ["outer": ["b": 2, "a": 1]]
+    nested: Dict<Dict<Int>> :: ["outer": ["b": 2, "a": 1]]
     expect.eq(`${nested}`, "Dict(outer: Dict(b: 2, a: 1))")
-    let m: Map<Int, Int> = map.empty().insert(1, 9)
+    m: Map<Int, Int> :: map.empty().insert(1, 9)
     expect.eq(`${m}`, "Map(1: 9)")
   }
 
-  test "native and fallback sets" {
-    let native: Set<Int> = set.empty().insert(3).insert(1).insert(2).insert(1)
+  native_and_fallback_sets :: test {
+    native: Set<Int> :: set.empty().insert(3).insert(1).insert(2).insert(1)
     expect.eq(`${native}`, "Set(1, 2, 3)")
     expect.eq(native.len(), 3)
     expect.true(native.contains(2))
-    let composite: Set<Point> = set.empty()
+    composite: Set<Point> :: set.empty()
       .insert(Point(x: 2, y: 0))
       .insert(Point(x: 1, y: 0))
     expect.eq(`${composite}`, "Set(Point(x: 1, y: 0), Point(x: 2, y: 0))")
     expect.true(composite.contains(Point(x: 1, y: 0)))
-    let nested: Set<List<Int>> = set.empty().insert([2]).insert([1]).insert([1])
+    nested: Set<List<Int>> :: set.empty().insert([2]).insert([1]).insert([1])
     expect.eq(`${nested}`, "Set(List(1), List(2))")
   }
 
-  test "nested option and collection display keeps kinds" {
-    let o: Option<Dict<Int>> = Some(["b": 2, "a": 1])
+  nested_option_and_collection_display_keeps_kinds :: test {
+    o: Option<Dict<Int>> :: Some(["b": 2, "a": 1])
     expect.eq(`${o}`, "Some(Dict(b: 2, a: 1))")
-    let m: Option<Map<Int, Str>> = Some(map.empty().insert(1, "a"))
+    m: Option<Map<Int, Str>> :: Some(map.empty().insert(1, "a"))
     expect.eq(`${m}`, "Some(Map(1: a))")
-    let xs: List<Dict<Int>> = [["a": 1]]
+    xs: List<Dict<Int>> :: [["a": 1]]
     expect.eq(`${xs}`, "List(Dict(a: 1))")
   }
 }

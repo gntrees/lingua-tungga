@@ -1,22 +1,22 @@
-package reexport_case {
-  import facade { Price }
-  import money
+reexport_case :: package {
+  facade { Price } :: import
+  money :: import
 
-  export api fn describe(amount: Int) -> Str {
-    let price: Price = Price(amount: amount)
+  export api describe :: (amount: Int) -> Str {
+    price: Price :: Price(amount: amount)
     money.label(price)
   }
 
-  export api fn doubled(amount: Int) -> Str {
-    let scaled = match amount * 2 {
+  export api doubled :: (amount: Int) -> Str {
+    scaled :: match amount * 2 {
       Ok(value) => value
       Err(_) => amount
     }
-    let price: Price = Price(amount: scaled)
+    price: Price :: Price(amount: scaled)
     money.label(price)
   }
 
-  test "the facade type is the money type" {
+  the_facade_type_is_the_money_type :: test {
     expect.eq(describe(120), "Rp120")
     expect.eq(doubled(5), "Rp10")
   }

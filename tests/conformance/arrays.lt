@@ -1,42 +1,42 @@
-package arrays {
-  struct Point {
+arrays :: package {
+  Point :: struct {
     coords: Int[2]
   }
 
-  struct Line {
+  Line :: struct {
     points: Point[2]
   }
 
-  export fn get(xs: Int[3], i: Int) -> Option<Int> {
+  export get :: (xs: Int[3], i: Int) -> Option<Int> {
     xs[i]
   }
 
-  export fn size(xs: Int[3]) -> Int {
+  export size :: (xs: Int[3]) -> Int {
     xs.len()
   }
 
-  export fn total(p: Point) -> Result<Int, NumError> {
-    let a = option.unwrap_or(p.coords[0], 0)
-    let b = option.unwrap_or(p.coords[1], 0)
+  export total :: (p: Point) -> Result<Int, NumError> {
+    a :: option.unwrap_or(p.coords[0], 0)
+    b :: option.unwrap_or(p.coords[1], 0)
     a + b
   }
 
-  export fn swap(p: Point) -> Point {
-    let a = option.unwrap_or(p.coords[0], 0)
-    let b = option.unwrap_or(p.coords[1], 0)
+  export swap :: (p: Point) -> Point {
+    a :: option.unwrap_or(p.coords[0], 0)
+    b :: option.unwrap_or(p.coords[1], 0)
     Point(coords: [b, a])
   }
 
-  export fn same(a: Point, b: Point) -> Bool {
+  export same :: (a: Point, b: Point) -> Bool {
     a == b
   }
 
-  export fn make() -> Point {
+  export make :: () -> Point {
     Point(coords: [3, 4])
   }
 
-  test "literals, len, indexing" {
-    let p = make()
+  literals_len_indexing :: test {
+    p :: make()
     expect.eq(p.coords.len(), 2)
     expect.eq(total(p), 7)
     expect.eq(size([1, 2, 3]), 3)
@@ -48,8 +48,8 @@ package arrays {
     expect.eq(p.to_string(), "Point(coords: Array(3, 4))")
   }
 
-  test "nested arrays" {
-    let grid: Int[2][2] = [[1, 2], [3, 4]]
+  nested_arrays :: test {
+    grid: Int[2][2] :: [[1, 2], [3, 4]]
     expect.eq(
       match grid[1] {
         Some(row) => option.unwrap_or(row[0], 0)

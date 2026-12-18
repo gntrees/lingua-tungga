@@ -1,20 +1,20 @@
-package ord_field_order {
-  export api struct Point {
+ord_field_order :: package {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  fn sorted() -> List<Point> {
-    let a = Point(x: 2, y: 0)
-    let b = Point(x: 10, y: 0)
+  sorted :: () -> List<Point> {
+    a :: Point(x: 2, y: 0)
+    b :: Point(x: 10, y: 0)
     [b, a].sort()
   }
 
-  export api fn sorted_text() -> Str {
-    sorted().map(fn(point) => `${point.x}`).join(",")
+  export api sorted_text :: () -> Str {
+    sorted().map((point) => `${point.x}`).join(",")
   }
 
-  test "sorts by declared fields" {
+  sorts_by_declared_fields :: test {
     expect.eq(sorted_text(), "2,10")
   }
 }

@@ -1,27 +1,27 @@
-package api_fn_ptr {
-  api struct Handler {
+api_fn_ptr :: package {
+  api Handler :: struct {
     tag: Int
-    run: fn(Int, Int) -> Int
-    maybe: Option<fn(Int) -> Int>
+    run: (Int, Int) -> Int
+    maybe: Option<(Int) -> Int>
   }
 
-  export api fn add(a: Int, b: Int) -> Int {
+  export api add :: (a: Int, b: Int) -> Int {
     match a + b {
       Ok(value) => value
       Err(_) => 0
     }
   }
 
-  export api fn make(tag: Int, f: fn(Int, Int) -> Int) -> Handler {
+  export api make :: (tag: Int, f: (Int, Int) -> Int) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
-  export api fn call(h: Handler, x: Int) -> Int {
+  export api call :: (h: Handler, x: Int) -> Int {
     h.run(h.tag, x)
   }
 
-  test "function pointers cross the contract" {
-    let h = make(2, add)
+  function_pointers_cross_the_contract :: test {
+    h :: make(2, add)
     expect.eq(call(h, 40), 42)
     expect.eq(h.tag, 2)
     match h.maybe {

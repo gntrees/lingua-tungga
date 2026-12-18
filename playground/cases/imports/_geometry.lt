@@ -1,10 +1,10 @@
-package geometry {
-  export api struct Point {
+geometry :: package {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  fn abs(value: Int) -> Int {
+  abs :: (value: Int) -> Int {
     if value < 0 {
       match 0 - value {
         Ok(result) => result
@@ -15,12 +15,12 @@ package geometry {
     }
   }
 
-  export api fn distance(a: Point, b: Point) -> Int {
-    let dx = match b.x - a.x {
+  export api distance :: (a: Point, b: Point) -> Int {
+    dx :: match b.x - a.x {
       Ok(value) => value
       Err(_) => 0
     }
-    let dy = match b.y - a.y {
+    dy :: match b.y - a.y {
       Ok(value) => value
       Err(_) => 0
     }

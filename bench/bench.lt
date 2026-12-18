@@ -1,23 +1,23 @@
 // Workload for scripts/bench.sh. It prints a checksum so the work cannot be
 // optimised away; the timing comes from the host, not from the program.
-package bench {
-  export fn fill(n: Int) -> Result<Map<Int, Int>, NumError> {
-    let mut pairs: List<Entry<Int, Int>> = []
-    let mut i = 0
+bench :: package {
+  export fill :: (n: Int) -> Result<Map<Int, Int>, NumError> {
+    pairs: List<Entry<Int, Int>> := []
+    i := 0
     while i < n {
-      let doubled = (i * 2)?
+      doubled :: (i * 2)?
       pairs = pairs.push(Entry(key: i, value: doubled))
       i = (i + 1)?
     }
     Ok(map.from(pairs))
   }
 
-  export fn lookups(table: Map<Int, Int>, rounds: Int) -> Result<Int, NumError> {
-    let mut total = 0
-    let mut i = 0
-    let size = table.len()
+  export lookups :: (table: Map<Int, Int>, rounds: Int) -> Result<Int, NumError> {
+    total := 0
+    i := 0
+    size :: table.len()
     while i < rounds {
-      let key = (i % size)?
+      key :: (i % size)?
       match table.get(key) {
         Some(value) => {
           total = (total + value)?
@@ -29,12 +29,12 @@ package bench {
     Ok(total)
   }
 
-  export fn dict_round_trip(n: Int) -> Result<Int, NumError> {
-    let mut counts: Dict<Int> = [:]
-    let mut i = 0
+  export dict_round_trip :: (n: Int) -> Result<Int, NumError> {
+    counts: Dict<Int> := [:]
+    i := 0
     while i < n {
-      let key = `k${i % 100}`
-      let current = match counts.get(key) {
+      key :: `k${i % 100}`
+      current :: match counts.get(key) {
         Some(value) => value
         None => 0
       }
@@ -44,20 +44,20 @@ package bench {
     Ok(counts.len())
   }
 
-  export fn sort_and_json(n: Int) -> Result<Int, NumError> {
-    let mut xs: List<Int> = []
-    let mut i = 0
+  export sort_and_json :: (n: Int) -> Result<Int, NumError> {
+    xs: List<Int> := []
+    i := 0
     while i < n {
       xs = xs.push(((i * 7919)? % 100003)?)
       i = (i + 1)?
     }
-    let sorted = xs.sort()
-    let last_index = (sorted.len() - 1)?
-    let top = match sorted.get(last_index) {
+    sorted :: xs.sort()
+    last_index :: (sorted.len() - 1)?
+    top :: match sorted.get(last_index) {
       Some(value) => value
       None => 0
     }
-    let mut fields: Dict<Value> = [:]
+    fields: Dict<Value> := [:]
     fields = fields.insert("top", Value.Int(top))
     fields = fields.insert("size", Value.Int(sorted.len()))
     match json.parse(json.stringify(Value.Object(fields))) {
@@ -66,7 +66,7 @@ package bench {
     }
   }
 
-  test "benchmark checksum" {
+  benchmark_checksum :: test {
     match fill(1000) {
       Ok(table) => {
         expect.eq(table.len(), 1000)

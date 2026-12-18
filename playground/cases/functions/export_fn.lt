@@ -1,17 +1,17 @@
-package export_fn {
-  export api fn greet(name: Str) -> Str {
+export_fn :: package {
+  export api greet :: (name: Str) -> Str {
     `Hello, ${name}!`
   }
 
-  export api fn twice(n: Int) -> Result<Int, NumError> {
+  export api twice :: (n: Int) -> Result<Int, NumError> {
     n * 2
   }
 
-  test "greets" {
+  greets :: test {
     expect.eq(greet("Ada"), "Hello, Ada!")
   }
 
-  test "doubles" {
+  doubles :: test {
     expect.eq(twice(21), 42)
   }
 }

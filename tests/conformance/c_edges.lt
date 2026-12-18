@@ -1,60 +1,60 @@
-package c_edges {
-  export fn make_adder(n: Int) -> fn(Int) -> Int {
-    fn(x) => result.unwrap_or(x + n, 0)
+c_edges :: package {
+  export make_adder :: (n: Int) -> (Int) -> Int {
+    (x) => result.unwrap_or(x + n, 0)
   }
 
-  fn log(x: Int) {
-    let done = x > 0
+  log :: (x: Int) {
+    done :: x > 0
   }
 
-  export fn finish(x: Int) {
+  export finish :: (x: Int) {
     log(x)
   }
 
-  fn identity<T>(x: T) -> T {
+  identity<T> :: (x: T) -> T {
     x
   }
 
-  fn twice_generic<T>(x: T) -> T {
+  twice_generic<T> :: (x: T) -> T {
     identity(x)
   }
 
-  test "returned closure keeps its environment" {
-    let add = make_adder(10)
+  returned_closure_keeps_its_environment :: test {
+    add :: make_adder(10)
     expect.eq(add(5), 15)
   }
 
-  test "short circuit skips unwrap" {
-    let none: Option<Int> = None
+  short_circuit_skips_unwrap :: test {
+    none: Option<Int> :: None
     expect.eq(none.is_some() && option.unwrap_or(none, 0) > 0, false)
   }
 
-  test "dict of strings literal" {
-    let d: Dict<Str> = ["a": "x"]
+  dict_of_strings_literal :: test {
+    d: Dict<Str> :: ["a": "x"]
     expect.eq(d.get("a"), Some("x"))
   }
 
-  test "while condition is re-evaluated" {
-    let mut x: Option<Int> = Some(3)
-    let mut n = 0
+  while_condition_is_re_evaluated :: test {
+    x: Option<Int> := Some(3)
+    n := 0
     while option.unwrap_or(x, 0) > 0 {
-      x = x.map(fn(v) => result.unwrap_or(v - 1, 0))
+      x = x.map((v) => result.unwrap_or(v - 1, 0))
       n = result.unwrap_or(n + 1, n)
     }
     expect.eq(n, 3)
   }
 
-  test "generic callee substitution" {
+  generic_callee_substitution :: test {
     expect.eq(twice_generic(1), 1)
   }
 
-  test "void call tail" {
+  void_call_tail :: test {
     finish(1)
     expect.true(true)
   }
 
-  test "unit else if" {
-    let x = 1
+  unit_else_if :: test {
+    x :: 1
     if x > 0 {
       log(x)
     } else if x < 0 {

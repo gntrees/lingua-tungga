@@ -77,7 +77,7 @@ fn decimal_trailing_underscore_is_rejected() {
 #[test]
 fn punctuation_and_arrows() {
     assert_eq!(
-        kinds("-> => == != ! <= >= < > && || ? . , : = + - * / %"),
+        kinds("-> => == != ! <= >= < > && || ? . , : :: := = + - * / %"),
         vec![
             TokenKind::Arrow,
             TokenKind::FatArrow,
@@ -94,6 +94,8 @@ fn punctuation_and_arrows() {
             TokenKind::Dot,
             TokenKind::Comma,
             TokenKind::Colon,
+            TokenKind::ColonColon,
+            TokenKind::ColonEq,
             TokenKind::Eq,
             TokenKind::Plus,
             TokenKind::Minus,
@@ -107,20 +109,11 @@ fn punctuation_and_arrows() {
 #[test]
 fn keywords() {
     assert_eq!(
-        kinds(
-            "pub class test enum fn static self let mut return if else for in while match \
-             import from true false None"
-        ),
+        kinds("package test enum return if else for in while match import from true false None"),
         vec![
-            TokenKind::Pub,
-            TokenKind::Class,
+            TokenKind::Package,
             TokenKind::Test,
             TokenKind::Enum,
-            TokenKind::Fn,
-            TokenKind::Static,
-            TokenKind::SelfKw,
-            TokenKind::Let,
-            TokenKind::Mut,
             TokenKind::Return,
             TokenKind::If,
             TokenKind::Else,
@@ -133,6 +126,23 @@ fn keywords() {
             TokenKind::True,
             TokenKind::False,
             TokenKind::NoneKw,
+        ]
+    );
+}
+
+#[test]
+fn freed_keywords_are_ordinary_identifiers() {
+    assert_eq!(
+        kinds("let fn mut as class pub static self"),
+        vec![
+            TokenKind::Ident("let".into()),
+            TokenKind::Ident("fn".into()),
+            TokenKind::Ident("mut".into()),
+            TokenKind::Ident("as".into()),
+            TokenKind::Ident("class".into()),
+            TokenKind::Ident("pub".into()),
+            TokenKind::Ident("static".into()),
+            TokenKind::Ident("self".into()),
         ]
     );
 }
@@ -161,11 +171,10 @@ fn string_escapes() {
 #[test]
 fn comments_are_skipped() {
     assert_eq!(
-        kinds("// line\nlet x = 1 /* inline */ + 2"),
+        kinds("// line\nx :: 1 /* inline */ + 2"),
         vec![
-            TokenKind::Let,
             TokenKind::Ident("x".into()),
-            TokenKind::Eq,
+            TokenKind::ColonColon,
             TokenKind::Int,
             TokenKind::Plus,
             TokenKind::Int,
@@ -251,11 +260,10 @@ fn tagged_template() {
 #[test]
 fn jsx_self_closing() {
     assert_eq!(
-        kinds(r#"let e = <Element tag="div" />"#),
+        kinds(r#"e :: <Element tag="div" />"#),
         vec![
-            TokenKind::Let,
             TokenKind::Ident("e".into()),
-            TokenKind::Eq,
+            TokenKind::ColonColon,
             TokenKind::JsxTagOpen,
             TokenKind::Ident("Element".into()),
             TokenKind::Ident("tag".into()),
@@ -269,11 +277,10 @@ fn jsx_self_closing() {
 #[test]
 fn jsx_with_expression_child() {
     assert_eq!(
-        kinds("let e = <Element tag=\"div\">{x}</Element>"),
+        kinds("e :: <Element tag=\"div\">{x}</Element>"),
         vec![
-            TokenKind::Let,
             TokenKind::Ident("e".into()),
-            TokenKind::Eq,
+            TokenKind::ColonColon,
             TokenKind::JsxTagOpen,
             TokenKind::Ident("Element".into()),
             TokenKind::Ident("tag".into()),
@@ -314,16 +321,15 @@ fn jsx_text_child_and_nesting() {
 #[test]
 fn generic_arguments_are_not_jsx() {
     assert_eq!(
-        kinds("let x: List<Int> = y"),
+        kinds("x: List<Int> :: y"),
         vec![
-            TokenKind::Let,
             TokenKind::Ident("x".into()),
             TokenKind::Colon,
             TokenKind::Ident("List".into()),
             TokenKind::Lt,
             TokenKind::Ident("Int".into()),
             TokenKind::Gt,
-            TokenKind::Eq,
+            TokenKind::ColonColon,
             TokenKind::Ident("y".into()),
         ]
     );
@@ -374,17 +380,16 @@ fn jsx_expression_with_nested_object_like_braces() {
 
 #[test]
 fn tracks_line_and_column() {
-    let (tokens, errors) = tokenize("let x = 1\nlet y = 2");
+    let (tokens, errors) = tokenize("x :: 1\ny :: 2");
     assert!(errors.is_empty());
-    let second_let = tokens
+    let second = tokens
         .iter()
-        .filter(|t| t.kind == TokenKind::Let)
-        .nth(1)
-        .expect("second let");
-    assert_eq!((second_let.line, second_let.col), (2, 1));
-    let one = &tokens[3];
+        .find(|t| t.kind == TokenKind::Ident("y".into()))
+        .expect("second binding");
+    assert_eq!((second.line, second.col), (2, 1));
+    let one = &tokens[2];
     assert_eq!(one.kind, TokenKind::Int);
-    assert_eq!((one.line, one.col), (1, 9));
+    assert_eq!((one.line, one.col), (1, 6));
 }
 
 #[test]
@@ -398,11 +403,10 @@ fn empty_source_has_only_eof() {
 #[test]
 fn semicolon_is_lexed_so_the_parser_can_reject_it() {
     assert_eq!(
-        kinds("let x = 1;"),
+        kinds("x :: 1;"),
         vec![
-            TokenKind::Let,
             TokenKind::Ident("x".into()),
-            TokenKind::Eq,
+            TokenKind::ColonColon,
             TokenKind::Int,
             TokenKind::Semicolon,
         ]

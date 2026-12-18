@@ -58,13 +58,13 @@ fn c_api_edges_compile_and_run() {
     let entry = dir.join("edges.lt");
     std::fs::write(
         &entry,
-        r#"package c_reg {
-  api enum Empty { A B }
+        r#"c_reg :: package {
+  api Empty :: enum { A B }
 
-  api fn text() -> Str { "huh??!" }
-  api fn at(xs: Int[3], f: fn() -> Int) -> Option<Int> { xs[f()] }
-  api fn inner(x: Option<fn(Int) -> Int>) -> Option<fn(Int) -> Int> { x }
-  api fn outer(x: Option<Option<fn(Int) -> Int>>) -> Option<fn(Int) -> Int> { inner(x?) }
+  api text :: () -> Str { "huh??!" }
+  api at :: (xs: Int[3], f: () -> Int) -> Option<Int> { xs[f()] }
+  api inner :: (x: Option<(Int) -> Int>) -> Option<(Int) -> Int> { x }
+  api outer :: (x: Option<Option<(Int) -> Int>>) -> Option<(Int) -> Int> { inner(x?) }
 }
 "#,
     )
@@ -114,14 +114,14 @@ fn c_generic_equality_runs() {
     let entry = dir.join("gen.lt");
     std::fs::write(
         &entry,
-        r#"package c_gen {
-  export struct Duo<T> { a: T b: T }
+        r#"c_gen :: package {
+  export Duo<T> :: struct { a: T b: T }
 
-  export fn same<T>(x: Duo<T>, y: Duo<T>) -> Bool {
+  export same<T> :: (x: Duo<T>, y: Duo<T>) -> Bool {
     x.a == y.a && x.b == y.b
   }
 
-  test "generic equality" {
+  generic_equality :: test {
     expect.eq(same(Duo(a: 1, b: 2), Duo(a: 1, b: 2)), true)
   }
 }
@@ -161,12 +161,12 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
     let entry = dir.join("usage.lt");
     std::fs::write(
         &entry,
-        r#"package c_usage {
-  api fn greet(name: Str) -> Str {
+        r#"c_usage :: package {
+  api greet :: (name: Str) -> Str {
     `Hello, ${name}!`
   }
 
-  test "weights" {
+  weights :: test {
     expect.eq(greet("world"), "Hello, world!")
   }
 }

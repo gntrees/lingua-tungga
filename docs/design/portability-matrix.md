@@ -64,7 +64,7 @@ emitter and a thin runtime, **L** ≈ new object model or marshalling layer.
 A narrower probe than the matrix above: a struct field of type `R (*)(A, B)`
 (thin pointer, no captured environment), the struct passed and returned by
 value across the C ABI, and the pointer called or produced without a runtime
-trampoline. This is the representation an `api`-position `fn` uses.
+trampoline. This is the representation an `api`-position function type `(A, B) -> R` uses.
 
 | Verdict | Languages | Evidence |
 |---|---|---|

@@ -1,21 +1,21 @@
-package export_let {
-  let greeting: Str = "hello"
+export_let :: package {
+  GREETING: Str :: "hello"
 
-  let sizes: List<Int> = [1, 2, 3]
+  SIZES: List<Int> :: [1, 2, 3]
 
-  export api fn greeting_text() -> Str {
-    greeting
+  export api greeting_text :: () -> Str {
+    GREETING
   }
 
-  export api fn size_count() -> Int {
-    sizes.len()
+  export api size_count :: () -> Int {
+    SIZES.len()
   }
 
-  test "reads a package binding" {
+  reads_a_package_binding :: test {
     expect.eq(greeting_text(), "hello")
   }
 
-  test "reads a list binding" {
+  reads_a_list_binding :: test {
     expect.eq(size_count(), 3)
   }
 }

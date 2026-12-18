@@ -1,5 +1,5 @@
-package rates {
-  export api fn to_idr(usd: Int) -> Int {
+rates :: package {
+  export api to_idr :: (usd: Int) -> Int {
     match usd * 16000 {
       Ok(value) => value
       Err(_) => 0

@@ -1,28 +1,28 @@
-package stdlib_canonical_case {
-  export api fn summarize(xs: List<Int>, label: Str) -> Str {
-    let mapped = list.map(xs, fn(x) => result.unwrap_or(x + 1, 0))
-    let text_len = str.len(label)
-    let empty_map: Map<Str, Int> = map.empty()
-    let lookup_map = map.insert(empty_map, label, text_len)
-    let ordered: Dict<Int> = ["n": list.len(mapped)]
-    let item_count = set.len(set.insert(set.empty(), 4))
-    let maybe = option.map(Some(text_len), fn(x) => result.unwrap_or(x * 2, 0))
-    let ok: Result<Int, Str> = Ok(3)
-    let mapped_result = result.unwrap_or(result.map(ok, fn(x) => result.unwrap_or(x + 1, 0)), 0)
-    let fixed: Int[2] = [4, 5]
-    let last = option.unwrap_or(array.get(fixed, 1), 0)
-    let joined = list.join(list.map(mapped, fn(x) => display.to_string(x)), ",")
-    let stored = option.unwrap_or(map.get(lookup_map, label), 0)
-    let dict_value = option.unwrap_or(dict.get(ordered, "n"), 0)
-    let doubled = option.unwrap_or(maybe, 0)
+stdlib_canonical_case :: package {
+  export api summarize :: (xs: List<Int>, label: Str) -> Str {
+    mapped :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
+    text_len :: str.len(label)
+    empty_map: Map<Str, Int> :: map.empty()
+    lookup_map :: map.insert(empty_map, label, text_len)
+    ordered: Dict<Int> :: ["n": list.len(mapped)]
+    item_count :: set.len(set.insert(set.empty(), 4))
+    maybe :: option.map(Some(text_len), (x) => result.unwrap_or(x * 2, 0))
+    ok: Result<Int, Str> :: Ok(3)
+    mapped_result :: result.unwrap_or(result.map(ok, (x) => result.unwrap_or(x + 1, 0)), 0)
+    fixed: Int[2] :: [4, 5]
+    last :: option.unwrap_or(array.get(fixed, 1), 0)
+    joined :: list.join(list.map(mapped, (x) => display.to_string(x)), ",")
+    stored :: option.unwrap_or(map.get(lookup_map, label), 0)
+    dict_value :: option.unwrap_or(dict.get(ordered, "n"), 0)
+    doubled :: option.unwrap_or(maybe, 0)
     `${joined}|${stored}|${dict_value}|${item_count}|${last}|${doubled}|${mapped_result}|${ord.cmp(1, 2)}`
   }
 
-  test "canonical calls match receiver sugar" {
+  canonical_calls_match_receiver_sugar :: test {
     expect.eq(summarize([1, 2], "hi"), "2,3|2|2|1|5|4|4|Ordering.Less")
   }
 
-  test "receiver sugar lowers to the same builtins" {
+  receiver_sugar_lowers_to_the_same_builtins :: test {
     expect.eq(str.len("😀"), 1)
     expect.eq(list.len([1, 2, 3]), 3)
     expect.eq(option.is_some(Some(1)), true)

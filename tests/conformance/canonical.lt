@@ -1,20 +1,20 @@
-package canonical {
-  export fn demo(xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str) -> Str {
-    let ys = list.map(xs, fn(x) => result.unwrap_or(x + 1, 0))
-    let n = str.len(s)
-    let v = option.unwrap_or(map.get(m, "a"), 0)
-    let p = display.to_string(result.unwrap_or(n + v, 0))
-    let a: Int[2] = [1, 2]
-    let first = option.unwrap_or(array.get(a, 0), 0)
-    let dict_n = option.unwrap_or(dict.get(d, "k"), 0)
-    let set_n = set.len(set.insert(set.empty(), 4))
-    let ok: Result<Int, Str> = Ok(3)
-    let r = result.unwrap_or(result.map(ok, fn(x) => result.unwrap_or(x * 2, 0)), 0)
-    let strs = list.map(list.push(ys, first), fn(x) => display.to_string(x))
+canonical :: package {
+  export demo :: (xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str) -> Str {
+    ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
+    n :: str.len(s)
+    v :: option.unwrap_or(map.get(m, "a"), 0)
+    p :: display.to_string(result.unwrap_or(n + v, 0))
+    a: Int[2] :: [1, 2]
+    first :: option.unwrap_or(array.get(a, 0), 0)
+    dict_n :: option.unwrap_or(dict.get(d, "k"), 0)
+    set_n :: set.len(set.insert(set.empty(), 4))
+    ok: Result<Int, Str> :: Ok(3)
+    r :: result.unwrap_or(result.map(ok, (x) => result.unwrap_or(x * 2, 0)), 0)
+    strs :: list.map(list.push(ys, first), (x) => display.to_string(x))
     `${list.join(strs, ",")}/${p}/${dict_n}/${set_n}/${r}/${ord.cmp(1, 2)}`
   }
 
-  test "canonical type-scoped calls match receiver sugar" {
+  canonical_type_scoped_calls_match_receiver_sugar :: test {
     expect.eq(
       demo([1, 2], map.from([Entry(key: "a", value: 5)]), ["k": 7], "hi"),
       "2,3,1/7/7/1/6/Ordering.Less",
@@ -22,15 +22,15 @@ package canonical {
     expect.eq(str.len("👍é"), 2)
     expect.eq(list.len([1, 2, 3]), 3)
     expect.eq(option.is_some(Some(1)), true)
-    let ok_one: Result<Int, Str> = Ok(1)
+    ok_one: Result<Int, Str> :: Ok(1)
     expect.eq(result.is_ok(ok_one), true)
   }
 
-  test "json namespace still works" {
+  json_namespace_still_works :: test {
     expect.eq(json.stringify(Value.Str("ok")), "\"ok\"")
   }
 
-  test "json rejects embedded NUL" {
+  json_rejects_embedded_nul :: test {
     expect.eq(
       match json.parse("\"\\u0000\"") {
         Ok(_) => false
@@ -40,47 +40,47 @@ package canonical {
     )
   }
 
-  test "astral code points and NUL-free strings" {
+  astral_code_points_and_nul_free_strings :: test {
     expect.eq(str.len("😀"), 1)
     expect.eq(str.slice("a😀b", 1, 2), "😀")
     expect.eq(str.chars("a😀"), ["a", "😀"])
     expect.eq(str.len("e\u{301}"), 2)
   }
 
-  export fn max_int() -> Int {
+  export max_int :: () -> Int {
     9223372036854775807
   }
 
-  test "checked Int overflow and empty option string" {
+  checked_int_overflow_and_empty_option_string :: test {
     expect.eq(max_int() + 1, Err(NumError.Overflow))
     expect.eq(-9223372036854775807 - 1, -9223372036854775808)
-    let empty: Option<Str> = Some("")
+    empty: Option<Str> :: Some("")
     expect.eq(option.is_none(empty), false)
     expect.eq(option.unwrap_or(empty, "missing"), "")
-    let missing: Option<Str> = None
+    missing: Option<Str> :: None
     expect.eq(option.is_none(missing), true)
     expect.eq(option.unwrap_or(missing, "fallback"), "fallback")
   }
 
-  export enum Signal {
+  export Signal :: enum {
     Go
     Stop
   }
 
-  fn to_string(signal: Signal) -> Str {
+  to_string :: (signal: Signal) -> Str {
     match signal {
       Signal.Go => "go!"
       Signal.Stop => "stop!"
     }
   }
 
-  test "enum display override wins everywhere" {
+  enum_display_override_wins_everywhere :: test {
     expect.eq(display.to_string(Signal.Go), "go!")
     expect.eq(Signal.Stop.to_string(), "stop!")
     expect.eq(`${Signal.Go}`, "go!")
   }
 
-  test "json rejects unpaired surrogates" {
+  json_rejects_unpaired_surrogates :: test {
     expect.eq(
       match json.parse("\"\\uD800\"") {
         Ok(_) => false

@@ -1,21 +1,21 @@
-package trim {
-  export api fn tidy(text: Str) -> Str {
+trim :: package {
+  export api tidy :: (text: Str) -> Str {
     text.trim()
   }
 
-  export api fn shouted(text: Str) -> Str {
+  export api shouted :: (text: Str) -> Str {
     text.upper()
   }
 
-  export api fn whispered(text: Str) -> Str {
+  export api whispered :: (text: Str) -> Str {
     text.lower()
   }
 
-  test "trims" {
+  trims :: test {
     expect.eq(tidy("  Hi  "), "Hi")
   }
 
-  test "cases" {
+  cases :: test {
     expect.eq(whispered("Hi"), "hi")
     expect.eq(shouted("hi"), "HI")
   }

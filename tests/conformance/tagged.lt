@@ -1,16 +1,16 @@
-package tagged {
-  export enum SqlArg {
+tagged :: package {
+  export SqlArg :: enum {
     I(Int)
     S(Str)
   }
 
-  export struct Query {
+  export Query :: struct {
     text: Str
   }
 
-  export fn compose(parts: List<Str>, values: List<SqlArg>) -> Query {
-    let rendered = values.map(
-      fn(value) => (match value {
+  export compose :: (parts: List<Str>, values: List<SqlArg>) -> Query {
+    rendered :: values.map(
+      (value) => (match value {
         SqlArg.I(n) => `i${n}`
         SqlArg.S(s) => `s${s}`
       }),
@@ -18,24 +18,24 @@ package tagged {
     Query(text: `${parts.join("|")}::${rendered.join("|")}`)
   }
 
-  test "keeps parts and typed values apart" {
-    let id = 7
-    let name = "bo"
-    let query = compose`SELECT * FROM t WHERE id = ${SqlArg.I(id)} AND name = ${SqlArg.S(name)}`
+  keeps_parts_and_typed_values_apart :: test {
+    id :: 7
+    name :: "bo"
+    query :: compose`SELECT * FROM t WHERE id = ${SqlArg.I(id)} AND name = ${SqlArg.S(name)}`
     expect.eq(query.text, "SELECT * FROM t WHERE id = | AND name = |::i7|sbo")
   }
 
-  test "handles empty tail" {
-    let query = compose`x ${SqlArg.I(1)}`
+  handles_empty_tail :: test {
+    query :: compose`x ${SqlArg.I(1)}`
     expect.eq(query.text, "x |::i1")
   }
 
-  test "to_string is available for migration" {
-    let id = 7
+  to_string_is_available_for_migration :: test {
+    id :: 7
     expect.eq(id.to_string(), "7")
   }
 
-  test "to_string works on nominal values" {
+  to_string_works_on_nominal_values :: test {
     expect.eq(SqlArg.I(7).to_string(), "SqlArg.I(7)")
   }
 }

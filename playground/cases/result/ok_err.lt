@@ -1,5 +1,5 @@
-package ok_err {
-  export api fn divide(a: Int, b: Int) -> Result<Int, Str> {
+ok_err :: package {
+  export api divide :: (a: Int, b: Int) -> Result<Int, Str> {
     if b == 0 {
       Err("division by zero")
     } else {
@@ -10,23 +10,23 @@ package ok_err {
     }
   }
 
-  test "ok" {
+  ok :: test {
     expect.eq(divide(8, 2), Ok(4))
   }
 
-  test "err" {
+  err :: test {
     expect.eq(divide(1, 0), Err("division by zero"))
   }
 
-  export api fn ok_is_ok() -> Bool {
+  export api ok_is_ok :: () -> Bool {
     divide(8, 2).is_ok()
   }
 
-  export api fn err_is_err() -> Bool {
+  export api err_is_err :: () -> Bool {
     divide(1, 0).is_err()
   }
 
-  test "predicates" {
+  predicates :: test {
     expect.true(ok_is_ok())
     expect.true(err_is_err())
   }

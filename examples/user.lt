@@ -1,21 +1,21 @@
-package user {
-  export enum Role {
+user :: package {
+  export Role :: enum {
     Admin
     Member(Int)
     Guest
   }
 
-  export struct User {
+  export User :: struct {
     name: Str
     age: Int
     role: Role
   }
 
-  export fn greet(u: User) -> Str {
+  export greet :: (u: User) -> Str {
     `Hi ${u.name}, you are ${u.age}`
   }
 
-  export fn label(u: User) -> Str {
+  export label :: (u: User) -> Str {
     match u.role {
       Role.Admin => "admin"
       Role.Member(n) => `member-${n}`
@@ -23,7 +23,7 @@ package user {
     }
   }
 
-  export fn anonymous() -> User {
+  export anonymous :: () -> User {
     User(name: "?", age: 0, role: Role.Guest)
   }
 }

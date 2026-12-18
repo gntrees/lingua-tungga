@@ -1,11 +1,11 @@
-package destructuring {
-  import geometry { Point, distance }
+destructuring :: package {
+  geometry { Point, distance } :: import
 
-  export api fn diagonal() -> Int {
+  export api diagonal :: () -> Int {
     distance(Point(x: 0, y: 0), Point(x: 3, y: 4))
   }
 
-  test "imported names are used without a qualifier" {
+  imported_names_are_used_without_a_qualifier :: test {
     expect.eq(diagonal(), 7)
   }
 }

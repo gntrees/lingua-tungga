@@ -1,35 +1,35 @@
-package api_struct {
-  api struct Price {
+api_struct :: package {
+  api Price :: struct {
     amount: Int
     currency: Str
   }
 
-  api enum Mode {
+  api Mode :: enum {
     Exact
     Up(Int)
   }
 
-  export api fn format(p: Price) -> Str {
+  export api format :: (p: Price) -> Str {
     `${p.amount} ${p.currency}`
   }
 
-  export api fn bump(p: Price, step: Int) -> Price {
-    let amount = match p.amount + step {
+  export api bump :: (p: Price, step: Int) -> Price {
+    amount :: match p.amount + step {
       Ok(value) => value
       Err(_) => p.amount
     }
     Price(amount: amount, currency: p.currency)
   }
 
-  export api fn rank(r: Mode) -> Int {
+  export api rank :: (r: Mode) -> Int {
     match r {
       Mode.Exact => 0
       Mode.Up(n) => n
     }
   }
 
-  test "api declarations keep a plain contract shape" {
-    let p = Price(amount: 1250, currency: "IDR")
+  api_declarations_keep_a_plain_contract_shape :: test {
+    p :: Price(amount: 1250, currency: "IDR")
     expect.eq(format(p), "1250 IDR")
     expect.eq(bump(p, 50).amount, 1300)
     expect.eq(rank(Mode.Up(2)), 2)

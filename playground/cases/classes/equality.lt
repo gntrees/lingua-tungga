@@ -1,10 +1,10 @@
-package equality {
-  export api struct Point {
+equality :: package {
+  export api Point :: struct {
     x: Int
     y: Int
   }
 
-  test "compares fields" {
+  compares_fields :: test {
     expect.eq(Point(x: 1, y: 2), Point(x: 1, y: 2))
     expect.not_equal(Point(x: 1, y: 2), Point(x: 1, y: 3))
   }

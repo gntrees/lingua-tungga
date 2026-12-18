@@ -2,6 +2,81 @@
 
 ## Unreleased
 
+### Breaking changes — Jai-style declaration syntax
+
+- **Top-level form is `name :: package { ... }`.** A file contains only package
+  declarations (one or more per file); bare top-level items and top-level
+  imports are compile errors. Package declarations take no `export`, no `api`,
+  and no `:=`; package names are `lowercase_snake`. Package order is preserved
+  by the formatter.
+- **Package items are name-first with `::`:**
+  `[export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test|import>`.
+  `export`/`api` remain prefix modifiers in the canonical order `export api`;
+  `api` applies to `struct`, `enum`, `handle`, and procedures, not bindings,
+  tests, or imports. `handle` is contextual after `::`
+  (`export api Store :: handle`).
+- **Bindings and mutation use `::`, `:=`, and `=`.** `::` is an immutable
+  binding/definition and may hold runtime expressions (there is no comptime
+  evaluator); `:=` declares a mutable local variable; `=` is assignment only.
+  Local forms are `x :: e`, `x: T :: e`, `x := e`, `x: T := e`; destructuring
+  uses the same operators and alias direction `local :: source`
+  (`Point { h :: x, y } :: p` and `:= p`). `:=` is rejected at package scope,
+  on package declarations/items, and on imports. `let`/`let mut` are removed.
+- **Procedures, lambdas, and function types no longer use `fn`.** Named and
+  typed procedures are `f [<Generics>] :: (params) -> Ret { ... }` (`-> Ret`
+  optional for `Unit`); expression/block procedure values are
+  `(x) => expr|block`; function types are `(A) -> B`. Generics stay on the
+  name (`Box<T> :: struct`, `map<T, U> :: (...)`); type parameters remain
+  `PascalCase`.
+- **Tests are `name :: test { ... }` with a `snake_case` identifier.** String
+  titles are removed; tests reject `export`/`api`, share the package namespace
+  and collision rules, and derive target test function names from the
+  identifier. TypeScript `it(...)` display labels humanise underscores to
+  spaces (`formats with currency`); identifiers/functions keep the source
+  identifier. CLI target-specific test-title slug collision validation is
+  removed.
+- **Imports are name-first declarations inside the package block, before the
+  first non-import item:**
+  `binding [{ item | local :: source }] :: import [source] [from "key"]`.
+  Source defaults to the binding; a differing local binding writes the source
+  on the right (`cash { P :: Price } :: import money from "wallet"`).
+  `export` keeps its prefix; aliases are `local :: source`; `from` selects
+  the dependency key. `import (...)` groups and top-level imports are removed;
+  `:=` on imports is rejected. The formatter gathers imports at the top of the
+  package, one per line, sorted, preserving blank-line subgroups and item
+  source order.
+- **Naming and collision rules tightened.** Types, variants, handles, and type
+  parameters are `PascalCase`; functions, fields, parameters, locals,
+  destructuring aliases, and tests are `snake_case`; package-level bindings
+  are `UPPER_SNAKE_CASE`; package/file names are `lowercase_snake`; import
+  aliases follow the bound declaration kind. Package-scope collision
+  normalization is now casefold + remove underscores: `MAX_AMOUNT`,
+  `MaxAmount`, and `Max_Amount` cannot coexist across package items, package
+  bindings, imports, and test names. `Title_Snake` type names remain deferred.
+- **Emitter mapping for `UPPER_SNAKE_CASE` bindings.** TypeScript, Python, C,
+  and Rust keep `MAX_AMOUNT` (with existing export/private prefixes where
+  applicable); Go emits exported `MaxAmount` and private `maxAmount`, never
+  `MAXAMOUNT`. Python preserves uppercase instead of `snake()`-converting.
+- **Freed keywords.** `let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, and
+  `self` are ordinary identifiers again, and emitters escape them when a host
+  target reserves them (for example Python `self` and Rust/TS/Go/C host
+  keywords). Active keywords are `package`, `import`, `from`, `export`, `api`,
+  `struct`, `enum`, `test`, `break`, `continue`, `return`, `if`, `else`, `for`,
+  `in`, `while`, `match`, `true`, `false`, `None`, `_`; `from`/`in` remain
+  soft-name capable, and `test`/`handle` are contextual after `::`. There are
+  no parser legacy-syntax hints or special diagnostics; old syntax is rejected
+  normally.
+- **Migration.** The one-off `scripts/migrate_syntax.py` rewrites the old
+  forms: package headers, struct/enum/handle/procedure declarations, `let`
+  bindings and destructuring, `fn` lambdas/function types, test titles
+  (slugified to snake_case identifiers with collision deduplication), and
+  import declarations/groups/aliases. It preserves comments and is not shipped
+  in the `lt` binary; package-level bindings must still be renamed to
+  `UPPER_SNAKE_CASE` (and normalized collisions resolved) after migration.
+  `lt migrate` still rewrites v3 path/URL imports to v4 package addressing.
+  Docs, examples, tests, playground, and conformance sources move to the new
+  syntax.
+
 ### Added
 
 - **Exact `Decimal` primitive and checked numeric arithmetic (spec v4.0).**

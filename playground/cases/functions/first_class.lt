@@ -1,26 +1,26 @@
-package first_class {
-  fn apply(f: fn(Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
+first_class :: package {
+  apply :: (f: (Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
     f(x)
   }
 
-  export api fn twice(x: Int) -> Result<Int, NumError> {
-    apply(fn(n: Int) => n * 2, x)
+  export api twice :: (x: Int) -> Result<Int, NumError> {
+    apply((n: Int) => n * 2, x)
   }
 
-  export api fn compose_step() -> Result<Int, NumError> {
-    (fn(n: Int) => n + 1)(41)
+  export api compose_step :: () -> Result<Int, NumError> {
+    ((n: Int) => n + 1)(41)
   }
 
-  fn parse_value(text: Str) -> Result<Int, Str> {
+  parse_value :: (text: Str) -> Result<Int, Str> {
     match text.parse_int() {
       Some(value) => Ok(value)
       None => Err("invalid int")
     }
   }
 
-  export api fn parse_twice(text: Str) -> Result<Int, Str> {
-    let parse = fn(input: Str) => {
-      let value = parse_value(input)?
+  export api parse_twice :: (text: Str) -> Result<Int, Str> {
+    parse :: (input: Str) => {
+      value :: parse_value(input)?
       match value + 1 {
         Ok(next) => Ok(next)
         Err(_) => Err("overflow")
@@ -29,7 +29,7 @@ package first_class {
     parse(text)
   }
 
-  test "functions are values" {
+  functions_are_values :: test {
     expect.eq(twice(21), 42)
     expect.eq(compose_step(), 42)
     expect.eq(parse_twice("1"), Ok(2))

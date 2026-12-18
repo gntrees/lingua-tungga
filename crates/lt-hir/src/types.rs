@@ -115,7 +115,7 @@ pub enum Ty {
     Result(Box<Ty>, Box<Ty>),
     /// A function value: parameter types and a return type.
     Fn(Vec<Ty>, Box<Ty>),
-    /// A thin C function pointer: `fn(A, B) -> R` written in an `api`
+    /// A thin C function pointer: `(A, B) -> R` written in an `api`
     /// position. Unlike `Fn`, it carries no environment and crosses the
     /// contract boundary as a plain host function pointer.
     FnPtr(Vec<Ty>, Box<Ty>),
@@ -197,11 +197,11 @@ impl fmt::Display for Ty {
             Ty::Result(ok, err) => write!(f, "Result<{ok}, {err}>"),
             Ty::Fn(params, ret) => {
                 let rendered: Vec<String> = params.iter().map(Ty::to_string).collect();
-                write!(f, "fn({}) -> {ret}", rendered.join(", "))
+                write!(f, "({}) -> {ret}", rendered.join(", "))
             }
             Ty::FnPtr(params, ret) => {
                 let rendered: Vec<String> = params.iter().map(Ty::to_string).collect();
-                write!(f, "fnptr({}) -> {ret}", rendered.join(", "))
+                write!(f, "({}) -> {ret}", rendered.join(", "))
             }
             Ty::Named(name, args) => {
                 if args.is_empty() {

@@ -1,46 +1,46 @@
-package set_ops {
-  fn dedupe(xs: List<Int>) -> Set<Int> {
-    let empty: Set<Int> = set.empty()
-    xs.fold(empty, fn(acc, x) => acc.insert(x))
+set_ops :: package {
+  dedupe :: (xs: List<Int>) -> Set<Int> {
+    empty: Set<Int> :: set.empty()
+    xs.fold(empty, (acc, x) => acc.insert(x))
   }
 
-  fn listed(s: Set<Int>) -> Str {
-    let mut out: List<Str> = []
+  listed :: (s: Set<Int>) -> Str {
+    out: List<Str> := []
     for value in s {
       out = out.push(`${value}`)
     }
     out.join(",")
   }
 
-  export api fn sample_text() -> Str {
+  export api sample_text :: () -> Str {
     listed(dedupe([3, 1, 3, 2]))
   }
 
-  export api fn has(value: Int) -> Bool {
+  export api has :: (value: Int) -> Bool {
     dedupe([3, 1, 3, 2]).contains(value)
   }
 
-  export api fn added_text(value: Int) -> Str {
+  export api added_text :: (value: Int) -> Str {
     listed(dedupe([3, 1, 3, 2]).insert(value))
   }
 
-  export api fn removed_text(value: Int) -> Str {
+  export api removed_text :: (value: Int) -> Str {
     listed(dedupe([3, 1, 3, 2]).remove(value))
   }
 
-  export api fn union_text(a: Int, b: Int, c: Int) -> Str {
+  export api union_text :: (a: Int, b: Int, c: Int) -> Str {
     listed(dedupe([a, b, c]).union(dedupe([b, c])))
   }
 
-  export api fn shared_text(a: Int, b: Int) -> Str {
+  export api shared_text :: (a: Int, b: Int) -> Str {
     listed(dedupe([a, b]).intersect(dedupe([b])))
   }
 
-  export api fn only_text(a: Int, b: Int) -> Str {
+  export api only_text :: (a: Int, b: Int) -> Str {
     listed(dedupe([a, b]).difference(dedupe([b])))
   }
 
-  test "dedup, membership, and removal" {
+  dedup_membership_and_removal :: test {
     expect.eq(sample_text(), "1,2,3")
     expect.true(has(2))
     expect.false(has(9))
@@ -48,7 +48,7 @@ package set_ops {
     expect.eq(removed_text(1), "2,3")
   }
 
-  test "union, intersect, and difference" {
+  union_intersect_and_difference :: test {
     expect.eq(union_text(1, 2, 3), "1,2,3")
     expect.eq(shared_text(1, 2), "2")
     expect.eq(only_text(1, 2), "1")

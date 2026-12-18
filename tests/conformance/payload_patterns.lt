@@ -1,48 +1,48 @@
 // Pattern shapes the emitters used to break on: a named catch-all arm and a
 // struct payload read from an enum variant.
-package payload_patterns {
-  export struct Point {
+payload_patterns :: package {
+  export Point :: struct {
     x: Int
     y: Int
   }
 
-  export enum Shape {
+  export Shape :: enum {
     At(Point)
     Nowhere
   }
 
-  export enum Color {
+  export Color :: enum {
     Red
     Green
   }
 
-  export enum Kind {
+  export Kind :: enum {
     K1
     K2
   }
 
-  export struct Holder {
+  export Holder :: struct {
     kind: Kind
   }
 
-  export struct HolderWithCount {
+  export HolderWithCount :: struct {
     kind: Kind
     n: Int
   }
 
-  export struct Flags {
+  export Flags :: struct {
     left: Kind
     right: Kind
   }
 
-  export fn counted(h: HolderWithCount) -> Result<Int, NumError> {
+  export counted :: (h: HolderWithCount) -> Result<Int, NumError> {
     match h {
       HolderWithCount { kind: Kind.K1, n } => Ok(n)
       HolderWithCount { kind: Kind.K2, n } => n + 10
     }
   }
 
-  export fn flags_of(f: Flags) -> Int {
+  export flags_of :: (f: Flags) -> Int {
     match f {
       Flags { left: Kind.K1, right: Kind.K2 } => 1
       Flags { left: Kind.K2, right: Kind.K1 } => 2
@@ -50,61 +50,61 @@ package payload_patterns {
     }
   }
 
-  export fn kind_of(h: Holder) -> Int {
+  export kind_of :: (h: Holder) -> Int {
     match h {
       Holder { kind: Kind.K1 } => 1
       Holder { kind: Kind.K2 } => 2
     }
   }
 
-  export fn hue(c: Color) -> Int {
+  export hue :: (c: Color) -> Int {
     match c {
       Red => 1
       other => 2
     }
   }
 
-  export fn point_x(s: Shape) -> Int {
+  export point_x :: (s: Shape) -> Int {
     match s {
       At(Point { x }) => x
       Nowhere => 0
     }
   }
 
-  export fn wildcard(c: Color) -> Int {
+  export wildcard :: (c: Color) -> Int {
     match c {
       Red => 1
       _ => 2
     }
   }
 
-  test "wildcard arm" {
+  wildcard_arm :: test {
     expect.eq(wildcard(Color.Red), 1)
     expect.eq(wildcard(Color.Green), 2)
   }
 
-  test "nested variant in a struct field" {
+  nested_variant_in_a_struct_field :: test {
     expect.eq(kind_of(Holder(kind: Kind.K1)), 1)
     expect.eq(kind_of(Holder(kind: Kind.K2)), 2)
   }
 
-  test "nested variant beside another field" {
+  nested_variant_beside_another_field :: test {
     expect.eq(counted(HolderWithCount(kind: Kind.K1, n: 3)), 3)
     expect.eq(counted(HolderWithCount(kind: Kind.K2, n: 3)), 13)
   }
 
-  test "two nested variant fields" {
+  two_nested_variant_fields :: test {
     expect.eq(flags_of(Flags(left: Kind.K1, right: Kind.K2)), 1)
     expect.eq(flags_of(Flags(left: Kind.K2, right: Kind.K1)), 2)
     expect.eq(flags_of(Flags(left: Kind.K1, right: Kind.K1)), 0)
   }
 
-  test "named catch-all" {
+  named_catch_all :: test {
     expect.eq(hue(Color.Red), 1)
     expect.eq(hue(Color.Green), 2)
   }
 
-  test "struct payload" {
+  struct_payload :: test {
     expect.eq(point_x(Shape.At(Point(x: 4, y: 5))), 4)
     expect.eq(point_x(Shape.Nowhere), 0)
   }

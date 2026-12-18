@@ -1,25 +1,25 @@
-package split {
-  fn csv(line: Str) -> List<Str> {
+split :: package {
+  csv :: (line: Str) -> List<Str> {
     line.split(",")
   }
 
-  fn joined(xs: List<Str>) -> Str {
+  joined :: (xs: List<Str>) -> Str {
     xs.join("-")
   }
 
-  export api fn field_count(line: Str) -> Int {
+  export api field_count :: (line: Str) -> Int {
     csv(line).len()
   }
 
-  export api fn joined_pair(first: Str, second: Str) -> Str {
+  export api joined_pair :: (first: Str, second: Str) -> Str {
     joined([first, second])
   }
 
-  test "splits" {
+  splits :: test {
     expect.eq(field_count("a,b,c"), 3)
   }
 
-  test "joins" {
+  joins :: test {
     expect.eq(joined_pair("a", "b"), "a-b")
   }
 }

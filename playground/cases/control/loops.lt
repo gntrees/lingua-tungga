@@ -1,10 +1,10 @@
-package loops_case {
-  export api fn newest_first(version: Str) -> Str {
+loops_case :: package {
+  export api newest_first :: (version: Str) -> Str {
     "v"
   }
 
-  fn sum_until(xs: List<Int>) -> Result<Int, NumError> {
-    let mut total = 0
+  sum_until :: (xs: List<Int>) -> Result<Int, NumError> {
+    total := 0
     for x in xs {
       if x < 0 {
         continue
@@ -17,24 +17,24 @@ package loops_case {
     Ok(total)
   }
 
-  export api fn stopped_sum() -> Result<Int, NumError> {
+  export api stopped_sum :: () -> Result<Int, NumError> {
     sum_until([1, -2, 3, 200, 4])
   }
 
-  export api fn keys_of(second: Str, first: Str) -> Str {
-    let d: Dict<Int> = ["b": 2, "a": 1]
-    let mut keys = ""
+  export api keys_of :: (second: Str, first: Str) -> Str {
+    d: Dict<Int> :: ["b": 2, "a": 1]
+    keys := ""
     for k in d {
       keys = `${keys}${k}`
     }
     `${keys}${second}${first}`
   }
 
-  test "break and continue stop a loop" {
+  break_and_continue_stop_a_loop :: test {
     expect.eq(stopped_sum(), 4)
   }
 
-  test "for walks map keys" {
+  for_walks_map_keys :: test {
     expect.eq(keys_of("y", "x"), "bayx")
     expect.eq(newest_first("x"), "v")
   }

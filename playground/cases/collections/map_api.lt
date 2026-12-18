@@ -1,74 +1,74 @@
-package map_api {
-  fn make(
+map_api :: package {
+  make :: (
     first_key: Str,
     first_value: Int,
     second_key: Str,
     second_value: Int,
   ) -> Map<Str, Int> {
-    let empty: Map<Str, Int> = map.empty()
+    empty: Map<Str, Int> :: map.empty()
     empty.insert(second_key, second_value).insert(first_key, first_value)
   }
 
-  fn keys(m: Map<Str, Int>) -> List<Str> {
+  keys :: (m: Map<Str, Int>) -> List<Str> {
     m.keys()
   }
 
-  fn values(m: Map<Str, Int>) -> List<Int> {
+  values :: (m: Map<Str, Int>) -> List<Int> {
     m.values()
   }
 
-  fn entries_text(m: Map<Str, Int>) -> List<Str> {
-    m.entries().map(fn(pair) => `${pair.first}=${pair.second}`)
+  entries_text :: (m: Map<Str, Int>) -> List<Str> {
+    m.entries().map((pair) => `${pair.first}=${pair.second}`)
   }
 
-  fn has_key(m: Map<Str, Int>, key: Str) -> Bool {
+  has_key :: (m: Map<Str, Int>, key: Str) -> Bool {
     m.contains_key(key)
   }
 
-  fn without(m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
+  without :: (m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
     m.remove(key)
   }
 
-  fn length(m: Map<Str, Int>) -> Int {
+  length :: (m: Map<Str, Int>) -> Int {
     m.len()
   }
 
-  fn sample() -> Map<Str, Int> {
+  sample :: () -> Map<Str, Int> {
     make("b", 2, "a", 1)
   }
 
-  export api fn entry_count() -> Int {
+  export api entry_count :: () -> Int {
     length(sample())
   }
 
-  export api fn ordered_keys() -> Str {
+  export api ordered_keys :: () -> Str {
     keys(sample()).join(",")
   }
 
-  export api fn value_sum() -> Result<Int, NumError> {
-    let start: Result<Int, NumError> = Ok(0)
-    values(sample()).fold(start, fn(total, x) => total + x)
+  export api value_sum :: () -> Result<Int, NumError> {
+    start: Result<Int, NumError> :: Ok(0)
+    values(sample()).fold(start, (total, x) => total + x)
   }
 
-  export api fn entries() -> Str {
+  export api entries :: () -> Str {
     entries_text(sample()).join(",")
   }
 
-  export api fn has(key: Str) -> Bool {
+  export api has :: (key: Str) -> Bool {
     has_key(sample(), key)
   }
 
-  export api fn remaining(key: Str) -> Int {
+  export api remaining :: (key: Str) -> Int {
     length(without(sample(), key))
   }
 
-  test "insert keeps keys sorted" {
+  insert_keeps_keys_sorted :: test {
     expect.eq(ordered_keys(), "a,b")
     expect.eq(value_sum(), 3)
     expect.eq(entry_count(), 2)
   }
 
-  test "entries and removal" {
+  entries_and_removal :: test {
     expect.eq(entries(), "a=1,b=2")
     expect.true(has("a"))
     expect.false(has("z"))

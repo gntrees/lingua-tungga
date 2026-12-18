@@ -1,5 +1,5 @@
-package unknown_type {
-  export struct A {
+unknown_type :: package {
+  export A :: struct {
     field: Missing
   }
 }

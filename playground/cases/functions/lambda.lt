@@ -1,29 +1,29 @@
-package lambda_case {
-  fn doubled(xs: List<Int>) -> List<Int> {
-    xs.map(fn(x) => match x * 2 {
+lambda_case :: package {
+  doubled :: (xs: List<Int>) -> List<Int> {
+    xs.map((x) => match x * 2 {
       Ok(value) => value
       Err(_) => 0
     })
   }
 
-  fn long_words(words: List<Str>) -> List<Str> {
-    words.filter(fn(word) => word.len() > 2)
+  long_words :: (words: List<Str>) -> List<Str> {
+    words.filter((word) => word.len() > 2)
   }
 
-  export api fn doubled_sum(a: Int, b: Int) -> Result<Int, NumError> {
-    let start: Result<Int, NumError> = Ok(0)
-    doubled([a, b]).fold(start, fn(total, x) => total + x)
+  export api doubled_sum :: (a: Int, b: Int) -> Result<Int, NumError> {
+    start: Result<Int, NumError> :: Ok(0)
+    doubled([a, b]).fold(start, (total, x) => total + x)
   }
 
-  export api fn long_word_count(first: Str, second: Str, third: Str) -> Int {
+  export api long_word_count :: (first: Str, second: Str, third: Str) -> Int {
     long_words([first, second, third]).len()
   }
 
-  test "map takes a lambda" {
+  map_takes_a_lambda :: test {
     expect.eq(doubled_sum(1, 2), 6)
   }
 
-  test "filter takes a lambda" {
+  filter_takes_a_lambda :: test {
     expect.eq(long_word_count("ok", "long", "tiny"), 2)
   }
 }

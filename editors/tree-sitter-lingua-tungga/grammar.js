@@ -4,10 +4,12 @@
 // suite runs (`tests/`, `examples/`, `playground/cases`, `bench/`) can be parsed
 // as a drift check — see `editors/README.md`.
 //
-// Note: Lingua Tungga has contextual keywords (`from`, `to`, `in`, `as` are legal
-// field, function and binding names), so this grammar does *not* declare
-// `word: $ => $.identifier`. Tree-sitter lexes state-dependently, which lets an
-// identifier be read as a keyword only where the keyword is expected.
+// Note: Lingua Tungga has contextual keywords (`from` and `in` are legal field,
+// function and binding names, and `test`/`handle` are contextual after `::`),
+// so this grammar does *not* declare `word: $ => $.identifier`. Tree-sitter
+// lexes state-dependently, which lets an identifier be read as a keyword only
+// where the keyword is expected. The old `let`, `fn`, `mut`, `as`, `class`,
+// `pub`, `static` and `self` keywords are ordinary identifiers.
 
 module.exports = grammar({
   name: "lingua_tungga",
@@ -16,6 +18,10 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.return_statement],
+    [$.import_declaration],
+    [$._primary, $.lambda_parameter],
+    [$._primary, $.type_path],
+    [$.parameter, $.lambda_parameter],
   ],
 
   rules: {
@@ -32,36 +38,53 @@ module.exports = grammar({
     identifier: ($) => /[A-Za-z_][A-Za-z0-9_]*/,
 
     // ---------------------------------------------------------------- imports
-    _import: ($) =>
-      seq(choice("import", seq("export", "import")), choice($.import_group, $.import_entry)),
-
-    import_group: ($) => seq("(", repeat($.import_entry), ")"),
-
-    import_entry: ($) =>
+    // Name-first import declaration, inside a package block:
+    //   user :: import
+    //   user { User, fmt :: format } :: import
+    //   cash { P :: Price } :: import money from "wallet"
+    //   export money { P :: Price } :: import from "wallet"
+    import_declaration: ($) =>
       seq(
-        choice($.identifier, "."),
-        optional(seq("as", $.identifier)),
+        optional("export"),
+        field("binding", $.identifier),
         optional($.import_items),
-        optional(seq("from", $.string)),
+        "::",
+        "import",
+        optional(field("source", $.identifier)),
+        optional(seq("from", field("dependency", $.string))),
       ),
 
     import_items: ($) =>
       seq(
         "{",
-        commaSep(seq($.identifier, optional(seq("as", $.identifier)))),
+        commaSep($.import_item),
         "}",
+      ),
+
+    import_item: ($) =>
+      seq(
+        field("local", $.identifier),
+        optional(seq("::", field("source", $.identifier))),
       ),
 
     // --------------------------------------------------------------- packages
     package_declaration: ($) =>
-      seq("package", $.identifier, "{", repeat(choice($._import, $._package_item)), "}"),
+      seq(
+        field("name", $.identifier),
+        "::",
+        "package",
+        "{",
+        repeat(choice($.import_declaration, $._package_item)),
+        "}",
+      ),
 
     _package_item: ($) =>
       choice(
         $.struct_declaration,
         $.enum_declaration,
+        $.handle_declaration,
         $.function_declaration,
-        $.let_binding,
+        $.binding_declaration,
         $.test_declaration,
       ),
 
@@ -69,17 +92,25 @@ module.exports = grammar({
       seq(
         optional("export"),
         optional("api"),
-        "struct",
-        $.identifier,
+        field("name", $.identifier),
         optional($.generics),
+        "::",
+        "struct",
         "{",
         repeat($.field),
         "}",
       ),
 
     // `embed` is only a marker when another field name follows it; a field
-    // literally named `embed` is written `embed: Type`.
-    field: ($) => seq(optional("embed"), $.identifier, ":", $._type),
+    // literally named `embed` is written `embed: Type`. Keeping the marker as
+    // an identifier alias lets the parser use the following token to decide,
+    // instead of the lexer eagerly turning `embed` in `embed: Type` into a
+    // keyword token.
+    field: ($) =>
+      choice(
+        seq(alias($.identifier, $.embed), field("name", $.identifier), ":", field("type", $._type)),
+        seq(field("name", $.identifier), ":", field("type", $._type)),
+      ),
 
     generics: ($) => seq("<", commaSep1($.identifier), ">"),
 
@@ -87,44 +118,59 @@ module.exports = grammar({
       seq(
         optional("export"),
         optional("api"),
-        "enum",
-        $.identifier,
+        field("name", $.identifier),
         optional($.generics),
+        "::",
+        "enum",
         "{",
         repeat($.variant),
         "}",
       ),
 
-    variant: ($) => seq($.identifier, optional(seq("(", commaSep($._type), ")"))),
+    variant: ($) => seq(field("name", $.identifier), optional(seq("(", commaSep($._type), ")"))),
+
+    handle_declaration: ($) =>
+      seq(
+        optional("export"),
+        optional("api"),
+        field("name", $.identifier),
+        optional($.generics),
+        "::",
+        "handle",
+      ),
 
     function_declaration: ($) =>
       seq(
         optional("export"),
         optional("api"),
-        "fn",
-        $.identifier,
+        field("name", $.identifier),
         optional($.generics),
+        "::",
         "(",
         commaSep($.parameter),
         ")",
-        optional(seq("->", $._type)),
+        optional(seq("->", field("return_type", $._type))),
         $.block,
       ),
 
-    parameter: ($) => seq($.identifier, ":", $._type),
+    parameter: ($) => seq(field("name", $.identifier), ":", field("type", $._type)),
 
-    let_binding: ($) =>
+    binding_declaration: ($) =>
       seq(
         optional("export"),
-        "let",
-        optional("mut"),
-        $.identifier,
-        optional(seq(":", $._type)),
-        "=",
-        $._expression,
+        field("name", $.identifier),
+        optional(seq(":", field("type", $._type))),
+        "::",
+        field("value", $._expression),
       ),
 
-    test_declaration: ($) => seq("test", $.string, $.block),
+    test_declaration: ($) =>
+      seq(
+        field("name", $.identifier),
+        "::",
+        "test",
+        $.block,
+      ),
 
     // ------------------------------------------------------------------ types
     _type: ($) =>
@@ -153,14 +199,14 @@ module.exports = grammar({
       prec(2, seq(choice($.named_type, $.generic_type, $.primitive_type, $.array_type), "?")),
 
     function_type: ($) =>
-      prec(3, seq("fn", "(", commaSep($._type), ")", optional(seq("->", $._type)))),
+      prec(3, seq("(", commaSep($._type), ")", optional(seq("->", field("return_type", $._type))))),
 
     // ------------------------------------------------------------- statements
     block: ($) => seq("{", repeat($._statement), "}"),
 
     _statement: ($) =>
       choice(
-        $.let_statement,
+        $.binding_statement,
         $.assignment,
         $.return_statement,
         $.break_statement,
@@ -170,25 +216,34 @@ module.exports = grammar({
         $.expression_statement,
       ),
 
-    let_statement: ($) =>
+    binding_statement: ($) =>
       seq(
-        "let",
-        optional("mut"),
-        choice($.destructure_pattern, $.identifier),
-        optional(seq(":", $._type)),
-        "=",
-        $._expression,
+        choice(
+          seq(
+            field("name", $.identifier),
+            optional(seq(":", field("type", $._type))),
+          ),
+          $.destructure_binding,
+        ),
+        field("operator", choice("::", ":=")),
+        field("value", $._expression),
       ),
 
-    destructure_pattern: ($) =>
+    destructure_binding: ($) =>
       seq(
-        $.identifier,
+        field("type", $.type_path),
         "{",
-        commaSep(seq($.identifier, optional(seq("as", $.identifier)))),
+        commaSep($.destructure_item),
         "}",
       ),
 
-    assignment: ($) => prec(-1, seq($.identifier, "=", $._expression)),
+    destructure_item: ($) =>
+      seq(
+        field("local", $.identifier),
+        optional(seq("::", field("source", $.identifier))),
+      ),
+
+    assignment: ($) => prec(-1, seq(field("target", $.identifier), "=", field("value", $._expression))),
 
     return_statement: ($) => seq("return", optional($._expression)),
 
@@ -197,9 +252,9 @@ module.exports = grammar({
     continue_statement: ($) => "continue",
 
     for_statement: ($) =>
-      seq("for", $.identifier, "in", $._expression, $.block),
+      seq("for", field("name", $.identifier), "in", field("iterable", $._expression), $.block),
 
-    while_statement: ($) => seq("while", $._expression, $.block),
+    while_statement: ($) => seq("while", field("condition", $._expression), $.block),
 
     expression_statement: ($) => $._expression,
 
@@ -237,7 +292,6 @@ module.exports = grammar({
     decimal: ($) => token(prec(1, /[0-9][0-9_]*\.[0-9][0-9_]*/)),
 
     integer: ($) => token(/[0-9][0-9_]*/),
-
 
     boolean: ($) => choice("true", "false"),
 
@@ -282,7 +336,7 @@ module.exports = grammar({
       prec(4, seq(choice($.identifier, $.field_expression), $.template)),
 
     field_expression: ($) =>
-      prec.left(9, seq($._expression, ".", $.identifier)),
+      prec.left(9, seq($._expression, ".", field("field", $.identifier))),
 
     call_expression: ($) =>
       prec.left(
@@ -295,7 +349,7 @@ module.exports = grammar({
         ),
       ),
 
-    named_argument: ($) => seq($.identifier, ":", $._expression),
+    named_argument: ($) => seq(field("name", $.identifier), ":", $._expression),
 
     index_expression: ($) =>
       prec.left(9, seq($._expression, "[", $._expression, "]")),
@@ -324,7 +378,6 @@ module.exports = grammar({
 
     lambda_expression: ($) =>
       seq(
-        "fn",
         "(",
         commaSep($.lambda_parameter),
         ")",
@@ -332,7 +385,7 @@ module.exports = grammar({
         choice($._expression, $.block),
       ),
 
-    lambda_parameter: ($) => seq($.identifier, optional(seq(":", $._type))),
+    lambda_parameter: ($) => seq(field("name", $.identifier), optional(seq(":", field("type", $._type)))),
 
     match_expression: ($) =>
       seq("match", $._expression, "{", repeat($.match_arm), "}"),
@@ -366,7 +419,7 @@ module.exports = grammar({
       prec(2, seq($.pattern_path, "{", commaSep($.field_pattern), "}")),
 
     field_pattern: ($) =>
-      seq($.identifier, optional(seq(":", $.pattern))),
+      seq(field("name", $.identifier), optional(seq(":", $.pattern))),
 
     pattern_path: ($) => seq($.identifier, repeat(seq(".", $.identifier))),
 
@@ -396,7 +449,7 @@ module.exports = grammar({
       ),
 
     jsx_attribute: ($) =>
-      seq($.identifier, "=", choice($.string, seq("{", $._expression, "}"))),
+      seq(field("name", $.identifier), "=", choice($.string, seq("{", $._expression, "}"))),
   },
 });
 

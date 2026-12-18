@@ -78,6 +78,8 @@ pub struct ImportItemInfo {
     pub name: String,
     /// Local name (alias or `name`).
     pub binding: String,
+    /// Explicit `local :: source` alias, when one was written.
+    pub alias: Option<String>,
     pub span: Span,
 }
 

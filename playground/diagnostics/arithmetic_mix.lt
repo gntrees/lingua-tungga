@@ -1,5 +1,5 @@
-package arithmetic_mix {
-  export fn f() -> Int {
+arithmetic_mix :: package {
+  export f :: () -> Int {
     1 + true
   }
 }

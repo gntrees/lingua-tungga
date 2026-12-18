@@ -74,7 +74,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
                     let body = lowerer.block(&decl.body);
                     lowerer.scopes.clear();
                     tests.push(IrTest {
-                        title: decl.title.clone(),
+                        title: decl.name.clone(),
                         body,
                     });
                 }
@@ -1560,6 +1560,7 @@ impl<'a> Lowerer<'a> {
     /// Statements that expand to several IR statements.
     fn stmt_many(&mut self, stmt: &ast::Stmt) -> Vec<IrStmt> {
         if let ast::Stmt::LetDestructure {
+            mutable,
             fields,
             value,
             span: _,
@@ -1582,7 +1583,7 @@ impl<'a> Lowerer<'a> {
                 out.push(IrStmt::Let {
                     name: binding,
                     ty: ty.clone(),
-                    mutable: false,
+                    mutable: *mutable,
                     value: IrExpr::Field {
                         base: Box::new(IrExpr::Var(temp.clone())),
                         name: field.clone(),

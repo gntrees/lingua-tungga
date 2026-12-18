@@ -122,12 +122,12 @@ contain function values and has no user `to_string` override.
 | `get(xs, index)` | `T?` |
 | `push(xs, value)` | `List<T>` |
 | `pop(xs)` | `T?` |
-| `map(xs, fn)` | `List<U>` |
-| `filter(xs, fn)` | `List<T>` |
-| `fold(xs, initial, fn)` | accumulator type |
-| `any(xs, fn)`, `all(xs, fn)` | `Bool` |
+| `map(xs, f)` | `List<U>` |
+| `filter(xs, f)` | `List<T>` |
+| `fold(xs, initial, f)` | accumulator type |
+| `any(xs, f)`, `all(xs, f)` | `Bool` |
 | `sort(xs)`, `reverse(xs)` | `List<T>` |
-| `sort_by(xs, fn)` | `List<T>` |
+| `sort_by(xs, f)` | `List<T>` |
 | `enumerate(xs)` | `List<Pair<Int, T>>` |
 | `zip(xs, other)` | `List<Pair<T, U>>` |
 | `concat(xs, other)` | `List<T>` |
@@ -204,8 +204,8 @@ Equality ignores order; display and iteration follow insertion order. Inserting 
 |---|---|
 | `is_some(o)`, `is_none(o)` | `Bool` |
 | `unwrap_or(o, default)` | `T` |
-| `map(o, fn)` | `Option<U>` |
-| `and_then(o, fn)` | `Option<U>`; the lambda must return an `Option` |
+| `map(o, f)` | `Option<U>` |
+| `and_then(o, f)` | `Option<U>`; the lambda must return an `Option` |
 
 There is no `option.unwrap`.
 
@@ -213,9 +213,9 @@ There is no `option.unwrap`.
 |---|---|
 | `is_ok(r)`, `is_err(r)` | `Bool` |
 | `unwrap_or(r, default)` | `T` |
-| `map(r, fn)` | `Result<U, E>` |
-| `map_err(r, fn)` | `Result<T, F>` |
-| `and_then(r, fn)` | `Result<U, E>`; the lambda must return a `Result` |
+| `map(r, f)` | `Result<U, E>` |
+| `map_err(r, f)` | `Result<T, F>` |
+| `and_then(r, f)` | `Result<U, E>`; the lambda must return a `Result` |
 
 There is no `result.unwrap`; use `match`, `?`, or `unwrap_or`.
 
@@ -244,10 +244,10 @@ stringifies with a decimal point preserving the stored scale; `Value.Decimal` wi
 stringifies with `e0` appended (for example `1000e0`), so JSON round-trips both type and
 scale. `json.stringify` accepts only `Value`.
 
-`Value` is the prelude enum:
+`Value` is the prelude enum (declared in package `value`):
 
 ```lt
-enum Value {
+Value :: enum {
   Null
   Bool(Bool)
   Int(Int)

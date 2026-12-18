@@ -99,93 +99,83 @@
     "declarations": {
       "patterns": [
         {
-          "match": "\\b(export)\\s+(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(::)\\s*(package)\\b",
           "captures": {
             "1": {
-              "name": "storage.modifier.export.lingua-tungga"
+              "name": "entity.name.namespace.lingua-tungga"
             },
             "2": {
-              "name": "storage.type.struct.lingua-tungga"
+              "name": "keyword.operator.lingua-tungga"
             },
             "3": {
-              "name": "entity.name.type.struct.lingua-tungga"
+              "name": "storage.type.package.lingua-tungga"
             }
           }
         },
         {
-          "match": "\\b(export)\\s+(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(struct)\\b",
           "captures": {
             "1": {
-              "name": "storage.modifier.export.lingua-tungga"
+              "name": "entity.name.type.struct.lingua-tungga"
             },
             "2": {
-              "name": "storage.type.enum.lingua-tungga"
+              "name": "keyword.operator.lingua-tungga"
             },
             "3": {
-              "name": "entity.name.type.enum.lingua-tungga"
-            }
-          }
-        },
-        {
-          "match": "\\b(struct)\\s+([A-Za-z_][A-Za-z0-9_]*)",
-          "captures": {
-            "1": {
               "name": "storage.type.struct.lingua-tungga"
-            },
-            "2": {
-              "name": "entity.name.type.struct.lingua-tungga"
             }
           }
         },
         {
-          "match": "\\b(enum)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(enum)\\b",
           "captures": {
             "1": {
-              "name": "storage.type.enum.lingua-tungga"
-            },
-            "2": {
               "name": "entity.name.type.enum.lingua-tungga"
+            },
+            "2": {
+              "name": "keyword.operator.lingua-tungga"
+            },
+            "3": {
+              "name": "storage.type.enum.lingua-tungga"
             }
           }
         },
         {
-          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(handle)\\b",
           "captures": {
             "1": {
-              "name": "storage.type.function.lingua-tungga"
+              "name": "entity.name.type.handle.lingua-tungga"
             },
             "2": {
+              "name": "keyword.operator.lingua-tungga"
+            },
+            "3": {
+              "name": "storage.type.handle.lingua-tungga"
+            }
+          }
+        },
+        {
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?:<[^>\\n]*>)?\\s*(::)\\s*(?=\\([^\\n]*\\)\\s*(?:->|\\{))",
+          "captures": {
+            "1": {
               "name": "entity.name.function.lingua-tungga"
+            },
+            "2": {
+              "name": "keyword.operator.lingua-tungga"
             }
           }
         },
         {
-          "match": "\\b(test)\\s+(\"[^\"]*\")",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(::)\\s*(test)\\b",
           "captures": {
             "1": {
+              "name": "entity.name.function.test.lingua-tungga"
+            },
+            "2": {
+              "name": "keyword.operator.lingua-tungga"
+            },
+            "3": {
               "name": "storage.type.test.lingua-tungga"
-            },
-            "2": {
-              "name": "string.quoted.double.lingua-tungga"
-            }
-          }
-        },
-        {
-          "match": "\\b(let)\\s+(mut)\\b",
-          "captures": {
-            "1": {
-              "name": "storage.type.let.lingua-tungga"
-            },
-            "2": {
-              "name": "storage.modifier.mut.lingua-tungga"
-            }
-          }
-        },
-        {
-          "match": "\\b(export)\\b",
-          "captures": {
-            "1": {
-              "name": "storage.modifier.export.lingua-tungga"
             }
           }
         }
@@ -194,7 +184,7 @@
     "keywords": {
       "patterns": [
         {
-          "match": "\\b(package|fn|struct|enum|test|let|mut|if|else|for|in|while|match|return|break|continue|as|from|import|export)\\b",
+          "match": "\\b(package|import|from|export|api|struct|enum|if|else|for|in|while|match|return|break|continue)\\b",
           "name": "keyword.control.lingua-tungga"
         },
         {
@@ -320,7 +310,7 @@
     "operators": {
       "patterns": [
         {
-          "match": "=>|->|\\?|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>!=]",
+          "match": "=>|->|::|:=|\\?|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>!=]",
           "name": "keyword.operator.lingua-tungga"
         },
         {

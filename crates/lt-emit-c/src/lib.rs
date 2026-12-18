@@ -135,6 +135,10 @@ pub fn function_base(package: &str, name: &str, is_api: bool) -> String {
     }
 }
 
+pub fn binding_base(package: &str, name: &str) -> String {
+    named_base(package, name, false)
+}
+
 pub fn local(name: &str) -> String {
     format!("l_{}", c_ident(name))
 }

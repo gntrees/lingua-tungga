@@ -1,11 +1,11 @@
-package enums {
-  export enum Shape {
+enums :: package {
+  export Shape :: enum {
     Circle(Int)
     Rect(Int, Int)
     Point
   }
 
-  export fn area(shape: Shape) -> Result<Int, NumError> {
+  export area :: (shape: Shape) -> Result<Int, NumError> {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height
@@ -13,21 +13,21 @@ package enums {
     }
   }
 
-  export struct Box<T> {
+  export Box<T> :: struct {
     value: T
   }
 
-  export fn get<T>(b: Box<T>) -> T {
+  export get<T> :: (b: Box<T>) -> T {
     b.value
   }
 
-  test "payloads are bound" {
+  payloads_are_bound :: test {
     expect.eq(area(Shape.Rect(2, 3)), 6)
     expect.eq(area(Shape.Point), 0)
   }
 
-  test "generic struct infers" {
-    let box = Box(value: 7)
+  generic_struct_infers :: test {
+    box :: Box(value: 7)
     expect.eq(box.get(), 7)
   }
 }

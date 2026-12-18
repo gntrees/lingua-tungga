@@ -1,25 +1,25 @@
-package destructuring_case {
-  export struct Point {
+destructuring_case :: package {
+  export Point :: struct {
     x: Int
     y: Int
   }
 
-  export fn sum(p: Point) -> Result<Int, NumError> {
-    let Point { x, y } = p
+  export sum :: (p: Point) -> Result<Int, NumError> {
+    Point { x, y } :: p
     x + y
   }
 
-  export fn renamed(p: Point) -> Result<Int, NumError> {
-    let Point { x as horizontal, y } = p
+  export renamed :: (p: Point) -> Result<Int, NumError> {
+    Point { horizontal :: x, y } :: p
     horizontal - y
   }
 
-  export fn from_call() -> Result<Int, NumError> {
-    let Point { x, y } = Point(x: 1, y: 2)
+  export from_call :: () -> Result<Int, NumError> {
+    Point { x, y } :: Point(x: 1, y: 2)
     x + y
   }
 
-  test "destructuring binds fields" {
+  destructuring_binds_fields :: test {
     expect.eq(sum(Point(x: 1, y: 2)), 3)
     expect.eq(renamed(Point(x: 5, y: 2)), 3)
     expect.eq(from_call(), 3)

@@ -1,38 +1,38 @@
-package keywords {
-  export struct Range {
+keywords :: package {
+  export Range :: struct {
     from: Int
     to: Int
   }
 
-  export fn from(r: Range) -> Int {
+  export from :: (r: Range) -> Int {
     r.from
   }
 
-  export fn widen(r: Range, delta: Int) -> Result<Range, NumError> {
-    let from = (r.from - delta)?
-    let to = (r.to + delta)?
+  export widen :: (r: Range, delta: Int) -> Result<Range, NumError> {
+    from :: (r.from - delta)?
+    to :: (r.to + delta)?
     Ok(Range(from: from, to: to))
   }
 
-  export fn label() -> Str {
+  export label :: () -> Str {
     `<${range_label(1, 2)}>`
   }
 
-  fn range_label(from: Int, to: Int) -> Str {
+  range_label :: (from: Int, to: Int) -> Str {
     `${from}..${to}`
   }
 
-  export fn shadow() -> Result<Int, NumError> {
-    let from = 7
-    let in = (from + 1)?
-    let as = (in * 2)?
+  export shadow :: () -> Result<Int, NumError> {
+    from :: 7
+    in :: (from + 1)?
+    as :: (in * 2)?
     Ok(as)
   }
 
-  test "a keyword names a field, a function and a binding" {
-    let base = Range(from: 10, to: 20)
+  a_keyword_names_a_field_a_function_and_a_binding :: test {
+    base :: Range(from: 10, to: 20)
     expect.eq(base.from(), 10)
-    let widened = match widen(base, 5) {
+    widened :: match widen(base, 5) {
       Ok(range) => range
       Err(_) => Range(from: 0, to: 0)
     }

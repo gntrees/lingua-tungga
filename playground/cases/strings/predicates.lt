@@ -1,31 +1,31 @@
-package predicates {
-  export api fn mentions(text: Str, part: Str) -> Bool {
+predicates :: package {
+  export api mentions :: (text: Str, part: Str) -> Bool {
     text.contains(part)
   }
 
-  export api fn starts(text: Str, prefix: Str) -> Bool {
+  export api starts :: (text: Str, prefix: Str) -> Bool {
     text.starts_with(prefix)
   }
 
-  export api fn ending(text: Str, suffix: Str) -> Bool {
+  export api ending :: (text: Str, suffix: Str) -> Bool {
     text.ends_with(suffix)
   }
 
-  fn chars(text: Str) -> List<Str> {
+  chars :: (text: Str) -> List<Str> {
     text.chars()
   }
 
-  export api fn char_count(text: Str) -> Int {
+  export api char_count :: (text: Str) -> Int {
     chars(text).len()
   }
 
-  test "predicates" {
+  predicates :: test {
     expect.true(mentions("hello", "ell"))
     expect.true(starts("hello", "he"))
     expect.false(ending("hello", "lo!"))
   }
 
-  test "chars" {
+  chars_2 :: test {
     expect.eq(char_count("ab"), 2)
     expect.eq(char_count("👍"), 1)
   }

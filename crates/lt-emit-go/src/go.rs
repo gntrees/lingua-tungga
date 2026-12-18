@@ -152,6 +152,50 @@ pub fn local_name(name: &str) -> String {
     if RESERVED.contains(&out.as_str())
         || PREDECLARED.contains(&out.as_str())
         || GENERATED.contains(&out.as_str())
+        || out == "self"
+    {
+        out.push('_');
+    }
+    out
+}
+
+/// An exported `UPPER_SNAKE_CASE` package binding becomes PascalCase
+/// (`MAX_AMOUNT` -> `MaxAmount`, never `MAXAMOUNT`).
+pub fn binding_export_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for ch in name.chars() {
+        if ch == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.extend(ch.to_lowercase());
+        }
+    }
+    if out.is_empty() {
+        out.push('X');
+    }
+    if !out.starts_with(|ch: char| ch.is_ascii_uppercase()) {
+        out.insert(0, 'X');
+    }
+    out
+}
+
+/// A private `UPPER_SNAKE_CASE` package binding becomes lowerCamelCase
+/// (`MAX_AMOUNT` -> `maxAmount`), escaped like any other local name.
+pub fn private_binding_name(name: &str) -> String {
+    let exported = binding_export_name(name);
+    let mut chars = exported.chars();
+    let first = chars.next().unwrap_or('X').to_ascii_lowercase();
+    let mut out = String::new();
+    out.push(first);
+    out.push_str(chars.as_str());
+    if RESERVED.contains(&out.as_str())
+        || PREDECLARED.contains(&out.as_str())
+        || GENERATED.contains(&out.as_str())
+        || out == "self"
     {
         out.push('_');
     }
@@ -273,6 +317,11 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         bridge_names: HashMap::new(),
     };
 
+    for binding in &module.bindings {
+        let target = emitter.binding_target(module.id, &binding.name);
+        emitter.reserved.insert(target);
+    }
+
     let mut body = String::new();
     for decl in &module.enums {
         body.push_str(&emitter.enum_decl(decl));
@@ -313,6 +362,11 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         usage_mode: false,
         bridge_names: HashMap::new(),
     };
+
+    for binding in &module.bindings {
+        let target = emitter.binding_target(module.id, &binding.name);
+        emitter.reserved.insert(target);
+    }
 
     let mut body = String::new();
     for test in &module.tests {
@@ -594,14 +648,14 @@ impl<'a> Emitter<'a> {
             .iter()
             .find(|decl| decl.name == name)
         {
-            Some(decl) if decl.is_export => self.mangle_export(module, name),
+            Some(decl) if decl.is_export => binding_export_name(name),
             _ => {
                 if module == self.module.id {
                     if let Some(bridge) = self.bridge_names.get(name) {
                         return bridge.clone();
                     }
                 }
-                local_name(name)
+                private_binding_name(name)
             }
         }
     }
@@ -696,24 +750,32 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Reserve a unique local for `name` in the current block. Only a usage
-    /// example flattens several test bodies into one function, so only there
-    /// can two unrelated bindings want the same spelling.
+    /// Reserve a unique local for `name` in the current block. Reserved names
+    /// are package-level targets (and, in a usage example, imported module
+    /// aliases); a local must not shadow one, so append `_` until it is free.
+    /// Within one scope, a second binding of the same spelling gets `_2`, `_3`,
+    /// ...
     fn declare(&mut self, name: &str) -> String {
-        if !self.usage_mode {
-            return local_name(name);
-        }
         let base = local_name(name);
         let reserved = &self.reserved;
         let taken = self
             .taken
             .last_mut()
             .expect("a declaration needs an enclosing scope");
-        let mut candidate = base.clone();
-        let mut index = 2;
-        while taken.contains(&candidate) || reserved.contains(&candidate) {
-            candidate = format!("{base}_{index}");
-            index += 1;
+        let mut candidate = base;
+        while reserved.contains(&candidate) {
+            candidate.push('_');
+        }
+        if taken.contains(&candidate) {
+            let root = candidate.clone();
+            let mut index = 2;
+            loop {
+                candidate = format!("{root}_{index}");
+                if !reserved.contains(&candidate) && !taken.contains(&candidate) {
+                    break;
+                }
+                index += 1;
+            }
         }
         taken.insert(candidate.clone());
         self.scopes
@@ -723,15 +785,19 @@ impl<'a> Emitter<'a> {
         candidate
     }
 
-    /// The innermost emitted name for a source binding, falling back to the
-    /// plain conversion for parameters and names outside any tracked scope.
+    /// The innermost emitted name for a source binding, falling back to an
+    /// escaped conversion for names outside any tracked scope.
     fn resolve(&self, name: &str) -> String {
         for scope in self.scopes.iter().rev() {
             if let Some(mapped) = scope.get(name) {
                 return mapped.clone();
             }
         }
-        local_name(name)
+        let mut candidate = local_name(name);
+        while self.reserved.contains(&candidate) {
+            candidate.push('_');
+        }
+        candidate
     }
 
     fn use_module(&mut self, module: ModuleId) {
@@ -949,25 +1015,29 @@ impl<'a> Emitter<'a> {
         }
 
         let mut names = HashMap::new();
-        let private = self
+        for function in self
             .module
             .functions
             .iter()
             .filter(|function| !function.is_export && !function.is_api)
-            .map(|function| function.name.as_str())
-            .chain(
-                self.module
-                    .bindings
-                    .iter()
-                    .filter(|binding| !binding.is_export)
-                    .map(|binding| binding.name.as_str()),
-            );
-        for name in private {
-            let mut candidate = format!("LtUsage{}", export_name(name));
+        {
+            let mut candidate = format!("LtUsage{}", export_name(&function.name));
             while declared.contains(&candidate) || names.values().any(|used| used == &candidate) {
                 candidate.push('_');
             }
-            names.insert(name.to_string(), candidate);
+            names.insert(function.name.clone(), candidate);
+        }
+        for binding in self
+            .module
+            .bindings
+            .iter()
+            .filter(|binding| !binding.is_export)
+        {
+            let mut candidate = format!("LtUsage{}", binding_export_name(&binding.name));
+            while declared.contains(&candidate) || names.values().any(|used| used == &candidate) {
+                candidate.push('_');
+            }
+            names.insert(binding.name.clone(), candidate);
         }
         names
     }
@@ -976,7 +1046,6 @@ impl<'a> Emitter<'a> {
         let Some(bridge) = self.bridge_names.get(name).cloned() else {
             return String::new();
         };
-        let target = local_name(name);
         if let Some(function) = self
             .module
             .functions
@@ -984,6 +1053,7 @@ impl<'a> Emitter<'a> {
             .find(|function| function.name == name)
             .cloned()
         {
+            let target = local_name(name);
             if function.generics.is_empty() {
                 return format!("var {bridge} = {target}\n\n");
             }
@@ -1022,6 +1092,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .any(|binding| binding.name == name)
         {
+            let target = private_binding_name(name);
             return format!("var {bridge} = {target}\n\n");
         }
         String::new()
@@ -1706,12 +1777,17 @@ impl<'a> Emitter<'a> {
     }
 
     fn internal_fn_decl(&mut self, function: &IrFn) -> String {
+        self.push_scope();
+        for param in &function.params {
+            self.declare(&param.name);
+            self.remember_ty(&param.name, &param.ty);
+        }
         let params: Vec<String> = function
             .params
             .iter()
             .map(|param| {
                 let ty = self.type_ref(&param.ty);
-                format!("{} {}", local_name(&param.name), ty)
+                format!("{} {}", self.resolve(&param.name), ty)
             })
             .collect();
         let ret = self.ret_type(&function.ret);
@@ -1737,12 +1813,8 @@ impl<'a> Emitter<'a> {
         if function.is_api {
             let mut validation_lines = Vec::new();
             for param in &function.params {
-                self.emit_validation(
-                    &mut validation_lines,
-                    &param.ty,
-                    &local_name(&param.name),
-                    1,
-                );
+                let name = self.resolve(&param.name);
+                self.emit_validation(&mut validation_lines, &param.ty, &name, 1);
             }
             for line in validation_lines {
                 out.push_str(&line);
@@ -1750,7 +1822,7 @@ impl<'a> Emitter<'a> {
             }
             for param in &function.params {
                 if self.ty_needs_copy(&param.ty) {
-                    let name = local_name(&param.name);
+                    let name = self.resolve(&param.name);
                     out.push_str(&format!("\t{name} = lt.Copy({name})\n"));
                 }
             }
@@ -1760,12 +1832,8 @@ impl<'a> Emitter<'a> {
         } else {
             Tail::Return
         };
-        self.ty_scopes.push(HashMap::new());
-        for param in &function.params {
-            self.remember_ty(&param.name, &param.ty);
-        }
-        let lines = self.block_lines(&function.body, 1, &tail);
-        self.ty_scopes.pop();
+        let lines = self.block_lines_in_scope(&function.body, 1, &tail);
+        self.pop_scope();
         for line in lines {
             out.push_str(&line);
             out.push('\n');
@@ -1812,6 +1880,15 @@ impl<'a> Emitter<'a> {
 
     fn block_lines(&mut self, block: &IrBlock, level: usize, tail: &Tail) -> Vec<String> {
         self.push_scope();
+        let lines = self.block_lines_in_scope(block, level, tail);
+        self.pop_scope();
+        lines
+    }
+
+    /// Emit a block into the already-open scope, so parameters and the body
+    /// share one Go block scope (Go forbids redeclaring a parameter in the
+    /// function body).
+    fn block_lines_in_scope(&mut self, block: &IrBlock, level: usize, tail: &Tail) -> Vec<String> {
         let mut lines = Vec::new();
         let count = block.stmts.len();
         for (index, stmt) in block.stmts.iter().enumerate() {
@@ -1823,7 +1900,6 @@ impl<'a> Emitter<'a> {
             };
             lines.extend(self.stmt(stmt, level, &stmt_tail, let_used));
         }
-        self.pop_scope();
         lines
     }
 
@@ -2917,8 +2993,9 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Lambda { params, ret, body } => {
-                self.ty_scopes.push(HashMap::new());
+                self.push_scope();
                 for param in params {
+                    self.declare(&param.name);
                     self.remember_ty(&param.name, &param.ty);
                 }
                 let body = body.clone();
@@ -2926,7 +3003,7 @@ impl<'a> Emitter<'a> {
                     .iter()
                     .map(|param| {
                         let ty = self.type_ref(&param.ty);
-                        format!("{} {}", local_name(&param.name), ty)
+                        format!("{} {}", self.resolve(&param.name), ty)
                     })
                     .collect();
                 let unit_ret = matches!(ret, Ty::Unit);
@@ -2952,7 +3029,7 @@ impl<'a> Emitter<'a> {
                     }
                     IrLambdaBody::Block(block) => {
                         let tail = if unit_ret { Tail::Plain } else { Tail::Return };
-                        for line in self.block_lines(block, level + 1, &tail) {
+                        for line in self.block_lines_in_scope(block, level + 1, &tail) {
                             out.push('\n');
                             out.push_str(&line);
                         }
@@ -2961,7 +3038,7 @@ impl<'a> Emitter<'a> {
                         out.push('}');
                     }
                 }
-                self.ty_scopes.pop();
+                self.pop_scope();
                 Frag {
                     prelude: Vec::new(),
                     code: out,

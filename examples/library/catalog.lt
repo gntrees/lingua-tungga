@@ -1,28 +1,28 @@
-package catalog {
-  import book { Book }
+catalog :: package {
+  book { Book } :: import
 
-  export struct Catalog {
+  export Catalog :: struct {
     books: List<Book>
   }
 
-  export fn empty() -> Catalog {
+  export empty :: () -> Catalog {
     Catalog(books: [])
   }
 
-  export fn add(c: Catalog, book: Book) -> Catalog {
+  export add :: (c: Catalog, book: Book) -> Catalog {
     Catalog(books: c.books.push(book))
   }
 
-  export fn size(c: Catalog) -> Int {
+  export size :: (c: Catalog) -> Int {
     c.books.len()
   }
 
-  export fn find_by_author(c: Catalog, author: Str) -> List<Book> {
-    c.books.filter(fn(book) => book.author == author)
+  export find_by_author :: (c: Catalog, author: Str) -> List<Book> {
+    c.books.filter((book) => book.author == author)
   }
 
-  export fn newest(c: Catalog) -> Option<Book> {
-    let mut best: Option<Book> = None
+  export newest :: (c: Catalog) -> Option<Book> {
+    best: Option<Book> := None
     for book in c.books {
       best = match best {
         None => Some(book)

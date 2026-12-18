@@ -1,30 +1,30 @@
 // Receiver functions: sugar, generics bound from the receiver, and generics
 // bound from a later argument.
-package receivers {
-  export struct Couple<A, B> {
+receivers :: package {
+  export Couple<A, B> :: struct {
     first: A
     second: B
   }
 
-  export fn swap<X, Y>(p: Couple<Y, X>) -> Couple<X, Y> {
+  export swap<X, Y> :: (p: Couple<Y, X>) -> Couple<X, Y> {
     Couple(first: p.second, second: p.first)
   }
 
-  export fn with_value<X, Y>(p: Couple<X, X>, other: Y) -> Y {
+  export with_value<X, Y> :: (p: Couple<X, X>, other: Y) -> Y {
     other
   }
 
-  export fn label(p: Couple<Int, Str>) -> Str {
-    let flipped = p.swap()
+  export label :: (p: Couple<Int, Str>) -> Str {
+    flipped :: p.swap()
     `flipped ${flipped.first} ${flipped.second}`
   }
 
-  test "generics follow the receiver" {
+  generics_follow_the_receiver :: test {
     expect.eq(label(Couple(first: 1, second: "a")), "flipped a 1")
   }
 
-  test "a later argument binds the rest" {
-    let p = Couple(first: 1, second: 2)
+  a_later_argument_binds_the_rest :: test {
+    p :: Couple(first: 1, second: 2)
     expect.eq(p.with_value(7), 7)
   }
 }

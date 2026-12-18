@@ -1,43 +1,43 @@
-package unwrap {
-  export api fn sure(value: Option<Int>) -> Int {
+unwrap :: package {
+  export api sure :: (value: Option<Int>) -> Int {
     match value {
       Some(found) => found
       None => 0
     }
   }
 
-  export api fn fallback(value: Option<Int>) -> Int {
+  export api fallback :: (value: Option<Int>) -> Int {
     option.unwrap_or(value, 9)
   }
 
-  export api fn present(value: Option<Int>) -> Bool {
+  export api present :: (value: Option<Int>) -> Bool {
     value.is_some()
   }
 
-  export api fn absent(value: Option<Int>) -> Bool {
+  export api absent :: (value: Option<Int>) -> Bool {
     value.is_none()
   }
 
-  export api fn result_fallback(value: Result<Int, Str>) -> Int {
+  export api result_fallback :: (value: Result<Int, Str>) -> Int {
     result.unwrap_or(value, 0)
   }
 
-  test "match extracts some" {
+  match_extracts_some :: test {
     expect.eq(sure(Some(5)), 5)
   }
 
-  test "unwrap_or supplies a fallback" {
-    let none: Option<Int> = None
+  unwrap_or_supplies_a_fallback :: test {
+    none: Option<Int> :: None
     expect.eq(fallback(none), 9)
   }
 
-  test "predicates check presence without extracting" {
+  predicates_check_presence_without_extracting :: test {
     expect.true(present(Some(5)))
     expect.false(present(None))
     expect.true(absent(None))
   }
 
-  test "result.unwrap_or handles both variants" {
+  result_unwrap_or_handles_both_variants :: test {
     expect.eq(result_fallback(Ok(7)), 7)
     expect.eq(result_fallback(Err("bad")), 0)
   }

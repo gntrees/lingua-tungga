@@ -3,11 +3,13 @@
 (lambda_expression) @scope
 (match_arm) @scope
 
-(parameter (identifier) @definition.parameter)
-(lambda_parameter (identifier) @definition.parameter)
-(let_statement (identifier) @definition.var)
-(destructure_pattern (identifier) @definition.var)
-(field_pattern (identifier) @definition.var)
-(for_statement (identifier) @definition.var)
+(parameter name: (identifier) @definition.parameter)
+(lambda_parameter name: (identifier) @definition.parameter)
+(binding_statement name: (identifier) @definition.var)
+(binding_declaration name: (identifier) @definition.var)
+(destructure_item local: (identifier) @definition.var)
+(destructure_binding (type_path (identifier) @reference))
+(field_pattern name: (identifier) @definition.var)
+(for_statement name: (identifier) @definition.var)
 (variant_pattern (pattern_path (identifier) @reference))
 (identifier) @reference

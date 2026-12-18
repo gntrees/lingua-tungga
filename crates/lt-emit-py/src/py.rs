@@ -10,7 +10,7 @@ const RESERVED: &[&str] = &[
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
     "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
     "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
-    "with", "yield", "match", "case",
+    "with", "yield", "match", "case", "self",
 ];
 
 /// The name the runtime module is imported under. A private package-level
@@ -38,6 +38,25 @@ pub fn snake(name: &str) -> String {
     out
 }
 
+/// Package-level binding names keep their `UPPER_SNAKE_CASE` spelling instead
+/// of going through `snake()`; export/private prefixes still apply.
+fn binding_base(name: &str) -> String {
+    if RESERVED.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    }
+}
+
+fn binding_name(package_slug: &str, name: &str, is_export: bool) -> String {
+    let base = binding_base(name);
+    if is_export {
+        format!("_lt_{package_slug}_{base}")
+    } else {
+        format!("_{base}")
+    }
+}
+
 /// Package-level functions and bindings that shadow a Python builtin, so type
 /// annotations in the same module must be qualified (`builtins.int`).
 fn module_shadowed(module: &IrModule) -> BTreeSet<String> {
@@ -59,12 +78,9 @@ fn module_shadowed(module: &IrModule) -> BTreeSet<String> {
             format!("_{}", snake(&function.name))
         });
     }
+    let slug = module.name.rsplit('/').next().unwrap_or(&module.name);
     for binding in &module.bindings {
-        consider(if binding.is_export {
-            format!("_lt_{}_{}", module.name, snake(&binding.name))
-        } else {
-            format!("_{}", snake(&binding.name))
-        });
+        consider(binding_name(slug, &binding.name, binding.is_export));
     }
     out
 }
@@ -971,9 +987,10 @@ impl<'a> Emitter<'a> {
             candidate = format!("{RUNTIME_ALIAS}_{suffix}");
             let taken = self.program.modules[module].functions.iter().any(|f| {
                 f.name != name && top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
-            }) || self.program.modules[module].bindings.iter().any(|b| {
-                b.name != name && top_name(&slug, &b.name, b.is_export, false) == candidate
-            });
+            }) || self.program.modules[module]
+                .bindings
+                .iter()
+                .any(|b| b.name != name && binding_name(&slug, &b.name, b.is_export) == candidate);
             if !taken {
                 return candidate;
             }
@@ -990,6 +1007,14 @@ impl<'a> Emitter<'a> {
             Some(decl) => self.value_name(module, name, decl.is_export, decl.is_api),
             None => self.value_name(module, name, false, false),
         }
+    }
+
+    fn binding_name(&self, module: ModuleId, name: &str) -> String {
+        let exported = self.program.modules[module]
+            .bindings
+            .iter()
+            .any(|decl| decl.name == name && decl.is_export);
+        binding_name(&self.package_slug(module), name, exported)
     }
 
     fn type_target(&self, module: ModuleId, name: &str) -> String {
@@ -1581,15 +1606,7 @@ impl<'a> Emitter<'a> {
             out.push_str(&line);
             out.push('\n');
         }
-        let name = if binding.is_export {
-            format!(
-                "_lt_{}_{}",
-                self.package_slug(self.module.id),
-                snake(&binding.name)
-            )
-        } else {
-            self.private_name(self.module.id, &binding.name)
-        };
+        let name = self.binding_name(self.module.id, &binding.name);
         out.push_str(&format!("{name} = {}\n", frag.code));
         out
     }
@@ -2048,28 +2065,11 @@ impl<'a> Emitter<'a> {
                 code: self.alias(name),
             },
             IrExpr::BindingRef { module, name, ty } => {
+                let target = self.binding_name(*module, name);
                 let code = if *module == self.module.id && !self.tests_mode {
-                    if self
-                        .module
-                        .bindings
-                        .iter()
-                        .any(|b| b.name == *name && b.is_export)
-                    {
-                        format!("_lt_{}_{}", self.package_slug(self.module.id), snake(name))
-                    } else {
-                        self.private_name(self.module.id, name)
-                    }
+                    target
                 } else {
                     self.use_module(*module);
-                    let exported = self.program.modules[*module]
-                        .bindings
-                        .iter()
-                        .any(|b| b.name == *name && b.is_export);
-                    let target = if exported {
-                        format!("_lt_{}_{}", self.package_slug(*module), snake(name))
-                    } else {
-                        self.private_name(*module, name)
-                    };
                     self.qualify(*module, &target)
                 };
                 let code = self.copy_expr(ty, &code);

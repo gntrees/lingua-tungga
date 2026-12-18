@@ -1,5 +1,5 @@
-package function_values_extra {
-  export fn bump(v: Int) -> Result<Int, NumError> {
+function_values_extra :: package {
+  export bump :: (v: Int) -> Result<Int, NumError> {
     v + 2
   }
 }

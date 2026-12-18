@@ -42,24 +42,27 @@ comparison is a native C operator and a negative Int literal is folded.
 | `Bytes` | `lt_bytes { const uint8_t *data; size_t len; }` from `lt_bytes.h`; arena-backed immutable data |
 | `List<T>` | `lt_list` (byte buffer, element size) |
 | `Map<K,V>`, `Dict<V>`, `Set<T>` | `lt_map`, `lt_dict`, `lt_set` |
-| `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<fn>`, `Option<handle>`, and `Option<Str>`, which are nullable pointers (`NULL` = `None`) |
+| `Option<T>`, `Result<T,E>` | generated tagged structs, except `Option<(..) -> ..>`, `Option<handle>`, and `Option<Str>`, which are nullable pointers (`NULL` = `None`) |
 | `struct` | plain `struct` |
 | `enum` | `uint8_t tag` + `union` of payloads |
 | `T[N]` | generated wrapper struct `{ T v[N]; }` |
-| `fn(..) -> ..` | non-`api`: `{ void *env; R (*fn)(void *, ..); }`; `api`: thin `typedef R (*Lt_fp_...)(..)` |
-| `api handle` | `void *`; `Option<handle>` is nullable |
+| `(..) -> ..` | non-`api`: `{ void *env; R (*fn)(void *, ..); }`; `api`: thin `typedef R (*Lt_fp_...)(..)` |
+| `api` handle (`Name :: handle`) | `void *`; `Option<handle>` is nullable |
 
 Arrays and function values use generated named wrappers so they can be passed
 and returned by value. `Option`/`Result`/enum types are monomorphized: each
 concrete instantiation gets its own C type and its own equality, ordering, and
-display functions. The exception is `Option<fn>` and `Option<handle>`, which are
+display functions. The exception is `Option<(..) -> ..>` and `Option<handle>`, which are
 emitted as nullable pointers with no generated struct or metadata.
 
 ## Contract names and ownership
 
 `api` declarations keep their stable names (`shop_Book`, `shop_parse`).
 Everything else, including an `export` without `api`, is prefixed
-`Lt_<package>_<name>` so it is not mistaken for the contract. Structural types
+`Lt_<package>_<name>` so it is not mistaken for the contract. Package-level
+bindings keep `UPPER_SNAKE_CASE` (`MAX_AMOUNT`, or prefixed
+`Lt_money_MAX_AMOUNT` as applicable). Host-reserved identifiers, including
+source names matching freed keywords such as `static`, are escaped. Structural types
 keep generated names such as `Lt_o_n_shop_Book` for `Option<Book>`; the mangle
 is deterministic per type. An `api handle` is emitted as `void *` with no named
 C type.

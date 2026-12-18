@@ -1,94 +1,94 @@
-package decimal_cases {
-  export fn add() -> Result<Decimal, NumError> {
+decimal_cases :: package {
+  export add :: () -> Result<Decimal, NumError> {
     1.5 + 2.50
   }
 
-  export fn exact_div() -> Result<Decimal, NumError> {
+  export exact_div :: () -> Result<Decimal, NumError> {
     1 / 8.0
   }
 
-  export fn mixed() -> Result<Decimal, NumError> {
+  export mixed :: () -> Result<Decimal, NumError> {
     2 + 0.5
   }
 
-  export fn round_half_even() -> Result<Decimal, NumError> {
+  export round_half_even :: () -> Result<Decimal, NumError> {
     decimal.round(1.239, 2, Rounding.HalfEven)
   }
 
-  export fn round_neg_even() -> Result<Decimal, NumError> {
+  export round_neg_even :: () -> Result<Decimal, NumError> {
     decimal.round(-2.5, 0, Rounding.HalfEven)
   }
 
-  export fn round_neg_up() -> Result<Decimal, NumError> {
+  export round_neg_up :: () -> Result<Decimal, NumError> {
     decimal.round(-2.5, 0, Rounding.HalfUp)
   }
 
-  export fn overflow_int() -> Result<Int, NumError> {
+  export overflow_int :: () -> Result<Int, NumError> {
     int.add(9223372036854775807, 1)
   }
 
-  export fn div_zero_int() -> Result<Int, NumError> {
+  export div_zero_int :: () -> Result<Int, NumError> {
     1 / 0
   }
 
-  export fn nonterm() -> Result<Decimal, NumError> {
+  export nonterm :: () -> Result<Decimal, NumError> {
     1.0 / 3.0
   }
 
-  export fn overflow_before_div_zero() -> Result<Decimal, NumError> {
+  export overflow_before_div_zero :: () -> Result<Decimal, NumError> {
     int.add(9223372036854775807, 1)? + (1.0 / 0.0)
   }
 
-  export fn add_round_plain_before_result() -> Result<Decimal, NumError> {
+  export add_round_plain_before_result :: () -> Result<Decimal, NumError> {
     decimal.add_round(int.add(9223372036854775807, 1)?, 1.0 / 0.0, 2, Rounding.HalfEven)
   }
 
-  export fn round_value_before_scale() -> Result<Decimal, NumError> {
+  export round_value_before_scale :: () -> Result<Decimal, NumError> {
     decimal.round(int.add(9223372036854775807, 1)?, int.div(1, 0)?, Rounding.HalfEven)
   }
 
-  export fn choose_a(c: Bool) -> Decimal {
+  export choose_a :: (c: Bool) -> Decimal {
     if c { 1 } else { 2.5 }
   }
 
-  export fn choose_b(c: Bool) -> Decimal {
+  export choose_b :: (c: Bool) -> Decimal {
     if c { 2.5 } else { 1 }
   }
 
-  export fn choose_c(c: Bool) -> Decimal {
+  export choose_c :: (c: Bool) -> Decimal {
     if c { 1 } else { 2 }
   }
 
-  export fn min_dec() -> Decimal {
+  export min_dec :: () -> Decimal {
     -17014118346046923173168730371588410572.8
   }
 
-  export fn mixed_list() -> List<Decimal> {
-    let xs = [1, 2.5]
+  export mixed_list :: () -> List<Decimal> {
+    xs :: [1, 2.5]
     xs
   }
 
-  export fn mixed_dict() -> Decimal {
-    let d = ["a": 1, "b": 2.5]
+  export mixed_dict :: () -> Decimal {
+    d :: ["a": 1, "b": 2.5]
     option.unwrap_or(d.get("b"), 0.0)
   }
 
-  export fn display_dec() -> Str {
+  export display_dec :: () -> Str {
     `${1.50}`
   }
 
-  export fn parsed(s: Str) -> Option<Decimal> {
+  export parsed :: (s: Str) -> Option<Decimal> {
     str.parse_decimal(s)
   }
 
-  export fn json_round(s: Str) -> Str {
+  export json_round :: (s: Str) -> Str {
     match json.parse(s) {
       Ok(v) => json.stringify(v)
       Err(e) => e
     }
   }
 
-  test "decimal arithmetic" {
+  decimal_arithmetic :: test {
     expect.eq(add(), 4.0)
     expect.eq(exact_div(), 0.125)
     expect.eq(mixed(), 2.5)
@@ -97,7 +97,7 @@ package decimal_cases {
     expect.eq(round_neg_up(), -3.0)
   }
 
-  test "checked errors" {
+  checked_errors :: test {
     match overflow_int() {
       Ok(_) => expect.true(false)
       Err(NumError.Overflow) => expect.true(true)
@@ -115,7 +115,7 @@ package decimal_cases {
     }
   }
 
-  test "numeric ordering and evaluation order" {
+  numeric_ordering_and_evaluation_order :: test {
     match overflow_before_div_zero() {
       Ok(_) => expect.true(false)
       Err(NumError.Overflow) => expect.true(true)
@@ -137,13 +137,13 @@ package decimal_cases {
     expect.eq(ord.cmp(2, 2.0), Ordering.Equal)
   }
 
-  test "branch widening, display, and i128 minimum" {
+  branch_widening_display_and_i128_minimum :: test {
     expect.eq(choose_a(true), 1.0)
     expect.eq(choose_a(false), 2.5)
     expect.eq(choose_b(true), 2.5)
     expect.eq(choose_b(false), 1.0)
     expect.eq(choose_c(false), 2.0)
-    let xs = mixed_list()
+    xs :: mixed_list()
     expect.eq(xs.get(0), Some(1.0))
     expect.eq(xs.get(1), Some(2.5))
     expect.eq(mixed_dict(), 2.5)
@@ -155,7 +155,7 @@ package decimal_cases {
     )
   }
 
-  test "parse and json" {
+  parse_and_json :: test {
     match parsed("1.50") {
       Some(d) => expect.eq(d, 1.5)
       None => expect.true(false)

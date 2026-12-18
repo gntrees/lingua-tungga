@@ -1,22 +1,22 @@
-package int_wrapping {
-  export api fn max_int() -> Int {
+int_wrapping :: package {
+  export api max_int :: () -> Int {
     9223372036854775807
   }
 
-  export api fn min_int() -> Int {
+  export api min_int :: () -> Int {
     -9223372036854775808
   }
 
-  export api fn add_one() -> Result<Int, NumError> {
+  export api add_one :: () -> Result<Int, NumError> {
     max_int() + 1
   }
 
-  test "max_int is the i64 boundary" {
+  max_int_is_the_i64_boundary :: test {
     expect.eq(max_int(), 9223372036854775807)
     expect.eq(min_int(), -9223372036854775808)
   }
 
-  test "overflow is checked instead of wrapping" {
+  overflow_is_checked_instead_of_wrapping :: test {
     expect.eq(add_one(), Err(NumError.Overflow))
     expect.eq(min_int() - 1, Err(NumError.Overflow))
     expect.eq(-min_int(), Err(NumError.Overflow))

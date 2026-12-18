@@ -45,9 +45,14 @@
 
      :language 'lingua-tungga
      :feature 'keyword
-     '(["package" "import" "export" "struct" "enum" "fn" "test" "let" "mut"
-        "return" "if" "else" "for" "in" "while" "match" "as" "from"]
+     '(["package" "import" "from" "export" "api" "struct" "enum"
+        "return" "if" "else" "for" "in" "while" "match"]
        @font-lock-keyword-face
+       ;; `test` and `handle` are contextual after `::`, and `embed` is a
+       ;; contextual field marker; highlight them only in those positions.
+       (test_declaration "test" @font-lock-keyword-face)
+       (handle_declaration "handle" @font-lock-keyword-face)
+       (embed) @font-lock-keyword-face
        ;; `break` and `continue` are the whole statement node, not visible
        ;; anonymous tokens, so they cannot be listed as strings above.
        (break_statement) @font-lock-keyword-face
@@ -56,19 +61,25 @@
      :language 'lingua-tungga
      :feature 'definition
      '((function_declaration (identifier) @font-lock-function-name-face)
+       (test_declaration (identifier) @font-lock-function-name-face)
        (struct_declaration (identifier) @font-lock-type-face)
        (enum_declaration (identifier) @font-lock-type-face)
+       (handle_declaration (identifier) @font-lock-type-face)
        (variant (identifier) @font-lock-constant-face)
        (field (identifier) @font-lock-property-name-face)
        (parameter (identifier) @font-lock-variable-name-face)
-       (let_statement (identifier) @font-lock-variable-name-face)
+       (lambda_parameter (identifier) @font-lock-variable-name-face)
+       (binding_statement (identifier) @font-lock-variable-name-face)
+       (binding_declaration (identifier) @font-lock-variable-name-face)
+       (destructure_item (identifier) @font-lock-variable-name-face)
        (for_statement (identifier) @font-lock-variable-name-face))
 
      :language 'lingua-tungga
      :feature 'type
      '((primitive_type) @font-lock-builtin-face
        (named_type (type_path (identifier) @font-lock-type-face))
-       (generic_type (type_path (identifier) @font-lock-type-face)))
+       (generic_type (type_path (identifier) @font-lock-type-face))
+       (generics (identifier) @font-lock-type-face))
 
      :language 'lingua-tungga
      :feature 'constant
@@ -84,7 +95,7 @@
 
      :language 'lingua-tungga
      :feature 'operator
-     '(["->" "=>" "?" "==" "!=" "<=" ">=" "&&" "||" "+" "-" "*" "/" "%"]
+     '(["->" "=>" "?" "::" ":=" "==" "!=" "<=" ">=" "&&" "||" "+" "-" "*" "/" "%"]
        @font-lock-operator-face))))
 
 (defvar lingua-tungga--indent-rules
@@ -94,8 +105,10 @@
        ((node-is ")") parent-bol 0)
        ((node-is "]") parent-bol 0)
        ((parent-is "block") parent-bol lingua-tungga-indent-offset)
+       ((parent-is "package_declaration") parent-bol lingua-tungga-indent-offset)
        ((parent-is "struct_declaration") parent-bol lingua-tungga-indent-offset)
-       ((parent-is "enum_declaration") parent-bol lingua-tungga-indent-offset)))))
+       ((parent-is "enum_declaration") parent-bol lingua-tungga-indent-offset)
+       ((parent-is "test_declaration") parent-bol lingua-tungga-indent-offset)))))
 
 (defcustom lingua-tungga-indent-offset 2
   "Indentation step for Lingua Tungga."

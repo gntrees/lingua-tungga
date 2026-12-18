@@ -1,9 +1,9 @@
-package escape {
-  export api fn literal() -> Str {
+escape :: package {
+  export api literal :: () -> Str {
     `a \` b \${not} ${1}`
   }
 
-  test "escapes" {
+  escapes :: test {
     expect.eq(literal(), "a ` b ${not} 1")
   }
 }

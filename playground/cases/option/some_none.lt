@@ -1,33 +1,33 @@
-package some_none {
-  export api fn one() -> Option<Int> {
+some_none :: package {
+  export api one :: () -> Option<Int> {
     Some(1)
   }
 
-  export api fn nothing() -> Option<Int> {
+  export api nothing :: () -> Option<Int> {
     None
   }
 
-  export api fn one_is_some() -> Bool {
+  export api one_is_some :: () -> Bool {
     one().is_some()
   }
 
-  export api fn nothing_is_none() -> Bool {
+  export api nothing_is_none :: () -> Bool {
     nothing().is_none()
   }
 
-  test "some equals some" {
+  some_equals_some :: test {
     expect.eq(one(), Some(1))
   }
 
-  test "none equals none" {
+  none_equals_none :: test {
     expect.eq(nothing(), None)
   }
 
-  test "is some" {
+  is_some :: test {
     expect.true(one_is_some())
   }
 
-  test "is none" {
+  is_none :: test {
     expect.true(nothing_is_none())
   }
 }

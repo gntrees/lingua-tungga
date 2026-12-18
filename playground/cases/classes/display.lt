@@ -1,15 +1,15 @@
-package classes_display_case {
-  export api struct User {
+classes_display_case :: package {
+  export api User :: struct {
     name: Str
     age: Int
   }
 
-  export api fn user_text(name: Str, age: Int) -> Str {
-    let user = User(name: name, age: age)
+  export api user_text :: (name: Str, age: Int) -> Str {
+    user :: User(name: name, age: age)
     `${user}`
   }
 
-  test "renders in template" {
+  renders_in_template :: test {
     expect.eq(user_text("Ada", 36), "User(name: Ada, age: 36)")
   }
 }

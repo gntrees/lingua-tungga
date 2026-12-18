@@ -1,5 +1,5 @@
-package mutual {
-  export api fn is_even(n: Int) -> Bool {
+mutual :: package {
+  export api is_even :: (n: Int) -> Bool {
     if n == 0 {
       true
     } else {
@@ -10,7 +10,7 @@ package mutual {
     }
   }
 
-  export api fn is_odd(n: Int) -> Bool {
+  export api is_odd :: (n: Int) -> Bool {
     if n == 0 {
       false
     } else {
@@ -21,11 +21,11 @@ package mutual {
     }
   }
 
-  test "even calls odd" {
+  even_calls_odd :: test {
     expect.true(is_even(4))
   }
 
-  test "odd calls even" {
+  odd_calls_even :: test {
     expect.false(is_odd(4))
   }
 }

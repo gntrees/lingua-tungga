@@ -1,66 +1,66 @@
-package dict_case {
-  fn prices() -> Dict<Int> {
+dict_case :: package {
+  prices :: () -> Dict<Int> {
     ["apple": 3, "pear": 5]
   }
 
-  fn reorder() -> Dict<Int> {
+  reorder :: () -> Dict<Int> {
     ["a": 1].insert("b", 2).insert("a", 9)
   }
 
-  export api fn price_of(name: Str) -> Option<Int> {
+  export api price_of :: (name: Str) -> Option<Int> {
     prices()[name]
   }
 
-  export api fn lookup_text(name: Str) -> Str {
+  export api lookup_text :: (name: Str) -> Str {
     match price_of(name) {
       Some(amount) => `${amount}`
       None => "missing"
     }
   }
 
-  export api fn stock_size() -> Int {
+  export api stock_size :: () -> Int {
     prices().len()
   }
 
-  export api fn reordered_keys() -> Str {
+  export api reordered_keys :: () -> Str {
     reorder().keys().join(",")
   }
 
-  export api fn reordered_text() -> Str {
+  export api reordered_text :: () -> Str {
     `${reorder()}`
   }
 
-  export api fn order_ignored() -> Bool {
+  export api order_ignored :: () -> Bool {
     ["a": 1, "b": 2] == ["b": 2, "a": 1]
   }
 
-  export api fn display_order_text() -> Str {
+  export api display_order_text :: () -> Str {
     `${["a": 1, "b": 2]} / ${["b": 2, "a": 1]}`
   }
 
-  export api fn empty_size() -> Int {
-    let nothing: Dict<Int> = [:]
+  export api empty_size :: () -> Int {
+    nothing: Dict<Int> :: [:]
     nothing.len()
   }
 
-  test "a dict literal takes string keys and keeps their order" {
+  a_dict_literal_takes_string_keys_and_keeps_their_order :: test {
     expect.eq(lookup_text("apple"), "3")
     expect.eq(lookup_text("pear"), "5")
     expect.eq(lookup_text("zz"), "missing")
     expect.eq(price_of("apple"), Some(3))
   }
 
-  test "duplicate keys keep their position and win" {
+  duplicate_keys_keep_their_position_and_win :: test {
     expect.eq(reordered_keys(), "a,b")
     expect.eq(reordered_text(), "Dict(a: 9, b: 2)")
   }
 
-  test "equality ignores order, display keeps it" {
+  equality_ignores_order_display_keeps_it :: test {
     expect.true(order_ignored())
     expect.eq(display_order_text(), "Dict(a: 1, b: 2) / Dict(b: 2, a: 1)")
   }
 
-  test "an empty dict needs an annotation" {
+  an_empty_dict_needs_an_annotation :: test {
     expect.eq(empty_size(), 0)
     expect.eq(stock_size(), 2)
   }

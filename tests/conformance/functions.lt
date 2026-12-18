@@ -1,24 +1,24 @@
-package functions_case {
-  fn apply(f: fn(Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
+functions_case :: package {
+  apply :: (f: (Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
     f(x)
   }
 
-  export fn double_all(xs: List<Int>) -> List<Result<Int, NumError>> {
-    let twice = fn(n: Int) => n * 2
+  export double_all :: (xs: List<Int>) -> List<Result<Int, NumError>> {
+    twice :: (n: Int) => n * 2
     apply(twice, 3)
-    xs.map(fn(n) => n * 2)
+    xs.map((n) => n * 2)
   }
 
-  fn parse_value(text: Str) -> Result<Int, Str> {
+  parse_value :: (text: Str) -> Result<Int, Str> {
     match text.parse_int() {
       Some(value) => Ok(value)
       None => Err("invalid int")
     }
   }
 
-  export fn parse_sum(a: Str, b: Str) -> Result<Int, Str> {
-    let one = fn(text: Str) => {
-      let value = parse_value(text)?
+  export parse_sum :: (a: Str, b: Str) -> Result<Int, Str> {
+    one :: (text: Str) => {
+      value :: parse_value(text)?
       Ok(value)
     }
     match one(a) {
@@ -33,12 +33,12 @@ package functions_case {
     }
   }
 
-  export fn composed() -> Result<Int, NumError> {
-    (fn(n: Int) => n + 1)(41)
+  export composed :: () -> Result<Int, NumError> {
+    ((n: Int) => n + 1)(41)
   }
 
-  test "function values" {
-    expect.eq(apply(fn(n) => n + 1, 1), 2)
+  function_values :: test {
+    expect.eq(apply((n) => n + 1, 1), 2)
     expect.eq(double_all([1, 2]), [Ok(2), Ok(4)])
     expect.eq(composed(), 42)
     expect.eq(parse_sum("1", "2"), Ok(3))

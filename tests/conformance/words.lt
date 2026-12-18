@@ -1,11 +1,11 @@
 // Word frequency report: a small, end-to-end program that exercises Dict,
 // first-class functions, sort_by, Value and json.
-package words_case {
-  export fn count(text: Str) -> Dict<Int> {
-    let mut counts: Dict<Int> = [:]
+words_case :: package {
+  export count :: (text: Str) -> Dict<Int> {
+    counts: Dict<Int> := [:]
     for word in words_of(text) {
-      let current = counts.get(word)
-      let next = match current {
+      current :: counts.get(word)
+      next :: match current {
         Some(n) => match n + 1 {
           Ok(value) => value
           Err(_) => n
@@ -17,21 +17,21 @@ package words_case {
     counts
   }
 
-  fn words_of(text: Str) -> List<Str> {
+  words_of :: (text: Str) -> List<Str> {
     text
       .lower()
       .split(" ")
-      .filter(fn(word) => word.len() > 0)
+      .filter((word) => word.len() > 0)
   }
 
-  export fn ranked(text: Str) -> List<Pair<Str, Int>> {
+  export ranked :: (text: Str) -> List<Pair<Str, Int>> {
     // Ties keep the dict's order; `sort_by` is stable.
-    count(text).entries().sort_by(fn(entry) => result.unwrap_or(0 - entry.second, 0))
+    count(text).entries().sort_by((entry) => result.unwrap_or(0 - entry.second, 0))
   }
 
-  export fn report(text: Str, limit: Int) -> Str {
-    let mut fields: Dict<Value> = [:]
-    let mut taken = 0
+  export report :: (text: Str, limit: Int) -> Str {
+    fields: Dict<Value> := [:]
+    taken := 0
     for entry in ranked(text) {
       if taken >= limit {
         break
@@ -45,19 +45,19 @@ package words_case {
     json.stringify(Value.Object(fields))
   }
 
-  test "counts words case-insensitively" {
-    let counts = count("the cat and the hat")
+  counts_words_case_insensitively :: test {
+    counts :: count("the cat and the hat")
     expect.eq(counts.get("the"), Some(2))
     expect.eq(counts.get("cat"), Some(1))
     expect.eq(counts.len(), 4)
   }
 
-  test "ranks by frequency" {
-    expect.eq(ranked("a b a c a").map(fn(e) => e.first), ["a", "b", "c"])
-    expect.eq(ranked("a b a c a").map(fn(e) => e.second), [3, 1, 1])
+  ranks_by_frequency :: test {
+    expect.eq(ranked("a b a c a").map((e) => e.first), ["a", "b", "c"])
+    expect.eq(ranked("a b a c a").map((e) => e.second), [3, 1, 1])
   }
 
-  test "reports json" {
+  reports_json :: test {
     expect.eq(report("a b a", 2), `{"a":2,"b":1}`)
     expect.eq(report("a b a", 1), `{"a":2}`)
   }

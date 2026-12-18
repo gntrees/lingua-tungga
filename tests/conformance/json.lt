@@ -1,19 +1,19 @@
-package json_case {
-  export fn round_trip(text: Str) -> Str {
+json_case :: package {
+  export round_trip :: (text: Str) -> Str {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => `error: ${message}`
     }
   }
 
-  export fn kind(text: Str) -> Str {
+  export kind :: (text: Str) -> Str {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
     }
   }
 
-  fn describe(value: Value) -> Str {
+  describe :: (value: Value) -> Str {
     match value {
       Value.Int(n) => `int ${n}`
       Value.Decimal(d) => `decimal ${d}`
@@ -25,7 +25,7 @@ package json_case {
     }
   }
 
-  test "json round trip" {
+  json_round_trip :: test {
     expect.eq(round_trip(`{"b": 2, "a": [1, "x", true, null]}`), `{"b":2,"a":[1,"x",true,null]}`)
     expect.eq(kind("1"), "int 1")
     expect.eq(kind(`"hi"`), "str hi")
@@ -35,7 +35,7 @@ package json_case {
     expect.eq(kind("true"), "bool true")
   }
 
-  test "fractional and exponent numbers are exact decimals" {
+  fractional_and_exponent_numbers_are_exact_decimals :: test {
     expect.eq(round_trip("1.0"), "1.0")
     expect.eq(round_trip("2.5"), "2.5")
     expect.eq(round_trip("1e2"), "100e0")
@@ -44,13 +44,13 @@ package json_case {
     expect.eq(kind("2.5"), "decimal 2.5")
   }
 
-  test "integers outside i64 become decimals" {
+  integers_outside_i64_become_decimals :: test {
     expect.eq(round_trip("9223372036854775808"), "9223372036854775808e0")
     expect.eq(round_trip("-9223372036854775809"), "-9223372036854775809e0")
     expect.eq(kind("9223372036854775808"), "decimal 9223372036854775808")
   }
 
-  test "out-of-range and malformed numbers are rejected" {
+  out_of_range_and_malformed_numbers_are_rejected :: test {
     expect.eq(round_trip("170141183460469231731687303715884105728"), "error: number is out of range at offset 0")
     expect.eq(round_trip("1e"), "error: invalid number at offset 0")
   }

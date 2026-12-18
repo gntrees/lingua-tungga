@@ -1,7 +1,7 @@
-package qualified {
-  import enums
+qualified :: package {
+  enums :: import
 
-  export fn bump(shape: enums.Shape) -> Result<enums.Shape, NumError> {
+  export bump :: (shape: enums.Shape) -> Result<enums.Shape, NumError> {
     match shape {
       enums.Shape.Point => Ok(enums.Shape.Circle(1))
       enums.Shape.Circle(radius) => Ok(enums.Shape.Circle((radius + 1)?))
@@ -9,7 +9,7 @@ package qualified {
     }
   }
 
-  export fn describe(shape: enums.Shape) -> Str {
+  export describe :: (shape: enums.Shape) -> Str {
     match shape {
       enums.Shape.Point => "point"
       enums.Shape.Circle(radius) => `circle ${radius}`
@@ -17,12 +17,12 @@ package qualified {
     }
   }
 
-  test "a package qualifier reaches an enum variant" {
+  a_package_qualifier_reaches_an_enum_variant :: test {
     expect.eq(bump(enums.Shape.Point), enums.Shape.Circle(1))
     expect.eq(bump(enums.Shape.Circle(1)), enums.Shape.Circle(2))
   }
 
-  test "qualified variants also work in patterns" {
+  qualified_variants_also_work_in_patterns :: test {
     expect.eq(describe(enums.Shape.Point), "point")
     expect.eq(describe(enums.Shape.Circle(2)), "circle 2")
   }

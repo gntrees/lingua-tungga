@@ -1,13 +1,13 @@
-package division_truncation {
-  export api fn half(x: Int) -> Result<Int, NumError> {
+division_truncation :: package {
+  export api half :: (x: Int) -> Result<Int, NumError> {
     x / 2
   }
 
-  test "positive" {
+  positive :: test {
     expect.eq(half(7), 3)
   }
 
-  test "negative" {
+  negative :: test {
     expect.eq(half(-7), -3)
   }
 }

@@ -1,47 +1,47 @@
-package capture_case {
-  fn snapshot() -> List<Result<Int, NumError>> {
-    let mut total = 1
-    let add = fn(x: Int) => x + total
+capture_case :: package {
+  snapshot :: () -> List<Result<Int, NumError>> {
+    total := 1
+    add :: (x: Int) => x + total
     total = 100
     [add(1), add(2)]
   }
 
-  fn nested() -> Result<Int, NumError> {
-    let outer = 2
-    let make = fn(x: Int) => {
-      let inner = fn(y: Int) => x + y + outer
+  nested :: () -> Result<Int, NumError> {
+    outer :: 2
+    make :: (x: Int) => {
+      inner :: (y: Int) => x + y + outer
       inner(1)
     }
     make(3)
   }
 
-  fn make_adder(base: Int) -> fn(Int) -> Result<Int, NumError> {
-    fn(x) => x + base
+  make_adder :: (base: Int) -> (Int) -> Result<Int, NumError> {
+    (x) => x + base
   }
 
   // A snapshot keeps the value it saw: the copy sums 2 + 3, not 101 + 102.
-  export api fn snapshot_sum() -> Result<Int, NumError> {
-    let start: Result<Int, NumError> = Ok(0)
-    snapshot().fold(start, fn(total, x) => total + x)
+  export api snapshot_sum :: () -> Result<Int, NumError> {
+    start: Result<Int, NumError> :: Ok(0)
+    snapshot().fold(start, (total, x) => total + x)
   }
 
-  export api fn nested_total() -> Result<Int, NumError> {
+  export api nested_total :: () -> Result<Int, NumError> {
     nested()
   }
 
-  export api fn adder_total(base: Int, value: Int) -> Result<Int, NumError> {
+  export api adder_total :: (base: Int, value: Int) -> Result<Int, NumError> {
     make_adder(base)(value)
   }
 
-  test "a mut binding is snapshotted at creation" {
+  a_mut_binding_is_snapshotted_at_creation :: test {
     expect.eq(snapshot_sum(), 5)
   }
 
-  test "lambdas nest and keep outer captures" {
+  lambdas_nest_and_keep_outer_captures :: test {
     expect.eq(nested_total(), 6)
   }
 
-  test "a returned closure keeps its environment" {
+  a_returned_closure_keeps_its_environment :: test {
     expect.eq(adder_total(10, 5), 15)
   }
 }

@@ -1,5 +1,5 @@
-package function_in_struct {
-  export struct Handler {
-    run: fn(Int) -> Int
+function_in_struct :: package {
+  export Handler :: struct {
+    run: (Int) -> Int
   }
 }

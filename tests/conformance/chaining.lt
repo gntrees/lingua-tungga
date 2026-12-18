@@ -1,55 +1,55 @@
-package chaining {
-  export struct ChainUser {
+chaining :: package {
+  export ChainUser :: struct {
     name: Str
   }
 
-  export fn greet(u: ChainUser) -> Str {
+  export greet :: (u: ChainUser) -> Str {
     `hi ${u.name}`
   }
 
-  export fn anonymous() -> ChainUser {
+  export anonymous :: () -> ChainUser {
     ChainUser(name: "  ada  ")
   }
 
-  export fn words(xs: List<Str>) -> Str {
-    xs.filter(fn(x) => x.len() > 0).map(fn(x) => x.trim().upper()).join(",")
+  export words :: (xs: List<Str>) -> Str {
+    xs.filter((x) => x.len() > 0).map((x) => x.trim().upper()).join(",")
   }
 
-  export fn total(xs: List<Str>) -> Int {
-    xs.map(fn(x) => x.len()).fold(0, fn(acc, n) => result.unwrap_or(acc + n, 0))
+  export total :: (xs: List<Str>) -> Int {
+    xs.map((x) => x.len()).fold(0, (acc, n) => result.unwrap_or(acc + n, 0))
   }
 
-  export fn number(text: Str) -> Int {
+  export number :: (text: Str) -> Int {
     text.trim().parse_int().unwrap_or(0)
   }
 
-  export fn greeting() -> Str {
+  export greeting :: () -> Str {
     anonymous().greet_trimmed()
   }
 
-  export fn greet_trimmed(u: ChainUser) -> Str {
+  export greet_trimmed :: (u: ChainUser) -> Str {
     greet(u).trim()
   }
 
-  export fn doubled(xs: List<Int>) -> Int {
-    xs.filter(fn(x) => x > 0).map(fn(x) => result.unwrap_or(x * 2, 0)).len()
+  export doubled :: (xs: List<Int>) -> Int {
+    xs.filter((x) => x > 0).map((x) => result.unwrap_or(x * 2, 0)).len()
   }
 
-  test "chains list methods" {
+  chains_list_methods :: test {
     expect.eq(words(["a", "  b ", ""]), "A,B")
     expect.eq(total(["ab", "c"]), 3)
   }
 
-  test "chains option after result" {
+  chains_option_after_result :: test {
     expect.eq(number(" 42 "), 42)
     expect.eq(number("nope"), 0)
   }
 
-  test "chains receiver then method" {
+  chains_receiver_then_method :: test {
     expect.eq(greeting(), "hi   ada")
   }
 
-  test "chains across lines" {
+  chains_across_lines :: test {
     expect.eq(doubled([-1, 1, 2]), 2)
   }
 }

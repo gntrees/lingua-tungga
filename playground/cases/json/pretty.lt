@@ -1,23 +1,23 @@
-package json_pretty {
-  export api fn pretty(text: Str, indent: Int) -> Str {
+json_pretty :: package {
+  export api pretty :: (text: Str, indent: Int) -> Str {
     match json.parse(text) {
       Ok(value) => json.pretty(value, indent)
       Err(message) => message
     }
   }
 
-  export api fn compact(text: Str) -> Str {
+  export api compact :: (text: Str) -> Str {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => message
     }
   }
 
-  test "compact output has no spaces" {
+  compact_output_has_no_spaces :: test {
     expect.eq(compact(`{"a":1,"b":[2,true]}`), `{"a":1,"b":[2,true]}`)
   }
 
-  test "pretty output uses the requested indent" {
+  pretty_output_uses_the_requested_indent :: test {
     expect.eq(pretty(`{"a":1,"b":[2,true]}`, 2), "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    true\n  ]\n}")
   }
 }

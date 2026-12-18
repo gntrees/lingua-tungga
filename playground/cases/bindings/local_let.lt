@@ -1,7 +1,7 @@
-package local_let {
-  export api fn count_up(limit: Int) -> Result<Int, NumError> {
-    let mut total = 0
-    let mut index = 0
+local_let :: package {
+  export api count_up :: (limit: Int) -> Result<Int, NumError> {
+    total := 0
+    index := 0
     while index < limit {
       total = (total + index)?
       index = (index + 1)?
@@ -9,16 +9,16 @@ package local_let {
     Ok(total)
   }
 
-  export api fn doubled(n: Int) -> Result<Int, NumError> {
-    let result = n * 2
+  export api doubled :: (n: Int) -> Result<Int, NumError> {
+    result :: n * 2
     result
   }
 
-  test "mutates locals" {
+  mutates_locals :: test {
     expect.eq(count_up(4), 6)
   }
 
-  test "reads immutable locals" {
+  reads_immutable_locals :: test {
     expect.eq(doubled(3), 6)
   }
 }

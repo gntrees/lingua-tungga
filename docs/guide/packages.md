@@ -1,10 +1,12 @@
 # Packages and files
 
-A file contains **one or more** `package` blocks. The package name is what imports refer to; the file name is free.
+A file contains **only package declarations**, one or more of them. The package
+header is `name :: package { ... }`; the package name is what imports refer to,
+and the file name is free.
 
 ```lt
-package money {
-  export struct Price {
+money :: package {
+  export Price :: struct {
     amount: Int
     currency: Str
   }
@@ -13,11 +15,13 @@ package money {
 
 Rules:
 
-- A file without a `package` block is a compile error; several packages in one file are valid and each block is an independent module.
-- The package name is `lowercase_snake_case`. Functions, fields, parameters, locals, and bindings are `snake_case`; structs, enums, and variants are `PascalCase`.
-- Package identity is `(dependency, package name)`, not the file path. Names are unique inside one dependency. Two dependencies may both declare `package user`; importing both requires `from` and/or different aliases.
+- A file may declare one or more `package` blocks; each block is an independent module. Bare declarations and top-level imports are compile errors.
+- A package declaration takes no `export`, no `api`, and no `:=` (compile error).
+- The package name and file names are `lowercase_snake` (`[a-z][a-z0-9_]*`). Structs, enums, handles, variants, and type parameters are `PascalCase`; functions, fields, parameters, locals, destructuring aliases, and test names are `snake_case`; package-level bindings are `UPPER_SNAKE_CASE`.
+- Package identity is `(dependency, package name)`, not the file path. Names are unique inside one dependency. Two dependencies may both declare a package named `user`; importing both requires `from` and/or different bindings.
 - Type identity is nominal per loaded module. `money.Price` and `user.Price` never unify, even with identical fields.
-- Case-insensitive uniqueness applies inside a package: `Format` and `format` cannot coexist.
+- Package-scope uniqueness is **casefold + underscore-insensitive**: `MAX_AMOUNT`, `MaxAmount`, and `Max_Amount` cannot coexist. The rule covers package items, package bindings, imports, and test names (tests share the package namespace).
+- `Title_Snake` type names are deferred; types remain strict `PascalCase`.
 - The package name, not the file name, determines the output module.
 
 ## Visibility
@@ -25,10 +29,10 @@ Rules:
 `export` is per declaration. Without it, a declaration is private to its package.
 
 ```lt
-package money {
-  export fn format_price(p: Price) -> Str { … }
+money :: package {
+  export format_price :: (p: Price) -> Str { … }
 
-  fn round_to_cents(n: Int) -> Int { n }   // private
+  round_to_cents :: (n: Int) -> Int { n }   // private
 }
 ```
 
@@ -36,22 +40,32 @@ Privacy applies to every call path: a plain name, a qualified path, and receiver
 
 ## Imports
 
-Imports live inside the importing package block. They name a package, never a file.
+Imports are declarations **inside** the package block, before the first
+non-import item. They name a package, never a file. The grammar is:
+
+```text
+binding [{ item | local :: source, ... }] :: import [source] [from "key"]
+```
+
+If `source` is omitted it defaults to `binding`. If the local binding differs
+from the source package, write the source package on the right.
 
 ```lt
-package checkout {
-  import money { Price, format_price }
-  import money as cash { Price as P } from "wallet"
+checkout :: package {
+  money { Price, format_price } :: import
+  cash { P :: Price } :: import money from "wallet"
 
-  export fn total(p: Price) -> Str { … }
+  export total :: (p: Price) -> Str { … }
 }
 ```
 
 - Only whole packages are imported, never individual files or symbols.
-- The package name is written explicitly and must exist in the target dependency.
-- Destructuring is optional and may only name `export`ed declarations (or names the target package explicitly re-exports). It does not remove the qualifier: `import money { Price }` may still use `money.format(...)`.
-- An empty destructuring list `{}` is an error.
-- A package in the same file is imported like any other: `import sibling` (explicit; there is no implicit visibility).
+- The first identifier is the local qualifier/binding (`lowercase_snake` or `snake_case`); the optional source package name is checked for existence in the target dependency.
+- Import item aliases are written `local :: source`: `fmt :: format`, `P :: Price`. Alias casing follows the bound declaration kind: type aliases are `PascalCase`, value/function aliases are `snake_case`.
+- Destructuring is optional and may only name `export`ed declarations (or names the target package explicitly re-exports). It does not remove the qualifier: `money { Price } :: import` may still use `money.format(...)`.
+- An empty destructuring list `{}` is an error. `:=` on an import is a compile error.
+- One import is one declaration. `import (...)` groups are removed; the formatter places imports at the top of the package, one per line, sorted as before, preserving blank-line subgroups. Item lists keep source order.
+- A package in the same file is imported like any other: `sibling :: import` (explicit; there is no implicit visibility).
 - File paths and URL specifiers are removed in v4; `lt migrate` rewrites them.
 - Import cycles are compile errors and the message shows the cycle.
 - An import that is never used is a compile error, checked per package.
@@ -67,11 +81,11 @@ acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2" }
 utils = { path = "../utils" }
 ```
 
-An external import names the package and selects the dependency with `from "<key>"`:
+An external import selects the dependency with `from "<key>"`:
 
 ```lt
-package blog_client {
-  import post { Post } from "blog"
+blog_client :: package {
+  post { Post } :: import from "blog"
 }
 ```
 
@@ -82,12 +96,13 @@ package blog_client {
 A package can expose imported names as part of its own API:
 
 ```lt
-package facade {
-  export import money { Price as P } from "wallet"
+facade :: package {
+  export money { P :: Price } :: import from "wallet"
 }
 ```
 
 - The item list is mandatory; wildcards and the bare form are rejected.
+- `export` keeps its prefix position before the binding/import declaration.
 - The re-exported name must be public in the source package.
 - A re-export does not create a new type: `facade.P` and `money.Price` are the same nominal type.
 - Re-exports do not propagate implicitly. Only the names listed are exposed; the package qualifier is not.
@@ -103,7 +118,7 @@ lt update --all
 lt vendor
 ```
 
-`lt add` writes `lt.toml`; `lt update` resolves and writes `lt.lock`; `lt build` and `lt check` never write the lock. An incomplete lock is an error. `lt migrate --write` rewrites v3 imports to v4 (keeps multi-package files; `--split` opts into one file per package).
+`lt add` writes `lt.toml`; `lt update` resolves and writes `lt.lock`; `lt build` and `lt check` never write the lock. An incomplete lock is an error. `lt migrate --write` rewrites v3 imports to v4 (keeps multi-package files; `--split` opts into one file per package). The one-off `scripts/migrate_syntax.py` rewrites pre-cut declaration/binding/test/import syntax to the current Jai-style forms.
 
 ## Complete example
 

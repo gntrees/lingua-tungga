@@ -1,24 +1,24 @@
-package collections {
-  export fn numbers() -> List<Int> {
+collections :: package {
+  export numbers :: () -> List<Int> {
     [3, 1, 2]
   }
 
-  export fn words() -> List<Str> {
+  export words :: () -> List<Str> {
     ["a", "b"]
   }
 
-  test "list transformations" {
-    expect.eq(numbers().map(fn(x) => result.unwrap_or(x * 2, 0)), [6, 2, 4])
-    expect.eq(numbers().filter(fn(x) => x > 1), [3, 2])
-    expect.eq(numbers().fold(0, fn(acc, x) => result.unwrap_or(acc + x, 0)), 6)
+  list_transformations :: test {
+    expect.eq(numbers().map((x) => result.unwrap_or(x * 2, 0)), [6, 2, 4])
+    expect.eq(numbers().filter((x) => x > 1), [3, 2])
+    expect.eq(numbers().fold(0, (acc, x) => result.unwrap_or(acc + x, 0)), 6)
     expect.eq(numbers().sort(), [1, 2, 3])
     expect.eq(numbers().reverse(), [2, 1, 3])
     expect.eq(numbers().concat([4]), [3, 1, 2, 4])
   }
 
-  test "list queries" {
-    expect.true(numbers().any(fn(x) => x == 3))
-    expect.false(numbers().all(fn(x) => x > 1))
+  list_queries :: test {
+    expect.true(numbers().any((x) => x == 3))
+    expect.false(numbers().all((x) => x > 1))
     expect.true(numbers().contains(2))
     expect.eq(numbers().index_of(1), Some(1))
     expect.eq(numbers().get(0), Some(3))
@@ -28,9 +28,9 @@ package collections {
     expect.eq(numbers().pop(), Some(2))
   }
 
-  test "maps are sorted and immutable" {
-    let empty: Map<Str, Int> = map.empty()
-    let filled = empty.insert("b", 2).insert("a", 1)
+  maps_are_sorted_and_immutable :: test {
+    empty: Map<Str, Int> :: map.empty()
+    filled :: empty.insert("b", 2).insert("a", 1)
     expect.eq(filled.len(), 2)
     expect.eq(filled.get("a"), Some(1))
     expect.eq(filled.keys(), ["a", "b"])
@@ -40,10 +40,10 @@ package collections {
     expect.eq(empty.len(), 0)
   }
 
-  test "sets deduplicate and combine" {
-    let empty: Set<Int> = set.empty()
-    let left = empty.insert(3).insert(1).insert(3)
-    let right = empty.insert(2).insert(1)
+  sets_deduplicate_and_combine :: test {
+    empty: Set<Int> :: set.empty()
+    left :: empty.insert(3).insert(1).insert(3)
+    right :: empty.insert(2).insert(1)
     expect.eq(left.len(), 2)
     expect.true(left.contains(1))
     expect.eq(left.union(right).len(), 3)

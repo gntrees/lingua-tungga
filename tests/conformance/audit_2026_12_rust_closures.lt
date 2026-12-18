@@ -1,12 +1,12 @@
-package audit_2026_12_rust_closures {
+audit_2026_12_rust_closures :: package {
   // Regressions for Rust capture snapshots (2026-12 audit, Rust target).
   // A lambda that assigns a captured `let mut` writes its snapshot; the
   // mutation must not leak out. The Rust emitter used to emit a plain
   // assignment inside a `Box<dyn Fn>` closure, which does not compile.
 
-  export fn snapshot_write() -> List<Int> {
-    let mut total = 1
-    let inc = fn() => {
+  export snapshot_write :: () -> List<Int> {
+    total := 1
+    inc :: () => {
       total = result.unwrap_or(total + 1, total)
       total
     }
@@ -14,10 +14,10 @@ package audit_2026_12_rust_closures {
     [inc(), inc()]
   }
 
-  export fn snapshot_write_nested() -> List<Int> {
-    let mut total = 1
-    let outer = fn() => {
-      let inner = fn() => {
+  export snapshot_write_nested :: () -> List<Int> {
+    total := 1
+    outer :: () => {
+      inner :: () => {
         total = result.unwrap_or(total + 1, total)
         total
       }
@@ -26,11 +26,11 @@ package audit_2026_12_rust_closures {
     [outer(), outer()]
   }
 
-  test "a write inside a lambda goes to the snapshot" {
+  a_write_inside_a_lambda_goes_to_the_snapshot :: test {
     expect.eq(snapshot_write(), [2, 3])
   }
 
-  test "a nested lambda writes the same snapshot" {
+  a_nested_lambda_writes_the_same_snapshot :: test {
     expect.eq(snapshot_write_nested(), [2, 2])
   }
 }

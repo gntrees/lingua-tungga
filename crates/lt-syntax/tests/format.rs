@@ -19,15 +19,15 @@ fn assert_stable(src: &str) {
 #[test]
 fn formats_a_struct_and_fn_canonically() {
     let src =
-        "package users {\n      export struct User {\n  name: Str\n  age:Int\n  }\n  export fn greet(u: User)->Str{`Hi ${u.name}`}\n}\n";
+        "users :: package {\n      export User :: struct {\n  name: Str\n  age:Int\n  }\n  export greet :: (u: User)->Str{`Hi ${u.name}`}\n}\n";
     let expected = "\
-package users {
-  export struct User {
+users :: package {
+  export User :: struct {
     name: Str
     age: Int
   }
 
-  export fn greet(u: User) -> Str {
+  export greet :: (u: User) -> Str {
     `Hi ${u.name}`
   }
 }
@@ -37,10 +37,10 @@ package users {
 
 #[test]
 fn formats_enum_compactly() {
-    let src = "package a {\nexport enum Role{\nAdmin\n\n\nMember(Int)\n Guest\n}\n}\n";
+    let src = "a :: package {\nexport Role :: enum {\nAdmin\n\n\nMember(Int)\n Guest\n}\n}\n";
     let expected = "\
-package a {
-  export enum Role {
+a :: package {
+  export Role :: enum {
     Admin
     Member(Int)
     Guest
@@ -52,12 +52,12 @@ package a {
 
 #[test]
 fn empty_bodies_collapse() {
-    let src = "package a {}\n\npackage b { struct Empty {} }\n";
+    let src = "a :: package {}\n\nb :: package { Empty :: struct {} }\n";
     let expected = "\
-package a {}
+a :: package {}
 
-package b {
-  struct Empty {}
+b :: package {
+  Empty :: struct {}
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -65,13 +65,16 @@ package b {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "import b\nimport a { A }\npackage c { let x: Int = 1 }\n";
+    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  X: Int :: 1\n}\n";
     let expected = "\
-import a { A }
-import b
+c :: package {
+  a { A } :: import
+  b :: import
 
-package c {
-  let x: Int = 1
+  y :: import
+  z :: import
+
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -79,28 +82,14 @@ package c {
 }
 
 #[test]
-fn import_group_keeps_block_and_sorts_subgroups() {
-    let src = "\
-import (
-  z \"./z.lt\"
-  m { M } \"./m.lt\"
-
-  b \"./b.lt\"
-  a \"./a.lt\"
-)
-package c { let x: Int = 1 }
-";
+fn import_groups_are_removed_and_subgroups_sorted() {
+    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  X: Int :: 1\n}\n";
     let expected = "\
-import (
-  m { M } \"./m.lt\"
-  z \"./z.lt\"
+c :: package {
+  a :: import from \"./a.lt\"
+  b { M } :: import from \"./m.lt\"
 
-  a \"./a.lt\"
-  b \"./b.lt\"
-)
-
-package c {
-  let x: Int = 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -110,12 +99,12 @@ package c {
 #[test]
 fn keyword_names_round_trip() {
     let src = "\
-package keys {
-  export struct Range {
+keys :: package {
+  export Range :: struct {
     from: Int
   }
 
-  export fn from(r: Range) -> Int {
+  export from :: (r: Range) -> Int {
     Range(from: r.from)
   }
 }
@@ -126,33 +115,34 @@ package keys {
 
 #[test]
 fn dict_literals_round_trip() {
-    let src = "package a {\n  export fn f() -> Dict<Int> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n";
+    let src = "a :: package {\n  export f :: () -> Dict<Int> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
-    let empty = "package a {\n  export fn f() -> Dict<Int> {\n    [:]\n  }\n}\n";
+    let empty = "a :: package {\n  export f :: () -> Dict<Int> {\n    [:]\n  }\n}\n";
     assert_eq!(fmt(empty), empty);
     assert_stable(empty);
 }
 
 #[test]
-fn comments_above_an_import_group_stay_above_it() {
+fn comments_above_package_imports_stay_above_them() {
     let src = "\
 // header
-import (
-  z \"./z.lt\"
-  a \"./a.lt\"
-)
-package c { let x: Int = 1 }
+c :: package {
+  // imports
+  b :: import
+  a :: import
+
+  X: Int :: 1
+}
 ";
     let expected = "\
 // header
-import (
-  a \"./a.lt\"
-  z \"./z.lt\"
-)
+c :: package {
+  a :: import
+  // imports
+  b :: import
 
-package c {
-  let x: Int = 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt_comments(src), expected);
@@ -168,7 +158,7 @@ fn decimal_literals_round_trip() {
 
 #[test]
 fn preserves_operator_grouping() {
-    let src = "package a {\n  fn f() -> Int {\n    (1 + 2) * 3\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Int {\n    (1 + 2) * 3\n  }\n}\n";
     let out = fmt(src);
     assert!(out.contains("(1 + 2) * 3"), "{out}");
     assert_stable(src);
@@ -180,7 +170,7 @@ fn breaks_long_calls_and_lists() {
         .map(|n| format!("argument_{n}"))
         .collect::<Vec<_>>()
         .join(", ");
-    let src = format!("package a {{\n  fn f() {{\n    do_something({long_args})\n  }}\n}}\n");
+    let src = format!("a :: package {{\n  f :: () {{\n    do_something({long_args})\n  }}\n}}\n");
     let out = fmt(&src);
     assert!(out.contains("do_something(\n"), "{out}");
     assert!(out.contains("argument_11,\n"), "{out}");
@@ -189,11 +179,11 @@ fn breaks_long_calls_and_lists() {
 
 #[test]
 fn jsx_inline_and_multiline() {
-    let inline = "package v {\n  fn f() -> Element {\n    <Element tag=\"div\" />\n  }\n}\n";
+    let inline = "v :: package {\n  f :: () -> Element {\n    <Element tag=\"div\" />\n  }\n}\n";
     let out = fmt(inline);
     assert!(out.contains("<Element tag=\"div\" />"), "{out}");
 
-    let nested = "package v {\n  fn f() -> Element {\n    <Element tag=\"div\"><Element tag=\"span\">{name}</Element><Element tag=\"span\">{age}</Element></Element>\n  }\n}\n";
+    let nested = "v :: package {\n  f :: () -> Element {\n    <Element tag=\"div\"><Element tag=\"span\">{name}</Element><Element tag=\"span\">{age}</Element></Element>\n  }\n}\n";
     let out = fmt(nested);
     assert!(out.contains("<Element tag=\"div\">\n"), "{out}");
     assert_stable(nested);
@@ -202,8 +192,8 @@ fn jsx_inline_and_multiline() {
 #[test]
 fn match_arms_and_patterns_round_trip() {
     let src = "\
-package a {
-  fn f() -> Int {
+a :: package {
+  f :: () -> Int {
     match r {
       Role.Member(n) => n
       _ => -1
@@ -217,7 +207,7 @@ package a {
 
 #[test]
 fn template_escaping_round_trips() {
-    let src = "package a {\n  fn f() -> Str {\n    `a\\nb \\${not} ${x}`\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Str {\n    `a\\nb \\${not} ${x}`\n  }\n}\n";
     let once = fmt(src);
     let twice = fmt(&once);
     assert_eq!(once, twice);
@@ -226,18 +216,17 @@ fn template_escaping_round_trips() {
 
 #[test]
 fn tagged_template_has_no_space() {
-    let src = "package a {\n  fn f() -> Q {\n    sql.query`id=${id}`\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Q {\n    sql.query`id=${id}`\n  }\n}\n";
     assert!(fmt(src).contains("sql.query`id=${id}`"));
 }
 
 #[test]
 fn healthy_program_is_stable() {
     let src = r#"
-import models { User } "./models/user"
+validation :: package {
+models { User } :: import from "./models/user"
 
-package validation {
-
-export fn check(u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Str> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
@@ -247,12 +236,12 @@ export fn check(u: User) -> Result<User, Str> {
   Ok(u)
 }
 
-export fn check_all(users: List<User>) -> Result<List<User>, Str> {
-  users.map(fn(u) => check(u))
+export check_all :: (users: List<User>) -> Result<List<User>, Str> {
+  users.map((u) => check(u))
 }
 
-fn loop_it(xs: List<Int>) -> Int {
-  let mut total = 0
+loop_it :: (xs: List<Int>) -> Int {
+  total := 0
   for x in xs {
     if x > 0 {
       total = total + x
@@ -266,13 +255,13 @@ fn loop_it(xs: List<Int>) -> Int {
   total
 }
 
-fn view(u: User) -> Element {
+view :: (u: User) -> Element {
   <Element tag="div" class_name="user">
     <Element tag="span">{u.name}</Element>
   </Element>
 }
 
-test "checks negative age" {
+checks_negative_age :: test {
   expect.true(check(User(name: "a", age: -1, role: Role.Guest, address: None)).is_err())
 }
 }
@@ -281,16 +270,16 @@ test "checks negative age" {
     let once = fmt(src);
     assert!(once.contains("if u.age < 0 {"), "{once}");
     assert!(once.contains("} else {"), "{once}");
-    assert!(once.contains("test \"checks negative age\" {"), "{once}");
+    assert!(once.contains("checks_negative_age :: test {"), "{once}");
 }
 
 #[test]
 fn comments_are_reported_by_the_lexer() {
-    let out = lt_syntax::tokenize_full("// hello\npackage a { let x: Int = 1 }\n");
+    let out = lt_syntax::tokenize_full("// hello\na :: package { X: Int :: 1 }\n");
     assert_eq!(out.comments.len(), 1);
     let span = out.comments[0];
     assert_eq!(
-        span.text("// hello\npackage a { let x: Int = 1 }\n"),
+        span.text("// hello\na :: package { X: Int :: 1 }\n"),
         "// hello"
     );
 }
@@ -308,18 +297,19 @@ fn fmt_comments(src: &str) -> String {
 fn keeps_comments_on_items_and_members() {
     let src = "\
 // file header
-import b
 
 // the package
-package a {
+a :: package {
+  b :: import
+
   // a struct
-  struct A {
+  A :: struct {
     // a member
     x: Int
   }
 
   // a function
-  export fn f(a: A) -> Int {
+  export f :: (a: A) -> Int {
     // body comment
     a.x
   }
@@ -342,15 +332,15 @@ package a {
 #[test]
 fn keeps_comments_before_enum_variants_and_match_arms() {
     let src = "\
-package a {
-  enum Role {
+a :: package {
+  Role :: enum {
     // admins
     Admin
     // everyone else
     Guest
   }
 
-  fn label(r: Role) -> Str {
+  label :: (r: Role) -> Str {
     match r {
       // the admin branch
       Role.Admin => \"a\"
@@ -369,12 +359,12 @@ package a {
 #[test]
 fn keeps_trailing_comments_before_closing_braces() {
     let src = "\
-package a {
-  struct A {
+a :: package {
+  A :: struct {
     x: Int
   }
 
-  fn f(a: A) -> Int {
+  f :: (a: A) -> Int {
     a.x
     // last thought
   }
@@ -394,8 +384,8 @@ fn normalizes_block_comments() {
    multi
    line
 */
-package a {
-  struct A {
+a :: package {
+  A :: struct {
     x: Int
   }
 }
@@ -407,7 +397,7 @@ package a {
 
 #[test]
 fn rejects_inline_comments() {
-    let src = "package a { let x: Int = 1 } // trailing\n";
+    let src = "a :: package { X: Int :: 1 } // trailing\n";
     let lexed = lt_syntax::tokenize_full(src);
     let out = parse(src);
     let error = lt_syntax::format_file_with_comments(&out.file, src, &lexed.comments).unwrap_err();
@@ -416,16 +406,16 @@ fn rejects_inline_comments() {
 
 #[test]
 fn several_packages_in_one_file_are_separated_by_one_blank_line() {
-    let src = "package a{struct A{x:Int}}package b{struct B{y:Int}}";
+    let src = "a :: package {A :: struct {x:Int}}b :: package {B :: struct {y:Int}}";
     let expected = "\
-package a {
-  struct A {
+a :: package {
+  A :: struct {
     x: Int
   }
 }
 
-package b {
-  struct B {
+b :: package {
+  B :: struct {
     y: Int
   }
 }
@@ -435,10 +425,11 @@ package b {
 
 #[test]
 fn formats_embed_marker_and_preserves_a_field_named_embed() {
-    let src = "package a {\n  struct Row {\n embed table_info:TableInfo\nembed : Str\n }\n}\n";
+    let src =
+        "a :: package {\n  Row :: struct {\n embed table_info:TableInfo\nembed : Str\n }\n}\n";
     let expected = "\
-package a {
-  struct Row {
+a :: package {
+  Row :: struct {
     embed table_info: TableInfo
     embed: Str
   }
@@ -450,31 +441,31 @@ package a {
 
 #[test]
 fn export_import_keeps_its_prefix() {
-    let src = "import z\nexport import a { A }\n\npackage app {}\n";
+    let src = "app :: package {\n  z :: import\n  export a { A } :: import\n}\n";
     let out = fmt(src);
-    assert!(out.contains("export import a { A }"), "{out}");
+    assert!(out.contains("export a { A } :: import"), "{out}");
     let again = fmt(&out);
     assert_eq!(out, again);
 }
 
 #[test]
 fn function_types_keep_their_arrow() {
-    let src = "package a {\n  export fn apply<T>(f: fn(T) -> T, x: T) -> T {\n    f(x)\n  }\n}\n";
+    let src = "a :: package {\n  export apply<T> :: (f: (T) -> T, x: T) -> T {\n    f(x)\n  }\n}\n";
     let out = fmt(src);
-    assert!(out.contains("fn(T) -> T"), "{out}");
+    assert!(out.contains("(T) -> T"), "{out}");
     assert_stable(src);
 }
 
 #[test]
 fn formats_export_before_api() {
-    let src = "package a {\nexport api fn f(x: Int) -> Int { x }\napi struct S {\n  n: Int\n}\n}\n";
+    let src = "a :: package {\nexport api f :: (x: Int) -> Int { x }\napi S :: struct {\n  n: Int\n}\n}\n";
     let expected = "\
-package a {
-  export api fn f(x: Int) -> Int {
+a :: package {
+  export api f :: (x: Int) -> Int {
     x
   }
 
-  api struct S {
+  api S :: struct {
     n: Int
   }
 }
@@ -485,16 +476,16 @@ package a {
 
 #[test]
 fn api_export_is_a_syntax_error() {
-    let out = parse("package a {\napi export fn f() -> Int { 1 }\n}\n");
+    let out = parse("a :: package {\napi export f :: () -> Int { 1 }\n}\n");
     assert!(!out.diagnostics.is_empty());
 }
 
 #[test]
 fn formats_array_types() {
-    let src = "package a {\n  struct S {\n    xs: Int [ 3 ]\n    m: Str[2]?\n  }\n}\n";
+    let src = "a :: package {\n  S :: struct {\n    xs: Int [ 3 ]\n    m: Str[2]?\n  }\n}\n";
     let expected = "\
-package a {
-  struct S {
+a :: package {
+  S :: struct {
     xs: Int[3]
     m: Str[2]?
   }
@@ -506,29 +497,25 @@ package a {
 
 #[test]
 fn a_comment_before_the_final_package_brace_is_not_duplicated() {
-    let src = "package a {\n // c\n}";
+    let src = "a :: package {\n // c\n}";
     let once = fmt_comments(src);
-    assert_eq!(once, "package a {\n  // c\n}\n");
+    assert_eq!(once, "a :: package {\n  // c\n}\n");
     assert_eq!(once.matches("// c").count(), 1, "{once}");
     assert_eq!(once, fmt_comments(&once));
 }
 
 #[test]
-fn package_import_groups_stay_grouped_and_sorted() {
+fn package_imports_stay_sorted_one_per_line() {
     let src = "\
-package a {
-  import (
-    c { z }
-    b { y }
-  )
+a :: package {
+  c :: import
+  b { y } :: import
 }
 ";
     let expected = "\
-package a {
-  import (
-    b { y }
-    c { z }
-  )
+a :: package {
+  b { y } :: import
+  c :: import
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -538,8 +525,8 @@ package a {
 #[test]
 fn comments_inside_a_call_stay_on_their_argument() {
     let src = "\
-package a {
-  fn f() {
+a :: package {
+  f :: () {
     expect.eq(
       // first
       1,
@@ -557,8 +544,8 @@ package a {
 #[test]
 fn comments_inside_a_parameter_list_stay_on_their_parameter() {
     let src = "\
-package a {
-  fn f(
+a :: package {
+  f :: (
     // first
     x: Int,
     // second
@@ -574,15 +561,13 @@ package a {
 }
 
 #[test]
-fn comments_inside_a_package_import_group_stay_on_their_entry() {
+fn comments_inside_package_imports_stay_on_their_entry() {
     let src = "\
-package a {
-  import (
-    // first
-    b { y }
-    // second
-    c { z }
-  )
+a :: package {
+  // first
+  b { y } :: import
+  // second
+  c { z } :: import
 }
 ";
     let once = fmt_comments(src);
@@ -592,14 +577,14 @@ package a {
 
 #[test]
 fn a_blank_line_between_single_imports_is_kept() {
-    let src = "import b\n\nimport a\n\npackage c { let x: Int = 1 }\n";
+    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  X: Int :: 1\n}\n";
     let expected = "\
-import b
+c :: package {
+  b :: import
 
-import a
+  a :: import
 
-package c {
-  let x: Int = 1
+  X: Int :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -609,16 +594,16 @@ package c {
 #[test]
 fn empty_function_test_and_control_bodies_are_compact() {
     let src = "\
-package a {
-  fn f() {}
+a :: package {
+  f :: () {}
 
-  test \"t\" {}
+  t :: test {}
 
-  fn g(x: Int) {
+  g :: (x: Int) {
     if x > 0 {} else {}
     for i in [1] {}
     while false {}
-    let h = fn() => {}
+    h :: () => {}
     h()
   }
 }
@@ -629,8 +614,8 @@ package a {
 
 #[test]
 fn one_blank_line_between_statements_is_kept() {
-    let src = "package a {\n  fn f() {\n    let x = 1\n\n\n    let y = 2\n  }\n}\n";
-    let expected = "package a {\n  fn f() {\n    let x = 1\n\n    let y = 2\n  }\n}\n";
+    let src = "a :: package {\n  f :: () {\n    x :: 1\n\n\n    y :: 2\n  }\n}\n";
+    let expected = "a :: package {\n  f :: () {\n    x :: 1\n\n    y :: 2\n  }\n}\n";
     let once = fmt_comments(src);
     assert_eq!(once, expected);
     assert_eq!(once, fmt_comments(&once));
@@ -639,11 +624,11 @@ fn one_blank_line_between_statements_is_kept() {
 #[test]
 fn a_comment_on_the_line_after_a_statement_gains_no_blank_line() {
     let src = "\
-package a {
-  fn f() {
-    let x = 1
+a :: package {
+  f :: () {
+    x :: 1
     // c
-    let y = 2
+    y :: 2
   }
 }
 ";
@@ -652,10 +637,11 @@ package a {
 
 #[test]
 fn empty_struct_patterns_are_compact() {
-    let src = "package a {\n  fn f(x: P) {\n    match x {\n      P { } => None\n    }\n  }\n}\n";
+    let src =
+        "a :: package {\n  f :: (x: P) {\n    match x {\n      P { } => None\n    }\n  }\n}\n";
     let expected = "\
-package a {
-  fn f(x: P) {
+a :: package {
+  f :: (x: P) {
     match x {
       P {} => None
     }
@@ -664,4 +650,76 @@ package a {
 ";
     assert_eq!(fmt(src), expected);
     assert_stable(src);
+}
+
+#[test]
+fn formats_new_handle_binding_test_and_destructuring_forms() {
+    let src = "\
+shop :: package {
+  export api Store :: handle
+
+  LOOKUP :Map<Str,Int> :: map.empty()
+
+  export MAX_AMOUNT :: 1_000_000
+
+  HANDLER :: (x: Int) => x + 1
+
+  f :: (p: Point) {
+    x :Int :: 1
+    y := 2
+    Point { horizontal :: x2, y2 } :: p
+    Point { y2 } := p
+  }
+
+  formats_with_currency :: test {
+    expect.eq(1, 1)
+  }
+}
+";
+    let expected = "\
+shop :: package {
+  export api Store :: handle
+
+  LOOKUP: Map<Str, Int> :: map.empty()
+
+  export MAX_AMOUNT :: 1_000_000
+
+  HANDLER :: (x: Int) => x + 1
+
+  f :: (p: Point) {
+    x: Int :: 1
+    y := 2
+    Point { horizontal :: x2, y2 } :: p
+    Point { y2 } := p
+  }
+
+  formats_with_currency :: test {
+    expect.eq(1, 1)
+  }
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected);
+}
+
+#[test]
+fn formats_name_first_import_aliases_sources_and_exports() {
+    let src = "\
+app :: package {
+  cash { P :: Price } :: import money from \"wallet\"
+  export money { P :: Price } :: import from \"wallet\"
+  post { Post, fmt :: format } :: import from \"blog\"
+  user :: import
+}
+";
+    let expected = "\
+app :: package {
+  cash { P :: Price } :: import money from \"wallet\"
+  export money { P :: Price } :: import from \"wallet\"
+  user :: import
+  post { Post, fmt :: format } :: import from \"blog\"
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_eq!(fmt(expected), expected);
 }

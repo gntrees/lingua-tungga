@@ -1,18 +1,18 @@
-package book {
-  export enum Genre {
+book :: package {
+  export Genre :: enum {
     Fiction
     NonFiction
     Reference
   }
 
-  export struct Book {
+  export Book :: struct {
     title: Str
     author: Str
     genre: Genre
     year: Int
   }
 
-  export fn genre_label(b: Book) -> Str {
+  export genre_label :: (b: Book) -> Str {
     match b.genre {
       Genre.Fiction => "fiction"
       Genre.NonFiction => "non-fiction"
@@ -20,7 +20,7 @@ package book {
     }
   }
 
-  export fn describe(b: Book) -> Str {
+  export describe :: (b: Book) -> Str {
     `"${b.title}" by ${b.author} (${b.year}, ${b.genre_label()})`
   }
 }

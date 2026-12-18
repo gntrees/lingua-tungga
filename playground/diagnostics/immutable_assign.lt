@@ -1,6 +1,6 @@
-package immutable_assign {
-  export fn f() {
-    let x = 1
+immutable_assign :: package {
+  export f :: () {
+    x :: 1
     x = 2
   }
 }
