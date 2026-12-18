@@ -1028,19 +1028,17 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(TokenKind::RParen, "to close function type parameters")?;
-            if self
-                .expect(TokenKind::Arrow, "after function type parameters")
-                .is_none()
-            {
-                return None;
-            }
-            let ret = Box::new(self.parse_type()?);
+            let ret = if self.eat(&TokenKind::Arrow).is_some() {
+                Some(Box::new(self.parse_type()?))
+            } else {
+                None
+            };
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
                 array_dims: Vec::new(),
                 optional: false,
-                ret: Some(ret),
+                ret,
                 span: Span::new(open.span.start, self.last_end),
             });
         }
