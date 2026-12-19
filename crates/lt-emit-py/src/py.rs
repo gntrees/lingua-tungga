@@ -455,6 +455,7 @@ fn expr_ty_field(expr: &IrExpr) -> Option<Ty> {
         | IrExpr::Bin { ty, .. }
         | IrExpr::Un { ty, .. } => Some(ty.clone()),
         IrExpr::Decimal(_) => Some(Ty::Decimal),
+        IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
         IrExpr::Lambda { ret, .. } => Some(ret.clone()),
         _ => None,
     }
@@ -642,6 +643,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Some(Ty::Int),
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
+            IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
             IrExpr::Str { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
@@ -671,6 +673,10 @@ impl<'a> Emitter<'a> {
             ) => {
                 format!("_lt.disp_desc({code}, {})", self.descriptor(&ty))
             }
+            Some(Ty::DecimalFixed { scale, .. }) => {
+                format!("_lt.decimal_fixed_display({code}, {scale})")
+            }
+            Some(Ty::JsonNumber) => format!("_lt.json_number_display({code})"),
             Some(Ty::Bytes | Ty::Decimal) => format!("_lt.disp({code})"),
             _ => format!("_lt.disp({code})"),
         }
@@ -679,7 +685,7 @@ impl<'a> Emitter<'a> {
     fn native_key(&self, ty: &Ty) -> bool {
         matches!(
             ty,
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes | Ty::JsonNumber
         )
     }
 
@@ -687,6 +693,10 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Int | Ty::Fixed(_) => "(\"int\",)".to_string(),
             Ty::Decimal => "(\"decimal\",)".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("(\"decimal_fixed\", {scale}, {})", width.bits())
+            }
+            Ty::JsonNumber => "(\"json_number\",)".to_string(),
             Ty::Bool => "(\"bool\",)".to_string(),
             Ty::Str | Ty::Text(_) => "(\"str\",)".to_string(),
             Ty::Bytes => "(\"bytes\",)".to_string(),
@@ -887,6 +897,8 @@ impl<'a> Emitter<'a> {
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Decimal
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
             | Ty::Bool
             | Ty::Str
             | Ty::Text(_)
@@ -913,6 +925,8 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Int | Ty::Fixed(_) => self.primitive("int"),
             Ty::Decimal => "_lt.Decimal".to_string(),
+            Ty::DecimalFixed { .. } => self.primitive("int"),
+            Ty::JsonNumber => "_lt.JsonNumber".to_string(),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
             Ty::Text(TextType::Utf16) => "_lt.Utf16".to_string(),
@@ -1355,7 +1369,7 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::Str | Ty::Decimal | Ty::Text(_) => true,
+            Ty::Str | Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Text(_) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -1424,6 +1438,11 @@ impl<'a> Emitter<'a> {
                 py_text_kind(*kind)
             )),
             Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
+            Ty::DecimalFixed { width, .. } => lines.push(format!(
+                "{pad}_lt.validate_decimal_fixed({expr}, {})",
+                width.bits()
+            )),
+            Ty::JsonNumber => lines.push(format!("{pad}_lt.validate_json_number({expr})")),
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -2082,6 +2101,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: format!("_lt.Decimal({}, {})", value.coef, value.scale),
             },
+            IrExpr::DecimalFixed { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: value.coef.to_string(),
+            },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
                 let local = *module == self.module.id && !self.tests_mode;
@@ -2485,7 +2508,7 @@ impl<'a> Emitter<'a> {
                 receiver,
                 recv_ty,
                 args,
-                ..
+                ty,
             } => {
                 let recv = self.expr(receiver, level);
                 let mut prelude = recv.prelude;
@@ -2499,7 +2522,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 Frag {
                     prelude,
-                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered),
+                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered, ty),
                 }
             }
             IrExpr::Expect { name, args, .. } => {
@@ -2534,6 +2557,8 @@ impl<'a> Emitter<'a> {
                         Ty::Int
                         | Ty::Fixed(_)
                         | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
                         | Ty::Str
                         | Ty::Text(_)
                         | Ty::Named(..)
@@ -2745,7 +2770,15 @@ impl<'a> Emitter<'a> {
             BinOp::Eq
                 if matches!(
                     operand,
-                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_))
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
                 ) =>
             {
                 format!("({left} == {right})")
@@ -2753,7 +2786,15 @@ impl<'a> Emitter<'a> {
             BinOp::Ne
                 if matches!(
                     operand,
-                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_))
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
                 ) =>
             {
                 format!("({left} != {right})")
@@ -2769,7 +2810,16 @@ impl<'a> Emitter<'a> {
                 };
                 if matches!(
                     operand,
-                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes)
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::Bytes
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
                 ) {
                     format!("({left} {symbol} {right})")
                 } else {
@@ -2781,7 +2831,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn builtin(&mut self, kind: Builtin, recv: &str, recv_ty: &Ty, args: &[String]) -> String {
+    fn builtin(
+        &mut self,
+        kind: Builtin,
+        recv: &str,
+        recv_ty: &Ty,
+        args: &[String],
+        result_ty: &Ty,
+    ) -> String {
         let map_native = match recv_ty {
             Ty::Map(key, _) => self.native_key(key),
             _ => false,
@@ -3042,7 +3099,19 @@ impl<'a> Emitter<'a> {
                     format!("_lt.str_parse_int({recv})")
                 }
             }
-            Builtin::StrParseDecimal => format!("_lt.decimal_parse({recv})"),
+            Builtin::StrParseDecimal => {
+                if utf8_receiver {
+                    if let Ty::Option(inner) = result_ty {
+                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                            return format!(
+                                "_lt.decimal_fixed_parse({recv}, {scale}, {})",
+                                width.bits()
+                            );
+                        }
+                    }
+                }
+                format!("_lt.decimal_parse({recv})")
+            }
             Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("_lt.int_mul({recv}, {})", args.join(", ")),
@@ -3072,6 +3141,103 @@ impl<'a> Emitter<'a> {
             Builtin::DecimalDivRound => {
                 format!("_lt.decimal_div_round({recv}, {})", args.join(", "))
             }
+            Builtin::DecimalFixedFromInt { scale, width, .. } => format!(
+                "_lt.decimal_fixed_from_int({recv}, {scale}, {})",
+                width.bits()
+            ),
+            Builtin::DecimalFixedFromJsonNumber { scale, width } => {
+                format!("_lt.decimal_fixed_parse({recv}, {scale}, {})", width.bits())
+            }
+            Builtin::DecimalFixedAdd { width, .. } => format!(
+                "_lt.decimal_fixed_add({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedSub { width, .. } => format!(
+                "_lt.decimal_fixed_sub({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedMul { width, .. } => format!(
+                "_lt.decimal_fixed_mul({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedDiv { scale, width } => format!(
+                "_lt.decimal_fixed_div({recv}, {}, {scale}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedRem { width, .. } => format!(
+                "_lt.decimal_fixed_rem({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedNeg { width, .. } => {
+                format!("_lt.decimal_fixed_neg({recv}, {})", width.bits())
+            }
+            Builtin::DecimalFixedAbs { width, .. } => {
+                format!("_lt.decimal_fixed_abs({recv}, {})", width.bits())
+            }
+            Builtin::DecimalFixedRound {
+                from_scale,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_round({recv}, {from_scale}, {to_scale}, {}, {})",
+                to_width.bits(),
+                args.first().cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedAddRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_add_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedSubRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_sub_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedMulRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_mul_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedDivRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_div_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::JsonNumber => format!("_lt.json_number_parse({recv})"),
             Builtin::ListLen => format!("_lt.list_len({recv})"),
             Builtin::ArrayLen => format!("builtins.len({recv})"),
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),

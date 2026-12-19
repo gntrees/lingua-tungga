@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{fixed_int_for, DecimalWidth, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -443,6 +443,32 @@ impl<'a> Ctx<'a> {
                     value.scale
                 ))
             }
+            IrExpr::DecimalFixed { value, ty } => {
+                let (scale, width) = match ty {
+                    Ty::DecimalFixed { scale, width } => (*scale, *width),
+                    _ => (0, DecimalWidth::I128),
+                };
+                let name = format!("lt_decimal_{}_{}", scale, width.name().to_lowercase());
+                let code = match width {
+                    DecimalWidth::I64 => {
+                        let coef = value.coef;
+                        if coef == i64::MIN as i128 {
+                            format!("(({name}){{ .coef = INT64_MIN }})")
+                        } else {
+                            format!("(({name}){{ .coef = INT64_C({coef}) }})")
+                        }
+                    }
+                    DecimalWidth::I128 => {
+                        let bits = value.coef as u128;
+                        let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+                        let hi = (bits >> 64) as u64;
+                        format!(
+                            "(({name}){{ .coef = {{ .lo = 0x{lo:x}ULL, .hi = 0x{hi:x}ULL }} }})"
+                        )
+                    }
+                };
+                Frag::plain(code)
+            }
             IrExpr::Str { value, ty } => {
                 let code = match ty {
                     Ty::Text(kind) => c_text_literal(value, *kind),
@@ -649,6 +675,13 @@ impl<'a> Ctx<'a> {
             }
             IrExpr::ToStr { value, ty, out } => {
                 let frag = self.expr(value, level);
+                if matches!(ty, Ty::Text(TextType::Utf8)) && matches!(out, Ty::Text(TextType::Utf8))
+                {
+                    return Frag {
+                        prelude: frag.prelude,
+                        code: frag.code,
+                    };
+                }
                 let disp = self.meta_name(ty, MetaKind::Disp);
                 let rendered = format!("{disp}({})", frag.code);
                 let code = match out {
@@ -685,8 +718,12 @@ impl<'a> Ctx<'a> {
                         let frag = self.expr(inner, level);
                         prelude.extend(frag.prelude);
                         let inner_ty = self.expr_ty(inner);
-                        let disp = self.meta_name(&inner_ty, MetaKind::Disp);
-                        prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
+                        if matches!(inner_ty, Ty::Text(TextType::Utf8)) {
+                            prelude.push(format!("lt_buf_utf8(&{buffer}, {});", frag.code));
+                        } else {
+                            let disp = self.meta_name(&inner_ty, MetaKind::Disp);
+                            prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
+                        }
                     }
                 }
                 let result = self.temp("text");
@@ -1640,6 +1677,79 @@ impl<'a> Ctx<'a> {
         Frag { prelude, code: res }
     }
 
+    fn checked_decimal_fixed(
+        &mut self,
+        mut prelude: Vec<String>,
+        result_ty: &Ty,
+        build: impl FnOnce(&str, &str) -> String,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let (ok_ty, err_ty) = match &result_ty {
+            Ty::Result(ok, err) => ((**ok).clone(), (**err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let width = match ok_ty {
+            Ty::DecimalFixed { width, .. } => width,
+            _ => DecimalWidth::I128,
+        };
+        let result_c = self.type_ref(&result_ty);
+        let ok_c = self.type_ref(&ok_ty);
+        let err_c = self.type_ref(&err_ty);
+        let out = self.temp("fxout");
+        let err = self.temp("fxerr");
+        let ok = self.temp("fxok");
+        let ok_val = self.temp("fxval");
+        let res = self.temp("fxres");
+        prelude.push(format!("lt_i128 {out} = {{0, 0}};"));
+        prelude.push(format!("lt_num_error {err} = LT_NUM_OVERFLOW;"));
+        let call = build(&format!("&{out}"), &format!("&{err}"));
+        prelude.push(format!("bool {ok} = {call};"));
+        let coef = match width {
+            DecimalWidth::I64 => format!("(int64_t){out}.lo"),
+            DecimalWidth::I128 => out.to_string(),
+        };
+        prelude.push(format!("{ok_c} {ok_val} = {{ .coef = {coef} }};"));
+        prelude.push(format!(
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {ok_val} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
+        ));
+        Frag { prelude, code: res }
+    }
+
+    fn checked_decimal_fixed_option(
+        &mut self,
+        mut prelude: Vec<String>,
+        result_ty: &Ty,
+        build: impl FnOnce(&str) -> String,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let inner = match &result_ty {
+            Ty::Option(inner) => (**inner).clone(),
+            _ => Ty::Error,
+        };
+        let width = match &inner {
+            Ty::DecimalFixed { width, .. } => *width,
+            _ => DecimalWidth::I128,
+        };
+        let option_c = self.type_ref(&result_ty);
+        let inner_c = self.type_ref(&inner);
+        let out = self.temp("fxopt_out");
+        let ok = self.temp("fxopt_ok");
+        let val = self.temp("fxopt_val");
+        let res = self.temp("fxopt_res");
+        prelude.push(format!("lt_i128 {out} = {{0, 0}};"));
+        let call = build(&format!("&{out}"));
+        prelude.push(format!("bool {ok} = {call};"));
+        let coef = match width {
+            DecimalWidth::I64 => format!("(int64_t){out}.lo"),
+            DecimalWidth::I128 => out.to_string(),
+        };
+        prelude.push(format!("{inner_c} {val} = {{ .coef = {coef} }};"));
+        prelude.push(format!(
+            "{option_c} {res} = {ok} ? ({option_c}){{ .tag = 1, .value = {val} }} : ({option_c}){{ .tag = 0 }};"
+        ));
+        Frag { prelude, code: res }
+    }
+
     fn builtin(
         &mut self,
         kind: Builtin,
@@ -2128,6 +2238,24 @@ impl<'a> Ctx<'a> {
                 }
             }
             Builtin::StrParseDecimal => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    if let Ty::Option(inner) = &result_ty {
+                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                            let recv_code = recv.code.clone();
+                            let scale = *scale;
+                            let bits = width.bits();
+                            return self.checked_decimal_fixed_option(
+                                prelude,
+                                &result_ty,
+                                |out| {
+                                    format!(
+                                        "lt_decimal_fx_parse(({recv_code}).data, ({recv_code}).len, {scale}, {bits}, {out})"
+                                    )
+                                },
+                            );
+                        }
+                    }
+                }
                 let function = if matches!(recv_ty, Ty::Text(_)) {
                     "lt_utf8_parse_decimal"
                 } else {
@@ -2242,6 +2370,195 @@ impl<'a> Ctx<'a> {
                 ),
                 &result_ty,
             ),
+            Builtin::DecimalFixedFromInt { scale, width, from } => {
+                let source = match (from.bits() <= 64, from.signed()) {
+                    (true, true) => format!("lt_i128_from_i64((int64_t)({}))", recv.code),
+                    (true, false) => format!("lt_i128_from_u64((uint64_t)({}))", recv.code),
+                    (false, true) => format!("({})", recv.code),
+                    (false, false) => format!(
+                        "lt_i128{{ .lo = ({}).lo, .hi = ({}).hi }}",
+                        recv.code, recv.code
+                    ),
+                };
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_from_int({source}, {}, {scale}, {}, {out}, {err})",
+                        from.signed(),
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedFromJsonNumber { scale, width } => {
+                let recv_code = recv.code.clone();
+                self.checked_decimal_fixed_option(prelude, &result_ty, |out| {
+                    format!(
+                        "lt_decimal_fx_parse(({recv_code}).data, ({recv_code}).len, {scale}, {}, {out})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAdd { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_add({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedSub { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_sub({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedMul { s1, s2, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_mul({a}, {b}, {s1}, {s2}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedDiv { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_div({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedRem { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_rem({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedNeg { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_neg({a}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAbs { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_abs({a}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedRound {
+                from_scale,
+                from_width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, from_width);
+                let mode = rendered.first().cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_round({a}, {from_scale}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAddRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_add_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedSubRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_sub_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedMulRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_mul_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedDivRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_div_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::JsonNumber => {
+                let recv_code = recv.code.clone();
+                let result = self.resolve(&result_ty);
+                self.checked_option(
+                    prelude,
+                    &format!(
+                        "lt_json_number_parse(({recv_code}).data, ({recv_code}).len, &__OUT__)"
+                    ),
+                    &result,
+                )
+            }
             Builtin::IntAdd => self.checked_result(
                 prelude,
                 &format!(
@@ -3353,10 +3670,10 @@ impl<'a> Ctx<'a> {
             self.json_result_ty = Some(ty.clone());
             let result = self.type_ref(&ty);
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("{result} LtJson_parse(lt_str text);"));
-            self.add_proto(&format!("lt_str LtJson_stringify({value} value);"));
+            self.add_proto(&format!("{result} LtJson_parse(lt_utf8 text);"));
+            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_str LtJson_pretty({value} value, int64_t indent);"
+                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
             ));
             Frag {
                 prelude,
@@ -3367,9 +3684,9 @@ impl<'a> Ctx<'a> {
             self.json_used = true;
             self.json_value_ty = Some(value_ty.clone());
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("lt_str LtJson_stringify({value} value);"));
+            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_str LtJson_pretty({value} value, int64_t indent);"
+                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
             ));
             if rendered.len() > 1 {
                 Frag {
@@ -3463,6 +3780,11 @@ impl<'a> Ctx<'a> {
                     }
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
                     Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
+                    Ty::DecimalFixed { width, .. } => format!(
+                        "lt_fixed_{}_eq(({left}).coef, ({right}).coef)",
+                        if width.bits() == 64 { "i64" } else { "i128" }
+                    ),
+                    Ty::JsonNumber => format!("lt_json_number_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
                         format!("LtEq_{mangle}({left}, {right})")
@@ -3525,6 +3847,27 @@ impl<'a> Ctx<'a> {
                         _ => ">=",
                     };
                     return format!("(lt_decimal_cmp({left}, {right}) {symbol} 0)");
+                }
+                if let Ty::DecimalFixed { width, .. } = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_fixed_{}_cmp(({left}).coef, ({right}).coef) {symbol} 0)",
+                        if width.bits() == 64 { "i64" } else { "i128" }
+                    );
+                }
+                if matches!(ty, Ty::JsonNumber) {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!("(lt_json_number_cmp({left}, {right}) {symbol} 0)");
                 }
                 let symbol = match op {
                     BinOp::Lt => "<",
@@ -3877,6 +4220,8 @@ impl<'a> Ctx<'a> {
             Ty::Decimal => lines.push(format!(
                 "{pad}if (!lt_decimal_valid({expr})) lt_panic(\"invalid Decimal\");"
             )),
+            Ty::DecimalFixed { .. } => {}
+            Ty::JsonNumber => lines.push(format!("{pad}lt_validate_json_number({expr});")),
             Ty::Bytes
             | Ty::Int
             | Ty::Fixed(_)
@@ -4062,6 +4407,13 @@ impl<'a> Ctx<'a> {
     }
 }
 
+fn fx_coef(code: &str, width: DecimalWidth) -> String {
+    match width {
+        DecimalWidth::I64 => format!("lt_i128_from_i64((int64_t)({code}).coef)"),
+        DecimalWidth::I128 => format!("(({code}).coef)"),
+    }
+}
+
 fn is_void_expr(expr: &IrExpr) -> bool {
     matches!(expr, IrExpr::Expect { .. } | IrExpr::Print { .. })
 }
@@ -4218,6 +4570,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         | IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
+        | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {

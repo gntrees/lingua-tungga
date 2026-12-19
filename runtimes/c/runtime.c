@@ -1442,6 +1442,10 @@ static void lt_text_buf_append(lt_buf *buf, const uint8_t *data, size_t bytes) {
     buf->data[buf->len] = '\0';
 }
 
+void lt_buf_utf8(lt_buf *buf, lt_utf8 value) {
+    lt_text_buf_append(buf, value.data, value.len);
+}
+
 static lt_utf8 lt_text_buf_finish_utf8(lt_buf *buf) {
     lt_str text = lt_buf_finish(buf);
     lt_utf8 out = {(const uint8_t *)text, buf->len};

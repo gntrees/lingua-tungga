@@ -19,6 +19,7 @@ pub const RUNTIME_SET: &str = include_str!("../../../runtimes/ts/set.ts");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/ts/map.ts");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/ts/dict.ts");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/ts/json.ts");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/ts/json_number.ts");
 pub const RUNTIME_ORD: &str = include_str!("../../../runtimes/ts/ord.ts");
 pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/ts/expect.ts");
 
@@ -68,6 +69,9 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
+    if d.json_number || d.json || prelude_referenced {
+        selected.insert("json_number");
+    }
     if d.list || d.json || d.map || d.dict || d.set || d.text {
         selected.insert("list");
     }
@@ -106,6 +110,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
         ("json", RUNTIME_JSON),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("ord", RUNTIME_ORD),
         ("expect", RUNTIME_EXPECT),
     ];

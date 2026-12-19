@@ -1,21 +1,22 @@
 json_case :: package {
-  export round_trip :: (text: Str) -> Str {
+  export round_trip :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => `error: ${message}`
     }
   }
 
-  export kind :: (text: Str) -> Str {
+  export kind :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Err(message) => message
       Ok(value) => describe(value)
     }
   }
 
-  describe :: (value: Value) -> Str {
+  describe :: (value: Value) -> Utf8 {
     match value {
       Value.Int(n) => `int ${n}`
+      Value.Number(n) => `number ${n}`
       Value.Decimal(d) => `decimal ${d}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
@@ -35,23 +36,31 @@ json_case :: package {
     expect.eq(kind("true"), "bool true")
   }
 
-  fractional_and_exponent_numbers_are_exact_decimals :: test {
+  fractional_and_exponent_numbers_are_exact_lexemes :: test {
     expect.eq(round_trip("1.0"), "1.0")
     expect.eq(round_trip("2.5"), "2.5")
-    expect.eq(round_trip("1e2"), "100e0")
-    expect.eq(round_trip("1.50e1"), "15.0")
-    expect.eq(round_trip("1.5e-1"), "0.15")
-    expect.eq(kind("2.5"), "decimal 2.5")
+    expect.eq(round_trip("1e2"), "1e2")
+    expect.eq(round_trip("1.50e1"), "1.50e1")
+    expect.eq(round_trip("1.5e-1"), "1.5e-1")
+    expect.eq(kind("2.5"), "number 2.5")
   }
 
-  integers_outside_i64_become_decimals :: test {
-    expect.eq(round_trip("9223372036854775808"), "9223372036854775808e0")
-    expect.eq(round_trip("-9223372036854775809"), "-9223372036854775809e0")
-    expect.eq(kind("9223372036854775808"), "decimal 9223372036854775808")
+  integers_outside_i64_become_json_numbers :: test {
+    expect.eq(round_trip("9223372036854775808"), "9223372036854775808")
+    expect.eq(round_trip("-9223372036854775809"), "-9223372036854775809")
+    expect.eq(kind("9223372036854775808"), "number 9223372036854775808")
+    expect.eq(round_trip("170141183460469231731687303715884105728"), "170141183460469231731687303715884105728")
   }
 
-  out_of_range_and_malformed_numbers_are_rejected :: test {
-    expect.eq(round_trip("170141183460469231731687303715884105728"), "error: number is out of range at offset 0")
+  malformed_numbers_are_rejected :: test {
     expect.eq(round_trip("1e"), "error: invalid number at offset 0")
+    expect.eq(round_trip("01"), "error: invalid number at offset 0")
+    expect.eq(
+      match json.parse("1 x") {
+        Err(_) => true
+        Ok(_) => false
+      },
+      true,
+    )
   }
 }

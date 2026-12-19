@@ -31,6 +31,8 @@ pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
 pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
 pub const RUNTIME_DECIMAL_H: &str = include_str!("../../../runtimes/c/decimal.h");
 pub const RUNTIME_DECIMAL_C: &str = include_str!("../../../runtimes/c/decimal.c");
+pub const RUNTIME_JSON_NUMBER_H: &str = include_str!("../../../runtimes/c/json_number.h");
+pub const RUNTIME_JSON_NUMBER_C: &str = include_str!("../../../runtimes/c/json_number.c");
 pub const RUNTIME_DISPLAY_H: &str = include_str!("../../../runtimes/c/display.h");
 pub const RUNTIME_MAP_H: &str = include_str!("../../../runtimes/c/map.h");
 pub const RUNTIME_DICT_H: &str = include_str!("../../../runtimes/c/dict.h");
@@ -443,6 +445,10 @@ impl<'a> Ctx<'a> {
             Ty::Int => "int64_t".to_string(),
             Ty::Fixed(kind) => c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "lt_json_number".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
             Ty::Text(kind) => c_text_type(*kind).to_string(),
@@ -564,6 +570,10 @@ impl<'a> Ctx<'a> {
             Ty::Int => "i".to_string(),
             Ty::Fixed(kind) => c_fixed_name(*kind),
             Ty::Decimal => "dec".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("dfx{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "jn".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
             Ty::Text(kind) => match kind {
@@ -872,6 +882,7 @@ impl<'a> Ctx<'a> {
             IrExpr::Int(_) => Ty::Int,
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
+            IrExpr::DecimalFixed { ty, .. } => ty.clone(),
             IrExpr::Str { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
@@ -893,6 +904,7 @@ impl<'a> Ctx<'a> {
 pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
+        IrExpr::DecimalFixed { ty, .. } => ty.clone(),
         IrExpr::ToStr { out, .. } => out.clone(),
         IrExpr::List { ty, .. }
         | IrExpr::DictLit { ty, .. }
@@ -947,6 +959,8 @@ impl<'a> Ctx<'a> {
             || domains.num
             || domains.json
             || lt_ir::prelude_is_referenced(self.program);
+        let has_json_number =
+            domains.json_number || domains.json || lt_ir::prelude_is_referenced(self.program);
         let mut runtime_header = RUNTIME_H.to_string();
         let mut extra_includes = String::new();
         if has_bytes {
@@ -954,6 +968,9 @@ impl<'a> Ctx<'a> {
         }
         if has_decimal {
             extra_includes.push_str("#include \"lt_decimal.h\"\n");
+        }
+        if has_json_number {
+            extra_includes.push_str("#include \"lt_json_number.h\"\n");
         }
         if !extra_includes.is_empty() {
             if let Some(index) = runtime_header.rfind("#endif") {
@@ -1051,6 +1068,16 @@ impl<'a> Ctx<'a> {
             files.push(EmittedFile {
                 path: PathBuf::from("lt_decimal.c"),
                 contents: RUNTIME_DECIMAL_C.to_string(),
+            });
+        }
+        if has_json_number {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.h"),
+                contents: RUNTIME_JSON_NUMBER_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.c"),
+                contents: RUNTIME_JSON_NUMBER_C.to_string(),
             });
         }
         for module in &self.program.modules {

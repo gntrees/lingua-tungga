@@ -1062,8 +1062,26 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
         items.push(item(keyword, 14, None));
     }
     for builtin_type in [
-        "Bool", "Int", "Decimal", "Str", "Ascii", "Utf8", "Utf16", "Utf32", "Bytes", "U8", "U16",
-        "U32", "U64", "U128", "I8", "I16", "I32", "I64", "I128",
+        "Bool",
+        "Int",
+        "Decimal",
+        "JsonNumber",
+        "Str",
+        "Ascii",
+        "Utf8",
+        "Utf16",
+        "Utf32",
+        "Bytes",
+        "U8",
+        "U16",
+        "U32",
+        "U64",
+        "U128",
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "I128",
     ] {
         items.push(item(builtin_type, 7, None));
     }

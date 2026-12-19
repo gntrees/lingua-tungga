@@ -1,219 +1,170 @@
 decimal_cases :: package {
-  export add :: () -> Result<Decimal, NumError> {
-    1.5 + 2.50
+  Money :: struct {
+    amount: Decimal<2>
   }
 
-  export exact_div :: () -> Result<Decimal, NumError> {
-    1 / 8.0
+  export add :: () -> Result<Decimal<2>, NumError> { 1.50 + 2.50 }
+  export sub :: () -> Result<Decimal<2>, NumError> { 5.00 - 1.25 }
+  export mul :: () -> Result<Decimal<3>, NumError> { 1.5 * 2.50 }
+  export div_ok :: () -> Result<Decimal<3>, NumError> { 1.000 / 8.000 }
+  export div_scale_overflow :: () -> Result<Decimal<2>, NumError> { 1.00 / 8.00 }
+  export div_nonterm :: () -> Result<Decimal<2>, NumError> { 1.00 / 3.00 }
+  export div_zero :: () -> Result<Decimal<2>, NumError> { 1.00 / 0.00 }
+  export rem_neg :: () -> Result<Decimal<2>, NumError> { -7.00 % 2.00 }
+  export rem_zero :: () -> Result<Decimal<2>, NumError> { 1.00 % 0.00 }
+  export neg_min :: (x: Decimal<0, I64>) -> Result<Decimal<0, I64>, NumError> {
+    decimal.neg(x)
+  }
+  export abs_val :: () -> Result<Decimal<2>, NumError> { decimal.abs(-1.25) }
+  export neg_op :: (x: Decimal<2>) -> Result<Decimal<2>, NumError> { -x }
+  export add_i64_overflow :: () -> Result<Decimal<2, I64>, NumError> {
+    92233720368547758.07 + 0.01
   }
 
-  export mixed :: () -> Result<Decimal, NumError> {
-    2 + 0.5
+  export round_even :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(2.5, Rounding.HalfEven)
+  }
+  export round_even_neg :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(-2.5, Rounding.HalfEven)
+  }
+  export round_up_neg :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(-2.5, Rounding.HalfUp)
+  }
+  export round_trunc_neg :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(-2.9, Rounding.Trunc)
+  }
+  export round_floor_neg :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(-2.1, Rounding.Floor)
+  }
+  export round_ceil_neg :: () -> Result<Decimal<0>, NumError> {
+    decimal.round(-2.9, Rounding.Ceil)
+  }
+  export add_round :: () -> Result<Decimal<1>, NumError> {
+    decimal.add_round(1.25, 1.25, Rounding.HalfUp)
+  }
+  export sub_round :: () -> Result<Decimal<1>, NumError> {
+    decimal.sub_round(5.55, 1.25, Rounding.Trunc)
+  }
+  export mul_round :: () -> Result<Decimal<1>, NumError> {
+    decimal.mul_round(1.50, 2.0, Rounding.HalfEven)
+  }
+  export div_round :: () -> Result<Decimal<2>, NumError> {
+    decimal.div_round(1.00, 3.00, Rounding.HalfEven)
   }
 
-  export round_half_even :: () -> Result<Decimal, NumError> {
-    decimal.round(1.239, 2, Rounding.HalfEven)
+  export from_i64 :: () -> Result<Decimal<2>, NumError> { decimal.from_I64(-5) }
+  export from_u64 :: () -> Result<Decimal<2>, NumError> { decimal.from_U64(42) }
+  export from_u8 :: () -> Result<Decimal<1>, NumError> { decimal.from_U8(7) }
+  export from_i64_overflow :: () -> Result<Decimal<2, I64>, NumError> {
+    decimal.from_I64(-9223372036854775808)
   }
 
-  export round_neg_even :: () -> Result<Decimal, NumError> {
-    decimal.round(-2.5, 0, Rounding.HalfEven)
+  export parse_two :: (s: Utf8) -> Option<Decimal<2>> { utf8.parse_decimal(s) }
+  export parse_zero :: (s: Utf8) -> Option<Decimal<0>> { utf8.parse_decimal(s) }
+  export json_to_dec :: (s: Utf8) -> Option<Decimal<2>> {
+    match json.number(s) {
+      Some(n) => n.to_decimal()
+      None => None
+    }
   }
-
-  export round_neg_up :: () -> Result<Decimal, NumError> {
-    decimal.round(-2.5, 0, Rounding.HalfUp)
-  }
-
-  export overflow_int :: () -> Result<Int, NumError> {
-    int.add(9223372036854775807, 1)
-  }
-
-  export div_zero_int :: () -> Result<Int, NumError> {
-    1 / 0
-  }
-
-  export nonterm :: () -> Result<Decimal, NumError> {
-    1.0 / 3.0
-  }
-
-  export overflow_before_div_zero :: () -> Result<Decimal, NumError> {
-    int.add(9223372036854775807, 1)? + (1.0 / 0.0)
-  }
-
-  export add_round_plain_before_result :: () -> Result<Decimal, NumError> {
-    decimal.add_round(int.add(9223372036854775807, 1)?, 1.0 / 0.0, 2, Rounding.HalfEven)
-  }
-
-  export round_value_before_scale :: () -> Result<Decimal, NumError> {
-    decimal.round(int.add(9223372036854775807, 1)?, int.div(1, 0)?, Rounding.HalfEven)
-  }
-
-  export choose_a :: (c: Bool) -> Decimal {
-    if c { 1 } else { 2.5 }
-  }
-
-  export choose_b :: (c: Bool) -> Decimal {
-    if c { 2.5 } else { 1 }
-  }
-
-  export choose_c :: (c: Bool) -> Decimal {
-    if c { 1 } else { 2 }
-  }
-
-  export match_width :: (r: Result<Int, NumError>) -> Decimal {
-    match r {
-      Ok(v) => v
-      Err(_) => 2.5
+  export json_via_decimal :: (s: Utf8) -> Option<Decimal<2>> {
+    match json.number(s) {
+      Some(n) => decimal.from_json_number(n)
+      None => None
     }
   }
 
-  export match_expected :: (o: Option<Int>) -> Decimal {
-    match o {
-      Some(v) => v
-      None => 0
-    }
+  export display_dec :: () -> Utf8 { `${1.50}` }
+  export display_zero_scale :: () -> Utf8 {
+    zero: Decimal<0> :: 5.0
+    `${zero}`
   }
-
-  export div_round_overflow :: () -> Result<Decimal, NumError> {
-    a :: option.unwrap_or(str.parse_decimal("79228162514264337593543950336"), 0.0)
-    b :: option.unwrap_or(
-      str.parse_decimal("1701411834604692.31731687303715884105727"),
-      0.0
-    )
-    decimal.div_round(a, b, 28, Rounding.Trunc)
-  }
-
-  export min_dec :: () -> Decimal {
-    -17014118346046923173168730371588410572.8
-  }
-
-  export mixed_list :: () -> List<Decimal> {
-    xs :: [1, 2.5]
-    xs
-  }
-
-  export mixed_dict :: () -> Decimal {
-    d :: ["a": 1, "b": 2.5]
-    option.unwrap_or(d.get("b"), 0.0)
-  }
-
-  export display_dec :: () -> Str {
-    `${1.50}`
-  }
-
-  export parsed :: (s: Str) -> Option<Decimal> {
-    str.parse_decimal(s)
-  }
-
-  export json_round :: (s: Str) -> Str {
-    match json.parse(s) {
-      Ok(v) => json.stringify(v)
-      Err(e) => e
-    }
-  }
+  export display_struct :: () -> Utf8 { `${Money(amount: 1.50)}` }
+  export compare_same :: () -> Bool { 1.50 < 2.50 }
+  export equal_same :: () -> Bool { 1.50 == 1.50 }
 
   decimal_arithmetic :: test {
-    expect.eq(add(), 4.0)
-    expect.eq(exact_div(), 0.125)
-    expect.eq(mixed(), 2.5)
-    expect.eq(round_half_even(), 1.24)
-    expect.eq(round_neg_even(), -2.0)
-    expect.eq(round_neg_up(), -3.0)
+    expect.eq(add(), Ok(4.00))
+    expect.eq(sub(), Ok(3.75))
+    expect.eq(mul(), Ok(3.750))
+    expect.eq(div_ok(), Ok(0.125))
+    expect.eq(rem_neg(), Ok(-1.00))
+    expect.eq(abs_val(), Ok(1.25))
+    expect.eq(neg_op(2.50), Ok(-2.50))
   }
 
   checked_errors :: test {
-    match overflow_int() {
-      Ok(_) => expect.true(false)
-      Err(NumError.Overflow) => expect.true(true)
-      Err(_) => expect.true(false)
+    match div_scale_overflow() {
+      Err(NumError.ScaleOverflow) => expect.true(true)
+      _ => expect.true(false)
     }
-    match div_zero_int() {
-      Ok(_) => expect.true(false)
-      Err(NumError.DivisionByZero) => expect.true(true)
-      Err(_) => expect.true(false)
-    }
-    match nonterm() {
-      Ok(_) => expect.true(false)
+    match div_nonterm() {
       Err(NumError.NonTerminating) => expect.true(true)
-      Err(_) => expect.true(false)
+      _ => expect.true(false)
+    }
+    match div_zero() {
+      Err(NumError.DivisionByZero) => expect.true(true)
+      _ => expect.true(false)
+    }
+    match rem_zero() {
+      Err(NumError.DivisionByZero) => expect.true(true)
+      _ => expect.true(false)
+    }
+    match neg_min(-9223372036854775808.0) {
+      Err(NumError.Overflow) => expect.true(true)
+      _ => expect.true(false)
+    }
+    match add_i64_overflow() {
+      Err(NumError.Overflow) => expect.true(true)
+      _ => expect.true(false)
     }
   }
 
-  numeric_ordering_and_evaluation_order :: test {
-    match overflow_before_div_zero() {
-      Ok(_) => expect.true(false)
-      Err(NumError.Overflow) => expect.true(true)
-      Err(_) => expect.true(false)
-    }
-    match add_round_plain_before_result() {
-      Ok(_) => expect.true(false)
-      Err(NumError.Overflow) => expect.true(true)
-      Err(_) => expect.true(false)
-    }
-    match round_value_before_scale() {
-      Ok(_) => expect.true(false)
-      Err(NumError.Overflow) => expect.true(true)
-      Err(_) => expect.true(false)
-    }
-    expect.eq(ord.cmp(2, 10.5), Ordering.Less)
-    expect.eq(ord.cmp(2.5, 10), Ordering.Less)
-    expect.eq(ord.cmp(10, 2.5), Ordering.Greater)
-    expect.eq(ord.cmp(2, 2.0), Ordering.Equal)
+  rounding :: test {
+    expect.eq(round_even(), Ok(2.0))
+    expect.eq(round_even_neg(), Ok(-2.0))
+    expect.eq(round_up_neg(), Ok(-3.0))
+    expect.eq(round_trunc_neg(), Ok(-2.0))
+    expect.eq(round_floor_neg(), Ok(-3.0))
+    expect.eq(round_ceil_neg(), Ok(-2.0))
+    expect.eq(add_round(), Ok(2.5))
+    expect.eq(sub_round(), Ok(4.3))
+    expect.eq(mul_round(), Ok(3.0))
+    expect.eq(div_round(), Ok(0.33))
   }
 
-  branch_widening_display_and_i128_minimum :: test {
-    expect.eq(choose_a(true), 1.0)
-    expect.eq(choose_a(false), 2.5)
-    expect.eq(choose_b(true), 2.5)
-    expect.eq(choose_b(false), 1.0)
-    expect.eq(choose_c(false), 2.0)
-    xs :: mixed_list()
-    expect.eq(xs.get(0), Some(1.0))
-    expect.eq(xs.get(1), Some(2.5))
-    expect.eq(mixed_dict(), 2.5)
-    expect.eq(display.to_string(1.50), "1.50")
+  conversions_and_parsing :: test {
+    expect.eq(from_i64(), Ok(-5.00))
+    expect.eq(from_u64(), Ok(42.00))
+    expect.eq(from_u8(), Ok(7.0))
+    match from_i64_overflow() {
+      Err(NumError.Overflow) => expect.true(true)
+      _ => expect.true(false)
+    }
+    expect.eq(parse_two("1.5"), Some(1.50))
+    expect.eq(parse_two("+1.500"), Some(1.50))
+    expect.eq(parse_two("1.5e1"), Some(15.00))
+    expect.eq(parse_two("1.555"), None)
+    expect.eq(parse_two("1_0.0"), None)
+    expect.eq(parse_two("1e999"), None)
+    expect.eq(parse_zero("1.0"), Some(1.0))
+    expect.eq(parse_zero("1.5"), None)
+    expect.eq(json_to_dec("1.50"), Some(1.50))
+    expect.eq(json_to_dec("1e2"), Some(100.00))
+    expect.eq(json_to_dec("1.555"), None)
+    expect.eq(json_via_decimal("1.50"), Some(1.50))
+    expect.eq(json.number("+1.5"), None)
+    expect.eq(json.number("01"), None)
+    expect.eq(option.is_some(json.number("-0")), true)
+  }
+
+  display_and_ordering :: test {
     expect.eq(display_dec(), "1.50")
-    expect.eq(
-      display.to_string(min_dec()),
-      "-17014118346046923173168730371588410572.8"
-    )
-  }
-
-  match_and_expect_widening :: test {
-    expect.eq(match_width(Ok(1)), 1.0)
-    expect.eq(match_width(Err(NumError.Overflow)), 2.5)
-    expect.eq(match_expected(Some(3)), 3.0)
-    expect.eq(match_expected(None), 0.0)
-    four: Int :: 4
-    typed: Decimal :: match Some(four) {
-      Some(v) => v
-      None => 0
-    }
-    expect.eq(typed, 4.0)
-    expect.eq(1.0 + 2.0, 3)
-    expect.eq(3, 1.0 + 2.0)
-    expect.eq(1, 2.0 - 1.0)
-    expect.eq(1, 1.0)
-    expect.not_equal(1.0 + 2.0, 4)
-    x :: 1.0 + 2.0
-    expect.eq(x, 3)
-    expect.eq(3, x)
-  }
-
-  decimal_div_round_overflow :: test {
-    match div_round_overflow() {
-      Ok(_) => expect.true(false)
-      Err(NumError.Overflow) => expect.true(true)
-      Err(_) => expect.true(false)
-    }
-  }
-
-  parse_and_json :: test {
-    match parsed("1.50") {
-      Some(d) => expect.eq(d, 1.5)
-      None => expect.true(false)
-    }
-    expect.eq(json_round("1.50"), "1.50")
-    expect.eq(json_round("1e3"), "1000e0")
-    expect.eq(json_round("100000000000000000000"), "100000000000000000000e0")
+    expect.eq(display_zero_scale(), "5")
+    expect.eq(display_struct(), "Money(amount: 1.50)")
+    expect.eq(compare_same(), true)
+    expect.eq(equal_same(), true)
+    expect.eq(ord.cmp(1.50, 1.50), Ordering.Equal)
+    expect.eq(ord.cmp(1.50, 2.50), Ordering.Less)
   }
 }

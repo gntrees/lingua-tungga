@@ -1072,6 +1072,7 @@ impl<'a> Parser<'a> {
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
+                decimal_args: Vec::new(),
                 array_dims: Vec::new(),
                 optional: false,
                 ret,
@@ -1086,7 +1087,29 @@ impl<'a> Parser<'a> {
         }
 
         let mut args = Vec::new();
-        if self.eat(&TokenKind::Lt).is_some() {
+        let mut decimal_args = Vec::new();
+        if path == ["Decimal"] && self.eat(&TokenKind::Lt).is_some() {
+            let scale = self.peek().clone();
+            if !matches!(scale.kind, TokenKind::Int) {
+                self.error_here("Decimal scale must be a decimal integer literal");
+            } else {
+                self.bump();
+                decimal_args.push(scale.span.text(self.src).replace('_', ""));
+            }
+            if self.eat(&TokenKind::Comma).is_some() {
+                let width = self.peek().clone();
+                match &width.kind {
+                    TokenKind::Ident(name) => {
+                        self.bump();
+                        decimal_args.push(name.clone());
+                    }
+                    _ => self.error_here("Decimal width must be `I64` or `I128`"),
+                }
+            } else if self.at(&TokenKind::Gt) || self.at(&TokenKind::Shr) {
+                // Sugar `Decimal<S>`: width defaults to I128 in the checker.
+            }
+            self.expect_gt("to close Decimal arguments")?;
+        } else if self.eat(&TokenKind::Lt).is_some() {
             loop {
                 args.push(self.parse_type()?);
                 if self.eat(&TokenKind::Comma).is_none() {
@@ -1135,6 +1158,7 @@ impl<'a> Parser<'a> {
         Some(Type {
             path,
             args,
+            decimal_args,
             array_dims,
             optional,
             ret: None,

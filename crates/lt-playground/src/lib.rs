@@ -756,6 +756,7 @@ fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
+        | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
@@ -917,6 +918,7 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
+        | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }

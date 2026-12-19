@@ -1,5 +1,5 @@
 nested_match_case :: package {
-  export api unwrap_nested :: (x: Option<Option<Int>>) -> Int {
+  export api unwrap_nested :: (x: Option<Option<I64>>) -> I64 {
     match x {
       Some(Some(n)) => n
       Some(None) => 0
@@ -7,7 +7,7 @@ nested_match_case :: package {
     }
   }
 
-  export api kind :: (text: Str) -> Str {
+  export api kind :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(Value.Int(n)) => `int ${n}`
       Ok(Value.Str(s)) => `str ${s}`

@@ -178,7 +178,6 @@ pub fn builtin_enum(name: &str) -> Option<&'static [(&'static str, usize)]> {
             ("Overflow", 0),
             ("ScaleOverflow", 0),
             ("NonTerminating", 0),
-            ("InvalidScale", 0),
         ]),
         "Rounding" => Some(&[
             ("HalfEven", 0),

@@ -1216,7 +1216,11 @@ fn type_text(ty: &Type) -> String {
         format!("({})", args.join(", "))
     } else {
         let mut out = ty.path.join(".");
-        if !ty.args.is_empty() {
+        if !ty.decimal_args.is_empty() {
+            out.push('<');
+            out.push_str(&ty.decimal_args.join(", "));
+            out.push('>');
+        } else if !ty.args.is_empty() {
             let args: Vec<String> = ty.args.iter().map(type_text).collect();
             out.push('<');
             out.push_str(&args.join(", "));

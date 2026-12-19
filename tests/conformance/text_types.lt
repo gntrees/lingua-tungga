@@ -134,8 +134,10 @@ text_types :: package {
     expect.eq(" 42 ".parse_int(), Some(42))
     expect.eq("nope".parse_int(), None)
     expect.eq(utf8.parse_int(" -7 "), Some(-7))
-    expect.eq("1.50".parse_decimal(), Some(1.50))
-    expect.eq(utf8.parse_decimal("0.25"), Some(0.25))
+    parsed_one: Option<Decimal<2>> :: "1.50".parse_decimal()
+    parsed_two: Option<Decimal<2>> :: utf8.parse_decimal("0.25")
+    expect.eq(parsed_one, Some(1.50))
+    expect.eq(parsed_two, Some(0.25))
     expect.eq(
       `
   a

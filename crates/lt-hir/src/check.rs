@@ -11,9 +11,9 @@ use crate::program::{
     StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
-    contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal,
-    parse_endian_helper, parse_signed_decimal_literal, substitute, FixedInt, Refs, Subst, TextType,
-    Ty, TypeName, TypeTable,
+    contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
+    parse_endian_helper, parse_signed_decimal_literal, substitute, DecimalWidth, FixedInt, Refs,
+    Subst, TextType, Ty, TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -244,6 +244,8 @@ impl ApiCheck<'_, '_> {
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Decimal
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
             | Ty::Bool
             | Ty::Str
             | Ty::Text(_)
@@ -472,7 +474,15 @@ fn check_type_name(
     if !is_prelude
         && matches!(
             name,
-            "Bytes" | "Decimal" | "NumError" | "Rounding" | "Ascii" | "Utf8" | "Utf16" | "Utf32"
+            "Bytes"
+                | "Decimal"
+                | "JsonNumber"
+                | "NumError"
+                | "Rounding"
+                | "Ascii"
+                | "Utf8"
+                | "Utf16"
+                | "Utf32"
         )
         && (kind == "struct" || kind == "enum")
     {
@@ -504,7 +514,15 @@ fn check_reserved_generics(
     for generic in generics {
         if matches!(
             generic.as_str(),
-            "Bytes" | "Decimal" | "NumError" | "Rounding" | "Ascii" | "Utf8" | "Utf16" | "Utf32"
+            "Bytes"
+                | "Decimal"
+                | "JsonNumber"
+                | "NumError"
+                | "Rounding"
+                | "Ascii"
+                | "Utf8"
+                | "Utf16"
+                | "Utf32"
         ) {
             diag(
                 diagnostics,
@@ -1224,6 +1242,55 @@ fn resolve_type(
 
     let base = if qualifier.is_none() && generics.iter().any(|generic| generic == &name) {
         Ty::Generic(name)
+    } else if qualifier.is_none() && name == "Decimal" && !ty.decimal_args.is_empty() {
+        let mut ok = true;
+        if ty.decimal_args.len() > 2 {
+            diag(
+                diagnostics,
+                source,
+                ty.span,
+                "`Decimal<S, W>` takes one scale and an optional width".to_string(),
+            );
+            ok = false;
+        }
+        let scale = ty
+            .decimal_args
+            .first()
+            .and_then(|raw| raw.parse::<u32>().ok());
+        let scale = match scale {
+            Some(value) if value <= 28 => value as u8,
+            _ => {
+                diag(
+                    diagnostics,
+                    source,
+                    ty.span,
+                    "`Decimal<S, W>` scale must be an integer in 0..=28".to_string(),
+                );
+                ok = false;
+                0
+            }
+        };
+        let width = match ty.decimal_args.get(1).map(String::as_str) {
+            None => DecimalWidth::I128,
+            Some(raw) => match DecimalWidth::from_name(raw) {
+                Some(width) => width,
+                None => {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "`Decimal<S, W>` coefficient width must be `I64` or `I128`".to_string(),
+                    );
+                    ok = false;
+                    DecimalWidth::I128
+                }
+            },
+        };
+        if ok {
+            Ty::decimal_fixed(scale, width)
+        } else {
+            Ty::Error
+        }
     } else if let Some(primitive) = primitive_type(&name) {
         primitive
     } else if qualifier.is_none() && builtin_arity(&name).is_some() {
@@ -1328,6 +1395,7 @@ fn primitive_type(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
         "Decimal" => Some(Ty::Decimal),
+        "JsonNumber" => Some(Ty::JsonNumber),
         "Bool" => Some(Ty::Bool),
         "Str" => Some(Ty::Str),
         "Bytes" => Some(Ty::Bytes),
@@ -2365,7 +2433,7 @@ fn is_decimal_literal_expr(expr: &ast::Expr) -> bool {
 
 fn needs_context(expr: &ast::Expr) -> bool {
     match expr {
-        ast::Expr::Int { .. } => true,
+        ast::Expr::Int { .. } | ast::Expr::Decimal { .. } => true,
         ast::Expr::Unary { value, .. } => needs_context(value),
         ast::Expr::Binary { lhs, rhs, .. } => needs_context(lhs) && needs_context(rhs),
         ast::Expr::List { items, .. } => items.iter().any(needs_context),
@@ -2507,11 +2575,14 @@ impl<'a> Checker<'a> {
         if base.is_error() {
             return None;
         }
-        if !matches!(base, Ty::Int | Ty::Fixed(_) | Ty::Decimal) {
+        if !matches!(
+            base,
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::DecimalFixed { .. }
+        ) {
             self.diag(
                 span,
                 format!(
-                    "{context} needs `Int`, `Decimal`, or a fixed-width integer, found `{base}`"
+                    "{context} needs `Int`, `Decimal`, `Decimal<S, W>`, or a fixed-width integer, found `{base}`"
                 ),
             );
             return None;
@@ -2573,6 +2644,72 @@ impl<'a> Checker<'a> {
         Ty::Int
     }
 
+    fn decimal_expected_target(&self, expected: Option<&Ty>) -> Option<Ty> {
+        let mut current = expected?.clone();
+        loop {
+            match self.resolve_deep(&current) {
+                Ty::Result(ok, err) => {
+                    let err = self.resolve_deep(&err);
+                    if matches!(err, Ty::Error) || err == self.num_error_ty() {
+                        current = *ok;
+                    } else {
+                        return None;
+                    }
+                }
+                Ty::DecimalFixed { .. } | Ty::Decimal => return Some(self.resolve_deep(&current)),
+                _ => return None,
+            }
+        }
+    }
+
+    fn option_decimal_fixed_target(&self, expected: Option<&Ty>) -> Option<(u8, DecimalWidth)> {
+        let mut current = expected?.clone();
+        loop {
+            match self.resolve_deep(&current) {
+                Ty::Option(inner) => current = *inner,
+                Ty::DecimalFixed { scale, width } => return Some((scale, width)),
+                _ => return None,
+            }
+        }
+    }
+
+    fn fixed_decimal_target(&self, expected: Option<&Ty>) -> Option<(u8, DecimalWidth)> {
+        match self.decimal_expected_target(expected) {
+            Some(Ty::DecimalFixed { scale, width }) => Some((scale, width)),
+            _ => None,
+        }
+    }
+
+    fn check_decimal_literal(
+        &mut self,
+        raw: &str,
+        negative: bool,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
+        match self.decimal_expected_target(expected) {
+            Some(Ty::DecimalFixed { scale, width }) => {
+                if let Err(message) = parse_decimal_literal_for(raw, negative, scale, width) {
+                    self.diag(span, message);
+                }
+                Ty::DecimalFixed { scale, width }
+            }
+            Some(Ty::Decimal) => {
+                if let Err(message) = parse_signed_decimal_literal(raw, negative) {
+                    self.diag(span, message);
+                }
+                Ty::Decimal
+            }
+            _ => match parse_signed_decimal_literal(raw, negative) {
+                Ok(literal) => Ty::decimal_fixed(literal.scale, DecimalWidth::I128),
+                Err(message) => {
+                    self.diag(span, message);
+                    Ty::decimal_fixed(0, DecimalWidth::I128)
+                }
+            },
+        }
+    }
+
     fn is_int_literal_expr(expr: &ast::Expr) -> bool {
         matches!(expr, ast::Expr::Int { .. })
             || matches!(
@@ -2585,6 +2722,10 @@ impl<'a> Checker<'a> {
             )
     }
 
+    fn is_numeric_literal_expr(expr: &ast::Expr) -> bool {
+        Self::is_int_literal_expr(expr) || is_decimal_literal_expr(expr)
+    }
+
     /// Check two operands, letting a bare integer literal take its type from
     /// the other operand instead of falling back to the default `I64`.
     fn check_pair_expr(
@@ -2593,8 +2734,8 @@ impl<'a> Checker<'a> {
         rhs: &ast::Expr,
         expected: Option<&Ty>,
     ) -> (Ty, Ty) {
-        let l_lit = Self::is_int_literal_expr(lhs);
-        let r_lit = Self::is_int_literal_expr(rhs);
+        let l_lit = Self::is_numeric_literal_expr(lhs);
+        let r_lit = Self::is_numeric_literal_expr(rhs);
         if l_lit && r_lit {
             let expected = expected.cloned();
             let left = self.check_expr(lhs, expected.as_ref());
@@ -2656,6 +2797,7 @@ impl<'a> Checker<'a> {
             }
             (Ty::Int, Ty::Int)
             | (Ty::Decimal, Ty::Decimal)
+            | (Ty::JsonNumber, Ty::JsonNumber)
             | (Ty::Bool, Ty::Bool)
             | (Ty::Str, Ty::Str)
             | (Ty::Bytes, Ty::Bytes)
@@ -2663,6 +2805,16 @@ impl<'a> Checker<'a> {
             (Ty::Text(a), Ty::Text(b)) => a == b,
             (Ty::Str, Ty::Text(TextType::Utf8)) | (Ty::Text(TextType::Utf8), Ty::Str) => true,
             (Ty::Fixed(a), Ty::Fixed(b)) => a == b,
+            (
+                Ty::DecimalFixed {
+                    scale: sa,
+                    width: wa,
+                },
+                Ty::DecimalFixed {
+                    scale: sb,
+                    width: wb,
+                },
+            ) => sa == sb && wa == wb,
             (Ty::Generic(a), Ty::Generic(b)) => a == b,
             (Ty::List(a), Ty::List(b))
             | (Ty::Set(a), Ty::Set(b))
@@ -3343,10 +3495,7 @@ impl<'a> Checker<'a> {
         match expr {
             ast::Expr::Int { raw, span } => self.check_int_literal(raw, false, *span, expected),
             ast::Expr::Decimal { raw, span } => {
-                if let Err(message) = parse_decimal_literal(raw) {
-                    self.diag(*span, message);
-                }
-                Ty::Decimal
+                self.check_decimal_literal(raw, false, *span, expected)
             }
             ast::Expr::Str { value, span } => {
                 let expected_str =
@@ -3533,16 +3682,6 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        if items.iter().any(is_decimal_literal_expr) {
-            for item in items {
-                let item_ty = self.check_expr(item, Some(&Ty::Decimal));
-                let resolved = self.resolve_deep(&item_ty);
-                if !matches!(resolved, Ty::Decimal | Ty::Int | Ty::Error) {
-                    self.expect(item.span(), &Ty::Decimal, &item_ty, " in this list element");
-                }
-            }
-            return Ty::list(Ty::Decimal);
-        }
         let mut element = self.check_expr(&items[0], None);
         for item in &items[1..] {
             let item_ty = self.check_expr(item, Some(&element));
@@ -3590,19 +3729,6 @@ impl<'a> Checker<'a> {
         for (key, _) in entries {
             let key_ty = self.check_expr(key, Some(&Ty::Str));
             self.expect(key.span(), &Ty::Str, &key_ty, " as a dict key");
-        }
-        if entries
-            .iter()
-            .any(|(_, item)| is_decimal_literal_expr(item))
-        {
-            for (_, item) in entries {
-                let item_ty = self.check_expr(item, Some(&Ty::Decimal));
-                let resolved = self.resolve_deep(&item_ty);
-                if !matches!(resolved, Ty::Decimal | Ty::Int | Ty::Error) {
-                    self.expect(item.span(), &Ty::Decimal, &item_ty, " in this dict value");
-                }
-            }
-            return Ty::dict(Ty::Decimal);
         }
         let mut value = self.check_expr(&entries[0].1, None);
         for (_, entry) in &entries[1..] {
@@ -3660,8 +3786,16 @@ impl<'a> Checker<'a> {
         let operand_hint = expected.and_then(|ty| {
             let resolved = self.resolve_deep(ty);
             match resolved {
-                Ty::Result(ok, _) => Some(*ok),
+                Ty::Result(ok, _) => {
+                    let ok = self.resolve_deep(&ok);
+                    if matches!(op, BinOp::Mul) && matches!(ok, Ty::DecimalFixed { .. }) {
+                        None
+                    } else {
+                        Some(ok)
+                    }
+                }
                 Ty::Fixed(_) | Ty::Int | Ty::Decimal => Some(resolved),
+                Ty::DecimalFixed { .. } if !matches!(op, BinOp::Mul) => Some(resolved),
                 _ => None,
             }
         });
@@ -3699,6 +3833,62 @@ impl<'a> Checker<'a> {
                         }
                     }
                     (Ty::Fixed(_), _) | (_, Ty::Fixed(_)) => {
+                        let left_name = self.display_ty(&left);
+                        let right_name = self.display_ty(&right);
+                        self.diag(
+                            span,
+                            format!(
+                                "no implicit conversion between `{left_name}` and `{right_name}`; convert explicitly"
+                            ),
+                        );
+                        Ty::Error
+                    }
+                    (
+                        Ty::DecimalFixed {
+                            scale: ls,
+                            width: lw,
+                        },
+                        Ty::DecimalFixed {
+                            scale: rs,
+                            width: rw,
+                        },
+                    ) => {
+                        if lw != rw {
+                            self.diag(
+                                span,
+                                format!(
+                                    "arithmetic needs both sides to have the same Decimal width, found `{}` and `{}`",
+                                    lw.name(),
+                                    rw.name()
+                                ),
+                            );
+                            return Ty::Error;
+                        }
+                        let width = *lw;
+                        if matches!(op, BinOp::Mul) {
+                            let scale = *ls as u16 + *rs as u16;
+                            if scale > 28 {
+                                self.diag(
+                                    span,
+                                    "Decimal multiplication scale exceeds 28".to_string(),
+                                );
+                                return Ty::Error;
+                            }
+                            Ty::result(Ty::decimal_fixed(scale as u8, width), error)
+                        } else if *ls != *rs {
+                            self.diag(
+                                span,
+                                format!(
+                                    "arithmetic needs both sides to have the same Decimal scale, found `{}` and `{}`",
+                                    ls, rs
+                                ),
+                            );
+                            Ty::Error
+                        } else {
+                            Ty::result(Ty::decimal_fixed(*ls, width), error)
+                        }
+                    }
+                    (Ty::DecimalFixed { .. }, _) | (_, Ty::DecimalFixed { .. }) => {
                         let left_name = self.display_ty(&left);
                         let right_name = self.display_ty(&right);
                         self.diag(
@@ -3838,10 +4028,24 @@ impl<'a> Checker<'a> {
                 }
                 let comparable = matches!(
                     left,
-                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Text(_) | Ty::Bytes
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::Bytes
                 ) && matches!(
                     right,
-                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Text(_) | Ty::Bytes
+                    Ty::Int
+                        | Ty::Fixed(_)
+                        | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
+                        | Ty::Str
+                        | Ty::Text(_)
+                        | Ty::Bytes
                 );
                 let numeric_mix = matches!(
                     (&left, &right),
@@ -3902,11 +4106,9 @@ impl<'a> Checker<'a> {
                     raw,
                     span: lit_span,
                 } => {
-                    if let Err(message) = parse_signed_decimal_literal(raw, true) {
-                        self.diag(*lit_span, message);
-                    }
-                    self.record_type(value, &Ty::Decimal);
-                    return Ty::Decimal;
+                    let target = self.check_decimal_literal(raw, true, *lit_span, expected);
+                    self.record_type(value, &target);
+                    return target;
                 }
                 _ => {}
             }
@@ -3944,6 +4146,9 @@ impl<'a> Checker<'a> {
                     Ty::Int => Ty::result(Ty::Int, error),
                     Ty::Fixed(kind) => Ty::result(Ty::Fixed(kind), error),
                     Ty::Decimal => Ty::result(Ty::Decimal, error),
+                    Ty::DecimalFixed { scale, width } => {
+                        Ty::result(Ty::decimal_fixed(scale, width), error)
+                    }
                     _ => Ty::Error,
                 }
             }
@@ -4056,7 +4261,11 @@ impl<'a> Checker<'a> {
     }
 
     fn check_try(&mut self, value: &ast::Expr, span: Span) -> Ty {
-        let inner = self.check_expr(value, None);
+        let ret_expected = match self.resolve_deep(&self.ret.clone()) {
+            Ty::Option(_) | Ty::Result(_, _) => Some(self.resolve_deep(&self.ret.clone())),
+            _ => None,
+        };
+        let inner = self.check_expr(value, ret_expected.as_ref());
         match self.resolve_deep(&inner) {
             Ty::Option(inner_ty) => {
                 let ret = self.resolve_deep(&self.ret.clone());
@@ -5142,6 +5351,8 @@ impl<'a> Checker<'a> {
                                 Ty::Int
                                     | Ty::Fixed(_)
                                     | Ty::Decimal
+                                    | Ty::DecimalFixed { .. }
+                                    | Ty::JsonNumber
                                     | Ty::Str
                                     | Ty::Text(_)
                                     | Ty::Bytes
@@ -5150,6 +5361,8 @@ impl<'a> Checker<'a> {
                                 Ty::Int
                                     | Ty::Fixed(_)
                                     | Ty::Decimal
+                                    | Ty::DecimalFixed { .. }
+                                    | Ty::JsonNumber
                                     | Ty::Str
                                     | Ty::Text(_)
                                     | Ty::Bytes
@@ -5172,10 +5385,12 @@ impl<'a> Checker<'a> {
                         "display" => return self.call_display(name, args, span, expected),
                         "str" | "utf8" | "list" | "map" | "dict" | "set" | "array" | "option"
                         | "result" => {
-                            return self.call_builtin_namespace(owner, name, args, span);
+                            return self.call_builtin_namespace(owner, name, args, span, expected);
                         }
-                        "bytes" => return self.call_bytes_namespace(name, args, span),
-                        "decimal" => return self.call_decimal_namespace(name, args, span),
+                        "bytes" => return self.call_bytes_namespace(name, args, span, expected),
+                        "decimal" => {
+                            return self.call_decimal_namespace(name, args, span, expected)
+                        }
                         "json" => {
                             let Some(items) = self.positional(args, span, name) else {
                                 return Ty::Error;
@@ -5197,14 +5412,15 @@ impl<'a> Checker<'a> {
                                         self.diag(span, "`json.parse` expects 1 argument");
                                         return Ty::Error;
                                     }
-                                    let arg = self.check_expr(items[0], Some(&Ty::Str));
+                                    let arg =
+                                        self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
                                     self.expect(
                                         items[0].span(),
-                                        &Ty::Str,
+                                        &Ty::Text(TextType::Utf8),
                                         &arg,
                                         " in `json.parse`",
                                     );
-                                    return Ty::result(value_ty, Ty::Str);
+                                    return Ty::result(value_ty, Ty::Text(TextType::Utf8));
                                 }
                                 "pretty" => {
                                     if items.len() != 2 {
@@ -5218,14 +5434,15 @@ impl<'a> Checker<'a> {
                                         &arg,
                                         " in `json.pretty`",
                                     );
-                                    let indent = self.check_expr(items[1], Some(&Ty::Int));
+                                    let indent_ty = Ty::Fixed(FixedInt::U64);
+                                    let indent = self.check_expr(items[1], Some(&indent_ty));
                                     self.expect(
                                         items[1].span(),
-                                        &Ty::Int,
+                                        &indent_ty,
                                         &indent,
                                         " in `json.pretty`",
                                     );
-                                    return Ty::Str;
+                                    return Ty::Text(TextType::Utf8);
                                 }
                                 "stringify" => {
                                     if items.len() != 1 {
@@ -5239,7 +5456,22 @@ impl<'a> Checker<'a> {
                                         &arg,
                                         " in `json.stringify`",
                                     );
-                                    return Ty::Str;
+                                    return Ty::Text(TextType::Utf8);
+                                }
+                                "number" => {
+                                    if items.len() != 1 {
+                                        self.diag(span, "`json.number` expects 1 argument");
+                                        return Ty::Error;
+                                    }
+                                    let arg =
+                                        self.check_expr(items[0], Some(&Ty::Text(TextType::Utf8)));
+                                    self.expect(
+                                        items[0].span(),
+                                        &Ty::Text(TextType::Utf8),
+                                        &arg,
+                                        " in `json.number`",
+                                    );
+                                    return Ty::option(Ty::JsonNumber);
                                 }
                                 _ => {
                                     self.diag(span, format!("`json` has no function `{name}`"));
@@ -5875,7 +6107,7 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
 
-        self.builtin_method(&receiver_ty, name, args, span)
+        self.builtin_method(&receiver_ty, name, args, span, expected)
     }
 
     fn require_value(&mut self, span: Span, ty: &Ty) {
@@ -6131,6 +6363,7 @@ impl<'a> Checker<'a> {
         name: &str,
         args: &ast::Args,
         span: Span,
+        expected: Option<&Ty>,
     ) -> Ty {
         let context = format!("{owner}.{name}");
         let Some(items) = self.positional(args, span, &context) else {
@@ -6199,7 +6432,7 @@ impl<'a> Checker<'a> {
         } else {
             ast::Args::Positional(rest)
         };
-        self.builtin_method(&receiver_ty, name, &rest_args, span)
+        self.builtin_method(&receiver_ty, name, &rest_args, span, expected)
     }
 
     fn call_eq_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
@@ -6308,7 +6541,13 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn call_decimal_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn call_decimal_namespace(
+        &mut self,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let Some(items) = self.positional(args, span, name) else {
             return Ty::Error;
         };
@@ -6326,11 +6565,92 @@ impl<'a> Checker<'a> {
             }
             true
         };
-        let decimal_arg = |checker: &mut Self,
-                           item: &ast::Expr,
-                           which: &str|
+        let plain_rounding = |checker: &mut Self, item: &ast::Expr| -> bool {
+            let expected = checker.rounding_ty();
+            let ty = checker.check_expr(item, Some(&expected));
+            let before = checker.diags.len();
+            checker.expect(item.span(), &expected, &ty, " in `decimal` rounding mode");
+            checker.diags.len() == before
+        };
+        let legacy_expected = matches!(self.decimal_expected_target(expected), Some(Ty::Decimal));
+        let fixed_target = self.fixed_decimal_target(expected);
+        let check_fixed_arg = |checker: &mut Self,
+                               item: &ast::Expr,
+                               which: &str,
+                               use_hint: bool|
          -> Option<(Ty, bool)> {
-            let ty = checker.check_expr(item, Some(&Ty::Decimal));
+            let hint = if use_hint {
+                fixed_target.map(|(scale, width)| Ty::decimal_fixed(scale, width))
+            } else {
+                None
+            };
+            let ty = checker.check_expr(item, hint.as_ref());
+            let (base, wrapped) =
+                checker.numeric_operand(&ty, item.span(), &format!("`decimal.{name}` {which}"))?;
+            if !matches!(base, Ty::DecimalFixed { .. }) {
+                checker.diag(
+                    item.span(),
+                    format!("`decimal.{name}` {which} needs `Decimal<S, W>`, found `{base}`"),
+                );
+                return None;
+            }
+            Some((base, wrapped))
+        };
+        if name == "from_json_number" {
+            if !check_args(self, 1) {
+                return Ty::Error;
+            }
+            let Some((scale, width)) = self.option_decimal_fixed_target(expected) else {
+                self.diag(
+                    span,
+                    "`decimal.from_json_number` needs a contextual `Option<Decimal<S, W>>` target"
+                        .to_string(),
+                );
+                return Ty::Error;
+            };
+            let ty = self.check_expr(items[0], Some(&Ty::JsonNumber));
+            self.expect(
+                items[0].span(),
+                &Ty::JsonNumber,
+                &ty,
+                " in `decimal.from_json_number`",
+            );
+            return Ty::option(Ty::decimal_fixed(scale, width));
+        }
+        if let Some(rest) = name.strip_prefix("from_") {
+            if let Some(from) = FixedInt::from_name(rest) {
+                if !check_args(self, 1) {
+                    return Ty::Error;
+                }
+                let Some((scale, width)) = fixed_target else {
+                    self.diag(
+                        span,
+                        format!("`decimal.{name}` needs a contextual `Decimal<S, W>` target"),
+                    );
+                    return Ty::Error;
+                };
+                let target = Ty::decimal_fixed(scale, width);
+                let param = Ty::Fixed(from);
+                let ty = self.check_expr(items[0], Some(&param));
+                self.expect(
+                    items[0].span(),
+                    &param,
+                    &ty,
+                    &format!(" in `decimal.{name}`"),
+                );
+                return Ty::result(target, error);
+            }
+        }
+        let legacy_arg = |checker: &mut Self,
+                          item: &ast::Expr,
+                          which: &str|
+         -> Option<(Ty, bool)> {
+            let hint = if legacy_expected {
+                Some(Ty::Decimal)
+            } else {
+                None
+            };
+            let ty = checker.check_expr(item, hint.as_ref());
             let (base, wrapped) =
                 checker.numeric_operand(&ty, item.span(), &format!("`decimal.{name}` {which}"))?;
             let mapped = if base == Ty::Int { Ty::Decimal } else { base };
@@ -6340,13 +6660,6 @@ impl<'a> Checker<'a> {
             let ty = checker.check_expr(item, Some(&Ty::Int));
             let before = checker.diags.len();
             checker.expect(item.span(), &Ty::Int, &ty, which);
-            checker.diags.len() == before
-        };
-        let plain_rounding = |checker: &mut Self, item: &ast::Expr| -> bool {
-            let expected = checker.rounding_ty();
-            let ty = checker.check_expr(item, Some(&expected));
-            let before = checker.diags.len();
-            checker.expect(item.span(), &expected, &ty, " in `decimal` rounding mode");
             checker.diags.len() == before
         };
         match name {
@@ -6362,7 +6675,7 @@ impl<'a> Checker<'a> {
                 if !check_args(self, 1) {
                     return Ty::Error;
                 }
-                let Some((base, wrapped)) = decimal_arg(self, items[0], "argument") else {
+                let Some((base, wrapped)) = legacy_arg(self, items[0], "argument") else {
                     return Ty::Error;
                 };
                 if wrapped || !matches!(base, Ty::Decimal) {
@@ -6386,28 +6699,148 @@ impl<'a> Checker<'a> {
                 if !check_args(self, 2) {
                     return Ty::Error;
                 }
-                if decimal_arg(self, items[0], "left argument").is_none()
-                    || decimal_arg(self, items[1], "right argument").is_none()
-                {
+                // Fixed-scale path when context or operands are Decimal<S, W>.
+                let left_is_fixed_hint = fixed_target.is_some();
+                let left = if left_is_fixed_hint {
+                    check_fixed_arg(self, items[0], "left argument", name != "mul")
+                } else {
+                    None
+                };
+                let left_legacy = if left.is_none() {
+                    legacy_arg(self, items[0], "left argument")
+                } else {
+                    None
+                };
+                if let Some((lb, _)) = left.as_ref().or(left_legacy.as_ref()) {
+                    if !matches!(lb, Ty::DecimalFixed { .. }) {
+                        // Legacy typing path.
+                        let right = legacy_arg(self, items[1], "right argument");
+                        if right.is_none() {
+                            return Ty::Error;
+                        }
+                        return Ty::result(Ty::Decimal, error);
+                    }
+                }
+                let Some((left_base, _)) = left else {
+                    if left_legacy.is_some() {
+                        let right = legacy_arg(self, items[1], "right argument");
+                        if right.is_none() {
+                            return Ty::Error;
+                        }
+                        return Ty::result(Ty::Decimal, error);
+                    }
+                    let Some((lb, _)) = legacy_arg(self, items[0], "left argument") else {
+                        return Ty::Error;
+                    };
+                    if matches!(lb, Ty::Decimal) {
+                        let right = legacy_arg(self, items[1], "right argument");
+                        if right.is_none() {
+                            return Ty::Error;
+                        }
+                        return Ty::result(Ty::Decimal, error);
+                    }
+                    return Ty::Error;
+                };
+                let right = check_fixed_arg(self, items[1], "right argument", name != "mul");
+                let Some((right_base, _)) = right else {
+                    return Ty::Error;
+                };
+                let (
+                    Ty::DecimalFixed {
+                        scale: ls,
+                        width: lw,
+                    },
+                    Ty::DecimalFixed {
+                        scale: rs,
+                        width: rw,
+                    },
+                ) = (&left_base, &right_base)
+                else {
+                    unreachable!()
+                };
+                if lw != rw {
+                    self.diag(
+                        span,
+                        format!(
+                            "`decimal.{name}` needs both operands to have the same Decimal width, found `{}` and `{}`",
+                            lw.name(),
+                            rw.name()
+                        ),
+                    );
                     return Ty::Error;
                 }
-                Ty::result(Ty::Decimal, error)
+                if name == "mul" {
+                    let total = *ls as u16 + *rs as u16;
+                    if total > 28 {
+                        self.diag(span, "Decimal multiplication scale exceeds 28".to_string());
+                        return Ty::Error;
+                    }
+                    return Ty::result(Ty::decimal_fixed(total as u8, *lw), error);
+                }
+                if ls != rs {
+                    self.diag(
+                        span,
+                        format!(
+                            "`decimal.{name}` needs both operands to have the same Decimal scale, found `{ls}` and `{rs}`"
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                Ty::result(Ty::decimal_fixed(*ls, *lw), error)
             }
             "neg" | "abs" => {
                 if !check_args(self, 1) {
                     return Ty::Error;
                 }
-                if decimal_arg(self, items[0], "argument").is_none() {
-                    return Ty::Error;
+                if let Some((base, _)) = check_fixed_arg(self, items[0], "argument", true) {
+                    if let Ty::DecimalFixed { scale, width } = base {
+                        return Ty::result(Ty::decimal_fixed(scale, width), error);
+                    }
+                } else if legacy_expected || fixed_target.is_none() {
+                    let Some((base, _)) = legacy_arg(self, items[0], "argument") else {
+                        return Ty::Error;
+                    };
+                    if matches!(base, Ty::Decimal) {
+                        return Ty::result(Ty::Decimal, error);
+                    }
                 }
-                Ty::result(Ty::Decimal, error)
+                Ty::Error
             }
             "round" => {
+                if items.len() == 2 {
+                    let Some((scale, width)) = fixed_target else {
+                        self.diag(
+                            span,
+                            "`decimal.round` needs a contextual `Decimal<S, W>` target".to_string(),
+                        );
+                        return Ty::Error;
+                    };
+                    let Some((base, _)) = check_fixed_arg(self, items[0], "value", false) else {
+                        return Ty::Error;
+                    };
+                    let Ty::DecimalFixed { .. } = base else {
+                        return Ty::Error;
+                    };
+                    if !plain_rounding(self, items[1]) {
+                        return Ty::Error;
+                    }
+                    return Ty::result(Ty::decimal_fixed(scale, width), error);
+                }
                 if !check_args(self, 3) {
                     return Ty::Error;
                 }
-                if decimal_arg(self, items[0], "value").is_none()
-                    || !plain_int(self, items[1], " in `decimal.round` scale")
+                let _ = check_fixed_arg; // keep closure used
+                let Some((a, _)) = legacy_arg(self, items[0], "value") else {
+                    return Ty::Error;
+                };
+                if !matches!(a, Ty::Decimal) {
+                    self.diag(
+                        items[0].span(),
+                        format!("`decimal.round` takes `Decimal`, found `{a}`"),
+                    );
+                    return Ty::Error;
+                }
+                if !plain_int(self, items[1], " in `decimal.round` scale")
                     || !plain_rounding(self, items[2])
                 {
                     return Ty::Error;
@@ -6415,12 +6848,40 @@ impl<'a> Checker<'a> {
                 Ty::result(Ty::Decimal, error)
             }
             "add_round" | "sub_round" | "mul_round" | "div_round" => {
+                if items.len() == 3 {
+                    let Some((scale, width)) = fixed_target else {
+                        self.diag(
+                            span,
+                            format!("`decimal.{name}` needs a contextual `Decimal<S, W>` target"),
+                        );
+                        return Ty::Error;
+                    };
+                    if check_fixed_arg(self, items[0], "left argument", false).is_none()
+                        || check_fixed_arg(self, items[1], "right argument", false).is_none()
+                        || !plain_rounding(self, items[2])
+                    {
+                        return Ty::Error;
+                    }
+                    return Ty::result(Ty::decimal_fixed(scale, width), error);
+                }
                 if !check_args(self, 4) {
                     return Ty::Error;
                 }
-                if decimal_arg(self, items[0], "left argument").is_none()
-                    || decimal_arg(self, items[1], "right argument").is_none()
-                    || !plain_int(self, items[2], " in `decimal` scale")
+                let _ = check_fixed_arg;
+                let Some((a, _)) = legacy_arg(self, items[0], "left argument") else {
+                    return Ty::Error;
+                };
+                let Some((b, _)) = legacy_arg(self, items[1], "right argument") else {
+                    return Ty::Error;
+                };
+                if !matches!(a, Ty::Decimal) || !matches!(b, Ty::Decimal) {
+                    self.diag(
+                        span,
+                        format!("`decimal.{name}` takes plain `Decimal` operands"),
+                    );
+                    return Ty::Error;
+                }
+                if !plain_int(self, items[2], " in `decimal` scale")
                     || !plain_rounding(self, items[3])
                 {
                     return Ty::Error;
@@ -6437,7 +6898,13 @@ impl<'a> Checker<'a> {
     /// Canonical `bytes.*` calls that do not take a `Bytes` receiver:
     /// `bytes.empty()` and `bytes.from_str(s)`. The other operations route
     /// through `call_builtin_namespace` so receiver sugar shares one checker.
-    fn call_bytes_namespace(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn call_bytes_namespace(
+        &mut self,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         match name {
             "empty" => {
                 let Some(items) = self.positional(args, span, "bytes.empty") else {
@@ -6493,7 +6960,7 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Bytes
             }
-            _ => self.call_builtin_namespace("bytes", name, args, span),
+            _ => self.call_builtin_namespace("bytes", name, args, span, expected),
         }
     }
 
@@ -6610,7 +7077,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn text_method(&mut self, kind: TextType, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn text_method(
+        &mut self,
+        kind: TextType,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let this = Ty::Text(kind);
         let Some(items) = self.positional(args, span, name) else {
             return Ty::Error;
@@ -6720,7 +7194,18 @@ impl<'a> Checker<'a> {
                 "len" => Ty::Fixed(FixedInt::U64),
                 "chars" => Ty::list(this),
                 "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
-                "parse_decimal" => Ty::option(Ty::Decimal),
+                "parse_decimal" => {
+                    if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {
+                        Ty::option(Ty::decimal_fixed(scale, width))
+                    } else {
+                        self.diag(
+                            span,
+                            "`Utf8.parse_decimal` needs a contextual `Option<Decimal<S, W>>` target"
+                                .to_string(),
+                        );
+                        Ty::Error
+                    }
+                }
                 _ => this,
             }
         } else {
@@ -6777,7 +7262,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn builtin_method(&mut self, receiver: &Ty, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn builtin_method(
+        &mut self,
+        receiver: &Ty,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         let receiver = self.resolve_deep(receiver);
 
         match &receiver {
@@ -6938,7 +7430,7 @@ impl<'a> Checker<'a> {
                     _ => Ty::Error,
                 }
             }
-            Ty::Text(kind) => self.text_method(*kind, name, args, span),
+            Ty::Text(kind) => self.text_method(*kind, name, args, span, expected),
             Ty::List(element) => self.list_method(element, name, args, span),
             Ty::Array(inner, dims) => {
                 if name == "len" {
@@ -7257,6 +7749,37 @@ impl<'a> Checker<'a> {
                     Ty::option(Ty::Fixed(target))
                 } else {
                     Ty::Fixed(target)
+                }
+            }
+            Ty::JsonNumber => {
+                let Some(items) = self.positional(args, span, name) else {
+                    return Ty::Error;
+                };
+                if matches!(name, "to_decimal" | "parse_decimal") {
+                    if !items.is_empty() {
+                        self.diag(
+                            span,
+                            format!(
+                                "`JsonNumber.{name}` expects 0 argument(s), found {}",
+                                items.len()
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                    if let Some((scale, width)) = self.option_decimal_fixed_target(expected) {
+                        Ty::option(Ty::decimal_fixed(scale, width))
+                    } else {
+                        self.diag(
+                            span,
+                            format!(
+                                "`JsonNumber.{name}` needs a contextual `Option<Decimal<S, W>>` target"
+                            ),
+                        );
+                        Ty::Error
+                    }
+                } else {
+                    self.diag(span, format!("`JsonNumber` has no method `{name}`"));
+                    Ty::Error
                 }
             }
             Ty::Error => Ty::Error,

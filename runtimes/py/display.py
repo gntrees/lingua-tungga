@@ -212,6 +212,17 @@ def disp_desc(value: Any, desc: Any) -> str:
         if value.tag == "ok":
             return f"Ok({disp_desc(value.values[0], desc[1])})"
         return f"Err({disp_desc(value.values[0], desc[2])})"
+    if kind == "decimal_fixed":
+        scale = desc[1]
+        if scale == 0:
+            return str(value)
+        sign = "-" if value < 0 else ""
+        digits = str(abs(value))
+        if len(digits) <= scale:
+            digits = "0" * (scale - len(digits) + 1) + digits
+        return f"{sign}{digits[:-scale]}.{digits[-scale:]}"
+    if kind == "json_number":
+        return str(value)
     return disp(value)
 
 

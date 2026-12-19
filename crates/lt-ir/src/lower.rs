@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
-    builtin_enum, fixed_int_for, parse_decimal_literal, parse_signed_decimal_literal,
-    types::substitute, BindingInfo, EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo,
-    TextType, Ty, TypeName, TypeTable,
+    builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
+    parse_signed_decimal_literal, types::substitute, BindingInfo, DecimalWidth, EnumInfo, FixedInt,
+    FnInfo, ModuleId, Program, StructInfo, TextType, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -309,6 +309,30 @@ fn runtime_tag(scrutinee: &Ty, variant: &str) -> String {
         (Ty::Result(_, _), "Ok") => "ok".to_string(),
         (Ty::Result(_, _), "Err") => "err".to_string(),
         _ => variant.to_string(),
+    }
+}
+
+fn result_ok_ty(ty: &Ty) -> Ty {
+    match ty {
+        Ty::Result(ok, _) => (**ok).clone(),
+        other => other.clone(),
+    }
+}
+
+fn decimal_fixed_info(ty: &Ty) -> Option<(u8, DecimalWidth)> {
+    match result_ok_ty(ty) {
+        Ty::DecimalFixed { scale, width } => Some((scale, width)),
+        _ => None,
+    }
+}
+
+fn option_decimal_fixed_info(ty: &Ty) -> Option<(u8, DecimalWidth)> {
+    match ty {
+        Ty::Option(inner) => match inner.as_ref() {
+            Ty::DecimalFixed { scale, width } => Some((*scale, *width)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -1010,6 +1034,170 @@ impl<'a> Lowerer<'a> {
             let value = lowerer.expr(item);
             lowerer.coerce(value, &actual, &Ty::Decimal)
         };
+        if name == "from_json_number" {
+            if let Some((scale, width)) = option_decimal_fixed_info(&ty) {
+                if let Some(item) = items.first() {
+                    let receiver = self.expr(item);
+                    let recv_ty = self.ty_of(item);
+                    return IrExpr::Builtin {
+                        kind: Builtin::DecimalFixedFromJsonNumber { scale, width },
+                        receiver: Box::new(receiver),
+                        recv_ty,
+                        args: Vec::new(),
+                        ty,
+                    };
+                }
+            }
+            return IrExpr::Var("undefined".to_string());
+        }
+        if let Some((result_scale, result_width)) = decimal_fixed_info(&ty) {
+            if let Some(rest) = name.strip_prefix("from_") {
+                if let Some(from) = FixedInt::from_name(rest) {
+                    let Some(item) = items.first() else {
+                        return IrExpr::Var("undefined".to_string());
+                    };
+                    let operand = lower_value(self, item);
+                    return self.numeric_result_builtin(
+                        Builtin::DecimalFixedFromInt {
+                            scale: result_scale,
+                            width: result_width,
+                            from,
+                        },
+                        &[operand],
+                        &[],
+                        ty,
+                        &Ty::Fixed(from),
+                    );
+                }
+            }
+            match name {
+                "add" | "sub" | "mul" | "div" | "rem" => {
+                    if items.len() < 2 {
+                        return IrExpr::Var("undefined".to_string());
+                    }
+                    let left_ty = self.ty_of(items[0]);
+                    let right_ty = self.ty_of(items[1]);
+                    let (ls, lw) =
+                        decimal_fixed_info(&left_ty).unwrap_or((result_scale, result_width));
+                    let (rs, _rw) = decimal_fixed_info(&right_ty).unwrap_or((ls, lw));
+                    let kind = match name {
+                        "add" => Builtin::DecimalFixedAdd {
+                            scale: result_scale,
+                            width: result_width,
+                        },
+                        "sub" => Builtin::DecimalFixedSub {
+                            scale: result_scale,
+                            width: result_width,
+                        },
+                        "mul" => Builtin::DecimalFixedMul {
+                            s1: ls,
+                            s2: rs,
+                            width: result_width,
+                        },
+                        "div" => Builtin::DecimalFixedDiv {
+                            scale: result_scale,
+                            width: result_width,
+                        },
+                        _ => Builtin::DecimalFixedRem {
+                            scale: result_scale,
+                            width: result_width,
+                        },
+                    };
+                    let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
+                    let target = Ty::decimal_fixed(ls, lw);
+                    return self.numeric_result_builtin(kind, &operands, &[], ty, &target);
+                }
+                "neg" | "abs" => {
+                    let Some(item) = items.first() else {
+                        return IrExpr::Var("undefined".to_string());
+                    };
+                    let target = Ty::decimal_fixed(result_scale, result_width);
+                    let kind = if name == "neg" {
+                        Builtin::DecimalFixedNeg {
+                            scale: result_scale,
+                            width: result_width,
+                        }
+                    } else {
+                        Builtin::DecimalFixedAbs {
+                            scale: result_scale,
+                            width: result_width,
+                        }
+                    };
+                    let operand = lower_value(self, item);
+                    return self.numeric_result_builtin(kind, &[operand], &[], ty, &target);
+                }
+                "round" if items.len() == 2 => {
+                    let from_ty = self.ty_of(items[0]);
+                    let (from_scale, from_width) =
+                        decimal_fixed_info(&from_ty).unwrap_or((result_scale, result_width));
+                    let value = lower_value(self, items[0]);
+                    let mode_ty = self.ty_of(items[1]);
+                    let mode = self.expr(items[1]);
+                    let target = Ty::decimal_fixed(from_scale, from_width);
+                    return self.numeric_result_builtin(
+                        Builtin::DecimalFixedRound {
+                            from_scale,
+                            from_width,
+                            to_scale: result_scale,
+                            to_width: result_width,
+                        },
+                        &[value],
+                        &[(mode, mode_ty)],
+                        ty,
+                        &target,
+                    );
+                }
+                "add_round" | "sub_round" | "mul_round" | "div_round" if items.len() == 3 => {
+                    let left_ty = self.ty_of(items[0]);
+                    let right_ty = self.ty_of(items[1]);
+                    let (s1, w1) =
+                        decimal_fixed_info(&left_ty).unwrap_or((result_scale, result_width));
+                    let (s2, _w2) = decimal_fixed_info(&right_ty).unwrap_or((s1, w1));
+                    let kind = match name {
+                        "add_round" => Builtin::DecimalFixedAddRound {
+                            s1,
+                            s2,
+                            width: w1,
+                            to_scale: result_scale,
+                            to_width: result_width,
+                        },
+                        "sub_round" => Builtin::DecimalFixedSubRound {
+                            s1,
+                            s2,
+                            width: w1,
+                            to_scale: result_scale,
+                            to_width: result_width,
+                        },
+                        "mul_round" => Builtin::DecimalFixedMulRound {
+                            s1,
+                            s2,
+                            width: w1,
+                            to_scale: result_scale,
+                            to_width: result_width,
+                        },
+                        _ => Builtin::DecimalFixedDivRound {
+                            s1,
+                            s2,
+                            width: w1,
+                            to_scale: result_scale,
+                            to_width: result_width,
+                        },
+                    };
+                    let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
+                    let mode_ty = self.ty_of(items[2]);
+                    let mode = self.expr(items[2]);
+                    let target = Ty::decimal_fixed(s1, w1);
+                    return self.numeric_result_builtin(
+                        kind,
+                        &operands,
+                        &[(mode, mode_ty)],
+                        ty,
+                        &target,
+                    );
+                }
+                _ => {}
+            }
+        }
         match name {
             "from_int" => {
                 let Some(item) = items.first() else {
@@ -1845,13 +2033,30 @@ impl<'a> Lowerer<'a> {
                     }
                 }
             }
-            ast::Expr::Decimal { raw, span } => match parse_decimal_literal(raw) {
-                Ok(value) => IrExpr::Decimal(value),
-                Err(message) => {
-                    self.diag(*span, message);
-                    IrExpr::Decimal(lt_hir::DecimalLit { coef: 0, scale: 0 })
+            ast::Expr::Decimal { raw, span } => {
+                let literal = match self.ty_of(expr) {
+                    Ty::DecimalFixed { scale, width } => {
+                        parse_decimal_literal_for(raw, false, scale, width)
+                    }
+                    _ => parse_decimal_literal(raw),
+                };
+                let ty = self.ty_of(expr);
+                let fixed = matches!(ty, Ty::DecimalFixed { .. });
+                match literal {
+                    Ok(value) if fixed => IrExpr::DecimalFixed { value, ty },
+                    Ok(value) => IrExpr::Decimal(value),
+                    Err(message) => {
+                        let scale = decimal_fixed_info(&ty).map(|(scale, _)| scale).unwrap_or(0);
+                        let value = lt_hir::DecimalLit { coef: 0, scale };
+                        self.diag(*span, message);
+                        if fixed {
+                            IrExpr::DecimalFixed { value, ty }
+                        } else {
+                            IrExpr::Decimal(value)
+                        }
+                    }
                 }
-            },
+            }
             ast::Expr::Str { value, .. } => IrExpr::Str {
                 value: value.clone(),
                 ty: self.ty_of(expr),
@@ -2160,6 +2365,9 @@ impl<'a> Lowerer<'a> {
                     Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
                     Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
                     Ty::Result(ok, _) if matches!(**ok, Ty::Fixed(_)) => Some((**ok).clone()),
+                    Ty::Result(ok, _) if matches!(**ok, Ty::DecimalFixed { .. }) => {
+                        Some((**ok).clone())
+                    }
                     _ => None,
                 };
                 let arithmetic = matches!(
@@ -2167,6 +2375,29 @@ impl<'a> Lowerer<'a> {
                     AstBinOp::Add | AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Rem
                 );
                 if let (Some(base), true) = (result_base, arithmetic) {
+                    if let Ty::DecimalFixed { scale, width } = base {
+                        let lhs_ty = self.ty_of(lhs);
+                        let rhs_ty = self.ty_of(rhs);
+                        let lhs_info = decimal_fixed_info(&lhs_ty).unwrap_or((scale, width));
+                        let rhs_info = decimal_fixed_info(&rhs_ty).unwrap_or((scale, width));
+                        let kind = match op {
+                            AstBinOp::Add => Builtin::DecimalFixedAdd { scale, width },
+                            AstBinOp::Sub => Builtin::DecimalFixedSub { scale, width },
+                            AstBinOp::Mul => Builtin::DecimalFixedMul {
+                                s1: lhs_info.0,
+                                s2: rhs_info.0,
+                                width,
+                            },
+                            AstBinOp::Div => Builtin::DecimalFixedDiv { scale, width },
+                            AstBinOp::Rem => Builtin::DecimalFixedRem { scale, width },
+                            _ => unreachable!(),
+                        };
+                        let lhs_ir = self.expr(lhs);
+                        let rhs_ir = self.expr(rhs);
+                        let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
+                        let target = Ty::decimal_fixed(lhs_info.0, width);
+                        return self.numeric_result_builtin(kind, &operands, &[], ty, &target);
+                    }
                     let kind = match (op, &base) {
                         (AstBinOp::Add, Ty::Decimal) => Builtin::DecimalAdd,
                         (AstBinOp::Sub, Ty::Decimal) => Builtin::DecimalSub,
@@ -2289,14 +2520,38 @@ impl<'a> Lowerer<'a> {
                             return IrExpr::Int(value);
                         }
                         ast::Expr::Decimal { raw, span } => {
-                            match parse_signed_decimal_literal(raw, true) {
-                                Ok(literal) => return IrExpr::Decimal(literal),
+                            let literal = match &ty {
+                                Ty::DecimalFixed { scale, width } => {
+                                    parse_decimal_literal_for(raw, true, *scale, *width)
+                                }
+                                _ => parse_signed_decimal_literal(raw, true),
+                            };
+                            match literal {
+                                Ok(literal) => {
+                                    return if matches!(ty, Ty::DecimalFixed { .. }) {
+                                        IrExpr::DecimalFixed {
+                                            value: literal,
+                                            ty: ty.clone(),
+                                        }
+                                    } else {
+                                        IrExpr::Decimal(literal)
+                                    };
+                                }
                                 Err(message) => {
                                     self.diag(*span, message);
-                                    return IrExpr::Decimal(lt_hir::DecimalLit {
-                                        coef: 0,
-                                        scale: 0,
-                                    });
+                                    let scale = match &ty {
+                                        Ty::DecimalFixed { scale, .. } => *scale,
+                                        _ => 0,
+                                    };
+                                    let value = lt_hir::DecimalLit { coef: 0, scale };
+                                    return if matches!(ty, Ty::DecimalFixed { .. }) {
+                                        IrExpr::DecimalFixed {
+                                            value,
+                                            ty: ty.clone(),
+                                        }
+                                    } else {
+                                        IrExpr::Decimal(value)
+                                    };
                                 }
                             }
                         }
@@ -2308,6 +2563,9 @@ impl<'a> Lowerer<'a> {
                         Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
                         Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
                         Ty::Result(ok, _) if matches!(**ok, Ty::Fixed(_)) => Some((**ok).clone()),
+                        Ty::Result(ok, _) if matches!(**ok, Ty::DecimalFixed { .. }) => {
+                            Some((**ok).clone())
+                        }
                         _ => None,
                     };
                     if let Some(base) = neg_base {
@@ -2317,6 +2575,10 @@ impl<'a> Lowerer<'a> {
                             Ty::Decimal => Builtin::DecimalNeg,
                             Ty::Int => Builtin::IntNeg,
                             Ty::Fixed(k) => Builtin::FixedNeg(*k),
+                            Ty::DecimalFixed { scale, width } => Builtin::DecimalFixedNeg {
+                                scale: *scale,
+                                width: *width,
+                            },
                             _ => unreachable!(),
                         };
                         return self.numeric_result_builtin(
@@ -2736,14 +2998,46 @@ impl<'a> Lowerer<'a> {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
+                        if name == "number" {
+                            let receiver_ty = items
+                                .first()
+                                .map(|item| self.ty_of(item))
+                                .unwrap_or(Ty::Error);
+                            let receiver = items
+                                .first()
+                                .map(|item| self.expr(item))
+                                .unwrap_or_else(|| IrExpr::Var("undefined".to_string()));
+                            return IrExpr::Builtin {
+                                kind: Builtin::JsonNumber,
+                                receiver: Box::new(receiver),
+                                recv_ty: receiver_ty,
+                                args: Vec::new(),
+                                ty,
+                            };
+                        }
                         let Some(prelude) = self.program.prelude() else {
                             self.diag(span, "the `value` prelude is missing");
                             return IrExpr::Var("undefined".to_string());
                         };
+                        let mut lowered = Vec::new();
+                        for (index, item) in items.iter().enumerate() {
+                            let actual = self.ty_of(item);
+                            let value = self.expr(item);
+                            let expected = match (name.as_str(), index) {
+                                ("parse", 0) => Some(Ty::Text(TextType::Utf8)),
+                                ("pretty", 1) => Some(Ty::Fixed(FixedInt::U64)),
+                                _ => None,
+                            };
+                            let value = match expected {
+                                Some(expected) => self.coerce(value, &actual, &expected),
+                                None => value,
+                            };
+                            lowered.push(value);
+                        }
                         return IrExpr::Json {
                             parse: name == "parse",
                             pretty: name == "pretty",
-                            args: items.iter().map(|item| self.expr(item)).collect(),
+                            args: lowered,
                             prelude,
                             ty,
                         };
@@ -2891,6 +3185,19 @@ impl<'a> Lowerer<'a> {
                     }
                 }
 
+                if matches!(receiver_ty, Ty::JsonNumber)
+                    && matches!(name.as_str(), "to_decimal" | "parse_decimal")
+                {
+                    if let Some((scale, width)) = option_decimal_fixed_info(&ty) {
+                        return IrExpr::Builtin {
+                            kind: Builtin::DecimalFixedFromJsonNumber { scale, width },
+                            receiver: Box::new(receiver),
+                            recv_ty: Ty::JsonNumber,
+                            args: Vec::new(),
+                            ty,
+                        };
+                    }
+                }
                 if let Some(kind) = Builtin::from_method(&receiver_ty, name) {
                     let first_ty = items.first().map(|item| self.ty_of(item));
                     let lambda_params = kind.lambda_params(&receiver_ty, first_ty.as_ref());

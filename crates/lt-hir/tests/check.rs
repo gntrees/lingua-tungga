@@ -2765,33 +2765,33 @@ fn mixed_int_decimal_collection_literals_typecheck() {
     let files = one(
         "mixed_collections",
         r#"
-export decimal_list :: () -> List<Decimal> {
-  xs :: [1, 2.5]
+export decimal_list :: () -> List<Decimal<1>> {
+  xs :: [1.0, 2.5]
   xs
 }
 
-export decimal_list_reversed :: () -> List<Decimal> {
-  xs :: [2.5, 1]
+export decimal_list_reversed :: () -> List<Decimal<1>> {
+  xs :: [2.5, 1.0]
   xs
 }
 
-export decimal_dict :: () -> Dict<Decimal> {
-  d :: ["a": 1, "b": 2.5]
+export decimal_dict :: () -> Dict<Decimal<1>> {
+  d :: ["a": 1.0, "b": 2.5]
   d
 }
 
-export decimal_dict_reversed :: () -> Dict<Decimal> {
-  d :: ["a": 2.5, "b": 1]
+export decimal_dict_reversed :: () -> Dict<Decimal<1>> {
+  d :: ["a": 2.5, "b": 1.0]
   d
 }
 
-export typed_list :: () -> List<Decimal> {
-  xs: List<Decimal> :: [1, 2.5]
+export typed_list :: () -> List<Decimal<1>> {
+  xs: List<Decimal<1>> :: [1.0, 2.5]
   xs
 }
 
-export typed_dict :: () -> Dict<Decimal> {
-  d: Dict<Decimal> :: ["a": 1, "b": 2.5]
+export typed_dict :: () -> Dict<Decimal<1>> {
+  d: Dict<Decimal<1>> :: ["a": 1.0, "b": 2.5]
   d
 }
 "#,

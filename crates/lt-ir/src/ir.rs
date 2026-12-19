@@ -5,7 +5,8 @@
 //! enum variant) are already made, so an emitter only has to render.
 
 use lt_hir::{
-    fixed_int_for, parse_endian_helper, DecimalLit, FixedInt, ModuleId, TextType, Ty, TypeName,
+    fixed_int_for, parse_endian_helper, DecimalLit, DecimalWidth, FixedInt, ModuleId, TextType, Ty,
+    TypeName,
 };
 
 #[derive(Debug, Clone)]
@@ -163,6 +164,11 @@ pub enum IrExpr {
         bits: u128,
     },
     Decimal(DecimalLit),
+    /// A fixed-scale `Decimal<S, W>` literal; the type carries scale/width.
+    DecimalFixed {
+        value: DecimalLit,
+        ty: Ty,
+    },
     Str {
         value: String,
         ty: Ty,
@@ -452,6 +458,79 @@ pub enum Builtin {
     DecimalSubRound,
     DecimalMulRound,
     DecimalDivRound,
+    DecimalFixedFromInt {
+        scale: u8,
+        width: DecimalWidth,
+        from: FixedInt,
+    },
+    DecimalFixedFromJsonNumber {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedAdd {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedSub {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedMul {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedDiv {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedRem {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedNeg {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedAbs {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedRound {
+        from_scale: u8,
+        from_width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedAddRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedSubRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedMulRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedDivRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    JsonNumber,
     FixedAdd(FixedInt),
     FixedSub(FixedInt),
     FixedMul(FixedInt),

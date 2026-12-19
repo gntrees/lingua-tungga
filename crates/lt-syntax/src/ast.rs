@@ -176,6 +176,9 @@ pub struct Variant {
 pub struct Type {
     pub path: Vec<String>,
     pub args: Vec<Type>,
+    /// Raw `Decimal<scale[, width]>` arguments, when this is the built-in
+    /// fixed-scale Decimal special form.
+    pub decimal_args: Vec<String>,
     /// `T[3]`: an array of three elements. Dimensions are written outermost
     /// first, so `T[3][4]` is three rows of four.
     pub array_dims: Vec<u64>,

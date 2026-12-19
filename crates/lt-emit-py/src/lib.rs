@@ -21,6 +21,7 @@ pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/py/bytes.py");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/py/decimal.py");
 pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/py/num.py");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/py/json.py");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/py/json_number.py");
 pub const RUNTIME_ORD: &str = include_str!("../../../runtimes/py/ord.py");
 pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/py/expect.py");
 
@@ -72,6 +73,9 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
+    if d.json_number || d.json || prelude_referenced {
+        selected.insert("json_number");
+    }
     if d.json {
         selected.insert("json");
     }
@@ -96,6 +100,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("decimal", RUNTIME_DECIMAL),
         ("num", RUNTIME_NUM),
         ("json", RUNTIME_JSON),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("ord", RUNTIME_ORD),
         ("expect", RUNTIME_EXPECT),
     ];

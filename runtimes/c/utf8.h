@@ -66,6 +66,7 @@ bool lt_utf32_eq(lt_utf32 left, lt_utf32 right);
 int lt_utf32_cmp(lt_utf32 left, lt_utf32 right);
 lt_str lt_disp_ascii(lt_ascii value);
 lt_str lt_disp_utf8(lt_utf8 value);
+void lt_buf_utf8(lt_buf *buf, lt_utf8 value);
 lt_str lt_disp_utf16(lt_utf16 value);
 lt_str lt_disp_utf32(lt_utf32 value);
 void lt_validate_ascii(lt_ascii value);

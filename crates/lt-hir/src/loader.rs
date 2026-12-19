@@ -168,9 +168,10 @@ value :: package {
   export Value :: enum {
     Null
     Bool(Bool)
-    Int(Int)
+    Int(I64)
+    Number(JsonNumber)
     Decimal(Decimal)
-    Str(Str)
+    Str(Utf8)
     Array(List<Value>)
     Object(Dict<Value>)
   }
@@ -180,7 +181,6 @@ value :: package {
     Overflow
     ScaleOverflow
     NonTerminating
-    InvalidScale
   }
 
   export Rounding :: enum {

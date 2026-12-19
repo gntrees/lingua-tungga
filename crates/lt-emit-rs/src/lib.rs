@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::types::substitute;
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty, TypeName};
+use lt_hir::{fixed_int_for, DecimalWidth, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/rs/core.rs");
@@ -24,6 +24,7 @@ pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/rs/utf8.rs");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/rs/dict.rs");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/rs/decimal.rs");
 pub const RUNTIME_INT: &str = include_str!("../../../runtimes/rs/int.rs");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/rs/json_number.rs");
 
 #[derive(Debug, Clone)]
 pub struct EmittedFile {
@@ -395,12 +396,14 @@ impl<'a> Emitter<'a> {
             ("utf8", RUNTIME_UTF8),
             ("dict", RUNTIME_DICT),
             ("decimal", RUNTIME_DECIMAL),
+            ("json_number", RUNTIME_JSON_NUMBER),
             ("int", RUNTIME_INT),
         ] {
             out.push_str(&format!("pub mod {name} {{\n{source}\n}}\n"));
         }
         out.push_str("pub use core::{validate_str, LtDisp, LtValidate};\n");
         out.push_str("pub use decimal::*;\n");
+        out.push_str("pub use json_number::*;\n");
         out.push_str("pub use int::{int_add, int_div, int_mul, int_neg, int_rem, int_sub};\n");
         out.push_str("pub use dict::LtDict;\n");
         out.push_str(
@@ -486,6 +489,7 @@ impl<'a> Emitter<'a> {
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Decimal
+            | Ty::DecimalFixed { .. }
             | Ty::Bool
             | Ty::Unit
             | Ty::FnPtr(..)
@@ -568,7 +572,15 @@ impl<'a> Emitter<'a> {
             Ty::Handle(_) => "*mut core::ffi::c_void".to_string(),
             Ty::Int => "i64".to_string(),
             Ty::Fixed(kind) => kind.name().to_lowercase(),
-            Ty::Decimal => "crate::lt::Decimal".to_string(),
+            Ty::Decimal => "crate::lt::DecimalDynamic".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                let storage = match width {
+                    DecimalWidth::I64 => "i64",
+                    DecimalWidth::I128 => "i128",
+                };
+                format!("crate::lt::Decimal<{scale}, {storage}>")
+            }
+            Ty::JsonNumber => "crate::lt::JsonNumber".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "String".to_string(),
             Ty::Text(TextType::Ascii) => "crate::lt::Ascii".to_string(),
@@ -803,7 +815,7 @@ impl<'a> Emitter<'a> {
 
     fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Str | Ty::Decimal | Ty::Text(_) => true,
+            Ty::Str | Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Text(_) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -1155,7 +1167,14 @@ impl<'a> Emitter<'a> {
 
     fn cmp_expr(&self, ty: &Ty, left: &str, right: &str) -> String {
         match ty {
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes => {
+            Ty::Int
+            | Ty::Fixed(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Text(_)
+            | Ty::Bytes => {
                 format!("{left}.cmp(&{right})")
             }
             _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
@@ -1393,7 +1412,33 @@ impl<'a> Emitter<'a> {
                 } else {
                     format!("{}i128", value.coef)
                 };
-                format!("crate::lt::Decimal::new({coef}, {})", value.scale)
+                format!("crate::lt::DecimalDynamic::new({coef}, {})", value.scale)
+            }
+            IrExpr::DecimalFixed { value, ty } => {
+                let (scale, width) = match ty {
+                    Ty::DecimalFixed { scale, width } => (*scale, *width),
+                    _ => (0, DecimalWidth::I128),
+                };
+                let (storage, suffix) = match width {
+                    DecimalWidth::I64 => ("i64", "i64"),
+                    DecimalWidth::I128 => ("i128", "i128"),
+                };
+                let min = match width {
+                    DecimalWidth::I64 => i64::MIN as i128,
+                    DecimalWidth::I128 => i128::MIN,
+                };
+                let max = match width {
+                    DecimalWidth::I64 => i64::MAX as i128,
+                    DecimalWidth::I128 => i128::MAX,
+                };
+                let rendered = if value.coef == min {
+                    format!("{storage}::MIN")
+                } else if value.coef == max {
+                    format!("{storage}::MAX")
+                } else {
+                    format!("{}{}", value.coef, suffix)
+                };
+                format!("crate::lt::Decimal::<{scale}, {storage}>({rendered})")
             }
             IrExpr::Str { value, ty } => match ty {
                 Ty::Text(TextType::Ascii) => {
@@ -1703,7 +1748,12 @@ impl<'a> Emitter<'a> {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg)).collect();
                 let prefix = self.module_prefix(*prelude);
                 if *parse {
-                    format!("{prefix}json_parse({}.as_str())", rendered[0])
+                    let first = if matches!(self.expr_ty(&args[0]), Ty::Str) {
+                        format!("({}).as_str()", rendered[0])
+                    } else {
+                        format!("({}).0.as_str()", rendered[0])
+                    };
+                    format!("{prefix}json_parse({first})")
                 } else if rendered.len() > 1 {
                     format!("{prefix}json_pretty(&{}, {})", rendered[0], rendered[1])
                 } else {
@@ -1832,7 +1882,14 @@ impl<'a> Emitter<'a> {
     fn display_code(&self, ty: &Ty, code: &str) -> String {
         match ty {
             Ty::Bytes => format!("crate::lt::bytes_disp(&{})", self.paren(code.to_string())),
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Named(..) => {
+            Ty::Int
+            | Ty::Fixed(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Text(_)
+            | Ty::Named(..) => {
                 format!("{}.to_string()", self.paren(code.to_string()))
             }
             _ => format!("{}.lt_disp()", self.paren(code.to_string())),
@@ -2052,6 +2109,15 @@ impl<'a> Emitter<'a> {
             }
             Builtin::StrParseDecimal => {
                 if utf8_receiver {
+                    if let Ty::Option(inner) = result_ty {
+                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                            let call = format!(
+                                "crate::lt::decimal_fixed_parse(&({recv}).0, {scale}, {})",
+                                width.bits()
+                            );
+                            return rs_decimal_wrap(result_ty, &call);
+                        }
+                    }
                     format!("crate::lt::decimal_parse(&({recv}).0)")
                 } else {
                     format!("crate::lt::decimal_parse(&({recv}))")
@@ -2139,6 +2205,155 @@ impl<'a> Emitter<'a> {
                 arg(1),
                 arg(2)
             ),
+            Builtin::DecimalFixedFromInt { scale, width, from } => {
+                let call = if from == FixedInt::U128 {
+                    format!(
+                        "crate::lt::decimal_fixed_from_u128(({recv}) as u128, {scale}, {})",
+                        width.bits()
+                    )
+                } else {
+                    format!(
+                        "crate::lt::decimal_fixed_from_int(({recv}) as i128, {scale}, {})",
+                        width.bits()
+                    )
+                };
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedFromJsonNumber { scale, width } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_parse(&({recv}).0, {scale}, {})",
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedAdd { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_add(({recv}).0 as i128, ({}).0 as i128, {})",
+                    arg(0),
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedSub { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_sub(({recv}).0 as i128, ({}).0 as i128, {})",
+                    arg(0),
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedMul { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_mul(({recv}).0 as i128, ({}).0 as i128, {})",
+                    arg(0),
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedDiv { scale, width } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_div(({recv}).0 as i128, ({}).0 as i128, {scale}, {})",
+                    arg(0),
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedRem { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_rem(({recv}).0 as i128, ({}).0 as i128, {})",
+                    arg(0),
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedNeg { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_neg(({recv}).0 as i128, {})",
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedAbs { width, .. } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_abs(({recv}).0 as i128, {})",
+                    width.bits()
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedRound {
+                from_scale,
+                to_scale,
+                to_width,
+                ..
+            } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_round(({recv}).0 as i128, {from_scale}, {to_scale}, {}, {})",
+                    to_width.bits(),
+                    arg(0)
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedAddRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_add_round(({recv}).0 as i128, ({}).0 as i128, {s1}, {s2}, {to_scale}, {}, {})",
+                    arg(0),
+                    to_width.bits(),
+                    arg(1)
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedSubRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_sub_round(({recv}).0 as i128, ({}).0 as i128, {s1}, {s2}, {to_scale}, {}, {})",
+                    arg(0),
+                    to_width.bits(),
+                    arg(1)
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedMulRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_mul_round(({recv}).0 as i128, ({}).0 as i128, {s1}, {s2}, {to_scale}, {}, {})",
+                    arg(0),
+                    to_width.bits(),
+                    arg(1)
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::DecimalFixedDivRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => {
+                let call = format!(
+                    "crate::lt::decimal_fixed_div_round(({recv}).0 as i128, ({}).0 as i128, {s1}, {s2}, {to_scale}, {}, {})",
+                    arg(0),
+                    to_width.bits(),
+                    arg(1)
+                );
+                rs_decimal_wrap(result_ty, &call)
+            }
+            Builtin::JsonNumber => format!("crate::lt::json_number_parse(&({recv}).0)"),
             Builtin::ListLen => format!("(({recv}).len() as i64)"),
             Builtin::ArrayLen => format!("(({recv}).len() as i64)"),
             Builtin::ListGet => format!(
@@ -2779,6 +2994,7 @@ fn walk_expr(
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
+        | IrExpr::DecimalFixed { .. }
         | IrExpr::Str { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
@@ -2830,6 +3046,24 @@ fn contains_generic(ty: &Ty) -> bool {
     }
 }
 
+fn rs_decimal_wrap(result_ty: &Ty, call: &str) -> String {
+    let ok_ty = match result_ty {
+        Ty::Result(ok, _) | Ty::Option(ok) => ok.as_ref(),
+        other => other,
+    };
+    match ok_ty {
+        Ty::DecimalFixed { scale, width } => match width {
+            DecimalWidth::I64 => {
+                format!("({call}).map(|__v| crate::lt::Decimal::<{scale}, i64>(__v as i64))")
+            }
+            DecimalWidth::I128 => {
+                format!("({call}).map(|__v| crate::lt::Decimal::<{scale}, i128>(__v))")
+            }
+        },
+        _ => call.to_string(),
+    }
+}
+
 fn list_elem(ty: &Ty) -> Ty {
     match ty {
         Ty::List(inner) => inner.as_ref().clone(),
@@ -2846,6 +3080,7 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         IrExpr::Int(_) => Ty::Int,
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::Decimal(_) => Ty::Decimal,
+        IrExpr::DecimalFixed { ty, .. } => ty.clone(),
         IrExpr::Str { ty, .. } => ty.clone(),
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,
@@ -2917,26 +3152,28 @@ fn strip_outer_parens(code: &str) -> String {
 }
 
 const JSON_MODULE: &str = r#"
-    pub fn json_parse(text: &str) -> Result<Value, String> {
+    pub fn json_parse(text: &str) -> Result<Value, crate::lt::Utf8> {
         let mut parser = JsonParser { bytes: text.as_bytes(), pos: 0 };
-        let value = parser.value(0)?;
+        let value = parser.value(0).map_err(|message| crate::lt::Utf8(message))?;
         parser.ws();
         if parser.pos != parser.bytes.len() {
-            return parser.fail("trailing characters");
+            return parser
+                .fail::<Value>("trailing characters")
+                .map_err(|message| crate::lt::Utf8(message));
         }
         Ok(value)
     }
 
-    pub fn json_stringify(value: &Value) -> String {
+    pub fn json_stringify(value: &Value) -> crate::lt::Utf8 {
         let mut out = String::new();
         emit_json(&mut out, value, 0, 0, false);
-        out
+        crate::lt::Utf8(out)
     }
 
-    pub fn json_pretty(value: &Value, indent: i64) -> String {
+    pub fn json_pretty(value: &Value, indent: u64) -> crate::lt::Utf8 {
         let mut out = String::new();
-        emit_json(&mut out, value, 0, indent.max(0) as usize, true);
-        out
+        emit_json(&mut out, value, 0, indent as usize, true);
+        crate::lt::Utf8(out)
     }
 
     struct JsonParser<'a> {
@@ -3017,10 +3254,7 @@ const JSON_MODULE: &str = r#"
                                 } else if (0xDC00..=0xDFFF).contains(&code) {
                                     return self.fail("unpaired surrogate");
                                 }
-                                if code == 0 {
-                                    return self.fail("NUL is not allowed in a Str");
-                                }
-                                if let Some(ch) = char::from_u32(code) {
+                                    if let Some(ch) = char::from_u32(code) {
                                     out.push(ch);
                                 }
                             }
@@ -3112,13 +3346,7 @@ const JSON_MODULE: &str = r#"
                     return Ok(Value::Int(value));
                 }
             }
-            match crate::lt::decimal_parse_raw(raw) {
-                Some(value) => Ok(Value::Decimal(value)),
-                None => {
-                    self.pos = start;
-                    self.fail("number is out of range")
-                }
-            }
+            Ok(Value::Number(crate::lt::JsonNumber(raw.to_string())))
         }
 
         fn value(&mut self, depth: usize) -> Result<Value, String> {
@@ -3133,7 +3361,7 @@ const JSON_MODULE: &str = r#"
             match byte {
                 b'{' => self.object(depth),
                 b'[' => self.array(depth),
-                b'"' => self.string().map(Value::Str),
+                b'"' => self.string().map(|text| Value::Str(crate::lt::Utf8(text))),
                 b'-' | b'0'..=b'9' => self.number(),
                 _ => {
                     if self.literal(b"true") {
@@ -3254,8 +3482,9 @@ const JSON_MODULE: &str = r#"
             Value::Null => out.push_str("null"),
             Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
             Value::Int(value) => out.push_str(&value.to_string()),
+            Value::Number(value) => out.push_str(&value.0),
             Value::Decimal(value) => out.push_str(&crate::lt::decimal_json_string(*value)),
-            Value::Str(value) => escape_json(out, value),
+            Value::Str(value) => escape_json(out, &value.0),
             Value::Array(items) => {
                 out.push('[');
                 if !items.is_empty() {

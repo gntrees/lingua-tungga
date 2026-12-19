@@ -19,7 +19,6 @@ const divisionByZeroMeta: VariantMeta = { order: 0, display: numErrorDisplay };
 const overflowMeta: VariantMeta = { order: 1, display: numErrorDisplay };
 const scaleOverflowMeta: VariantMeta = { order: 2, display: numErrorDisplay };
 const nonTerminatingMeta: VariantMeta = { order: 3, display: numErrorDisplay };
-const invalidScaleMeta: VariantMeta = { order: 4, display: numErrorDisplay };
 
 const halfEvenMeta: VariantMeta = { order: 0, display: roundingDisplay };
 const halfUpMeta: VariantMeta = { order: 1, display: roundingDisplay };
@@ -43,15 +42,13 @@ export type NumError =
   | NullaryVariant<"DivisionByZero">
   | NullaryVariant<"Overflow">
   | NullaryVariant<"ScaleOverflow">
-  | NullaryVariant<"NonTerminating">
-  | NullaryVariant<"InvalidScale">;
+  | NullaryVariant<"NonTerminating">;
 
 export const NumError = {
   DivisionByZero: nullaryVariant("DivisionByZero", divisionByZeroMeta),
   Overflow: nullaryVariant("Overflow", overflowMeta),
   ScaleOverflow: nullaryVariant("ScaleOverflow", scaleOverflowMeta),
   NonTerminating: nullaryVariant("NonTerminating", nonTerminatingMeta),
-  InvalidScale: nullaryVariant("InvalidScale", invalidScaleMeta),
 } as const;
 
 export type Rounding =

@@ -17,6 +17,8 @@ pub const RUNTIME_STR: &str = include_str!("../../../runtimes/go/str.go");
 pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/go/utf8.go");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/go/bytes.go");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/go/decimal.go");
+pub const RUNTIME_DECIMAL_FIXED: &str = include_str!("../../../runtimes/go/decimal_fixed.go");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/go/json_number.go");
 pub const RUNTIME_NUM_ERROR: &str = include_str!("../../../runtimes/go/num_error.go");
 pub const RUNTIME_FIXED: &str = include_str!("../../../runtimes/go/fixed.go");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/go/json.go");
@@ -75,11 +77,18 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         selected.insert("option");
         selected.insert("result");
     }
-    if d.fixed {
+    if d.fixed || d.decimal || d.json || !skip_prelude {
         selected.insert("fixed");
     }
-    if d.decimal || d.json {
+    if d.decimal || d.json || !skip_prelude {
         selected.insert("decimal");
+        selected.insert("decimal_fixed");
+    }
+    if d.json_number || d.json || !skip_prelude {
+        selected.insert("json_number");
+    }
+    if d.json_number || d.json {
+        selected.insert("json_number");
     }
     if d.json {
         selected.insert("json");
@@ -137,6 +146,8 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
+        ("decimal_fixed", RUNTIME_DECIMAL_FIXED),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("num_error", RUNTIME_NUM_ERROR),
         ("fixed", RUNTIME_FIXED),
         ("json", RUNTIME_JSON),

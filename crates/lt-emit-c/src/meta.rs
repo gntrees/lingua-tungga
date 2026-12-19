@@ -283,6 +283,8 @@ impl<'a> Ctx<'a> {
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Decimal
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
             | Ty::Bool
             | Ty::Str
             | Ty::Text(_)
@@ -328,6 +330,30 @@ impl<'a> Ctx<'a> {
                 MetaKind::Eq => format!("return lt_{name}_eq(a, b);"),
                 MetaKind::Cmp => format!("return lt_{name}_cmp(a, b);"),
                 MetaKind::Disp => format!("return lt_disp_{name}(a);"),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if let Ty::DecimalFixed { scale, width } = ty {
+            let bits = width.bits();
+            let suffix = if bits == 64 { "i64" } else { "i128" };
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_fixed_{suffix}_eq(a.coef, b.coef);"),
+                MetaKind::Cmp => format!("return lt_fixed_{suffix}_cmp(a.coef, b.coef);"),
+                MetaKind::Disp => {
+                    if bits == 64 {
+                        format!("return lt_decimal_fx_disp(lt_i128_from_i64(a.coef), {scale});")
+                    } else {
+                        format!("return lt_decimal_fx_disp(a.coef, {scale});")
+                    }
+                }
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if matches!(ty, Ty::JsonNumber) {
+            let body = match kind {
+                MetaKind::Eq => "return lt_json_number_eq(a, b);".to_string(),
+                MetaKind::Cmp => "return lt_json_number_cmp(a, b);".to_string(),
+                MetaKind::Disp => "return lt_json_number_disp(a);".to_string(),
             };
             return format!("{head} {{ {body} }}\n");
         }
@@ -724,11 +750,14 @@ impl<'a> Ctx<'a> {
             || domains.num
             || domains.json
             || lt_ir::prelude_is_referenced(self.program);
+        let json_number =
+            domains.json_number || domains.json || lt_ir::prelude_is_referenced(self.program);
         let sources = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.c" } else { "" },
             if bytes { " lt_bytes.c" } else { "" },
-            if decimal { " lt_decimal.c" } else { "" }
+            if decimal { " lt_decimal.c" } else { "" },
+            if json_number { " lt_json_number.c" } else { "" }
         );
         let compile_json = if json {
             "\t$(CC) $(CFLAGS) -c lt_json.c -o lt_json.o\n"
@@ -745,20 +774,27 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
+        let compile_json_number = if json_number {
+            "\t$(CC) $(CFLAGS) -c lt_json_number.c -o lt_json_number.o\n"
+        } else {
+            ""
+        };
         let objects = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.o" } else { "" },
             if bytes { " lt_bytes.o" } else { "" },
-            if decimal { " lt_decimal.o" } else { "" }
+            if decimal { " lt_decimal.o" } else { "" },
+            if json_number { " lt_json_number.o" } else { "" }
         );
         let clean_extra = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.o" } else { "" },
             if bytes { " lt_bytes.o" } else { "" },
-            if decimal { " lt_decimal.o" } else { "" }
+            if decimal { " lt_decimal.o" } else { "" },
+            if json_number { " lt_json_number.o" } else { "" }
         );
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}{compile_decimal}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}{compile_decimal}{compile_json_number}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
         )
     }
 
@@ -962,6 +998,10 @@ impl<'a> Ctx<'a> {
             Ty::Int => "int64_t".to_string(),
             Ty::Fixed(kind) => crate::c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "lt_json_number".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),
             Ty::Text(kind) => crate::c_text_type(*kind).to_string(),

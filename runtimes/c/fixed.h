@@ -5,17 +5,6 @@
 #include "lt_core.h"
 #include "lt_decimal.h"
 
-/* Portable multi-limb 128-bit integers (two's-complement bit patterns). */
-typedef struct {
-    uint64_t lo;
-    uint64_t hi;
-} lt_i128;
-
-typedef struct {
-    uint64_t lo;
-    uint64_t hi;
-} lt_u128;
-
 #define LT_FIXED_DECL(NAME, T) \
     bool lt_fixed_##NAME##_add(T a, T b, T *out, lt_num_error *err); \
     bool lt_fixed_##NAME##_sub(T a, T b, T *out, lt_num_error *err); \

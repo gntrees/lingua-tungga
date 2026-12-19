@@ -14,6 +14,17 @@ void *lt_alloc(size_t bytes);
 void *lt_alloc_zeroed(size_t bytes);
 void lt_arena_reset(void);
 
+/* --- portable multi-limb 128-bit integers ------------------------------ */
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+} lt_i128;
+
+typedef struct {
+    uint64_t lo;
+    uint64_t hi;
+} lt_u128;
+
 /* --- strings ----------------------------------------------------------- */
 /* Str is a UTF-8, NUL-terminated `const char *`. */
 typedef const char *lt_str;

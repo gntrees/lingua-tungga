@@ -30,11 +30,11 @@ canonical :: package {
     expect.eq(json.stringify(Value.Str("ok")), "\"ok\"")
   }
 
-  json_rejects_embedded_nul :: test {
+  json_accepts_embedded_nul :: test {
     expect.eq(
       match json.parse("\"\\u0000\"") {
-        Ok(_) => false
-        Err(_) => true
+        Ok(Value.Str(text)) => text.len() == 1
+        _ => false
       },
       true,
     )

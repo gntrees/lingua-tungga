@@ -89,6 +89,137 @@ pub struct DecimalLit {
     pub scale: u8,
 }
 
+/// Coefficient width allowed by fixed-scale `Decimal<S, W>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DecimalWidth {
+    I64,
+    I128,
+}
+
+impl DecimalWidth {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "I64" => DecimalWidth::I64,
+            "I128" => DecimalWidth::I128,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DecimalWidth::I64 => "I64",
+            DecimalWidth::I128 => "I128",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            DecimalWidth::I64 => 64,
+            DecimalWidth::I128 => 128,
+        }
+    }
+
+    pub fn min(self) -> i128 {
+        match self {
+            DecimalWidth::I64 => i64::MIN as i128,
+            DecimalWidth::I128 => i128::MIN,
+        }
+    }
+
+    pub fn max(self) -> i128 {
+        match self {
+            DecimalWidth::I64 => i64::MAX as i128,
+            DecimalWidth::I128 => i128::MAX,
+        }
+    }
+
+    pub fn fits(self, value: i128) -> bool {
+        value >= self.min() && value <= self.max()
+    }
+}
+
+/// Parse a decimal literal for an explicit fixed-scale target.
+pub fn parse_decimal_literal_for(
+    raw: &str,
+    negative: bool,
+    scale: u8,
+    width: DecimalWidth,
+) -> Result<DecimalLit, String> {
+    if scale > 28 {
+        return Err("Decimal scale must be in 0..=28".to_string());
+    }
+    let clean = raw.replace('_', "");
+    let (int_part, frac_part) = clean
+        .split_once('.')
+        .ok_or_else(|| "decimal literal needs a decimal point".to_string())?;
+    if int_part.is_empty() || frac_part.is_empty() {
+        return Err("decimal literal needs digits on both sides of `.`".to_string());
+    }
+    if int_part.len() + frac_part.len() > 200 {
+        return Err(format!(
+            "decimal literal does not fit in `Decimal<{scale}, {}>`",
+            width.name()
+        ));
+    }
+    let mut digits_int = int_part.trim_start_matches('0').to_string();
+    if digits_int.is_empty() {
+        digits_int.push('0');
+    }
+    let target = scale as usize;
+    let frac = if frac_part.len() > target {
+        if frac_part[target..].bytes().any(|b| b != b'0') {
+            return Err(format!(
+                "decimal literal has a non-zero digit beyond scale {scale}"
+            ));
+        }
+        &frac_part[..target]
+    } else {
+        frac_part
+    };
+    let mut digits = String::with_capacity(digits_int.len() + target);
+    digits.push_str(&digits_int);
+    digits.push_str(frac);
+    for _ in frac.len()..target {
+        digits.push('0');
+    }
+    let trimmed = digits.trim_start_matches('0');
+    let magnitude = if trimmed.is_empty() {
+        0u128
+    } else {
+        trimmed.parse::<u128>().map_err(|_| {
+            format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            )
+        })?
+    };
+    let min_mag = width.min().unsigned_abs();
+    let max_mag = width.max() as u128;
+    let coef = if negative {
+        if magnitude > min_mag {
+            return Err(format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            ));
+        }
+        if magnitude == min_mag {
+            width.min()
+        } else {
+            -(magnitude as i128)
+        }
+    } else {
+        if magnitude > max_mag {
+            return Err(format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            ));
+        }
+        magnitude as i128
+    };
+    let _ = &mut digits_int;
+    Ok(DecimalLit { coef, scale })
+}
+
 /// Parse a source decimal literal (`digits.digits`, `_` allowed inside digit
 /// runs). Excess trailing fractional zeros are trimmed only as far as needed to
 /// reach scale 28; non-zero precision beyond 28 is rejected, never rounded.
@@ -344,7 +475,15 @@ impl TextType {
 pub enum Ty {
     Int,
     Fixed(FixedInt),
+    /// Legacy dynamic `Decimal` kept temporarily for unmigrated tests.
     Decimal,
+    /// Fixed-scale `Decimal<S, W>`; coefficient width and scale are in the type.
+    DecimalFixed {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    /// Validated nominal JSON number preserving its exact lexeme.
+    JsonNumber,
     Bool,
     Str,
     /// Encoded immutable text value (`Ascii`/`Utf8`/`Utf16`/`Utf32`).
@@ -424,6 +563,10 @@ impl Ty {
         Ty::Text(kind)
     }
 
+    pub fn decimal_fixed(scale: u8, width: DecimalWidth) -> Ty {
+        Ty::DecimalFixed { scale, width }
+    }
+
     pub fn as_text(&self) -> Option<TextType> {
         match self {
             Ty::Text(kind) => Some(*kind),
@@ -438,6 +581,8 @@ impl fmt::Display for Ty {
             Ty::Int => f.write_str("Int"),
             Ty::Fixed(kind) => f.write_str(kind.name()),
             Ty::Decimal => f.write_str("Decimal"),
+            Ty::DecimalFixed { scale, width } => write!(f, "Decimal<{scale}, {}>", width.name()),
+            Ty::JsonNumber => f.write_str("JsonNumber"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
             Ty::Text(kind) => f.write_str(kind.name()),

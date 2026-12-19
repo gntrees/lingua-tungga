@@ -22,8 +22,9 @@ pub use program::{
     ImportInfo, ImportItemInfo, Module, ModuleId, Program, StructInfo, TestInfo, VariantInfo,
 };
 pub use types::{
-    fixed_int_for, parse_decimal_literal, parse_endian_helper, parse_signed_decimal_literal,
-    DecimalLit, FixedInt, Refs, TextType, Ty, TypeName, TypeTable,
+    fixed_int_for, parse_decimal_literal, parse_decimal_literal_for, parse_endian_helper,
+    parse_signed_decimal_literal, DecimalLit, DecimalWidth, FixedInt, Refs, TextType, Ty, TypeName,
+    TypeTable,
 };
 
 /// A diagnostic together with the file it belongs to.

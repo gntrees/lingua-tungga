@@ -6,8 +6,9 @@ import json
 import re
 from typing import Any
 
-from .decimal import decimal_json_string, decimal_parse_raw
+from .decimal import decimal_json_string
 from .dict import dict_of
+from .json_number import JsonNumber
 from .result import Err, Ok, Res
 
 
@@ -151,11 +152,7 @@ class _JsonReader:
                 value = int(raw)
                 if -(1 << 63) <= value <= (1 << 63) - 1:
                     return getattr(self.make, "int")(value)
-        decimal = decimal_parse_raw(raw)
-        if decimal is None:
-            self.pos = start
-            self.fail("number is out of range")
-        return getattr(self.make, "decimal")(decimal)
+        return getattr(self.make, "number")(JsonNumber(raw))
 
     def string(self) -> str:
         self.expect('"')
@@ -197,8 +194,6 @@ class _JsonReader:
                 unit = 0x10000 + ((unit - 0xD800) << 10) + (low - 0xDC00)
             elif 0xDC00 <= unit <= 0xDFFF:
                 self.fail("unpaired surrogate")
-            if unit == 0:
-                self.fail("NUL is not allowed in a Str")
             out.append(chr(unit))
             continue
 
@@ -222,6 +217,8 @@ def json_stringify(value: Any) -> str:
     if tag == "Bool":
         return "true" if value.values[0] else "false"
     if tag == "Int":
+        return str(value.values[0])
+    if tag == "Number":
         return str(value.values[0])
     if tag == "Decimal":
         return decimal_json_string(value.values[0])

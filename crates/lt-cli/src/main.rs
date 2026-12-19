@@ -1109,6 +1109,10 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
         Ty::Int => "i".to_string(),
         Ty::Fixed(kind) => kind.name().to_lowercase(),
         Ty::Decimal => "dec".to_string(),
+        Ty::DecimalFixed { scale, width } => {
+            format!("dfx{}_{}", scale, width.name().to_lowercase())
+        }
+        Ty::JsonNumber => "jn".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
         Ty::Text(kind) => match kind {
@@ -1181,21 +1185,21 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
 fn ts_native_key(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_)
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
     )
 }
 
 fn py_native_key(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes | Ty::JsonNumber
     )
 }
 
 fn go_native_key(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_)
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
     )
 }
 
@@ -1276,7 +1280,28 @@ fn api_type(
             "py" => "_lt.Decimal",
             "go" => "lt.Decimal",
             "c" => "lt_decimal",
-            _ => "lt::Decimal",
+            _ => "lt::DecimalDynamic",
+        }
+        .to_string(),
+        Ty::DecimalFixed { scale, width } => match target {
+            "ts" => "bigint".to_string(),
+            "py" => "int".to_string(),
+            "go" => format!("lt.Decimal{}{}", scale, width.name()),
+            "c" => format!("lt_decimal_{}_{}", scale, width.name().to_lowercase()),
+            _ => {
+                let storage = match width {
+                    lt_hir::DecimalWidth::I64 => "i64",
+                    lt_hir::DecimalWidth::I128 => "i128",
+                };
+                format!("lt::Decimal<{scale}, {storage}>")
+            }
+        },
+        Ty::JsonNumber => match target {
+            "ts" => "lt.JsonNumber",
+            "py" => "_lt.JsonNumber",
+            "go" => "lt.JsonNumber",
+            "c" => "lt_json_number",
+            _ => "lt::JsonNumber",
         }
         .to_string(),
         Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),

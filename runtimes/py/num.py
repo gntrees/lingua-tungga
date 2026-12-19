@@ -25,25 +25,21 @@ class NumError:
     overflow: ClassVar["NumError"]
     scale_overflow: ClassVar["NumError"]
     non_terminating: ClassVar["NumError"]
-    invalid_scale: ClassVar["NumError"]
     DivisionByZero: ClassVar["NumError"]
     Overflow: ClassVar["NumError"]
     ScaleOverflow: ClassVar["NumError"]
     NonTerminating: ClassVar["NumError"]
-    InvalidScale: ClassVar["NumError"]
 
 
 NumError.division_by_zero = NumError("DivisionByZero", (), 0)
 NumError.overflow = NumError("Overflow", (), 1)
 NumError.scale_overflow = NumError("ScaleOverflow", (), 2)
 NumError.non_terminating = NumError("NonTerminating", (), 3)
-NumError.invalid_scale = NumError("InvalidScale", (), 4)
 
 NumError.DivisionByZero = NumError.division_by_zero
 NumError.Overflow = NumError.overflow
 NumError.ScaleOverflow = NumError.scale_overflow
 NumError.NonTerminating = NumError.non_terminating
-NumError.InvalidScale = NumError.invalid_scale
 
 
 @dataclass(frozen=True)
