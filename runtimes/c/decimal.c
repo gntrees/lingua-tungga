@@ -1202,3 +1202,8 @@ bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err) {
     *out = -a;
     return true;
 }
+
+bool lt_utf8_parse_decimal(lt_utf8 value, lt_decimal *out) {
+    char *text = utf8_to_cstr(value);
+    return lt_decimal_parse(text, out);
+}

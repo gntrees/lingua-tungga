@@ -7,6 +7,7 @@
 #include "lt_int.h"
 #include "lt_list.h"
 #include "lt_str.h"
+#include "lt_utf8.h"
 #include "lt_display.h"
 #include "lt_map.h"
 #include "lt_dict.h"

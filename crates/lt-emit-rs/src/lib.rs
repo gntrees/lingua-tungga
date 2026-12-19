@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::types::substitute;
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty, TypeName};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/rs/core.rs");
@@ -20,6 +20,7 @@ pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/rs/map.rs");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/rs/set.rs");
 pub const RUNTIME_STR: &str = include_str!("../../../runtimes/rs/str.rs");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/rs/bytes.rs");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/rs/utf8.rs");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/rs/dict.rs");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/rs/decimal.rs");
 pub const RUNTIME_INT: &str = include_str!("../../../runtimes/rs/int.rs");
@@ -320,6 +321,15 @@ fn int_literal(value: i64) -> String {
     }
 }
 
+pub(crate) fn rs_text_name(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
+    }
+}
+
 fn fixed_module(kind: FixedInt) -> String {
     kind.name().to_lowercase()
 }
@@ -382,6 +392,7 @@ impl<'a> Emitter<'a> {
             ("set", RUNTIME_SET),
             ("str", RUNTIME_STR),
             ("bytes", RUNTIME_BYTES),
+            ("utf8", RUNTIME_UTF8),
             ("dict", RUNTIME_DICT),
             ("decimal", RUNTIME_DECIMAL),
             ("int", RUNTIME_INT),
@@ -398,6 +409,7 @@ impl<'a> Emitter<'a> {
         out.push_str(
             "pub use bytes::{bytes_concat, bytes_disp, bytes_empty, bytes_from_str, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice, bytes_to_str};\n",
         );
+        out.push_str("pub use utf8::*;\n");
         out.push_str("}\n\n");
         for module in &self.program.modules {
             self.current = module.id;
@@ -559,6 +571,10 @@ impl<'a> Emitter<'a> {
             Ty::Decimal => "crate::lt::Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "String".to_string(),
+            Ty::Text(TextType::Ascii) => "crate::lt::Ascii".to_string(),
+            Ty::Text(TextType::Utf8) => "crate::lt::Utf8".to_string(),
+            Ty::Text(TextType::Utf16) => "crate::lt::Utf16".to_string(),
+            Ty::Text(TextType::Utf32) => "crate::lt::Utf32".to_string(),
             Ty::Bytes => "Vec<u8>".to_string(),
             Ty::Unit => "()".to_string(),
             Ty::List(inner) => format!("Vec<{}>", self.ty(inner)),
@@ -787,7 +803,7 @@ impl<'a> Emitter<'a> {
 
     fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Str | Ty::Decimal => true,
+            Ty::Str | Ty::Decimal | Ty::Text(_) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -1139,7 +1155,7 @@ impl<'a> Emitter<'a> {
 
     fn cmp_expr(&self, ty: &Ty, left: &str, right: &str) -> String {
         match ty {
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes => {
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes => {
                 format!("{left}.cmp(&{right})")
             }
             _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
@@ -1358,10 +1374,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Ty::Int,
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
-            IrExpr::Str(_) => Ty::Str,
+            IrExpr::Str { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.vars.get(name).cloned().unwrap_or(Ty::Error),
-            IrExpr::Template { .. } => Ty::Str,
+            IrExpr::Template { ty, .. } => ty.clone(),
             IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
             other => expr_ty_field(other),
         }
@@ -1379,7 +1395,17 @@ impl<'a> Emitter<'a> {
                 };
                 format!("crate::lt::Decimal::new({coef}, {})", value.scale)
             }
-            IrExpr::Str(value) => format!("String::from({})", rust_string(value)),
+            IrExpr::Str { value, ty } => match ty {
+                Ty::Text(TextType::Ascii) => {
+                    format!("crate::lt::Ascii(String::from({}))", rust_string(value))
+                }
+                Ty::Text(TextType::Utf8) => {
+                    format!("crate::lt::Utf8(String::from({}))", rust_string(value))
+                }
+                Ty::Text(TextType::Utf16) => "crate::lt::Utf16(Vec::new())".to_string(),
+                Ty::Text(TextType::Utf32) => "crate::lt::Utf32(Vec::new())".to_string(),
+                _ => format!("String::from({})", rust_string(value)),
+            },
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
                 let code = ident(name);
@@ -1544,7 +1570,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Builtin {
                 kind,
                 receiver,
-                recv_ty: _,
+                recv_ty,
                 args,
                 ty,
             } => {
@@ -1555,7 +1581,7 @@ impl<'a> Emitter<'a> {
                         self.usage_arg(arg, code)
                     })
                     .collect();
-                self.builtin(*kind, receiver, &rendered, ty)
+                self.builtin(*kind, receiver, recv_ty, &rendered, ty)
             }
             IrExpr::Expect { name, args, .. } => {
                 let rendered: Vec<String> = args.iter().map(|arg| self.expr(arg)).collect();
@@ -1574,11 +1600,16 @@ impl<'a> Emitter<'a> {
                 let shown = self.display_code(&self.expr_ty(value), &code);
                 format!("println!(\"{{}}\", {shown})")
             }
-            IrExpr::ToStr { value, .. } => {
+            IrExpr::ToStr { value, out, .. } => {
                 let rendered = self.expr(value);
-                self.display_code(&self.expr_ty(value), &rendered)
+                let shown = self.display_code(&self.expr_ty(value), &rendered);
+                match out {
+                    Ty::Text(TextType::Utf8) => format!("crate::lt::Utf8({shown})"),
+                    Ty::Text(TextType::Ascii) => format!("crate::lt::Ascii({shown})"),
+                    _ => shown,
+                }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, ty } => {
                 let mut out = String::from("{ let mut __text = String::new(); ");
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
@@ -1590,7 +1621,11 @@ impl<'a> Emitter<'a> {
                         out.push_str(&format!("__text.push_str(&{shown}); "));
                     }
                 }
-                out.push_str("__text }");
+                match ty {
+                    Ty::Text(TextType::Utf8) => out.push_str("crate::lt::Utf8(__text) }"),
+                    Ty::Text(TextType::Ascii) => out.push_str("crate::lt::Ascii(__text) }"),
+                    _ => out.push_str("__text }"),
+                }
                 out
             }
             IrExpr::Try {
@@ -1797,7 +1832,7 @@ impl<'a> Emitter<'a> {
     fn display_code(&self, ty: &Ty, code: &str) -> String {
         match ty {
             Ty::Bytes => format!("crate::lt::bytes_disp(&{})", self.paren(code.to_string())),
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Named(..) => {
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Named(..) => {
                 format!("{}.to_string()", self.paren(code.to_string()))
             }
             _ => format!("{}.lt_disp()", self.paren(code.to_string())),
@@ -1808,21 +1843,28 @@ impl<'a> Emitter<'a> {
         &mut self,
         kind: Builtin,
         receiver: &IrExpr,
+        recv_ty: &Ty,
         rendered: &[String],
         result_ty: &Ty,
     ) -> String {
         let recv = self.expr(receiver);
         let arg = |index: usize| rendered.get(index).cloned().unwrap_or_default();
-        self.builtin_code(kind, &recv, result_ty, arg)
+        self.builtin_code(kind, &recv, recv_ty, result_ty, arg)
     }
 
     fn builtin_code(
         &mut self,
         kind: Builtin,
         recv: &str,
+        recv_ty: &Ty,
         result_ty: &Ty,
         arg: impl Fn(usize) -> String,
     ) -> String {
+        let utf8_receiver = matches!(recv_ty, Ty::Text(_));
+        let text_kind = match recv_ty {
+            Ty::Text(kind) => rs_text_name(*kind),
+            _ => "utf8",
+        };
         match kind {
             Builtin::BytesFromStr => format!("crate::lt::bytes_from_str(&({recv}))"),
             Builtin::BytesToStr => format!("crate::lt::bytes_to_str(&({recv}))"),
@@ -1834,59 +1876,187 @@ impl<'a> Emitter<'a> {
             Builtin::BytesConcat => {
                 format!("crate::lt::bytes_concat(&({recv}), &({}))", arg(0))
             }
+            Builtin::TextLen => format!(
+                "crate::lt::{}_len(&({recv}))",
+                text_kind
+            ),
+            Builtin::TextSlice => format!(
+                "crate::lt::{}_slice(&({recv}), {}, {})",
+                text_kind,
+                arg(0),
+                arg(1)
+            ),
+            Builtin::TextGet => format!(
+                "crate::lt::{}_get(&({recv}), {})",
+                text_kind,
+                arg(0)
+            ),
+            Builtin::TextChars => format!("crate::lt::{}_chars(&({recv}))", text_kind),
+            Builtin::TextIndex => format!(
+                "crate::lt::{}_index(&({recv}), {})",
+                text_kind,
+                arg(0)
+            ),
+            Builtin::TextConvert { from, to } => format!(
+                "crate::lt::{}_to_{}(&({recv}))",
+                rs_text_name(from),
+                rs_text_name(to)
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let suffix = match (from, endian) {
+                    (TextType::Ascii, _) | (TextType::Utf8, _) => format!(
+                        "{}_to_bytes",
+                        rs_text_name(from)
+                    ),
+                    (TextType::Utf16, Some(true)) => "utf16_to_bytes_le".to_string(),
+                    (TextType::Utf16, _) => "utf16_to_bytes_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "utf32_to_bytes_le".to_string(),
+                    (TextType::Utf32, _) => "utf32_to_bytes_be".to_string(),
+                };
+                if optional {
+                    format!("crate::lt::{suffix}(&({recv}))")
+                } else {
+                    let raw = match from {
+                        TextType::Ascii => "ascii_bytes_raw",
+                        TextType::Utf8 => "utf8_bytes_raw",
+                        TextType::Utf16 if matches!(endian, Some(true)) => "utf16_bytes_le_raw",
+                        TextType::Utf16 => "utf16_bytes_be_raw",
+                        TextType::Utf32 if matches!(endian, Some(true)) => "utf32_bytes_le_raw",
+                        TextType::Utf32 => "utf32_bytes_be_raw",
+                    };
+                    format!("crate::lt::{raw}(&({recv}))")
+                }
+            }
+            Builtin::BytesToText { to, endian } => {
+                let function = match (to, endian) {
+                    (TextType::Ascii, _) => "bytes_to_ascii".to_string(),
+                    (TextType::Utf8, _) => "bytes_to_utf8".to_string(),
+                    (TextType::Utf16, Some(true)) => "bytes_to_utf16_le".to_string(),
+                    (TextType::Utf16, _) => "bytes_to_utf16_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "bytes_to_utf32_le".to_string(),
+                    (TextType::Utf32, _) => "bytes_to_utf32_be".to_string(),
+                };
+                format!("crate::lt::{function}(&({recv}))")
+            }
+            Builtin::LegacyStrToUtf8 => format!("crate::lt::Utf8({recv})"),
+            Builtin::Utf8ToLegacyStr => format!("({recv}).0"),
             Builtin::StrLen => {
-                format!("(({recv}).chars().count() as i64)")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_len(&({recv}))")
+                } else {
+                    format!("(({recv}).chars().count() as i64)")
+                }
+            }
+            Builtin::StrChar => {
+                if utf8_receiver {
+                    format!("crate::lt::utf8_index(&({recv}), {})", arg(0))
+                } else {
+                    format!("crate::lt::str_char_at(&({recv}), {})", arg(0))
+                }
             }
             Builtin::StrTrim => {
-                format!("({recv}).trim().to_string()")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_trim(&({recv}))")
+                } else {
+                    format!("({recv}).trim().to_string()")
+                }
             }
             Builtin::StrTrimIndent => {
-                format!("crate::lt::str_trim_indent(&{recv})")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_trim_indent(&({recv}))")
+                } else {
+                    format!("crate::lt::str_trim_indent(&{recv})")
+                }
             }
             Builtin::StrLower => {
-                format!("({recv}).to_lowercase()")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_lower(&({recv}))")
+                } else {
+                    format!("({recv}).to_lowercase()")
+                }
             }
             Builtin::StrUpper => {
-                format!("({recv}).to_uppercase()")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_upper(&({recv}))")
+                } else {
+                    format!("({recv}).to_uppercase()")
+                }
             }
             Builtin::StrSplit => {
-                format!("crate::lt::str_split(&{recv}, &{})", arg(0))
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_split(&({recv}), &({}))", arg(0))
+                } else {
+                    format!("crate::lt::str_split(&{recv}, &{})", arg(0))
+                }
             }
             Builtin::StrStartsWith => {
-                format!("({recv}).starts_with(&{})", arg(0))
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_starts_with(&({recv}), &({}))", arg(0))
+                } else {
+                    format!("({recv}).starts_with(&{})", arg(0))
+                }
             }
             Builtin::StrEndsWith => {
-                format!("({recv}).ends_with(&{})", arg(0))
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_ends_with(&({recv}), &({}))", arg(0))
+                } else {
+                    format!("({recv}).ends_with(&{})", arg(0))
+                }
             }
             Builtin::StrContains => {
-                format!("({recv}).contains(&{})", arg(0))
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_contains(&({recv}), &({}))", arg(0))
+                } else {
+                    format!("({recv}).contains(&{})", arg(0))
+                }
             }
             Builtin::StrReplace => {
-                format!("({recv}).replace(&{}, &{})", arg(0), arg(1))
-
+                if utf8_receiver {
+                    format!(
+                        "crate::lt::utf8_replace(&({recv}), &({}), &({}))",
+                        arg(0),
+                        arg(1)
+                    )
+                } else {
+                    format!("({recv}).replace(&{}, &{})", arg(0), arg(1))
+                }
             }
             Builtin::StrSlice => {
-                format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1))
-
+                if utf8_receiver {
+                    format!(
+                        "crate::lt::utf8_slice(&({recv}), {}, {})",
+                        arg(0),
+                        arg(1)
+                    )
+                } else {
+                    format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1))
+                }
             }
             Builtin::StrChars => {
-                format!("({recv}).chars().map(String::from).collect::<Vec<_>>()")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_chars(&({recv}))")
+                } else {
+                    format!("({recv}).chars().map(String::from).collect::<Vec<_>>()")
+                }
             }
             Builtin::StrParseInt => {
-                format!("crate::lt::parse_i64(&{recv})")
-
+                if utf8_receiver {
+                    format!("crate::lt::utf8_parse_int(&({recv}))")
+                } else {
+                    format!("crate::lt::parse_i64(&{recv})")
+                }
             }
-            Builtin::StrParseDecimal => format!("crate::lt::decimal_parse(&({recv}))"),
+            Builtin::StrParseDecimal => {
+                if utf8_receiver {
+                    format!("crate::lt::decimal_parse(&({recv}).0)")
+                } else {
+                    format!("crate::lt::decimal_parse(&({recv}))")
+                }
+            }
             Builtin::IntAdd => format!("crate::lt::int_add({recv}, {})", arg(0)),
             Builtin::IntSub => format!("crate::lt::int_sub({recv}, {})", arg(0)),
             Builtin::IntMul => format!("crate::lt::int_mul({recv}, {})", arg(0)),
@@ -1969,7 +2139,6 @@ impl<'a> Emitter<'a> {
                 arg(1),
                 arg(2)
             ),
-            Builtin::StrChar => format!("crate::lt::str_char_at(&{recv}, {})", arg(0)),
             Builtin::ListLen => format!("(({recv}).len() as i64)"),
             Builtin::ArrayLen => format!("(({recv}).len() as i64)"),
             Builtin::ListGet => format!(
@@ -2040,10 +2209,20 @@ impl<'a> Emitter<'a> {
                 "({recv}).iter().position(|__x| *__x == {}).map(|index| index as i64)",
                 arg(0)
             ),
-            Builtin::ListJoin => format!(
-                "({recv}).iter().map(|__x| __x.lt_disp()).collect::<Vec<_>>().join(&{})",
-                arg(0)
-            ),
+            Builtin::ListJoin => {
+                let elem_ty = match recv_ty {
+                    Ty::List(inner) => inner.as_ref().clone(),
+                    _ => Ty::Error,
+                };
+                if matches!(elem_ty, Ty::Text(_)) {
+                    format!("crate::lt::utf8_join(&({recv}), &({}))", arg(0))
+                } else {
+                    format!(
+                        "({recv}).iter().map(|__x| __x.lt_disp()).collect::<Vec<_>>().join(&{})",
+                        arg(0)
+                    )
+                }
+            }
             Builtin::MapLen | Builtin::DictLen | Builtin::SetLen => {
                 format!("(({recv}).len() as i64)")
             }
@@ -2600,7 +2779,7 @@ fn walk_expr(
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
-        | IrExpr::Str(_)
+        | IrExpr::Str { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. }
         | IrExpr::BindingRef { .. }
@@ -2667,10 +2846,10 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         IrExpr::Int(_) => Ty::Int,
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::Decimal(_) => Ty::Decimal,
-        IrExpr::Str(_) => Ty::Str,
+        IrExpr::Str { ty, .. } => ty.clone(),
         IrExpr::Bool(_) => Ty::Bool,
         IrExpr::Var(_) => Ty::Error,
-        IrExpr::ToStr { .. } => Ty::Str,
+        IrExpr::ToStr { out, .. } => out.clone(),
         IrExpr::List { ty, .. }
         | IrExpr::DictLit { ty, .. }
         | IrExpr::OrdCmp { ty, .. }
@@ -2693,7 +2872,7 @@ fn expr_ty_field(expr: &IrExpr) -> Ty {
         | IrExpr::Bin { ty, .. }
         | IrExpr::Un { ty, .. } => ty.clone(),
         IrExpr::Lambda { ret, .. } => ret.clone(),
-        IrExpr::Template { .. } => Ty::Str,
+        IrExpr::Template { ty, .. } => ty.clone(),
         IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
     }
 }

@@ -551,9 +551,6 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 Some(c) => {
-                    if c == '\0' {
-                        self.error_at(mark, "NUL (U+0000) is not allowed in a Str literal");
-                    }
                     out.push(c);
                     self.bump();
                 }
@@ -619,9 +616,6 @@ impl<'a> Lexer<'a> {
                 }
                 self.bump();
                 match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    Some('\0') => {
-                        self.error_at(esc, "NUL (U+0000) is not allowed in a Str literal")
-                    }
                     Some(ch) => out.push(ch),
                     None => self.error_at(esc, "invalid unicode escape"),
                 }
@@ -674,9 +668,6 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 Some(c) => {
-                    if c == '\0' {
-                        self.error_at(mark, "NUL (U+0000) is not allowed in a Str literal");
-                    }
                     text.push(c);
                     self.bump();
                 }

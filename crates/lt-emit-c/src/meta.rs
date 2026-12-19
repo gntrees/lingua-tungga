@@ -280,9 +280,14 @@ impl<'a> Ctx<'a> {
                 };
                 format!("{head} {{ {body} }}\n")
             }
-            Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
-                self.primitive_meta(ty, kind, ctype, name)
-            }
+            Ty::Int
+            | Ty::Fixed(_)
+            | Ty::Decimal
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Text(_)
+            | Ty::Bytes
+            | Ty::Unit => self.primitive_meta(ty, kind, ctype, name),
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
                 self.container_meta(ty, kind, ctype, name)
             }
@@ -314,6 +319,15 @@ impl<'a> Ctx<'a> {
                 MetaKind::Eq => format!("return lt_fixed_{name}_eq(a, b);"),
                 MetaKind::Cmp => format!("return lt_fixed_{name}_cmp(a, b);"),
                 MetaKind::Disp => format!("return lt_fixed_{name}_disp(a);"),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if let Ty::Text(text_kind) = ty {
+            let name = crate::c_text_name(*text_kind);
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_{name}_eq(a, b);"),
+                MetaKind::Cmp => format!("return lt_{name}_cmp(a, b);"),
+                MetaKind::Disp => format!("return lt_disp_{name}(a);"),
             };
             return format!("{head} {{ {body} }}\n");
         }
@@ -950,6 +964,7 @@ impl<'a> Ctx<'a> {
             Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),
+            Ty::Text(kind) => crate::c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),

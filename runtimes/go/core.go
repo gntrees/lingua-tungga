@@ -505,6 +505,39 @@ func deepCopy(value reflect.Value) reflect.Value {
 	}
 }
 
+// --- Encoded text type declarations ----------------------------------------
+
+type Ascii string
+type Utf8 string
+type Utf16 []uint16
+type Utf32 []rune
+
+func ValidateAscii(value Ascii) {
+	for index := 0; index < len(value); index++ {
+		if value[index] > 0x7F {
+			panic("invalid Ascii: byte above 0x7F")
+		}
+	}
+}
+
+func ValidateUtf8(value Utf8) {
+	if !utf8.ValidString(string(value)) {
+		panic("invalid Utf8: not valid UTF-8")
+	}
+}
+
+func ValidateUtf16(value Utf16) {
+	_ = value
+}
+
+func ValidateUtf32(value Utf32) {
+	for _, cp := range value {
+		if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+			panic("invalid Utf32: lone surrogate or out-of-range scalar")
+		}
+	}
+}
+
 // ValidateStr rejects host strings that do not satisfy the LT Str invariant.
 func ValidateStr(value string) {
 	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
@@ -521,6 +554,22 @@ func ValidateAny(value any) {
 func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 	if !value.IsValid() {
 		return
+	}
+	if value.CanInterface() {
+		switch typed := value.Interface().(type) {
+		case Ascii:
+			ValidateAscii(typed)
+			return
+		case Utf8:
+			ValidateUtf8(typed)
+			return
+		case Utf16:
+			ValidateUtf16(typed)
+			return
+		case Utf32:
+			ValidateUtf32(typed)
+			return
+		}
 	}
 	switch value.Kind() {
 	case reflect.Interface:

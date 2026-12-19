@@ -10,6 +10,7 @@ pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/ts/core.ts");
 pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/ts/option.ts");
 pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/ts/result.ts");
 pub const RUNTIME_STR: &str = include_str!("../../../runtimes/ts/str.ts");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/ts/utf8.ts");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/ts/bytes.ts");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/ts/decimal.ts");
 pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/ts/num.ts");
@@ -52,6 +53,10 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         selected.insert("str");
         selected.insert("list");
     }
+    if d.text {
+        selected.insert("utf8");
+        selected.insert("list");
+    }
     if d.bytes {
         selected.insert("bytes");
     }
@@ -63,7 +68,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
-    if d.list || d.json || d.map || d.dict || d.set {
+    if d.list || d.json || d.map || d.dict || d.set || d.text {
         selected.insert("list");
     }
     if d.set {
@@ -92,6 +97,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("option", RUNTIME_OPTION),
         ("result", RUNTIME_RESULT),
         ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
         ("num", RUNTIME_NUM),

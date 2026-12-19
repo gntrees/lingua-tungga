@@ -4,7 +4,9 @@
 //! its final type; resolution decisions (which struct, which function, which
 //! enum variant) are already made, so an emitter only has to render.
 
-use lt_hir::{fixed_int_for, parse_endian_helper, DecimalLit, FixedInt, ModuleId, Ty, TypeName};
+use lt_hir::{
+    fixed_int_for, parse_endian_helper, DecimalLit, FixedInt, ModuleId, TextType, Ty, TypeName,
+};
 
 #[derive(Debug, Clone)]
 pub struct IrProgram {
@@ -161,7 +163,10 @@ pub enum IrExpr {
         bits: u128,
     },
     Decimal(DecimalLit),
-    Str(String),
+    Str {
+        value: String,
+        ty: Ty,
+    },
     Bool(bool),
     List {
         items: Vec<IrExpr>,
@@ -289,10 +294,12 @@ pub enum IrExpr {
     ToStr {
         value: Box<IrExpr>,
         ty: Ty,
+        out: Ty,
     },
     Template {
         parts: Vec<String>,
         exprs: Vec<IrExpr>,
+        ty: Ty,
     },
     Try {
         value: Box<IrExpr>,
@@ -404,6 +411,26 @@ pub enum Builtin {
     StrChars,
     StrParseInt,
     StrParseDecimal,
+    TextLen,
+    TextSlice,
+    TextGet,
+    TextChars,
+    TextIndex,
+    TextConvert {
+        from: TextType,
+        to: TextType,
+    },
+    TextToBytes {
+        from: TextType,
+        endian: Option<bool>,
+        optional: bool,
+    },
+    BytesToText {
+        to: TextType,
+        endian: Option<bool>,
+    },
+    LegacyStrToUtf8,
+    Utf8ToLegacyStr,
     IntAdd,
     IntSub,
     IntMul,
@@ -551,6 +578,121 @@ impl Builtin {
                         }
                     });
                 }
+            }
+        }
+        if let Ty::Text(kind) = receiver {
+            if let Some(rest) = method.strip_prefix("to_") {
+                if let Some(target) = match rest {
+                    "ascii" => Some(TextType::Ascii),
+                    "utf8" => Some(TextType::Utf8),
+                    "utf16" => Some(TextType::Utf16),
+                    "utf32" => Some(TextType::Utf32),
+                    _ => None,
+                } {
+                    return Some(TextConvert {
+                        from: *kind,
+                        to: target,
+                    });
+                }
+                match rest {
+                    "bytes" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: None,
+                            optional: true,
+                        })
+                    }
+                    "bytes_le" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: Some(true),
+                            optional: true,
+                        })
+                    }
+                    "bytes_be" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: Some(false),
+                            optional: true,
+                        })
+                    }
+                    _ => {}
+                }
+            }
+            if *kind == TextType::Utf8 {
+                let mapped = match method {
+                    "len" => Some(StrLen),
+                    "trim" => Some(StrTrim),
+                    "trim_indent" => Some(StrTrimIndent),
+                    "lower" => Some(StrLower),
+                    "upper" => Some(StrUpper),
+                    "split" => Some(StrSplit),
+                    "starts_with" => Some(StrStartsWith),
+                    "ends_with" => Some(StrEndsWith),
+                    "contains" => Some(StrContains),
+                    "replace" => Some(StrReplace),
+                    "slice" => Some(StrSlice),
+                    "chars" => Some(StrChars),
+                    "parse_int" => Some(StrParseInt),
+                    "parse_decimal" => Some(StrParseDecimal),
+                    "get" => Some(TextGet),
+                    _ => None,
+                };
+                if mapped.is_some() {
+                    return mapped;
+                }
+            } else {
+                let mapped = match method {
+                    "len" => Some(TextLen),
+                    "slice" => Some(TextSlice),
+                    "get" => Some(TextGet),
+                    "chars" => Some(TextChars),
+                    _ => None,
+                };
+                if mapped.is_some() {
+                    return mapped;
+                }
+            }
+        }
+        if matches!(receiver, Ty::Bytes) {
+            match method {
+                "to_utf8" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf8,
+                        endian: None,
+                    })
+                }
+                "to_ascii" => {
+                    return Some(BytesToText {
+                        to: TextType::Ascii,
+                        endian: None,
+                    })
+                }
+                "to_utf16_le" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf16,
+                        endian: Some(true),
+                    })
+                }
+                "to_utf16_be" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf16,
+                        endian: Some(false),
+                    })
+                }
+                "to_utf32_le" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf32,
+                        endian: Some(true),
+                    })
+                }
+                "to_utf32_be" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf32,
+                        endian: Some(false),
+                    })
+                }
+                _ => {}
             }
         }
         Some(match (receiver, method) {

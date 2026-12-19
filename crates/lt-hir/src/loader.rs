@@ -288,8 +288,8 @@ pub fn load_with_dependencies(
     // in generated code) do not shift when it appeared.
     // Pseudo-package names are reserved for the stdlib namespaces.
     const PSEUDO_PACKAGES: &[&str] = &[
-        "str", "list", "map", "dict", "set", "array", "option", "result", "display", "ord", "json",
-        "expect", "bytes", "int", "decimal", "eq",
+        "str", "utf8", "list", "map", "dict", "set", "array", "option", "result", "display", "ord",
+        "json", "expect", "bytes", "int", "decimal", "eq",
     ];
     for module in &state.modules {
         if PSEUDO_PACKAGES.contains(&module.name.as_str()) {

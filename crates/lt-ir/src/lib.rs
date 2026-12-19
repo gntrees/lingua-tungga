@@ -89,7 +89,7 @@ fn rewrite_expr(expr: &mut IrExpr) {
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
-        | IrExpr::Str(_)
+        | IrExpr::Str { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {

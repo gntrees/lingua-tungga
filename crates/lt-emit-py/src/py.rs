@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{FixedInt, ModuleId, Ty};
+use lt_hir::{FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -222,6 +222,30 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
             .flat_map(|(_, _, pattern)| pattern_bindings(pattern))
             .collect(),
         IrPattern::Wildcard => Vec::new(),
+    }
+}
+
+pub(crate) fn py_text_kind(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
+    }
+}
+
+fn py_text_kind_from_ty(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Text(kind) => py_text_kind(*kind),
+        _ => "utf8",
+    }
+}
+
+fn py_endian_name(endian: Option<bool>) -> &'static str {
+    match endian {
+        Some(true) => "le",
+        Some(false) => "be",
+        None => "",
     }
 }
 
@@ -618,10 +642,11 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Some(Ty::Int),
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
-            IrExpr::Str(_) => Some(Ty::Str),
+            IrExpr::Str { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
-            IrExpr::Template { .. } | IrExpr::ToStr { .. } => Some(Ty::Str),
+            IrExpr::Template { ty, .. } => Some(ty.clone()),
+            IrExpr::ToStr { out, .. } => Some(out.clone()),
             IrExpr::Expect { .. } | IrExpr::Print { .. } => None,
             other => expr_ty_field(other),
         }
@@ -632,7 +657,9 @@ impl<'a> Emitter<'a> {
     fn display_expr(&self, value: &IrExpr, code: &str) -> String {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
-            Some(Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Named(..)) => format!("str({code})"),
+            Some(Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Text(_) | Ty::Named(..)) => {
+                format!("str({code})")
+            }
             Some(
                 ty @ (Ty::Array(..)
                 | Ty::Option(_)
@@ -650,7 +677,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
+        matches!(
+            ty,
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes
+        )
     }
 
     fn descriptor(&self, ty: &Ty) -> String {
@@ -658,7 +688,7 @@ impl<'a> Emitter<'a> {
             Ty::Int | Ty::Fixed(_) => "(\"int\",)".to_string(),
             Ty::Decimal => "(\"decimal\",)".to_string(),
             Ty::Bool => "(\"bool\",)".to_string(),
-            Ty::Str => "(\"str\",)".to_string(),
+            Ty::Str | Ty::Text(_) => "(\"str\",)".to_string(),
             Ty::Bytes => "(\"bytes\",)".to_string(),
             Ty::Unit => "(\"unit\",)".to_string(),
             Ty::Handle(_) => "(\"handle\",)".to_string(),
@@ -859,6 +889,7 @@ impl<'a> Emitter<'a> {
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
+            | Ty::Text(_)
             | Ty::Bytes
             | Ty::Unit
             | Ty::Handle(_)
@@ -884,6 +915,8 @@ impl<'a> Emitter<'a> {
             Ty::Decimal => "_lt.Decimal".to_string(),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
+            Ty::Text(TextType::Utf16) => "_lt.Utf16".to_string(),
+            Ty::Text(_) => self.primitive("str"),
             Ty::Bytes => self.primitive("bytes"),
             Ty::Unit => "None".to_string(),
             Ty::List(inner) => {
@@ -1322,7 +1355,7 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::Str | Ty::Decimal => true,
+            Ty::Str | Ty::Decimal | Ty::Text(_) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -1386,6 +1419,10 @@ impl<'a> Emitter<'a> {
         let pad = "    ".repeat(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
+            Ty::Text(kind) => lines.push(format!(
+                "{pad}_lt.validate_text(\"{}\", {expr})",
+                py_text_kind(*kind)
+            )),
             Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
             Ty::Int
             | Ty::Fixed(_)
@@ -2060,7 +2097,7 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Str(value) => Frag {
+            IrExpr::Str { value, .. } => Frag {
                 prelude: Vec::new(),
                 code: quote(value),
             },
@@ -2498,6 +2535,7 @@ impl<'a> Emitter<'a> {
                         | Ty::Fixed(_)
                         | Ty::Decimal
                         | Ty::Str
+                        | Ty::Text(_)
                         | Ty::Named(..)
                         | Ty::Array(..)
                         | Ty::Bytes
@@ -2530,7 +2568,7 @@ impl<'a> Emitter<'a> {
                     code: shown,
                 }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, .. } => {
                 let mut prelude = Vec::new();
                 let mut code = quote(parts.first().map(String::as_str).unwrap_or(""));
                 for (index, inner) in exprs.iter().enumerate() {
@@ -2704,10 +2742,20 @@ impl<'a> Emitter<'a> {
             }
             // A scalar compares natively; only a record/container needs the
             // structural `eq`.
-            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)) => {
+            BinOp::Eq
+                if matches!(
+                    operand,
+                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_))
+                ) =>
+            {
                 format!("({left} == {right})")
             }
-            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)) => {
+            BinOp::Ne
+                if matches!(
+                    operand,
+                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_))
+                ) =>
+            {
                 format!("({left} != {right})")
             }
             BinOp::Eq => format!("_lt.eq({left}, {right})"),
@@ -2721,7 +2769,7 @@ impl<'a> Emitter<'a> {
                 };
                 if matches!(
                     operand,
-                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
+                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes)
                 ) {
                     format!("({left} {symbol} {right})")
                 } else {
@@ -2742,6 +2790,7 @@ impl<'a> Emitter<'a> {
             Ty::Set(inner) => self.native_key(inner),
             _ => false,
         };
+        let utf8_receiver = matches!(recv_ty, Ty::Text(_));
         match kind {
             Builtin::FixedAdd(k) => format!(
                 "_lt.fixed_add({recv}, {}, {})",
@@ -2837,8 +2886,70 @@ impl<'a> Emitter<'a> {
             Builtin::BytesGet => format!("_lt.bytes_get({recv}, {})", args.join(", ")),
             Builtin::BytesSlice => format!("_lt.bytes_slice({recv}, {})", args.join(", ")),
             Builtin::BytesConcat => format!("_lt.bytes_concat({recv}, {})", args.join(", ")),
-            Builtin::StrLen => format!("_lt.str_len({recv})"),
-            Builtin::StrChar => format!("_lt.str_char({recv}, {})", args.join(", ")),
+            Builtin::TextLen => format!(
+                "_lt.text_len(\"{}\", {recv})",
+                py_text_kind_from_ty(recv_ty)
+            ),
+            Builtin::TextSlice => format!(
+                "_lt.text_slice(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextGet => format!(
+                "_lt.text_get(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextChars => format!(
+                "_lt.text_chars(\"{}\", {recv})",
+                py_text_kind_from_ty(recv_ty)
+            ),
+            Builtin::TextIndex => format!(
+                "_lt.text_index(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextConvert { from, to } => format!(
+                "_lt.text_convert(\"{}\", \"{}\", {recv})",
+                py_text_kind(from),
+                py_text_kind(to)
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let function = if optional {
+                    "text_to_bytes_option"
+                } else {
+                    "text_to_bytes"
+                };
+                format!(
+                    "_lt.{function}(\"{}\", \"{}\", {recv})",
+                    py_text_kind(from),
+                    py_endian_name(endian)
+                )
+            }
+            Builtin::BytesToText { to, endian } => format!(
+                "_lt.bytes_to_text(\"{}\", \"{}\", {recv})",
+                py_text_kind(to),
+                py_endian_name(endian)
+            ),
+            Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => format!("({recv})"),
+            Builtin::StrLen => {
+                if utf8_receiver {
+                    format!("_lt.utf8_len({recv})")
+                } else {
+                    format!("_lt.str_len({recv})")
+                }
+            }
+            Builtin::StrChar => {
+                if utf8_receiver {
+                    format!("_lt.text_index(\"utf8\", {recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_char({recv}, {})", args.join(", "))
+                }
+            }
             Builtin::SetItems => {
                 if set_native {
                     format!("_lt.set_items({recv})")
@@ -2847,18 +2958,90 @@ impl<'a> Emitter<'a> {
                     format!("{list}({recv}.items)")
                 }
             }
-            Builtin::StrTrim => format!("{recv}.strip()"),
-            Builtin::StrTrimIndent => format!("_lt.str_trim_indent({recv})"),
-            Builtin::StrLower => format!("{recv}.lower()"),
-            Builtin::StrUpper => format!("{recv}.upper()"),
-            Builtin::StrSplit => format!("_lt.str_split({recv}, {})", args.join(", ")),
-            Builtin::StrStartsWith => format!("{recv}.startswith({})", args.join(", ")),
-            Builtin::StrEndsWith => format!("{recv}.endswith({})", args.join(", ")),
-            Builtin::StrContains => format!("({} in {recv})", args.join(", ")),
-            Builtin::StrReplace => format!("_lt.str_replace({recv}, {})", args.join(", ")),
-            Builtin::StrSlice => format!("_lt.str_slice({recv}, {})", args.join(", ")),
-            Builtin::StrChars => format!("_lt.str_chars({recv})"),
-            Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
+            Builtin::StrTrim => {
+                if utf8_receiver {
+                    format!("_lt.utf8_trim({recv})")
+                } else {
+                    format!("{recv}.strip()")
+                }
+            }
+            Builtin::StrTrimIndent => {
+                if utf8_receiver {
+                    format!("_lt.utf8_trim_indent({recv})")
+                } else {
+                    format!("_lt.str_trim_indent({recv})")
+                }
+            }
+            Builtin::StrLower => {
+                if utf8_receiver {
+                    format!("_lt.utf8_lower({recv})")
+                } else {
+                    format!("{recv}.lower()")
+                }
+            }
+            Builtin::StrUpper => {
+                if utf8_receiver {
+                    format!("_lt.utf8_upper({recv})")
+                } else {
+                    format!("{recv}.upper()")
+                }
+            }
+            Builtin::StrSplit => {
+                if utf8_receiver {
+                    format!("_lt.utf8_split({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_split({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrStartsWith => {
+                if utf8_receiver {
+                    format!("_lt.utf8_starts_with({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.startswith({})", args.join(", "))
+                }
+            }
+            Builtin::StrEndsWith => {
+                if utf8_receiver {
+                    format!("_lt.utf8_ends_with({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.endswith({})", args.join(", "))
+                }
+            }
+            Builtin::StrContains => {
+                if utf8_receiver {
+                    format!("_lt.utf8_contains({recv}, {})", args.join(", "))
+                } else {
+                    format!("({} in {recv})", args.join(", "))
+                }
+            }
+            Builtin::StrReplace => {
+                if utf8_receiver {
+                    format!("_lt.utf8_replace({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_replace({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrSlice => {
+                if utf8_receiver {
+                    format!("_lt.utf8_slice({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_slice({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrChars => {
+                if utf8_receiver {
+                    format!("_lt.utf8_chars({recv})")
+                } else {
+                    format!("_lt.str_chars({recv})")
+                }
+            }
+            Builtin::StrParseInt => {
+                if utf8_receiver {
+                    format!("_lt.utf8_parse_int({recv})")
+                } else {
+                    format!("_lt.str_parse_int({recv})")
+                }
+            }
             Builtin::StrParseDecimal => format!("_lt.decimal_parse({recv})"),
             Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),

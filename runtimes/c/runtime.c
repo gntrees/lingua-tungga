@@ -1314,3 +1314,889 @@ void lt_expect_true_str(bool value, lt_str detail, const char *where) {
         fprintf(stderr, "FAIL %s: %s\n", where, detail);
     }
 }
+
+/* --- encoded text types (Utf8/Utf16/Utf32/Ascii) ------------------------ */
+
+lt_ascii lt_ascii_lit(const uint8_t *ptr, size_t len) {
+    lt_ascii out = {ptr, len};
+    return out;
+}
+
+lt_utf8 lt_utf8_lit(const char *ptr, size_t bytes) {
+    lt_utf8 out = {(const uint8_t *)(ptr == NULL ? "" : ptr), ptr == NULL ? 0 : bytes};
+    return out;
+}
+
+lt_utf16 lt_utf16_lit(const uint16_t *ptr, size_t len) {
+    lt_utf16 out = {ptr, len};
+    return out;
+}
+
+lt_utf32 lt_utf32_lit(const uint32_t *ptr, size_t len) {
+    lt_utf32 out = {ptr, len};
+    return out;
+}
+
+static bool lt_text_decode_utf8(const uint8_t *data, size_t len, size_t *pos, uint32_t *cp) {
+    if (*pos >= len) return false;
+    uint8_t lead = data[(*pos)++];
+    if (lead < 0x80) {
+        *cp = lead;
+        return true;
+    }
+    int need;
+    uint32_t value;
+    uint32_t min;
+    if ((lead & 0xE0) == 0xC0) {
+        need = 1;
+        value = lead & 0x1F;
+        min = 0x80;
+    } else if ((lead & 0xF0) == 0xE0) {
+        need = 2;
+        value = lead & 0x0F;
+        min = 0x800;
+    } else if ((lead & 0xF8) == 0xF0) {
+        need = 3;
+        value = lead & 0x07;
+        min = 0x10000;
+    } else {
+        return false;
+    }
+    if (len - *pos < (size_t)need) return false;
+    for (int index = 0; index < need; index++) {
+        uint8_t next = data[(*pos)++];
+        if ((next & 0xC0) != 0x80) return false;
+        value = (value << 6) | (uint32_t)(next & 0x3F);
+    }
+    if (value < min || value > 0x10FFFF || (value >= 0xD800 && value <= 0xDFFF)) return false;
+    *cp = value;
+    return true;
+}
+
+static bool lt_text_utf8_valid(const uint8_t *data, size_t len) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < len) {
+        if (!lt_text_decode_utf8(data, len, &pos, &cp)) return false;
+    }
+    return true;
+}
+
+static size_t lt_text_utf8_count(const uint8_t *data, size_t len) {
+    size_t pos = 0;
+    size_t count = 0;
+    uint32_t cp = 0;
+    while (pos < len) {
+        if (!lt_text_decode_utf8(data, len, &pos, &cp)) {
+            pos++;
+        }
+        count++;
+    }
+    return count;
+}
+
+static bool lt_text_utf16_scalar(const uint16_t *data, size_t len, size_t *pos, uint32_t *cp) {
+    if (*pos >= len) return false;
+    uint16_t unit = data[(*pos)++];
+    if (unit >= 0xD800 && unit <= 0xDBFF) {
+        if (*pos >= len) return false;
+        uint16_t low = data[(*pos)++];
+        if (low < 0xDC00 || low > 0xDFFF) return false;
+        *cp = 0x10000 + (((uint32_t)(unit - 0xD800)) << 10) + (uint32_t)(low - 0xDC00);
+        return true;
+    }
+    if (unit >= 0xDC00 && unit <= 0xDFFF) return false;
+    *cp = unit;
+    return true;
+}
+
+static bool lt_text_utf16_valid(const uint16_t *data, size_t len) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < len) {
+        if (!lt_text_utf16_scalar(data, len, &pos, &cp)) return false;
+    }
+    return true;
+}
+
+static bool lt_text_utf32_valid(const uint32_t *data, size_t len) {
+    for (size_t index = 0; index < len; index++) {
+        uint32_t cp = data[index];
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;
+    }
+    return true;
+}
+
+static bool lt_text_ascii_valid(const uint8_t *data, size_t len) {
+    for (size_t index = 0; index < len; index++) {
+        if (data[index] > 0x7F) return false;
+    }
+    return true;
+}
+
+static void lt_text_buf_append(lt_buf *buf, const uint8_t *data, size_t bytes) {
+    if (bytes == 0) return;
+    lt_buf_reserve(buf, bytes);
+    memcpy(buf->data + buf->len, data, bytes);
+    buf->len += bytes;
+    buf->data[buf->len] = '\0';
+}
+
+static lt_utf8 lt_text_buf_finish_utf8(lt_buf *buf) {
+    lt_str text = lt_buf_finish(buf);
+    lt_utf8 out = {(const uint8_t *)text, buf->len};
+    return out;
+}
+
+static void lt_text_append_utf16_utf8(lt_buf *buf, lt_utf16 value) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        size_t before = pos;
+        if (!lt_text_utf16_scalar(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+            lt_buf_char(buf, 0xFFFD);
+        } else {
+            lt_buf_char(buf, cp);
+        }
+    }
+}
+
+/* --- lengths ----------------------------------------------------------- */
+
+uint64_t lt_ascii_len(lt_ascii value) { return (uint64_t)value.len; }
+uint64_t lt_utf16_len(lt_utf16 value) { return (uint64_t)value.len; }
+uint64_t lt_utf32_len(lt_utf32 value) { return (uint64_t)value.len; }
+uint64_t lt_utf8_len(lt_utf8 value) {
+    return (uint64_t)lt_text_utf8_count(value.data, value.len);
+}
+
+/* --- slices ------------------------------------------------------------ */
+
+lt_ascii lt_ascii_slice(lt_ascii value, uint64_t start, uint64_t end) {
+    uint64_t length = value.len;
+    if (start > length) start = length;
+    if (end > length) end = length;
+    if (start > end) start = end;
+    lt_ascii out = {value.data == NULL ? NULL : value.data + start, (size_t)(end - start)};
+    return out;
+}
+
+lt_utf16 lt_utf16_slice(lt_utf16 value, uint64_t start, uint64_t end) {
+    uint64_t length = value.len;
+    if (start > length) start = length;
+    if (end > length) end = length;
+    if (start > end) start = end;
+    lt_utf16 out = {value.data == NULL ? NULL : value.data + start, (size_t)(end - start)};
+    return out;
+}
+
+lt_utf32 lt_utf32_slice(lt_utf32 value, uint64_t start, uint64_t end) {
+    uint64_t length = value.len;
+    if (start > length) start = length;
+    if (end > length) end = length;
+    if (start > end) start = end;
+    lt_utf32 out = {value.data == NULL ? NULL : value.data + start, (size_t)(end - start)};
+    return out;
+}
+
+static size_t lt_text_utf8_offset(lt_utf8 value, uint64_t index, bool *ok) {
+    size_t pos = 0;
+    uint64_t count = 0;
+    uint32_t cp = 0;
+    *ok = true;
+    while (pos < value.len && count < index) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+        }
+        count++;
+    }
+    if (pos > value.len) pos = value.len;
+    return pos;
+}
+
+lt_utf8 lt_utf8_slice(lt_utf8 value, uint64_t start, uint64_t end) {
+    uint64_t length = lt_utf8_len(value);
+    if (start > length) start = length;
+    if (end > length) end = length;
+    if (start > end) start = end;
+    bool ok = true;
+    size_t from = lt_text_utf8_offset(value, start, &ok);
+    size_t to = lt_text_utf8_offset(value, end, &ok);
+    lt_utf8 out = {value.data == NULL ? NULL : value.data + from, to - from};
+    return out;
+}
+
+/* --- element get/index/chars ------------------------------------------ */
+
+bool lt_ascii_get(lt_ascii value, uint64_t index, uint8_t *out) {
+    if (index >= value.len) return false;
+    if (out != NULL) *out = value.data[index];
+    return true;
+}
+
+bool lt_utf16_get(lt_utf16 value, uint64_t index, uint16_t *out) {
+    if (index >= value.len) return false;
+    if (out != NULL) *out = value.data[index];
+    return true;
+}
+
+bool lt_utf32_get(lt_utf32 value, uint64_t index, uint32_t *out) {
+    if (index >= value.len) return false;
+    if (out != NULL) *out = value.data[index];
+    return true;
+}
+
+bool lt_utf8_get(lt_utf8 value, uint64_t index, uint32_t *out) {
+    size_t pos = 0;
+    uint64_t count = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+            cp = 0xFFFD;
+        }
+        if (count == index) {
+            if (out != NULL) *out = cp;
+            return true;
+        }
+        count++;
+    }
+    return false;
+}
+
+bool lt_ascii_index(lt_ascii value, uint64_t index, lt_ascii *out) {
+    if (index >= value.len) return false;
+    lt_ascii item = {value.data + index, 1};
+    if (out != NULL) *out = item;
+    return true;
+}
+
+bool lt_utf16_index(lt_utf16 value, uint64_t index, lt_utf16 *out) {
+    if (index >= value.len) return false;
+    lt_utf16 item = {value.data + index, 1};
+    if (out != NULL) *out = item;
+    return true;
+}
+
+bool lt_utf32_index(lt_utf32 value, uint64_t index, lt_utf32 *out) {
+    if (index >= value.len) return false;
+    lt_utf32 item = {value.data + index, 1};
+    if (out != NULL) *out = item;
+    return true;
+}
+
+bool lt_utf8_index(lt_utf8 value, uint64_t index, lt_utf8 *out) {
+    size_t pos = 0;
+    uint64_t count = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+        }
+        if (count == index) {
+            lt_utf8 item = {value.data + before, pos - before};
+            if (out != NULL) *out = item;
+            return true;
+        }
+        count++;
+    }
+    return false;
+}
+
+lt_list lt_ascii_chars(lt_ascii value) {
+    lt_list out = lt_list_new(sizeof(lt_ascii));
+    for (size_t index = 0; index < value.len; index++) {
+        lt_ascii item = {value.data + index, 1};
+        out = lt_list_push(out, &item);
+    }
+    return out;
+}
+
+lt_list lt_utf16_chars(lt_utf16 value) {
+    lt_list out = lt_list_new(sizeof(lt_utf16));
+    for (size_t index = 0; index < value.len; index++) {
+        lt_utf16 item = {value.data + index, 1};
+        out = lt_list_push(out, &item);
+    }
+    return out;
+}
+
+lt_list lt_utf32_chars(lt_utf32 value) {
+    lt_list out = lt_list_new(sizeof(lt_utf32));
+    for (size_t index = 0; index < value.len; index++) {
+        lt_utf32 item = {value.data + index, 1};
+        out = lt_list_push(out, &item);
+    }
+    return out;
+}
+
+lt_list lt_utf8_chars(lt_utf8 value) {
+    lt_list out = lt_list_new(sizeof(lt_utf8));
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        size_t before = pos;
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) {
+            pos = before + 1;
+        }
+        lt_utf8 item = {value.data + before, pos - before};
+        out = lt_list_push(out, &item);
+    }
+    return out;
+}
+
+/* --- eq / cmp / display ------------------------------------------------ */
+
+bool lt_ascii_eq(lt_ascii left, lt_ascii right) {
+    return left.len == right.len &&
+           (left.len == 0 || memcmp(left.data, right.data, left.len) == 0);
+}
+
+int lt_ascii_cmp(lt_ascii left, lt_ascii right) {
+    size_t limit = left.len < right.len ? left.len : right.len;
+    if (limit > 0) {
+        int step = memcmp(left.data, right.data, limit);
+        if (step != 0) return step < 0 ? -1 : 1;
+    }
+    if (left.len == right.len) return 0;
+    return left.len < right.len ? -1 : 1;
+}
+
+bool lt_utf8_eq(lt_utf8 left, lt_utf8 right) {
+    return left.len == right.len &&
+           (left.len == 0 || memcmp(left.data, right.data, left.len) == 0);
+}
+
+int lt_utf8_cmp(lt_utf8 left, lt_utf8 right) {
+    size_t limit = left.len < right.len ? left.len : right.len;
+    if (limit > 0) {
+        int step = memcmp(left.data, right.data, limit);
+        if (step != 0) return step < 0 ? -1 : 1;
+    }
+    if (left.len == right.len) return 0;
+    return left.len < right.len ? -1 : 1;
+}
+
+bool lt_utf16_eq(lt_utf16 left, lt_utf16 right) {
+    if (left.len != right.len) return false;
+    for (size_t index = 0; index < left.len; index++) {
+        if (left.data[index] != right.data[index]) return false;
+    }
+    return true;
+}
+
+int lt_utf16_cmp(lt_utf16 left, lt_utf16 right) {
+    size_t limit = left.len < right.len ? left.len : right.len;
+    for (size_t index = 0; index < limit; index++) {
+        if (left.data[index] != right.data[index]) {
+            return left.data[index] < right.data[index] ? -1 : 1;
+        }
+    }
+    if (left.len == right.len) return 0;
+    return left.len < right.len ? -1 : 1;
+}
+
+bool lt_utf32_eq(lt_utf32 left, lt_utf32 right) {
+    if (left.len != right.len) return false;
+    for (size_t index = 0; index < left.len; index++) {
+        if (left.data[index] != right.data[index]) return false;
+    }
+    return true;
+}
+
+int lt_utf32_cmp(lt_utf32 left, lt_utf32 right) {
+    size_t limit = left.len < right.len ? left.len : right.len;
+    for (size_t index = 0; index < limit; index++) {
+        if (left.data[index] != right.data[index]) {
+            return left.data[index] < right.data[index] ? -1 : 1;
+        }
+    }
+    if (left.len == right.len) return 0;
+    return left.len < right.len ? -1 : 1;
+}
+
+static lt_str lt_text_utf8_display(lt_utf8 value) {
+    char *text = (char *)lt_alloc(value.len + 1);
+    if (value.len > 0) memcpy(text, value.data, value.len);
+    text[value.len] = '\0';
+    return text;
+}
+
+lt_str lt_disp_ascii(lt_ascii value) {
+    char *text = (char *)lt_alloc(value.len + 1);
+    if (value.len > 0) memcpy(text, value.data, value.len);
+    text[value.len] = '\0';
+    return text;
+}
+
+lt_str lt_disp_utf8(lt_utf8 value) {
+    return lt_text_utf8_display(value);
+}
+
+lt_str lt_disp_utf16(lt_utf16 value) {
+    lt_buf buf = lt_buf_new();
+    lt_text_append_utf16_utf8(&buf, value);
+    return lt_buf_finish(&buf);
+}
+
+lt_str lt_disp_utf32(lt_utf32 value) {
+    lt_buf buf = lt_buf_new();
+    for (size_t index = 0; index < value.len; index++) {
+        uint32_t cp = value.data[index];
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        lt_buf_char(&buf, cp);
+    }
+    return lt_buf_finish(&buf);
+}
+
+/* --- validation -------------------------------------------------------- */
+
+void lt_validate_ascii(lt_ascii value) {
+    if (!lt_text_ascii_valid(value.data, value.len)) {
+        lt_panic("Ascii contains a byte above 0x7F");
+    }
+}
+
+void lt_validate_utf8(lt_utf8 value) {
+    if (!lt_text_utf8_valid(value.data, value.len)) {
+        lt_panic("Utf8 contains invalid UTF-8");
+    }
+}
+
+void lt_validate_utf16(lt_utf16 value) {
+    (void)value;
+}
+
+void lt_validate_utf32(lt_utf32 value) {
+    if (!lt_text_utf32_valid(value.data, value.len)) {
+        lt_panic("Utf32 contains a lone surrogate or out-of-range scalar");
+    }
+}
+
+/* --- conversions ------------------------------------------------------- */
+
+static lt_ascii lt_text_ascii_copy(const uint8_t *data, size_t len) {
+    uint8_t *copy = (uint8_t *)lt_alloc(len == 0 ? 1 : len);
+    if (len > 0) memcpy(copy, data, len);
+    lt_ascii out = {copy, len};
+    return out;
+}
+
+static lt_utf8 lt_text_utf8_from_points(const uint32_t *points, size_t count) {
+    lt_buf buf = lt_buf_new();
+    for (size_t index = 0; index < count; index++) {
+        lt_buf_char(&buf, points[index]);
+    }
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+static lt_utf16 lt_text_utf16_from_points(const uint32_t *points, size_t count) {
+    uint16_t *data = (uint16_t *)lt_alloc((count * 2 + 1) * sizeof(uint16_t));
+    size_t len = 0;
+    for (size_t index = 0; index < count; index++) {
+        uint32_t cp = points[index];
+        if (cp <= 0xFFFF) {
+            data[len++] = (uint16_t)cp;
+        } else {
+            cp -= 0x10000;
+            data[len++] = (uint16_t)(0xD800 + (cp >> 10));
+            data[len++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
+        }
+    }
+    lt_utf16 out = {data, len};
+    return out;
+}
+
+
+bool lt_ascii_to_ascii(lt_ascii value, lt_ascii *out) {
+    if (!lt_text_ascii_valid(value.data, value.len)) return false;
+    if (out != NULL) *out = lt_text_ascii_copy(value.data, value.len);
+    return true;
+}
+
+bool lt_utf8_to_utf8(lt_utf8 value, lt_utf8 *out) {
+    if (!lt_text_utf8_valid(value.data, value.len)) return false;
+    if (out != NULL) *out = value;
+    return true;
+}
+
+bool lt_utf16_to_utf16(lt_utf16 value, lt_utf16 *out) {
+    if (out != NULL) *out = value;
+    return true;
+}
+
+bool lt_utf32_to_utf32(lt_utf32 value, lt_utf32 *out) {
+    if (!lt_text_utf32_valid(value.data, value.len)) return false;
+    if (out != NULL) *out = value;
+    return true;
+}
+
+bool lt_ascii_to_utf8(lt_ascii value, lt_utf8 *out) {
+    if (!lt_text_ascii_valid(value.data, value.len)) return false;
+    if (out != NULL) out->data = value.data, out->len = value.len;
+    return true;
+}
+
+bool lt_ascii_to_utf16(lt_ascii value, lt_utf16 *out) {
+    if (!lt_text_ascii_valid(value.data, value.len)) return false;
+    uint16_t *data = (uint16_t *)lt_alloc((value.len + 1) * sizeof(uint16_t));
+    for (size_t index = 0; index < value.len; index++) data[index] = value.data[index];
+    if (out != NULL) out->data = data, out->len = value.len;
+    return true;
+}
+
+bool lt_ascii_to_utf32(lt_ascii value, lt_utf32 *out) {
+    if (!lt_text_ascii_valid(value.data, value.len)) return false;
+    uint32_t *data = (uint32_t *)lt_alloc((value.len + 1) * sizeof(uint32_t));
+    for (size_t index = 0; index < value.len; index++) data[index] = value.data[index];
+    if (out != NULL) out->data = data, out->len = value.len;
+    return true;
+}
+
+bool lt_utf8_to_ascii(lt_utf8 value, lt_ascii *out) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    uint8_t *data = (uint8_t *)lt_alloc(value.len + 1);
+    size_t len = 0;
+    while (pos < value.len) {
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp) || cp > 0x7F) return false;
+        data[len++] = (uint8_t)cp;
+    }
+    if (out != NULL) out->data = data, out->len = len;
+    return true;
+}
+
+bool lt_utf8_to_utf16(lt_utf8 value, lt_utf16 *out) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    uint16_t *data = (uint16_t *)lt_alloc((value.len * 2 + 1) * sizeof(uint16_t));
+    size_t len = 0;
+    while (pos < value.len) {
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) return false;
+        if (cp <= 0xFFFF) {
+            data[len++] = (uint16_t)cp;
+        } else {
+            cp -= 0x10000;
+            data[len++] = (uint16_t)(0xD800 + (cp >> 10));
+            data[len++] = (uint16_t)(0xDC00 + (cp & 0x3FF));
+        }
+    }
+    if (out != NULL) out->data = data, out->len = len;
+    return true;
+}
+
+bool lt_utf8_to_utf32(lt_utf8 value, lt_utf32 *out) {
+    size_t pos = 0;
+    uint32_t cp = 0;
+    uint32_t *data = (uint32_t *)lt_alloc((value.len + 1) * sizeof(uint32_t));
+    size_t len = 0;
+    while (pos < value.len) {
+        if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) return false;
+        data[len++] = cp;
+    }
+    if (out != NULL) out->data = data, out->len = len;
+    return true;
+}
+
+bool lt_utf16_to_ascii(lt_utf16 value, lt_ascii *out) {
+    uint8_t *data = (uint8_t *)lt_alloc(value.len + 1);
+    size_t len = 0;
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        if (!lt_text_utf16_scalar(value.data, value.len, &pos, &cp) || cp > 0x7F) return false;
+        data[len++] = (uint8_t)cp;
+    }
+    if (out != NULL) out->data = data, out->len = len;
+    return true;
+}
+
+bool lt_utf16_to_utf8(lt_utf16 value, lt_utf8 *out) {
+    if (!lt_text_utf16_valid(value.data, value.len)) return false;
+    lt_buf buf = lt_buf_new();
+    for (size_t index = 0; index < value.len; index++) {
+        uint32_t cp = value.data[index];
+        if (cp >= 0xD800 && cp <= 0xDBFF) {
+            uint32_t low = value.data[++index];
+            cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+        }
+        lt_buf_char(&buf, cp);
+    }
+    lt_utf8 result = lt_text_buf_finish_utf8(&buf);
+    if (out != NULL) *out = result;
+    return true;
+}
+
+bool lt_utf16_to_utf32(lt_utf16 value, lt_utf32 *out) {
+    uint32_t *data = (uint32_t *)lt_alloc((value.len + 1) * sizeof(uint32_t));
+    size_t count = 0;
+    size_t pos = 0;
+    uint32_t cp = 0;
+    while (pos < value.len) {
+        if (!lt_text_utf16_scalar(value.data, value.len, &pos, &cp)) return false;
+        data[count++] = cp;
+    }
+    if (out != NULL) out->data = data, out->len = count;
+    return true;
+}
+
+bool lt_utf32_to_ascii(lt_utf32 value, lt_ascii *out) {
+    if (!lt_text_utf32_valid(value.data, value.len)) return false;
+    uint8_t *data = (uint8_t *)lt_alloc(value.len + 1);
+    for (size_t index = 0; index < value.len; index++) {
+        if (value.data[index] > 0x7F) return false;
+        data[index] = (uint8_t)value.data[index];
+    }
+    if (out != NULL) out->data = data, out->len = value.len;
+    return true;
+}
+
+bool lt_utf32_to_utf8(lt_utf32 value, lt_utf8 *out) {
+    if (!lt_text_utf32_valid(value.data, value.len)) return false;
+    lt_utf8 result = lt_text_utf8_from_points(value.data, value.len);
+    if (out != NULL) *out = result;
+    return true;
+}
+
+bool lt_utf32_to_utf16(lt_utf32 value, lt_utf16 *out) {
+    if (!lt_text_utf32_valid(value.data, value.len)) return false;
+    lt_utf16 result = lt_text_utf16_from_points(value.data, value.len);
+    if (out != NULL) *out = result;
+    return true;
+}
+
+/* --- full Utf8 operations --------------------------------------------- */
+
+lt_utf8 lt_utf8_trim(lt_utf8 value) {
+    size_t start = 0;
+    size_t end = value.len;
+    while (start < end) {
+        uint8_t byte = value.data[start];
+        if (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r') break;
+        start++;
+    }
+    while (end > start) {
+        uint8_t byte = value.data[end - 1];
+        if (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r') break;
+        end--;
+    }
+    lt_utf8 out = {value.data + start, end - start};
+    return out;
+}
+
+lt_utf8 lt_utf8_trim_indent(lt_utf8 value) {
+    if (value.len == 0) return value;
+    size_t start = 0;
+    size_t end = value.len;
+    if (value.data[0] == '\n') start = 1;
+    while (end > start) {
+        uint8_t byte = value.data[end - 1];
+        if (byte == '\n' || byte == ' ' || byte == '\t' || byte == '\r') {
+            end--;
+        } else {
+            break;
+        }
+    }
+    size_t common = (size_t)-1;
+    size_t line_start = start;
+    for (size_t index = start; index <= end; index++) {
+        bool at_end = index == end;
+        if (at_end || value.data[index] == '\n') {
+            size_t probe = line_start;
+            size_t indent = 0;
+            while (probe < index && (value.data[probe] == ' ' || value.data[probe] == '\t')) {
+                indent++;
+                probe++;
+            }
+            if (probe < index) {
+                if (common == (size_t)-1 || indent < common) common = indent;
+            }
+            line_start = index + 1;
+        }
+    }
+    if (common == (size_t)-1) common = 0;
+    lt_buf buf = lt_buf_new();
+    line_start = start;
+    for (size_t index = start; index <= end; index++) {
+        bool at_end = index == end;
+        if (at_end || value.data[index] == '\n') {
+            if (index > line_start) {
+                size_t trim = common;
+                size_t probe = line_start;
+                while (trim > 0 && probe < index && (value.data[probe] == ' ' || value.data[probe] == '\t')) {
+                    probe++;
+                    trim--;
+                }
+                lt_text_buf_append(&buf, value.data + probe, index - probe);
+            }
+            if (!at_end) lt_text_buf_append(&buf, (const uint8_t *)"\n", 1);
+            line_start = index + 1;
+        }
+    }
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+static lt_utf8 lt_text_utf8_case(lt_utf8 value, bool upper) {
+    uint8_t *data = (uint8_t *)lt_alloc(value.len == 0 ? 1 : value.len);
+    for (size_t index = 0; index < value.len; index++) {
+        uint8_t byte = value.data[index];
+        if (upper && byte >= 'a' && byte <= 'z') byte = (uint8_t)(byte - 32);
+        if (!upper && byte >= 'A' && byte <= 'Z') byte = (uint8_t)(byte + 32);
+        data[index] = byte;
+    }
+    lt_utf8 out = {data, value.len};
+    return out;
+}
+
+lt_utf8 lt_utf8_lower(lt_utf8 value) { return lt_text_utf8_case(value, false); }
+lt_utf8 lt_utf8_upper(lt_utf8 value) { return lt_text_utf8_case(value, true); }
+
+lt_list lt_utf8_split(lt_utf8 value, lt_utf8 separator) {
+    lt_list out = lt_list_new(sizeof(lt_utf8));
+    if (separator.len == 0) {
+        size_t pos = 0;
+        uint32_t cp = 0;
+        while (pos < value.len) {
+            size_t before = pos;
+            if (!lt_text_decode_utf8(value.data, value.len, &pos, &cp)) pos = before + 1;
+            lt_utf8 item = {value.data + before, pos - before};
+            out = lt_list_push(out, &item);
+        }
+        return out;
+    }
+    size_t start = 0;
+    size_t index = 0;
+    while (index + separator.len <= value.len) {
+        if (memcmp(value.data + index, separator.data, separator.len) == 0) {
+            lt_utf8 item = {value.data + start, index - start};
+            out = lt_list_push(out, &item);
+            index += separator.len;
+            start = index;
+        } else {
+            index++;
+        }
+    }
+    lt_utf8 tail = {value.data + start, value.len - start};
+    return lt_list_push(out, &tail);
+}
+
+bool lt_utf8_starts_with(lt_utf8 value, lt_utf8 prefix) {
+    return value.len >= prefix.len &&
+           (prefix.len == 0 || memcmp(value.data, prefix.data, prefix.len) == 0);
+}
+
+bool lt_utf8_ends_with(lt_utf8 value, lt_utf8 suffix) {
+    return value.len >= suffix.len &&
+           (suffix.len == 0 ||
+            memcmp(value.data + value.len - suffix.len, suffix.data, suffix.len) == 0);
+}
+
+bool lt_utf8_contains(lt_utf8 value, lt_utf8 needle) {
+    if (needle.len == 0) return true;
+    if (needle.len > value.len) return false;
+    for (size_t index = 0; index + needle.len <= value.len; index++) {
+        if (memcmp(value.data + index, needle.data, needle.len) == 0) return true;
+    }
+    return false;
+}
+
+lt_utf8 lt_utf8_replace(lt_utf8 value, lt_utf8 from, lt_utf8 to) {
+    if (from.len == 0) return value;
+    lt_buf buf = lt_buf_new();
+    size_t index = 0;
+    while (index < value.len) {
+        if (index + from.len <= value.len &&
+            memcmp(value.data + index, from.data, from.len) == 0) {
+            lt_text_buf_append(&buf, to.data, to.len);
+            index += from.len;
+        } else {
+            lt_text_buf_append(&buf, value.data + index, 1);
+            index++;
+        }
+    }
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+bool lt_utf8_parse_int(lt_utf8 value, int64_t *out) {
+    size_t start = 0;
+    size_t end = value.len;
+    while (start < end) {
+        uint8_t byte = value.data[start];
+        if (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r') break;
+        start++;
+    }
+    while (end > start) {
+        uint8_t byte = value.data[end - 1];
+        if (byte != ' ' && byte != '\t' && byte != '\n' && byte != '\r') break;
+        end--;
+    }
+    if (start >= end) return false;
+    bool negative = false;
+    if (value.data[start] == '+' || value.data[start] == '-') {
+        negative = value.data[start] == '-';
+        start++;
+    }
+    if (start >= end) return false;
+    uint64_t limit = negative ? 9223372036854775808ULL : 9223372036854775807ULL;
+    uint64_t acc = 0;
+    for (size_t index = start; index < end; index++) {
+        uint8_t byte = value.data[index];
+        if (byte < '0' || byte > '9') return false;
+        uint64_t digit = (uint64_t)(byte - '0');
+        if (acc > (limit - digit) / 10) return false;
+        acc = acc * 10 + digit;
+    }
+    if (out != NULL) {
+        if (negative) {
+            *out = acc == 9223372036854775808ULL ? INT64_MIN : -(int64_t)acc;
+        } else {
+            *out = (int64_t)acc;
+        }
+    }
+    return true;
+}
+
+lt_utf8 lt_utf8_join(lt_list items, lt_utf8 separator) {
+    lt_buf buf = lt_buf_new();
+    for (size_t index = 0; index < lt_list_len(&items); index++) {
+        if (index > 0) lt_text_buf_append(&buf, separator.data, separator.len);
+        const lt_utf8 *item = (const lt_utf8 *)lt_list_at(&items, index);
+        if (item != NULL) lt_text_buf_append(&buf, item->data, item->len);
+    }
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+char *utf8_to_cstr(lt_utf8 value) {
+    for (size_t index = 0; index < value.len; index++) {
+        if (value.data[index] == 0) {
+            lt_panic("utf8_to_cstr cannot carry U+0000");
+        }
+    }
+    char *text = (char *)lt_alloc(value.len + 1);
+    if (value.len > 0) memcpy(text, value.data, value.len);
+    text[value.len] = '\0';
+    return text;
+}
+
+lt_utf8 utf8_from_cstr(const char *value) {
+    if (value == NULL) {
+        lt_utf8 out = {NULL, 0};
+        return out;
+    }
+    size_t len = strlen(value);
+    lt_utf8 check = {(const uint8_t *)value, len};
+    if (!lt_text_utf8_valid(check.data, check.len)) {
+        lt_panic("utf8_from_cstr received invalid UTF-8");
+    }
+    uint8_t *data = (uint8_t *)lt_alloc(len == 0 ? 1 : len);
+    if (len > 0) memcpy(data, value, len);
+    lt_utf8 out = {data, len};
+    return out;
+}
+
+char *lt_utf8_to_cstr(lt_utf8 value) { return utf8_to_cstr(value); }
+lt_utf8 lt_utf8_from_cstr(const char *value) { return utf8_from_cstr(value); }

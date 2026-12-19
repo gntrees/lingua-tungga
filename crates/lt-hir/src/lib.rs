@@ -23,7 +23,7 @@ pub use program::{
 };
 pub use types::{
     fixed_int_for, parse_decimal_literal, parse_endian_helper, parse_signed_decimal_literal,
-    DecimalLit, FixedInt, Refs, Ty, TypeName, TypeTable,
+    DecimalLit, FixedInt, Refs, TextType, Ty, TypeName, TypeTable,
 };
 
 /// A diagnostic together with the file it belongs to.

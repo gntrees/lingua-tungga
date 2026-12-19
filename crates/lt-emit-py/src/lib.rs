@@ -16,6 +16,7 @@ pub const RUNTIME_SET: &str = include_str!("../../../runtimes/py/set.py");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/py/map.py");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/py/dict.py");
 pub const RUNTIME_STR: &str = include_str!("../../../runtimes/py/str.py");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/py/utf8.py");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/py/bytes.py");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/py/decimal.py");
 pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/py/num.py");
@@ -41,7 +42,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.result || d.json {
         selected.insert("result");
     }
-    if d.list || d.set || d.map || d.dict || d.str_ || d.json {
+    if d.list || d.set || d.map || d.dict || d.str_ || d.json || d.text {
         selected.insert("list");
     }
     if d.set {
@@ -55,6 +56,10 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     }
     if d.str_ {
         selected.insert("str");
+    }
+    if d.text {
+        selected.insert("utf8");
+        selected.insert("option");
     }
     if d.bytes {
         selected.insert("bytes");
@@ -86,6 +91,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
         ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
         ("num", RUNTIME_NUM),

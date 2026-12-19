@@ -501,13 +501,12 @@ fn a_comparison_stays_a_comparison_on_the_same_line() {
 }
 
 #[test]
-fn nul_is_not_allowed_in_str_literals() {
-    for src in ["\"\\u{0}\"", "`\\u{0}`"] {
-        let (_, errors) = tokenize(src);
-        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(
-            errors[0].message.contains("NUL (U+0000) is not allowed"),
-            "{src}: {errors:#?}"
-        );
-    }
+fn nul_is_allowed_in_string_and_template_literals() {
+    let (tokens, errors) = tokenize("\"\\u{0}\"");
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(tokens
+        .iter()
+        .any(|token| token.kind == TokenKind::Str("\0".to_string())));
+    let (_, template_errors) = tokenize("`\\u{0}`");
+    assert!(template_errors.is_empty(), "{template_errors:#?}");
 }

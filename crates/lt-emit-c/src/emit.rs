@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -443,7 +443,13 @@ impl<'a> Ctx<'a> {
                     value.scale
                 ))
             }
-            IrExpr::Str(value) => Frag::plain(c_string(value)),
+            IrExpr::Str { value, ty } => {
+                let code = match ty {
+                    Ty::Text(kind) => c_text_literal(value, *kind),
+                    _ => c_string(value),
+                };
+                Frag::plain(code)
+            }
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -641,19 +647,32 @@ impl<'a> Ctx<'a> {
                     code: String::new(),
                 }
             }
-            IrExpr::ToStr { value, ty } => {
+            IrExpr::ToStr { value, ty, out } => {
                 let frag = self.expr(value, level);
                 let disp = self.meta_name(ty, MetaKind::Disp);
+                let rendered = format!("{disp}({})", frag.code);
+                let code = match out {
+                    Ty::Text(TextType::Utf8) => format!("utf8_from_cstr({rendered})"),
+                    Ty::Text(kind) => {
+                        // Only Utf8/Str are valid display targets today.
+                        let _ = kind;
+                        rendered
+                    }
+                    _ => rendered,
+                };
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{disp}({})", frag.code),
+                    code,
                 }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, ty } => {
                 // A template without an interpolation is just its text.
                 if exprs.is_empty() {
                     let text = parts.first().map(String::as_str).unwrap_or("");
-                    return Frag::plain(c_string(text));
+                    return Frag::plain(match ty {
+                        Ty::Text(kind) => c_text_literal(text, *kind),
+                        _ => c_string(text),
+                    });
                 }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
@@ -665,13 +684,31 @@ impl<'a> Ctx<'a> {
                     if let Some(inner) = exprs.get(index) {
                         let frag = self.expr(inner, level);
                         prelude.extend(frag.prelude);
-                        let ty = self.expr_ty(inner);
-                        let disp = self.meta_name(&ty, MetaKind::Disp);
+                        let inner_ty = self.expr_ty(inner);
+                        let disp = self.meta_name(&inner_ty, MetaKind::Disp);
                         prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
                     }
                 }
-                let result = self.temp("str");
-                prelude.push(format!("lt_str {result} = lt_buf_finish(&{buffer});"));
+                let result = self.temp("text");
+                match ty {
+                    Ty::Text(TextType::Utf8) => {
+                        let finished = self.temp("str");
+                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
+                        prelude.push(format!(
+                            "lt_utf8 {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
+                        ));
+                    }
+                    Ty::Text(TextType::Ascii) => {
+                        let finished = self.temp("str");
+                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
+                        prelude.push(format!(
+                            "lt_ascii {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
+                        ));
+                    }
+                    _ => {
+                        prelude.push(format!("lt_str {result} = lt_buf_finish(&{buffer});"));
+                    }
+                }
                 Frag {
                     prelude,
                     code: result,
@@ -1808,28 +1845,231 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrLen => Frag {
+            Builtin::TextLen => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                Frag {
+                    prelude,
+                    code: format!(
+                        "((uint64_t)lt_{}_len({}))",
+                        crate::c_text_name(kind),
+                        recv.code
+                    ),
+                }
+            }
+            Builtin::TextSlice => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let value = self.temp("text");
+                prelude.push(format!(
+                    "{} {value} = lt_{}_slice({}, {}, {});",
+                    crate::c_text_type(kind),
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0],
+                    rendered[1]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextGet => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("unit");
+                let value = self.temp("opt");
+                prelude.push(format!("{} {out} = 0;", c_text_unit_type(kind)));
+                prelude.push(format!(
+                    "{option} {value} = lt_{}_get({}, {}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextChars => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let value = self.temp("chars");
+                prelude.push(format!(
+                    "lt_list {value} = lt_{}_chars({});",
+                    crate::c_text_name(kind),
+                    recv.code
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextIndex => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("unit");
+                let value = self.temp("opt");
+                prelude.push(format!("{} {out} = {{0}};", crate::c_text_type(kind)));
+                prelude.push(format!(
+                    "{option} {value} = lt_{}_index({}, {}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextConvert { from, to } => self.checked_option(
                 prelude,
-                code: format!("((int64_t)lt_str_len({}))", recv.code),
+                &format!(
+                    "lt_{}_to_{}({}, &__OUT__)",
+                    crate::c_text_name(from),
+                    crate::c_text_name(to),
+                    recv.code
+                ),
+                &result_ty,
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let function = match (from, endian) {
+                    (TextType::Ascii, _) => "lt_ascii_to_bytes".to_string(),
+                    (TextType::Utf8, _) => "lt_utf8_to_bytes".to_string(),
+                    (TextType::Utf16, Some(true)) => "lt_utf16_to_bytes_le".to_string(),
+                    (TextType::Utf16, _) => "lt_utf16_to_bytes_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "lt_utf32_to_bytes_le".to_string(),
+                    (TextType::Utf32, _) => "lt_utf32_to_bytes_be".to_string(),
+                };
+                if optional {
+                    self.checked_option(
+                        prelude,
+                        &format!("{function}({}, &__OUT__)", recv.code),
+                        &result_ty,
+                    )
+                } else {
+                    let value = self.temp("bytes");
+                    prelude.push(format!("lt_bytes {value} = {{0}};"));
+                    prelude.push(format!(
+                        "if (!{function}({}, &{value})) lt_panic(\"invalid text conversion\");",
+                        recv.code
+                    ));
+                    Frag {
+                        prelude,
+                        code: value,
+                    }
+                }
+            }
+            Builtin::BytesToText { to, endian } => {
+                let function = match (to, endian) {
+                    (TextType::Ascii, _) => "lt_bytes_to_ascii".to_string(),
+                    (TextType::Utf8, _) => "lt_bytes_to_utf8".to_string(),
+                    (TextType::Utf16, Some(true)) => "lt_bytes_to_utf16_le".to_string(),
+                    (TextType::Utf16, _) => "lt_bytes_to_utf16_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "lt_bytes_to_utf32_le".to_string(),
+                    (TextType::Utf32, _) => "lt_bytes_to_utf32_be".to_string(),
+                };
+                self.checked_option(
+                    prelude,
+                    &format!("{function}({}, &__OUT__)", recv.code),
+                    &result_ty,
+                )
+            }
+            Builtin::LegacyStrToUtf8 => Frag {
+                prelude,
+                code: format!("utf8_from_cstr({})", recv.code),
             },
-            Builtin::StrTrim => self.str1(prelude, "lt_str_trim", &recv.code),
-            Builtin::StrTrimIndent => self.str1(prelude, "lt_str_trim_indent", &recv.code),
-            Builtin::StrLower => self.str1(prelude, "lt_str_lower", &recv.code),
-            Builtin::StrUpper => self.str1(prelude, "lt_str_upper", &recv.code),
-            Builtin::StrSplit => self.str2(prelude, "lt_str_split", &recv.code, &rendered[0]),
+            Builtin::Utf8ToLegacyStr => Frag {
+                prelude,
+                code: format!("utf8_to_cstr({})", recv.code),
+            },
+            Builtin::StrLen => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    Frag {
+                        prelude,
+                        code: format!("lt_utf8_len({})", recv.code),
+                    }
+                } else {
+                    Frag {
+                        prelude,
+                        code: format!("((int64_t)lt_str_len({}))", recv.code),
+                    }
+                }
+            }
+            Builtin::StrTrim => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_trim"
+                } else {
+                    "lt_str_trim"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrTrimIndent => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_trim_indent"
+                } else {
+                    "lt_str_trim_indent"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrLower => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_lower"
+                } else {
+                    "lt_str_lower"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrUpper => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_upper"
+                } else {
+                    "lt_str_upper"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrSplit => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_split"
+                } else {
+                    "lt_str_split"
+                };
+                self.str2(prelude, function, &recv.code, &rendered[0])
+            }
             Builtin::StrStartsWith => {
-                self.str2bool(prelude, "lt_str_starts_with", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_starts_with"
+                } else {
+                    "lt_str_starts_with"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrEndsWith => {
-                self.str2bool(prelude, "lt_str_ends_with", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_ends_with"
+                } else {
+                    "lt_str_ends_with"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrContains => {
-                self.str2bool(prelude, "lt_str_contains", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_contains"
+                } else {
+                    "lt_str_contains"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrReplace => {
                 let value = self.temp("str");
+                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
+                    ("lt_utf8", "lt_utf8_replace")
+                } else {
+                    ("lt_str", "lt_str_replace")
+                };
                 prelude.push(format!(
-                    "lt_str {value} = lt_str_replace({}, {}, {});",
+                    "{ctype} {value} = {function}({}, {}, {});",
                     recv.code, rendered[0], rendered[1]
                 ));
                 Frag {
@@ -1839,8 +2079,13 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrSlice => {
                 let value = self.temp("str");
+                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
+                    ("lt_utf8", "lt_utf8_slice")
+                } else {
+                    ("lt_str", "lt_str_slice")
+                };
                 prelude.push(format!(
-                    "lt_str {value} = lt_str_slice({}, {}, {});",
+                    "{ctype} {value} = {function}({}, {}, {});",
                     recv.code, rendered[0], rendered[1]
                 ));
                 Frag {
@@ -1850,7 +2095,12 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrChars => {
                 let value = self.temp("chars");
-                prelude.push(format!("lt_list {value} = lt_str_chars({});", recv.code));
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_chars"
+                } else {
+                    "lt_str_chars"
+                };
+                prelude.push(format!("lt_list {value} = {function}({});", recv.code));
                 Frag {
                     prelude,
                     code: value,
@@ -1877,11 +2127,18 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrParseDecimal => self.checked_option(
-                prelude,
-                &format!("lt_decimal_parse({}, &__OUT__)", recv.code),
-                &result_ty,
-            ),
+            Builtin::StrParseDecimal => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_parse_decimal"
+                } else {
+                    "lt_decimal_parse"
+                };
+                self.checked_option(
+                    prelude,
+                    &format!("{function}({}, &__OUT__)", recv.code),
+                    &result_ty,
+                )
+            }
             Builtin::DecimalFromInt => Frag {
                 prelude,
                 code: format!("lt_decimal_from_i64({})", recv.code),
@@ -2035,8 +2292,13 @@ impl<'a> Ctx<'a> {
                 let out = self.temp("parsed");
                 let value = self.temp("opt");
                 prelude.push(format!("int64_t {out} = 0;"));
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_parse_int"
+                } else {
+                    "lt_str_parse_i64"
+                };
                 prelude.push(format!(
-                    "{} {value} = lt_str_parse_i64({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
+                    "{} {value} = {function}({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
                     option, recv.code, option, option
                 ));
                 Frag {
@@ -2290,6 +2552,17 @@ impl<'a> Ctx<'a> {
                     Ty::List(inner) => inner.as_ref().clone(),
                     _ => Ty::Error,
                 };
+                if matches!(elem_ty, Ty::Text(_)) {
+                    let value = self.temp("join");
+                    prelude.push(format!(
+                        "lt_utf8 {value} = lt_utf8_join({}, {});",
+                        recv.code, rendered[0]
+                    ));
+                    return Frag {
+                        prelude,
+                        code: value,
+                    };
+                }
                 let disp = self.meta_name(&elem_ty, MetaKind::Disp);
                 let buffer = self.temp("buf");
                 let index = self.temp("i");
@@ -3185,6 +3458,9 @@ impl<'a> Ctx<'a> {
                         crate::c_fixed_name(*kind)
                     ),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
+                    Ty::Text(kind) => {
+                        format!("lt_{}_eq({left}, {right})", crate::c_text_name(*kind))
+                    }
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
                     Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
                     _ => {
@@ -3219,6 +3495,18 @@ impl<'a> Ctx<'a> {
                         _ => ">=",
                     };
                     return format!("(lt_str_cmp({left}, {right}) {symbol} 0)");
+                }
+                if let Ty::Text(kind) = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_{}_cmp({left}, {right}) {symbol} 0)",
+                        crate::c_text_name(*kind)
+                    );
                 }
                 if matches!(ty, Ty::Bytes) {
                     let symbol = match op {
@@ -3582,6 +3870,10 @@ impl<'a> Ctx<'a> {
         let pad = "    ".repeat(level);
         match &ty {
             Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
+            Ty::Text(kind) => lines.push(format!(
+                "{pad}lt_validate_{}({expr});",
+                crate::c_text_name(*kind)
+            )),
             Ty::Decimal => lines.push(format!(
                 "{pad}if (!lt_decimal_valid({expr})) lt_panic(\"invalid Decimal\");"
             )),
@@ -3774,6 +4066,34 @@ fn is_void_expr(expr: &IrExpr) -> bool {
     matches!(expr, IrExpr::Expect { .. } | IrExpr::Print { .. })
 }
 
+pub(crate) fn c_text_kind_of(ty: &Ty) -> Option<TextType> {
+    match ty {
+        Ty::Text(kind) => Some(*kind),
+        _ => None,
+    }
+}
+
+fn c_text_literal(value: &str, kind: TextType) -> String {
+    let quoted = c_string(value);
+    let len = value.len();
+    match kind {
+        TextType::Ascii => {
+            format!("(lt_ascii){{ .data = (const uint8_t *){quoted}, .len = {len} }}")
+        }
+        TextType::Utf8 => format!("(lt_utf8){{ .data = (const uint8_t *){quoted}, .len = {len} }}"),
+        TextType::Utf16 => "(lt_utf16){ .data = NULL, .len = 0 }".to_string(),
+        TextType::Utf32 => "(lt_utf32){ .data = NULL, .len = 0 }".to_string(),
+    }
+}
+
+fn c_text_unit_type(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "uint8_t",
+        TextType::Utf16 => "uint16_t",
+        TextType::Utf8 | TextType::Utf32 => "uint32_t",
+    }
+}
+
 fn list_elem(ty: &Ty) -> Ty {
     match ty {
         Ty::List(inner) => inner.as_ref().clone(),
@@ -3898,7 +4218,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         | IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
-        | IrExpr::Str(_)
+        | IrExpr::Str { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {

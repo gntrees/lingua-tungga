@@ -8,7 +8,7 @@ mod lsp;
 
 use std::collections::HashMap;
 
-use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, Ty};
+use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::lower_program;
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Mode};
@@ -1111,6 +1111,12 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
         Ty::Decimal => "dec".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
+        Ty::Text(kind) => match kind {
+            TextType::Ascii => "asc".to_string(),
+            TextType::Utf8 => "utf8".to_string(),
+            TextType::Utf16 => "utf16".to_string(),
+            TextType::Utf32 => "utf32".to_string(),
+        },
         Ty::Bytes => "by".to_string(),
         Ty::Unit => "u".to_string(),
         Ty::List(inner) => format!("l_{}", api_c_mangle(inner, program)),
@@ -1173,15 +1179,24 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
 }
 
 fn ts_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
+    matches!(
+        ty,
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_)
+    )
 }
 
 fn py_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
+    matches!(
+        ty,
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes
+    )
 }
 
 fn go_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
+    matches!(
+        ty,
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_)
+    )
 }
 
 fn ts_list_element(text: String) -> String {
@@ -1271,6 +1286,32 @@ fn api_type(
             "go" => "string",
             "c" => "lt_str",
             _ => "String",
+        }
+        .to_string(),
+        Ty::Text(kind) => match target {
+            "ts" => "string",
+            "py" => match kind {
+                TextType::Utf16 => "_lt.Utf16",
+                _ => "str",
+            },
+            "go" => match kind {
+                TextType::Ascii => "lt.Ascii",
+                TextType::Utf8 => "lt.Utf8",
+                TextType::Utf16 => "lt.Utf16",
+                TextType::Utf32 => "lt.Utf32",
+            },
+            "c" => match kind {
+                TextType::Ascii => "lt_ascii",
+                TextType::Utf8 => "lt_utf8",
+                TextType::Utf16 => "lt_utf16",
+                TextType::Utf32 => "lt_utf32",
+            },
+            _ => match kind {
+                TextType::Ascii => "lt::Ascii",
+                TextType::Utf8 => "lt::Utf8",
+                TextType::Utf16 => "lt::Utf16",
+                TextType::Utf32 => "lt::Utf32",
+            },
         }
         .to_string(),
         Ty::Bytes => match target {

@@ -292,6 +292,54 @@ impl FixedInt {
     }
 }
 
+/// Built-in encoded text types. `Str` is the legacy NUL-free string and is
+/// kept separately until the final migration phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextType {
+    Ascii,
+    Utf8,
+    Utf16,
+    Utf32,
+}
+
+impl TextType {
+    pub const ALL: [TextType; 4] = [
+        TextType::Ascii,
+        TextType::Utf8,
+        TextType::Utf16,
+        TextType::Utf32,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "Ascii" => TextType::Ascii,
+            "Utf8" => TextType::Utf8,
+            "Utf16" => TextType::Utf16,
+            "Utf32" => TextType::Utf32,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TextType::Ascii => "Ascii",
+            TextType::Utf8 => "Utf8",
+            TextType::Utf16 => "Utf16",
+            TextType::Utf32 => "Utf32",
+        }
+    }
+
+    /// The type of one unit when indexed or iterated.
+    pub fn unit_ty(self) -> Ty {
+        match self {
+            TextType::Ascii => Ty::Fixed(FixedInt::U8),
+            TextType::Utf8 => Ty::Fixed(FixedInt::U32),
+            TextType::Utf16 => Ty::Fixed(FixedInt::U16),
+            TextType::Utf32 => Ty::Fixed(FixedInt::U32),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
@@ -299,6 +347,8 @@ pub enum Ty {
     Decimal,
     Bool,
     Str,
+    /// Encoded immutable text value (`Ascii`/`Utf8`/`Utf16`/`Utf32`).
+    Text(TextType),
     /// Immutable byte sequence (no NUL / UTF-8 invariant).
     Bytes,
     Unit,
@@ -369,6 +419,17 @@ impl Ty {
     pub fn is_var(&self) -> bool {
         matches!(self, Ty::Var(_))
     }
+
+    pub fn text(kind: TextType) -> Ty {
+        Ty::Text(kind)
+    }
+
+    pub fn as_text(&self) -> Option<TextType> {
+        match self {
+            Ty::Text(kind) => Some(*kind),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Ty {
@@ -379,6 +440,7 @@ impl fmt::Display for Ty {
             Ty::Decimal => f.write_str("Decimal"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
+            Ty::Text(kind) => f.write_str(kind.name()),
             Ty::Bytes => f.write_str("Bytes"),
             Ty::Unit => f.write_str("Unit"),
             Ty::List(inner) => write!(f, "List<{inner}>"),

@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_signed_decimal_literal,
-    types::substitute, BindingInfo, EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo, Ty,
-    TypeName, TypeTable,
+    types::substitute, BindingInfo, EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo,
+    TextType, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -500,6 +500,24 @@ impl<'a> Lowerer<'a> {
                 recv_ty: Ty::Int,
                 args: Vec::new(),
                 ty: Ty::Decimal,
+            };
+        }
+        if matches!(actual, Ty::Str) && matches!(expected, Ty::Text(TextType::Utf8)) {
+            return IrExpr::Builtin {
+                kind: Builtin::LegacyStrToUtf8,
+                receiver: Box::new(value),
+                recv_ty: Ty::Str,
+                args: Vec::new(),
+                ty: expected.clone(),
+            };
+        }
+        if matches!(actual, Ty::Text(TextType::Utf8)) && matches!(expected, Ty::Str) {
+            return IrExpr::Builtin {
+                kind: Builtin::Utf8ToLegacyStr,
+                receiver: Box::new(value),
+                recv_ty: Ty::Text(TextType::Utf8),
+                args: Vec::new(),
+                ty: Ty::Str,
             };
         }
         if let Some((field, target)) = self.program.embed_target(actual) {
@@ -1167,6 +1185,17 @@ impl<'a> Lowerer<'a> {
     fn builtin_arg_types(&self, kind: Builtin, receiver: &Ty) -> Vec<Option<Ty>> {
         use Builtin::*;
         let one = |ty: Ty| vec![Some(ty)];
+        let u64_ty = Ty::Fixed(FixedInt::U64);
+        if let Ty::Text(kind_text) = receiver {
+            let text_ty = Ty::Text(*kind_text);
+            return match kind {
+                StrSlice | TextSlice => vec![Some(u64_ty.clone()), Some(u64_ty)],
+                StrSplit | StrStartsWith | StrEndsWith | StrContains => one(text_ty),
+                StrReplace => vec![Some(text_ty.clone()), Some(text_ty)],
+                StrChar | TextGet | TextIndex => one(u64_ty),
+                _ => Vec::new(),
+            };
+        }
         match (kind, receiver) {
             (ListLen, _) => Vec::new(),
             (BytesGet, _) => one(Ty::Int),
@@ -1182,7 +1211,11 @@ impl<'a> Lowerer<'a> {
             (ListPush, Ty::List(inner)) => one((**inner).clone()),
             (ListConcat, Ty::List(inner)) => one(Ty::list((**inner).clone())),
             (ListContains | ListIndexOf, Ty::List(inner)) => one((**inner).clone()),
-            (ListJoin, _) => one(Ty::Str),
+            (ListJoin, Ty::List(inner)) => match inner.as_ref() {
+                Ty::Str => one(Ty::Str),
+                Ty::Text(TextType::Utf8) => one(Ty::Text(TextType::Utf8)),
+                _ => one(Ty::Str),
+            },
             (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
             (SetUnion | SetIntersect | SetDifference, Ty::Set(inner)) => {
                 one(Ty::set((**inner).clone()))
@@ -1819,7 +1852,10 @@ impl<'a> Lowerer<'a> {
                     IrExpr::Decimal(lt_hir::DecimalLit { coef: 0, scale: 0 })
                 }
             },
-            ast::Expr::Str { value, .. } => IrExpr::Str(value.clone()),
+            ast::Expr::Str { value, .. } => IrExpr::Str {
+                value: value.clone(),
+                ty: self.ty_of(expr),
+            },
             ast::Expr::Bool { value, .. } => IrExpr::Bool(*value),
             ast::Expr::NoneLit { .. } => IrExpr::NewVariant {
                 target: VariantRef::Option,
@@ -1879,6 +1915,7 @@ impl<'a> Lowerer<'a> {
                     Ty::List(_) => Builtin::ListGet,
                     Ty::Array(_, _) => Builtin::ArrayGet,
                     Ty::Str => Builtin::StrChar,
+                    Ty::Text(_) => Builtin::TextIndex,
                     Ty::Map(_, _) => Builtin::MapGet,
                     Ty::Dict(_) => Builtin::DictGet,
                     _ => Builtin::ListGet,
@@ -2066,6 +2103,7 @@ impl<'a> Lowerer<'a> {
             ast::Expr::Template { parts, exprs, .. } => IrExpr::Template {
                 parts: parts.clone(),
                 exprs: exprs.iter().map(|inner| self.expr(inner)).collect(),
+                ty: self.ty_of(expr),
             },
             ast::Expr::TaggedTemplate {
                 tag, parts, exprs, ..
@@ -2188,6 +2226,28 @@ impl<'a> Lowerer<'a> {
                     }
                     if matches!(rhs_ty, Ty::Int) {
                         rhs_ir = self.coerce(rhs_ir, &rhs_ty, &Ty::Decimal);
+                    }
+                }
+                if matches!(
+                    *op,
+                    AstBinOp::Eq
+                        | AstBinOp::Ne
+                        | AstBinOp::Lt
+                        | AstBinOp::Le
+                        | AstBinOp::Gt
+                        | AstBinOp::Ge
+                ) {
+                    let unified = if matches!(lhs_ty, Ty::Text(_)) || matches!(rhs_ty, Ty::Text(_))
+                    {
+                        Ty::Text(TextType::Utf8)
+                    } else if matches!(lhs_ty, Ty::Str) && matches!(rhs_ty, Ty::Str) {
+                        Ty::Str
+                    } else {
+                        Ty::Error
+                    };
+                    if !matches!(unified, Ty::Error) {
+                        lhs_ir = self.coerce(lhs_ir, &lhs_ty, &unified);
+                        rhs_ir = self.coerce(rhs_ir, &rhs_ty, &unified);
                     }
                 }
                 IrExpr::Bin {
@@ -2577,6 +2637,48 @@ impl<'a> Lowerer<'a> {
                         }
                         return IrExpr::EmptyCollection { ty };
                     }
+                    if owner == "bytes"
+                        && matches!(
+                            name.as_str(),
+                            "from_utf8"
+                                | "from_ascii"
+                                | "from_utf16_le"
+                                | "from_utf16_be"
+                                | "from_utf32_le"
+                                | "from_utf32_be"
+                        )
+                    {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        if items.len() != 1 {
+                            self.diag(
+                                span,
+                                format!("`bytes.{name}` expects 1 argument, found {}", items.len()),
+                            );
+                            return IrExpr::Var("undefined".to_string());
+                        }
+                        let (from, endian) = match name.as_str() {
+                            "from_utf8" => (TextType::Utf8, None),
+                            "from_ascii" => (TextType::Ascii, None),
+                            "from_utf16_le" => (TextType::Utf16, Some(true)),
+                            "from_utf16_be" => (TextType::Utf16, Some(false)),
+                            "from_utf32_le" => (TextType::Utf32, Some(true)),
+                            _ => (TextType::Utf32, Some(false)),
+                        };
+                        let value = self.expr(items[0]);
+                        return IrExpr::Builtin {
+                            kind: Builtin::TextToBytes {
+                                from,
+                                endian,
+                                optional: false,
+                            },
+                            receiver: Box::new(value),
+                            recv_ty: Ty::Text(from),
+                            args: Vec::new(),
+                            ty,
+                        };
+                    }
                     if owner == "bytes" && name == "from_str" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
@@ -2672,6 +2774,7 @@ impl<'a> Lowerer<'a> {
                             return IrExpr::ToStr {
                                 value: Box::new(value),
                                 ty: value_ty,
+                                out: self.ty_of(whole),
                             };
                         }
                         return IrExpr::Var("undefined".to_string());
@@ -2708,6 +2811,10 @@ impl<'a> Lowerer<'a> {
                     if matches!(
                         owner.as_str(),
                         "str"
+                            | "utf8"
+                            | "ascii"
+                            | "utf16"
+                            | "utf32"
                             | "list"
                             | "map"
                             | "dict"
@@ -2818,6 +2925,7 @@ impl<'a> Lowerer<'a> {
                     return IrExpr::ToStr {
                         value: Box::new(receiver),
                         ty: receiver_ty,
+                        out: self.ty_of(whole),
                     };
                 }
 
@@ -3240,7 +3348,13 @@ impl<'a> Lowerer<'a> {
             type_args,
             args: vec![
                 IrExpr::List {
-                    items: parts.iter().map(|part| IrExpr::Str(part.clone())).collect(),
+                    items: parts
+                        .iter()
+                        .map(|part| IrExpr::Str {
+                            value: part.clone(),
+                            ty: Ty::Str,
+                        })
+                        .collect(),
                     ty: Ty::list(Ty::Str),
                 },
                 IrExpr::List {
@@ -3284,7 +3398,10 @@ impl<'a> Lowerer<'a> {
         let mut provided: HashMap<String, IrExpr> = HashMap::new();
         for attr in &element.attrs {
             let value = match &attr.value {
-                ast::JsxAttrValue::Str(value) => IrExpr::Str(value.clone()),
+                ast::JsxAttrValue::Str(value) => IrExpr::Str {
+                    value: value.clone(),
+                    ty: Ty::Str,
+                },
                 ast::JsxAttrValue::Expr(expr) => self.expr(expr),
             };
             provided.insert(attr.name.clone(), value);
@@ -3310,7 +3427,13 @@ impl<'a> Lowerer<'a> {
                             }
                             None => (self.jsx(nested, element_ty.clone()), element_ty.clone()),
                         },
-                        ast::JsxChild::Text(text) => (IrExpr::Str(text.clone()), Ty::Str),
+                        ast::JsxChild::Text(text) => (
+                            IrExpr::Str {
+                                value: text.clone(),
+                                ty: Ty::Str,
+                            },
+                            Ty::Str,
+                        ),
                         ast::JsxChild::Expr(expr) => (self.expr(expr), self.ty_of(expr)),
                     };
                     self.coerce(value, &actual, &element_ty)

@@ -14,6 +14,7 @@ pub const RUNTIME_SET: &str = include_str!("../../../runtimes/go/set.go");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/go/map.go");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/go/dict.go");
 pub const RUNTIME_STR: &str = include_str!("../../../runtimes/go/str.go");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/go/utf8.go");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/go/bytes.go");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/go/decimal.go");
 pub const RUNTIME_NUM_ERROR: &str = include_str!("../../../runtimes/go/num_error.go");
@@ -59,8 +60,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         selected.insert("dict");
         selected.insert("map");
     }
-    if d.str_ {
+    if d.str_ || d.text {
         selected.insert("str");
+    }
+    if d.text {
+        selected.insert("utf8");
+        selected.insert("option");
     }
     if d.bytes {
         selected.insert("bytes");
@@ -129,6 +134,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
         ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
         ("num_error", RUNTIME_NUM_ERROR),

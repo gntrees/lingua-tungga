@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lt_hir::types::substitute;
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty, TypeName};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -272,6 +272,40 @@ fn quote(value: &str) -> String {
     }
     out.push('"');
     out
+}
+
+pub(crate) fn go_text_kind(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
+    }
+}
+
+fn go_text_kind_from_ty(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Text(kind) => go_text_kind(*kind),
+        _ => "utf8",
+    }
+}
+
+fn go_endian_name(endian: Option<bool>) -> &'static str {
+    match endian {
+        Some(true) => "le",
+        Some(false) => "be",
+        None => "",
+    }
+}
+
+fn go_text_function_for_name(kind: &str, suffix: &str) -> String {
+    let prefix = match kind {
+        "ascii" => "Ascii",
+        "utf16" => "Utf16",
+        "utf32" => "Utf32",
+        _ => "Utf8",
+    };
+    format!("{prefix}{suffix}")
 }
 
 fn indent(level: usize) -> String {
@@ -839,6 +873,7 @@ impl<'a> Emitter<'a> {
                 | Ty::Fixed(_)
                 | Ty::Bool
                 | Ty::Str
+                | Ty::Text(_)
                 | Ty::Named(..)
                 | Ty::Option(_)
                 | Ty::Result(_, _)
@@ -846,7 +881,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
+        matches!(
+            ty,
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_)
+        )
     }
 
     fn ty_contains_handle(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
@@ -963,6 +1001,7 @@ impl<'a> Emitter<'a> {
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
+            | Ty::Text(_)
             | Ty::Unit
             | Ty::Handle(_)
             | Ty::Fn(_, _)
@@ -1145,6 +1184,10 @@ impl<'a> Emitter<'a> {
             Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
+            Ty::Text(TextType::Ascii) => "lt.Ascii".to_string(),
+            Ty::Text(TextType::Utf8) => "lt.Utf8".to_string(),
+            Ty::Text(TextType::Utf16) => "lt.Utf16".to_string(),
+            Ty::Text(TextType::Utf32) => "lt.Utf32".to_string(),
             Ty::Bytes => "[]byte".to_string(),
             Ty::Unit => "".to_string(),
             Ty::List(inner) => format!("[]{}", self.type_ref(inner)),
@@ -1224,7 +1267,7 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(_) => Some(Ty::Int),
             IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
-            IrExpr::Str(_) => Some(Ty::Str),
+            IrExpr::Str { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.binding_ty(name),
             IrExpr::FnCall { ty, .. }
@@ -1243,16 +1286,14 @@ impl<'a> Emitter<'a> {
             | IrExpr::WrapFnPtr { ty, .. }
             | IrExpr::StructNew { ty, .. }
             | IrExpr::NewVariant { ty, .. }
-            | IrExpr::ToStr { ty, .. }
+            | IrExpr::ToStr { out: ty, .. }
             | IrExpr::Try { ty, .. }
             | IrExpr::If { ty, .. }
             | IrExpr::Match { ty, .. }
             | IrExpr::Bin { ty, .. }
             | IrExpr::Un { ty, .. } => Some(ty.clone()),
-            IrExpr::Print { .. }
-            | IrExpr::Template { .. }
-            | IrExpr::Expect { .. }
-            | IrExpr::Lambda { .. } => None,
+            IrExpr::Template { ty, .. } => Some(ty.clone()),
+            IrExpr::Print { .. } | IrExpr::Expect { .. } | IrExpr::Lambda { .. } => None,
         }
     }
 
@@ -1542,7 +1583,7 @@ impl<'a> Emitter<'a> {
     /// Whether values crossing the Go api boundary need type-directed validation.
     fn ty_needs_validation(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::Str | Ty::Decimal => true,
+            Ty::Str | Ty::Decimal | Ty::Text(_) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
@@ -1606,6 +1647,15 @@ impl<'a> Emitter<'a> {
         let pad = indent(level);
         match ty {
             Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
+            Ty::Text(kind) => lines.push(format!(
+                "{pad}lt.Validate{}({expr})",
+                match kind {
+                    TextType::Ascii => "Ascii",
+                    TextType::Utf8 => "Utf8",
+                    TextType::Utf16 => "Utf16",
+                    TextType::Utf32 => "Utf32",
+                }
+            )),
             Ty::Decimal => lines.push(format!("{pad}lt.ValidateDecimal({expr})")),
             Ty::Int
             | Ty::Fixed(_)
@@ -2409,9 +2459,15 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Str(value) => Frag {
+            IrExpr::Str { value, ty } => Frag {
                 prelude: Vec::new(),
-                code: quote(value),
+                code: match ty {
+                    Ty::Text(TextType::Ascii) => format!("lt.Ascii({})", quote(value)),
+                    Ty::Text(TextType::Utf8) => format!("lt.Utf8({})", quote(value)),
+                    Ty::Text(TextType::Utf16) => "lt.Utf16(nil)".to_string(),
+                    Ty::Text(TextType::Utf32) => "lt.Utf32(nil)".to_string(),
+                    _ => quote(value),
+                },
             },
             IrExpr::Bool(value) => Frag {
                 prelude: Vec::new(),
@@ -2794,7 +2850,7 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::ToStr { value, .. } => {
+            IrExpr::ToStr { value, out, .. } => {
                 let frag = self.expr(value, level);
                 let code = match self.expr_ty(value) {
                     Some(ty) if self.has_stringer(&ty) => {
@@ -2802,12 +2858,17 @@ impl<'a> Emitter<'a> {
                     }
                     _ => format!("lt.Disp({})", frag.code),
                 };
+                let code = match out {
+                    Ty::Text(TextType::Utf8) => format!("lt.Utf8({code})"),
+                    Ty::Text(TextType::Ascii) => format!("lt.Ascii({code})"),
+                    _ => code,
+                };
                 Frag {
                     prelude: frag.prelude,
                     code,
                 }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, ty } => {
                 let mut prelude = Vec::new();
                 let mut code = quote(parts.first().map(String::as_str).unwrap_or(""));
                 for (index, inner) in exprs.iter().enumerate() {
@@ -2825,6 +2886,11 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
+                let code = match ty {
+                    Ty::Text(TextType::Utf8) => format!("lt.Utf8({code})"),
+                    Ty::Text(TextType::Ascii) => format!("lt.Ascii({code})"),
+                    _ => code,
+                };
                 Frag { prelude, code }
             }
             IrExpr::Try {
@@ -3187,8 +3253,80 @@ impl<'a> Emitter<'a> {
             Builtin::BytesGet => format!("lt.BytesGet({recv}, {})", args.join(", ")),
             Builtin::BytesSlice => format!("lt.BytesSlice({recv}, {})", args.join(", ")),
             Builtin::BytesConcat => format!("lt.BytesConcat({recv}, {})", args.join(", ")),
-            Builtin::StrLen => format!("lt.StrLen({recv})"),
-            Builtin::StrChar => format!("lt.StrChar({recv}, {})", args.join(", ")),
+            Builtin::TextLen => {
+                let kind = go_text_kind_from_ty(recv_ty);
+                format!("lt.{}({recv})", go_text_function_for_name(kind, "Len"))
+            }
+            Builtin::TextSlice => {
+                let kind = go_text_kind_from_ty(recv_ty);
+                format!(
+                    "lt.{}({recv}, {})",
+                    go_text_function_for_name(kind, "Slice"),
+                    args.join(", ")
+                )
+            }
+            Builtin::TextGet => {
+                let kind = go_text_kind_from_ty(recv_ty);
+                format!(
+                    "lt.{}({recv}, {})",
+                    go_text_function_for_name(kind, "Get"),
+                    args.join(", ")
+                )
+            }
+            Builtin::TextChars => {
+                let kind = go_text_kind_from_ty(recv_ty);
+                format!("lt.{}({recv})", go_text_function_for_name(kind, "Chars"))
+            }
+            Builtin::TextIndex => {
+                let kind = go_text_kind_from_ty(recv_ty);
+                format!(
+                    "lt.{}({recv}, {})",
+                    go_text_function_for_name(kind, "Index"),
+                    args.join(", ")
+                )
+            }
+            Builtin::TextConvert { from, to } => format!(
+                "lt.TextConvert({}, {}, {recv})",
+                quote(go_text_kind(from)),
+                quote(go_text_kind(to))
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let function = if optional {
+                    "TextToBytes"
+                } else {
+                    "TextToBytesRaw"
+                };
+                format!(
+                    "lt.{function}({}, {}, {recv})",
+                    quote(go_text_kind(from)),
+                    quote(go_endian_name(endian))
+                )
+            }
+            Builtin::BytesToText { to, endian } => format!(
+                "lt.BytesToText({}, {}, {recv})",
+                quote(go_text_kind(to)),
+                quote(go_endian_name(endian))
+            ),
+            Builtin::LegacyStrToUtf8 => format!("lt.Utf8({recv})"),
+            Builtin::Utf8ToLegacyStr => format!("string({recv})"),
+            Builtin::StrLen => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Len({recv})")
+                } else {
+                    format!("lt.StrLen({recv})")
+                }
+            }
+            Builtin::StrChar => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Index({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrChar({recv}, {})", args.join(", "))
+                }
+            }
             Builtin::SetItems => {
                 if set_native {
                     format!("lt.SetItems({recv})")
@@ -3196,19 +3334,91 @@ impl<'a> Emitter<'a> {
                     format!("{recv}.Items")
                 }
             }
-            Builtin::StrTrim => format!("lt.StrTrim({recv})"),
-            Builtin::StrTrimIndent => format!("lt.StrTrimIndent({recv})"),
-            Builtin::StrLower => format!("lt.StrLower({recv})"),
-            Builtin::StrUpper => format!("lt.StrUpper({recv})"),
-            Builtin::StrSplit => format!("lt.StrSplit({recv}, {})", args.join(", ")),
-            Builtin::StrStartsWith => format!("lt.StrStartsWith({recv}, {})", args.join(", ")),
-            Builtin::StrEndsWith => format!("lt.StrEndsWith({recv}, {})", args.join(", ")),
-            Builtin::StrContains => format!("lt.StrContains({recv}, {})", args.join(", ")),
-            Builtin::StrReplace => format!("lt.StrReplace({recv}, {})", args.join(", ")),
-            Builtin::StrSlice => format!("lt.StrSlice({recv}, {})", args.join(", ")),
-            Builtin::StrChars => format!("lt.StrChars({recv})"),
-            Builtin::StrParseInt => format!("lt.StrParseInt({recv})"),
-            Builtin::StrParseDecimal => format!("lt.DecimalParse({recv})"),
+            Builtin::StrTrim => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Trim({recv})")
+                } else {
+                    format!("lt.StrTrim({recv})")
+                }
+            }
+            Builtin::StrTrimIndent => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8TrimIndent({recv})")
+                } else {
+                    format!("lt.StrTrimIndent({recv})")
+                }
+            }
+            Builtin::StrLower => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Lower({recv})")
+                } else {
+                    format!("lt.StrLower({recv})")
+                }
+            }
+            Builtin::StrUpper => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Upper({recv})")
+                } else {
+                    format!("lt.StrUpper({recv})")
+                }
+            }
+            Builtin::StrSplit => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Split({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrSplit({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrStartsWith => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8StartsWith({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrStartsWith({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrEndsWith => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8EndsWith({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrEndsWith({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrContains => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Contains({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrContains({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrReplace => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Replace({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrReplace({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrSlice => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Slice({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.StrSlice({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrChars => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8Chars({recv})")
+                } else {
+                    format!("lt.StrChars({recv})")
+                }
+            }
+            Builtin::StrParseInt => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    format!("lt.Utf8ParseInt({recv})")
+                } else {
+                    format!("lt.StrParseInt({recv})")
+                }
+            }
+            Builtin::StrParseDecimal => format!("lt.DecimalParse(string({recv}))"),
             Builtin::IntAdd => format!("lt.IntAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.IntSub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("lt.IntMul({recv}, {})", args.join(", ")),
@@ -3301,7 +3511,17 @@ impl<'a> Emitter<'a> {
             Builtin::ListConcat => format!("lt.ListConcat({recv}, {})", args.join(", ")),
             Builtin::ListContains => format!("lt.ListContains({recv}, {})", args.join(", ")),
             Builtin::ListIndexOf => format!("lt.ListIndexOf({recv}, {})", args.join(", ")),
-            Builtin::ListJoin => format!("lt.JoinList({recv}, {})", args.join(", ")),
+            Builtin::ListJoin => {
+                let elem_ty = match recv_ty {
+                    Ty::List(inner) => inner.as_ref().clone(),
+                    _ => Ty::Error,
+                };
+                if matches!(elem_ty, Ty::Text(_)) {
+                    format!("lt.JoinUtf8List({recv}, {})", args.join(", "))
+                } else {
+                    format!("lt.JoinList({recv}, {})", args.join(", "))
+                }
+            }
             Builtin::SetLen => {
                 if set_native {
                     format!("lt.SetLen({recv})")
@@ -3652,7 +3872,7 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
-        | IrExpr::Str(_)
+        | IrExpr::Str { .. }
         | IrExpr::Bool(_)
         | IrExpr::EmptyCollection { .. } => false,
     }
@@ -3683,6 +3903,7 @@ fn unresolved_ty(ty: &Ty) -> bool {
         | Ty::Decimal
         | Ty::Bool
         | Ty::Str
+        | Ty::Text(_)
         | Ty::Bytes
         | Ty::Unit => false,
     }
@@ -3698,7 +3919,7 @@ fn unit_expr(expr: &IrExpr) -> bool {
         | IrExpr::NewVariant { ty, .. }
         | IrExpr::FnCall { ty, .. }
         | IrExpr::Builtin { ty, .. }
-        | IrExpr::ToStr { ty, .. }
+        | IrExpr::ToStr { out: ty, .. }
         | IrExpr::Try { ty, .. }
         | IrExpr::If { ty, .. }
         | IrExpr::Match { ty, .. }
@@ -3953,13 +4174,13 @@ fn go_fixed_try_to(recv: &str, from: FixedInt, to: FixedInt) -> String {
 fn go_scalar_eq(operand: &Option<Ty>) -> bool {
     matches!(
         operand,
-        Some(Ty::Int | Ty::Bool | Ty::Str) | Some(Ty::Fixed(_))
+        Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Text(_)) | Some(Ty::Fixed(_))
     )
 }
 
 fn go_scalar_order(operand: &Option<Ty>) -> bool {
     match operand {
-        Some(Ty::Int | Ty::Bool | Ty::Str) => true,
+        Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Text(_)) => true,
         Some(Ty::Fixed(kind)) => kind.bits() <= 64,
         _ => false,
     }

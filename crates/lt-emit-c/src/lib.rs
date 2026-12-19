@@ -14,7 +14,7 @@ mod meta;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use lt_hir::{FixedInt, ModuleId, Ty};
+use lt_hir::{FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::emit::Tail;
@@ -26,6 +26,7 @@ pub const RUNTIME_FIXED_C: &str = include_str!("../../../runtimes/c/fixed.c");
 pub const RUNTIME_INT_H: &str = include_str!("../../../runtimes/c/int.h");
 pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
 pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
+pub const RUNTIME_UTF8_H: &str = include_str!("../../../runtimes/c/utf8.h");
 pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
 pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
 pub const RUNTIME_DECIMAL_H: &str = include_str!("../../../runtimes/c/decimal.h");
@@ -187,6 +188,24 @@ pub(crate) fn c_fixed_type(kind: FixedInt) -> &'static str {
         FixedInt::I64 => "int64_t",
         FixedInt::I128 => "lt_i128",
         FixedInt::U128 => "lt_u128",
+    }
+}
+
+pub(crate) fn c_text_type(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "lt_ascii",
+        TextType::Utf8 => "lt_utf8",
+        TextType::Utf16 => "lt_utf16",
+        TextType::Utf32 => "lt_utf32",
+    }
+}
+
+pub(crate) fn c_text_name(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
     }
 }
 
@@ -426,6 +445,7 @@ impl<'a> Ctx<'a> {
             Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
+            Ty::Text(kind) => c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),
@@ -546,6 +566,13 @@ impl<'a> Ctx<'a> {
             Ty::Decimal => "dec".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
+            Ty::Text(kind) => match kind {
+                TextType::Ascii => "asc",
+                TextType::Utf8 => "utf8",
+                TextType::Utf16 => "utf16",
+                TextType::Utf32 => "utf32",
+            }
+            .to_string(),
             Ty::Bytes => "by".to_string(),
             Ty::Unit => "u".to_string(),
             Ty::List(inner) => format!("l_{}", self.mangle(inner)),
@@ -845,14 +872,14 @@ impl<'a> Ctx<'a> {
             IrExpr::Int(_) => Ty::Int,
             IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
-            IrExpr::Str(_) => Ty::Str,
+            IrExpr::Str { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
             IrExpr::Lambda { params, ret, .. } => Ty::Fn(
                 params.iter().map(|p| self.resolve(&p.ty)).collect(),
                 Box::new(self.resolve(ret)),
             ),
-            IrExpr::Template { .. } => Ty::Str,
+            IrExpr::Template { ty, .. } => ty.clone(),
             IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
             other => expr_ty_field(other),
         }
@@ -866,7 +893,7 @@ impl<'a> Ctx<'a> {
 pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
         IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
-        IrExpr::ToStr { .. } => Ty::Str,
+        IrExpr::ToStr { out, .. } => out.clone(),
         IrExpr::List { ty, .. }
         | IrExpr::DictLit { ty, .. }
         | IrExpr::OrdCmp { ty, .. }
@@ -965,6 +992,10 @@ impl<'a> Ctx<'a> {
             EmittedFile {
                 path: PathBuf::from("lt_str.h"),
                 contents: RUNTIME_STR_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_utf8.h"),
+                contents: RUNTIME_UTF8_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_display.h"),

@@ -12,8 +12,8 @@ use crate::program::{
 };
 use crate::types::{
     contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal,
-    parse_endian_helper, parse_signed_decimal_literal, substitute, FixedInt, Refs, Subst, Ty,
-    TypeName, TypeTable,
+    parse_endian_helper, parse_signed_decimal_literal, substitute, FixedInt, Refs, Subst, TextType,
+    Ty, TypeName, TypeTable,
 };
 
 pub fn check_program(
@@ -246,6 +246,7 @@ impl ApiCheck<'_, '_> {
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
+            | Ty::Text(_)
             | Ty::Bytes
             | Ty::Unit
             | Ty::Error => {}
@@ -469,7 +470,10 @@ fn check_type_name(
     is_prelude: bool,
 ) {
     if !is_prelude
-        && matches!(name, "Bytes" | "Decimal" | "NumError" | "Rounding")
+        && matches!(
+            name,
+            "Bytes" | "Decimal" | "NumError" | "Rounding" | "Ascii" | "Utf8" | "Utf16" | "Utf32"
+        )
         && (kind == "struct" || kind == "enum")
     {
         diag(
@@ -500,7 +504,7 @@ fn check_reserved_generics(
     for generic in generics {
         if matches!(
             generic.as_str(),
-            "Bytes" | "Decimal" | "NumError" | "Rounding"
+            "Bytes" | "Decimal" | "NumError" | "Rounding" | "Ascii" | "Utf8" | "Utf16" | "Utf32"
         ) {
             diag(
                 diagnostics,
@@ -1317,6 +1321,9 @@ fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
 fn primitive_type(name: &str) -> Option<Ty> {
     if let Some(fixed) = FixedInt::from_name(name) {
         return Some(Ty::Fixed(fixed));
+    }
+    if let Some(text) = TextType::from_name(name) {
+        return Some(Ty::Text(text));
     }
     match name {
         "Int" => Some(Ty::Int),
@@ -2653,6 +2660,8 @@ impl<'a> Checker<'a> {
             | (Ty::Str, Ty::Str)
             | (Ty::Bytes, Ty::Bytes)
             | (Ty::Unit, Ty::Unit) => true,
+            (Ty::Text(a), Ty::Text(b)) => a == b,
+            (Ty::Str, Ty::Text(TextType::Utf8)) | (Ty::Text(TextType::Utf8), Ty::Str) => true,
             (Ty::Fixed(a), Ty::Fixed(b)) => a == b,
             (Ty::Generic(a), Ty::Generic(b)) => a == b,
             (Ty::List(a), Ty::List(b))
@@ -3339,7 +3348,21 @@ impl<'a> Checker<'a> {
                 }
                 Ty::Decimal
             }
-            ast::Expr::Str { .. } => Ty::Str,
+            ast::Expr::Str { value, span } => {
+                let expected_str =
+                    matches!(expected.map(|ty| self.resolve_deep(ty)), Some(Ty::Str));
+                if expected_str {
+                    if value.contains('\0') {
+                        self.diag(
+                            *span,
+                            "NUL (U+0000) is not allowed in a Str literal".to_string(),
+                        );
+                    }
+                    Ty::Str
+                } else {
+                    Ty::Text(TextType::Utf8)
+                }
+            }
             ast::Expr::Bool { .. } => Ty::Bool,
             ast::Expr::NoneLit { .. } => match expected.map(|ty| self.resolve_deep(ty)) {
                 Some(Ty::Option(inner)) => Ty::option(*inner),
@@ -3419,12 +3442,24 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Field { base, name, span } => self.check_field(base, name, *span),
             ast::Expr::Try { value, span } => self.check_try(value, *span),
-            ast::Expr::Template { exprs, .. } => {
+            ast::Expr::Template { parts, exprs, .. } => {
+                let expected_str =
+                    matches!(expected.map(|ty| self.resolve_deep(ty)), Some(Ty::Str));
+                if expected_str && parts.iter().any(|part| part.contains('\0')) {
+                    self.diag(
+                        expr.span(),
+                        "NUL (U+0000) is not allowed in a Str literal".to_string(),
+                    );
+                }
                 for inner in exprs {
                     let inner_ty = self.check_expr(inner, None);
                     self.require_value(inner.span(), &inner_ty);
                 }
-                Ty::Str
+                if expected_str {
+                    Ty::Str
+                } else {
+                    Ty::Text(TextType::Utf8)
+                }
             }
             ast::Expr::TaggedTemplate {
                 tag, exprs, span, ..
@@ -3532,7 +3567,9 @@ impl<'a> Checker<'a> {
         expected: Option<&Ty>,
     ) -> Ty {
         if let Some(Ty::Dict(value)) = expected.map(|ty| self.resolve_deep(ty)) {
-            for (_, entry) in entries {
+            for (key, entry) in entries {
+                let key_ty = self.check_expr(key, Some(&Ty::Str));
+                self.expect(key.span(), &Ty::Str, &key_ty, " as a dict key");
                 let entry_ty = self.check_expr(entry, Some(value.as_ref()));
                 self.expect(
                     entry.span(),
@@ -3549,6 +3586,10 @@ impl<'a> Checker<'a> {
                 "cannot infer the value type of an empty dict; annotate the binding".to_string(),
             );
             return Ty::Error;
+        }
+        for (key, _) in entries {
+            let key_ty = self.check_expr(key, Some(&Ty::Str));
+            self.expect(key.span(), &Ty::Str, &key_ty, " as a dict key");
         }
         if entries
             .iter()
@@ -3594,6 +3635,7 @@ impl<'a> Checker<'a> {
                 (Ty::Int, element)
             }
             Ty::Str => (Ty::Int, Ty::Str),
+            Ty::Text(kind) => (Ty::Fixed(FixedInt::U64), Ty::Text(*kind)),
             Ty::Map(key, value) => (*key.clone(), *value.clone()),
             Ty::Dict(value) => (Ty::Str, *value.clone()),
             Ty::Error => return Ty::Error,
@@ -3796,10 +3838,10 @@ impl<'a> Checker<'a> {
                 }
                 let comparable = matches!(
                     left,
-                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Bytes
+                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Text(_) | Ty::Bytes
                 ) && matches!(
                     right,
-                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Bytes
+                    Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Text(_) | Ty::Bytes
                 );
                 let numeric_mix = matches!(
                     (&left, &right),
@@ -5097,10 +5139,20 @@ impl<'a> Checker<'a> {
                             }
                             let comparable = matches!(
                                 left_res,
-                                Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Bytes
+                                Ty::Int
+                                    | Ty::Fixed(_)
+                                    | Ty::Decimal
+                                    | Ty::Str
+                                    | Ty::Text(_)
+                                    | Ty::Bytes
                             ) && matches!(
                                 right_res,
-                                Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Str | Ty::Bytes
+                                Ty::Int
+                                    | Ty::Fixed(_)
+                                    | Ty::Decimal
+                                    | Ty::Str
+                                    | Ty::Text(_)
+                                    | Ty::Bytes
                             );
                             if !comparable || (!numeric_mix && !self.unify(&left, &right)) {
                                 self.diag(
@@ -5117,8 +5169,9 @@ impl<'a> Checker<'a> {
                         "eq" => return self.call_eq_namespace(name, args, span),
                         "int" => return self.call_int_namespace(name, args, span),
                         "expect" => return self.call_expect(name, args, span),
-                        "display" => return self.call_display(name, args, span),
-                        "str" | "list" | "map" | "dict" | "set" | "array" | "option" | "result" => {
+                        "display" => return self.call_display(name, args, span, expected),
+                        "str" | "utf8" | "list" | "map" | "dict" | "set" | "array" | "option"
+                        | "result" => {
                             return self.call_builtin_namespace(owner, name, args, span);
                         }
                         "bytes" => return self.call_bytes_namespace(name, args, span),
@@ -5797,7 +5850,14 @@ impl<'a> Checker<'a> {
                 );
                 return Ty::Error;
             }
-            return Ty::Str;
+            return if matches!(
+                expected.map(|expected| self.resolve_deep(expected)),
+                Some(Ty::Str)
+            ) {
+                Ty::Str
+            } else {
+                Ty::Text(TextType::Utf8)
+            };
         }
 
         if let Some((decl, subst)) = receiver_fn {
@@ -6083,11 +6143,23 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        let receiver_ty = self.check_expr(items[0], None);
+        let receiver_expected = match owner {
+            "str" => Some(Ty::Str),
+            "utf8" => Some(Ty::Text(TextType::Utf8)),
+            "ascii" => Some(Ty::Text(TextType::Ascii)),
+            "utf16" => Some(Ty::Text(TextType::Utf16)),
+            "utf32" => Some(Ty::Text(TextType::Utf32)),
+            _ => None,
+        };
+        let receiver_ty = self.check_expr(items[0], receiver_expected.as_ref());
         let receiver_ty = self.resolve_deep(&receiver_ty);
         let matches_namespace = matches!(
             (owner, &receiver_ty),
             ("str", Ty::Str)
+                | ("utf8", Ty::Text(TextType::Utf8))
+                | ("ascii", Ty::Text(TextType::Ascii))
+                | ("utf16", Ty::Text(TextType::Utf16))
+                | ("utf32", Ty::Text(TextType::Utf32))
                 | ("list", Ty::List(_))
                 | ("map", Ty::Map(_, _))
                 | ("dict", Ty::Dict(_))
@@ -6100,6 +6172,10 @@ impl<'a> Checker<'a> {
         if !matches_namespace {
             let expected = match owner {
                 "str" => "`Str`",
+                "utf8" => "`Utf8`",
+                "ascii" => "`Ascii`",
+                "utf16" => "`Utf16`",
+                "utf32" => "`Utf32`",
                 "list" => "`List<T>`",
                 "map" => "`Map<K, V>`",
                 "dict" => "`Dict<V>`",
@@ -6390,12 +6466,45 @@ impl<'a> Checker<'a> {
                 self.expect(items[0].span(), &Ty::Str, &ty, " in `bytes.from_str`");
                 Ty::Bytes
             }
+            "from_utf8" | "from_ascii" | "from_utf16_le" | "from_utf16_be" | "from_utf32_le"
+            | "from_utf32_be" => {
+                let Some(items) = self.positional(args, span, &format!("bytes.{name}")) else {
+                    return Ty::Error;
+                };
+                if items.len() != 1 {
+                    self.diag(
+                        span,
+                        format!("`bytes.{name}` expects 1 argument, found {}", items.len()),
+                    );
+                    return Ty::Error;
+                }
+                let source = match name {
+                    "from_utf8" => Ty::Text(TextType::Utf8),
+                    "from_ascii" => Ty::Text(TextType::Ascii),
+                    "from_utf16_le" | "from_utf16_be" => Ty::Text(TextType::Utf16),
+                    _ => Ty::Text(TextType::Utf32),
+                };
+                let ty = self.check_expr(items[0], Some(&source));
+                self.expect(
+                    items[0].span(),
+                    &source,
+                    &ty,
+                    &format!(" in `bytes.{name}`"),
+                );
+                Ty::Bytes
+            }
             _ => self.call_builtin_namespace("bytes", name, args, span),
         }
     }
 
     /// Canonical `display.to_string(value)`.
-    fn call_display(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
+    fn call_display(
+        &mut self,
+        name: &str,
+        args: &ast::Args,
+        span: Span,
+        expected: Option<&Ty>,
+    ) -> Ty {
         if name != "to_string" {
             self.diag(span, format!("`display` has no function `{name}`"));
             return Ty::Error;
@@ -6426,7 +6535,14 @@ impl<'a> Checker<'a> {
             );
             return Ty::Error;
         }
-        Ty::Str
+        if matches!(
+            expected.map(|expected| self.resolve_deep(expected)),
+            Some(Ty::Str)
+        ) {
+            Ty::Str
+        } else {
+            Ty::Text(TextType::Utf8)
+        }
     }
 
     fn call_expect(&mut self, name: &str, args: &ast::Args, span: Span) -> Ty {
@@ -6490,6 +6606,173 @@ impl<'a> Checker<'a> {
             _ => {
                 self.diag(span, format!("`expect` has no function `{name}`"));
                 Ty::Error
+            }
+        }
+    }
+
+    fn text_method(&mut self, kind: TextType, name: &str, args: &ast::Args, span: Span) -> Ty {
+        let this = Ty::Text(kind);
+        let Some(items) = self.positional(args, span, name) else {
+            return Ty::Error;
+        };
+        let require_arity = |checker: &mut Self, count: usize| -> bool {
+            if items.len() != count {
+                checker.diag(
+                    span,
+                    format!(
+                        "`{}.{name}` expects {count} argument(s), found {}",
+                        kind.name(),
+                        items.len()
+                    ),
+                );
+                return false;
+            }
+            true
+        };
+        // Explicit conversions: `x.to_ascii()`, `x.to_utf8()`, ...
+        if let Some(rest) = name.strip_prefix("to_") {
+            if let Some(target) = match rest {
+                "ascii" => Some(TextType::Ascii),
+                "utf8" => Some(TextType::Utf8),
+                "utf16" => Some(TextType::Utf16),
+                "utf32" => Some(TextType::Utf32),
+                _ => None,
+            } {
+                if require_arity(self, 0) {
+                    return Ty::option(Ty::Text(target));
+                }
+                return Ty::Error;
+            }
+            if matches!(rest, "bytes" | "bytes_le" | "bytes_be") {
+                if matches!(kind, TextType::Utf16 | TextType::Utf32) && rest == "bytes" {
+                    self.diag(
+                        span,
+                        format!(
+                            "`{}.to_bytes` requires explicit endianness: use `to_bytes_le` or `to_bytes_be`",
+                            kind.name()
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                if require_arity(self, 0) {
+                    return Ty::option(Ty::Bytes);
+                }
+                return Ty::Error;
+            }
+        }
+        if kind == TextType::Utf8 {
+            // Full text operations on Utf8 mirror legacy `str.*`, but use the
+            // canonical `U64` count/index type and return `Utf8`.
+            let arity = match name {
+                "len" | "trim" | "trim_indent" | "lower" | "upper" | "chars" => 0,
+                "parse_int" | "parse_decimal" => 0,
+                "split" | "starts_with" | "ends_with" | "contains" => 1,
+                "replace" | "slice" => 2,
+                "get" => 1,
+                _ => {
+                    self.diag(span, format!("`Utf8` has no method `{name}`"));
+                    return Ty::Error;
+                }
+            };
+            if items.len() != arity {
+                self.diag(
+                    span,
+                    format!(
+                        "`Utf8.{name}` expects {arity} argument(s), found {}",
+                        items.len()
+                    ),
+                );
+                return Ty::Error;
+            }
+            match name {
+                "split" | "starts_with" | "ends_with" | "contains" => {
+                    for item in &items {
+                        let ty = self.check_expr(item, Some(&this));
+                        self.expect(item.span(), &this, &ty, &format!(" in `Utf8.{name}`"));
+                    }
+                    if name == "split" {
+                        Ty::list(this)
+                    } else {
+                        Ty::Bool
+                    }
+                }
+                "replace" => {
+                    for item in &items {
+                        let ty = self.check_expr(item, Some(&this));
+                        self.expect(item.span(), &this, &ty, " in `Utf8.replace`");
+                    }
+                    this
+                }
+                "slice" => {
+                    let index_ty = Ty::Fixed(FixedInt::U64);
+                    for item in &items {
+                        let ty = self.check_expr(item, Some(&index_ty));
+                        self.expect(item.span(), &index_ty, &ty, " in `Utf8.slice`");
+                    }
+                    this
+                }
+                "get" => {
+                    let index_ty = Ty::Fixed(FixedInt::U64);
+                    let ty = self.check_expr(items[0], Some(&index_ty));
+                    self.expect(items[0].span(), &index_ty, &ty, " in `Utf8.get`");
+                    Ty::option(Ty::Fixed(FixedInt::U32))
+                }
+                "len" => Ty::Fixed(FixedInt::U64),
+                "chars" => Ty::list(this),
+                "parse_int" => Ty::option(Ty::Fixed(FixedInt::I64)),
+                "parse_decimal" => Ty::option(Ty::Decimal),
+                _ => this,
+            }
+        } else {
+            // Ascii/Utf16/Utf32 expose unit-level operations and conversions.
+            let arity = match name {
+                "len" | "chars" => 0,
+                "get" => 1,
+                "slice" => 2,
+                _ => {
+                    self.diag(span, format!("`{}` has no method `{name}`", kind.name()));
+                    return Ty::Error;
+                }
+            };
+            if items.len() != arity {
+                self.diag(
+                    span,
+                    format!(
+                        "`{}.{name}` expects {arity} argument(s), found {}",
+                        kind.name(),
+                        items.len()
+                    ),
+                );
+                return Ty::Error;
+            }
+            match name {
+                "len" => Ty::Fixed(FixedInt::U64),
+                "chars" => Ty::list(this),
+                "get" => {
+                    let index_ty = Ty::Fixed(FixedInt::U64);
+                    let ty = self.check_expr(items[0], Some(&index_ty));
+                    self.expect(
+                        items[0].span(),
+                        &index_ty,
+                        &ty,
+                        &format!(" in `{}.get`", kind.name()),
+                    );
+                    Ty::option(kind.unit_ty())
+                }
+                "slice" => {
+                    let index_ty = Ty::Fixed(FixedInt::U64);
+                    for item in &items {
+                        let ty = self.check_expr(item, Some(&index_ty));
+                        self.expect(
+                            item.span(),
+                            &index_ty,
+                            &ty,
+                            &format!(" in `{}.slice`", kind.name()),
+                        );
+                    }
+                    this
+                }
+                _ => Ty::Error,
             }
         }
     }
@@ -6596,10 +6879,20 @@ impl<'a> Checker<'a> {
                     );
                     return Ty::option(Ty::Bytes);
                 }
+                let text_conversion = matches!(
+                    name,
+                    "to_utf8"
+                        | "to_ascii"
+                        | "to_utf16_le"
+                        | "to_utf16_be"
+                        | "to_utf32_le"
+                        | "to_utf32_be"
+                );
                 let arity = match name {
                     "len" | "to_str" => 0,
                     "get" | "concat" => 1,
                     "slice" => 2,
+                    _ if text_conversion => 0,
                     _ => {
                         self.diag(span, format!("`Bytes` has no method `{name}`"));
                         return Ty::Error;
@@ -6638,9 +6931,14 @@ impl<'a> Checker<'a> {
                         Ty::Bytes
                     }
                     "to_str" => Ty::option(Ty::Str),
+                    "to_utf8" => Ty::option(Ty::Text(TextType::Utf8)),
+                    "to_ascii" => Ty::option(Ty::Text(TextType::Ascii)),
+                    "to_utf16_le" | "to_utf16_be" => Ty::option(Ty::Text(TextType::Utf16)),
+                    "to_utf32_le" | "to_utf32_be" => Ty::option(Ty::Text(TextType::Utf32)),
                     _ => Ty::Error,
                 }
             }
+            Ty::Text(kind) => self.text_method(*kind, name, args, span),
             Ty::List(element) => self.list_method(element, name, args, span),
             Ty::Array(inner, dims) => {
                 if name == "len" {
@@ -7195,15 +7493,23 @@ impl<'a> Checker<'a> {
                     self.diag(span, "`List.join` expects 1 argument".to_string());
                     return Ty::Error;
                 }
-                self.expect(
-                    span,
-                    &Ty::Str,
-                    &element,
-                    " for `List.join`; it needs `List<Str>`",
-                );
-                let ty = self.check_expr(items[0], Some(&Ty::Str));
-                self.expect(items[0].span(), &Ty::Str, &ty, " in `List.join`");
-                Ty::Str
+                let text_ty = match &element {
+                    Ty::Str => Ty::Str,
+                    Ty::Text(TextType::Utf8) => Ty::Text(TextType::Utf8),
+                    _ => {
+                        let shown = self.display_ty(&element);
+                        self.diag(
+                            span,
+                            format!(
+                                "`List.join` needs `List<Str>` or `List<Utf8>`, found `List<{shown}>`"
+                            ),
+                        );
+                        return Ty::Error;
+                    }
+                };
+                let ty = self.check_expr(items[0], Some(&text_ty));
+                self.expect(items[0].span(), &text_ty, &ty, " in `List.join`");
+                text_ty
             }
             _ => {
                 self.diag(span, format!("`List` has no method `{name}`"));
