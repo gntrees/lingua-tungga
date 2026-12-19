@@ -20,7 +20,7 @@ match total + pt_x {
 - `:=` declares a mutable local variable and is legal only for local declarations (including destructuring), never at package scope.
 - `=` is assignment only and only to mutable locals.
 
-Checked arithmetic operators return `Result<T, NumError>` and accept `T` or
+Checked fixed-width and `Decimal<S, W>` arithmetic operators return `Result<T, NumError>`; fixed-width bitwise/shift operators return plain values. Arithmetic operators accept `T` or
 `Result<T, NumError>` operands at expression level, evaluating left to right and returning
 the first `Err` operand directly before computing. This auto-propagation is expression-level
 only; user functions and other error types do not auto-propagate.
@@ -66,7 +66,7 @@ A plain template interpolates any value with `Display`:
 
 Multiline templates are verbatim: newlines and indentation are preserved. Use `.trim_indent()` to remove indentation.
 
-A **tagged template** calls a package-level function with signature `(List<Str>, List<T>) -> R`:
+A **tagged template** calls a package-level function with signature `(List<Utf8>, List<T>) -> R`:
 
 ```lt
 query :: sql`SELECT * FROM users WHERE id = ${Arg.I(id)}`

@@ -10,7 +10,6 @@ var (
 	NumErrorOverflow       = Variant{Tag: "Overflow", Order: 1, Type: "NumError", Package: "value"}
 	NumErrorScaleOverflow  = Variant{Tag: "ScaleOverflow", Order: 2, Type: "NumError", Package: "value"}
 	NumErrorNonTerminating = Variant{Tag: "NonTerminating", Order: 3, Type: "NumError", Package: "value"}
-	NumErrorInvalidScale   = Variant{Tag: "InvalidScale", Order: 4, Type: "NumError", Package: "value"}
 )
 
 // Rounding variants. Unknown tags are rejected by the decimal rounding helpers.
@@ -33,8 +32,6 @@ func NumErrorFromTag(tag string) (Variant, bool) {
 		return NumErrorScaleOverflow, true
 	case "NonTerminating":
 		return NumErrorNonTerminating, true
-	case "InvalidScale":
-		return NumErrorInvalidScale, true
 	default:
 		return Variant{}, false
 	}

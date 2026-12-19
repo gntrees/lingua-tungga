@@ -1,14 +1,14 @@
 sort_by :: package {
   export Person :: struct {
-    name: Str
-    age: Int
+    name: Utf8
+    age: I64
   }
 
   export by_age :: (people: List<Person>) -> List<Person> {
     people.sort_by((person: Person) => person.age)
   }
 
-  export order_of :: (a: Int, b: Int) -> Ordering {
+  export order_of :: (a: I64, b: I64) -> Ordering {
     ord.cmp(a, b)
   }
 

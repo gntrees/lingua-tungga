@@ -1,10 +1,10 @@
 tree :: package {
   export Label :: struct {
-    value: Str
-    children: List<Str>
+    value: Utf8
+    children: List<Utf8>
   }
 
-  export api greeting_text :: (suffix: Str) -> Str {
+  export api greeting_text :: (suffix: Utf8) -> Utf8 {
     node :: <Label value="greeting">{"hi"}</Label>
     `${node.value}:${node.children.join(",")}${suffix}`
   }

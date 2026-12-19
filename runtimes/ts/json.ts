@@ -3,7 +3,7 @@ import { Res } from "./core";
 import { Err, Ok } from "./result";
 import { list } from "./list";
 import { dictOf } from "./dict";
-import { decimalJsonString, decimalParseRaw, type Decimal } from "./decimal";
+import type { JsonNumber } from "./json_number";
 
 // --- JSON -------------------------------------------------------------------
 // The reader builds the caller's `Value` directly through the constructor set,
@@ -14,7 +14,7 @@ export type ValueFactory<T> = {
   Null: T;
   Bool: (value: boolean) => T;
   Int: (value: bigint) => T;
-  Decimal: (value: Decimal) => T;
+  Number: (value: JsonNumber) => T;
   Str: (value: string) => T;
   Array: (items: readonly T[]) => T;
   Object: (entries: Map<string, T>) => T;
@@ -169,12 +169,7 @@ class JsonReader<T> {
         return this.make.Int(value);
       }
     }
-    const decimal = decimalParseRaw(raw);
-    if (decimal === null) {
-      this.position = start;
-      this.fail("number is out of range");
-    }
-    return this.make.Decimal(decimal);
+    return this.make.Number(raw as JsonNumber);
   }
 
   private string(): string {
@@ -217,7 +212,6 @@ class JsonReader<T> {
           } else if (code >= 0xdc00 && code <= 0xdfff) {
             this.fail("unpaired surrogate");
           }
-          if (code === 0) this.fail("NUL is not allowed in a Str");
           out += String.fromCodePoint(code);
           break;
         }
@@ -249,8 +243,8 @@ export function jsonStringify(value: unknown): string {
       return tagged.values[0] ? "true" : "false";
     case "Int":
       return (tagged.values[0] as bigint).toString();
-    case "Decimal":
-      return decimalJsonString(tagged.values[0] as Decimal);
+    case "Number":
+      return String(tagged.values[0] as JsonNumber);
     case "Str":
       return jsonQuote(tagged.values[0] as string);
     case "Array": {

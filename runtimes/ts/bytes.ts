@@ -28,9 +28,9 @@ export function bytesLen(value: Uint8Array): bigint {
   return BigInt(value.length);
 }
 
-export function bytesGet(value: Uint8Array, index: bigint): Opt<bigint> {
-  if (index < 0n || index >= BigInt(value.length)) return None<bigint>();
-  return Some(BigInt(value[Number(index)]));
+export function bytesGet(value: Uint8Array, index: bigint): Opt<number> {
+  if (index < 0n || index >= BigInt(value.length)) return None<number>();
+  return Some(value[Number(index)]);
 }
 
 export function bytesSlice(value: Uint8Array, start: bigint, end: bigint): Uint8Array {
@@ -50,4 +50,76 @@ export function bytesConcat(a: Uint8Array, b: Uint8Array): Uint8Array {
   out.set(a, 0);
   out.set(b, a.length);
   return out;
+}
+
+
+export function bytesGetEndianSmall(
+  value: Uint8Array,
+  offset: bigint,
+  bits: number,
+  signed: boolean,
+  little: boolean,
+): Opt<number> {
+  const width = bits / 8;
+  if (offset < 0n || offset + BigInt(width) > BigInt(value.length)) return None<number>();
+  const start = Number(offset);
+  let acc = 0n;
+  if (little) {
+    for (let index = 0; index < width; index += 1) {
+      acc |= BigInt(value[start + index]) << BigInt(8 * index);
+    }
+  } else {
+    for (let index = 0; index < width; index += 1) {
+      acc = (acc << 8n) | BigInt(value[start + index]);
+    }
+  }
+  if (signed && acc >= 1n << BigInt(bits - 1)) acc -= 1n << BigInt(bits);
+  return Some(Number(acc));
+}
+
+export function bytesGetEndianBig(
+  value: Uint8Array,
+  offset: bigint,
+  bits: number,
+  signed: boolean,
+  little: boolean,
+): Opt<bigint> {
+  const width = bits / 8;
+  if (offset < 0n || offset + BigInt(width) > BigInt(value.length)) return None<bigint>();
+  const start = Number(offset);
+  let acc = 0n;
+  if (little) {
+    for (let index = 0; index < width; index += 1) {
+      acc |= BigInt(value[start + index]) << BigInt(8 * index);
+    }
+  } else {
+    for (let index = 0; index < width; index += 1) {
+      acc = (acc << 8n) | BigInt(value[start + index]);
+    }
+  }
+  if (signed && acc >= 1n << BigInt(bits - 1)) acc -= 1n << BigInt(bits);
+  return Some(acc);
+}
+
+export function bytesPutEndian(
+  value: Uint8Array,
+  offset: bigint,
+  item: number | bigint,
+  bits: number,
+  signed: boolean,
+  little: boolean,
+): Opt<Uint8Array> {
+  void signed;
+  const width = bits / 8;
+  if (offset < 0n || offset + BigInt(width) > BigInt(value.length)) return None<Uint8Array>();
+  const start = Number(offset);
+  const out = value.slice();
+  let raw = BigInt(item) & ((1n << BigInt(bits)) - 1n);
+  for (let index = 0; index < width; index += 1) {
+    const byte = Number(raw & 0xffn);
+    raw >>= 8n;
+    const pos = little ? start + index : start + width - 1 - index;
+    out[pos] = byte;
+  }
+  return Some(out);
 }

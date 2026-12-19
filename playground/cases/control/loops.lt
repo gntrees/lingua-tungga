@@ -1,9 +1,9 @@
 loops_case :: package {
-  export api newest_first :: (version: Str) -> Str {
+  export api newest_first :: (version: Utf8) -> Utf8 {
     "v"
   }
 
-  sum_until :: (xs: List<Int>) -> Result<Int, NumError> {
+  sum_until :: (xs: List<I64>) -> Result<I64, NumError> {
     total := 0
     for x in xs {
       if x < 0 {
@@ -17,12 +17,12 @@ loops_case :: package {
     Ok(total)
   }
 
-  export api stopped_sum :: () -> Result<Int, NumError> {
+  export api stopped_sum :: () -> Result<I64, NumError> {
     sum_until([1, -2, 3, 200, 4])
   }
 
-  export api keys_of :: (second: Str, first: Str) -> Str {
-    d: Dict<Int> :: ["b": 2, "a": 1]
+  export api keys_of :: (second: Utf8, first: Utf8) -> Utf8 {
+    d: Dict<I64> :: ["b": 2, "a": 1]
     keys := ""
     for k in d {
       keys = `${keys}${k}`

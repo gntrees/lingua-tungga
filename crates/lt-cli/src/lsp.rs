@@ -989,6 +989,53 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
                 .map(|variant| item(&variant.name, 20, None))
                 .collect();
         }
+        let namespace_members: Option<&[&str]> = match owner.as_str() {
+            "utf8" => Some(&[
+                "len",
+                "trim",
+                "trim_indent",
+                "lower",
+                "upper",
+                "split",
+                "starts_with",
+                "ends_with",
+                "contains",
+                "replace",
+                "slice",
+                "chars",
+                "parse_int",
+                "parse_decimal",
+                "to_ascii",
+                "to_utf8",
+                "to_utf16",
+                "to_utf32",
+                "to_bytes_le",
+                "to_bytes_be",
+            ]),
+            "bytes" => Some(&[
+                "empty",
+                "from_utf8",
+                "from_ascii",
+                "from_utf16_le",
+                "from_utf16_be",
+                "from_utf32_le",
+                "from_utf32_be",
+                "to_utf8",
+                "to_ascii",
+                "to_utf16_le",
+                "to_utf16_be",
+                "to_utf32_le",
+                "to_utf32_be",
+                "len",
+                "get",
+                "slice",
+                "concat",
+            ]),
+            _ => None,
+        };
+        if let Some(members) = namespace_members {
+            return members.iter().map(|name| item(name, 3, None)).collect();
+        }
     }
 
     for keyword in [
@@ -997,6 +1044,34 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
         "Some", "Ok", "Err",
     ] {
         items.push(item(keyword, 14, None));
+    }
+    for builtin_type in [
+        "Bool",
+        "Decimal",
+        "JsonNumber",
+        "Ascii",
+        "Utf8",
+        "Utf16",
+        "Utf32",
+        "Bytes",
+        "U8",
+        "U16",
+        "U32",
+        "U64",
+        "U128",
+        "I8",
+        "I16",
+        "I32",
+        "I64",
+        "I128",
+    ] {
+        items.push(item(builtin_type, 7, None));
+    }
+    for pseudo in [
+        "utf8", "bytes", "list", "map", "dict", "set", "array", "option", "result", "display",
+        "json", "expect", "ord", "eq", "int", "decimal",
+    ] {
+        items.push(item(pseudo, 9, None));
     }
     for function in &module.functions {
         items.push(item(

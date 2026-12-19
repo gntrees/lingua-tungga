@@ -1,11 +1,11 @@
 alternatives_case :: package {
   export api E :: enum {
-    A(Int)
-    B(Int)
+    A(I64)
+    B(I64)
     C
   }
 
-  export api pick :: (e: E) -> Int {
+  export api pick :: (e: E) -> I64 {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0

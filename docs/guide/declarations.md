@@ -17,14 +17,16 @@ use `snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
 contract. It is independent of `export`:
 
 ```lt
-export api parse :: (s: Str) -> Option<Book>   // contract + importable from LT
-api encode :: (b: Book) -> Str                 // contract, LT-private
-export helper :: (b: Book) -> Int              // LT-only, not contract
+export api parse :: (s: Utf8) -> Option<Book>  // contract + importable from LT
+api encode :: (b: Book) -> Utf8                // contract, LT-private
+export helper :: (b: Book) -> I64              // LT-only, not contract
 scratch :: () {}                               // private to the package
 ```
 
 - `api` applies to `struct`, `enum`, `handle`, and procedures. `api` bindings,
   `api` tests, and `api` imports do not exist. Tests reject `export` and `api`.
+  Procedures may write `api(convert)` or `api(trap)` to set the parameter boundary
+  mode; bare `api` uses the `[api] boundary` default from `lt.toml`.
 - `api` is the public target-native surface. Its signatures may use built-ins,
   collections, fixed arrays, generics, function values, `api handle`, and
   other `api`-marked types; every named user type in a signature, field, or
@@ -42,8 +44,8 @@ scratch :: () {}                               // private to the package
 
 ```lt
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
   address: Address?
 }
 ```
@@ -72,7 +74,7 @@ or displayed.
 ```lt
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 ```
@@ -115,7 +117,7 @@ Rules:
 ```lt
 money :: package {
   export DEFAULT_CURRENCY :: "IDR"
-  LOOKUP: Map<Str, Int> :: map.empty()
+  LOOKUP: Map<Utf8, I64> :: map.empty()
 }
 ```
 

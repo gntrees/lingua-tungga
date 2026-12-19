@@ -1,9 +1,9 @@
 precedence :: package {
-  export api no_parens :: () -> Result<Int, NumError> {
+  export api no_parens :: () -> Result<I64, NumError> {
     1 + 2 * 3
   }
 
-  export api with_parens :: () -> Result<Int, NumError> {
+  export api with_parens :: () -> Result<I64, NumError> {
     (1 + 2) * 3
   }
 

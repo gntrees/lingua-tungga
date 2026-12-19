@@ -1,33 +1,33 @@
 list_pairs :: package {
-  indexed :: (xs: List<Str>) -> List<Str> {
+  indexed :: (xs: List<Utf8>) -> List<Utf8> {
     xs.enumerate().map((pair) => `${pair.first}=${pair.second}`)
   }
 
-  zipped :: (left: List<Str>, right: List<Int>) -> List<Str> {
+  zipped :: (left: List<Utf8>, right: List<I64>) -> List<Utf8> {
     left.zip(right).map((pair) => `${pair.first}#${pair.second}`)
   }
 
-  zipped_ints :: (left: List<Int>, right: List<Str>) -> List<Str> {
+  zipped_ints :: (left: List<I64>, right: List<Utf8>) -> List<Utf8> {
     left.zip(right).map((pair) => `${pair.first}:${pair.second}`)
   }
 
-  zip_len :: (left: List<Int>, right: List<Int>) -> Int {
+  zip_len :: (left: List<I64>, right: List<I64>) -> U64 {
     left.zip(right).len()
   }
 
-  export api labelled :: (first: Str, second: Str) -> Str {
+  export api labelled :: (first: Utf8, second: Utf8) -> Utf8 {
     indexed([first, second]).join("|")
   }
 
-  export api zip_length :: (a: Int, b: Int, c: Int, d: Int) -> Int {
+  export api zip_length :: (a: I64, b: I64, c: I64, d: I64) -> U64 {
     zip_len([a, b, c], [d, d])
   }
 
-  export api zipped_text :: (name: Str, value: Int) -> Str {
+  export api zipped_text :: (name: Utf8, value: I64) -> Utf8 {
     zipped([name], [value]).join("|")
   }
 
-  export api zipped_ints_text :: (value: Int, name: Str) -> Str {
+  export api zipped_ints_text :: (value: I64, name: Utf8) -> Utf8 {
     zipped_ints([value], [name]).join("|")
   }
 

@@ -12,7 +12,7 @@ audit_2026_12 :: package {
     Two
   }
 
-  export pick :: (w: Wrap) -> Int {
+  export pick :: (w: Wrap) -> I64 {
     match w {
       Wrap.One(Red) => 1
       Wrap.One(Blue) => 2
@@ -20,17 +20,17 @@ audit_2026_12 :: package {
     }
   }
 
-  export ordinal :: (a: Int, b: Int) -> Bool {
+  export ordinal :: (a: I64, b: I64) -> Bool {
     ord.cmp(a, b) == ord.cmp(b, a)
   }
 
   Base :: struct {
-    id: Int
+    id: I64
   }
 
   Derived :: struct {
     embed base: Base
-    extra: Int
+    extra: I64
   }
 
   export apply :: (f: () -> Base) -> Base {
@@ -45,19 +45,19 @@ audit_2026_12 :: package {
     apply(() => { return d })
   }
 
-  export snapshot_block :: () -> List<Int> {
-    total := 1
-    add :: (x: Int) => { result.unwrap_or(x + total, 0) }
+  export snapshot_block :: () -> List<I64> {
+    total: I64 := 1
+    add :: (x: I64) => { result.unwrap_or(x + total, 0) }
     total = 100
     [add(1), add(2)]
   }
 
-  export if_condition :: () -> Int {
-    offset :: 10
-    if ((x: Int) => result.unwrap_or(x + offset, 0))(1) == 11 { 1 } else { 2 }
+  export if_condition :: () -> I64 {
+    offset: I64 :: 10
+    if ((x: I64) => result.unwrap_or(x + offset, 0))(1) == 11 { 1 } else { 2 }
   }
 
-  export match_scrutinee :: () -> Int {
+  export match_scrutinee :: () -> I64 {
     offset :: 1
     match (() => if offset > 0 { Wrap.Two } else { Wrap.One(Color.Red) })() {
       Wrap.One(_) => 1
@@ -65,8 +65,8 @@ audit_2026_12 :: package {
     }
   }
 
-  export while_condition :: () -> Int {
-    n := 0
+  export while_condition :: () -> I64 {
+    n: I64 := 0
     while (if n < 2 { true } else { false }) {
       n = result.unwrap_or(n + 1, n)
       if n > 5 { break }
@@ -74,11 +74,11 @@ audit_2026_12 :: package {
     n
   }
 
-  export short_circuit :: (o: Option<Int>) -> Bool {
+  export short_circuit :: (o: Option<I64>) -> Bool {
     o.is_some() && option.unwrap_or(o, 0) > 0
   }
 
-  export else_if :: (b: Bool) -> Int {
+  export else_if :: (b: Bool) -> I64 {
     if b {
       1
     } else if (if b { 2 } else { 3 }) > 10 {
@@ -88,11 +88,11 @@ audit_2026_12 :: package {
     }
   }
 
-  export import_word :: () -> Str {
+  export import_word :: () -> Utf8 {
     "lt."
   }
 
-  export json_smile :: () -> Str {
+  export json_smile :: () -> Utf8 {
     match json.parse("\"\\ud83d\\ude00\"") {
       Ok(Value.Str(text)) => text
       Ok(_) => "not a string"
@@ -100,26 +100,26 @@ audit_2026_12 :: package {
     }
   }
 
-  export slice_tail :: () -> Str {
-    offset :: result.unwrap_or(0 - 1, 0)
+  export slice_tail :: () -> Utf8 {
+    offset: U64 :: 1
     "abc".slice(0, offset)
   }
 
-  export slice_last :: () -> Str {
-    offset :: result.unwrap_or(0 - 1, 0)
+  export slice_last :: () -> Utf8 {
+    offset: U64 :: 2
     "abc".slice(offset, 3)
   }
 
   export Price :: struct {
-    cents: Int
+    cents: I64
   }
 
-  export to_string :: (p: Price) -> Str {
+  export to_string :: (p: Price) -> Utf8 {
     `${p.cents} cents`
   }
 
   FLAG: Bool :: true
-  export PICKED: Int :: if FLAG { 1 } else { 2 }
+  export PICKED: I64 :: if FLAG { 1 } else { 2 }
 
   Holder<T> :: struct {
     inner: Option<T>
@@ -129,8 +129,8 @@ audit_2026_12 :: package {
     option.unwrap_or(o, fallback)
   }
 
-  export nested_callback :: (xs: List<Int>) -> List<Int> {
-    xs.map((x: Int) => ((y: Int) => result.unwrap_or(y + x, 0))(1))
+  export nested_callback :: (xs: List<I64>) -> List<I64> {
+    xs.map((x: I64) => ((y: I64) => result.unwrap_or(y + x, 0))(1))
   }
 
   nullary_variant_payload_is_a_variant :: test {
@@ -171,8 +171,8 @@ audit_2026_12 :: package {
     expect.eq(json_smile(), "😀")
   }
 
-  negative_slice_indices_count_from_the_end :: test {
-    expect.eq(slice_tail(), "ab")
+  slice_bounds_use_u64_indices :: test {
+    expect.eq(slice_tail(), "a")
     expect.eq(slice_last(), "c")
   }
 
@@ -189,8 +189,8 @@ audit_2026_12 :: package {
 }
 
 ts2 :: package {
-  export count :: (xs: List<Option<Int>>) -> Result<Int, NumError> {
-    total := 0
+  export count :: (xs: List<Option<I64>>) -> Result<I64, NumError> {
+    total: I64 := 0
     for x in xs {
       match x {
         Some(v) => {
@@ -218,7 +218,7 @@ ts3 :: package {
     Empty
   }
 
-  export empty :: () -> Pair<Int, Str> {
+  export empty :: () -> Pair<I64, Utf8> {
     Pair.Empty
   }
 
@@ -231,7 +231,7 @@ ts3 :: package {
 }
 
 ts15 :: package {
-  export guard :: (flag: Bool, o: Option<Int>) -> Option<Bool> {
+  export guard :: (flag: Bool, o: Option<I64>) -> Option<Bool> {
     Some(flag && o? == 1)
   }
 
@@ -242,11 +242,11 @@ ts15 :: package {
 
 ts16 :: package {
   V :: enum {
-    Int(Int)
+    Int(I64)
     Other
   }
 
-  export pick :: (v: V) -> Int {
+  export pick :: (v: V) -> I64 {
     match v {
       V.Int(i) if i > 100 => 7
       V.Other => 0
@@ -263,12 +263,12 @@ ts16 :: package {
 
 ts16b :: package {
   V :: enum {
-    Int(Int)
+    Int(I64)
     Other
   }
 
-  export expr_pick :: (v: V) -> Int {
-    y :: match v {
+  export expr_pick :: (v: V) -> I64 {
+    y: I64 :: match v {
       V.Int(i) if i > 100 => 7
       _ => 100
     }
@@ -283,11 +283,11 @@ ts16b :: package {
 
 ts16exact :: package {
   E :: enum {
-    A(Int)
+    A(I64)
     B
   }
 
-  f :: (e: E) -> Int {
+  f :: (e: E) -> I64 {
     match e {
       E.A(n) if n > 5 => 1
       _ => 100
@@ -303,22 +303,22 @@ ts16exact :: package {
 
 wave3_ir :: package {
   Pair :: struct {
-    left: Int
-    right: Int
+    left: I64
+    right: I64
   }
 
   export mk :: () -> Pair {
     Pair(left: 1, right: 2)
   }
 
-  export sum :: (p: Pair) -> Result<Int, NumError> {
+  export sum :: (p: Pair) -> Result<I64, NumError> {
     p.left + p.right
   }
 
-  A: Result<Int, NumError> :: B + 1
-  B: Result<Int, NumError> :: base() * 2
+  A: Result<I64, NumError> :: B + 1
+  B: Result<I64, NumError> :: base() * 2
 
-  base :: () -> Int {
+  base :: () -> I64 {
     21
   }
 
@@ -330,11 +330,11 @@ wave3_ir :: package {
 }
 
 wave3_names :: package {
-  export shadow :: (xs: Int[2], len: Int, string: Int) -> Result<Int, NumError> {
+  export shadow :: (xs: I64[2], len: U64, string: U64) -> Result<U64, NumError> {
     xs.len() + len + string
   }
 
-  export escaped_json :: () -> Str {
+  export escaped_json :: () -> Utf8 {
     json.stringify(Value.Str("<&>"))
   }
 
@@ -346,12 +346,12 @@ wave3_names :: package {
 
 wave3_ir_nits :: package {
   Base :: struct {
-    id: Int
+    id: I64
   }
 
   Derived :: struct {
     embed b: Base
-    extra: Int
+    extra: I64
   }
 
   Boxed :: struct {
@@ -362,9 +362,9 @@ wave3_ir_nits :: package {
     <Boxed><Derived b={Base(id: 1)} extra={2} /></Boxed>
   }
 
-  export collide :: () -> Result<Int, NumError> {
-    __capture1 :: 5
-    add :: (x: Int) => x + __capture1
+  export collide :: () -> Result<I64, NumError> {
+    __capture1: I64 :: 5
+    add :: (x: I64) => x + __capture1
     add(1)
   }
 

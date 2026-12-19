@@ -1,9 +1,9 @@
 chaining :: package {
   export ChainUser :: struct {
-    name: Str
+    name: Utf8
   }
 
-  export greet :: (u: ChainUser) -> Str {
+  export greet :: (u: ChainUser) -> Utf8 {
     `hi ${u.name}`
   }
 
@@ -11,27 +11,27 @@ chaining :: package {
     ChainUser(name: "  ada  ")
   }
 
-  export words :: (xs: List<Str>) -> Str {
+  export words :: (xs: List<Utf8>) -> Utf8 {
     xs.filter((x) => x.len() > 0).map((x) => x.trim().upper()).join(",")
   }
 
-  export total :: (xs: List<Str>) -> Int {
+  export total :: (xs: List<Utf8>) -> U64 {
     xs.map((x) => x.len()).fold(0, (acc, n) => result.unwrap_or(acc + n, 0))
   }
 
-  export number :: (text: Str) -> Int {
+  export number :: (text: Utf8) -> I64 {
     text.trim().parse_int().unwrap_or(0)
   }
 
-  export greeting :: () -> Str {
+  export greeting :: () -> Utf8 {
     anonymous().greet_trimmed()
   }
 
-  export greet_trimmed :: (u: ChainUser) -> Str {
+  export greet_trimmed :: (u: ChainUser) -> Utf8 {
     greet(u).trim()
   }
 
-  export doubled :: (xs: List<Int>) -> Int {
+  export doubled :: (xs: List<I64>) -> U64 {
     xs.filter((x) => x > 0).map((x) => result.unwrap_or(x * 2, 0)).len()
   }
 

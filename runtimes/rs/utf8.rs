@@ -1,0 +1,473 @@
+// Encoded text types and their explicit conversions.
+use super::core::{LtBoundary, LtDisp, LtValidate};
+use std::fmt;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Ascii(pub String);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Utf8(pub String);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Utf16(pub Vec<u16>);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Utf32(pub Vec<char>);
+
+pub fn utf16_display(value: &Utf16) -> String {
+    let mut out = String::new();
+    for unit in char::decode_utf16(value.0.iter().copied()) {
+        match unit {
+            Ok(ch) => out.push(ch),
+            Err(_) => out.push('\u{FFFD}'),
+        }
+    }
+    out
+}
+
+impl fmt::Display for Ascii {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl fmt::Display for Utf8 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl fmt::Display for Utf16 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&utf16_display(self))
+    }
+}
+impl fmt::Display for Utf32 {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0.iter().collect::<String>())
+    }
+}
+impl LtDisp for Ascii {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for Utf8 {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for Utf16 {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl LtDisp for Utf32 {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+
+impl LtValidate for Ascii {
+    fn lt_validate(&self) {
+        if !self.0.is_ascii() {
+            panic!("Ascii contains a non-ASCII code point");
+        }
+    }
+}
+impl LtValidate for Utf8 {
+    fn lt_validate(&self) {}
+}
+impl LtValidate for Utf16 {
+    fn lt_validate(&self) {}
+}
+impl LtValidate for Utf32 {
+    fn lt_validate(&self) {}
+}
+
+fn clamp_range(length: u64, start: u64, end: u64) -> (usize, usize) {
+    let end = end.min(length);
+    let start = start.min(length).min(end);
+    (start as usize, end as usize)
+}
+
+// --- Unit operations -------------------------------------------------------
+
+pub fn ascii_len(value: &Ascii) -> u64 {
+    value.0.len() as u64
+}
+
+pub fn ascii_slice(value: &Ascii, start: u64, end: u64) -> Ascii {
+    let bytes = value.0.as_bytes();
+    let (from, to) = clamp_range(bytes.len() as u64, start, end);
+    Ascii(String::from_utf8_lossy(&bytes[from..to]).into_owned())
+}
+
+pub fn ascii_get(value: &Ascii, index: u64) -> Option<u8> {
+    value.0.as_bytes().get(index as usize).copied()
+}
+
+pub fn ascii_index(value: &Ascii, index: u64) -> Option<Ascii> {
+    value
+        .0
+        .as_bytes()
+        .get(index as usize)
+        .map(|byte| Ascii((*byte as char).to_string()))
+}
+
+pub fn ascii_chars(value: &Ascii) -> Vec<Ascii> {
+    value
+        .0
+        .chars()
+        .map(|ch| Ascii(ch.to_string()))
+        .collect()
+}
+
+pub fn utf16_len(value: &Utf16) -> u64 {
+    value.0.len() as u64
+}
+
+pub fn utf16_slice(value: &Utf16, start: u64, end: u64) -> Utf16 {
+    let (from, to) = clamp_range(value.0.len() as u64, start, end);
+    Utf16(value.0[from..to].to_vec())
+}
+
+pub fn utf16_get(value: &Utf16, index: u64) -> Option<u16> {
+    value.0.get(index as usize).copied()
+}
+
+pub fn utf16_index(value: &Utf16, index: u64) -> Option<Utf16> {
+    value
+        .0
+        .get(index as usize)
+        .map(|unit| Utf16(vec![*unit]))
+}
+
+pub fn utf16_chars(value: &Utf16) -> Vec<Utf16> {
+    value.0.iter().map(|unit| Utf16(vec![*unit])).collect()
+}
+
+pub fn utf32_len(value: &Utf32) -> u64 {
+    value.0.len() as u64
+}
+
+pub fn utf32_slice(value: &Utf32, start: u64, end: u64) -> Utf32 {
+    let (from, to) = clamp_range(value.0.len() as u64, start, end);
+    Utf32(value.0[from..to].to_vec())
+}
+
+pub fn utf32_get(value: &Utf32, index: u64) -> Option<u32> {
+    value.0.get(index as usize).map(|ch| *ch as u32)
+}
+
+pub fn utf32_index(value: &Utf32, index: u64) -> Option<Utf32> {
+    value
+        .0
+        .get(index as usize)
+        .map(|ch| Utf32(vec![*ch]))
+}
+
+pub fn utf32_chars(value: &Utf32) -> Vec<Utf32> {
+    value.0.iter().map(|ch| Utf32(vec![*ch])).collect()
+}
+
+// --- Conversions -----------------------------------------------------------
+
+fn ascii_valid(value: &Ascii) -> Option<Vec<char>> {
+    if value.0.is_ascii() {
+        Some(value.0.chars().collect())
+    } else {
+        None
+    }
+}
+
+fn utf16_points(value: &Utf16) -> Option<Vec<char>> {
+    let mut out = Vec::new();
+    for unit in char::decode_utf16(value.0.iter().copied()) {
+        out.push(unit.ok()?);
+    }
+    Some(out)
+}
+
+fn points_to_utf16(points: &[char]) -> Utf16 {
+    let mut out = Vec::new();
+    for ch in points {
+        let mut buf = [0u16; 2];
+        out.extend_from_slice(ch.encode_utf16(&mut buf));
+    }
+    Utf16(out)
+}
+
+fn points_to_ascii(points: &[char]) -> Option<Ascii> {
+    if points.iter().any(|ch| (*ch as u32) > 0x7f) {
+        return None;
+    }
+    Some(Ascii(points.iter().collect()))
+}
+
+pub fn ascii_to_ascii(value: &Ascii) -> Option<Ascii> {
+    ascii_valid(value).map(|_| value.clone())
+}
+pub fn utf8_to_utf8(value: &Utf8) -> Option<Utf8> {
+    Some(value.clone())
+}
+pub fn utf16_to_utf16(value: &Utf16) -> Option<Utf16> {
+    Some(value.clone())
+}
+pub fn utf32_to_utf32(value: &Utf32) -> Option<Utf32> {
+    Some(value.clone())
+}
+
+pub fn ascii_to_utf8(value: &Ascii) -> Option<Utf8> {
+    ascii_valid(value).map(|_| Utf8(value.0.clone()))
+}
+pub fn ascii_to_utf16(value: &Ascii) -> Option<Utf16> {
+    ascii_valid(value).map(|points| points_to_utf16(&points))
+}
+pub fn ascii_to_utf32(value: &Ascii) -> Option<Utf32> {
+    ascii_valid(value).map(|points| Utf32(points))
+}
+pub fn ascii_to_bytes(value: &Ascii) -> Option<Vec<u8>> {
+    ascii_valid(value).map(|_| value.0.as_bytes().to_vec())
+}
+
+pub fn utf8_to_ascii(value: &Utf8) -> Option<Ascii> {
+    points_to_ascii(&value.0.chars().collect::<Vec<_>>())
+}
+pub fn utf8_to_utf16(value: &Utf8) -> Option<Utf16> {
+    Some(Utf16(value.0.encode_utf16().collect()))
+}
+pub fn utf8_to_utf32(value: &Utf8) -> Option<Utf32> {
+    Some(Utf32(value.0.chars().collect()))
+}
+pub fn utf8_to_bytes(value: &Utf8) -> Option<Vec<u8>> {
+    Some(value.0.as_bytes().to_vec())
+}
+
+pub fn utf16_to_utf8(value: &Utf16) -> Option<Utf8> {
+    utf16_points(value).map(|points| Utf8(points.iter().collect()))
+}
+pub fn utf16_to_ascii(value: &Utf16) -> Option<Ascii> {
+    utf16_points(value).and_then(|points| points_to_ascii(&points))
+}
+pub fn utf16_to_utf32(value: &Utf16) -> Option<Utf32> {
+    utf16_points(value).map(Utf32)
+}
+pub fn utf16_to_bytes_le(value: &Utf16) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(value.0.len() * 2);
+    for unit in &value.0 {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    Some(out)
+}
+pub fn utf16_to_bytes_be(value: &Utf16) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(value.0.len() * 2);
+    for unit in &value.0 {
+        out.extend_from_slice(&unit.to_be_bytes());
+    }
+    Some(out)
+}
+
+pub fn utf32_to_utf8(value: &Utf32) -> Option<Utf8> {
+    Some(Utf8(value.0.iter().collect()))
+}
+pub fn utf32_to_ascii(value: &Utf32) -> Option<Ascii> {
+    points_to_ascii(&value.0)
+}
+pub fn utf32_to_utf16(value: &Utf32) -> Option<Utf16> {
+    Some(points_to_utf16(&value.0))
+}
+pub fn utf32_to_bytes_le(value: &Utf32) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(value.0.len() * 4);
+    for ch in &value.0 {
+        out.extend_from_slice(&(*ch as u32).to_le_bytes());
+    }
+    Some(out)
+}
+pub fn utf32_to_bytes_be(value: &Utf32) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(value.0.len() * 4);
+    for ch in &value.0 {
+        out.extend_from_slice(&(*ch as u32).to_be_bytes());
+    }
+    Some(out)
+}
+
+// Infallible encoders used by bytes.from_* namespace calls.
+pub fn ascii_bytes_raw(value: &Ascii) -> Vec<u8> {
+    value.0.as_bytes().to_vec()
+}
+pub fn utf8_bytes_raw(value: &Utf8) -> Vec<u8> {
+    value.0.as_bytes().to_vec()
+}
+pub fn utf16_bytes_le_raw(value: &Utf16) -> Vec<u8> {
+    utf16_to_bytes_le(value).unwrap_or_default()
+}
+pub fn utf16_bytes_be_raw(value: &Utf16) -> Vec<u8> {
+    utf16_to_bytes_be(value).unwrap_or_default()
+}
+pub fn utf32_bytes_le_raw(value: &Utf32) -> Vec<u8> {
+    utf32_to_bytes_le(value).unwrap_or_default()
+}
+pub fn utf32_bytes_be_raw(value: &Utf32) -> Vec<u8> {
+    utf32_to_bytes_be(value).unwrap_or_default()
+}
+
+pub fn bytes_to_utf8(value: &[u8]) -> Option<Utf8> {
+    std::str::from_utf8(value).ok().map(|text| Utf8(text.to_string()))
+}
+pub fn bytes_to_ascii(value: &[u8]) -> Option<Ascii> {
+    if value.iter().all(|byte| *byte <= 0x7f) {
+        Some(Ascii(value.iter().map(|byte| *byte as char).collect()))
+    } else {
+        None
+    }
+}
+pub fn bytes_to_utf16_le(value: &[u8]) -> Option<Utf16> {
+    if value.len() % 2 != 0 {
+        return None;
+    }
+    Some(Utf16(
+        value
+            .chunks_exact(2)
+            .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]))
+            .collect(),
+    ))
+}
+pub fn bytes_to_utf16_be(value: &[u8]) -> Option<Utf16> {
+    if value.len() % 2 != 0 {
+        return None;
+    }
+    Some(Utf16(
+        value
+            .chunks_exact(2)
+            .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+            .collect(),
+    ))
+}
+pub fn bytes_to_utf32_le(value: &[u8]) -> Option<Utf32> {
+    if value.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for chunk in value.chunks_exact(4) {
+        let raw = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        out.push(char::from_u32(raw)?);
+    }
+    Some(Utf32(out))
+}
+pub fn bytes_to_utf32_be(value: &[u8]) -> Option<Utf32> {
+    if value.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for chunk in value.chunks_exact(4) {
+        let raw = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        out.push(char::from_u32(raw)?);
+    }
+    Some(Utf32(out))
+}
+
+// --- Full text operations on Utf8 -----------------------------------------
+
+pub fn utf8_len(value: &Utf8) -> u64 {
+    value.0.chars().count() as u64
+}
+
+pub fn utf8_slice(value: &Utf8, start: u64, end: u64) -> Utf8 {
+    let chars: Vec<char> = value.0.chars().collect();
+    let (from, to) = clamp_range(chars.len() as u64, start, end);
+    Utf8(chars[from..to].iter().collect())
+}
+
+pub fn utf8_chars(value: &Utf8) -> Vec<Utf8> {
+    value.0.chars().map(|ch| Utf8(ch.to_string())).collect()
+}
+
+pub fn utf8_get(value: &Utf8, index: u64) -> Option<u32> {
+    value.0.chars().nth(index as usize).map(|ch| ch as u32)
+}
+
+pub fn utf8_index(value: &Utf8, index: u64) -> Option<Utf8> {
+    value
+        .0
+        .chars()
+        .nth(index as usize)
+        .map(|ch| Utf8(ch.to_string()))
+}
+
+pub fn utf8_trim(value: &Utf8) -> Utf8 {
+    Utf8(value.0.trim().to_string())
+}
+pub fn utf8_lower(value: &Utf8) -> Utf8 {
+    Utf8(value.0.to_lowercase())
+}
+pub fn utf8_upper(value: &Utf8) -> Utf8 {
+    Utf8(value.0.to_uppercase())
+}
+pub fn utf8_trim_indent(value: &Utf8) -> Utf8 {
+    let mut lines: Vec<&str> = value.0.split('\n').collect();
+    if lines.first().is_some_and(|line| line.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let indent = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len().saturating_sub(line.trim_start().len()))
+        .min()
+        .unwrap_or(0);
+    let out: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            if line.len() >= indent {
+                line[indent..].to_string()
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    Utf8(out.join("\n"))
+}
+pub fn utf8_split(value: &Utf8, separator: &Utf8) -> Vec<Utf8> {
+    if separator.0.is_empty() {
+        value.0.chars().map(|ch| Utf8(ch.to_string())).collect()
+    } else {
+        value
+            .0
+            .split(&separator.0)
+            .map(|part| Utf8(part.to_string()))
+            .collect()
+    }
+}
+pub fn utf8_starts_with(value: &Utf8, prefix: &Utf8) -> bool {
+    value.0.starts_with(&prefix.0)
+}
+pub fn utf8_ends_with(value: &Utf8, suffix: &Utf8) -> bool {
+    value.0.ends_with(&suffix.0)
+}
+pub fn utf8_contains(value: &Utf8, needle: &Utf8) -> bool {
+    value.0.contains(&needle.0)
+}
+pub fn utf8_replace(value: &Utf8, from: &Utf8, to: &Utf8) -> Utf8 {
+    if from.0.is_empty() {
+        value.clone()
+    } else {
+        Utf8(value.0.replace(&from.0, &to.0))
+    }
+}
+pub fn utf8_parse_int(value: &Utf8) -> Option<i64> {
+    value.0.trim().parse::<i64>().ok()
+}
+
+pub fn utf8_join(items: &[Utf8], separator: &Utf8) -> Utf8 {
+    let parts: Vec<String> = items.iter().map(|item| item.0.clone()).collect();
+    Utf8(parts.join(&separator.0))
+}
+
+
+impl LtBoundary for Ascii {
+    fn lt_boundary(self) -> Self {
+        Ascii(self.0.chars().map(|ch| if (ch as u32) <= 0x7F { ch } else { '?' }).collect())
+    }
+}
+impl LtBoundary for Utf8 {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for Utf16 {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for Utf32 {
+    fn lt_boundary(self) -> Self { self }
+}

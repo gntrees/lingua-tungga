@@ -13,9 +13,9 @@ func Some[T any](value T) Variant {
 
 // ArrayGet indexes any fixed-size Go array. Reflection is required because the
 // length is part of the type, so a single generic parameter cannot cover it.
-func ArrayGet(items any, index int64) Variant {
+func ArrayGet(items any, index uint64) Variant {
 	array := reflect.ValueOf(items)
-	if !array.IsValid() || array.Kind() != reflect.Array || index < 0 || index >= int64(array.Len()) {
+	if !array.IsValid() || array.Kind() != reflect.Array || index >= uint64(array.Len()) {
 		return None()
 	}
 	return Some(array.Index(int(index)).Interface())

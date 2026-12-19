@@ -321,6 +321,9 @@ impl<'a> Lexer<'a> {
                 if self.peek_at(1) == Some('=') {
                     self.bump_n(2);
                     self.emit(TokenKind::LtEq, mark)
+                } else if self.peek_at(1) == Some('<') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::Shl, mark)
                 } else {
                     self.bump();
                     self.emit(TokenKind::Lt, mark)
@@ -330,6 +333,9 @@ impl<'a> Lexer<'a> {
                 if self.peek_at(1) == Some('=') {
                     self.bump_n(2);
                     self.emit(TokenKind::GtEq, mark)
+                } else if self.peek_at(1) == Some('>') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::Shr, mark)
                 } else {
                     self.bump();
                     self.emit(TokenKind::Gt, mark)
@@ -341,9 +347,16 @@ impl<'a> Lexer<'a> {
                     self.emit(TokenKind::AmpAmp, mark)
                 } else {
                     self.bump();
-                    self.error_at(mark, "expected `&&`, found `&`");
-                    self.lex_normal()
+                    self.emit(TokenKind::Amp, mark)
                 }
+            }
+            '^' => {
+                self.bump();
+                self.emit(TokenKind::Caret, mark)
+            }
+            '~' => {
+                self.bump();
+                self.emit(TokenKind::Tilde, mark)
             }
             '|' => {
                 if self.peek_at(1) == Some('|') {
@@ -538,9 +551,6 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 Some(c) => {
-                    if c == '\0' {
-                        self.error_at(mark, "NUL (U+0000) is not allowed in a Str literal");
-                    }
                     out.push(c);
                     self.bump();
                 }
@@ -606,9 +616,6 @@ impl<'a> Lexer<'a> {
                 }
                 self.bump();
                 match u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    Some('\0') => {
-                        self.error_at(esc, "NUL (U+0000) is not allowed in a Str literal")
-                    }
                     Some(ch) => out.push(ch),
                     None => self.error_at(esc, "invalid unicode escape"),
                 }
@@ -661,9 +668,6 @@ impl<'a> Lexer<'a> {
                     }
                 }
                 Some(c) => {
-                    if c == '\0' {
-                        self.error_at(mark, "NUL (U+0000) is not allowed in a Str literal");
-                    }
                     text.push(c);
                     self.bump();
                 }

@@ -1,73 +1,73 @@
 list_api :: package {
-  push_one :: (xs: List<Int>, value: Int) -> List<Int> {
+  push_one :: (xs: List<I64>, value: I64) -> List<I64> {
     xs.push(value)
   }
 
-  pop_one :: (xs: List<Int>) -> Option<Int> {
+  pop_one :: (xs: List<I64>) -> Option<I64> {
     xs.pop()
   }
 
-  get_at :: (xs: List<Int>, index: Int) -> Option<Int> {
+  get_at :: (xs: List<I64>, index: U64) -> Option<I64> {
     xs.get(index)
   }
 
-  scan_any :: (xs: List<Int>, limit: Int) -> Bool {
+  scan_any :: (xs: List<I64>, limit: I64) -> Bool {
     xs.any((x) => x > limit)
   }
 
-  scan_all :: (xs: List<Int>, limit: Int) -> Bool {
+  scan_all :: (xs: List<I64>, limit: I64) -> Bool {
     xs.all((x) => x < limit)
   }
 
-  has_value :: (xs: List<Int>, value: Int) -> Bool {
+  has_value :: (xs: List<I64>, value: I64) -> Bool {
     xs.contains(value)
   }
 
-  find_pos :: (xs: List<Int>, value: Int) -> Option<Int> {
+  find_pos :: (xs: List<I64>, value: I64) -> Option<U64> {
     xs.index_of(value)
   }
 
-  merge :: (left: List<Int>, right: List<Int>) -> List<Int> {
+  merge :: (left: List<I64>, right: List<I64>) -> List<I64> {
     left.concat(right)
   }
 
-  join_all :: (xs: List<Str>, sep: Str) -> Str {
+  join_all :: (xs: List<Utf8>, sep: Utf8) -> Utf8 {
     xs.join(sep)
   }
 
-  export api pushed_length :: (a: Int, b: Int, value: Int) -> Int {
+  export api pushed_length :: (a: I64, b: I64, value: I64) -> U64 {
     push_one([a, b], value).len()
   }
 
-  export api popped_last :: (a: Int, b: Int) -> Option<Int> {
+  export api popped_last :: (a: I64, b: I64) -> Option<I64> {
     pop_one([a, b])
   }
 
-  export api value_at :: (a: Int, b: Int, index: Int) -> Option<Int> {
+  export api value_at :: (a: I64, b: I64, index: U64) -> Option<I64> {
     get_at([a, b], index)
   }
 
-  export api any_above :: (a: Int, b: Int, limit: Int) -> Bool {
+  export api any_above :: (a: I64, b: I64, limit: I64) -> Bool {
     scan_any([a, b], limit)
   }
 
-  export api all_below :: (a: Int, b: Int, limit: Int) -> Bool {
+  export api all_below :: (a: I64, b: I64, limit: I64) -> Bool {
     scan_all([a, b], limit)
   }
 
-  export api contains :: (a: Int, b: Int, value: Int) -> Bool {
+  export api contains :: (a: I64, b: I64, value: I64) -> Bool {
     has_value([a, b], value)
   }
 
-  export api position :: (a: Int, b: Int, value: Int) -> Option<Int> {
+  export api position :: (a: I64, b: I64, value: I64) -> Option<U64> {
     find_pos([a, b], value)
   }
 
-  export api merged_length :: (a: Int, b: Int, c: Int) -> Int {
+  export api merged_length :: (a: I64, b: I64, c: I64) -> U64 {
     merge([a, b], [c]).len()
   }
 
-  export api joined :: (first: Str, second: Str, sep: Str) -> Str {
+  export api joined :: (first: Utf8, second: Utf8, sep: Utf8) -> Utf8 {
     join_all([first, second], sep)
   }
 

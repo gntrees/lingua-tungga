@@ -226,8 +226,26 @@ func Disp(value any) string {
 			return "true"
 		}
 		return "false"
+	case int8:
+		return strconv.FormatInt(int64(v), 10)
+	case int16:
+		return strconv.FormatInt(int64(v), 10)
+	case int32:
+		return strconv.FormatInt(int64(v), 10)
 	case int64:
 		return strconv.FormatInt(v, 10)
+	case int:
+		return strconv.FormatInt(int64(v), 10)
+	case uint8:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
+	case uint:
+		return strconv.FormatUint(uint64(v), 10)
 	case string:
 		return v
 	}
@@ -363,8 +381,36 @@ func Cmp(a, b any) int {
 		}
 	}
 	switch left := a.(type) {
+	case int8:
+		if right, ok := b.(int8); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case int16:
+		if right, ok := b.(int16); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case int32:
+		if right, ok := b.(int32); ok {
+			return compareOrdered(left < right, left > right)
+		}
 	case int64:
 		if right, ok := b.(int64); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint8:
+		if right, ok := b.(uint8); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint16:
+		if right, ok := b.(uint16); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint32:
+		if right, ok := b.(uint32); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint64:
+		if right, ok := b.(uint64); ok {
 			return compareOrdered(left < right, left > right)
 		}
 	case string:
@@ -459,6 +505,39 @@ func deepCopy(value reflect.Value) reflect.Value {
 	}
 }
 
+// --- Encoded text type declarations ----------------------------------------
+
+type Ascii string
+type Utf8 string
+type Utf16 []uint16
+type Utf32 []rune
+
+func ValidateAscii(value Ascii) {
+	for index := 0; index < len(value); index++ {
+		if value[index] > 0x7F {
+			panic("invalid Ascii: byte above 0x7F")
+		}
+	}
+}
+
+func ValidateUtf8(value Utf8) {
+	if !utf8.ValidString(string(value)) {
+		panic("invalid Utf8: not valid UTF-8")
+	}
+}
+
+func ValidateUtf16(value Utf16) {
+	_ = value
+}
+
+func ValidateUtf32(value Utf32) {
+	for _, cp := range value {
+		if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+			panic("invalid Utf32: lone surrogate or out-of-range scalar")
+		}
+	}
+}
+
 // ValidateStr rejects host strings that do not satisfy the LT Str invariant.
 func ValidateStr(value string) {
 	if !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
@@ -476,6 +555,22 @@ func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 	if !value.IsValid() {
 		return
 	}
+	if value.CanInterface() {
+		switch typed := value.Interface().(type) {
+		case Ascii:
+			ValidateAscii(typed)
+			return
+		case Utf8:
+			ValidateUtf8(typed)
+			return
+		case Utf16:
+			ValidateUtf16(typed)
+			return
+		case Utf32:
+			ValidateUtf32(typed)
+			return
+		}
+	}
 	switch value.Kind() {
 	case reflect.Interface:
 		if !value.IsNil() {
@@ -492,7 +587,7 @@ func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 		seen[ptr] = true
 		validateAnyValue(value.Elem(), seen)
 	case reflect.String:
-		ValidateStr(value.String())
+		ValidateUtf8(Utf8(value.String()))
 	case reflect.Slice:
 		if value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8 {
 			return
@@ -535,4 +630,204 @@ func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 			}
 		}
 	}
+}
+
+// --- Boundary parameter conversion -----------------------------------------
+
+func ConvertAscii(value Ascii) Ascii {
+	var out []rune
+	for _, ch := range string(value) {
+		if ch <= 0x7F {
+			out = append(out, ch)
+		} else {
+			out = append(out, '?')
+		}
+	}
+	return Ascii(string(out))
+}
+
+func ConvertUtf8(value Utf8) Utf8 {
+	var out []rune
+	for _, ch := range string(value) {
+		if ch == utf8.RuneError {
+			// A literal U+FFFD and invalid bytes both decode here; re-encode
+			// valid replacement characters unchanged and invalid bytes as U+FFFD.
+			out = append(out, ch)
+		} else {
+			out = append(out, ch)
+		}
+	}
+	// Fix invalid bytes specifically by decoding byte by byte.
+	text := string(value)
+	if utf8.ValidString(text) {
+		return value
+	}
+	var b strings.Builder
+	for len(text) > 0 {
+		r, size := utf8.DecodeRuneInString(text)
+		if r == utf8.RuneError && size == 1 {
+			b.WriteRune(utf8.RuneError)
+			text = text[1:]
+		} else {
+			b.WriteRune(r)
+			text = text[size:]
+		}
+	}
+	return Utf8(b.String())
+}
+
+func ConvertUtf16(value Utf16) Utf16 { return value }
+
+func ConvertUtf32(value Utf32) Utf32 {
+	out := make(Utf32, len(value))
+	for index, cp := range value {
+		if cp < 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) {
+			out[index] = 0xFFFD
+		} else {
+			out[index] = cp
+		}
+	}
+	return out
+}
+
+// Boundary recursively converts host API parameter values under convert mode.
+func Boundary[T any](value T, mode string) T {
+	return boundaryValue(reflect.ValueOf(value), mode).Interface().(T)
+}
+
+func boundaryValue(value reflect.Value, mode string) reflect.Value {
+	if !value.IsValid() {
+		return value
+	}
+	if value.CanInterface() {
+		if value.Type().Name() == "JsonNumber" {
+			text := value.String()
+			if !boundaryJsonNumberValid(text) {
+				panic("invalid JsonNumber")
+			}
+			return value
+		}
+		switch typed := value.Interface().(type) {
+		case Ascii:
+			if mode == "trap" {
+				ValidateAscii(typed)
+				return value
+			}
+			return reflect.ValueOf(ConvertAscii(typed))
+		case Utf8:
+			if mode == "trap" {
+				ValidateUtf8(typed)
+				return value
+			}
+			return reflect.ValueOf(ConvertUtf8(typed))
+		case Utf16:
+			if mode == "trap" {
+				ValidateUtf16(typed)
+				return value
+			}
+			return reflect.ValueOf(ConvertUtf16(typed))
+		case Utf32:
+			if mode == "trap" {
+				ValidateUtf32(typed)
+				return value
+			}
+			return reflect.ValueOf(ConvertUtf32(typed))
+		}
+	}
+	switch value.Kind() {
+	case reflect.Interface:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.New(value.Type()).Elem()
+		out.Set(boundaryValue(value.Elem(), mode))
+		return out
+	case reflect.Slice:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.MakeSlice(value.Type(), value.Len(), value.Len())
+		for index := 0; index < value.Len(); index++ {
+			out.Index(index).Set(boundaryValue(value.Index(index), mode))
+		}
+		return out
+	case reflect.Array:
+		out := reflect.New(value.Type()).Elem()
+		for index := 0; index < value.Len(); index++ {
+			out.Index(index).Set(boundaryValue(value.Index(index), mode))
+		}
+		return out
+	case reflect.Map:
+		if value.IsNil() {
+			return value
+		}
+		out := reflect.MakeMapWithSize(value.Type(), value.Len())
+		iter := value.MapRange()
+		for iter.Next() {
+			out.SetMapIndex(boundaryValue(iter.Key(), mode), boundaryValue(iter.Value(), mode))
+		}
+		return out
+	case reflect.Ptr:
+		return value
+	case reflect.Struct:
+		out := reflect.New(value.Type()).Elem()
+		for index := 0; index < value.NumField(); index++ {
+			field := out.Field(index)
+			if !field.CanSet() {
+				continue
+			}
+			field.Set(boundaryValue(value.Field(index), mode))
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+
+func boundaryJsonNumberValid(raw string) bool {
+	index := 0
+	if index < len(raw) && raw[index] == '-' {
+		index++
+	}
+	if index >= len(raw) {
+		return false
+	}
+	if raw[index] == '0' {
+		index++
+		if index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			return false
+		}
+	} else if raw[index] >= '1' && raw[index] <= '9' {
+		index++
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+	} else {
+		return false
+	}
+	if index < len(raw) && raw[index] == '.' {
+		index++
+		start := index
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+		if index == start {
+			return false
+		}
+	}
+	if index < len(raw) && (raw[index] == 'e' || raw[index] == 'E') {
+		index++
+		if index < len(raw) && (raw[index] == '+' || raw[index] == '-') {
+			index++
+		}
+		start := index
+		for index < len(raw) && raw[index] >= '0' && raw[index] <= '9' {
+			index++
+		}
+		if index == start {
+			return false
+		}
+	}
+	return index == len(raw)
 }

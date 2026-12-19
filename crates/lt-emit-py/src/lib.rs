@@ -15,11 +15,12 @@ pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/py/list.py");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/py/set.py");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/py/map.py");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/py/dict.py");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/py/str.py");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/py/utf8.py");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/py/bytes.py");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/py/decimal.py");
 pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/py/num.py");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/py/json.py");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/py/json_number.py");
 pub const RUNTIME_ORD: &str = include_str!("../../../runtimes/py/ord.py");
 pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/py/expect.py");
 
@@ -41,7 +42,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.result || d.json {
         selected.insert("result");
     }
-    if d.list || d.set || d.map || d.dict || d.str_ || d.json {
+    if d.list || d.set || d.map || d.dict || d.str_ || d.json || d.text {
         selected.insert("list");
     }
     if d.set {
@@ -53,19 +54,23 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.dict || d.json {
         selected.insert("dict");
     }
-    if d.str_ {
-        selected.insert("str");
+    if d.text {
+        selected.insert("utf8");
+        selected.insert("option");
     }
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json || prelude_referenced {
+    if d.num || d.fixed || d.decimal || d.json || prelude_referenced {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");
     }
     if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
+    }
+    if d.json_number || d.json || prelude_referenced {
+        selected.insert("json_number");
     }
     if d.json {
         selected.insert("json");
@@ -85,11 +90,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("set", RUNTIME_SET),
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
-        ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
         ("num", RUNTIME_NUM),
         ("json", RUNTIME_JSON),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("ord", RUNTIME_ORD),
         ("expect", RUNTIME_EXPECT),
     ];

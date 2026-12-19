@@ -6,13 +6,13 @@ book :: package {
   }
 
   export Book :: struct {
-    title: Str
-    author: Str
+    title: Utf8
+    author: Utf8
     genre: Genre
-    year: Int
+    year: I64
   }
 
-  export genre_label :: (b: Book) -> Str {
+  export genre_label :: (b: Book) -> Utf8 {
     match b.genre {
       Genre.Fiction => "fiction"
       Genre.NonFiction => "non-fiction"
@@ -20,7 +20,7 @@ book :: package {
     }
   }
 
-  export describe :: (b: Book) -> Str {
+  export describe :: (b: Book) -> Utf8 {
     `"${b.title}" by ${b.author} (${b.year}, ${b.genre_label()})`
   }
 }

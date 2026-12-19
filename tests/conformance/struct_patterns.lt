@@ -1,21 +1,21 @@
 struct_patterns :: package {
   export Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   export Tagged :: struct {
-    label: Str
+    label: Utf8
     point: Point
   }
 
-  export quadrant :: (p: Point) -> Str {
+  export quadrant :: (p: Point) -> Utf8 {
     match p {
       Point { x, y } => `mixed ${x} ${y}`
     }
   }
 
-  export label :: (t: Tagged) -> Str {
+  export label :: (t: Tagged) -> Utf8 {
     match t {
       Tagged { label, point: Point { x, y } } => `${label}:${x},${y}`
     }

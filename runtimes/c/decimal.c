@@ -442,8 +442,6 @@ const char *lt_num_error_display(lt_num_error error) {
             return "NumError.ScaleOverflow";
         case LT_NUM_NON_TERMINATING:
             return "NumError.NonTerminating";
-        case LT_NUM_INVALID_SCALE:
-            return "NumError.InvalidScale";
         default:
             return "NumError.Unknown";
     }
@@ -519,7 +517,7 @@ int64_t lt_decimal_scale(lt_decimal d) {
 static bool add_or_sub(lt_decimal a, lt_decimal b, bool subtract,
                        lt_decimal *out, lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     unsigned common = a.scale > b.scale ? a.scale : b.scale;
     lt_s256 left = s256_from_decimal(a);
@@ -552,7 +550,7 @@ bool lt_decimal_sub(lt_decimal a, lt_decimal b, lt_decimal *out,
 bool lt_decimal_mul(lt_decimal a, lt_decimal b, lt_decimal *out,
                     lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     unsigned scale = (unsigned)a.scale + (unsigned)b.scale;
     if (scale > LT_DECIMAL_MAX_SCALE) {
@@ -577,7 +575,7 @@ bool lt_decimal_mul(lt_decimal a, lt_decimal b, lt_decimal *out,
 bool lt_decimal_div(lt_decimal a, lt_decimal b, lt_decimal *out,
                     lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 left = s256_from_decimal(a);
     lt_s256 right = s256_from_decimal(b);
@@ -675,7 +673,7 @@ bool lt_decimal_div(lt_decimal a, lt_decimal b, lt_decimal *out,
 bool lt_decimal_rem(lt_decimal a, lt_decimal b, lt_decimal *out,
                     lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 left = s256_from_decimal(a);
     lt_s256 right = s256_from_decimal(b);
@@ -702,7 +700,7 @@ bool lt_decimal_rem(lt_decimal a, lt_decimal b, lt_decimal *out,
 
 bool lt_decimal_neg(lt_decimal d, lt_decimal *out, lt_num_error *err) {
     if (!lt_decimal_valid(d)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 value = s256_from_decimal(d);
     lt_s256 result;
@@ -717,7 +715,7 @@ bool lt_decimal_neg(lt_decimal d, lt_decimal *out, lt_num_error *err) {
 
 bool lt_decimal_abs(lt_decimal d, lt_decimal *out, lt_num_error *err) {
     if (!lt_decimal_valid(d)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 value = s256_from_decimal(d);
     lt_s256 result;
@@ -735,7 +733,7 @@ bool lt_decimal_abs(lt_decimal d, lt_decimal *out, lt_num_error *err) {
 bool lt_decimal_round(lt_decimal d, int64_t scale, lt_rounding mode,
                       lt_decimal *out, lt_num_error *err) {
     if (!lt_decimal_valid(d) || !round_args_valid(scale, mode)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     if ((int64_t)d.scale == scale) {
         if (out != NULL) *out = d;
@@ -764,7 +762,7 @@ static bool add_sub_round(lt_decimal a, lt_decimal b, bool subtract,
                           lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b) ||
         !round_args_valid(scale, mode)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     unsigned common = a.scale > b.scale ? a.scale : b.scale;
     lt_s256 left = s256_from_decimal(a);
@@ -811,7 +809,7 @@ bool lt_decimal_mul_round(lt_decimal a, lt_decimal b, int64_t scale,
                           lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b) ||
         !round_args_valid(scale, mode)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 left = s256_from_decimal(a);
     lt_s256 right = s256_from_decimal(b);
@@ -845,7 +843,7 @@ bool lt_decimal_div_round(lt_decimal a, lt_decimal b, int64_t scale,
                           lt_num_error *err) {
     if (!lt_decimal_valid(a) || !lt_decimal_valid(b) ||
         !round_args_valid(scale, mode)) {
-        return decimal_fail(err, LT_NUM_INVALID_SCALE);
+        return decimal_fail(err, LT_NUM_SCALE_OVERFLOW);
     }
     lt_s256 left = s256_from_decimal(a);
     lt_s256 right = s256_from_decimal(b);
@@ -1201,4 +1199,223 @@ bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err) {
     }
     *out = -a;
     return true;
+}
+
+bool lt_utf8_parse_decimal(lt_utf8 value, lt_decimal *out) {
+    char *text = utf8_to_cstr(value);
+    return lt_decimal_parse(text, out);
+}
+
+/* --- fixed-scale Decimal<S, W> helpers ---------------------------------- */
+
+static lt_decimal fx_to_legacy(lt_i128 value, uint8_t scale) {
+    lt_decimal out;
+    out.lo = value.lo;
+    out.hi = (int64_t)value.hi;
+    out.scale = scale;
+    return out;
+}
+
+static lt_i128 fx_from_legacy(lt_decimal value) {
+    lt_i128 out;
+    out.lo = value.lo;
+    out.hi = (uint64_t)value.hi;
+    return out;
+}
+
+static bool fx_fits_bits(lt_i128 value, int bits) {
+    if (bits >= 128) return true;
+    uint64_t low = value.lo;
+    uint64_t expected = (low >> 63) ? ~0ULL : 0ULL;
+    return value.hi == expected;
+}
+
+static bool fx_out(lt_decimal value, int bits, lt_i128 *out, lt_num_error *err) {
+    lt_i128 coef = fx_from_legacy(value);
+    if (!fx_fits_bits(coef, bits)) {
+        *err = LT_NUM_OVERFLOW;
+        return false;
+    }
+    *out = coef;
+    return true;
+}
+
+bool lt_decimal_fx_from_int(lt_i128 value, bool source_signed, int scale, int bits,
+                            lt_i128 *out, lt_num_error *err) {
+    if (!source_signed && (value.hi >> 63) != 0) {
+        *err = LT_NUM_OVERFLOW;
+        return false;
+    }
+    lt_decimal d = fx_to_legacy(value, 0);
+    lt_decimal ten = lt_decimal_from_i64(10);
+    for (int i = 0; i < scale; i++) {
+        lt_decimal next;
+        if (!lt_decimal_mul(d, ten, &next, err)) return false;
+        d = next;
+    }
+    return fx_out(d, bits, out, err);
+}
+
+bool lt_decimal_fx_add(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_add(da, db, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_sub(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_sub(da, db, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_mul(lt_i128 a, lt_i128 b, int s1, int s2, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)s1);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)s2);
+    lt_decimal res;
+    if (!lt_decimal_mul(da, db, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_div(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_div(da, db, &res, err)) return false;
+    if ((int)res.scale != scale) {
+        *err = LT_NUM_SCALE_OVERFLOW;
+        return false;
+    }
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_rem(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_rem(da, db, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_neg(lt_i128 a, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal d = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_neg(d, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_abs(lt_i128 a, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err) {
+    lt_decimal d = fx_to_legacy(a, (uint8_t)scale);
+    lt_decimal res;
+    if (!lt_decimal_abs(d, &res, err)) return false;
+    return fx_out(res, bits, out, err);
+}
+
+bool lt_decimal_fx_round(lt_i128 value, int from_scale, int to_scale, int to_bits,
+                         lt_rounding mode, lt_i128 *out, lt_num_error *err) {
+    lt_decimal d = fx_to_legacy(value, (uint8_t)from_scale);
+    lt_decimal res;
+    if (!lt_decimal_round(d, to_scale, mode, &res, err)) return false;
+    return fx_out(res, to_bits, out, err);
+}
+
+bool lt_decimal_fx_add_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)s1);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)s2);
+    lt_decimal res;
+    if (!lt_decimal_add_round(da, db, to_scale, mode, &res, err)) return false;
+    return fx_out(res, to_bits, out, err);
+}
+
+bool lt_decimal_fx_sub_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)s1);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)s2);
+    lt_decimal res;
+    if (!lt_decimal_sub_round(da, db, to_scale, mode, &res, err)) return false;
+    return fx_out(res, to_bits, out, err);
+}
+
+bool lt_decimal_fx_mul_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)s1);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)s2);
+    lt_decimal res;
+    if (!lt_decimal_mul_round(da, db, to_scale, mode, &res, err)) return false;
+    return fx_out(res, to_bits, out, err);
+}
+
+bool lt_decimal_fx_div_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err) {
+    lt_decimal da = fx_to_legacy(a, (uint8_t)s1);
+    lt_decimal db = fx_to_legacy(b, (uint8_t)s2);
+    lt_decimal res;
+    if (!lt_decimal_div_round(da, db, to_scale, mode, &res, err)) return false;
+    return fx_out(res, to_bits, out, err);
+}
+
+static bool fx_mul_pow10(lt_i128 value, int times, lt_i128 *out, lt_num_error *err) {
+    lt_decimal d = fx_to_legacy(value, 0);
+    lt_decimal ten = lt_decimal_from_i64(10);
+    for (int i = 0; i < times; i++) {
+        lt_decimal next;
+        if (!lt_decimal_mul(d, ten, &next, err)) return false;
+        d = next;
+    }
+    *out = fx_from_legacy(d);
+    return true;
+}
+
+bool lt_decimal_fx_parse(const uint8_t *data, size_t len, int scale, int bits,
+                         lt_i128 *out) {
+    if (data == NULL) len = 0;
+    if (memchr(data, 0, len) != NULL) return false;
+    char *text = (char *)lt_alloc(len + 1);
+    if (len > 0) memcpy(text, data, len);
+    text[len] = '\0';
+    lt_decimal d;
+    if (!lt_decimal_parse(text, &d)) return false;
+    lt_i128 coef = fx_from_legacy(d);
+    if ((int)d.scale > scale) {
+        lt_i128 ten = lt_i128_from_i64(10);
+        lt_num_error err;
+        for (int i = 0; i < (int)d.scale - scale; i++) {
+            lt_i128 q, r;
+            if (!lt_fixed_i128_div(coef, ten, &q, &err)) return false;
+            if (!lt_fixed_i128_rem(coef, ten, &r, &err)) return false;
+            if (r.lo != 0 || r.hi != 0) return false;
+            coef = q;
+        }
+    } else if ((int)d.scale < scale) {
+        lt_i128 next;
+        lt_num_error err;
+        if (!fx_mul_pow10(coef, scale - (int)d.scale, &next, &err)) return false;
+        coef = next;
+    }
+    if (!fx_fits_bits(coef, bits)) return false;
+    *out = coef;
+    return true;
+}
+
+lt_utf8 lt_decimal_fx_disp(lt_i128 coef, int scale) {
+    lt_decimal d = fx_to_legacy(coef, (uint8_t)scale);
+    char tmp[128];
+    lt_buf buf = lt_buf_new();
+    if (lt_decimal_format(d, tmp, sizeof tmp)) {
+        lt_buf_cstr(&buf, tmp);
+    } else {
+        lt_buf_cstr(&buf, "?");
+    }
+    return lt_buf_finish_utf8(&buf);
 }

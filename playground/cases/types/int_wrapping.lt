@@ -1,13 +1,13 @@
 int_wrapping :: package {
-  export api max_int :: () -> Int {
+  export api max_int :: () -> I64 {
     9223372036854775807
   }
 
-  export api min_int :: () -> Int {
+  export api min_int :: () -> I64 {
     -9223372036854775808
   }
 
-  export api add_one :: () -> Result<Int, NumError> {
+  export api add_one :: () -> Result<I64, NumError> {
     max_int() + 1
   }
 

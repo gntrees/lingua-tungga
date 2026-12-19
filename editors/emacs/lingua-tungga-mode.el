@@ -95,7 +95,7 @@
 
      :language 'lingua-tungga
      :feature 'operator
-     '(["->" "=>" "?" "::" ":=" "==" "!=" "<=" ">=" "&&" "||" "+" "-" "*" "/" "%"]
+     '(["->" "=>" "?" "::" ":=" "==" "!=" "<=" ">=" "&&" "||" "<<" ">>" "&" "|" "^" "~" "+" "-" "*" "/" "%"]
        @font-lock-operator-face))))
 
 (defvar lingua-tungga--indent-rules

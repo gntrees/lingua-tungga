@@ -442,7 +442,7 @@ func decimalRoundedResult(coefficient *big.Int, scale int64) Variant {
 func DecimalRound(value Decimal, scale int64, mode Variant) Variant {
 	tag, ok := validDecimalRoundArgs(scale, mode)
 	if !ok {
-		return decimalErr(NumErrorInvalidScale)
+		return decimalErr(NumErrorScaleOverflow)
 	}
 	coefficient := decimalBig(value)
 	if int64(value.Scale) == scale {
@@ -461,7 +461,7 @@ func DecimalRound(value Decimal, scale int64, mode Variant) Variant {
 func DecimalAddRound(left Decimal, right Decimal, scale int64, mode Variant) Variant {
 	tag, ok := validDecimalRoundArgs(scale, mode)
 	if !ok {
-		return decimalErr(NumErrorInvalidScale)
+		return decimalErr(NumErrorScaleOverflow)
 	}
 	common := int(left.Scale)
 	if int(right.Scale) > common {
@@ -477,7 +477,7 @@ func DecimalAddRound(left Decimal, right Decimal, scale int64, mode Variant) Var
 func DecimalSubRound(left Decimal, right Decimal, scale int64, mode Variant) Variant {
 	tag, ok := validDecimalRoundArgs(scale, mode)
 	if !ok {
-		return decimalErr(NumErrorInvalidScale)
+		return decimalErr(NumErrorScaleOverflow)
 	}
 	common := int(left.Scale)
 	if int(right.Scale) > common {
@@ -493,7 +493,7 @@ func DecimalSubRound(left Decimal, right Decimal, scale int64, mode Variant) Var
 func DecimalMulRound(left Decimal, right Decimal, scale int64, mode Variant) Variant {
 	tag, ok := validDecimalRoundArgs(scale, mode)
 	if !ok {
-		return decimalErr(NumErrorInvalidScale)
+		return decimalErr(NumErrorScaleOverflow)
 	}
 	numerator := new(big.Int).Mul(decimalBig(left), decimalBig(right))
 	denominator := decimalPow10(int(left.Scale) + int(right.Scale))
@@ -504,7 +504,7 @@ func DecimalMulRound(left Decimal, right Decimal, scale int64, mode Variant) Var
 func DecimalDivRound(left Decimal, right Decimal, scale int64, mode Variant) Variant {
 	tag, ok := validDecimalRoundArgs(scale, mode)
 	if !ok {
-		return decimalErr(NumErrorInvalidScale)
+		return decimalErr(NumErrorScaleOverflow)
 	}
 	if decimalIsZero(right) {
 		return decimalErr(NumErrorDivisionByZero)

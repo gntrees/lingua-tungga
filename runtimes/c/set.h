@@ -23,6 +23,6 @@ lt_set lt_set_union(lt_set a, lt_set b);
 lt_set lt_set_intersect(lt_set a, lt_set b);
 lt_set lt_set_difference(lt_set a, lt_set b);
 bool lt_set_eq(lt_set *a, lt_set *b);
-lt_str lt_set_disp(lt_set *set, lt_str (*elem_disp)(const void *));
+lt_utf8 lt_set_disp(lt_set *set, lt_utf8 (*elem_disp)(const void *));
 
 #endif

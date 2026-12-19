@@ -2,6 +2,46 @@
 
 ## Unreleased
 
+### Breaking changes — low-level types (post-v4, implementation in phases)
+
+- **The specification, grammar, guides, and backend mapping documentation move to the
+  low-level types design in `docs/design/low-level-types.md`.** The implementation is
+  tracked in the design note's phases; this entry records the specified breaking target
+  surface rather than claiming every phase is complete.
+- **`Int` and `Str` are removed.** Fixed-width integers are `U8`/`U16`/`U32`/`U64`/`U128`
+  and `I8`/`I16`/`I32`/`I64`/`I128` (two's complement, checked `Result<T, NumError>`
+  arithmetic, bitwise `& | ^ ~` and shifts `<< >>` with `U64` counts and `n % width`,
+  contextual literals defaulting to `I64`, and `to_<T>`/`try_to_<T>` receiver
+  conversions). Text types are `Ascii`, `Utf8`, `Utf16`, `Utf32`, and `Bytes` with NUL
+  allowed, explicit non-lossy conversions, `utf8.*` replacing `str.*`, and
+  `bytes.to_utf8`/`bytes.from_utf8` replacing the old `Str` byte conversions. String
+  literals, templates, `Display`, JSON strings, and `Dict` keys use `Utf8`; lengths and
+  indices use `U64`, byte values `U8`, and code points `U32`.
+- **Dynamic `Decimal` is replaced by fixed-scale `Decimal<S, W>`.** `S` is compile-time
+  scale `0..=28`, `W` is `I64` or `I128` (`Decimal<S>` means `Decimal<S, I128>`), literals
+  are contextually typed with `W=I128` default, fixed-width integers no longer widen
+  implicitly, arithmetic is exact-only per `(S, W)` (multiplication may add scales up to
+  28), rounding is explicit with contextual target `S/W` via `decimal.round` and
+  `*_round`, and `decimal.from_<fixedint>` is fallible. `NumError.InvalidScale` is removed
+  because invalid scales/widths are compile errors.
+- **JSON uses `JsonNumber`.** `Value` becomes `Null`, `Bool(Bool)`, `Int(I64)`,
+  `Number(JsonNumber)`, `Str(Utf8)`, `Array(List<Value>)`, `Object(Dict<Value>)`;
+  `JsonNumber` stores the exact JSON number lexeme, `json.number(Utf8) -> Option<JsonNumber>`
+  validates it, `json.parse(Utf8) -> Result<Value, Utf8>` classifies only `I64`-fitting
+  integers as `Value.Int` (other valid numbers are `Value.Number`), accepts `\u0000`, and
+  `json.stringify` writes exact lexemes verbatim while escaping `\u0000`. `Bytes` remains
+  non-JSON data.
+- **`api(convert)` and `api(trap)` boundary modes replace global string validation.** The
+  default is `[api] boundary = "convert"` in `lt.toml`; per-procedure `api(trap)` traps
+  instead of applying the documented lossy rules (fixed-width truncation/wrapping,
+  surrogate replacement/`?` substitutions, `Decimal` coefficient wrapping). The mode
+  applies to host → LT parameters only, and cross-domain conversions (`string` → `Bytes`,
+  `Utf8` → `JsonNumber`, `Utf8` → `Decimal`) stay explicit.
+- **Documentation and syntax updated:** `docs/spec.md`, `docs/grammar.ebnf`,
+  `docs/grammar.md`, `docs/guide/*`, `docs/stdlib.md`, `docs/backends/*`, and the
+  tree-sitter grammar/highlights describe the v5.0 type names, `Decimal<S[,W]>` built-in
+  syntax, bitwise/shift operators and precedence, and `api(convert|trap)` modifiers.
+
 ### Breaking changes — Jai-style declaration syntax
 
 - **Top-level form is `name :: package { ... }`.** A file contains only package

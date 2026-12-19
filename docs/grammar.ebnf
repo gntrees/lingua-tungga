@@ -1,12 +1,15 @@
 (* =====================================================================
-   Lingua Tungga — Grammar v4.0 (Jai-style declaration syntax)
-   Scope: pre-1.0 syntax cut — `name :: package { ... }` packages,
+   Lingua Tungga — Grammar v5.0 (low-level types; breaking post-v4)
+   Scope: `name :: package { ... }` packages,
    `[export] [api] Name [<Generics>] :: <declaration>` package items,
    `::` immutable bindings/definitions, `:=` mutable locals, `=`
    assignment only, and no `let`/`fn` keywords.
-   v4 adds exact `Decimal` literals (`digits.digits`, no exponent) and
-   checked numeric arithmetic returning `Result<T, NumError>`; see
-   docs/spec.md §5.1a/§5.1b.
+   v5 adds fixed-width integer types U8..U128, text types Ascii/Utf8/
+   Utf16/Utf32, fixed-scale Decimal<S[,W]> built-in syntax, bitwise/shift
+   operators, receiver conversions (ordinary method calls such as
+   `to_U8`/`try_to_I32`), and `api(convert)`/`api(trap)` procedure
+   modifiers. `Int`, `Str`, and dynamic `Decimal` are removed.
+   See docs/spec.md §5.1a-§5.1c, §6.7, and docs/design/low-level-types.md.
    Import v4 amendment (0.9.0): several packages per file, imports scoped to
    a package block, package-addressed imports, and `from "key"` for
    dependencies. The import declaration spellings below are name-first.
@@ -49,8 +52,14 @@ ImportItem     = Identifier , [ "::" , Identifier ] ;
    are prefix modifiers in canonical order `export api`. `struct`, `enum`,
    `handle`, `binding`, `procedure`, `test`, and `import` are the allowed RHS
    declaration forms. `api` applies to struct, enum, handle, and procedure only;
-   it does not apply to bindings, tests, or imports. *)
+   it does not apply to bindings, tests, or imports. Procedures may write
+   `api(convert)` or `api(trap)` to override the boundary mode (§6.7). *)
 PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | BindingDecl | TestDecl ;
+
+(* Boundary mode on an api procedure parameter surface. Bare `api` uses the
+   `[api] boundary` default in lt.toml ("convert" when absent). Struct, enum,
+   and handle declarations use bare `api` only. *)
+ApiModifier    = "api" , [ "(" , ( "convert" | "trap" ) , ")" ] ;
 
 (* ---------- Declarations ---------- *)
 
@@ -71,12 +80,12 @@ HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
 (* Procedures have no `fn` keyword. Generics attach to the name:
-     format_price :: (p: Price) -> Str { ... }
+     format_price :: (p: Price) -> Utf8 { ... }
      map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> { ... }
    `-> Ret` is optional for Unit/no result.
    Receiver functions are ordinary procedures whose first parameter is of
    struct/enum type, and they must live in the same package as that type. *)
-ProcDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+ProcDecl       = [ "export" ] , [ ApiModifier ] , Identifier , [ Generics ] ,
                  "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] , Block ;
 
 ParamList      = Param , { "," , Param } ;
@@ -84,7 +93,7 @@ ParamList      = Param , { "," , Param } ;
 Param          = Identifier , ":" , Type ;
 
 (* Package-level binding: immutable, eager, and without initialization cycles.
-   Typed form: `lookup: Map<Str, Int> :: map.empty()`. `::` may contain a
+   Typed form: `lookup: Map<Utf8, I64> :: map.empty()`. `::` may contain a
    runtime expression; it is not a compile-time-only constant. *)
 BindingDecl    = [ "export" ] , Identifier , [ ":" , Type ] , "::" , Expr ;
 
@@ -94,10 +103,31 @@ TestDecl       = Identifier , "::" , "test" , Block ;
 
 (* ---------- Types ---------- *)
 
-(* Dimensions are written outermost first: `Int[2][4]` is two rows of four.
+(* Dimensions are written outermost first: `I64[2][4]` is two rows of four.
    Function types use `(A) -> B`, with no `fn` keyword. *)
-Type           = TypePath , [ Generics ] , { "[" , IntLit , "]" } , [ "?" ]
+Type           = BaseType , { "[" , IntLit , "]" } , [ "?" ]
                | "(" , [ Type , { "," , Type } ] , ")" , [ "->" , Type ] ;
+
+(* `Decimal<S, W>` is a built-in special form, not a general const generic:
+   S is an IntLit in 0..=28; optional W is I64 or I128 (default I128).
+   `Decimal<S>` is sugar for `Decimal<S, I128>`. *)
+BaseType       = DecimalType
+               | TypePath , [ Generics ]
+               | PrimitiveType ;
+
+DecimalType    = "Decimal" , "<" , IntLit , [ "," , DecimalWidth ] , ">" ;
+
+(* W is restricted to signed coefficient widths; I64 and I128 are allowed, I64 is the non-default. *)
+DecimalWidth   = "I64" | "I128" ;
+
+FixedIntType   = "U8" | "U16" | "U32" | "U64" | "U128"
+               | "I8" | "I16" | "I32" | "I64" | "I128" ;
+
+TextType       = "Ascii" | "Utf8" | "Utf16" | "Utf32" ;
+
+(* Built-in scalar/nominal names; other prelude names such as JsonNumber,
+   NumError, Rounding, and Ordering parse as ordinary TypePath identifiers. *)
+PrimitiveType  = FixedIntType | TextType | "Bool" | "Bytes" ;
 
 (* At most 3 segments: package.Type , package.Type.Variant , package.fn.
    This limit is enforced semantically, not syntactically. *)
@@ -162,17 +192,28 @@ LambdaParam    = Identifier , [ ":" , Type ] ;   (* the type may be inferred fro
 
 OrExpr         = AndExpr , { "||" , AndExpr } ;
 
-AndExpr        = EqExpr , { "&&" , EqExpr } ;
+AndExpr        = BitOrExpr , { "&&" , BitOrExpr } ;
+
+(* Bitwise precedence (lowest to highest): | , ^ , & . `|` also separates
+   match-arm alternatives; the parser disambiguates by position. *)
+BitOrExpr      = BitXorExpr , { "|" , BitXorExpr } ;
+
+BitXorExpr     = BitAndExpr , { "^" , BitAndExpr } ;
+
+BitAndExpr     = EqExpr , { "&" , EqExpr } ;
 
 EqExpr         = RelExpr , [ ( "==" | "!=" ) , RelExpr ] ;
 
-RelExpr        = AddExpr , [ ( "<" | "<=" | ">" | ">=" ) , AddExpr ] ;
+RelExpr        = ShiftExpr , [ ( "<" | "<=" | ">" | ">=" ) , ShiftExpr ] ;
+
+(* Shift counts are U64 values; effective count is n % width. *)
+ShiftExpr      = AddExpr , { ( "<<" | ">>" ) , AddExpr } ;
 
 AddExpr        = MulExpr , { ( "+" | "-" ) , MulExpr } ;
 
 MulExpr        = UnaryExpr , { ( "*" | "/" | "%" ) , UnaryExpr } ;
 
-UnaryExpr      = [ ( "!" | "-" ) ] , PostfixExpr ;
+UnaryExpr      = [ ( "!" | "-" | "~" ) ] , PostfixExpr ;
 
 PostfixExpr    = Primary , { PostfixOp } ;
 
@@ -245,16 +286,16 @@ Identifier     = letter , { letter | digit | "_" } ;
 
 IntLit         = digit , { digit | "_" } ;   (* decimal integers; `_` only inside digit runs *)
 
-(* Decimal literal: digits.digits, no exponent literal. `1.` is Int field access,
-   not a decimal literal, and `.5` is invalid. Raw input with more than 28
-   fractional digits is accepted only when trimming excess trailing zeros
-   minimally reaches scale 28; a non-zero digit beyond scale 28 is a compile
-   error (never rounded). *)
+(* Decimal literal: digits.digits, no exponent literal. `1.` is field access,
+   not a decimal literal, and `.5` is invalid. Literals are contextually typed
+   as Decimal<S, W>; unconstrained, S is the written fractional digit count
+   (excess trailing zeros may be trimmed minimally) and W defaults to I128.
+   A non-zero digit beyond S is a compile error, never rounded. *)
 DecimalLit     = digit , { digit | "_" } , "." , digit , { digit | "_" } ;
 
 BoolLit        = "true" | "false" ;
 
-StringLit      = '"' , { StringChar } , '"' ;
+StringLit      = '"' , { StringChar } , '"' ;   (* produces Utf8; \u{0} allowed *)
 
 StringChar     = ordinary_char | Escape ;
 
@@ -265,13 +306,19 @@ Comment        = "//" , { any - newline } , newline
                | "/*" , { any - "*/" } , "*/" ;     (* not nested *)
 
 (* Tokens: `:` , `::` (immutable definition/binding) , `:=` (mutable local
-   declaration) , `=` (assignment only) , `->` , `=>`. Lexing uses longest match
-   for `:` / `::` / `:=`. *)
+   declaration) , `=` (assignment only) , `->` , `=>`; arithmetic `+ - * / %`;
+   bitwise/shift `& | ^ ~ << >>`; comparison `== != < <= > >=`; logical
+   `&& || !`; receiver call `.name()` (including conversions `to_<T>()` and
+   `try_to_<T>()`). Lexing uses longest match for `:` / `::` / `:=`; `>>` in
+   generic type positions closes two type argument lists. *)
 
 (* ---------- Keywords (reserved) ---------- *)
 (* Active keyword set:
    package import from export api struct enum test break continue return
    if else for in while match true false None _
+   `convert` and `trap` are contextual only inside `api(...)`. Built-in type
+   names (U8..U128, Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, JsonNumber, ...)
+   are type names, not reserved value keywords.
 *)
 
 (* `from` and `in` remain soft-name capable in name positions. `test` and

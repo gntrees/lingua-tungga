@@ -27,42 +27,22 @@ func BytesToStr(value []byte) Variant {
 	return Some(string(value))
 }
 
-func BytesLen(value []byte) int64 { return int64(len(value)) }
+func BytesLen(value []byte) uint64 { return uint64(len(value)) }
 
-func BytesGet(value []byte, index int64) Variant {
-	if index < 0 || index >= int64(len(value)) {
+func BytesGet(value []byte, index uint64) Variant {
+	if index >= uint64(len(value)) {
 		return None()
 	}
-	return Some(int64(value[index]))
+	return Some(value[index])
 }
 
-func BytesSlice(value []byte, start int64, end int64) []byte {
-	length := int64(len(value))
-	if start < 0 {
-		if start < -length {
-			start = 0
-		} else {
-			start += length
-		}
-	}
-	if end < 0 {
-		if end < -length {
-			end = 0
-		} else {
-			end += length
-		}
-	}
-	if start < 0 {
-		start = 0
+func BytesSlice(value []byte, start uint64, end uint64) []byte {
+	length := uint64(len(value))
+	if start > length {
+		start = length
 	}
 	if end > length {
 		end = length
-	}
-	if end < 0 {
-		end = 0
-	}
-	if start > length {
-		start = length
 	}
 	if start > end {
 		start = end

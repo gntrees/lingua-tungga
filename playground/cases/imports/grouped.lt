@@ -2,7 +2,7 @@ grouped :: package {
   rates { to_idr } :: import
   units { Price } :: import
 
-  export api price_of :: (usd: Int) -> Price {
+  export api price_of :: (usd: I64) -> Price {
     Price(amount: to_idr(usd))
   }
 

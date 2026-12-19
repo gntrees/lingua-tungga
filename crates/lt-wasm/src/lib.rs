@@ -461,7 +461,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "money :: package {\n  export double :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n}\n",
+                "money :: package {\n  export double :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n}\n",
             )],
             "main.lt",
         ));
@@ -483,7 +483,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  export double :: (n: Int) -> Result<Int, NumError> { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n}\n",
+                    "main :: package {\n  export double :: (n: I64) -> Result<I64, NumError> { n * 2 }\n  doubles :: test { expect.eq(double(2), 4) }\n}\n",
                 ),
                 ("lt.toml", "[build]\nout = \"dist\"\n"),
             ],
@@ -510,7 +510,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package { export f :: () -> Int { 1 } }\n",
+                    "main :: package { export f :: () -> I64 { 1 } }\n",
                 ),
                 ("lt.toml", "[build]\nout = \"../escape\"\n"),
             ],
@@ -527,9 +527,9 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> Int { util.answer() }\n}\n",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
-                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> Int { 42 }\n}\n"),
+                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
                 (
                     "lt.toml",
                     "[dependencies]\nutil = { path = \"deps/util\" }\n",
@@ -548,9 +548,9 @@ mod tests {
             &[
                 (
                     "src/main.lt",
-                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> Int { util.answer() }\n}\n",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
-                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> Int { 42 }\n}\n"),
+                ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
                 (
                     "lt.toml",
                     "[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"deps/util\" }\n",
@@ -568,7 +568,7 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> Int { util.answer() }\n}\n",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
                 ("lt.toml", "[dependencies]\nutil = { git = \"https://example.com/util\", version = \"1\" }\n"),
             ],
@@ -590,7 +590,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "broken :: package {\n  export f :: () -> Int {\n    \"text\"\n  }\n}\n",
+                "broken :: package {\n  export f :: () -> I64 {\n    \"text\"\n  }\n}\n",
             )],
             "main.lt",
         ));
@@ -607,11 +607,11 @@ mod tests {
             &[
                 (
                     "main.lt",
-                    "main :: package {\n  util :: import\n  export run :: () -> Int { util.answer() }\n}\n",
+                    "main :: package {\n  util :: import\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
                 (
                     "_util.lt",
-                    "util :: package {\n  export answer :: () -> Int { 42 }\n}\n",
+                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
                 ),
             ],
             "main.lt",
@@ -626,7 +626,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "main :: package {\n  remote :: import from \"https://example.com/remote.lt\"\n  export run :: () -> Int { remote.answer() }\n}\n",
+                "main :: package {\n  remote :: import from \"https://example.com/remote.lt\"\n  export run :: () -> I64 { remote.answer() }\n}\n",
             )],
             "main.lt",
         ));
@@ -639,7 +639,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package {\n  export f :: () -> Int { \"😀\" @ }\n}\n",
+                "p :: package {\n  export f :: () -> I64 { \"😀\" @ }\n}\n",
             )],
             "main.lt",
         ));
@@ -656,7 +656,7 @@ mod tests {
         // No `{`: the diagnostic has no module, but the request still holds the
         // source and the span covers `export` on line 2.
         let response = compile_graph(request(
-            &[("main.lt", "p :: package\n  export f :: () -> Int { 1 }\n")],
+            &[("main.lt", "p :: package\n  export f :: () -> I64 { 1 }\n")],
             "main.lt",
         ));
         let diagnostic = response
@@ -680,7 +680,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package {\n  export f :: () -> Int {\n    map.empty()\n  }\n}\n",
+                "p :: package {\n  export f :: () -> I64 {\n    map.empty()\n  }\n}\n",
             )],
             "main.lt",
         ));
@@ -705,7 +705,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "./main.lt",
-                "p :: package {\n  export f :: () -> Int {\n    \"text\"\n  }\n}\n",
+                "p :: package {\n  export f :: () -> I64 {\n    \"text\"\n  }\n}\n",
             )],
             "./main.lt",
         ));
@@ -723,7 +723,7 @@ mod tests {
         let response = compile_graph(request(
             &[(
                 "main.lt",
-                "p :: package {\n  export f :: () -> Int {\n    <A></B>\n  }\n}\n",
+                "p :: package {\n  export f :: () -> I64 {\n    <A></B>\n  }\n}\n",
             )],
             "main.lt",
         ));

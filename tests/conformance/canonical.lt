@@ -1,14 +1,14 @@
 canonical :: package {
-  export demo :: (xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str) -> Str {
+  export demo :: (xs: List<I64>, m: Map<Utf8, I64>, d: Dict<I64>, s: Utf8) -> Utf8 {
     ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
-    n :: str.len(s)
+    n :: utf8.len(s).to_I64()
     v :: option.unwrap_or(map.get(m, "a"), 0)
     p :: display.to_string(result.unwrap_or(n + v, 0))
-    a: Int[2] :: [1, 2]
+    a: I64[2] :: [1, 2]
     first :: option.unwrap_or(array.get(a, 0), 0)
     dict_n :: option.unwrap_or(dict.get(d, "k"), 0)
     set_n :: set.len(set.insert(set.empty(), 4))
-    ok: Result<Int, Str> :: Ok(3)
+    ok: Result<I64, Utf8> :: Ok(3)
     r :: result.unwrap_or(result.map(ok, (x) => result.unwrap_or(x * 2, 0)), 0)
     strs :: list.map(list.push(ys, first), (x) => display.to_string(x))
     `${list.join(strs, ",")}/${p}/${dict_n}/${set_n}/${r}/${ord.cmp(1, 2)}`
@@ -19,10 +19,10 @@ canonical :: package {
       demo([1, 2], map.from([Entry(key: "a", value: 5)]), ["k": 7], "hi"),
       "2,3,1/7/7/1/6/Ordering.Less",
     )
-    expect.eq(str.len("👍é"), 2)
+    expect.eq(utf8.len("👍é"), 2)
     expect.eq(list.len([1, 2, 3]), 3)
     expect.eq(option.is_some(Some(1)), true)
-    ok_one: Result<Int, Str> :: Ok(1)
+    ok_one: Result<I64, Utf8> :: Ok(1)
     expect.eq(result.is_ok(ok_one), true)
   }
 
@@ -30,34 +30,34 @@ canonical :: package {
     expect.eq(json.stringify(Value.Str("ok")), "\"ok\"")
   }
 
-  json_rejects_embedded_nul :: test {
+  json_accepts_embedded_nul :: test {
     expect.eq(
       match json.parse("\"\\u0000\"") {
-        Ok(_) => false
-        Err(_) => true
+        Ok(Value.Str(text)) => text.len() == 1
+        _ => false
       },
       true,
     )
   }
 
   astral_code_points_and_nul_free_strings :: test {
-    expect.eq(str.len("😀"), 1)
-    expect.eq(str.slice("a😀b", 1, 2), "😀")
-    expect.eq(str.chars("a😀"), ["a", "😀"])
-    expect.eq(str.len("e\u{301}"), 2)
+    expect.eq(utf8.len("😀"), 1)
+    expect.eq(utf8.slice("a😀b", 1, 2), "😀")
+    expect.eq(utf8.chars("a😀"), ["a", "😀"])
+    expect.eq(utf8.len("e\u{301}"), 2)
   }
 
-  export max_int :: () -> Int {
+  export max_int :: () -> I64 {
     9223372036854775807
   }
 
   checked_int_overflow_and_empty_option_string :: test {
     expect.eq(max_int() + 1, Err(NumError.Overflow))
     expect.eq(-9223372036854775807 - 1, -9223372036854775808)
-    empty: Option<Str> :: Some("")
+    empty: Option<Utf8> :: Some("")
     expect.eq(option.is_none(empty), false)
     expect.eq(option.unwrap_or(empty, "missing"), "")
-    missing: Option<Str> :: None
+    missing: Option<Utf8> :: None
     expect.eq(option.is_none(missing), true)
     expect.eq(option.unwrap_or(missing, "fallback"), "fallback")
   }
@@ -67,7 +67,7 @@ canonical :: package {
     Stop
   }
 
-  to_string :: (signal: Signal) -> Str {
+  to_string :: (signal: Signal) -> Utf8 {
     match signal {
       Signal.Go => "go!"
       Signal.Stop => "stop!"

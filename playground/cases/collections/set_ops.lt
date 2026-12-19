@@ -1,42 +1,42 @@
 set_ops :: package {
-  dedupe :: (xs: List<Int>) -> Set<Int> {
-    empty: Set<Int> :: set.empty()
+  dedupe :: (xs: List<I64>) -> Set<I64> {
+    empty: Set<I64> :: set.empty()
     xs.fold(empty, (acc, x) => acc.insert(x))
   }
 
-  listed :: (s: Set<Int>) -> Str {
-    out: List<Str> := []
+  listed :: (s: Set<I64>) -> Utf8 {
+    out: List<Utf8> := []
     for value in s {
       out = out.push(`${value}`)
     }
     out.join(",")
   }
 
-  export api sample_text :: () -> Str {
+  export api sample_text :: () -> Utf8 {
     listed(dedupe([3, 1, 3, 2]))
   }
 
-  export api has :: (value: Int) -> Bool {
+  export api has :: (value: I64) -> Bool {
     dedupe([3, 1, 3, 2]).contains(value)
   }
 
-  export api added_text :: (value: Int) -> Str {
+  export api added_text :: (value: I64) -> Utf8 {
     listed(dedupe([3, 1, 3, 2]).insert(value))
   }
 
-  export api removed_text :: (value: Int) -> Str {
+  export api removed_text :: (value: I64) -> Utf8 {
     listed(dedupe([3, 1, 3, 2]).remove(value))
   }
 
-  export api union_text :: (a: Int, b: Int, c: Int) -> Str {
+  export api union_text :: (a: I64, b: I64, c: I64) -> Utf8 {
     listed(dedupe([a, b, c]).union(dedupe([b, c])))
   }
 
-  export api shared_text :: (a: Int, b: Int) -> Str {
+  export api shared_text :: (a: I64, b: I64) -> Utf8 {
     listed(dedupe([a, b]).intersect(dedupe([b])))
   }
 
-  export api only_text :: (a: Int, b: Int) -> Str {
+  export api only_text :: (a: I64, b: I64) -> Utf8 {
     listed(dedupe([a, b]).difference(dedupe([b])))
   }
 

@@ -242,7 +242,7 @@ def _rounded_coefficient(num: int, den: int, scale: int, tag: str) -> int:
 def decimal_round(value: Decimal, scale: int, mode: Rounding) -> Res[Decimal, NumError]:
     validated = _validate_round_args(scale, mode)
     if validated is None:
-        return Err(NumError.invalid_scale)
+        return Err(NumError.scale_overflow)
     target_scale, tag = validated
     if value.scale == target_scale:
         return Ok(Decimal(value.coef, target_scale))
@@ -264,7 +264,7 @@ def decimal_add_round(
 ) -> Res[Decimal, NumError]:
     validated = _validate_round_args(scale, mode)
     if validated is None:
-        return Err(NumError.invalid_scale)
+        return Err(NumError.scale_overflow)
     target_scale, tag = validated
     common = max(left.scale, right.scale)
     num = _aligned_coef(left, common) + _aligned_coef(right, common)
@@ -279,7 +279,7 @@ def decimal_sub_round(
 ) -> Res[Decimal, NumError]:
     validated = _validate_round_args(scale, mode)
     if validated is None:
-        return Err(NumError.invalid_scale)
+        return Err(NumError.scale_overflow)
     target_scale, tag = validated
     common = max(left.scale, right.scale)
     num = _aligned_coef(left, common) - _aligned_coef(right, common)
@@ -294,7 +294,7 @@ def decimal_mul_round(
 ) -> Res[Decimal, NumError]:
     validated = _validate_round_args(scale, mode)
     if validated is None:
-        return Err(NumError.invalid_scale)
+        return Err(NumError.scale_overflow)
     target_scale, tag = validated
     num = left.coef * right.coef
     den = _pow10(left.scale + right.scale)
@@ -309,7 +309,7 @@ def decimal_div_round(
 ) -> Res[Decimal, NumError]:
     validated = _validate_round_args(scale, mode)
     if validated is None:
-        return Err(NumError.invalid_scale)
+        return Err(NumError.scale_overflow)
     target_scale, tag = validated
     if right.coef == 0:
         return Err(NumError.division_by_zero)
@@ -442,3 +442,258 @@ try:
     __all__.append("validate_decimal")
 except NameError:
     __all__ = ["validate_decimal"]
+
+
+# --- Fixed-scale Decimal<S, W> helpers (coefficient only) ------------------
+
+_FX_I64_MIN = -(1 << 63)
+_FX_I64_MAX = (1 << 63) - 1
+
+
+def _fx_bounds(bits: int) -> tuple[int, int]:
+    if bits == 64:
+        return _FX_I64_MIN, _FX_I64_MAX
+    return _I128_MIN, _I128_MAX
+
+
+def _fx_fits(value: int, bits: int) -> bool:
+    low, high = _fx_bounds(bits)
+    return low <= value <= high
+
+
+def _fx_ok(value: int, bits: int) -> Res[int, NumError]:
+    if _fx_fits(value, bits):
+        return Ok(value)
+    return Err(NumError.overflow)
+
+
+def _fx_err(error: NumError) -> Res[int, NumError]:
+    return Err(error)
+
+
+def decimal_fixed_from_int(value: int, scale: int, bits: int) -> Res[int, NumError]:
+    return _fx_ok(value * _pow10(scale), bits)
+
+
+def decimal_fixed_add(a: int, b: int, bits: int) -> Res[int, NumError]:
+    return _fx_ok(a + b, bits)
+
+
+def decimal_fixed_sub(a: int, b: int, bits: int) -> Res[int, NumError]:
+    return _fx_ok(a - b, bits)
+
+
+def decimal_fixed_mul(a: int, b: int, bits: int) -> Res[int, NumError]:
+    return _fx_ok(a * b, bits)
+
+
+def decimal_fixed_rem(a: int, b: int, bits: int) -> Res[int, NumError]:
+    if b == 0:
+        return _fx_err(NumError.division_by_zero)
+    return _fx_ok(_trunc_rem(a, b), bits)
+
+
+def _trunc_rem(a: int, b: int) -> int:
+    quotient = abs(a) // abs(b)
+    if (a < 0) != (b < 0):
+        quotient = -quotient
+    return a - quotient * b
+
+
+def decimal_fixed_neg(a: int, bits: int) -> Res[int, NumError]:
+    low, _ = _fx_bounds(bits)
+    if a == low:
+        return _fx_err(NumError.overflow)
+    return Ok(-a)
+
+
+def decimal_fixed_abs(a: int, bits: int) -> Res[int, NumError]:
+    low, _ = _fx_bounds(bits)
+    if a == low:
+        return _fx_err(NumError.overflow)
+    return Ok(abs(a))
+
+
+def decimal_fixed_div(a: int, b: int, scale: int, bits: int) -> Res[int, NumError]:
+    if b == 0:
+        return _fx_err(NumError.division_by_zero)
+    if a == 0:
+        return Ok(0)
+    num = a * _pow10(scale)
+    den = b
+    if den < 0:
+        num = -num
+        den = -den
+    common = math.gcd(abs(num), den)
+    num //= common
+    den //= common
+    rest = den
+    twos = 0
+    while rest % 2 == 0:
+        rest //= 2
+        twos += 1
+    fives = 0
+    while rest % 5 == 0:
+        rest //= 5
+        fives += 1
+    if rest != 1:
+        return _fx_err(NumError.non_terminating)
+    if max(twos, fives) > scale:
+        return _fx_err(NumError.scale_overflow)
+    if num % den != 0:
+        return _fx_err(NumError.scale_overflow)
+    return _fx_ok(num // den, bits)
+
+
+def _round_fraction(num: int, den: int, mode: Rounding) -> int:
+    if den < 0:
+        num = -num
+        den = -den
+    quotient, remainder = divmod(abs(num), den)
+    if remainder == 0:
+        rounded = quotient
+    elif mode.tag == "Trunc":
+        rounded = quotient
+    elif mode.tag == "Floor":
+        rounded = quotient + 1 if num < 0 else quotient
+    elif mode.tag == "Ceil":
+        rounded = quotient if num < 0 else quotient + 1
+    elif mode.tag == "HalfEven":
+        twice = remainder * 2
+        if twice < den:
+            rounded = quotient
+        elif twice > den:
+            rounded = quotient + 1
+        else:
+            rounded = quotient + (quotient & 1)
+    elif mode.tag == "HalfUp":
+        rounded = quotient + 1 if remainder * 2 >= den else quotient
+    else:
+        rounded = quotient
+    return -rounded if num < 0 and rounded != 0 else rounded
+
+
+def _rounded_fixed(
+    num: int, den: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    return _fx_ok(_round_fraction(num * _pow10(to_scale), den, mode), to_bits)
+
+
+def decimal_fixed_round(
+    value: int, from_scale: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    if to_scale >= from_scale:
+        return _fx_ok(value * _pow10(to_scale - from_scale), to_bits)
+    return _fx_ok(_round_fraction(value, _pow10(from_scale - to_scale), mode), to_bits)
+
+
+def decimal_fixed_add_round(
+    a: int, b: int, s1: int, s2: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    common = max(s1, s2)
+    num = a * _pow10(common - s1) + b * _pow10(common - s2)
+    return _rounded_fixed(num, _pow10(common), to_scale, to_bits, mode)
+
+
+def decimal_fixed_sub_round(
+    a: int, b: int, s1: int, s2: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    common = max(s1, s2)
+    num = a * _pow10(common - s1) - b * _pow10(common - s2)
+    return _rounded_fixed(num, _pow10(common), to_scale, to_bits, mode)
+
+
+def decimal_fixed_mul_round(
+    a: int, b: int, s1: int, s2: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    return _rounded_fixed(a * b, _pow10(s1 + s2), to_scale, to_bits, mode)
+
+
+def decimal_fixed_div_round(
+    a: int, b: int, s1: int, s2: int, to_scale: int, to_bits: int, mode: Rounding
+) -> Res[int, NumError]:
+    if b == 0:
+        return _fx_err(NumError.division_by_zero)
+    num = a * _pow10(s2)
+    den = b * _pow10(s1)
+    return _rounded_fixed(num, den, to_scale, to_bits, mode)
+
+
+def decimal_fixed_parse(text: str, scale: int, bits: int) -> Opt[int]:
+    if not isinstance(text, str):
+        return None_()
+    match = _DECIMAL_RE.fullmatch(text)
+    if match is None:
+        return None_()
+    sign, int_part, frac_part, exp_part = match.groups()
+    frac = frac_part or ""
+    exponent = _parse_exponent(exp_part)
+    digits = (int_part + frac).lstrip("0")
+    if digits == "":
+        return Some(0)
+    shift = exponent - len(frac) + scale
+    if shift >= 0:
+        if shift > 40 or len(digits) + shift > 40:
+            return None_()
+        magnitude = int(digits) * _pow10(shift)
+    else:
+        drop = -shift
+        if drop > len(digits):
+            return None_()
+        kept = digits[: len(digits) - drop]
+        dropped = digits[len(digits) - drop :]
+        if any(ch != "0" for ch in dropped):
+            return None_()
+        magnitude = int(kept) if kept else 0
+    if sign == "-":
+        magnitude = -magnitude
+    if not _fx_fits(magnitude, bits):
+        return None_()
+    return Some(magnitude)
+
+
+def decimal_fixed_display(value: int, scale: int) -> str:
+    if scale == 0:
+        return str(value)
+    sign = "-" if value < 0 else ""
+    digits = str(abs(value))
+    if len(digits) <= scale:
+        digits = "0" * (scale - len(digits) + 1) + digits
+    return f"{sign}{digits[:-scale]}.{digits[-scale:]}"
+
+
+def validate_decimal_fixed(value: Any, bits: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("invalid Decimal")
+    if not _fx_fits(value, bits):
+        raise ValueError("invalid Decimal")
+
+
+_display_decimal_fixed = decimal_fixed_display
+
+
+__all__.extend([
+    "decimal_fixed_from_int", "decimal_fixed_add", "decimal_fixed_sub",
+    "decimal_fixed_mul", "decimal_fixed_div", "decimal_fixed_rem",
+    "decimal_fixed_neg", "decimal_fixed_abs", "decimal_fixed_round",
+    "decimal_fixed_add_round", "decimal_fixed_sub_round", "decimal_fixed_mul_round",
+    "decimal_fixed_div_round", "decimal_fixed_parse", "decimal_fixed_display",
+    "validate_decimal_fixed",
+    "boundary_decimal_fixed",
+])
+
+
+def boundary_decimal_fixed(value: Any, bits: int, mode: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("boundary expects int coefficient")
+    low = -(1 << (bits - 1))
+    high = (1 << (bits - 1)) - 1
+    if mode == "trap":
+        if not (low <= value <= high):
+            raise ValueError("invalid Decimal")
+        return value
+    mask = (1 << bits) - 1
+    wrapped = value & mask
+    if wrapped >= (1 << (bits - 1)):
+        wrapped -= 1 << bits
+    return wrapped

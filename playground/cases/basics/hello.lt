@@ -1,5 +1,5 @@
 hello :: package {
-  export api greeting :: (name: Str) -> Str {
+  export api greeting :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 

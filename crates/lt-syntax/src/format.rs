@@ -675,7 +675,13 @@ impl Formatter<'_> {
             out.push_str("export ");
         }
         if decl.is_api {
-            out.push_str("api ");
+            out.push_str("api");
+            if let Some(mode) = decl.boundary {
+                out.push('(');
+                out.push_str(mode.name());
+                out.push(')');
+            }
+            out.push(' ');
         }
         out.push_str(&decl.name);
         out.push_str(&generics_text(&decl.generics));
@@ -904,20 +910,20 @@ impl Formatter<'_> {
             Expr::Dict { entries, .. } => self.dict_text(entries, indent),
             Expr::Index { base, index, .. } => format!(
                 "{}[{}]",
-                self.expr_with_min(base, indent, 8),
+                self.expr_with_min(base, indent, 13),
                 self.expr(index, indent)
             ),
             Expr::Call { callee, args, .. } => self.call_text(callee, args, indent),
             Expr::Field { base, name, .. } => {
-                format!("{}.{}", self.expr_with_min(base, indent, 8), name)
+                format!("{}.{}", self.expr_with_min(base, indent, 13), name)
             }
-            Expr::Try { value, .. } => format!("{}?", self.expr_with_min(value, indent, 8)),
+            Expr::Try { value, .. } => format!("{}?", self.expr_with_min(value, indent, 13)),
             Expr::Template { parts, exprs, .. } => self.template_text(parts, exprs, indent),
             Expr::TaggedTemplate {
                 tag, parts, exprs, ..
             } => format!(
                 "{}{}",
-                self.expr_with_min(tag, indent, 8),
+                self.expr_with_min(tag, indent, 13),
                 self.template_text(parts, exprs, indent)
             ),
             Expr::Jsx(element) => self.jsx_text(element, indent),
@@ -1005,10 +1011,14 @@ impl Formatter<'_> {
                 let prec = match op {
                     BinOp::Or => 1,
                     BinOp::And => 2,
-                    BinOp::Eq | BinOp::Ne => 3,
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
-                    BinOp::Add | BinOp::Sub => 5,
-                    BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+                    BinOp::BitOr => 3,
+                    BinOp::BitXor => 4,
+                    BinOp::BitAnd => 5,
+                    BinOp::Eq | BinOp::Ne => 6,
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 7,
+                    BinOp::Shl | BinOp::Shr => 8,
+                    BinOp::Add | BinOp::Sub => 9,
+                    BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
                 };
                 format!(
                     "{} {} {}",
@@ -1018,8 +1028,9 @@ impl Formatter<'_> {
                 )
             }
             Expr::Unary { op, value, .. } => match op {
-                UnOp::Not => format!("!{}", self.expr_with_min(value, indent, 7)),
-                UnOp::Neg => format!("-{}", self.expr_with_min(value, indent, 7)),
+                UnOp::Not => format!("!{}", self.expr_with_min(value, indent, 11)),
+                UnOp::Neg => format!("-{}", self.expr_with_min(value, indent, 11)),
+                UnOp::BitNot => format!("~{}", self.expr_with_min(value, indent, 11)),
             },
         }
     }
@@ -1077,7 +1088,7 @@ impl Formatter<'_> {
     }
 
     fn call_text(&self, callee: &Expr, args: &Args, indent: usize) -> String {
-        let head = self.expr_with_min(callee, indent, 8);
+        let head = self.expr_with_min(callee, indent, 13);
         let (rendered, starts): (Vec<String>, Vec<usize>) = match args {
             Args::Empty => (Vec::new(), Vec::new()),
             Args::Positional(items) => (
@@ -1211,7 +1222,11 @@ fn type_text(ty: &Type) -> String {
         format!("({})", args.join(", "))
     } else {
         let mut out = ty.path.join(".");
-        if !ty.args.is_empty() {
+        if !ty.decimal_args.is_empty() {
+            out.push('<');
+            out.push_str(&ty.decimal_args.join(", "));
+            out.push('>');
+        } else if !ty.args.is_empty() {
             let args: Vec<String> = ty.args.iter().map(type_text).collect();
             out.push('<');
             out.push_str(&args.join(", "));
@@ -1239,15 +1254,18 @@ fn precedence(expr: &Expr) -> u8 {
         Expr::Binary { op, .. } => match op {
             BinOp::Or => 1,
             BinOp::And => 2,
-            BinOp::Eq | BinOp::Ne => 3,
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 4,
-            BinOp::Add | BinOp::Sub => 5,
-            BinOp::Mul | BinOp::Div | BinOp::Rem => 6,
+            BinOp::BitOr => 3,
+            BinOp::BitXor => 4,
+            BinOp::BitAnd => 5,
+            BinOp::Eq | BinOp::Ne => 6,
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => 7,
+            BinOp::Shl | BinOp::Shr => 8,
+            BinOp::Add | BinOp::Sub => 9,
+            BinOp::Mul | BinOp::Div | BinOp::Rem => 10,
         },
-        Expr::Unary { .. } => 7,
-        Expr::Int { .. } | Expr::Decimal { .. } => 8,
+        Expr::Unary { .. } => 11,
         Expr::If { .. } | Expr::Match { .. } | Expr::Lambda { .. } => 0,
-        _ => 8,
+        _ => 13,
     }
 }
 
@@ -1266,6 +1284,11 @@ fn binop_symbol(op: BinOp) -> &'static str {
         BinOp::Ge => ">=",
         BinOp::And => "&&",
         BinOp::Or => "||",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
     }
 }
 

@@ -2,8 +2,8 @@
 // struct payload read from an enum variant.
 payload_patterns :: package {
   export Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   export Shape :: enum {
@@ -27,7 +27,7 @@ payload_patterns :: package {
 
   export HolderWithCount :: struct {
     kind: Kind
-    n: Int
+    n: I64
   }
 
   export Flags :: struct {
@@ -35,14 +35,14 @@ payload_patterns :: package {
     right: Kind
   }
 
-  export counted :: (h: HolderWithCount) -> Result<Int, NumError> {
+  export counted :: (h: HolderWithCount) -> Result<I64, NumError> {
     match h {
       HolderWithCount { kind: Kind.K1, n } => Ok(n)
       HolderWithCount { kind: Kind.K2, n } => n + 10
     }
   }
 
-  export flags_of :: (f: Flags) -> Int {
+  export flags_of :: (f: Flags) -> I64 {
     match f {
       Flags { left: Kind.K1, right: Kind.K2 } => 1
       Flags { left: Kind.K2, right: Kind.K1 } => 2
@@ -50,28 +50,28 @@ payload_patterns :: package {
     }
   }
 
-  export kind_of :: (h: Holder) -> Int {
+  export kind_of :: (h: Holder) -> I64 {
     match h {
       Holder { kind: Kind.K1 } => 1
       Holder { kind: Kind.K2 } => 2
     }
   }
 
-  export hue :: (c: Color) -> Int {
+  export hue :: (c: Color) -> I64 {
     match c {
       Red => 1
       other => 2
     }
   }
 
-  export point_x :: (s: Shape) -> Int {
+  export point_x :: (s: Shape) -> I64 {
     match s {
       At(Point { x }) => x
       Nowhere => 0
     }
   }
 
-  export wildcard :: (c: Color) -> Int {
+  export wildcard :: (c: Color) -> I64 {
     match c {
       Red => 1
       _ => 2

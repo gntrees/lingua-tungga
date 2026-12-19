@@ -1,5 +1,5 @@
 if_else :: package {
-  export api label :: (count: Int) -> Str {
+  export api label :: (count: I64) -> Utf8 {
     if count == 0 {
       "none"
     } else if count == 1 {

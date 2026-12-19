@@ -33,11 +33,216 @@ impl fmt::Display for TypeName {
     }
 }
 
+/// `api` parameter boundary conversion mode (`convert` default or `trap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BoundaryMode {
+    #[default]
+    Convert,
+    Trap,
+}
+
+impl BoundaryMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "convert" => Some(BoundaryMode::Convert),
+            "trap" => Some(BoundaryMode::Trap),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BoundaryMode::Convert => "convert",
+            BoundaryMode::Trap => "trap",
+        }
+    }
+}
+
+/// A parsed `Bytes` endian helper method: `(is_get, bits, signed, little)`.
+pub fn parse_endian_helper(name: &str) -> Option<(bool, u16, bool, bool)> {
+    let (is_get, rest) = if let Some(rest) = name.strip_prefix("get_") {
+        (true, rest)
+    } else if let Some(rest) = name.strip_prefix("put_") {
+        (false, rest)
+    } else {
+        return None;
+    };
+    let (kind, bits, suffix) = match rest.as_bytes() {
+        [kind, b'8', tail @ ..] => (*kind, 8u16, tail),
+        [kind, b'1', b'6', tail @ ..] => (*kind, 16, tail),
+        [kind, b'3', b'2', tail @ ..] => (*kind, 32, tail),
+        [kind, b'6', b'4', tail @ ..] => (*kind, 64, tail),
+        [kind, b'1', b'2', b'8', tail @ ..] => (*kind, 128, tail),
+        _ => return None,
+    };
+    let signed = match kind {
+        b'i' => true,
+        b'u' => false,
+        _ => return None,
+    };
+    let suffix = std::str::from_utf8(suffix).ok()?;
+    let little = match suffix {
+        "" if bits == 8 => true,
+        "_le" => true,
+        "_be" => false,
+        _ => return None,
+    };
+    Some((is_get, bits, signed, little))
+}
+
+/// The fixed integer type for a width/signed pair.
+pub fn fixed_int_for(bits: u16, signed: bool) -> Option<FixedInt> {
+    Some(match (bits, signed) {
+        (8, false) => FixedInt::U8,
+        (16, false) => FixedInt::U16,
+        (32, false) => FixedInt::U32,
+        (64, false) => FixedInt::U64,
+        (128, false) => FixedInt::U128,
+        (8, true) => FixedInt::I8,
+        (16, true) => FixedInt::I16,
+        (32, true) => FixedInt::I32,
+        (64, true) => FixedInt::I64,
+        (128, true) => FixedInt::I128,
+        _ => return None,
+    })
+}
+
 /// A parsed Decimal literal: coefficient and explicit fractional scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecimalLit {
     pub coef: i128,
     pub scale: u8,
+}
+
+/// Coefficient width allowed by fixed-scale `Decimal<S, W>`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum DecimalWidth {
+    I64,
+    I128,
+}
+
+impl DecimalWidth {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "I64" => DecimalWidth::I64,
+            "I128" => DecimalWidth::I128,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            DecimalWidth::I64 => "I64",
+            DecimalWidth::I128 => "I128",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            DecimalWidth::I64 => 64,
+            DecimalWidth::I128 => 128,
+        }
+    }
+
+    pub fn min(self) -> i128 {
+        match self {
+            DecimalWidth::I64 => i64::MIN as i128,
+            DecimalWidth::I128 => i128::MIN,
+        }
+    }
+
+    pub fn max(self) -> i128 {
+        match self {
+            DecimalWidth::I64 => i64::MAX as i128,
+            DecimalWidth::I128 => i128::MAX,
+        }
+    }
+
+    pub fn fits(self, value: i128) -> bool {
+        value >= self.min() && value <= self.max()
+    }
+}
+
+/// Parse a decimal literal for an explicit fixed-scale target.
+pub fn parse_decimal_literal_for(
+    raw: &str,
+    negative: bool,
+    scale: u8,
+    width: DecimalWidth,
+) -> Result<DecimalLit, String> {
+    if scale > 28 {
+        return Err("Decimal scale must be in 0..=28".to_string());
+    }
+    let clean = raw.replace('_', "");
+    let (int_part, frac_part) = clean
+        .split_once('.')
+        .ok_or_else(|| "decimal literal needs a decimal point".to_string())?;
+    if int_part.is_empty() || frac_part.is_empty() {
+        return Err("decimal literal needs digits on both sides of `.`".to_string());
+    }
+    if int_part.len() + frac_part.len() > 200 {
+        return Err(format!(
+            "decimal literal does not fit in `Decimal<{scale}, {}>`",
+            width.name()
+        ));
+    }
+    let mut digits_int = int_part.trim_start_matches('0').to_string();
+    if digits_int.is_empty() {
+        digits_int.push('0');
+    }
+    let target = scale as usize;
+    let frac = if frac_part.len() > target {
+        if frac_part[target..].bytes().any(|b| b != b'0') {
+            return Err(format!(
+                "decimal literal has a non-zero digit beyond scale {scale}"
+            ));
+        }
+        &frac_part[..target]
+    } else {
+        frac_part
+    };
+    let mut digits = String::with_capacity(digits_int.len() + target);
+    digits.push_str(&digits_int);
+    digits.push_str(frac);
+    for _ in frac.len()..target {
+        digits.push('0');
+    }
+    let trimmed = digits.trim_start_matches('0');
+    let magnitude = if trimmed.is_empty() {
+        0u128
+    } else {
+        trimmed.parse::<u128>().map_err(|_| {
+            format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            )
+        })?
+    };
+    let min_mag = width.min().unsigned_abs();
+    let max_mag = width.max() as u128;
+    let coef = if negative {
+        if magnitude > min_mag {
+            return Err(format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            ));
+        }
+        if magnitude == min_mag {
+            width.min()
+        } else {
+            -(magnitude as i128)
+        }
+    } else {
+        if magnitude > max_mag {
+            return Err(format!(
+                "decimal literal does not fit in `Decimal<{scale}, {}>`",
+                width.name()
+            ));
+        }
+        magnitude as i128
+    };
+    let _ = &mut digits_int;
+    Ok(DecimalLit { coef, scale })
 }
 
 /// Parse a source decimal literal (`digits.digits`, `_` allowed inside digit
@@ -95,12 +300,219 @@ pub fn parse_signed_decimal_literal(raw: &str, negative: bool) -> Result<Decimal
     })
 }
 
+/// Public fixed-width integer types. Values are two's-complement bit patterns
+/// of exactly `bits` bits; signedness controls comparison, shifts and checked
+/// bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FixedInt {
+    U8,
+    U16,
+    U32,
+    U64,
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    U128,
+}
+
+impl FixedInt {
+    pub const ALL: [FixedInt; 10] = [
+        FixedInt::U8,
+        FixedInt::U16,
+        FixedInt::U32,
+        FixedInt::U64,
+        FixedInt::I8,
+        FixedInt::I16,
+        FixedInt::I32,
+        FixedInt::I64,
+        FixedInt::I128,
+        FixedInt::U128,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "U8" => FixedInt::U8,
+            "U16" => FixedInt::U16,
+            "U32" => FixedInt::U32,
+            "U64" => FixedInt::U64,
+            "I8" => FixedInt::I8,
+            "I16" => FixedInt::I16,
+            "I32" => FixedInt::I32,
+            "I64" => FixedInt::I64,
+            "I128" => FixedInt::I128,
+            "U128" => FixedInt::U128,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FixedInt::U8 => "U8",
+            FixedInt::U16 => "U16",
+            FixedInt::U32 => "U32",
+            FixedInt::U64 => "U64",
+            FixedInt::I8 => "I8",
+            FixedInt::I16 => "I16",
+            FixedInt::I32 => "I32",
+            FixedInt::I64 => "I64",
+            FixedInt::I128 => "I128",
+            FixedInt::U128 => "U128",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            FixedInt::U8 | FixedInt::I8 => 8,
+            FixedInt::U16 | FixedInt::I16 => 16,
+            FixedInt::U32 | FixedInt::I32 => 32,
+            FixedInt::U64 | FixedInt::I64 => 64,
+            FixedInt::I128 | FixedInt::U128 => 128,
+        }
+    }
+
+    pub fn signed(self) -> bool {
+        matches!(
+            self,
+            FixedInt::I8 | FixedInt::I16 | FixedInt::I32 | FixedInt::I64 | FixedInt::I128
+        )
+    }
+
+    pub fn mask(self) -> u128 {
+        if self.bits() == 128 {
+            u128::MAX
+        } else {
+            (1u128 << self.bits()) - 1
+        }
+    }
+
+    /// Validate and encode a source integer literal as its width-bit pattern.
+    pub fn parse_literal(self, raw: &str, negative: bool) -> Result<u128, String> {
+        let clean = raw.replace('_', "");
+        if clean.is_empty() {
+            return Err(format!("invalid integer literal for `{}`", self.name()));
+        }
+        let magnitude = clean.parse::<u128>().map_err(|_| {
+            format!(
+                "integer literal does not fit in `{}` ({} bits)",
+                self.name(),
+                self.bits()
+            )
+        })?;
+        if negative {
+            if !self.signed() {
+                return Err(format!(
+                    "negative integer literal does not fit in `{}`",
+                    self.name()
+                ));
+            }
+            let limit = 1u128 << (self.bits() - 1);
+            if magnitude > limit {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+            Ok((0u128.wrapping_sub(magnitude)) & self.mask())
+        } else {
+            let max = if self.signed() {
+                (1u128 << (self.bits() - 1)) - 1
+            } else {
+                self.mask()
+            };
+            if magnitude > max {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+            Ok(magnitude & self.mask())
+        }
+    }
+
+    /// Decode a width-bit pattern as the mathematical signed value when signed.
+    pub fn to_i128(self, bits: u128) -> i128 {
+        let bits = bits & self.mask();
+        if !self.signed() || self.bits() == 128 {
+            return bits as i128;
+        }
+        let sign = 1u128 << (self.bits() - 1);
+        if bits & sign != 0 {
+            (bits as i128) - (1i128 << self.bits())
+        } else {
+            bits as i128
+        }
+    }
+}
+
+/// Built-in encoded text types. `Str` is the legacy NUL-free string and is
+/// kept separately until the final migration phase.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum TextType {
+    Ascii,
+    Utf8,
+    Utf16,
+    Utf32,
+}
+
+impl TextType {
+    pub const ALL: [TextType; 4] = [
+        TextType::Ascii,
+        TextType::Utf8,
+        TextType::Utf16,
+        TextType::Utf32,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "Ascii" => TextType::Ascii,
+            "Utf8" => TextType::Utf8,
+            "Utf16" => TextType::Utf16,
+            "Utf32" => TextType::Utf32,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            TextType::Ascii => "Ascii",
+            TextType::Utf8 => "Utf8",
+            TextType::Utf16 => "Utf16",
+            TextType::Utf32 => "Utf32",
+        }
+    }
+
+    /// The type of one unit when indexed or iterated.
+    pub fn unit_ty(self) -> Ty {
+        match self {
+            TextType::Ascii => Ty::Fixed(FixedInt::U8),
+            TextType::Utf8 => Ty::Fixed(FixedInt::U32),
+            TextType::Utf16 => Ty::Fixed(FixedInt::U16),
+            TextType::Utf32 => Ty::Fixed(FixedInt::U32),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    Fixed(FixedInt),
+    /// Legacy dynamic `Decimal` kept temporarily for unmigrated tests.
     Decimal,
+    /// Fixed-scale `Decimal<S, W>`; coefficient width and scale are in the type.
+    DecimalFixed {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    /// Validated nominal JSON number preserving its exact lexeme.
+    JsonNumber,
     Bool,
     Str,
+    /// Encoded immutable text value (`Ascii`/`Utf8`/`Utf16`/`Utf32`).
+    Text(TextType),
     /// Immutable byte sequence (no NUL / UTF-8 invariant).
     Bytes,
     Unit,
@@ -171,15 +583,34 @@ impl Ty {
     pub fn is_var(&self) -> bool {
         matches!(self, Ty::Var(_))
     }
+
+    pub fn text(kind: TextType) -> Ty {
+        Ty::Text(kind)
+    }
+
+    pub fn decimal_fixed(scale: u8, width: DecimalWidth) -> Ty {
+        Ty::DecimalFixed { scale, width }
+    }
+
+    pub fn as_text(&self) -> Option<TextType> {
+        match self {
+            Ty::Text(kind) => Some(*kind),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => f.write_str("Int"),
+            Ty::Fixed(kind) => f.write_str(kind.name()),
             Ty::Decimal => f.write_str("Decimal"),
+            Ty::DecimalFixed { scale, width } => write!(f, "Decimal<{scale}, {}>", width.name()),
+            Ty::JsonNumber => f.write_str("JsonNumber"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),
+            Ty::Text(kind) => f.write_str(kind.name()),
             Ty::Bytes => f.write_str("Bytes"),
             Ty::Unit => f.write_str("Unit"),
             Ty::List(inner) => write!(f, "List<{inner}>"),

@@ -63,7 +63,7 @@ fn messages(output: &lt_hir::CheckOutput) -> Vec<String> {
         .collect()
 }
 
-const USER: &str = "user :: package {\n  export User :: struct { name: Str }\n}\n";
+const USER: &str = "user :: package {\n  export User :: struct { name: Utf8 }\n}\n";
 
 #[test]
 fn dependency_imports_resolve_relative_to_their_root() {
@@ -76,7 +76,7 @@ fn dependency_imports_resolve_relative_to_their_root() {
             ("acme/user.lt", USER),
             (
                 "acme/helper.lt",
-                "helper :: package {\n  export twice :: (x: Int) -> Result<Int, NumError> { x * 2 }\n}\n",
+                "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
             ),
         ],
         FakeDependencies::new(".").edge(".", "acme", "acme"),
@@ -141,7 +141,7 @@ fn unused_import_is_an_error() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> Int { 1 }\n}\n",
+                "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
             ),
             ("acme/user.lt", USER),
         ],
@@ -162,7 +162,7 @@ fn external_import_needs_a_manifest() {
     let output = check(
         &[(
             "app.lt",
-            "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> Int { 1 }\n}\n",
+            "app :: package {\n  user :: import from \"acme\"\n  export f :: () -> I64 { 1 }\n}\n",
         )],
         FakeDependencies::new("."),
         "app.lt",
@@ -182,15 +182,15 @@ fn a_direct_dependency_promotes_its_key_even_when_reached_transitively_first() {
         &[
             (
                 "app.lt",
-                "app :: package {\n  a :: import from \"a\"\n  bee :: import from \"bee\"\n  export f :: () -> Result<Int, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
+                "app :: package {\n  a :: import from \"a\"\n  bee :: import from \"bee\"\n  export f :: () -> Result<I64, NumError> {\n    a.value() + bee.value()\n  }\n}\n",
             ),
             (
                 "a/a.lt",
-                "a :: package {\n  bee :: import from \"bee\"\n  export value :: () -> Int { bee.value() }\n}\n",
+                "a :: package {\n  bee :: import from \"bee\"\n  export value :: () -> I64 { bee.value() }\n}\n",
             ),
             (
                 "bee/bee.lt",
-                "bee :: package {\n  export value :: () -> Int { 1 }\n}\n",
+                "bee :: package {\n  export value :: () -> I64 { 1 }\n}\n",
             ),
         ],
         FakeDependencies::new(".")

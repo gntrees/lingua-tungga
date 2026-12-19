@@ -4,8 +4,8 @@ audit_2026_12_rust_closures :: package {
   // mutation must not leak out. The Rust emitter used to emit a plain
   // assignment inside a `Box<dyn Fn>` closure, which does not compile.
 
-  export snapshot_write :: () -> List<Int> {
-    total := 1
+  export snapshot_write :: () -> List<I64> {
+    total: I64 := 1
     inc :: () => {
       total = result.unwrap_or(total + 1, total)
       total
@@ -14,8 +14,8 @@ audit_2026_12_rust_closures :: package {
     [inc(), inc()]
   }
 
-  export snapshot_write_nested :: () -> List<Int> {
-    total := 1
+  export snapshot_write_nested :: () -> List<I64> {
+    total: I64 := 1
     outer :: () => {
       inner :: () => {
         total = result.unwrap_or(total + 1, total)

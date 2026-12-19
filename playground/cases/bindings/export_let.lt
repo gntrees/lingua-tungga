@@ -1,13 +1,13 @@
 export_let :: package {
-  GREETING: Str :: "hello"
+  GREETING: Utf8 :: "hello"
 
-  SIZES: List<Int> :: [1, 2, 3]
+  SIZES: List<I64> :: [1, 2, 3]
 
-  export api greeting_text :: () -> Str {
+  export api greeting_text :: () -> Utf8 {
     GREETING
   }
 
-  export api size_count :: () -> Int {
+  export api size_count :: () -> U64 {
     SIZES.len()
   }
 

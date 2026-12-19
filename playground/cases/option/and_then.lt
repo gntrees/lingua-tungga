@@ -1,5 +1,5 @@
 and_then :: package {
-  export api positive :: (x: Int) -> Option<Int> {
+  export api positive :: (x: I64) -> Option<I64> {
     if x > 0 {
       Some(x)
     } else {
@@ -7,7 +7,7 @@ and_then :: package {
     }
   }
 
-  export api chain :: (x: Int) -> Option<Int> {
+  export api chain :: (x: I64) -> Option<I64> {
     positive(x).and_then((n) =>
       match n + 1 {
         Ok(next) => positive(next)

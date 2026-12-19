@@ -321,13 +321,13 @@ fn jsx_text_child_and_nesting() {
 #[test]
 fn generic_arguments_are_not_jsx() {
     assert_eq!(
-        kinds("x: List<Int> :: y"),
+        kinds("x: List<I64> :: y"),
         vec![
             TokenKind::Ident("x".into()),
             TokenKind::Colon,
             TokenKind::Ident("List".into()),
             TokenKind::Lt,
-            TokenKind::Ident("Int".into()),
+            TokenKind::Ident("I64".into()),
             TokenKind::Gt,
             TokenKind::ColonColon,
             TokenKind::Ident("y".into()),
@@ -457,10 +457,10 @@ fn error_unexpected_character() {
 }
 
 #[test]
-fn error_single_ampersand() {
-    let (_, errors) = tokenize("a & b");
-    assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(errors[0].message.contains("expected `&&`"));
+fn single_ampersand_is_bitwise_and() {
+    let (tokens, errors) = tokenize("a & b");
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(tokens.iter().any(|token| token.kind == TokenKind::Amp));
 }
 
 #[test]
@@ -491,7 +491,7 @@ fn jsx_starts_where_an_expression_starts() {
 
 #[test]
 fn a_comparison_stays_a_comparison_on_the_same_line() {
-    for src in ["a < b", "a<b", "List<Int>"] {
+    for src in ["a < b", "a<b", "List<I64>"] {
         let ks = kinds(src);
         assert!(
             !ks.contains(&TokenKind::JsxTagOpen),
@@ -501,13 +501,12 @@ fn a_comparison_stays_a_comparison_on_the_same_line() {
 }
 
 #[test]
-fn nul_is_not_allowed_in_str_literals() {
-    for src in ["\"\\u{0}\"", "`\\u{0}`"] {
-        let (_, errors) = tokenize(src);
-        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
-        assert!(
-            errors[0].message.contains("NUL (U+0000) is not allowed"),
-            "{src}: {errors:#?}"
-        );
-    }
+fn nul_is_allowed_in_string_and_template_literals() {
+    let (tokens, errors) = tokenize("\"\\u{0}\"");
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(tokens
+        .iter()
+        .any(|token| token.kind == TokenKind::Str("\0".to_string())));
+    let (_, template_errors) = tokenize("`\\u{0}`");
+    assert!(template_errors.is_empty(), "{template_errors:#?}");
 }

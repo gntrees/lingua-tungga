@@ -1,35 +1,35 @@
 fixed_array :: package {
   export api Point :: struct {
-    coords: Int[2]
+    coords: I64[2]
   }
 
-  export api total :: (p: Point) -> Result<Int, NumError> {
+  export api total :: (p: Point) -> Result<I64, NumError> {
     first :: option.unwrap_or(p.coords[0], 0)
     second :: option.unwrap_or(p.coords[1], 0)
     first + second
   }
 
-  export api coord_count :: (p: Point) -> Int {
+  export api coord_count :: (p: Point) -> U64 {
     p.coords.len()
   }
 
-  export api point_text :: (p: Point) -> Str {
+  export api point_text :: (p: Point) -> Utf8 {
     `${p}`
   }
 
-  export api get :: (xs: Int[3], i: Int) -> Option<Int> {
+  export api get :: (xs: I64[3], i: U64) -> Option<I64> {
     xs[i]
   }
 
-  export api corner :: (values: Int[2][2]) -> Option<Int> {
+  export api corner :: (values: I64[2][2]) -> Option<I64> {
     match values[1] {
       Some(row) => row[0]
       None => None
     }
   }
 
-  export api grid_text :: () -> Str {
-    grid: Int[2][2] :: [[1, 2], [3, 4]]
+  export api grid_text :: () -> Utf8 {
+    grid: I64[2][2] :: [[1, 2], [3, 4]]
     `${grid}`
   }
 

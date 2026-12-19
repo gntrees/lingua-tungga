@@ -5,7 +5,7 @@ exhaustive :: package {
     Blue
   }
 
-  export api label :: (color: Color) -> Str {
+  export api label :: (color: Color) -> Utf8 {
     match color {
       Color.Red => "red"
       Color.Green => "green"

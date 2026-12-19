@@ -1,4 +1,4 @@
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 
 impl<T: LtValidate> LtValidate for Option<T> {
     fn lt_validate(&self) {
@@ -15,4 +15,8 @@ impl<T: LtDisp> LtDisp for Option<T> {
             Some(value) => format!("Some({})", value.lt_disp()),
         }
     }
+}
+
+impl<T: LtBoundary> LtBoundary for Option<T> {
+    fn lt_boundary(self) -> Self { self.map(LtBoundary::lt_boundary) }
 }

@@ -2,12 +2,12 @@ reexport_case :: package {
   facade { Price } :: import
   money :: import
 
-  export api describe :: (amount: Int) -> Str {
+  export api describe :: (amount: I64) -> Utf8 {
     price: Price :: Price(amount: amount)
     money.label(price)
   }
 
-  export api doubled :: (amount: Int) -> Str {
+  export api doubled :: (amount: I64) -> Utf8 {
     scaled :: match amount * 2 {
       Ok(value) => value
       Err(_) => amount

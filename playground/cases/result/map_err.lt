@@ -1,9 +1,9 @@
 map_err :: package {
-  export api bumped :: (value: Result<Int, Str>) -> Result<Int, Str> {
+  export api bumped :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.map((x) => result.unwrap_or(x + 1, x))
   }
 
-  export api annotated :: (value: Result<Int, Str>) -> Result<Int, Str> {
+  export api annotated :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.map_err((message) => `oops: ${message}`)
   }
 

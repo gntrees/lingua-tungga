@@ -22,6 +22,6 @@ lt_list lt_list_reverse(lt_list list);
 lt_list lt_list_concat(lt_list a, lt_list b);
 bool lt_list_eq(lt_list a, lt_list b, size_t elem_size,
                 bool (*eq)(const void *, const void *));
-lt_str lt_list_disp(lt_list *list, lt_str (*disp)(const void *));
+lt_utf8 lt_list_disp(lt_list *list, lt_utf8 (*disp)(const void *));
 
 #endif

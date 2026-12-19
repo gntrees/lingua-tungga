@@ -1,7 +1,7 @@
 missing_field :: package {
   export Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   export f :: () -> Point {

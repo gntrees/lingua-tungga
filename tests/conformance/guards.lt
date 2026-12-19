@@ -1,18 +1,18 @@
 guards_case :: package {
   export E :: enum {
-    A(Int)
-    B(Int)
+    A(I64)
+    B(I64)
     C
   }
 
-  export pick :: (e: E) -> Int {
+  export pick :: (e: E) -> I64 {
     match e {
       E.A(n) | E.B(n) => n
       E.C => 0
     }
   }
 
-  export positive :: (o: Option<Int>) -> Result<Int, NumError> {
+  export positive :: (o: Option<I64>) -> Result<I64, NumError> {
     match o {
       Some(n) if n > 0 => Ok(n)
       Some(n) => 0 - n
@@ -26,9 +26,9 @@ guards_case :: package {
     expect.eq(pick(E.C), 0)
   }
 
-  guard_lambda_snapshot :: (k: Int, e: E) -> Result<Int, NumError> {
+  guard_lambda_snapshot :: (k: I64, e: E) -> Result<I64, NumError> {
     match e {
-      E.A(n) if result.unwrap_or(((_x: Int) => k + 1)(0), 0) == result.unwrap_or(k + 1, 0) => Ok(n)
+      E.A(n) if result.unwrap_or(((_x: I64) => k + 1)(0), 0) == result.unwrap_or(k + 1, 0) => Ok(n)
       E.A(n) => 0 - n
       E.B(n) => Ok(n)
       E.C => Ok(0)

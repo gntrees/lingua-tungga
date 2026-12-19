@@ -4,10 +4,10 @@ Every target receives the same typed IR and emits an ordinary library. The build
 
 | Target | Module | Runtime |
 |---|---|---|
-| TypeScript | `out/ts/src/<package>.ts` | `out/ts/_lingua_rt/{core,num,decimal,option,result,str,bytes,list,set,map,dict,json,ord,expect}.ts` + `index.ts` |
-| Python | `out/py/gen/<package>.py` | `out/py/lt_runtime/{core,num,decimal,display,option,result,list,set,map,dict,str,bytes,json,ord,expect}.py` + `__init__.py` |
-| Go | `out/go/gen/<package>/<package>.go` | `out/go/lt/{core,num_error,decimal,option,result,list,set,map,dict,str,bytes,json,expect}.go` |
-| C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` + `lt_{core,int,list,str,display,map,dict,set,expect}.h`, plus `lt_bytes.{h,c}`/`lt_decimal.{h,c}` when used |
+| TypeScript | `out/ts/src/<package>.ts` | `out/ts/_lingua_rt/{core,num,decimal,option,result,utf8,bytes,list,set,map,dict,json,ord,expect}.ts` + `index.ts` |
+| Python | `out/py/gen/<package>.py` | `out/py/lt_runtime/{core,num,decimal,display,option,result,list,set,map,dict,utf8,bytes,json,ord,expect}.py` + `__init__.py` |
+| Go | `out/go/gen/<package>/<package>.go` | `out/go/lt/{core,num_error,decimal,option,result,list,set,map,dict,utf8,bytes,json,expect}.go` |
+| C | `out/c/lt_api.h` (types and declarations) + `out/c/lt_gen.c` | `out/c/lt_runtime.{h,c}` + `lt_{core,int,list,utf8,display,map,dict,set,expect}.h`, plus `lt_bytes.{h,c}`, `lt_decimal.{h,c}`, and `lt_json_number.{h,c}` when used |
 | Rust | `out/rs/src/lib.rs` + `out/rs/Cargo.toml` | inline `lt::*` domain modules in `src/lib.rs` |
 
 The package name, not the file name, determines the module. A file may declare one or more packages. For TypeScript, Python, and Go, external dependency packages are emitted under `_deps/<key>/`; C and Rust use their unified output. Dependency packages do not expose their tests.
@@ -16,25 +16,43 @@ The package name, not the file name, determines the module. A file may declare o
 
 | LT | TypeScript | Python | Go | C | Rust |
 |---|---|---|---|---|---|
-| `Int` | `bigint` + checked i64 helpers | `int` + 64-bit range checks | `int64` | `int64_t` + checked helpers | `i64` + checked helpers |
-| `Decimal` | `lt.Decimal` | `_lt.Decimal` | `lt.Decimal` | `lt_decimal` | `crate::lt::Decimal` |
-| `Str` | `string` | `str` | `string` | `const char *` (UTF-8, NUL-terminated) | `String` |
-| `Bytes` | `Uint8Array` | `bytes` | `[]byte` | `lt_bytes` (`lt_bytes.h`) | `Vec<u8>` |
+| `U8`/`U16`/`U32` | `number` + mask helper | `int` + mask | `uint8`/`uint16`/`uint32` | `uint8_t`/`uint16_t`/`uint32_t` + helper | `u8`/`u16`/`u32` |
+| `U64` | `bigint` + `asUintN(64)` | `int` + mask 64 | `uint64` | `uint64_t` + helper | `u64` |
+| `I8`/`I16`/`I32` | `number` + sign helper | `int` + sign helper | `int8`/`int16`/`int32` | `int8_t`/`int16_t`/`int32_t` + helper | `i8`/`i16`/`i32` |
+| `I64` | `bigint` + `asIntN(64)` | `int` + mask 64 | `int64` | `int64_t` + helper | `i64` |
+| `I128` | `bigint` + `asIntN(128)` | `int` + mask/sign 128 | multi-limb `lt.I128` | multi-limb `lt_i128` | `i128` |
+| `U128` | `bigint` + `asUintN(128)` | `int` + mask 128 | multi-limb `lt.U128` | multi-limb `lt_u128` | `u128` |
+| `Decimal<S,W>` | `bigint` native | `int` native | named `int64`/128 type | named `int64`/128 struct | `Decimal<S,W>` newtype |
+| `JsonNumber` | branded `string` | `NewType(str)` | `type JsonNumber string` | `lt_json_number {ptr,len}` | newtype |
+| `Ascii` | `string` native in `api` | `str` native in `api` | `type Ascii string` | `lt_ascii {ptr,len}` | newtype |
+| `Utf8` | `string` native in `api` | `str` native in `api` | `type Utf8 string` | `lt_utf8 {ptr,len}` | newtype |
+| `Utf16` | `string` (UTF-16 code units) | `lt.Utf16` wrapper | `type Utf16 []uint16` | `lt_utf16 {ptr,len}` | `Utf16(Vec<u16>)` |
+| `Utf32` | `string` native | `str` native | `type Utf32 []rune` | `lt_utf32 {ptr,len}` | `Utf32(Vec<char>)` |
+| `Bytes` | `Uint8Array` | `bytes` | `[]byte` | `lt_bytes {ptr,len}` | `Bytes(Vec<u8>)` |
 | `Bool` | `boolean` | `bool` | `bool` | `bool` | `bool` |
+| `Unit` | `void` | `None` | `struct{}` | `void` | `()` |
 | `List<T>` | `readonly T[]` | `list[T]` | `[]T` | `lt_list` | `Vec<T>` |
 | `Map<K,V>` | `Map<K,V>` (primitive keys) / `lt.LMap` fallback | `dict[K,V]` (primitive hashable keys) / `_lt.LMap` fallback | `map[K]V` (primitive comparable keys) / `lt.Map` fallback | `lt_map` | `BTreeMap<K,V>` |
-| `Dict<V>` | `Map<string,V>` | `dict[str,V]` | `lt.Dict[V]` | `lt_dict` | `LtDict<V>` |
+| `Dict<V>` | `Map<string,V>` (`Utf8` keys) | `dict[str,V]` (`Utf8` keys) | `lt.Dict[V]` | `lt_dict` | `lt::Dict<V>` |
 | `Set<T>` | `Set<T>` (primitive elements) / `lt.LSet` fallback | `set[T]` (primitive hashable elements) / `_lt.LSet` fallback | `map[T]struct{}` (primitive comparable elements) / `lt.Set` fallback | `lt_set` | `BTreeSet<T>` |
-| `Option<T>` | tagged union | `Opt` | `Variant` | tagged struct* | `Option<T>` / tagged struct* |
-| `Result<T,E>` | tagged union | `Res` | `Variant` | tagged struct | `Result<T,E>` / tagged struct |
+| `T[N]` | `readonly [T, ...]` tuple | `tuple[T, ...]` | `[N]T` | wrapper `{ T v[N]; }` | `[T; N]` |
+| `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Variant` / `lt.Opt[T]` | tagged struct; handle nullable | `Option<T>` / tagged struct* |
+| `Result<T,E>` | `lt.Res<T,E>` | `lt.Res[T,E]` | `lt.Variant` / `lt.Res[T,E]` | tagged struct | `Result<T,E>` / tagged struct |
 | `struct` | readonly class | frozen dataclass | struct + constructor | plain struct | struct + derives |
 | `enum` | tagged union | frozen dataclass | `Variant` | tag + union | native enum / tag + union |
+| `handle` | opaque object | opaque wrapper | opaque pointer/wrapper | `void *` | opaque newtype/pointer |
 
 \* `Option<(..) -> ..>` and `Option<handle>` are nullable pointers in C and Rust, not tagged structs.
 
-`Int` arithmetic and `Decimal` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` and `Rounding` are built-in prelude enums. `Value` also has `Value.Decimal(Decimal)` for exact JSON numbers.
+C/Go use a portable multi-limb runtime (no `__int128` dependency) for 128-bit arithmetic, bitwise, shifts, comparison, display, conversions, and endian helpers. C text types are length-prefixed structs (`lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`), not `const char *`; C interop uses boundary helpers only. TypeScript/Python `api` signatures use native primitive/text spellings (`number`/`bigint`, `string`/`str`); Go/C/Rust keep nominal/defined/newtype representations.
+
+Fixed-width arithmetic and `Decimal<S,W>` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` and `Rounding` are built-in prelude enums, and `NumError.InvalidScale` is removed. `Decimal<S,W>` stores only the coefficient; `S` and `W` are compile-time. `JsonNumber` stores an exact JSON number lexeme, and `Value` uses `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)`.
 
 Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation; a C-compatible FFI profile is a separate future adapter. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
+
+## Boundary `api`
+
+`api` procedures accept an explicit boundary mode, `api(convert)` or `api(trap)`, with the default selected by `[api] boundary = "convert"` in `lt.toml`. The mode applies to `api` parameters crossing host → LT; return values are valid by construction. `convert` applies the documented lossy rules (truncating/wrapping fixed integers except NaN/±Infinity, replacing unpaired surrogates, `?` for out-of-range `Ascii`, wrapping `Decimal` coefficients), and `trap` replaces every lossy rule with a host trap. Conversions across domains (`string` → `Bytes`, `Utf8` → `JsonNumber`, `Utf8` → `Decimal`) are never implicit and stay explicit language functions.
 
 ## Test runners
 

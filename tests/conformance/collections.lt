@@ -1,16 +1,17 @@
 collections :: package {
-  export numbers :: () -> List<Int> {
+  export numbers :: () -> List<I64> {
     [3, 1, 2]
   }
 
-  export words :: () -> List<Str> {
+  export words :: () -> List<Utf8> {
     ["a", "b"]
   }
 
   list_transformations :: test {
     expect.eq(numbers().map((x) => result.unwrap_or(x * 2, 0)), [6, 2, 4])
     expect.eq(numbers().filter((x) => x > 1), [3, 2])
-    expect.eq(numbers().fold(0, (acc, x) => result.unwrap_or(acc + x, 0)), 6)
+    zero: I64 :: 0
+    expect.eq(numbers().fold(zero, (acc, x) => result.unwrap_or(acc + x, 0)), 6)
     expect.eq(numbers().sort(), [1, 2, 3])
     expect.eq(numbers().reverse(), [2, 1, 3])
     expect.eq(numbers().concat([4]), [3, 1, 2, 4])
@@ -29,7 +30,7 @@ collections :: package {
   }
 
   maps_are_sorted_and_immutable :: test {
-    empty: Map<Str, Int> :: map.empty()
+    empty: Map<Utf8, I64> :: map.empty()
     filled :: empty.insert("b", 2).insert("a", 1)
     expect.eq(filled.len(), 2)
     expect.eq(filled.get("a"), Some(1))
@@ -41,7 +42,7 @@ collections :: package {
   }
 
   sets_deduplicate_and_combine :: test {
-    empty: Set<Int> :: set.empty()
+    empty: Set<I64> :: set.empty()
     left :: empty.insert(3).insert(1).insert(3)
     right :: empty.insert(2).insert(1)
     expect.eq(left.len(), 2)

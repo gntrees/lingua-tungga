@@ -1,10 +1,10 @@
 nominal_mismatch :: package {
   export Cost :: struct {
-    amount: Int
+    amount: I64
   }
 
   export Price :: struct {
-    amount: Int
+    amount: I64
   }
 
   export total :: (p: Price) -> Cost {

@@ -7,12 +7,12 @@
 // - a `match` binding that is never used (Go rejects unused locals)
 emitter_edges :: package {
   export Shape :: enum {
-    Circle(Int)
-    Square(Int)
-    Named(Str, Int)
+    Circle(I64)
+    Square(I64)
+    Named(Utf8, I64)
   }
 
-  export area :: (shape: Shape) -> Result<Int, NumError> {
+  export area :: (shape: Shape) -> Result<I64, NumError> {
     match shape {
       Shape.Circle(r) => r * r * 3
       Shape.Square(side) => side * side
@@ -20,7 +20,7 @@ emitter_edges :: package {
     }
   }
 
-  export describe :: (shape: Shape) -> Str {
+  export describe :: (shape: Shape) -> Utf8 {
     match shape {
       Shape.Circle(r) => {
         text :: if r > 10 {
@@ -42,11 +42,11 @@ emitter_edges :: package {
     }
   }
 
-  export int :: () -> Int {
+  export int :: () -> I64 {
     1
   }
 
-  export str :: () -> Str {
+  export str :: () -> Utf8 {
     "s"
   }
 
@@ -54,7 +54,7 @@ emitter_edges :: package {
     true
   }
 
-  unused_binding :: (shape: Shape) -> Str {
+  unused_binding :: (shape: Shape) -> Utf8 {
     match shape {
       Shape.Circle(_) => "circle"
       Shape.Square(_) => "square"

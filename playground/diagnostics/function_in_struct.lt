@@ -1,5 +1,5 @@
 function_in_struct :: package {
   export Handler :: struct {
-    run: (Int) -> Int
+    run: (I64) -> I64
   }
 }

@@ -1,7 +1,7 @@
 ord_field_order :: package {
   export api Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   sorted :: () -> List<Point> {
@@ -10,7 +10,7 @@ ord_field_order :: package {
     [b, a].sort()
   }
 
-  export api sorted_text :: () -> Str {
+  export api sorted_text :: () -> Utf8 {
     sorted().map((point) => `${point.x}`).join(",")
   }
 

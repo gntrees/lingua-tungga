@@ -8,8 +8,10 @@ use crate::*;
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Domains {
     pub str_: bool,
+    pub text: bool,
     pub bytes: bool,
     pub decimal: bool,
+    pub fixed: bool,
     pub num: bool,
     pub list: bool,
     pub map: bool,
@@ -20,6 +22,7 @@ pub struct Domains {
     pub result: bool,
     pub ord: bool,
     pub json: bool,
+    pub json_number: bool,
     pub expect: bool,
 }
 
@@ -67,8 +70,11 @@ pub fn used_domains(program: &IrProgram) -> Domains {
 fn visit_ty(ty: &Ty, d: &mut Domains) {
     match ty {
         Ty::Str => d.str_ = true,
+        Ty::Text(_) => d.text = true,
         Ty::Bytes => d.bytes = true,
-        Ty::Decimal => d.decimal = true,
+        Ty::Decimal | Ty::DecimalFixed { .. } => d.decimal = true,
+        Ty::JsonNumber => d.json_number = true,
+        Ty::Fixed(_) => d.fixed = true,
         Ty::List(inner) => {
             d.list = true;
             visit_ty(inner, d);
@@ -145,8 +151,10 @@ fn visit_stmt(stmt: &IrStmt, d: &mut Domains) {
 
 fn visit_expr(expr: &IrExpr, d: &mut Domains) {
     match expr {
-        IrExpr::Decimal(_) => d.decimal = true,
-        IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
+        IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => d.decimal = true,
+        IrExpr::FixedInt { .. } => d.fixed = true,
+        IrExpr::Int(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
+        IrExpr::Str { ty, .. } => visit_ty(ty, d),
         IrExpr::List { items, ty } => {
             visit_ty(ty, d);
             for item in items {
@@ -190,6 +198,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
         }
         IrExpr::Json { args, ty, .. } => {
             d.json = true;
+            d.json_number = true;
             visit_ty(ty, d);
             for arg in args {
                 visit_expr(arg, d);
@@ -248,6 +257,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
             args,
             ty,
         } => {
+            let text_receiver = matches!(recv_ty, Ty::Text(_));
             match kind {
                 Builtin::StrLen
                 | Builtin::StrTrim
@@ -262,15 +272,58 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::StrSlice
                 | Builtin::StrChars
                 | Builtin::StrParseInt
-                | Builtin::StrChar => d.str_ = true,
+                | Builtin::StrParseDecimal
+                | Builtin::StrChar
+                | Builtin::TextChars => {
+                    if text_receiver {
+                        d.text = true
+                    } else {
+                        d.str_ = true
+                    }
+                    if matches!(kind, Builtin::StrParseDecimal) {
+                        d.decimal = true;
+                    }
+                }
+                Builtin::TextLen
+                | Builtin::TextSlice
+                | Builtin::TextGet
+                | Builtin::TextIndex
+                | Builtin::TextConvert { .. } => d.text = true,
+                Builtin::TextToBytes { .. } => {
+                    d.text = true;
+                    d.bytes = true;
+                }
+                Builtin::BytesToText { .. } => {
+                    d.text = true;
+                    d.bytes = true;
+                }
+                Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => {
+                    d.text = true;
+                    d.str_ = true;
+                }
                 Builtin::IntAdd
                 | Builtin::IntSub
                 | Builtin::IntMul
                 | Builtin::IntDiv
                 | Builtin::IntRem
                 | Builtin::IntNeg => d.num = true,
-                Builtin::StrParseDecimal
-                | Builtin::DecimalFromInt
+                Builtin::FixedAdd(_)
+                | Builtin::FixedSub(_)
+                | Builtin::FixedMul(_)
+                | Builtin::FixedDiv(_)
+                | Builtin::FixedRem(_)
+                | Builtin::FixedNeg(_)
+                | Builtin::FixedBitAnd(_)
+                | Builtin::FixedBitOr(_)
+                | Builtin::FixedBitXor(_)
+                | Builtin::FixedBitNot(_)
+                | Builtin::FixedShl(_)
+                | Builtin::FixedShr(_)
+                | Builtin::FixedTo { .. }
+                | Builtin::FixedTryTo { .. }
+                | Builtin::BytesGetEndian { .. }
+                | Builtin::BytesPutEndian { .. } => d.fixed = true,
+                Builtin::DecimalFromInt
                 | Builtin::DecimalToInt
                 | Builtin::DecimalScale
                 | Builtin::DecimalAdd
@@ -284,7 +337,22 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::DecimalAddRound
                 | Builtin::DecimalSubRound
                 | Builtin::DecimalMulRound
-                | Builtin::DecimalDivRound => d.decimal = true,
+                | Builtin::DecimalDivRound
+                | Builtin::DecimalFixedFromInt { .. }
+                | Builtin::DecimalFixedFromJsonNumber { .. }
+                | Builtin::DecimalFixedAdd { .. }
+                | Builtin::DecimalFixedSub { .. }
+                | Builtin::DecimalFixedMul { .. }
+                | Builtin::DecimalFixedDiv { .. }
+                | Builtin::DecimalFixedRem { .. }
+                | Builtin::DecimalFixedNeg { .. }
+                | Builtin::DecimalFixedAbs { .. }
+                | Builtin::DecimalFixedRound { .. }
+                | Builtin::DecimalFixedAddRound { .. }
+                | Builtin::DecimalFixedSubRound { .. }
+                | Builtin::DecimalFixedMulRound { .. }
+                | Builtin::DecimalFixedDivRound { .. } => d.decimal = true,
+                Builtin::JsonNumber => d.json_number = true,
                 Builtin::BytesFromStr
                 | Builtin::BytesToStr
                 | Builtin::BytesLen
@@ -363,11 +431,13 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
             }
         }
         IrExpr::Print { value } => visit_expr(value, d),
-        IrExpr::ToStr { value, ty } => {
+        IrExpr::ToStr { value, ty, out } => {
             visit_ty(ty, d);
+            visit_ty(out, d);
             visit_expr(value, d);
         }
-        IrExpr::Template { exprs, .. } => {
+        IrExpr::Template { exprs, ty, .. } => {
+            visit_ty(ty, d);
             for inner in exprs {
                 visit_expr(inner, d);
             }

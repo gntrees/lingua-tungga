@@ -1,24 +1,24 @@
 unwrap :: package {
-  export api sure :: (value: Option<Int>) -> Int {
+  export api sure :: (value: Option<I64>) -> I64 {
     match value {
       Some(found) => found
       None => 0
     }
   }
 
-  export api fallback :: (value: Option<Int>) -> Int {
+  export api fallback :: (value: Option<I64>) -> I64 {
     option.unwrap_or(value, 9)
   }
 
-  export api present :: (value: Option<Int>) -> Bool {
+  export api present :: (value: Option<I64>) -> Bool {
     value.is_some()
   }
 
-  export api absent :: (value: Option<Int>) -> Bool {
+  export api absent :: (value: Option<I64>) -> Bool {
     value.is_none()
   }
 
-  export api result_fallback :: (value: Result<Int, Str>) -> Int {
+  export api result_fallback :: (value: Result<I64, Utf8>) -> I64 {
     result.unwrap_or(value, 0)
   }
 
@@ -27,7 +27,7 @@ unwrap :: package {
   }
 
   unwrap_or_supplies_a_fallback :: test {
-    none: Option<Int> :: None
+    none: Option<I64> :: None
     expect.eq(fallback(none), 9)
   }
 

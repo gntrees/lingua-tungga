@@ -116,12 +116,29 @@ pub struct Field {
     pub span: Span,
 }
 
+/// Per-procedure `api(convert)` / `api(trap)` boundary mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiBoundary {
+    Convert,
+    Trap,
+}
+
+impl ApiBoundary {
+    pub fn name(self) -> &'static str {
+        match self {
+            ApiBoundary::Convert => "convert",
+            ApiBoundary::Trap => "trap",
+        }
+    }
+}
+
 /// A package-level function. A function whose first parameter is a struct/enum
 /// type is callable with receiver sugar (`p.len()` ≡ `len(p)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub is_export: bool,
     pub is_api: bool,
+    pub boundary: Option<ApiBoundary>,
     pub name: String,
     pub generics: Vec<String>,
     pub params: Vec<Param>,
@@ -176,6 +193,9 @@ pub struct Variant {
 pub struct Type {
     pub path: Vec<String>,
     pub args: Vec<Type>,
+    /// Raw `Decimal<scale[, width]>` arguments, when this is the built-in
+    /// fixed-scale Decimal special form.
+    pub decimal_args: Vec<String>,
     /// `T[3]`: an array of three elements. Dimensions are written outermost
     /// first, so `T[3][4]` is three rows of four.
     pub array_dims: Vec<u64>,
@@ -275,12 +295,18 @@ pub enum BinOp {
     Ge,
     And,
     Or,
+    BitAnd,
+    BitOr,
+    BitXor,
+    Shl,
+    Shr,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnOp {
     Not,
     Neg,
+    BitNot,
 }
 
 #[derive(Debug, Clone, PartialEq)]

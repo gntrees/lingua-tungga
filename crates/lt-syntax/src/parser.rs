@@ -68,17 +68,22 @@ fn binop_of(kind: &TokenKind) -> Option<(BinOp, u8)> {
     Some(match kind {
         TokenKind::PipePipe => (BinOp::Or, 1),
         TokenKind::AmpAmp => (BinOp::And, 2),
-        TokenKind::EqEq => (BinOp::Eq, 3),
-        TokenKind::BangEq => (BinOp::Ne, 3),
-        TokenKind::Lt => (BinOp::Lt, 4),
-        TokenKind::LtEq => (BinOp::Le, 4),
-        TokenKind::Gt => (BinOp::Gt, 4),
-        TokenKind::GtEq => (BinOp::Ge, 4),
-        TokenKind::Plus => (BinOp::Add, 5),
-        TokenKind::Minus => (BinOp::Sub, 5),
-        TokenKind::Star => (BinOp::Mul, 6),
-        TokenKind::Slash => (BinOp::Div, 6),
-        TokenKind::Percent => (BinOp::Rem, 6),
+        TokenKind::Pipe => (BinOp::BitOr, 3),
+        TokenKind::Caret => (BinOp::BitXor, 4),
+        TokenKind::Amp => (BinOp::BitAnd, 5),
+        TokenKind::EqEq => (BinOp::Eq, 6),
+        TokenKind::BangEq => (BinOp::Ne, 6),
+        TokenKind::Lt => (BinOp::Lt, 7),
+        TokenKind::LtEq => (BinOp::Le, 7),
+        TokenKind::Gt => (BinOp::Gt, 7),
+        TokenKind::GtEq => (BinOp::Ge, 7),
+        TokenKind::Shl => (BinOp::Shl, 8),
+        TokenKind::Shr => (BinOp::Shr, 8),
+        TokenKind::Plus => (BinOp::Add, 9),
+        TokenKind::Minus => (BinOp::Sub, 9),
+        TokenKind::Star => (BinOp::Mul, 10),
+        TokenKind::Slash => (BinOp::Div, 10),
+        TokenKind::Percent => (BinOp::Rem, 10),
         _ => return None,
     })
 }
@@ -223,6 +228,18 @@ impl<'a> Parser<'a> {
             token.col,
         );
         None
+    }
+
+    /// Close a `<...>` type list. A `>>` token is split across two closes so
+    /// nested generics keep working while shifts remain one token.
+    fn expect_gt(&mut self, ctx: &str) -> Option<Token> {
+        if self.at(&TokenKind::Shr) {
+            // Represent one `>` now and leave the other for the enclosing close.
+            let token = self.tokens[self.pos].clone();
+            self.tokens[self.pos].kind = TokenKind::Gt;
+            return Some(token);
+        }
+        self.expect(TokenKind::Gt, ctx)
     }
 
     fn expect_ident(&mut self, ctx: &str) -> Option<(String, Span)> {
@@ -674,6 +691,33 @@ impl<'a> Parser<'a> {
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
         let is_api = self.eat(&TokenKind::Api).is_some();
+        let mut boundary = None;
+        if is_api && self.at(&TokenKind::LParen) {
+            self.bump();
+            let (mode, span) = match self.expect_ident("as boundary mode") {
+                Some(value) => value,
+                None => (String::new(), self.peek().span),
+            };
+            boundary = Some(match mode.as_str() {
+                "convert" => ApiBoundary::Convert,
+                "trap" => ApiBoundary::Trap,
+                other => {
+                    self.error(
+                        format!(
+                            "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                        ),
+                        span,
+                        self.peek().line,
+                        self.peek().col,
+                    );
+                    ApiBoundary::Convert
+                }
+            });
+            self.expect(TokenKind::RParen, "to close api boundary mode")?;
+        } else if !is_api && self.at(&TokenKind::LParen) {
+            // Diagnose `Name(convert) :: ...` only when it is not a procedure
+            // header (`Name :: (...) -> ...` already consumed the `::`).
+        }
         if is_api && self.at(&TokenKind::Export) {
             self.error_here("`export` comes before `api`: write `export api Name :: …`");
             self.bump();
@@ -718,11 +762,17 @@ impl<'a> Parser<'a> {
         self.expect_package_def_op();
 
         if self.at(&TokenKind::Struct) {
+            if boundary.is_some() {
+                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            }
             return self
                 .parse_struct(start, is_export, is_api, name, generics)
                 .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
+            if boundary.is_some() {
+                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            }
             return self
                 .parse_enum(start, is_export, is_api, name, generics)
                 .map(PackageItem::Enum);
@@ -734,6 +784,9 @@ impl<'a> Parser<'a> {
                 || matches!(next.kind, TokenKind::RBrace | TokenKind::Eof);
             if handle_decl {
                 self.bump();
+                if boundary.is_some() {
+                    self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+                }
                 if !is_api {
                     self.error_here(
                         "a handle must be a contract type: write `export api Name :: handle`",
@@ -778,7 +831,7 @@ impl<'a> Parser<'a> {
         }
         if self.at(&TokenKind::LParen) && self.procedure_decl_follows() {
             return self
-                .parse_fn(start, is_export, is_api, name, generics)
+                .parse_fn(start, is_export, is_api, boundary, name, generics)
                 .map(PackageItem::Fn);
         }
 
@@ -882,6 +935,7 @@ impl<'a> Parser<'a> {
         start: usize,
         is_export: bool,
         is_api: bool,
+        boundary: Option<ApiBoundary>,
         name: String,
         generics: Vec<String>,
     ) -> Option<FnDecl> {
@@ -904,6 +958,7 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             is_export,
             is_api,
+            boundary,
             name,
             generics,
             params,
@@ -1021,11 +1076,11 @@ impl<'a> Parser<'a> {
             if self.eat(&TokenKind::Comma).is_none() {
                 break;
             }
-            if self.at(&TokenKind::Gt) {
+            if self.at(&TokenKind::Gt) || self.at(&TokenKind::Shr) {
                 break;
             }
         }
-        self.expect(TokenKind::Gt, "to close generic parameters")?;
+        self.expect_gt("to close generic parameters")?;
         Some(names)
     }
 
@@ -1055,6 +1110,7 @@ impl<'a> Parser<'a> {
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
+                decimal_args: Vec::new(),
                 array_dims: Vec::new(),
                 optional: false,
                 ret,
@@ -1069,17 +1125,39 @@ impl<'a> Parser<'a> {
         }
 
         let mut args = Vec::new();
-        if self.eat(&TokenKind::Lt).is_some() {
+        let mut decimal_args = Vec::new();
+        if path == ["Decimal"] && self.eat(&TokenKind::Lt).is_some() {
+            let scale = self.peek().clone();
+            if !matches!(scale.kind, TokenKind::Int) {
+                self.error_here("Decimal scale must be a decimal integer literal");
+            } else {
+                self.bump();
+                decimal_args.push(scale.span.text(self.src).replace('_', ""));
+            }
+            if self.eat(&TokenKind::Comma).is_some() {
+                let width = self.peek().clone();
+                match &width.kind {
+                    TokenKind::Ident(name) => {
+                        self.bump();
+                        decimal_args.push(name.clone());
+                    }
+                    _ => self.error_here("Decimal width must be `I64` or `I128`"),
+                }
+            } else if self.at(&TokenKind::Gt) || self.at(&TokenKind::Shr) {
+                // Sugar `Decimal<S>`: width defaults to I128 in the checker.
+            }
+            self.expect_gt("to close Decimal arguments")?;
+        } else if self.eat(&TokenKind::Lt).is_some() {
             loop {
                 args.push(self.parse_type()?);
                 if self.eat(&TokenKind::Comma).is_none() {
                     break;
                 }
-                if self.at(&TokenKind::Gt) {
+                if self.at(&TokenKind::Gt) || self.at(&TokenKind::Shr) {
                     break;
                 }
             }
-            self.expect(TokenKind::Gt, "to close type arguments")?;
+            self.expect_gt("to close type arguments")?;
         }
 
         let mut array_dims = Vec::new();
@@ -1118,6 +1196,7 @@ impl<'a> Parser<'a> {
         Some(Type {
             path,
             args,
+            decimal_args,
             array_dims,
             optional,
             ret: None,
@@ -1448,9 +1527,11 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Option<Expr> {
-        if self.at(&TokenKind::Bang) || self.at(&TokenKind::Minus) {
+        if self.at(&TokenKind::Bang) || self.at(&TokenKind::Minus) || self.at(&TokenKind::Tilde) {
             let op = if self.at(&TokenKind::Bang) {
                 UnOp::Not
+            } else if self.at(&TokenKind::Tilde) {
+                UnOp::BitNot
             } else {
                 UnOp::Neg
             };

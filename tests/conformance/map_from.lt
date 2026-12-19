@@ -1,5 +1,5 @@
 map_from :: package {
-  export build :: () -> Map<Int, Str> {
+  export build :: () -> Map<I64, Utf8> {
     map.from([Entry(key: 2, value: "b"), Entry(key: 1, value: "a")])
   }
 

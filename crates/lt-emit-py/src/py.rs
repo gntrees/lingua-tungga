@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{BoundaryMode, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -225,6 +225,30 @@ fn pattern_bindings(pattern: &IrPattern) -> Vec<(String, Ty)> {
     }
 }
 
+pub(crate) fn py_text_kind(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
+    }
+}
+
+fn py_text_kind_from_ty(ty: &Ty) -> &'static str {
+    match ty {
+        Ty::Text(kind) => py_text_kind(*kind),
+        _ => "utf8",
+    }
+}
+
+fn py_endian_name(endian: Option<bool>) -> &'static str {
+    match endian {
+        Some(true) => "le",
+        Some(false) => "be",
+        None => "",
+    }
+}
+
 fn indent(level: usize) -> String {
     "    ".repeat(level)
 }
@@ -431,6 +455,7 @@ fn expr_ty_field(expr: &IrExpr) -> Option<Ty> {
         | IrExpr::Bin { ty, .. }
         | IrExpr::Un { ty, .. } => Some(ty.clone()),
         IrExpr::Decimal(_) => Some(Ty::Decimal),
+        IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
         IrExpr::Lambda { ret, .. } => Some(ret.clone()),
         _ => None,
     }
@@ -616,11 +641,14 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
-            IrExpr::Str(_) => Some(Ty::Str),
+            IrExpr::DecimalFixed { ty, .. } => Some(ty.clone()),
+            IrExpr::Str { ty, .. } => Some(ty.clone()),
             IrExpr::Bool(_) => Some(Ty::Bool),
             IrExpr::Var(name) => self.vars.get(name).cloned(),
-            IrExpr::Template { .. } | IrExpr::ToStr { .. } => Some(Ty::Str),
+            IrExpr::Template { ty, .. } => Some(ty.clone()),
+            IrExpr::ToStr { out, .. } => Some(out.clone()),
             IrExpr::Expect { .. } | IrExpr::Print { .. } => None,
             other => expr_ty_field(other),
         }
@@ -631,7 +659,9 @@ impl<'a> Emitter<'a> {
     fn display_expr(&self, value: &IrExpr, code: &str) -> String {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
-            Some(Ty::Int | Ty::Str | Ty::Named(..)) => format!("str({code})"),
+            Some(Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Text(_) | Ty::Named(..)) => {
+                format!("str({code})")
+            }
             Some(
                 ty @ (Ty::Array(..)
                 | Ty::Option(_)
@@ -643,42 +673,120 @@ impl<'a> Emitter<'a> {
             ) => {
                 format!("_lt.disp_desc({code}, {})", self.descriptor(&ty))
             }
+            Some(Ty::DecimalFixed { scale, .. }) => {
+                format!("_lt.decimal_fixed_display({code}, {scale})")
+            }
+            Some(Ty::JsonNumber) => format!("_lt.json_number_display({code})"),
             Some(Ty::Bytes | Ty::Decimal) => format!("_lt.disp({code})"),
             _ => format!("_lt.disp({code})"),
         }
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+        matches!(
+            ty,
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes | Ty::JsonNumber
+        )
+    }
+
+    fn tuple_literal(items: &[String]) -> String {
+        match items.len() {
+            0 => "()".to_string(),
+            1 => format!("({},)", items[0]),
+            _ => format!("({})", items.join(", ")),
+        }
     }
 
     fn descriptor(&self, ty: &Ty) -> String {
+        self.descriptor_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    fn descriptor_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> String {
         match ty {
-            Ty::Int => "(\"int\",)".to_string(),
+            Ty::Int | Ty::Fixed(_) => "(\"int\",)".to_string(),
             Ty::Decimal => "(\"decimal\",)".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("(\"decimal_fixed\", {scale}, {})", width.bits())
+            }
+            Ty::JsonNumber => "(\"json_number\",)".to_string(),
             Ty::Bool => "(\"bool\",)".to_string(),
-            Ty::Str => "(\"str\",)".to_string(),
+            Ty::Str | Ty::Text(_) => "(\"str\",)".to_string(),
             Ty::Bytes => "(\"bytes\",)".to_string(),
             Ty::Unit => "(\"unit\",)".to_string(),
             Ty::Handle(_) => "(\"handle\",)".to_string(),
-            Ty::List(inner) => format!("(\"list\", {})", self.descriptor(inner)),
-            Ty::Array(inner, _) => format!("(\"array\", {})", self.descriptor(inner)),
-            Ty::Set(inner) => format!("(\"set\", {})", self.descriptor(inner)),
+            Ty::List(inner) => format!("(\"list\", {})", self.descriptor_in(inner, seen)),
+            Ty::Array(inner, _) => format!("(\"array\", {})", self.descriptor_in(inner, seen)),
+            Ty::Set(inner) => format!("(\"set\", {})", self.descriptor_in(inner, seen)),
             Ty::Map(key, value) => format!(
                 "(\"map\", {}, {})",
-                self.descriptor(key),
-                self.descriptor(value)
+                self.descriptor_in(key, seen),
+                self.descriptor_in(value, seen)
             ),
-            Ty::Dict(value) => format!("(\"dict\", {})", self.descriptor(value)),
-            Ty::Option(inner) => format!("(\"option\", {})", self.descriptor(inner)),
+            Ty::Dict(value) => format!("(\"dict\", {})", self.descriptor_in(value, seen)),
+            Ty::Option(inner) => format!("(\"option\", {})", self.descriptor_in(inner, seen)),
             Ty::Result(ok, err) => format!(
                 "(\"result\", {}, {})",
-                self.descriptor(ok),
-                self.descriptor(err)
+                self.descriptor_in(ok, seen),
+                self.descriptor_in(err, seen)
             ),
-            Ty::Named(..) => {
+            Ty::Named(name, args) => {
                 let safe = !self.ty_contains_handle(ty, &mut std::collections::HashSet::new());
-                format!("(\"named\", {})", if safe { "True" } else { "False" })
+                if safe {
+                    return "(\"named\", True)".to_string();
+                }
+                if !seen.insert(name.clone()) {
+                    return "(\"named\", False)".to_string();
+                }
+                let mut rendered = "(\"named\", False)".to_string();
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let field_descs: Vec<String> = decl
+                            .fields
+                            .iter()
+                            .map(|field| self.descriptor_in(&substitute(&field.ty, &subst), seen))
+                            .collect();
+                        rendered =
+                            format!("(\"named_struct\", {})", Self::tuple_literal(&field_descs));
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let variants: Vec<String> = decl
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                let payload_descs: Vec<String> = variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| {
+                                        self.descriptor_in(&substitute(payload, &subst), seen)
+                                    })
+                                    .collect();
+                                format!(
+                                    "({}, {})",
+                                    quote(&variant.name),
+                                    Self::tuple_literal(&payload_descs)
+                                )
+                            })
+                            .collect();
+                        rendered = format!("(\"named_enum\", {})", Self::tuple_literal(&variants));
+                    }
+                }
+                seen.remove(name);
+                rendered
             }
             Ty::Fn(..) | Ty::FnPtr(..) | Ty::Generic(_) | Ty::Var(_) | Ty::Error => {
                 "(\"opaque\",)".to_string()
@@ -854,9 +962,13 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Decimal
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
             | Ty::Bool
             | Ty::Str
+            | Ty::Text(_)
             | Ty::Bytes
             | Ty::Unit
             | Ty::Handle(_)
@@ -868,6 +980,91 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn ty_has_boundary_op_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::Fixed(_)
+            | Ty::Text(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Generic(_) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_boundary_op_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_boundary_op_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_boundary_op_in(key, seen) || self.ty_has_boundary_op_in(value, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_has_boundary_op_in(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_has_boundary_op_in(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
+            | Ty::Var(_)
+            | Ty::Error => false,
+        }
+    }
+
+    fn ty_has_boundary_op(&self, ty: &Ty) -> bool {
+        self.ty_has_boundary_op_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    /// Whether an `api` parameter must be copied before trap/convert boundary
+    /// logic. Containers keep their existing value-isolation copy; named
+    /// records, enums, options and results also need a copy whenever their
+    /// leaves can be rewritten, since boundary emission updates their fields.
+    fn ty_needs_boundary_copy(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::List(_) | Ty::Map(_, _) | Ty::Dict(_) | Ty::Set(_) => true,
+            Ty::Array(_, _) | Ty::Option(_) | Ty::Result(_, _) | Ty::Named(..) => {
+                self.ty_needs_copy(ty) || self.ty_has_boundary_op(ty)
+            }
+            _ => false,
+        }
+    }
+
     fn copy_expr(&self, ty: &Ty, code: &str) -> String {
         if self.ty_needs_copy(ty) {
             format!("_lt.copy_desc({code}, {})", self.descriptor(ty))
@@ -876,12 +1073,20 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn boundary_copy_expr(&self, ty: &Ty, code: &str) -> String {
+        format!("_lt.copy_desc({code}, {})", self.descriptor(ty))
+    }
+
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
-            Ty::Int => self.primitive("int"),
+            Ty::Int | Ty::Fixed(_) => self.primitive("int"),
             Ty::Decimal => "_lt.Decimal".to_string(),
+            Ty::DecimalFixed { .. } => self.primitive("int"),
+            Ty::JsonNumber => "_lt.JsonNumber".to_string(),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
+            Ty::Text(TextType::Utf16) => "_lt.Utf16".to_string(),
+            Ty::Text(_) => self.primitive("str"),
             Ty::Bytes => self.primitive("bytes"),
             Ty::Unit => "None".to_string(),
             Ty::List(inner) => {
@@ -1314,234 +1519,276 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn ty_needs_validation(
-        &self,
+    fn emit_boundary(
+        &mut self,
+        lines: &mut Vec<String>,
         ty: &Ty,
-        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
-    ) -> bool {
-        match ty {
-            Ty::Str | Ty::Decimal => true,
-            Ty::Int
-            | Ty::Bool
-            | Ty::Bytes
-            | Ty::Unit
-            | Ty::Handle(_)
-            | Ty::Fn(_, _)
-            | Ty::FnPtr(_, _)
-            | Ty::Error
-            | Ty::Var(_) => false,
-            Ty::Generic(_) => true,
-            Ty::Dict(_) => true,
-            Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
-                self.ty_needs_validation(inner, seen)
-            }
-            Ty::Map(key, value) | Ty::Result(key, value) => {
-                self.ty_needs_validation(key, seen) || self.ty_needs_validation(value, seen)
-            }
-            Ty::Named(name, args) => {
-                if !seen.insert(name.clone()) {
-                    return false;
-                }
-                let mut result = false;
-                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
-                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
-                        let subst: std::collections::HashMap<String, Ty> = decl
-                            .generics
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        result = decl.fields.iter().any(|field| {
-                            let field_ty = substitute(&field.ty, &subst);
-                            self.ty_needs_validation(&field_ty, seen)
-                        });
-                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
-                        let subst: std::collections::HashMap<String, Ty> = decl
-                            .generics
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        result = decl.variants.iter().any(|variant| {
-                            variant.payload.iter().any(|payload| {
-                                let payload_ty = substitute(payload, &subst);
-                                self.ty_needs_validation(&payload_ty, seen)
-                            })
-                        });
-                    }
-                }
-                seen.remove(name);
-                result
-            }
-        }
-    }
-
-    fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
-        if !self.ty_needs_validation(ty, &mut std::collections::HashSet::new()) {
-            return;
-        }
+        target: &str,
+        mode: BoundaryMode,
+        level: usize,
+        stack: &mut Vec<lt_hir::TypeName>,
+    ) {
         let pad = "    ".repeat(level);
         match ty {
-            Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
-            Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
-            Ty::Int
-            | Ty::Bool
+            Ty::Fixed(kind) => {
+                let signed = if kind.signed() { "True" } else { "False" };
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_fixed({target}, {}, {signed}, \"{}\")",
+                    kind.bits(),
+                    mode.name()
+                ));
+            }
+            Ty::Text(kind) => {
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_text(\"{}\", {target}, \"{}\")",
+                    py_text_kind(*kind),
+                    mode.name()
+                ));
+            }
+            Ty::DecimalFixed { width, .. } => {
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_decimal_fixed({target}, {}, \"{}\")",
+                    width.bits(),
+                    mode.name()
+                ));
+            }
+            Ty::JsonNumber => {
+                lines.push(format!("{pad}_lt.validate_json_number({target})"));
+            }
+            Ty::Generic(_) => {
+                lines.push(format!("{pad}_lt.validate_any({target})"));
+            }
+            Ty::Bool
             | Ty::Bytes
             | Ty::Unit
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
             | Ty::Var(_)
             | Ty::Error => {}
-            Ty::Generic(_) => lines.push(format!("{pad}_lt.validate_any({expr})")),
+            Ty::List(inner) => {
+                let idx = self.temp("i");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}for {idx} in range(len({target})):"));
+                    lines.push(format!("{pad}    {item} = {target}[{idx}]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {target}[{idx}] = {item}"));
+                }
+            }
             Ty::Array(inner, dims) => {
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}for {loop_var} in {expr}:"));
-                let inner_ty = if dims.len() > 1 {
+                let tmp = self.temp("arr");
+                let idx = self.temp("i");
+                let item = self.temp("v");
+                let elem_ty = if dims.len() > 1 {
                     Ty::Array(inner.clone(), dims[1..].to_vec())
                 } else {
                     (**inner).clone()
                 };
-                self.emit_validation(lines, &inner_ty, &loop_var, level + 1);
-            }
-            Ty::List(inner) => {
-                let tmp = self.temp("v");
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}for {loop_var} in {tmp}:"));
-                self.emit_validation(lines, inner, &loop_var, level + 1);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, &elem_ty, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = list({target})"));
+                    lines.push(format!("{pad}for {idx} in range(len({tmp})):"));
+                    lines.push(format!("{pad}    {item} = {tmp}[{idx}]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[{idx}] = {item}"));
+                    lines.push(format!("{pad}{target} = tuple({tmp})"));
+                }
             }
             Ty::Set(inner) => {
-                let tmp = self.temp("v");
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if self.native_key(inner) {
-                    lines.push(format!("{pad}for {loop_var} in {tmp}:"));
-                } else {
-                    lines.push(format!("{pad}for {loop_var} in {tmp}.items:"));
+                let tmp = self.temp("set");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = set()"));
+                    if self.native_key(inner) {
+                        lines.push(format!("{pad}for {item} in {target}:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.add({item})"));
+                    } else {
+                        lines.push(format!("{pad}for {item} in {target}.items:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.add({item})"));
+                    }
+                    lines.push(format!("{pad}{target} = {tmp}"));
                 }
-                self.emit_validation(lines, inner, &loop_var, level + 1);
             }
             Ty::Map(key, value) => {
-                let tmp = self.temp("v");
-                let entry = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if self.native_key(key) {
-                    lines.push(format!("{pad}for {entry} in {tmp}.items():"));
-                } else {
-                    lines.push(format!("{pad}for {entry} in {tmp}.entries:"));
+                let tmp = self.temp("map");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, key, &k, mode, level + 1, stack);
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    if self.native_key(key) {
+                        lines.push(format!("{pad}{tmp} = {{}}"));
+                        lines.push(format!("{pad}for {k}, {v} in {target}.items():"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}[{k}] = {v}"));
+                    } else {
+                        lines.push(format!("{pad}{tmp} = []"));
+                        lines.push(format!("{pad}for {k}, {v} in {target}.entries:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.append(({k}, {v}))"));
+                        lines.push(format!("{pad}{tmp} = type({target}).create({tmp})"));
+                    }
+                    lines.push(format!("{pad}{target} = {tmp}"));
                 }
-                self.emit_validation(lines, key, &format!("{entry}[0]"), level + 1);
-                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
             }
             Ty::Dict(value) => {
-                let tmp = self.temp("v");
-                let entry = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}for {entry} in {tmp}.items():"));
-                lines.push(format!("{pad}    _lt.validate_str({entry}[0])"));
-                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
+                let tmp = self.temp("dict");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(
+                    &mut body,
+                    &Ty::Text(TextType::Utf8),
+                    &k,
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = {{}}"));
+                    lines.push(format!("{pad}for {k}, {v} in {target}.items():"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[{k}] = {v}"));
+                    lines.push(format!("{pad}{target} = {tmp}"));
+                }
             }
             Ty::Option(inner) => {
-                let tmp = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}if {tmp}.tag == \"some\":"));
-                self.emit_validation(lines, inner, &format!("{tmp}.values[0]"), level + 1);
+                let tmp = self.temp("vals");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"some\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
+                }
             }
             Ty::Result(ok, err) => {
-                let ok_needs = self.ty_needs_validation(ok, &mut std::collections::HashSet::new());
-                let err_needs =
-                    self.ty_needs_validation(err, &mut std::collections::HashSet::new());
-                let tmp = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if ok_needs && err_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
-                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
-                    lines.push(format!("{pad}else:"));
-                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
-                } else if ok_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
-                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
-                } else if err_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"err\":"));
-                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
+                let tmp = self.temp("vals");
+                let item = self.temp("v");
+                let mut ok_body = Vec::new();
+                let mut err_body = Vec::new();
+                self.emit_boundary(&mut ok_body, ok, &item, mode, level + 1, stack);
+                self.emit_boundary(&mut err_body, err, &item, mode, level + 1, stack);
+                if !ok_body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"ok\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(ok_body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
+                }
+                if !err_body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"err\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(err_body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
                 }
             }
             Ty::Named(name, args) => {
-                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
-                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                if stack.contains(name) {
+                    return;
+                }
+                stack.push(name.clone());
+                if let Some(module) = self
+                    .program
+                    .modules
+                    .iter()
+                    .find(|m| m.id == name.module)
+                    .cloned()
+                {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name).cloned()
+                    {
                         let subst: std::collections::HashMap<String, Ty> = decl
                             .generics
                             .iter()
                             .cloned()
                             .zip(args.iter().cloned())
                             .collect();
-                        let fields: Vec<(String, Ty)> = decl
-                            .fields
-                            .iter()
-                            .map(|field| (field.name.clone(), substitute(&field.ty, &subst)))
-                            .collect();
-                        let tmp = self.temp("v");
-                        lines.push(format!("{pad}{tmp} = {expr}"));
-                        for (field_name, field_ty) in fields {
-                            let access = format!("{tmp}.{}", field_member(&field_name));
-                            self.emit_validation(lines, &field_ty, &access, level);
+                        for field in &decl.fields {
+                            let field_ty = substitute(&field.ty, &subst);
+                            let item = self.temp("f");
+                            let member_name = field_member(&field.name);
+                            lines.push(format!(
+                                "{pad}{item} = getattr({target}, \"{member_name}\")"
+                            ));
+                            let mut body = Vec::new();
+                            self.emit_boundary(&mut body, &field_ty, &item, mode, level, stack);
+                            lines.extend(body);
+                            lines.push(format!(
+                                "{pad}object.__setattr__({target}, \"{member_name}\", {item})"
+                            ));
                         }
-                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                    } else if let Some(decl) =
+                        module.enums.iter().find(|e| e.name == name.name).cloned()
+                    {
                         let subst: std::collections::HashMap<String, Ty> = decl
                             .generics
                             .iter()
                             .cloned()
                             .zip(args.iter().cloned())
                             .collect();
-                        let variants: Vec<(String, Vec<Ty>)> = decl
-                            .variants
-                            .iter()
-                            .map(|variant| {
-                                (
-                                    variant.name.clone(),
-                                    variant
-                                        .payload
-                                        .iter()
-                                        .map(|payload| substitute(payload, &subst))
-                                        .collect(),
-                                )
-                            })
-                            .collect();
-                        let needed: Vec<(String, Vec<Ty>)> = variants
-                            .into_iter()
-                            .filter(|(_, payload)| {
-                                payload.iter().any(|ty| {
-                                    self.ty_needs_validation(
-                                        ty,
-                                        &mut std::collections::HashSet::new(),
-                                    )
-                                })
-                            })
-                            .collect();
-                        if !needed.is_empty() {
-                            let tmp = self.temp("v");
-                            lines.push(format!("{pad}{tmp} = {expr}"));
-                            for (index, (variant, payload)) in needed.iter().enumerate() {
-                                let kw = if index == 0 { "if" } else { "elif" };
-                                lines.push(format!("{pad}{kw} {tmp}.tag == {}:", quote(variant)));
-                                for (pos, payload_ty) in payload.iter().enumerate() {
-                                    if self.ty_needs_validation(
-                                        payload_ty,
-                                        &mut std::collections::HashSet::new(),
-                                    ) {
-                                        self.emit_validation(
-                                            lines,
-                                            payload_ty,
-                                            &format!("{tmp}.values[{pos}]"),
-                                            level + 1,
-                                        );
-                                    }
-                                }
+                        for variant in &decl.variants {
+                            let payload: Vec<Ty> = variant
+                                .payload
+                                .iter()
+                                .map(|p| substitute(p, &subst))
+                                .collect();
+                            if payload.is_empty() {
+                                continue;
+                            }
+                            let mut body = Vec::new();
+                            let vals = self.temp("vals");
+                            body.push(format!("{pad}    {vals} = list({target}.values)"));
+                            for (index, payload_ty) in payload.iter().enumerate() {
+                                let item = self.temp("v");
+                                body.push(format!("{pad}    {item} = {vals}[{index}]"));
+                                self.emit_boundary(
+                                    &mut body,
+                                    payload_ty,
+                                    &item,
+                                    mode,
+                                    level + 1,
+                                    stack,
+                                );
+                                body.push(format!("{pad}    {vals}[{index}] = {item}"));
+                            }
+                            body.push(format!(
+                                "{pad}    object.__setattr__({target}, \"values\", tuple({vals}))"
+                            ));
+                            if body.len() > 1 {
+                                lines
+                                    .push(format!("{pad}if {target}.tag == \"{}\":", variant.name));
+                                lines.extend(body);
                             }
                         }
                     }
                 }
+                stack.pop();
             }
         }
     }
@@ -1567,10 +1814,34 @@ impl<'a> Emitter<'a> {
             let mut validation_lines = Vec::new();
             for param in &function.params {
                 let local = member(&param.name);
-                self.emit_validation(&mut validation_lines, &param.ty, &local, 1);
-                if self.ty_needs_copy(&param.ty) {
-                    let copied = self.copy_expr(&param.ty, &local);
+                if self.ty_needs_boundary_copy(&param.ty) {
+                    let copied = self.boundary_copy_expr(&param.ty, &local);
                     validation_lines.push(format!("    {local} = {copied}"));
+                }
+                if function.boundary == BoundaryMode::Trap {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut validation_lines,
+                        &param.ty,
+                        &local,
+                        BoundaryMode::Trap,
+                        1,
+                        &mut stack,
+                    );
+                }
+            }
+            if function.boundary == BoundaryMode::Convert {
+                for param in &function.params {
+                    let local = member(&param.name);
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut validation_lines,
+                        &param.ty,
+                        &local,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
                 }
             }
             for line in validation_lines {
@@ -2033,9 +2304,17 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
+            IrExpr::FixedInt { ty, bits } => Frag {
+                prelude: Vec::new(),
+                code: fixed_value_text(*ty, *bits),
+            },
             IrExpr::Decimal(value) => Frag {
                 prelude: Vec::new(),
                 code: format!("_lt.Decimal({}, {})", value.coef, value.scale),
+            },
+            IrExpr::DecimalFixed { value, .. } => Frag {
+                prelude: Vec::new(),
+                code: value.coef.to_string(),
             },
             IrExpr::WrapFnPtr { value, .. } => self.expr(value, level),
             IrExpr::FnRef { module, name, .. } => {
@@ -2052,7 +2331,7 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Str(value) => Frag {
+            IrExpr::Str { value, .. } => Frag {
                 prelude: Vec::new(),
                 code: quote(value),
             },
@@ -2440,7 +2719,7 @@ impl<'a> Emitter<'a> {
                 receiver,
                 recv_ty,
                 args,
-                ..
+                ty,
             } => {
                 let recv = self.expr(receiver, level);
                 let mut prelude = recv.prelude;
@@ -2454,7 +2733,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 Frag {
                     prelude,
-                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered),
+                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered, ty),
                 }
             }
             IrExpr::Expect { name, args, .. } => {
@@ -2487,8 +2766,12 @@ impl<'a> Emitter<'a> {
                     Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
                     Some(
                         Ty::Int
+                        | Ty::Fixed(_)
                         | Ty::Decimal
+                        | Ty::DecimalFixed { .. }
+                        | Ty::JsonNumber
                         | Ty::Str
+                        | Ty::Text(_)
                         | Ty::Named(..)
                         | Ty::Array(..)
                         | Ty::Bytes
@@ -2521,7 +2804,7 @@ impl<'a> Emitter<'a> {
                     code: shown,
                 }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, .. } => {
                 let mut prelude = Vec::new();
                 let mut code = quote(parts.first().map(String::as_str).unwrap_or(""));
                 for (index, inner) in exprs.iter().enumerate() {
@@ -2695,10 +2978,36 @@ impl<'a> Emitter<'a> {
             }
             // A scalar compares natively; only a record/container needs the
             // structural `eq`.
-            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+            BinOp::Eq
+                if matches!(
+                    operand,
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
+                ) =>
+            {
                 format!("({left} == {right})")
             }
-            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+            BinOp::Ne
+                if matches!(
+                    operand,
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
+                ) =>
+            {
                 format!("({left} != {right})")
             }
             BinOp::Eq => format!("_lt.eq({left}, {right})"),
@@ -2710,7 +3019,19 @@ impl<'a> Emitter<'a> {
                     BinOp::Gt => ">",
                     _ => ">=",
                 };
-                if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)) {
+                if matches!(
+                    operand,
+                    Some(
+                        Ty::Int
+                            | Ty::Fixed(_)
+                            | Ty::Bool
+                            | Ty::Str
+                            | Ty::Text(_)
+                            | Ty::Bytes
+                            | Ty::DecimalFixed { .. }
+                            | Ty::JsonNumber
+                    )
+                ) {
                     format!("({left} {symbol} {right})")
                 } else {
                     format!("(_lt.cmp({left}, {right}) {symbol} 0)")
@@ -2721,7 +3042,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn builtin(&mut self, kind: Builtin, recv: &str, recv_ty: &Ty, args: &[String]) -> String {
+    fn builtin(
+        &mut self,
+        kind: Builtin,
+        recv: &str,
+        recv_ty: &Ty,
+        args: &[String],
+        result_ty: &Ty,
+    ) -> String {
         let map_native = match recv_ty {
             Ty::Map(key, _) => self.native_key(key),
             _ => false,
@@ -2730,15 +3058,166 @@ impl<'a> Emitter<'a> {
             Ty::Set(inner) => self.native_key(inner),
             _ => false,
         };
+        let utf8_receiver = matches!(recv_ty, Ty::Text(_));
         match kind {
+            Builtin::FixedAdd(k) => format!(
+                "_lt.fixed_add({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedSub(k) => format!(
+                "_lt.fixed_sub({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedMul(k) => format!(
+                "_lt.fixed_mul({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedDiv(k) => format!(
+                "_lt.fixed_div({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedRem(k) => format!(
+                "_lt.fixed_rem({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedNeg(k) => format!("_lt.fixed_neg({recv}, {})", fixed_meta(k)),
+            Builtin::FixedBitAnd(k) => format!(
+                "_lt.fixed_bit_and({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitOr(k) => format!(
+                "_lt.fixed_bit_or({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitXor(k) => format!(
+                "_lt.fixed_bit_xor({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitNot(k) => format!("_lt.fixed_bit_not({recv}, {})", fixed_meta(k)),
+            Builtin::FixedShl(k) => format!(
+                "_lt.fixed_shl({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedShr(k) => format!(
+                "_lt.fixed_shr({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedTo { from, to } => format!(
+                "_lt.fixed_to({recv}, {}, {}, {}, {})",
+                from.bits(),
+                py_bool(from.signed()),
+                to.bits(),
+                py_bool(to.signed())
+            ),
+            Builtin::FixedTryTo { from, to } => format!(
+                "_lt.fixed_try_to({recv}, {}, {}, {}, {})",
+                from.bits(),
+                py_bool(from.signed()),
+                to.bits(),
+                py_bool(to.signed())
+            ),
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => format!(
+                "_lt.bytes_get_int({recv}, {}, {}, {}, {})",
+                args.join(", "),
+                bits,
+                py_bool(signed),
+                py_bool(little)
+            ),
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => format!(
+                "_lt.bytes_put_int({recv}, {}, {}, {}, {})",
+                args.join(", "),
+                bits,
+                py_bool(signed),
+                py_bool(little)
+            ),
             Builtin::BytesFromStr => format!("_lt.bytes_from_str({recv})"),
             Builtin::BytesToStr => format!("_lt.bytes_to_str({recv})"),
             Builtin::BytesLen => format!("_lt.bytes_len({recv})"),
             Builtin::BytesGet => format!("_lt.bytes_get({recv}, {})", args.join(", ")),
             Builtin::BytesSlice => format!("_lt.bytes_slice({recv}, {})", args.join(", ")),
             Builtin::BytesConcat => format!("_lt.bytes_concat({recv}, {})", args.join(", ")),
-            Builtin::StrLen => format!("_lt.str_len({recv})"),
-            Builtin::StrChar => format!("_lt.str_char({recv}, {})", args.join(", ")),
+            Builtin::TextLen => format!(
+                "_lt.text_len(\"{}\", {recv})",
+                py_text_kind_from_ty(recv_ty)
+            ),
+            Builtin::TextSlice => format!(
+                "_lt.text_slice(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextGet => format!(
+                "_lt.text_get(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextChars => format!(
+                "_lt.text_chars(\"{}\", {recv})",
+                py_text_kind_from_ty(recv_ty)
+            ),
+            Builtin::TextIndex => format!(
+                "_lt.text_index(\"{}\", {recv}, {})",
+                py_text_kind_from_ty(recv_ty),
+                args.join(", ")
+            ),
+            Builtin::TextConvert { from, to } => format!(
+                "_lt.text_convert(\"{}\", \"{}\", {recv})",
+                py_text_kind(from),
+                py_text_kind(to)
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let function = if optional {
+                    "text_to_bytes_option"
+                } else {
+                    "text_to_bytes"
+                };
+                format!(
+                    "_lt.{function}(\"{}\", \"{}\", {recv})",
+                    py_text_kind(from),
+                    py_endian_name(endian)
+                )
+            }
+            Builtin::BytesToText { to, endian } => format!(
+                "_lt.bytes_to_text(\"{}\", \"{}\", {recv})",
+                py_text_kind(to),
+                py_endian_name(endian)
+            ),
+            Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => format!("({recv})"),
+            Builtin::StrLen => {
+                if utf8_receiver {
+                    format!("_lt.utf8_len({recv})")
+                } else {
+                    format!("_lt.str_len({recv})")
+                }
+            }
+            Builtin::StrChar => {
+                if utf8_receiver {
+                    format!("_lt.text_index(\"utf8\", {recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_char({recv}, {})", args.join(", "))
+                }
+            }
             Builtin::SetItems => {
                 if set_native {
                     format!("_lt.set_items({recv})")
@@ -2747,19 +3226,103 @@ impl<'a> Emitter<'a> {
                     format!("{list}({recv}.items)")
                 }
             }
-            Builtin::StrTrim => format!("{recv}.strip()"),
-            Builtin::StrTrimIndent => format!("_lt.str_trim_indent({recv})"),
-            Builtin::StrLower => format!("{recv}.lower()"),
-            Builtin::StrUpper => format!("{recv}.upper()"),
-            Builtin::StrSplit => format!("_lt.str_split({recv}, {})", args.join(", ")),
-            Builtin::StrStartsWith => format!("{recv}.startswith({})", args.join(", ")),
-            Builtin::StrEndsWith => format!("{recv}.endswith({})", args.join(", ")),
-            Builtin::StrContains => format!("({} in {recv})", args.join(", ")),
-            Builtin::StrReplace => format!("_lt.str_replace({recv}, {})", args.join(", ")),
-            Builtin::StrSlice => format!("_lt.str_slice({recv}, {})", args.join(", ")),
-            Builtin::StrChars => format!("_lt.str_chars({recv})"),
-            Builtin::StrParseInt => format!("_lt.str_parse_int({recv})"),
-            Builtin::StrParseDecimal => format!("_lt.decimal_parse({recv})"),
+            Builtin::StrTrim => {
+                if utf8_receiver {
+                    format!("_lt.utf8_trim({recv})")
+                } else {
+                    format!("{recv}.strip()")
+                }
+            }
+            Builtin::StrTrimIndent => {
+                if utf8_receiver {
+                    format!("_lt.utf8_trim_indent({recv})")
+                } else {
+                    format!("_lt.str_trim_indent({recv})")
+                }
+            }
+            Builtin::StrLower => {
+                if utf8_receiver {
+                    format!("_lt.utf8_lower({recv})")
+                } else {
+                    format!("{recv}.lower()")
+                }
+            }
+            Builtin::StrUpper => {
+                if utf8_receiver {
+                    format!("_lt.utf8_upper({recv})")
+                } else {
+                    format!("{recv}.upper()")
+                }
+            }
+            Builtin::StrSplit => {
+                if utf8_receiver {
+                    format!("_lt.utf8_split({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_split({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrStartsWith => {
+                if utf8_receiver {
+                    format!("_lt.utf8_starts_with({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.startswith({})", args.join(", "))
+                }
+            }
+            Builtin::StrEndsWith => {
+                if utf8_receiver {
+                    format!("_lt.utf8_ends_with({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.endswith({})", args.join(", "))
+                }
+            }
+            Builtin::StrContains => {
+                if utf8_receiver {
+                    format!("_lt.utf8_contains({recv}, {})", args.join(", "))
+                } else {
+                    format!("({} in {recv})", args.join(", "))
+                }
+            }
+            Builtin::StrReplace => {
+                if utf8_receiver {
+                    format!("_lt.utf8_replace({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_replace({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrSlice => {
+                if utf8_receiver {
+                    format!("_lt.utf8_slice({recv}, {})", args.join(", "))
+                } else {
+                    format!("_lt.str_slice({recv}, {})", args.join(", "))
+                }
+            }
+            Builtin::StrChars => {
+                if utf8_receiver {
+                    format!("_lt.utf8_chars({recv})")
+                } else {
+                    format!("_lt.str_chars({recv})")
+                }
+            }
+            Builtin::StrParseInt => {
+                if utf8_receiver {
+                    format!("_lt.utf8_parse_int({recv})")
+                } else {
+                    format!("_lt.str_parse_int({recv})")
+                }
+            }
+            Builtin::StrParseDecimal => {
+                if utf8_receiver {
+                    if let Ty::Option(inner) = result_ty {
+                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                            return format!(
+                                "_lt.decimal_fixed_parse({recv}, {scale}, {})",
+                                width.bits()
+                            );
+                        }
+                    }
+                }
+                format!("_lt.decimal_parse({recv})")
+            }
             Builtin::IntAdd => format!("_lt.int_add({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("_lt.int_sub({recv}, {})", args.join(", ")),
             Builtin::IntMul => format!("_lt.int_mul({recv}, {})", args.join(", ")),
@@ -2789,6 +3352,103 @@ impl<'a> Emitter<'a> {
             Builtin::DecimalDivRound => {
                 format!("_lt.decimal_div_round({recv}, {})", args.join(", "))
             }
+            Builtin::DecimalFixedFromInt { scale, width, .. } => format!(
+                "_lt.decimal_fixed_from_int({recv}, {scale}, {})",
+                width.bits()
+            ),
+            Builtin::DecimalFixedFromJsonNumber { scale, width } => {
+                format!("_lt.decimal_fixed_parse({recv}, {scale}, {})", width.bits())
+            }
+            Builtin::DecimalFixedAdd { width, .. } => format!(
+                "_lt.decimal_fixed_add({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedSub { width, .. } => format!(
+                "_lt.decimal_fixed_sub({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedMul { width, .. } => format!(
+                "_lt.decimal_fixed_mul({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedDiv { scale, width } => format!(
+                "_lt.decimal_fixed_div({recv}, {}, {scale}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedRem { width, .. } => format!(
+                "_lt.decimal_fixed_rem({recv}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                width.bits()
+            ),
+            Builtin::DecimalFixedNeg { width, .. } => {
+                format!("_lt.decimal_fixed_neg({recv}, {})", width.bits())
+            }
+            Builtin::DecimalFixedAbs { width, .. } => {
+                format!("_lt.decimal_fixed_abs({recv}, {})", width.bits())
+            }
+            Builtin::DecimalFixedRound {
+                from_scale,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_round({recv}, {from_scale}, {to_scale}, {}, {})",
+                to_width.bits(),
+                args.first().cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedAddRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_add_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedSubRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_sub_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedMulRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_mul_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::DecimalFixedDivRound {
+                s1,
+                s2,
+                to_scale,
+                to_width,
+                ..
+            } => format!(
+                "_lt.decimal_fixed_div_round({recv}, {}, {s1}, {s2}, {to_scale}, {}, {})",
+                args.first().cloned().unwrap_or_default(),
+                to_width.bits(),
+                args.get(1).cloned().unwrap_or_default()
+            ),
+            Builtin::JsonNumber => format!("_lt.json_number_parse({recv})"),
             Builtin::ListLen => format!("_lt.list_len({recv})"),
             Builtin::ArrayLen => format!("builtins.len({recv})"),
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
@@ -2984,5 +3644,25 @@ fn bare_generic(ty: &Ty) -> bool {
             params.iter().any(bare_generic) || bare_generic(ret)
         }
         _ => false,
+    }
+}
+
+fn py_bool(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+fn fixed_meta(kind: FixedInt) -> String {
+    format!("{}, {}", kind.bits(), py_bool(kind.signed()))
+}
+
+fn fixed_value_text(kind: FixedInt, bits: u128) -> String {
+    if kind.signed() {
+        kind.to_i128(bits).to_string()
+    } else {
+        (bits & kind.mask()).to_string()
     }
 }

@@ -168,9 +168,9 @@ value :: package {
   export Value :: enum {
     Null
     Bool(Bool)
-    Int(Int)
-    Decimal(Decimal)
-    Str(Str)
+    Int(I64)
+    Number(JsonNumber)
+    Str(Utf8)
     Array(List<Value>)
     Object(Dict<Value>)
   }
@@ -180,7 +180,6 @@ value :: package {
     Overflow
     ScaleOverflow
     NonTerminating
-    InvalidScale
   }
 
   export Rounding :: enum {
@@ -288,8 +287,8 @@ pub fn load_with_dependencies(
     // in generated code) do not shift when it appeared.
     // Pseudo-package names are reserved for the stdlib namespaces.
     const PSEUDO_PACKAGES: &[&str] = &[
-        "str", "list", "map", "dict", "set", "array", "option", "result", "display", "ord", "json",
-        "expect", "bytes", "int", "decimal", "eq",
+        "utf8", "list", "map", "dict", "set", "array", "option", "result", "display", "ord",
+        "json", "expect", "bytes", "int", "decimal", "eq",
     ];
     for module in &state.modules {
         if PSEUDO_PACKAGES.contains(&module.name.as_str()) {

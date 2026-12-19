@@ -19,15 +19,15 @@ fn assert_stable(src: &str) {
 #[test]
 fn formats_a_struct_and_fn_canonically() {
     let src =
-        "users :: package {\n      export User :: struct {\n  name: Str\n  age:Int\n  }\n  export greet :: (u: User)->Str{`Hi ${u.name}`}\n}\n";
+        "users :: package {\n      export User :: struct {\n  name: Utf8\n  age:I64\n  }\n  export greet :: (u: User)->Utf8{`Hi ${u.name}`}\n}\n";
     let expected = "\
 users :: package {
   export User :: struct {
-    name: Str
-    age: Int
+    name: Utf8
+    age: I64
   }
 
-  export greet :: (u: User) -> Str {
+  export greet :: (u: User) -> Utf8 {
     `Hi ${u.name}`
   }
 }
@@ -37,12 +37,12 @@ users :: package {
 
 #[test]
 fn formats_enum_compactly() {
-    let src = "a :: package {\nexport Role :: enum {\nAdmin\n\n\nMember(Int)\n Guest\n}\n}\n";
+    let src = "a :: package {\nexport Role :: enum {\nAdmin\n\n\nMember(I64)\n Guest\n}\n}\n";
     let expected = "\
 a :: package {
   export Role :: enum {
     Admin
-    Member(Int)
+    Member(I64)
     Guest
   }
 }
@@ -65,7 +65,7 @@ b :: package {
 
 #[test]
 fn imports_are_sorted_by_path() {
-    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  X: Int :: 1\n}\n";
+    let src = "c :: package {\n  b :: import\n  a { A } :: import\n\n  z :: import\n  y :: import\n\n  X: I64 :: 1\n}\n";
     let expected = "\
 c :: package {
   a { A } :: import
@@ -74,7 +74,7 @@ c :: package {
   y :: import
   z :: import
 
-  X: Int :: 1
+  X: I64 :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -83,13 +83,13 @@ c :: package {
 
 #[test]
 fn import_groups_are_removed_and_subgroups_sorted() {
-    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  X: Int :: 1\n}\n";
+    let src = "c :: package {\n  b { M } :: import from \"./m.lt\"\n  a :: import from \"./a.lt\"\n\n  X: I64 :: 1\n}\n";
     let expected = "\
 c :: package {
   a :: import from \"./a.lt\"
   b { M } :: import from \"./m.lt\"
 
-  X: Int :: 1
+  X: I64 :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -101,10 +101,10 @@ fn keyword_names_round_trip() {
     let src = "\
 keys :: package {
   export Range :: struct {
-    from: Int
+    from: I64
   }
 
-  export from :: (r: Range) -> Int {
+  export from :: (r: Range) -> I64 {
     Range(from: r.from)
   }
 }
@@ -115,10 +115,10 @@ keys :: package {
 
 #[test]
 fn dict_literals_round_trip() {
-    let src = "a :: package {\n  export f :: () -> Dict<Int> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n";
+    let src = "a :: package {\n  export f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n";
     assert_eq!(fmt(src), src);
     assert_stable(src);
-    let empty = "a :: package {\n  export f :: () -> Dict<Int> {\n    [:]\n  }\n}\n";
+    let empty = "a :: package {\n  export f :: () -> Dict<I64> {\n    [:]\n  }\n}\n";
     assert_eq!(fmt(empty), empty);
     assert_stable(empty);
 }
@@ -132,7 +132,7 @@ c :: package {
   b :: import
   a :: import
 
-  X: Int :: 1
+  X: I64 :: 1
 }
 ";
     let expected = "\
@@ -142,7 +142,7 @@ c :: package {
   // imports
   b :: import
 
-  X: Int :: 1
+  X: I64 :: 1
 }
 ";
     assert_eq!(fmt_comments(src), expected);
@@ -158,7 +158,7 @@ fn decimal_literals_round_trip() {
 
 #[test]
 fn preserves_operator_grouping() {
-    let src = "a :: package {\n  f :: () -> Int {\n    (1 + 2) * 3\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> I64 {\n    (1 + 2) * 3\n  }\n}\n";
     let out = fmt(src);
     assert!(out.contains("(1 + 2) * 3"), "{out}");
     assert_stable(src);
@@ -193,7 +193,7 @@ fn jsx_inline_and_multiline() {
 fn match_arms_and_patterns_round_trip() {
     let src = "\
 a :: package {
-  f :: () -> Int {
+  f :: () -> I64 {
     match r {
       Role.Member(n) => n
       _ => -1
@@ -207,7 +207,7 @@ a :: package {
 
 #[test]
 fn template_escaping_round_trips() {
-    let src = "a :: package {\n  f :: () -> Str {\n    `a\\nb \\${not} ${x}`\n  }\n}\n";
+    let src = "a :: package {\n  f :: () -> Utf8 {\n    `a\\nb \\${not} ${x}`\n  }\n}\n";
     let once = fmt(src);
     let twice = fmt(&once);
     assert_eq!(once, twice);
@@ -226,7 +226,7 @@ fn healthy_program_is_stable() {
 validation :: package {
 models { User } :: import from "./models/user"
 
-export check :: (u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
@@ -236,11 +236,11 @@ export check :: (u: User) -> Result<User, Str> {
   Ok(u)
 }
 
-export check_all :: (users: List<User>) -> Result<List<User>, Str> {
+export check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
   users.map((u) => check(u))
 }
 
-loop_it :: (xs: List<Int>) -> Int {
+loop_it :: (xs: List<I64>) -> I64 {
   total := 0
   for x in xs {
     if x > 0 {
@@ -275,11 +275,11 @@ checks_negative_age :: test {
 
 #[test]
 fn comments_are_reported_by_the_lexer() {
-    let out = lt_syntax::tokenize_full("// hello\na :: package { X: Int :: 1 }\n");
+    let out = lt_syntax::tokenize_full("// hello\na :: package { X: I64 :: 1 }\n");
     assert_eq!(out.comments.len(), 1);
     let span = out.comments[0];
     assert_eq!(
-        span.text("// hello\na :: package { X: Int :: 1 }\n"),
+        span.text("// hello\na :: package { X: I64 :: 1 }\n"),
         "// hello"
     );
 }
@@ -305,11 +305,11 @@ a :: package {
   // a struct
   A :: struct {
     // a member
-    x: Int
+    x: I64
   }
 
   // a function
-  export f :: (a: A) -> Int {
+  export f :: (a: A) -> I64 {
     // body comment
     a.x
   }
@@ -340,7 +340,7 @@ a :: package {
     Guest
   }
 
-  label :: (r: Role) -> Str {
+  label :: (r: Role) -> Utf8 {
     match r {
       // the admin branch
       Role.Admin => \"a\"
@@ -361,10 +361,10 @@ fn keeps_trailing_comments_before_closing_braces() {
     let src = "\
 a :: package {
   A :: struct {
-    x: Int
+    x: I64
   }
 
-  f :: (a: A) -> Int {
+  f :: (a: A) -> I64 {
     a.x
     // last thought
   }
@@ -386,7 +386,7 @@ fn normalizes_block_comments() {
 */
 a :: package {
   A :: struct {
-    x: Int
+    x: I64
   }
 }
 ";
@@ -397,7 +397,7 @@ a :: package {
 
 #[test]
 fn rejects_inline_comments() {
-    let src = "a :: package { X: Int :: 1 } // trailing\n";
+    let src = "a :: package { X: I64 :: 1 } // trailing\n";
     let lexed = lt_syntax::tokenize_full(src);
     let out = parse(src);
     let error = lt_syntax::format_file_with_comments(&out.file, src, &lexed.comments).unwrap_err();
@@ -406,17 +406,17 @@ fn rejects_inline_comments() {
 
 #[test]
 fn several_packages_in_one_file_are_separated_by_one_blank_line() {
-    let src = "a :: package {A :: struct {x:Int}}b :: package {B :: struct {y:Int}}";
+    let src = "a :: package {A :: struct {x:I64}}b :: package {B :: struct {y:I64}}";
     let expected = "\
 a :: package {
   A :: struct {
-    x: Int
+    x: I64
   }
 }
 
 b :: package {
   B :: struct {
-    y: Int
+    y: I64
   }
 }
 ";
@@ -426,12 +426,12 @@ b :: package {
 #[test]
 fn formats_embed_marker_and_preserves_a_field_named_embed() {
     let src =
-        "a :: package {\n  Row :: struct {\n embed table_info:TableInfo\nembed : Str\n }\n}\n";
+        "a :: package {\n  Row :: struct {\n embed table_info:TableInfo\nembed : Utf8\n }\n}\n";
     let expected = "\
 a :: package {
   Row :: struct {
     embed table_info: TableInfo
-    embed: Str
+    embed: Utf8
   }
 }
 ";
@@ -458,15 +458,15 @@ fn function_types_keep_their_arrow() {
 
 #[test]
 fn formats_export_before_api() {
-    let src = "a :: package {\nexport api f :: (x: Int) -> Int { x }\napi S :: struct {\n  n: Int\n}\n}\n";
+    let src = "a :: package {\nexport api f :: (x: I64) -> I64 { x }\napi S :: struct {\n  n: I64\n}\n}\n";
     let expected = "\
 a :: package {
-  export api f :: (x: Int) -> Int {
+  export api f :: (x: I64) -> I64 {
     x
   }
 
   api S :: struct {
-    n: Int
+    n: I64
   }
 }
 ";
@@ -476,18 +476,18 @@ a :: package {
 
 #[test]
 fn api_export_is_a_syntax_error() {
-    let out = parse("a :: package {\napi export f :: () -> Int { 1 }\n}\n");
+    let out = parse("a :: package {\napi export f :: () -> I64 { 1 }\n}\n");
     assert!(!out.diagnostics.is_empty());
 }
 
 #[test]
 fn formats_array_types() {
-    let src = "a :: package {\n  S :: struct {\n    xs: Int [ 3 ]\n    m: Str[2]?\n  }\n}\n";
+    let src = "a :: package {\n  S :: struct {\n    xs: I64 [ 3 ]\n    m: Utf8[2]?\n  }\n}\n";
     let expected = "\
 a :: package {
   S :: struct {
-    xs: Int[3]
-    m: Str[2]?
+    xs: I64[3]
+    m: Utf8[2]?
   }
 }
 ";
@@ -547,10 +547,10 @@ fn comments_inside_a_parameter_list_stay_on_their_parameter() {
 a :: package {
   f :: (
     // first
-    x: Int,
+    x: I64,
     // second
-    y: Int,
-  ) -> Int {
+    y: I64,
+  ) -> I64 {
     x + y
   }
 }
@@ -577,14 +577,14 @@ a :: package {
 
 #[test]
 fn a_blank_line_between_single_imports_is_kept() {
-    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  X: Int :: 1\n}\n";
+    let src = "c :: package {\n  b :: import\n\n  a :: import\n\n  X: I64 :: 1\n}\n";
     let expected = "\
 c :: package {
   b :: import
 
   a :: import
 
-  X: Int :: 1
+  X: I64 :: 1
 }
 ";
     assert_eq!(fmt(src), expected);
@@ -599,7 +599,7 @@ a :: package {
 
   t :: test {}
 
-  g :: (x: Int) {
+  g :: (x: I64) {
     if x > 0 {} else {}
     for i in [1] {}
     while false {}
@@ -658,14 +658,14 @@ fn formats_new_handle_binding_test_and_destructuring_forms() {
 shop :: package {
   export api Store :: handle
 
-  LOOKUP :Map<Str,Int> :: map.empty()
+  LOOKUP :Map<Utf8,I64> :: map.empty()
 
   export MAX_AMOUNT :: 1_000_000
 
-  HANDLER :: (x: Int) => x + 1
+  HANDLER :: (x: I64) => x + 1
 
   f :: (p: Point) {
-    x :Int :: 1
+    x :I64 :: 1
     y := 2
     Point { horizontal :: x2, y2 } :: p
     Point { y2 } := p
@@ -680,14 +680,14 @@ shop :: package {
 shop :: package {
   export api Store :: handle
 
-  LOOKUP: Map<Str, Int> :: map.empty()
+  LOOKUP: Map<Utf8, I64> :: map.empty()
 
   export MAX_AMOUNT :: 1_000_000
 
-  HANDLER :: (x: Int) => x + 1
+  HANDLER :: (x: I64) => x + 1
 
   f :: (p: Point) {
-    x: Int :: 1
+    x: I64 :: 1
     y := 2
     Point { horizontal :: x2, y2 } :: p
     Point { y2 } := p

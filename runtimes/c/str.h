@@ -22,12 +22,14 @@ typedef struct {
 } lt_buf;
 
 lt_buf lt_buf_new(void);
+void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes);
 void lt_buf_str(lt_buf *buf, lt_str value);
 void lt_buf_cstr(lt_buf *buf, const char *value);
 void lt_buf_char(lt_buf *buf, uint32_t code_point);
 void lt_buf_i64(lt_buf *buf, int64_t value);
 void lt_buf_bool(lt_buf *buf, bool value);
 lt_str lt_buf_finish(lt_buf *buf);
+lt_utf8 lt_buf_finish_utf8(lt_buf *buf);
 
 /* --- standard output -------------------------------------------------- */
 void lt_print(lt_str text);

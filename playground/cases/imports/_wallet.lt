@@ -1,9 +1,9 @@
 wallet :: package {
   export api Money :: struct {
-    amount: Int
+    amount: I64
   }
 
-  export VAT: Int :: 11
+  export VAT: I64 :: 11
 
   export api add_vat :: (money: Money) -> Money {
     amount :: match money.amount + money.amount * VAT / 100 {
@@ -13,7 +13,7 @@ wallet :: package {
     Money(amount: amount)
   }
 
-  export api format :: (money: Money) -> Str {
+  export api format :: (money: Money) -> Utf8 {
     `Rp${money.amount}`
   }
 }

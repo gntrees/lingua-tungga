@@ -43,7 +43,7 @@ spec = "#15"
     write(
         root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  export identity :: (n: Int) -> Int {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         root,
@@ -179,12 +179,12 @@ fn corpus_includes_import_helpers_as_files() {
     write(
         &root,
         "cases/demo/_helper.lt",
-        "helper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n",
+        "helper :: package {\n\n  export twice :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: Int) -> Result<Int, NumError> {\n    twice(n)? / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+        "ok :: package {\n\n  helper { twice } :: import\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    twice(n)? / 2\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
     );
     generate(&options(&root, true)).unwrap();
 
@@ -198,7 +198,7 @@ fn corpus_includes_import_helpers_as_files() {
     assert_eq!(case["entry"], "ok.lt");
     assert_eq!(
         case["files"]["_helper.lt"].as_str().unwrap(),
-        "helper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n"
+        "helper :: package {\n\n  export twice :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n}\n"
     );
 }
 
@@ -222,7 +222,7 @@ fn rejects_a_usage_test_that_calls_a_private_declaration() {
     write(
         &root,
         "cases/demo/ok.lt",
-        "ok :: package {\n\n  hidden :: () -> Int {\n    1\n  }\n\n  export identity :: (n: Int) -> Result<Int, NumError> {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
+        "ok :: package {\n\n  hidden :: () -> I64 {\n    1\n  }\n\n  export identity :: (n: I64) -> Result<I64, NumError> {\n    hidden() + n\n  }\n\n  passes :: test {\n    expect.eq(hidden(), 1)\n  }\n\n}\n",
     );
     let error = generate(&options(&root, true)).unwrap_err();
     assert!(error.contains("uses private `hidden`"), "{error}");
@@ -342,7 +342,7 @@ fn rejects_a_case_whose_module_is_skipped() {
     write(
         &root,
         "cases/demo/value.lt",
-        "case_value :: package {\n\n  export identity :: (n: Int) -> Int {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+        "case_value :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
     );
     write(
         &root,
@@ -361,7 +361,7 @@ fn rejects_a_case_file_with_two_packages() {
     write(
         &root,
         "cases/demo/multi.lt",
-        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: Int) -> Result<Int, NumError> {\n    twice(twice(n)?)\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: Int) -> Result<Int, NumError> {\n    n * 2\n  }\n\n}\n",
+        "multi :: package {\n\n  helper { twice } :: import\n\n  export quadruple :: (n: I64) -> Result<I64, NumError> {\n    twice(twice(n)?)\n  }\n\n  doubles_twice :: test {\n    expect.eq(quadruple(2), 8)\n  }\n\n}\n\nhelper :: package {\n\n  export twice :: (n: I64) -> Result<I64, NumError> {\n    n * 2\n  }\n\n}\n",
     );
     write(
         &root,
@@ -411,7 +411,7 @@ fn wrong_expect_reports_lowering_diagnostics() {
     write(
         &root,
         "diagnostics/bad.lt",
-        "bad :: package {\n\n  export big :: () -> Int {\n    99999999999999999999\n  }\n\n}\n",
+        "bad :: package {\n\n  export big :: () -> I64 {\n    99999999999999999999\n  }\n\n}\n",
     );
     write(
         &root,

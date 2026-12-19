@@ -1,15 +1,15 @@
 api_collections :: package {
   export api Item :: struct {
-    name: Str
-    count: Int
+    name: Utf8
+    count: I64
   }
 
   export api Status :: enum {
     Open
-    Closed(Int)
+    Closed(I64)
   }
 
-  export api summarize :: (items: List<Item>, status: Status) -> Str {
+  export api summarize :: (items: List<Item>, status: Status) -> Utf8 {
     parts :: items.map((item) => `${item.name}:${item.count}`)
     label :: match status {
       Status.Open => "open"

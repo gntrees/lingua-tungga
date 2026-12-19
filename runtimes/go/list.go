@@ -21,10 +21,10 @@ func compareItems[T any](left []T, right []T) int {
 
 // --- List<T>: native slice --------------------------------------------------
 
-func ListLen[T any](items []T) int64 { return int64(len(items)) }
+func ListLen[T any](items []T) uint64 { return uint64(len(items)) }
 
-func ListGet[T any](items []T, index int64) Variant {
-	if index < 0 || index >= int64(len(items)) {
+func ListGet[T any](items []T, index uint64) Variant {
+	if index >= uint64(len(items)) {
 		return None()
 	}
 	return Some(items[index])
@@ -96,10 +96,10 @@ func ListSort[T any](items []T) []T {
 }
 
 // ListEnumerate pairs each element with its index.
-func ListEnumerate[T any, P any](items []T, pair func(int64, T) P) []P {
+func ListEnumerate[T any, P any](items []T, pair func(uint64, T) P) []P {
 	out := make([]P, len(items))
 	for index, item := range items {
-		out[index] = pair(int64(index), item)
+		out[index] = pair(uint64(index), item)
 	}
 	return out
 }
@@ -165,7 +165,7 @@ func ListContains[T any](items []T, value T) bool {
 func ListIndexOf[T any](items []T, value T) Variant {
 	for index, item := range items {
 		if Eq(item, value) {
-			return Some(int64(index))
+			return Some(uint64(index))
 		}
 	}
 	return None()

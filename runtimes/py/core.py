@@ -83,12 +83,10 @@ def ineg(a: int) -> int:
 
 def validate_any(value: Any, _seen: set[int] | None = None) -> None:
     if isinstance(value, str):
-        if "\x00" in value:
-            raise ValueError("Str contains U+0000")
         for ch in value:
             code = ord(ch)
             if 0xD800 <= code <= 0xDFFF:
-                raise ValueError("Str contains a lone surrogate")
+                raise ValueError("Utf8 contains a lone surrogate")
         return
     if value is None or isinstance(value, (bool, int, float, bytes)):
         return

@@ -1,17 +1,17 @@
 split :: package {
-  csv :: (line: Str) -> List<Str> {
+  csv :: (line: Utf8) -> List<Utf8> {
     line.split(",")
   }
 
-  joined :: (xs: List<Str>) -> Str {
+  joined :: (xs: List<Utf8>) -> Utf8 {
     xs.join("-")
   }
 
-  export api field_count :: (line: Str) -> Int {
+  export api field_count :: (line: Utf8) -> U64 {
     csv(line).len()
   }
 
-  export api joined_pair :: (first: Str, second: Str) -> Str {
+  export api joined_pair :: (first: Utf8, second: Utf8) -> Utf8 {
     joined([first, second])
   }
 

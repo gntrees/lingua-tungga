@@ -1,10 +1,11 @@
 use std::cmp::Ordering;
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
+use super::utf8::Utf8;
 
 /// Insertion-ordered dictionary. Equality ignores order; display keeps it.
 #[derive(Clone, Debug, Default)]
 pub struct LtDict<V> {
-    pub entries: Vec<(String, V)>,
+    pub entries: Vec<(Utf8, V)>,
 }
 
 impl<V> LtDict<V> {
@@ -12,11 +13,11 @@ impl<V> LtDict<V> {
         LtDict { entries: Vec::new() }
     }
 
-    pub fn len(&self) -> i64 {
-        self.entries.len() as i64
+    pub fn len(&self) -> u64 {
+        self.entries.len() as u64
     }
 
-    pub fn get(&self, key: &str) -> Option<&V> {
+    pub fn get(&self, key: &Utf8) -> Option<&V> {
         self.entries
             .iter()
             .find(|(entry_key, _)| entry_key == key)
@@ -24,7 +25,7 @@ impl<V> LtDict<V> {
     }
 
     /// Last write wins; the original position is kept.
-    pub fn insert(mut self, key: String, value: V) -> Self {
+    pub fn insert(mut self, key: Utf8, value: V) -> Self {
         if let Some(entry) = self.entries.iter_mut().find(|(entry_key, _)| *entry_key == key) {
             entry.1 = value;
         } else {
@@ -33,14 +34,14 @@ impl<V> LtDict<V> {
         self
     }
 
-    pub fn remove(mut self, key: &str) -> Self {
+    pub fn remove(mut self, key: &Utf8) -> Self {
         self.entries.retain(|(entry_key, _)| entry_key != key);
         self
     }
 
     /// Move one entry out. Unlike `remove`, this returns the value and does not
     /// require `V: Clone`, so a generic `DictGet` can use it.
-    pub fn take(&mut self, key: &str) -> Option<V> {
+    pub fn take(&mut self, key: &Utf8) -> Option<V> {
         let index = self
             .entries
             .iter()
@@ -48,7 +49,7 @@ impl<V> LtDict<V> {
         Some(self.entries.remove(index).1)
     }
 
-    pub fn keys(&self) -> Vec<String> {
+    pub fn keys(&self) -> Vec<Utf8> {
         self.entries.iter().map(|(key, _)| key.clone()).collect()
     }
 
@@ -113,8 +114,14 @@ impl<V: LtDisp> LtDisp for LtDict<V> {
         let parts: Vec<String> = self
             .entries
             .iter()
-            .map(|(key, value)| format!("{key}: {}", value.lt_disp()))
+            .map(|(key, value)| format!("{}: {}", key.0, value.lt_disp()))
             .collect();
         format!("Dict({})", parts.join(", "))
+    }
+}
+
+impl<V: LtBoundary> LtBoundary for LtDict<V> {
+    fn lt_boundary(self) -> Self {
+        LtDict { entries: self.entries.into_iter().map(|(k, v)| (k, v.lt_boundary())).collect() }
     }
 }

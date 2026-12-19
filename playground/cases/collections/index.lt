@@ -1,22 +1,22 @@
 index_case :: package {
-  first :: (xs: List<Int>) -> Option<Int> {
+  first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
   }
 
-  price :: (prices: Dict<Int>, name: Str) -> Option<Int> {
+  price :: (prices: Dict<I64>, name: Utf8) -> Option<I64> {
     prices[name]
   }
 
-  export api first_of :: (a: Int, b: Int) -> Option<Int> {
+  export api first_of :: (a: I64, b: I64) -> Option<I64> {
     first([a, b])
   }
 
-  export api first_of_nothing :: () -> Option<Int> {
+  export api first_of_nothing :: () -> Option<I64> {
     first([])
   }
 
-  export api price_of :: (name: Str) -> Option<Int> {
-    prices: Dict<Int> :: ["apple": 3]
+  export api price_of :: (name: Utf8) -> Option<I64> {
+    prices: Dict<I64> :: ["apple": 3]
     price(prices, name)
   }
 

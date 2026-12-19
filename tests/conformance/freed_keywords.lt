@@ -4,46 +4,46 @@
 // target mapping.
 freed_keywords :: package {
   export Keywords :: struct {
-    let: Int
-    fn: Int
-    mut: Int
-    as: Int
-    class: Int
-    pub: Int
-    static: Int
-    self: Int
+    let: I64
+    fn: I64
+    mut: I64
+    as: I64
+    class: I64
+    pub: I64
+    static: I64
+    self: I64
   }
 
-  export MAX_AMOUNT :: 1_000_000
+  export MAX_AMOUNT: I64 :: 1_000_000
 
-  LIMIT :: 42
+  LIMIT: I64 :: 42
 
-  let :: (x: Int) -> Result<Int, NumError> { int.add(x, 1) }
-  fn :: (x: Int) -> Result<Int, NumError> { int.add(x, 2) }
-  mut :: (x: Int) -> Result<Int, NumError> { int.add(x, 3) }
-  as :: (x: Int) -> Result<Int, NumError> { int.add(x, 4) }
-  class :: (x: Int) -> Result<Int, NumError> { int.add(x, 5) }
-  pub :: (x: Int) -> Result<Int, NumError> { int.add(x, 6) }
-  static :: (x: Int) -> Result<Int, NumError> { int.add(x, 7) }
-  self :: (x: Int) -> Result<Int, NumError> { int.add(x, 8) }
+  let :: (x: I64) -> Result<I64, NumError> { int.add(x, 1) }
+  fn :: (x: I64) -> Result<I64, NumError> { int.add(x, 2) }
+  mut :: (x: I64) -> Result<I64, NumError> { int.add(x, 3) }
+  as :: (x: I64) -> Result<I64, NumError> { int.add(x, 4) }
+  class :: (x: I64) -> Result<I64, NumError> { int.add(x, 5) }
+  pub :: (x: I64) -> Result<I64, NumError> { int.add(x, 6) }
+  static :: (x: I64) -> Result<I64, NumError> { int.add(x, 7) }
+  self :: (x: I64) -> Result<I64, NumError> { int.add(x, 8) }
 
-  export use_freed_parameters :: (let: Int, fn: Int, mut: Int, as: Int, class: Int, pub: Int, static: Int, self: Int) -> Keywords {
+  export use_freed_parameters :: (let: I64, fn: I64, mut: I64, as: I64, class: I64, pub: I64, static: I64, self: I64) -> Keywords {
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
   }
 
   export use_freed_locals :: () -> Keywords {
-    let :: 1
-    fn :: 2
-    mut :: 3
-    as :: 4
-    class :: 5
-    pub :: 6
-    static :: 7
-    self :: 8
+    let: I64 :: 1
+    fn: I64 :: 2
+    mut: I64 :: 3
+    as: I64 :: 4
+    class: I64 :: 5
+    pub: I64 :: 6
+    static: I64 :: 7
+    self: I64 :: 8
     Keywords(let: let, fn: fn, mut: mut, as: as, class: class, pub: pub, static: static, self: self)
   }
 
-  export call_freed_functions :: () -> Result<Int, NumError> {
+  export call_freed_functions :: () -> Result<I64, NumError> {
     int.add(
       int.add(
         int.add(let(0)?, fn(0)?)?,
@@ -56,14 +56,14 @@ freed_keywords :: package {
     )
   }
 
-  export ignore :: (x: Int) {}
+  export ignore :: (x: I64) {}
 
-  export apply_unit :: (f: (Int)) -> Int {
+  export apply_unit :: (f: (I64)) -> I64 {
     f(0)
     42
   }
 
-  export read_bindings :: () -> Result<Int, NumError> {
+  export read_bindings :: () -> Result<I64, NumError> {
     int.add(MAX_AMOUNT, LIMIT)
   }
 

@@ -9,7 +9,7 @@ use lt_ir::IrProgram;
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/ts/core.ts");
 pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/ts/option.ts");
 pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/ts/result.ts");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/ts/str.ts");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/ts/utf8.ts");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/ts/bytes.ts");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/ts/decimal.ts");
 pub const RUNTIME_NUM: &str = include_str!("../../../runtimes/ts/num.ts");
@@ -18,6 +18,7 @@ pub const RUNTIME_SET: &str = include_str!("../../../runtimes/ts/set.ts");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/ts/map.ts");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/ts/dict.ts");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/ts/json.ts");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/ts/json_number.ts");
 pub const RUNTIME_ORD: &str = include_str!("../../../runtimes/ts/ord.ts");
 pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/ts/expect.ts");
 
@@ -48,14 +49,14 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
-    if d.str_ {
-        selected.insert("str");
+    if d.text {
+        selected.insert("utf8");
         selected.insert("list");
     }
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json || prelude_referenced {
+    if d.num || d.fixed || d.decimal || d.json || prelude_referenced {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");
@@ -63,7 +64,10 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     if d.decimal || d.json || prelude_referenced {
         selected.insert("decimal");
     }
-    if d.list || d.json || d.map || d.dict || d.set {
+    if d.json_number || d.json || prelude_referenced {
+        selected.insert("json_number");
+    }
+    if d.list || d.json || d.map || d.dict || d.set || d.text {
         selected.insert("list");
     }
     if d.set {
@@ -91,7 +95,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("core", RUNTIME_CORE),
         ("option", RUNTIME_OPTION),
         ("result", RUNTIME_RESULT),
-        ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
         ("num", RUNTIME_NUM),
@@ -100,6 +104,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
         ("json", RUNTIME_JSON),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("ord", RUNTIME_ORD),
         ("expect", RUNTIME_EXPECT),
     ];

@@ -13,10 +13,13 @@ pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/go/list.go");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/go/set.go");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/go/map.go");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/go/dict.go");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/go/str.go");
+pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/go/utf8.go");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/go/bytes.go");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/go/decimal.go");
+pub const RUNTIME_DECIMAL_FIXED: &str = include_str!("../../../runtimes/go/decimal_fixed.go");
+pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/go/json_number.go");
 pub const RUNTIME_NUM_ERROR: &str = include_str!("../../../runtimes/go/num_error.go");
+pub const RUNTIME_FIXED: &str = include_str!("../../../runtimes/go/fixed.go");
 pub const RUNTIME_JSON: &str = include_str!("../../../runtimes/go/json.go");
 pub const RUNTIME_EXPECT: &str = include_str!("../../../runtimes/go/expect.go");
 
@@ -58,19 +61,30 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         selected.insert("dict");
         selected.insert("map");
     }
-    if d.str_ {
-        selected.insert("str");
+    if d.text {
+        selected.insert("utf8");
+        selected.insert("option");
     }
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json {
+    if d.num || d.fixed || d.decimal || d.json {
         selected.insert("num_error");
         selected.insert("option");
         selected.insert("result");
     }
-    if d.decimal || d.json {
+    if d.fixed || d.decimal || d.json || !skip_prelude {
+        selected.insert("fixed");
+    }
+    if d.decimal || d.json || !skip_prelude {
         selected.insert("decimal");
+        selected.insert("decimal_fixed");
+    }
+    if d.json_number || d.json || !skip_prelude {
+        selected.insert("json_number");
+    }
+    if d.json_number || d.json {
+        selected.insert("json_number");
     }
     if d.json {
         selected.insert("json");
@@ -91,13 +105,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     // Transitive closure over Go runtime file dependencies.
     loop {
         let before = selected.len();
-        if selected.contains("list") || selected.contains("bytes") || selected.contains("str") {
+        if selected.contains("list") || selected.contains("bytes") {
             selected.insert("option");
         }
         if selected.contains("set")
             || selected.contains("map")
             || selected.contains("dict")
-            || selected.contains("str")
             || selected.contains("json")
         {
             selected.insert("list");
@@ -124,10 +137,13 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("set", RUNTIME_SET),
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
-        ("str", RUNTIME_STR),
+        ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),
+        ("decimal_fixed", RUNTIME_DECIMAL_FIXED),
+        ("json_number", RUNTIME_JSON_NUMBER),
         ("num_error", RUNTIME_NUM_ERROR),
+        ("fixed", RUNTIME_FIXED),
         ("json", RUNTIME_JSON),
         ("expect", RUNTIME_EXPECT),
     ];

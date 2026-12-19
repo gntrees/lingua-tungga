@@ -35,10 +35,10 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 fn upper_snake_bindings_keep_uppercase() {
     let src = r#"
 money :: package {
-  export MAX_AMOUNT :: 1_000_000
-  LIMIT :: 42
+  export MAX_AMOUNT: I64 :: 1_000_000
+  LIMIT: I64 :: 42
 
-  export read :: () -> Int {
+  export read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
@@ -65,14 +65,14 @@ fn freed_keywords_use_raw_identifiers_and_escape_self() {
     let src = r#"
 keywords :: package {
   S :: struct {
-    let: Int
-    self: Int
-    static: Int
+    let: I64
+    self: I64
+    static: I64
   }
 
-  fn :: (mut: Int) -> Int { mut }
+  fn :: (mut: I64) -> I64 { mut }
 
-  export run :: (let: Int, self: Int) -> Int {
+  export run :: (let: I64, self: I64) -> I64 {
     let :: if let == self { let } else { self }
     S(let: let, self: self, static: let).let
   }

@@ -1,22 +1,22 @@
 api_fn_ptr :: package {
   api Handler :: struct {
-    tag: Int
-    run: (Int, Int) -> Int
-    maybe: Option<(Int) -> Int>
+    tag: I64
+    run: (I64, I64) -> I64
+    maybe: Option<(I64) -> I64>
   }
 
-  export api add :: (a: Int, b: Int) -> Int {
+  export api add :: (a: I64, b: I64) -> I64 {
     match a + b {
       Ok(value) => value
       Err(_) => 0
     }
   }
 
-  export api make :: (tag: Int, f: (Int, Int) -> Int) -> Handler {
+  export api make :: (tag: I64, f: (I64, I64) -> I64) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
-  export api call :: (h: Handler, x: Int) -> Int {
+  export api call :: (h: Handler, x: I64) -> I64 {
     h.run(h.tag, x)
   }
 

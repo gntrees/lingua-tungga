@@ -1,15 +1,15 @@
 loops :: package {
-  export sum :: (xs: List<Int>) -> Result<Int, NumError> {
-    total := 0
+  export sum :: (xs: List<I64>) -> Result<I64, NumError> {
+    total: I64 := 0
     for x in xs {
       total = (total + x)?
     }
     Ok(total)
   }
 
-  export count_down :: (start: Int) -> Result<Int, NumError> {
+  export count_down :: (start: I64) -> Result<I64, NumError> {
     left := start
-    steps := 0
+    steps: I64 := 0
     while left > 0 {
       left = (left - 1)?
       steps = (steps + 1)?
@@ -17,7 +17,7 @@ loops :: package {
     Ok(steps)
   }
 
-  export first_negative :: (xs: List<Int>) -> Int {
+  export first_negative :: (xs: List<I64>) -> I64 {
     for x in xs {
       if x < 0 {
         return x

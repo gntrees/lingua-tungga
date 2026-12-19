@@ -18,8 +18,7 @@ typedef enum {
     LT_NUM_DIVISION_BY_ZERO,
     LT_NUM_OVERFLOW,
     LT_NUM_SCALE_OVERFLOW,
-    LT_NUM_NON_TERMINATING,
-    LT_NUM_INVALID_SCALE
+    LT_NUM_NON_TERMINATING
 } lt_num_error;
 
 typedef enum {
@@ -52,7 +51,7 @@ bool lt_decimal_neg(lt_decimal d, lt_decimal *out, lt_num_error *err);
 bool lt_decimal_abs(lt_decimal d, lt_decimal *out, lt_num_error *err);
 
 /* --- explicit rounding -------------------------------------------------- */
-/* `scale` must be in 0..=28, otherwise InvalidScale. Results are stored
+/* `scale` must be in 0..=28, otherwise ScaleOverflow. Results are stored
  * with exactly the requested scale (zero-padded). */
 bool lt_decimal_round(lt_decimal d, int64_t scale, lt_rounding mode,
                       lt_decimal *out, lt_num_error *err);
@@ -90,5 +89,94 @@ bool lt_int_mul(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
 bool lt_int_div(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
 bool lt_int_rem(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
 bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err);
+
+/* --- fixed-scale Decimal<S, W> named monomorphic types ----------------- */
+typedef struct { int64_t coef; } lt_decimal_0_i64;
+typedef struct { lt_i128 coef; } lt_decimal_0_i128;
+typedef struct { int64_t coef; } lt_decimal_1_i64;
+typedef struct { lt_i128 coef; } lt_decimal_1_i128;
+typedef struct { int64_t coef; } lt_decimal_2_i64;
+typedef struct { lt_i128 coef; } lt_decimal_2_i128;
+typedef struct { int64_t coef; } lt_decimal_3_i64;
+typedef struct { lt_i128 coef; } lt_decimal_3_i128;
+typedef struct { int64_t coef; } lt_decimal_4_i64;
+typedef struct { lt_i128 coef; } lt_decimal_4_i128;
+typedef struct { int64_t coef; } lt_decimal_5_i64;
+typedef struct { lt_i128 coef; } lt_decimal_5_i128;
+typedef struct { int64_t coef; } lt_decimal_6_i64;
+typedef struct { lt_i128 coef; } lt_decimal_6_i128;
+typedef struct { int64_t coef; } lt_decimal_7_i64;
+typedef struct { lt_i128 coef; } lt_decimal_7_i128;
+typedef struct { int64_t coef; } lt_decimal_8_i64;
+typedef struct { lt_i128 coef; } lt_decimal_8_i128;
+typedef struct { int64_t coef; } lt_decimal_9_i64;
+typedef struct { lt_i128 coef; } lt_decimal_9_i128;
+typedef struct { int64_t coef; } lt_decimal_10_i64;
+typedef struct { lt_i128 coef; } lt_decimal_10_i128;
+typedef struct { int64_t coef; } lt_decimal_11_i64;
+typedef struct { lt_i128 coef; } lt_decimal_11_i128;
+typedef struct { int64_t coef; } lt_decimal_12_i64;
+typedef struct { lt_i128 coef; } lt_decimal_12_i128;
+typedef struct { int64_t coef; } lt_decimal_13_i64;
+typedef struct { lt_i128 coef; } lt_decimal_13_i128;
+typedef struct { int64_t coef; } lt_decimal_14_i64;
+typedef struct { lt_i128 coef; } lt_decimal_14_i128;
+typedef struct { int64_t coef; } lt_decimal_15_i64;
+typedef struct { lt_i128 coef; } lt_decimal_15_i128;
+typedef struct { int64_t coef; } lt_decimal_16_i64;
+typedef struct { lt_i128 coef; } lt_decimal_16_i128;
+typedef struct { int64_t coef; } lt_decimal_17_i64;
+typedef struct { lt_i128 coef; } lt_decimal_17_i128;
+typedef struct { int64_t coef; } lt_decimal_18_i64;
+typedef struct { lt_i128 coef; } lt_decimal_18_i128;
+typedef struct { int64_t coef; } lt_decimal_19_i64;
+typedef struct { lt_i128 coef; } lt_decimal_19_i128;
+typedef struct { int64_t coef; } lt_decimal_20_i64;
+typedef struct { lt_i128 coef; } lt_decimal_20_i128;
+typedef struct { int64_t coef; } lt_decimal_21_i64;
+typedef struct { lt_i128 coef; } lt_decimal_21_i128;
+typedef struct { int64_t coef; } lt_decimal_22_i64;
+typedef struct { lt_i128 coef; } lt_decimal_22_i128;
+typedef struct { int64_t coef; } lt_decimal_23_i64;
+typedef struct { lt_i128 coef; } lt_decimal_23_i128;
+typedef struct { int64_t coef; } lt_decimal_24_i64;
+typedef struct { lt_i128 coef; } lt_decimal_24_i128;
+typedef struct { int64_t coef; } lt_decimal_25_i64;
+typedef struct { lt_i128 coef; } lt_decimal_25_i128;
+typedef struct { int64_t coef; } lt_decimal_26_i64;
+typedef struct { lt_i128 coef; } lt_decimal_26_i128;
+typedef struct { int64_t coef; } lt_decimal_27_i64;
+typedef struct { lt_i128 coef; } lt_decimal_27_i128;
+typedef struct { int64_t coef; } lt_decimal_28_i64;
+typedef struct { lt_i128 coef; } lt_decimal_28_i128;
+bool lt_decimal_fx_from_int(lt_i128 value, bool source_signed, int scale, int bits,
+                            lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_add(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_sub(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_mul(lt_i128 a, lt_i128 b, int s1, int s2, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_div(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_rem(lt_i128 a, lt_i128 b, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_neg(lt_i128 a, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_abs(lt_i128 a, int scale, int bits,
+                       lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_round(lt_i128 value, int from_scale, int to_scale, int to_bits,
+                         lt_rounding mode, lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_add_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_sub_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_mul_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_div_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
+                             int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err);
+bool lt_decimal_fx_parse(const uint8_t *data, size_t len, int scale, int bits,
+                         lt_i128 *out);
+lt_utf8 lt_decimal_fx_disp(lt_i128 coef, int scale);
 
 #endif

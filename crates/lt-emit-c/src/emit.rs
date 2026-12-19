@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{fixed_int_for, BoundaryMode, DecimalWidth, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -104,7 +104,20 @@ impl<'a> Ctx<'a> {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
-                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                let target = local(&param.name);
+                if function.boundary == BoundaryMode::Convert {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut lines,
+                        &ty,
+                        &target,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
+                } else {
+                    self.emit_validation(&mut lines, &ty, &target, 1);
+                }
                 for line in lines {
                     out.push_str(&line);
                     out.push('\n');
@@ -142,7 +155,20 @@ impl<'a> Ctx<'a> {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
-                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                let target = local(&param.name);
+                if function.boundary == BoundaryMode::Convert {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut lines,
+                        &ty,
+                        &target,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
+                } else {
+                    self.emit_validation(&mut lines, &ty, &target, 1);
+                }
                 for line in lines {
                     out.push_str(&line);
                     out.push('\n');
@@ -371,10 +397,10 @@ impl<'a> Ctx<'a> {
                 lines.push(format!("{pad}lt_list {src} = lt_dict_keys(&{src}_dict);"));
                 let _ = value;
                 (
-                    "lt_str".to_string(),
+                    "lt_utf8".to_string(),
                     format!("lt_list_len(&{src})"),
-                    Ty::Str,
-                    format!("*(lt_str *)lt_list_at(&{src}, {index})"),
+                    Ty::Text(TextType::Utf8),
+                    format!("*(lt_utf8 *)lt_list_at(&{src}, {index})"),
                 )
             }
             Ty::Map(key, value) => {
@@ -428,6 +454,7 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
+            IrExpr::FixedInt { ty, bits } => Frag::plain(c_fixed_literal(*ty, *bits)),
             IrExpr::Decimal(value) => {
                 let bits = value.coef as u128;
                 let lo = bits as u64;
@@ -442,7 +469,39 @@ impl<'a> Ctx<'a> {
                     value.scale
                 ))
             }
-            IrExpr::Str(value) => Frag::plain(c_string(value)),
+            IrExpr::DecimalFixed { value, ty } => {
+                let (scale, width) = match ty {
+                    Ty::DecimalFixed { scale, width } => (*scale, *width),
+                    _ => (0, DecimalWidth::I128),
+                };
+                let name = format!("lt_decimal_{}_{}", scale, width.name().to_lowercase());
+                let code = match width {
+                    DecimalWidth::I64 => {
+                        let coef = value.coef;
+                        if coef == i64::MIN as i128 {
+                            format!("(({name}){{ .coef = INT64_MIN }})")
+                        } else {
+                            format!("(({name}){{ .coef = INT64_C({coef}) }})")
+                        }
+                    }
+                    DecimalWidth::I128 => {
+                        let bits = value.coef as u128;
+                        let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+                        let hi = (bits >> 64) as u64;
+                        format!(
+                            "(({name}){{ .coef = {{ .lo = 0x{lo:x}ULL, .hi = 0x{hi:x}ULL }} }})"
+                        )
+                    }
+                };
+                Frag::plain(code)
+            }
+            IrExpr::Str { value, ty } => {
+                let code = match ty {
+                    Ty::Text(kind) => c_text_literal(value, *kind),
+                    _ => c_string(value),
+                };
+                Frag::plain(code)
+            }
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -565,7 +624,10 @@ impl<'a> Ctx<'a> {
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let resolved = self.resolve(&operand_ty);
-                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes) {
+                    if !matches!(
+                        resolved,
+                        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes
+                    ) {
                         let _ = self.meta_name(&resolved, MetaKind::Eq);
                     }
                 }
@@ -626,10 +688,10 @@ impl<'a> Ctx<'a> {
                         "printf(\"%s\\n\", ({}) ? \"true\" : \"false\");",
                         frag.code
                     )),
-                    Ty::Str => prelude.push(format!("lt_print({});", frag.code)),
+                    Ty::Str | Ty::Text(_) => prelude.push(format!("lt_print(({}));", frag.code)),
                     _ => {
                         let disp = self.meta_name(&ty, MetaKind::Disp);
-                        prelude.push(format!("lt_print({disp}({}));", frag.code));
+                        prelude.push(format!("lt_print_utf8({disp}({}));", frag.code));
                     }
                 }
                 Frag {
@@ -637,37 +699,92 @@ impl<'a> Ctx<'a> {
                     code: String::new(),
                 }
             }
-            IrExpr::ToStr { value, ty } => {
+            IrExpr::ToStr { value, ty, out } => {
                 let frag = self.expr(value, level);
+                if matches!(ty, Ty::Text(TextType::Utf8)) && matches!(out, Ty::Text(TextType::Utf8))
+                {
+                    return Frag {
+                        prelude: frag.prelude,
+                        code: frag.code,
+                    };
+                }
+                if matches!(out, Ty::Text(TextType::Utf8)) {
+                    if let Ty::Text(kind) = ty {
+                        let helper = format!("lt_disp_{}_utf8", crate::c_text_name(*kind));
+                        return Frag {
+                            prelude: frag.prelude,
+                            code: format!("{helper}({})", frag.code),
+                        };
+                    }
+                }
                 let disp = self.meta_name(ty, MetaKind::Disp);
+                let rendered = format!("{disp}({})", frag.code);
+                let code = match out {
+                    Ty::Text(TextType::Utf8) => rendered,
+                    Ty::Str => format!("utf8_to_cstr({rendered})"),
+                    _ => rendered,
+                };
                 Frag {
                     prelude: frag.prelude,
-                    code: format!("{disp}({})", frag.code),
+                    code,
                 }
             }
-            IrExpr::Template { parts, exprs } => {
+            IrExpr::Template { parts, exprs, ty } => {
                 // A template without an interpolation is just its text.
                 if exprs.is_empty() {
                     let text = parts.first().map(String::as_str).unwrap_or("");
-                    return Frag::plain(c_string(text));
+                    return Frag::plain(match ty {
+                        Ty::Text(kind) => c_text_literal(text, *kind),
+                        _ => c_string(text),
+                    });
                 }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
-                        prelude.push(format!("lt_buf_str(&{buffer}, {});", c_string(part)));
+                        prelude.push(format!(
+                            "lt_buf_bytes(&{buffer}, {}, {});",
+                            c_string(part),
+                            part.len()
+                        ));
                     }
                     if let Some(inner) = exprs.get(index) {
                         let frag = self.expr(inner, level);
                         prelude.extend(frag.prelude);
-                        let ty = self.expr_ty(inner);
-                        let disp = self.meta_name(&ty, MetaKind::Disp);
-                        prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
+                        let inner_ty = self.resolve(&self.expr_ty(inner));
+                        if let Ty::Text(kind) = inner_ty {
+                            prelude.push(format!(
+                                "lt_buf_{}(&{buffer}, {});",
+                                crate::c_text_name(kind),
+                                frag.code
+                            ));
+                        } else {
+                            let disp = self.meta_name(&inner_ty, MetaKind::Disp);
+                            prelude.push(format!("lt_buf_utf8(&{buffer}, {disp}({}));", frag.code));
+                        }
                     }
                 }
-                let result = self.temp("str");
-                prelude.push(format!("lt_str {result} = lt_buf_finish(&{buffer});"));
+                let result = self.temp("text");
+                match ty {
+                    Ty::Text(TextType::Utf8) => {
+                        let finished = self.temp("str");
+                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
+                        prelude.push(format!(
+                            "lt_utf8 {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
+                        ));
+                    }
+                    Ty::Text(TextType::Ascii) => {
+                        let finished = self.temp("str");
+                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
+                        prelude.push(format!(
+                            "lt_ascii {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
+                        ));
+                    }
+                    _ => {
+                        prelude.push(format!("lt_str {result} = lt_buf_finish(&{buffer});"));
+                    }
+                }
                 Frag {
                     prelude,
                     code: result,
@@ -1599,6 +1716,79 @@ impl<'a> Ctx<'a> {
         Frag { prelude, code: res }
     }
 
+    fn checked_decimal_fixed(
+        &mut self,
+        mut prelude: Vec<String>,
+        result_ty: &Ty,
+        build: impl FnOnce(&str, &str) -> String,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let (ok_ty, err_ty) = match &result_ty {
+            Ty::Result(ok, err) => ((**ok).clone(), (**err).clone()),
+            _ => (Ty::Error, Ty::Error),
+        };
+        let width = match ok_ty {
+            Ty::DecimalFixed { width, .. } => width,
+            _ => DecimalWidth::I128,
+        };
+        let result_c = self.type_ref(&result_ty);
+        let ok_c = self.type_ref(&ok_ty);
+        let err_c = self.type_ref(&err_ty);
+        let out = self.temp("fxout");
+        let err = self.temp("fxerr");
+        let ok = self.temp("fxok");
+        let ok_val = self.temp("fxval");
+        let res = self.temp("fxres");
+        prelude.push(format!("lt_i128 {out} = {{0, 0}};"));
+        prelude.push(format!("lt_num_error {err} = LT_NUM_OVERFLOW;"));
+        let call = build(&format!("&{out}"), &format!("&{err}"));
+        prelude.push(format!("bool {ok} = {call};"));
+        let coef = match width {
+            DecimalWidth::I64 => format!("(int64_t){out}.lo"),
+            DecimalWidth::I128 => out.to_string(),
+        };
+        prelude.push(format!("{ok_c} {ok_val} = {{ .coef = {coef} }};"));
+        prelude.push(format!(
+            "{result_c} {res} = {ok} ? ({result_c}){{ .tag = 0, .ok = {ok_val} }} : ({result_c}){{ .tag = 1, .err = ({err_c}){{ .tag = (uint8_t){err} }} }};"
+        ));
+        Frag { prelude, code: res }
+    }
+
+    fn checked_decimal_fixed_option(
+        &mut self,
+        mut prelude: Vec<String>,
+        result_ty: &Ty,
+        build: impl FnOnce(&str) -> String,
+    ) -> Frag {
+        let result_ty = self.resolve(result_ty);
+        let inner = match &result_ty {
+            Ty::Option(inner) => (**inner).clone(),
+            _ => Ty::Error,
+        };
+        let width = match &inner {
+            Ty::DecimalFixed { width, .. } => *width,
+            _ => DecimalWidth::I128,
+        };
+        let option_c = self.type_ref(&result_ty);
+        let inner_c = self.type_ref(&inner);
+        let out = self.temp("fxopt_out");
+        let ok = self.temp("fxopt_ok");
+        let val = self.temp("fxopt_val");
+        let res = self.temp("fxopt_res");
+        prelude.push(format!("lt_i128 {out} = {{0, 0}};"));
+        let call = build(&format!("&{out}"));
+        prelude.push(format!("bool {ok} = {call};"));
+        let coef = match width {
+            DecimalWidth::I64 => format!("(int64_t){out}.lo"),
+            DecimalWidth::I128 => out.to_string(),
+        };
+        prelude.push(format!("{inner_c} {val} = {{ .coef = {coef} }};"));
+        prelude.push(format!(
+            "{option_c} {res} = {ok} ? ({option_c}){{ .tag = 1, .value = {val} }} : ({option_c}){{ .tag = 0 }};"
+        ));
+        Frag { prelude, code: res }
+    }
+
     fn builtin(
         &mut self,
         kind: Builtin,
@@ -1621,6 +1811,141 @@ impl<'a> Ctx<'a> {
             .collect();
         let result_ty = self.resolve(ty);
         match kind {
+            Builtin::FixedAdd(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_add({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedSub(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_sub({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedMul(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_mul({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedDiv(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_div({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedRem(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_rem({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedNeg(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_neg({}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedBitAnd(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_and({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitOr(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_or({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitXor(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_xor({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitNot(k) => Frag {
+                prelude,
+                code: format!("lt_fixed_{}_not({})", crate::c_fixed_name(k), recv.code),
+            },
+            Builtin::FixedShl(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_shl({}, (uint64_t)({}))",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedShr(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_shr({}, (uint64_t)({}))",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedTo { from, to } => Frag {
+                prelude,
+                code: c_fixed_to_expr(&recv.code, from, to),
+            },
+            Builtin::FixedTryTo { from, to } => {
+                self.fixed_try_to(prelude, &recv.code, from, to, &result_ty)
+            }
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => self.fixed_endian_get(
+                prelude,
+                &recv.code,
+                &rendered.first().cloned().unwrap_or_default(),
+                bits,
+                signed,
+                little,
+                &result_ty,
+            ),
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => self.fixed_endian_put(
+                prelude, &recv.code, &rendered, bits, signed, little, &result_ty,
+            ),
             Builtin::BytesFromStr => Frag {
                 prelude,
                 code: format!("lt_bytes_from_str({})", recv.code),
@@ -1631,7 +1956,7 @@ impl<'a> Ctx<'a> {
             },
             Builtin::BytesLen => Frag {
                 prelude,
-                code: format!("((int64_t)lt_bytes_len({}))", recv.code),
+                code: format!("lt_bytes_len({})", recv.code),
             },
             Builtin::BytesGet => {
                 let option = self.type_ref(&result_ty);
@@ -1669,28 +1994,231 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrLen => Frag {
+            Builtin::TextLen => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                Frag {
+                    prelude,
+                    code: format!(
+                        "((uint64_t)lt_{}_len({}))",
+                        crate::c_text_name(kind),
+                        recv.code
+                    ),
+                }
+            }
+            Builtin::TextSlice => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let value = self.temp("text");
+                prelude.push(format!(
+                    "{} {value} = lt_{}_slice({}, {}, {});",
+                    crate::c_text_type(kind),
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0],
+                    rendered[1]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextGet => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("unit");
+                let value = self.temp("opt");
+                prelude.push(format!("{} {out} = 0;", c_text_unit_type(kind)));
+                prelude.push(format!(
+                    "{option} {value} = lt_{}_get({}, {}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextChars => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let value = self.temp("chars");
+                prelude.push(format!(
+                    "lt_list {value} = lt_{}_chars({});",
+                    crate::c_text_name(kind),
+                    recv.code
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextIndex => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                let option = self.type_ref(&result_ty);
+                let out = self.temp("unit");
+                let value = self.temp("opt");
+                prelude.push(format!("{} {out} = {{0}};", crate::c_text_type(kind)));
+                prelude.push(format!(
+                    "{option} {value} = lt_{}_index({}, {}, &{out}) ? ({option}){{ .tag = 1, .value = {out} }} : ({option}){{ .tag = 0 }};",
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0]
+                ));
+                Frag {
+                    prelude,
+                    code: value,
+                }
+            }
+            Builtin::TextConvert { from, to } => self.checked_option(
                 prelude,
-                code: format!("((int64_t)lt_str_len({}))", recv.code),
+                &format!(
+                    "lt_{}_to_{}({}, &__OUT__)",
+                    crate::c_text_name(from),
+                    crate::c_text_name(to),
+                    recv.code
+                ),
+                &result_ty,
+            ),
+            Builtin::TextToBytes {
+                from,
+                endian,
+                optional,
+            } => {
+                let function = match (from, endian) {
+                    (TextType::Ascii, _) => "lt_ascii_to_bytes".to_string(),
+                    (TextType::Utf8, _) => "lt_utf8_to_bytes".to_string(),
+                    (TextType::Utf16, Some(true)) => "lt_utf16_to_bytes_le".to_string(),
+                    (TextType::Utf16, _) => "lt_utf16_to_bytes_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "lt_utf32_to_bytes_le".to_string(),
+                    (TextType::Utf32, _) => "lt_utf32_to_bytes_be".to_string(),
+                };
+                if optional {
+                    self.checked_option(
+                        prelude,
+                        &format!("{function}({}, &__OUT__)", recv.code),
+                        &result_ty,
+                    )
+                } else {
+                    let value = self.temp("bytes");
+                    prelude.push(format!("lt_bytes {value} = {{0}};"));
+                    prelude.push(format!(
+                        "if (!{function}({}, &{value})) lt_panic(\"invalid text conversion\");",
+                        recv.code
+                    ));
+                    Frag {
+                        prelude,
+                        code: value,
+                    }
+                }
+            }
+            Builtin::BytesToText { to, endian } => {
+                let function = match (to, endian) {
+                    (TextType::Ascii, _) => "lt_bytes_to_ascii".to_string(),
+                    (TextType::Utf8, _) => "lt_bytes_to_utf8".to_string(),
+                    (TextType::Utf16, Some(true)) => "lt_bytes_to_utf16_le".to_string(),
+                    (TextType::Utf16, _) => "lt_bytes_to_utf16_be".to_string(),
+                    (TextType::Utf32, Some(true)) => "lt_bytes_to_utf32_le".to_string(),
+                    (TextType::Utf32, _) => "lt_bytes_to_utf32_be".to_string(),
+                };
+                self.checked_option(
+                    prelude,
+                    &format!("{function}({}, &__OUT__)", recv.code),
+                    &result_ty,
+                )
+            }
+            Builtin::LegacyStrToUtf8 => Frag {
+                prelude,
+                code: format!("utf8_from_cstr({})", recv.code),
             },
-            Builtin::StrTrim => self.str1(prelude, "lt_str_trim", &recv.code),
-            Builtin::StrTrimIndent => self.str1(prelude, "lt_str_trim_indent", &recv.code),
-            Builtin::StrLower => self.str1(prelude, "lt_str_lower", &recv.code),
-            Builtin::StrUpper => self.str1(prelude, "lt_str_upper", &recv.code),
-            Builtin::StrSplit => self.str2(prelude, "lt_str_split", &recv.code, &rendered[0]),
+            Builtin::Utf8ToLegacyStr => Frag {
+                prelude,
+                code: format!("utf8_to_cstr({})", recv.code),
+            },
+            Builtin::StrLen => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    Frag {
+                        prelude,
+                        code: format!("lt_utf8_len({})", recv.code),
+                    }
+                } else {
+                    Frag {
+                        prelude,
+                        code: format!("((int64_t)lt_str_len({}))", recv.code),
+                    }
+                }
+            }
+            Builtin::StrTrim => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_trim"
+                } else {
+                    "lt_str_trim"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrTrimIndent => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_trim_indent"
+                } else {
+                    "lt_str_trim_indent"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrLower => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_lower"
+                } else {
+                    "lt_str_lower"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrUpper => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_upper"
+                } else {
+                    "lt_str_upper"
+                };
+                self.str1(prelude, function, &recv.code)
+            }
+            Builtin::StrSplit => {
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_split"
+                } else {
+                    "lt_str_split"
+                };
+                self.str2(prelude, function, &recv.code, &rendered[0])
+            }
             Builtin::StrStartsWith => {
-                self.str2bool(prelude, "lt_str_starts_with", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_starts_with"
+                } else {
+                    "lt_str_starts_with"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrEndsWith => {
-                self.str2bool(prelude, "lt_str_ends_with", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_ends_with"
+                } else {
+                    "lt_str_ends_with"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrContains => {
-                self.str2bool(prelude, "lt_str_contains", &recv.code, &rendered[0])
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_contains"
+                } else {
+                    "lt_str_contains"
+                };
+                self.str2bool(prelude, function, &recv.code, &rendered[0])
             }
             Builtin::StrReplace => {
                 let value = self.temp("str");
+                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
+                    ("lt_utf8", "lt_utf8_replace")
+                } else {
+                    ("lt_str", "lt_str_replace")
+                };
                 prelude.push(format!(
-                    "lt_str {value} = lt_str_replace({}, {}, {});",
+                    "{ctype} {value} = {function}({}, {}, {});",
                     recv.code, rendered[0], rendered[1]
                 ));
                 Frag {
@@ -1700,8 +2228,13 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrSlice => {
                 let value = self.temp("str");
+                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
+                    ("lt_utf8", "lt_utf8_slice")
+                } else {
+                    ("lt_str", "lt_str_slice")
+                };
                 prelude.push(format!(
-                    "lt_str {value} = lt_str_slice({}, {}, {});",
+                    "{ctype} {value} = {function}({}, {}, {});",
                     recv.code, rendered[0], rendered[1]
                 ));
                 Frag {
@@ -1711,7 +2244,12 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrChars => {
                 let value = self.temp("chars");
-                prelude.push(format!("lt_list {value} = lt_str_chars({});", recv.code));
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_chars"
+                } else {
+                    "lt_str_chars"
+                };
+                prelude.push(format!("lt_list {value} = {function}({});", recv.code));
                 Frag {
                     prelude,
                     code: value,
@@ -1738,11 +2276,36 @@ impl<'a> Ctx<'a> {
                     code: value,
                 }
             }
-            Builtin::StrParseDecimal => self.checked_option(
-                prelude,
-                &format!("lt_decimal_parse({}, &__OUT__)", recv.code),
-                &result_ty,
-            ),
+            Builtin::StrParseDecimal => {
+                if matches!(recv_ty, Ty::Text(_)) {
+                    if let Ty::Option(inner) = &result_ty {
+                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                            let recv_code = recv.code.clone();
+                            let scale = *scale;
+                            let bits = width.bits();
+                            return self.checked_decimal_fixed_option(
+                                prelude,
+                                &result_ty,
+                                |out| {
+                                    format!(
+                                        "lt_decimal_fx_parse(({recv_code}).data, ({recv_code}).len, {scale}, {bits}, {out})"
+                                    )
+                                },
+                            );
+                        }
+                    }
+                }
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_parse_decimal"
+                } else {
+                    "lt_decimal_parse"
+                };
+                self.checked_option(
+                    prelude,
+                    &format!("{function}({}, &__OUT__)", recv.code),
+                    &result_ty,
+                )
+            }
             Builtin::DecimalFromInt => Frag {
                 prelude,
                 code: format!("lt_decimal_from_i64({})", recv.code),
@@ -1846,6 +2409,195 @@ impl<'a> Ctx<'a> {
                 ),
                 &result_ty,
             ),
+            Builtin::DecimalFixedFromInt { scale, width, from } => {
+                let source = match (from.bits() <= 64, from.signed()) {
+                    (true, true) => format!("lt_i128_from_i64((int64_t)({}))", recv.code),
+                    (true, false) => format!("lt_i128_from_u64((uint64_t)({}))", recv.code),
+                    (false, true) => format!("({})", recv.code),
+                    (false, false) => format!(
+                        "lt_i128{{ .lo = ({}).lo, .hi = ({}).hi }}",
+                        recv.code, recv.code
+                    ),
+                };
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_from_int({source}, {}, {scale}, {}, {out}, {err})",
+                        from.signed(),
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedFromJsonNumber { scale, width } => {
+                let recv_code = recv.code.clone();
+                self.checked_decimal_fixed_option(prelude, &result_ty, |out| {
+                    format!(
+                        "lt_decimal_fx_parse(({recv_code}).data, ({recv_code}).len, {scale}, {}, {out})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAdd { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_add({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedSub { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_sub({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedMul { s1, s2, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_mul({a}, {b}, {s1}, {s2}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedDiv { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_div({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedRem { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_rem({a}, {b}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedNeg { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_neg({a}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAbs { scale, width } => {
+                let a = fx_coef(&recv.code, width);
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_abs({a}, {scale}, {}, {out}, {err})",
+                        width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedRound {
+                from_scale,
+                from_width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, from_width);
+                let mode = rendered.first().cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_round({a}, {from_scale}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedAddRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_add_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedSubRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_sub_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedMulRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_mul_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::DecimalFixedDivRound {
+                s1,
+                s2,
+                width,
+                to_scale,
+                to_width,
+            } => {
+                let a = fx_coef(&recv.code, width);
+                let b = fx_coef(&rendered[0], width);
+                let mode = rendered.get(1).cloned().unwrap_or_default();
+                self.checked_decimal_fixed(prelude, &result_ty, |out, err| {
+                    format!(
+                        "lt_decimal_fx_div_round({a}, {b}, {s1}, {s2}, {to_scale}, {}, (lt_rounding)(({mode}).tag), {out}, {err})",
+                        to_width.bits()
+                    )
+                })
+            }
+            Builtin::JsonNumber => {
+                let recv_code = recv.code.clone();
+                let result = self.resolve(&result_ty);
+                self.checked_option(
+                    prelude,
+                    &format!(
+                        "lt_json_number_parse(({recv_code}).data, ({recv_code}).len, &__OUT__)"
+                    ),
+                    &result,
+                )
+            }
             Builtin::IntAdd => self.checked_result(
                 prelude,
                 &format!(
@@ -1896,8 +2648,13 @@ impl<'a> Ctx<'a> {
                 let out = self.temp("parsed");
                 let value = self.temp("opt");
                 prelude.push(format!("int64_t {out} = 0;"));
+                let function = if matches!(recv_ty, Ty::Text(_)) {
+                    "lt_utf8_parse_int"
+                } else {
+                    "lt_str_parse_i64"
+                };
                 prelude.push(format!(
-                    "{} {value} = lt_str_parse_i64({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
+                    "{} {value} = {function}({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
                     option, recv.code, option, option
                 ));
                 Frag {
@@ -2151,6 +2908,17 @@ impl<'a> Ctx<'a> {
                     Ty::List(inner) => inner.as_ref().clone(),
                     _ => Ty::Error,
                 };
+                if matches!(elem_ty, Ty::Text(_)) {
+                    let value = self.temp("join");
+                    prelude.push(format!(
+                        "lt_utf8 {value} = lt_utf8_join({}, {});",
+                        recv.code, rendered[0]
+                    ));
+                    return Frag {
+                        prelude,
+                        code: value,
+                    };
+                }
                 let disp = self.meta_name(&elem_ty, MetaKind::Disp);
                 let buffer = self.temp("buf");
                 let index = self.temp("i");
@@ -2160,7 +2928,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_list {src} = {};", recv.code));
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 prelude.push(format!(
-                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_str(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_str(&{buffer}, {disp}(*e)); }}",
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_utf8(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_utf8(&{buffer}, {disp}(*e)); }}",
                     rendered[0]
                 ));
                 prelude.push(format!("lt_str {value} = lt_buf_finish(&{buffer});"));
@@ -2765,7 +3533,7 @@ impl<'a> Ctx<'a> {
         let entry_c = self.type_ref(&entry);
         let (first, second) = entry_fields(&entry);
         let (key_ty, value_ty) = if dict {
-            (Ty::Str, dict_value(recv_ty))
+            (Ty::Text(TextType::Utf8), dict_value(recv_ty))
         } else {
             map_types(recv_ty)
         };
@@ -2941,10 +3709,10 @@ impl<'a> Ctx<'a> {
             self.json_result_ty = Some(ty.clone());
             let result = self.type_ref(&ty);
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("{result} LtJson_parse(lt_str text);"));
-            self.add_proto(&format!("lt_str LtJson_stringify({value} value);"));
+            self.add_proto(&format!("{result} LtJson_parse(lt_utf8 text);"));
+            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_str LtJson_pretty({value} value, int64_t indent);"
+                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
             ));
             Frag {
                 prelude,
@@ -2955,9 +3723,9 @@ impl<'a> Ctx<'a> {
             self.json_used = true;
             self.json_value_ty = Some(value_ty.clone());
             let value = self.type_ref(&value_ty);
-            self.add_proto(&format!("lt_str LtJson_stringify({value} value);"));
+            self.add_proto(&format!("lt_utf8 LtJson_stringify({value} value);"));
             self.add_proto(&format!(
-                "lt_str LtJson_pretty({value} value, int64_t indent);"
+                "lt_utf8 LtJson_pretty({value} value, uint64_t indent);"
             ));
             if rendered.len() > 1 {
                 Frag {
@@ -2984,6 +3752,8 @@ impl<'a> Ctx<'a> {
                 let direct = match (&ty, equal) {
                     (Ty::Int, true) => Some("lt_expect_eq_i64"),
                     (Ty::Int, false) => Some("lt_expect_ne_i64"),
+                    (Ty::Fixed(FixedInt::I64), true) => Some("lt_expect_eq_i64"),
+                    (Ty::Fixed(FixedInt::I64), false) => Some("lt_expect_ne_i64"),
                     (Ty::Str, true) => Some("lt_expect_eq_str"),
                     (Ty::Str, false) => Some("lt_expect_ne_str"),
                     (Ty::Bool, true) => Some("lt_expect_eq_bool"),
@@ -3039,9 +3809,21 @@ impl<'a> Ctx<'a> {
                 let negate = matches!(op, BinOp::Ne);
                 let base = match ty {
                     Ty::Int | Ty::Bool => format!("({left} == {right})"),
+                    Ty::Fixed(kind) => format!(
+                        "lt_fixed_{}_eq({left}, {right})",
+                        crate::c_fixed_name(*kind)
+                    ),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
+                    Ty::Text(kind) => {
+                        format!("lt_{}_eq({left}, {right})", crate::c_text_name(*kind))
+                    }
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
                     Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
+                    Ty::DecimalFixed { width, .. } => format!(
+                        "lt_fixed_{}_eq(({left}).coef, ({right}).coef)",
+                        if width.bits() == 64 { "i64" } else { "i128" }
+                    ),
+                    Ty::JsonNumber => format!("lt_json_number_eq({left}, {right})"),
                     _ => {
                         let mangle = self.mangle(ty);
                         format!("LtEq_{mangle}({left}, {right})")
@@ -3054,6 +3836,18 @@ impl<'a> Ctx<'a> {
                 }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if let Ty::Fixed(kind) = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_fixed_{}_cmp({left}, {right}) {symbol} 0)",
+                        crate::c_fixed_name(*kind)
+                    );
+                }
                 if matches!(ty, Ty::Str) {
                     let symbol = match op {
                         BinOp::Lt => "<",
@@ -3062,6 +3856,18 @@ impl<'a> Ctx<'a> {
                         _ => ">=",
                     };
                     return format!("(lt_str_cmp({left}, {right}) {symbol} 0)");
+                }
+                if let Ty::Text(kind) = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_{}_cmp({left}, {right}) {symbol} 0)",
+                        crate::c_text_name(*kind)
+                    );
                 }
                 if matches!(ty, Ty::Bytes) {
                     let symbol = match op {
@@ -3081,6 +3887,27 @@ impl<'a> Ctx<'a> {
                     };
                     return format!("(lt_decimal_cmp({left}, {right}) {symbol} 0)");
                 }
+                if let Ty::DecimalFixed { width, .. } = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_fixed_{}_cmp(({left}).coef, ({right}).coef) {symbol} 0)",
+                        if width.bits() == 64 { "i64" } else { "i128" }
+                    );
+                }
+                if matches!(ty, Ty::JsonNumber) {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!("(lt_json_number_cmp({left}, {right}) {symbol} 0)");
+                }
                 let symbol = match op {
                     BinOp::Lt => "<",
                     BinOp::Le => "<=",
@@ -3094,6 +3921,322 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    fn fixed_try_to(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        from: FixedInt,
+        to: FixedInt,
+        result_ty: &Ty,
+    ) -> Frag {
+        let option_c = self.type_ref(result_ty);
+        let target_c = crate::c_fixed_type(to);
+        let from_c = crate::c_fixed_type(from);
+        let src = self.temp("fixed_src");
+        let out = self.temp("fixed_opt_out");
+        let opt = self.temp("fixed_opt");
+        prelude.push(format!("{from_c} {src} = {recv};"));
+        prelude.push(format!("{target_c} {out} = {{0}};"));
+        prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+        if to.bits() <= 64 && from.bits() <= 64 {
+            if from.signed() {
+                let canonical = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {canonical} = (int64_t){src};"));
+                let cond = if to.signed() {
+                    let (lo, hi) = c_fixed_signed_bounds(to);
+                    format!("{canonical} >= {lo} && {canonical} <= {hi}")
+                } else {
+                    let hi = c_fixed_unsigned_max(to);
+                    format!("{canonical} >= 0 && (uint64_t){canonical} <= {hi}")
+                };
+                prelude.push(format!("if ({cond}) {{"));
+                prelude.push(format!("    {out} = ({target_c}){canonical};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                let canonical = self.temp("fixed_uv");
+                prelude.push(format!("uint64_t {canonical} = (uint64_t){src};"));
+                let cond = if to.signed() {
+                    let (_lo, hi) = c_fixed_signed_bounds(to);
+                    format!("{canonical} <= (uint64_t){hi}")
+                } else {
+                    let hi = c_fixed_unsigned_max(to);
+                    format!("{canonical} <= {hi}")
+                };
+                prelude.push(format!("if ({cond}) {{"));
+                prelude.push(format!("    {out} = ({target_c}){canonical};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            }
+        } else if to.bits() <= 64 {
+            let prefix = if from.signed() { "i128" } else { "u128" };
+            if to.signed() {
+                let (lo, hi) = c_fixed_signed_bounds(to);
+                let outv = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {outv} = 0;"));
+                prelude.push(format!(
+                    "if (lt_{prefix}_fits_signed({src}, {}, &{outv}) && {outv} >= {lo} && {outv} <= {hi}) {{",
+                    to.bits()
+                ));
+                prelude.push(format!("    {out} = ({target_c}){outv};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                let hi = c_fixed_unsigned_max(to);
+                let outv = self.temp("fixed_uv");
+                prelude.push(format!("uint64_t {outv} = 0;"));
+                prelude.push(format!(
+                    "if (lt_{prefix}_fits_unsigned({src}, {}, &{outv}) && {outv} <= {hi}) {{",
+                    to.bits()
+                ));
+                prelude.push(format!("    {out} = ({target_c}){outv};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            }
+        } else if from.bits() <= 64 {
+            if to == FixedInt::I128 {
+                let expr = if from.signed() {
+                    format!("lt_i128_from_i64((int64_t){src})")
+                } else {
+                    format!("lt_i128_from_u64((uint64_t){src})")
+                };
+                prelude.push(format!("{out} = {expr};"));
+                prelude.push(format!(
+                    "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+            } else if from.signed() {
+                let sv = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {sv} = (int64_t){src};"));
+                prelude.push(format!("if ({sv} >= 0) {{"));
+                prelude.push(format!("    {out} = lt_u128_from_i64({sv});"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                prelude.push(format!("{out} = lt_u128_from_u64((uint64_t){src});"));
+                prelude.push(format!(
+                    "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+            }
+        } else if from == to {
+            prelude.push(format!("{out} = {src};"));
+            prelude.push(format!(
+                "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+        } else if from == FixedInt::I128 && to == FixedInt::U128 {
+            prelude.push(format!("if (({src}.hi >> 63) == 0) {{"));
+            prelude.push(format!("    {out}.lo = {src}.lo; {out}.hi = {src}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        } else {
+            prelude.push(format!("if ({src}.hi < UINT64_C(0x8000000000000000)) {{"));
+            prelude.push(format!("    {out}.lo = {src}.lo; {out}.hi = {src}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        }
+        Frag { prelude, code: opt }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_endian_get(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        offset_expr: &str,
+        bits: u16,
+        signed: bool,
+        little: bool,
+        result_ty: &Ty,
+    ) -> Frag {
+        let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+        let target_c = crate::c_fixed_type(target);
+        let option_c = self.type_ref(result_ty);
+        let bytes = self.temp("fixed_bytes");
+        let offset = self.temp("fixed_off");
+        let out = self.temp("fixed_out");
+        let opt = self.temp("fixed_opt");
+        prelude.push(format!("lt_bytes {bytes} = {recv};"));
+        prelude.push(format!("uint64_t {offset} = (uint64_t)({offset_expr});"));
+        let width = bits / 8;
+        if target.bits() <= 64 {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("{target_c} {out} = ({target_c})0;"));
+            prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+            prelude.push(format!(
+                "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+            ));
+            prelude.push(format!("    uint64_t {raw} = 0;"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        {raw} |= ((uint64_t){bytes}.data[(size_t){offset} + fixed_i]) << (8 * fixed_i);"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        {raw} = ({raw} << 8) | (uint64_t){bytes}.data[(size_t){offset} + fixed_i];"
+                ));
+            }
+            prelude.push("    }".to_string());
+            if signed && bits < 64 {
+                prelude.push(format!(
+                    "    if (({raw} & (UINT64_C(1) << {})) != 0) {raw} |= ~UINT64_C(0) << {bits};",
+                    bits - 1
+                ));
+            }
+            let value_expr = if signed {
+                format!("({target_c})(int64_t){raw}")
+            } else {
+                format!("({target_c}){raw}")
+            };
+            prelude.push(format!("    {out} = {value_expr};"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        } else {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("{target_c} {out} = {{0}};"));
+            prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+            prelude.push(format!(
+                "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+            ));
+            prelude.push(format!("    lt_u128 {raw} = {{0, 0}};"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        size_t fixed_pos = (size_t){offset} + ({width} - 1 - fixed_i);"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        size_t fixed_pos = (size_t){offset} + fixed_i;"
+                ));
+            }
+            prelude.push(format!(
+                "        uint8_t fixed_byte = {bytes}.data[fixed_pos];"
+            ));
+            prelude.push(format!(
+                "        {raw}.hi = ({raw}.hi << 8) | ({raw}.lo >> 56); {raw}.lo = ({raw}.lo << 8) | (uint64_t)fixed_byte;"
+            ));
+            prelude.push("    }".to_string());
+            prelude.push(format!("    {out}.lo = {raw}.lo; {out}.hi = {raw}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        }
+        Frag { prelude, code: opt }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_endian_put(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        rendered: &[String],
+        bits: u16,
+        signed: bool,
+        little: bool,
+        result_ty: &Ty,
+    ) -> Frag {
+        let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+        let target_c = crate::c_fixed_type(target);
+        let option_c = self.type_ref(result_ty);
+        let bytes = self.temp("fixed_bytes");
+        let offset = self.temp("fixed_off");
+        let value = self.temp("fixed_value");
+        let opt = self.temp("fixed_opt");
+        let width = bits / 8;
+        prelude.push(format!("lt_bytes {bytes} = {recv};"));
+        prelude.push(format!(
+            "uint64_t {offset} = (uint64_t)({});",
+            rendered.first().cloned().unwrap_or_default()
+        ));
+        prelude.push(format!(
+            "{target_c} {value} = ({target_c})({});",
+            rendered.get(1).cloned().unwrap_or_default()
+        ));
+        prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+        prelude.push(format!(
+            "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+        ));
+        prelude.push(format!(
+            "    uint8_t *fixed_data = (uint8_t *)lt_alloc({bytes}.len == 0 ? 1 : {bytes}.len);"
+        ));
+        prelude.push(format!(
+            "    for (size_t fixed_i = 0; fixed_i < {bytes}.len; fixed_i++) fixed_data[fixed_i] = {bytes}.data[fixed_i];"
+        ));
+        if target.bits() <= 64 {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("    uint64_t {raw} = (uint64_t){value};"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            prelude.push(format!(
+                "        uint8_t fixed_byte = (uint8_t)({raw} & 0xFFU);"
+            ));
+            prelude.push(format!("        {raw} >>= 8;"));
+            if little {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + fixed_i] = fixed_byte;"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + ({width} - 1 - fixed_i)] = fixed_byte;"
+                ));
+            }
+            prelude.push("    }".to_string());
+        } else {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!(
+                "    lt_u128 {raw} = {{ .lo = {value}.lo, .hi = {value}.hi }};"
+            ));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            prelude.push(format!(
+                "        uint8_t fixed_byte = (uint8_t)({raw}.lo & 0xFFU);"
+            ));
+            prelude.push(format!(
+                "        {raw}.lo = ({raw}.lo >> 8) | ({raw}.hi << 56); {raw}.hi >>= 8;"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + fixed_i] = fixed_byte;"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + ({width} - 1 - fixed_i)] = fixed_byte;"
+                ));
+            }
+            prelude.push("    }".to_string());
+        }
+        prelude.push(format!(
+            "    lt_bytes fixed_new = {{ .data = fixed_data, .len = {bytes}.len }};"
+        ));
+        prelude.push(format!(
+            "    {opt} = ({option_c}){{ .tag = 1, .value = fixed_new }};"
+        ));
+        prelude.push("}".to_string());
+        Frag { prelude, code: opt }
+    }
+
     fn expr_ty_from_rendered(&self, _rendered: &[String], _recv_ty: &Ty) -> Option<Ty> {
         None
     }
@@ -3103,17 +4246,329 @@ impl<'a> Ctx<'a> {
         format!("__{prefix}{}", self.temps)
     }
 
+    fn emit_boundary(
+        &mut self,
+        lines: &mut Vec<String>,
+        ty: &Ty,
+        target: &str,
+        mode: BoundaryMode,
+        level: usize,
+        stack: &mut Vec<lt_hir::TypeName>,
+    ) {
+        let ty = self.resolve(ty);
+        let pad = "    ".repeat(level);
+        match &ty {
+            Ty::Text(kind) => {
+                if mode == BoundaryMode::Convert {
+                    lines.push(format!(
+                        "{pad}{target} = lt_{}_boundary({target});",
+                        crate::c_text_name(*kind)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "{pad}lt_validate_{}({target});",
+                        crate::c_text_name(*kind)
+                    ));
+                }
+            }
+            Ty::JsonNumber => {
+                lines.push(format!("{pad}lt_validate_json_number({target});"));
+            }
+            Ty::Generic(_) => {
+                lines.push(format!("{pad}lt_validate_str({target});"));
+            }
+            Ty::Bool
+            | Ty::Bytes
+            | Ty::Fixed(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::Unit
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Handle(_)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
+            | Ty::Var(_)
+            | Ty::Error => {}
+            Ty::Option(inner) => {
+                if nullable_fnptr(&ty) {
+                    if matches!(**inner, Ty::Text(_)) {
+                        lines.push(format!("{pad}if ({target} != NULL) {{"));
+                        let tmp = self.temp("opt");
+                        let inner_c = self.type_ref(inner);
+                        lines.push(format!("{pad}    {inner_c} {tmp} = *({target});"));
+                        let mut body = Vec::new();
+                        self.emit_boundary(&mut body, inner, &tmp, mode, level + 1, stack);
+                        lines.extend(body);
+                        lines.push(format!("{pad}    *({target}) = {tmp};"));
+                        lines.push(format!("{pad}}}"));
+                    }
+                } else {
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("vopt");
+                    lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                    lines.push(format!("{pad}if ({tmp}.tag == 1) {{"));
+                    let mut body = Vec::new();
+                    self.emit_boundary(
+                        &mut body,
+                        inner,
+                        &format!("{tmp}.value"),
+                        mode,
+                        level + 1,
+                        stack,
+                    );
+                    lines.extend(body);
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Result(ok, err) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("vres");
+                lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                lines.push(format!("{pad}if ({tmp}.tag == 0) {{"));
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, ok, &format!("{tmp}.ok"), mode, level + 1, stack);
+                lines.extend(body);
+                lines.push(format!("{pad}}} else {{"));
+                let mut body = Vec::new();
+                self.emit_boundary(
+                    &mut body,
+                    err,
+                    &format!("{tmp}.err"),
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                lines.extend(body);
+                lines.push(format!("{pad}}}"));
+                lines.push(format!("{pad}{target} = {tmp};"));
+            }
+            Ty::List(inner) => {
+                let tmp = self.temp("list");
+                let idx = self.temp("i");
+                let elem = self.temp("e");
+                let elem_c = self.type_ref(inner);
+                lines.push(format!("{pad}lt_list {tmp} = lt_list_copy({target});"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < lt_list_len(&{tmp}); {idx}++) {{"
+                ));
+                lines.push(format!(
+                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)lt_list_at(&{tmp}, {idx});"
+                ));
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &elem, mode, level + 1, stack);
+                lines.extend(body);
+                lines.push(format!(
+                    "{pad}    *({elem_c} *)lt_list_at(&{tmp}, {idx}) = {elem};"
+                ));
+                lines.push(format!("{pad}}}"));
+                lines.push(format!("{pad}{target} = {tmp};"));
+            }
+            Ty::Array(inner, dims) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("arr");
+                let idx = self.temp("i");
+                let elem_ty = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                let count = dims.first().copied().unwrap_or(0);
+                let mut body = Vec::new();
+                let access = format!("{tmp}.v[{idx}]");
+                self.emit_boundary(&mut body, &elem_ty, &access, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {count}; {idx}++) {{"
+                    ));
+                    lines.extend(body);
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Map(key, value) => {
+                let src = self.temp("mapsrc");
+                let tmp = self.temp("map");
+                let idx = self.temp("i");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let key_c = self.type_ref(key);
+                let val_c = self.type_ref(value);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, key, &k, mode, level + 1, stack);
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}lt_map {src} = {target};"));
+                    lines.push(format!(
+                        "{pad}lt_map {tmp} = lt_map_new({src}.ksize, {src}.vsize, {src}.eq, {src}.cmp);"
+                    ));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    {key_c} {k} = *(const {key_c} *)({src}.keys + {idx} * {src}.ksize);"));
+                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.extend(body);
+                    lines.push(format!(
+                        "{pad}    {tmp} = lt_map_insert({tmp}, &{k}, &{v});"
+                    ));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Set(inner) => {
+                let src = self.temp("setsrc");
+                let tmp = self.temp("set");
+                let idx = self.temp("i");
+                let e = self.temp("e");
+                let elem_c = self.type_ref(inner);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &e, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}lt_set {src} = {target};"));
+                    lines.push(format!(
+                        "{pad}lt_set {tmp} = lt_set_new({src}.elem_size, {src}.cmp);"
+                    ));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    {elem_c} {e} = *(const {elem_c} *)({src}.data + {idx} * {src}.elem_size);"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp} = lt_set_insert({tmp}, &{e});"));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Dict(value) => {
+                let src = self.temp("dictsrc");
+                let tmp = self.temp("dict");
+                let idx = self.temp("i");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let val_c = self.type_ref(value);
+                let mut body = Vec::new();
+                let mut key_body = Vec::new();
+                self.emit_boundary(
+                    &mut key_body,
+                    &Ty::Text(TextType::Utf8),
+                    &k,
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !key_body.is_empty() || !body.is_empty() {
+                    lines.push(format!("{pad}lt_dict {src} = {target};"));
+                    lines.push(format!("{pad}lt_dict {tmp} = lt_dict_new({src}.vsize);"));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    lt_utf8 {k} = {src}.keys[{idx}];"));
+                    lines.extend(key_body);
+                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.extend(body);
+                    lines.push(format!(
+                        "{pad}    {tmp} = lt_dict_insert({tmp}, {k}, &{v});"
+                    ));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Named(name, args) => {
+                if stack.contains(name) {
+                    return;
+                }
+                stack.push(name.clone());
+                if let Some(decl) = self.find_struct(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("strct");
+                    let mut body = Vec::new();
+                    for fld in &decl.fields {
+                        let field_ty = substitute(&fld.ty, &subst);
+                        let access = format!("{tmp}.{}", field(&fld.name));
+                        self.emit_boundary(&mut body, &field_ty, &access, mode, level, stack);
+                    }
+                    if !body.is_empty() {
+                        lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}{target} = {tmp};"));
+                    }
+                } else if let Some(decl) = self.find_enum(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("enum");
+                    let mut cases = Vec::new();
+                    for (index, variant) in decl.variants.iter().enumerate() {
+                        if variant.payload.is_empty() {
+                            continue;
+                        }
+                        let mut body = Vec::new();
+                        for (pos, payload) in variant.payload.iter().enumerate() {
+                            let payload_ty = substitute(payload, &subst);
+                            let access = if variant.payload.len() <= 1 {
+                                format!("{tmp}.u.{}", field(&variant.name))
+                            } else {
+                                format!("{tmp}.u.{}._v{pos}", field(&variant.name))
+                            };
+                            self.emit_boundary(
+                                &mut body,
+                                &payload_ty,
+                                &access,
+                                mode,
+                                level + 1,
+                                stack,
+                            );
+                        }
+                        if !body.is_empty() {
+                            cases.push(format!("{pad}case {index}: {{"));
+                            cases.extend(body);
+                            cases.push(format!("{pad}    break;"));
+                            cases.push(format!("{pad}}}"));
+                        }
+                    }
+                    if !cases.is_empty() {
+                        lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                        lines.push(format!("{pad}switch ({tmp}.tag) {{"));
+                        lines.extend(cases);
+                        lines.push(format!("{pad}}}"));
+                        lines.push(format!("{pad}{target} = {tmp};"));
+                    }
+                }
+                stack.pop();
+            }
+        }
+    }
+
     /// Emit recursive `Str` validation for a host value crossing `api`.
     fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
         let ty = self.resolve(ty);
         let pad = "    ".repeat(level);
         match &ty {
             Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
+            Ty::Text(kind) => lines.push(format!(
+                "{pad}lt_validate_{}({expr});",
+                crate::c_text_name(*kind)
+            )),
             Ty::Decimal => lines.push(format!(
                 "{pad}if (!lt_decimal_valid({expr})) lt_panic(\"invalid Decimal\");"
             )),
+            Ty::DecimalFixed { .. } => {}
+            Ty::JsonNumber => lines.push(format!("{pad}lt_validate_json_number({expr});")),
             Ty::Bytes
             | Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Unit
             | Ty::Fn(_, _)
@@ -3233,7 +4688,7 @@ impl<'a> Ctx<'a> {
                 lines.push(format!(
                     "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
                 ));
-                lines.push(format!("{pad}    lt_validate_str({tmp}.keys[{idx}]);"));
+                lines.push(format!("{pad}    lt_validate_utf8({tmp}.keys[{idx}]);"));
                 lines.push(format!(
                     "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
                 ));
@@ -3296,8 +4751,43 @@ impl<'a> Ctx<'a> {
     }
 }
 
+fn fx_coef(code: &str, width: DecimalWidth) -> String {
+    match width {
+        DecimalWidth::I64 => format!("lt_i128_from_i64((int64_t)({code}).coef)"),
+        DecimalWidth::I128 => format!("(({code}).coef)"),
+    }
+}
+
 fn is_void_expr(expr: &IrExpr) -> bool {
     matches!(expr, IrExpr::Expect { .. } | IrExpr::Print { .. })
+}
+
+pub(crate) fn c_text_kind_of(ty: &Ty) -> Option<TextType> {
+    match ty {
+        Ty::Text(kind) => Some(*kind),
+        _ => None,
+    }
+}
+
+fn c_text_literal(value: &str, kind: TextType) -> String {
+    let quoted = c_string(value);
+    let len = value.len();
+    match kind {
+        TextType::Ascii => {
+            format!("(lt_ascii){{ .data = (const uint8_t *){quoted}, .len = {len} }}")
+        }
+        TextType::Utf8 => format!("(lt_utf8){{ .data = (const uint8_t *){quoted}, .len = {len} }}"),
+        TextType::Utf16 => "(lt_utf16){ .data = NULL, .len = 0 }".to_string(),
+        TextType::Utf32 => "(lt_utf32){ .data = NULL, .len = 0 }".to_string(),
+    }
+}
+
+fn c_text_unit_type(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "uint8_t",
+        TextType::Utf16 => "uint16_t",
+        TextType::Utf8 | TextType::Utf32 => "uint32_t",
+    }
 }
 
 fn list_elem(ty: &Ty) -> Ty {
@@ -3422,8 +4912,10 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         }
         IrExpr::BindingRef { .. }
         | IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
-        | IrExpr::Str(_)
+        | IrExpr::DecimalFixed { .. }
+        | IrExpr::Str { .. }
         | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
@@ -3595,5 +5087,76 @@ fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<String>) {
 impl Frag {
     fn with_ty(self, _ty: Ty) -> Self {
         self
+    }
+}
+
+fn c_fixed_literal(kind: FixedInt, bits: u128) -> String {
+    if kind == FixedInt::I128 || kind == FixedInt::U128 {
+        let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+        let hi = ((bits >> 64) & 0xffff_ffff_ffff_ffff) as u64;
+        let ty = if kind == FixedInt::I128 {
+            "lt_i128"
+        } else {
+            "lt_u128"
+        };
+        return format!("(({ty}){{ .lo = UINT64_C(0x{lo:016x}), .hi = UINT64_C(0x{hi:016x}) }})");
+    }
+    let ctype = crate::c_fixed_type(kind);
+    if kind.signed() {
+        if kind == FixedInt::I64 && kind.to_i128(bits) == i64::MIN as i128 {
+            "INT64_MIN".to_string()
+        } else {
+            format!("(({ctype}){})", kind.to_i128(bits))
+        }
+    } else {
+        format!("(({ctype})UINT64_C({}))", bits & kind.mask())
+    }
+}
+
+fn c_fixed_signed_bounds(kind: FixedInt) -> (String, String) {
+    if kind == FixedInt::I64 {
+        return ("INT64_MIN".to_string(), "INT64_MAX".to_string());
+    }
+    if kind == FixedInt::I128 {
+        return ("((int64_t)INT64_MIN)".to_string(), "INT64_MAX".to_string());
+    }
+    let bits = kind.bits();
+    let half = 1i128 << (bits - 1);
+    (format!("({}LL)", -half), format!("({}LL)", half - 1))
+}
+
+fn c_fixed_unsigned_max(kind: FixedInt) -> String {
+    if kind == FixedInt::U64
+        || kind == FixedInt::I64
+        || kind == FixedInt::I128
+        || kind == FixedInt::U128
+    {
+        return "UINT64_MAX".to_string();
+    }
+    format!("{}ULL", (1u128 << kind.bits()) - 1)
+}
+
+fn c_fixed_to_expr(recv: &str, from: FixedInt, to: FixedInt) -> String {
+    if to.bits() <= 64 {
+        let target = crate::c_fixed_type(to);
+        if from.bits() <= 64 {
+            format!("(({target})({recv}))")
+        } else {
+            format!("(({target})(({recv}).lo))")
+        }
+    } else {
+        let target = crate::c_fixed_type(to);
+        if from.bits() <= 64 {
+            let prefix = if to.signed() { "i128" } else { "u128" };
+            if from.signed() {
+                format!("lt_{prefix}_from_i64((int64_t)({recv}))")
+            } else {
+                format!("lt_{prefix}_from_u64((uint64_t)({recv}))")
+            }
+        } else if from == to {
+            format!("({recv})")
+        } else {
+            format!("(({target}){{ .lo = ({recv}).lo, .hi = ({recv}).hi }})")
+        }
     }
 }

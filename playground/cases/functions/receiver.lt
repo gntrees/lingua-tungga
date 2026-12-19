@@ -1,6 +1,6 @@
 receiver :: package {
   export api Counter :: struct {
-    value: Int
+    value: I64
   }
 
   export api bump :: (c: Counter) -> Counter {

@@ -4,14 +4,14 @@ generic_enums :: package {
     Value(T)
   }
 
-  describe_int :: (value: MaybeBox<Int>) -> Str {
+  describe_int :: (value: MaybeBox<I64>) -> Utf8 {
     match value {
       MaybeBox.Empty => "empty"
       MaybeBox.Value(n) => `value:${n}`
     }
   }
 
-  describe_str :: (value: MaybeBox<Str>) -> Str {
+  describe_str :: (value: MaybeBox<Utf8>) -> Utf8 {
     match value {
       MaybeBox.Empty => "empty"
       MaybeBox.Value(text) => `value:${text}`
@@ -19,8 +19,8 @@ generic_enums :: package {
   }
 
   nullary_variant_works_for_any_type_argument :: test {
-    empty_int: MaybeBox<Int> :: MaybeBox.Empty
-    empty_str: MaybeBox<Str> :: MaybeBox.Empty
+    empty_int: MaybeBox<I64> :: MaybeBox.Empty
+    empty_str: MaybeBox<Utf8> :: MaybeBox.Empty
     expect.eq(describe_int(empty_int), "empty")
     expect.eq(describe_str(empty_str), "empty")
   }

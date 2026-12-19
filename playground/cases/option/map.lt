@@ -1,5 +1,5 @@
 option_map_case :: package {
-  export api tripled :: (value: Option<Int>) -> Option<Int> {
+  export api tripled :: (value: Option<I64>) -> Option<I64> {
     value.map((x) =>
       match x * 3 {
         Ok(triple) => triple
@@ -13,7 +13,7 @@ option_map_case :: package {
   }
 
   keeps_none :: test {
-    none: Option<Int> :: None
+    none: Option<I64> :: None
     expect.eq(tripled(none), None)
   }
 }

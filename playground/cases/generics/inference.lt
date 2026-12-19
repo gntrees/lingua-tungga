@@ -7,9 +7,9 @@ inference :: package {
     b.value
   }
 
-  export api boxed :: (value: Int) -> Int {
+  export api boxed :: (value: I64) -> I64 {
     // The binding's annotation is what picks the instantiation.
-    out: Int :: get(Box(value: value))
+    out: I64 :: get(Box(value: value))
     out
   }
 

@@ -6,7 +6,7 @@ bytes_conformance :: package {
   }
 
   from_str_encodes_utf_8_bytes :: test {
-    b :: bytes.from_str("A👍é")
+    b :: bytes.from_utf8("A👍é")
     expect.eq(bytes.len(b), 7)
     expect.eq(b.len(), 7)
     expect.eq(bytes.get(b, 0), Some(65))
@@ -14,54 +14,54 @@ bytes_conformance :: package {
     expect.eq(bytes.get(b, 4), Some(141))
     expect.eq(bytes.get(b, 5), Some(195))
     expect.eq(bytes.get(b, 6), Some(169))
-    expect.eq(bytes.to_str(b), Some("A👍é"))
+    expect.eq(bytes.to_utf8(b), Some("A👍é"))
   }
 
   get_out_of_range_is_none :: test {
-    b :: bytes.from_str("abc")
-    expect.eq(bytes.get(b, -1), None)
+    b :: bytes.from_utf8("abc")
+    expect.eq(bytes.get(b, 99), None)
     expect.eq(bytes.get(b, 3), None)
     expect.eq(bytes.get(b, 100), None)
   }
 
   to_str_accepts_empty_and_rejects_invalid_utf_8 :: test {
-    expect.eq(bytes.to_str(bytes.empty()), Some(""))
-    expect.eq(bytes.to_str(bytes.from_str("ok")), Some("ok"))
-    lone :: bytes.from_str("é").slice(0, 1)
+    expect.eq(bytes.to_utf8(bytes.empty()), Some(""))
+    expect.eq(bytes.to_utf8(bytes.from_utf8("ok")), Some("ok"))
+    lone :: bytes.from_utf8("é").slice(0, 1)
     expect.eq(bytes.len(lone), 1)
-    expect.eq(bytes.to_str(lone), None)
-    expect.eq(lone.to_str(), None)
+    expect.eq(bytes.to_utf8(lone), None)
+    expect.eq(lone.to_utf8(), None)
   }
 
   slice_counts_bytes_negative_indices_and_clamps :: test {
-    b :: bytes.from_str("abcdef")
-    expect.eq(b.slice(1, 4), bytes.from_str("bcd"))
-    expect.eq(bytes.slice(b, -3, -1), bytes.from_str("de"))
-    expect.eq(bytes.slice(b, -100, 100), b)
+    b :: bytes.from_utf8("abcdef")
+    expect.eq(b.slice(1, 4), bytes.from_utf8("bcd"))
+    expect.eq(bytes.slice(b, 3, 5), bytes.from_utf8("de"))
+    expect.eq(bytes.slice(b, 0, 100), b)
     expect.eq(bytes.slice(b, 4, 2), bytes.empty())
     expect.eq(bytes.slice(b, 100, 200), bytes.empty())
   }
 
   concat :: test {
-    a :: bytes.from_str("ab")
-    b :: bytes.from_str("cd")
-    expect.eq(a.concat(b), bytes.from_str("abcd"))
-    expect.eq(bytes.concat(a, b), bytes.from_str("abcd"))
+    a :: bytes.from_utf8("ab")
+    b :: bytes.from_utf8("cd")
+    expect.eq(a.concat(b), bytes.from_utf8("abcd"))
+    expect.eq(bytes.concat(a, b), bytes.from_utf8("abcd"))
   }
 
   eq_and_ord_compare_unsigned_bytes_lexicographically :: test {
-    expect.eq(bytes.from_str("a") == bytes.from_str("a"), true)
-    expect.eq(bytes.from_str("a") != bytes.from_str("b"), true)
-    expect.eq(bytes.from_str("ab") < bytes.from_str("abc"), true)
-    expect.eq(bytes.from_str("z") < bytes.from_str("é"), true)
-    expect.eq(bytes.from_str("é") > bytes.from_str("z"), true)
+    expect.eq(bytes.from_utf8("a") == bytes.from_utf8("a"), true)
+    expect.eq(bytes.from_utf8("a") != bytes.from_utf8("b"), true)
+    expect.eq(bytes.from_utf8("ab") < bytes.from_utf8("abc"), true)
+    expect.eq(bytes.from_utf8("z") < bytes.from_utf8("é"), true)
+    expect.eq(bytes.from_utf8("é") > bytes.from_utf8("z"), true)
   }
 
   display_and_ordered_map_keys :: test {
-    expect.eq(display.to_string(bytes.from_str("AB")), "Bytes(65, 66)")
-    expect.eq(`${bytes.from_str("AB")}`, "Bytes(65, 66)")
-    empty: Map<Bytes, Int> :: map.empty()
-    m :: empty.insert(bytes.from_str("b"), 2).insert(bytes.from_str("a"), 1)
-    expect.eq(m.keys(), [bytes.from_str("a"), bytes.from_str("b")])
+    expect.eq(display.to_string(bytes.from_utf8("AB")), "Bytes(65, 66)")
+    expect.eq(`${bytes.from_utf8("AB")}`, "Bytes(65, 66)")
+    empty: Map<Bytes, I64> :: map.empty()
+    m :: empty.insert(bytes.from_utf8("b"), 2).insert(bytes.from_utf8("a"), 1)
+    expect.eq(m.keys(), [bytes.from_utf8("a"), bytes.from_utf8("b")])
   }
 }

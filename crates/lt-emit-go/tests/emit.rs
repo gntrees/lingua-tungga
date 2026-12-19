@@ -57,25 +57,25 @@ user :: package {
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Str {
+export greet :: (u: User) -> Utf8 {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Result<Int, NumError> {
+export older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Str {
+export label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -99,14 +99,15 @@ fn emits_a_go_package() {
     let module = find(&files, "gen/user/user.go");
     assert!(module.contains("package user"), "{module}");
     assert!(module.contains("type Lt_UserUser struct {"), "{module}");
-    assert!(module.contains("\tName string"), "{module}");
+    assert!(module.contains("\tName lt.Utf8"), "{module}");
     assert!(module.contains("\tRole lt.Variant"), "{module}");
     assert!(
-        module.contains("func NewLt_UserUser(name string, age int64, role lt.Variant) Lt_UserUser"),
+        module
+            .contains("func NewLt_UserUser(name lt.Utf8, age int64, role lt.Variant) Lt_UserUser"),
         "{module}"
     );
     assert!(
-        module.contains("func Lt_UserGreet(u Lt_UserUser) string"),
+        module.contains("func Lt_UserGreet(u Lt_UserUser) lt.Utf8"),
         "{module}"
     );
     assert!(module.contains("\"Hi \" + fmt.Sprint(u.Name)"), "{module}");
@@ -154,21 +155,21 @@ const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
 
-export check :: (u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export describe :: (u: User) -> Str {
+export describe :: (u: User) -> Utf8 {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export all :: (users: List<User>) -> List<Result<User, Str>> {
+export all :: (users: List<User>) -> List<Result<User, Utf8>> {
   users.map((u) => check(u))
 }
 
@@ -180,19 +181,19 @@ fn option_and_result_use_variants() {
     let src = r#"
 main :: package {
 
-go :: (value: Option<Int>) -> Option<Int> {
+go :: (value: Option<I64>) -> Option<I64> {
   inner :: value?
   Some(inner)
 }
 
-parse :: (text: Str) -> Result<Int, Str> {
+parse :: (text: Utf8) -> Result<I64, Utf8> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("bad number")
   }
 }
 
-run :: () -> Result<Int, Str> {
+run :: () -> Result<I64, Utf8> {
   number :: parse("42")?
   Ok(number)
 }
@@ -210,11 +211,11 @@ fn lambdas_carry_parameter_and_result_types() {
     let src = r#"
 main :: package {
 
-total :: (xs: List<Int>) -> Int {
+total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
 }
 
-doubled :: (xs: List<Int>) -> List<Int> {
+doubled :: (xs: List<I64>) -> List<I64> {
   xs.map((x) => x)
 }
 
@@ -233,7 +234,7 @@ fn tests_become_go_test_functions() {
     let src = r#"
 suite :: package {
 
-export add :: (a: Int, b: Int) -> Result<Int, NumError> { a + b }
+export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
@@ -279,7 +280,7 @@ fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
 
-f :: (x: Int) -> Str {
+f :: (x: I64) -> Utf8 {
   x.to_string()
 }
 
@@ -289,7 +290,7 @@ f :: (x: Int) -> Str {
     let module = find(&files, "gen/a/a.go");
     // A value with `fmt.Stringer` prints through it; the runtime `Disp` is
     // still what the native `String` methods call.
-    assert!(module.contains("return fmt.Sprint(x)"), "{module}");
+    assert!(module.contains("return lt.Utf8(fmt.Sprint(x))"), "{module}");
 }
 
 const GENERIC_ENUM: &str = r#"
@@ -300,11 +301,11 @@ export MaybeBox<T> :: enum {
   Value(T)
 }
 
-make :: () -> MaybeBox<Int> {
+make :: () -> MaybeBox<I64> {
   MaybeBox.Value(7)
 }
 
-unwrap :: (value: MaybeBox<Int>) -> Int {
+unwrap :: (value: MaybeBox<I64>) -> I64 {
   match value {
     MaybeBox.Empty => 0
     MaybeBox.Value(n) => n
@@ -342,7 +343,7 @@ export Color :: enum {
   Green
 }
 
-export pick :: (c: Color) -> Int {
+export pick :: (c: Color) -> I64 {
   match c {
     Red => 1
     other => 2
@@ -366,10 +367,10 @@ fn a_named_catch_all_arm_over_a_struct_binds_the_value_directly() {
 a :: package {
 
 export Point :: struct {
-  x: Int
+  x: I64
 }
 
-export pick :: (p: Point) -> Int {
+export pick :: (p: Point) -> I64 {
   match p {
     Point { x } => x
     other => 0
@@ -396,7 +397,7 @@ export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export main :: () -> Int {
+export main :: () -> I64 {
   apply((v) => v, 1)
 }
 
@@ -416,8 +417,8 @@ fn a_struct_payload_is_cast_before_its_fields_are_read() {
 a :: package {
 
 export Point :: struct {
-  x: Int
-  y: Int
+  x: I64
+  y: I64
 }
 
 export Maybe :: enum {
@@ -425,7 +426,7 @@ export Maybe :: enum {
   Nowhere
 }
 
-export f :: (m: Maybe) -> Int {
+export f :: (m: Maybe) -> I64 {
   match m {
     At(Point { x }) => x
     Nowhere => 0
@@ -451,11 +452,11 @@ export apply<T> :: (f: (T) -> T, x: T) -> T {
   f(x)
 }
 
-export inc :: (v: Int) -> Int {
+export inc :: (v: I64) -> I64 {
   v
 }
 
-export main :: () -> Int {
+export main :: () -> I64 {
   apply(inc, 1)
 }
 
@@ -479,14 +480,14 @@ export Ordering :: enum {
   High
 }
 
-export rank :: (o: Ordering) -> Int {
+export rank :: (o: Ordering) -> I64 {
   match o {
     Ordering.Low => 0
     Ordering.High => 1
   }
 }
 
-export compare :: (a: Int, b: Int) -> Int {
+export compare :: (a: I64, b: I64) -> I64 {
   match ord.cmp(a, b) {
     Ordering.Less => -1
     Ordering.Equal => 0
@@ -515,11 +516,11 @@ fn a_package_binding_of_function_type_is_called_through_its_module() {
     let lib = r#"
 s12lib :: package {
 
-export inc :: (v: Int) -> Int {
+export inc :: (v: I64) -> I64 {
   v
 }
 
-export BUMP: (Int) -> Int :: inc
+export BUMP: (I64) -> I64 :: inc
 
 }
 "#;
@@ -527,7 +528,7 @@ export BUMP: (Int) -> Int :: inc
 app :: package {
   s12lib :: import
 
-export run :: () -> Int {
+export run :: () -> I64 {
   s12lib.BUMP(1)
 }
 
@@ -550,10 +551,10 @@ fn a_guarded_irrefutable_arm_keeps_the_match_fallback() {
 a :: package {
 
 P :: struct {
-  x: Int
+  x: I64
 }
 
-f :: (p: P) -> Int {
+f :: (p: P) -> I64 {
   match p {
     P { x } if x > 0 => x
   }
@@ -570,11 +571,11 @@ fn a_shadowed_binding_is_tracked_per_scope() {
     let outer_unused = r#"
 a :: package {
 
-export f :: (c: Bool) -> Int {
-  x :: 1
+export f :: (c: Bool) -> I64 {
+  x: I64 :: 1
   if c {
-    x :: 2
-    y :: x
+    x: I64 :: 2
+    y: I64 :: x
     y
   } else {
     0
@@ -598,11 +599,11 @@ export f :: (c: Bool) -> Int {
     let inner_unused = r#"
 a :: package {
 
-export f :: (c: Bool) -> Int {
-  x :: 1
+export f :: (c: Bool) -> I64 {
+  x: I64 :: 1
   if c {
-    x :: 2
-    y :: 1
+    x: I64 :: 2
+    y: I64 :: 1
     y
   } else {
     0
@@ -626,7 +627,7 @@ fn locals_do_not_shadow_the_runtime_or_a_type() {
     let runtime = r#"
 a :: package {
 
-export f :: () -> Option<Int> {
+export f :: () -> Option<I64> {
   lt :: 3
   Some(1)
 }
@@ -642,10 +643,10 @@ export f :: () -> Option<Int> {
 a :: package {
 
 Price :: struct {
-  value: Int
+  value: I64
 }
 
-export f :: () -> Int {
+export f :: () -> U64 {
   _price :: Price(value: 1)
   xs: Price[1] :: [_price]
   xs.len()
@@ -664,11 +665,11 @@ fn a_user_init_is_not_go_special_init() {
     let src = r#"
 a :: package {
 
-init :: (x: Int) -> Int {
+init :: (x: I64) -> I64 {
   x
 }
 
-export run :: () -> Int {
+export run :: () -> I64 {
   init(1)
 }
 
@@ -686,10 +687,10 @@ fn a_field_named_after_a_generated_method_is_renamed() {
 a :: package {
 
 S :: struct {
-  lt_eq: Int
+  lt_eq: I64
 }
 
-export f :: () -> Int {
+export f :: () -> I64 {
   1
 }
 
@@ -710,7 +711,7 @@ fn public_struct_names_use_the_exported_spelling() {
 a :: package {
 
 api Foo_Bar :: struct {
-  x: Int
+  x: I64
 }
 
 api make :: () -> Foo_Bar {
@@ -737,7 +738,7 @@ fn a_package_named_main_is_a_library() {
     let src = r#"
 main :: package {
 
-export f :: () -> Int {
+export f :: () -> I64 {
   1
 }
 
@@ -753,11 +754,11 @@ fn usage_names_private_helpers_through_a_bridge() {
     let src = r#"
 a :: package {
 
-helper :: (x: Int) -> Int {
+helper :: (x: I64) -> I64 {
   x
 }
 
-export run :: () -> Int {
+export run :: () -> I64 {
   1
 }
 
@@ -818,20 +819,20 @@ fn usage_calls_api_declarations_by_their_public_name() {
 a :: package {
 
 api Price :: struct {
-  amount: Int
-  currency: Str
+  amount: I64
+  currency: Utf8
 }
 
 api Mode :: enum {
   Exact
-  Up(Int)
+  Up(I64)
 }
 
-export api bump :: (p: Price, step: Int) -> Price {
+export api bump :: (p: Price, step: I64) -> Price {
   Price(amount: p.amount, currency: p.currency)
 }
 
-export api rank :: (r: Mode) -> Int {
+export api rank :: (r: Mode) -> I64 {
   match r {
     Mode.Exact => 0
     Mode.Up(n) => n
@@ -854,7 +855,7 @@ bumps_and_ranks :: test {
         .find(|file| file.path == Path::new("usage/a/main.go"))
         .expect("usage program");
     for expected in [
-        "a.NewPrice(int64(1), \"IDR\")",
+        "a.NewPrice(int64(1), lt.Utf8(\"IDR\"))",
         "a.Bump(p, int64(2)).Amount",
         "a.Rank(a.ModeUp(int64(2)))",
         "a.Rank(a.ModeExact)",
@@ -873,7 +874,7 @@ fn usage_writes_api_option_values_in_the_plain_shape() {
     let src = r#"
 a :: package {
 
-export api present :: (value: Option<Int>) -> Bool {
+export api present :: (value: Option<I64>) -> Bool {
   match value {
     None => false
     Some(_) => true
@@ -888,7 +889,7 @@ keeps_some :: test {
   expect.eq(present(Some(1)), true)
 }
 
-export api some :: () -> Option<Int> {
+export api some :: () -> Option<I64> {
   Some(1)
 }
 
@@ -929,10 +930,10 @@ matches_a_returned_option :: test {
 fn upper_snake_bindings_map_to_pascal_and_camel_case() {
     let lib = r#"
 money :: package {
-  export MAX_AMOUNT :: 1_000_000
-  LIMIT :: 42
+  export MAX_AMOUNT: I64 :: 1_000_000
+  LIMIT: I64 :: 42
 
-  export read :: () -> Int {
+  export read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
@@ -941,7 +942,7 @@ money :: package {
 app :: package {
   money :: import
 
-  export total :: () -> Int {
+  export total :: () -> I64 {
     money.MAX_AMOUNT
   }
 }
@@ -964,15 +965,15 @@ fn freed_keywords_remain_valid_go_identifiers() {
     let src = r#"
 keywords :: package {
   S :: struct {
-    let: Int
-    class: Int
-    static: Int
-    self: Int
+    let: I64
+    class: I64
+    static: I64
+    self: I64
   }
 
-  fn :: (mut: Int) -> Int { mut }
+  fn :: (mut: I64) -> I64 { mut }
 
-  export run :: (class: Int, self: Int) -> Int {
+  export run :: (class: I64, self: I64) -> I64 {
     let :: if class == self { class } else { self }
     if S(let: let, class: class, static: let, self: self).let == fn(1) {
       S(let: let, class: class, static: let, self: self).let
@@ -999,28 +1000,28 @@ keywords :: package {
 fn locals_and_parameters_escape_package_binding_targets() {
     let src = r#"
 money :: package {
-  MAX_AMOUNT :: 1_000_000
+  MAX_AMOUNT: I64 :: 1_000_000
 
-  export compute :: (max_amount: Int) -> Int {
+  export compute :: (max_amount: I64) -> I64 {
     before :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
-    max_amount :: 42
+    max_amount: I64 :: 42
     after :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
     if before == after { before } else { after }
   }
 
-  export lambdas :: (xs: List<Int>) -> Int {
+  export lambdas :: (xs: List<I64>) -> I64 {
     xs.fold(0, (acc, max_amount) => if acc == max_amount { acc } else { max_amount })
   }
 
-  export loops :: (xs: List<Int>) -> Int {
-    total := 0
+  export loops :: (xs: List<I64>) -> I64 {
+    total: I64 := 0
     for max_amount in xs {
       total = if max_amount == MAX_AMOUNT { max_amount } else { total }
     }
     total
   }
 
-  export matches :: (value: Option<Int>) -> Int {
+  export matches :: (value: Option<I64>) -> I64 {
     match value {
       Some(max_amount) => if max_amount == MAX_AMOUNT { max_amount } else { 0 }
       None => 0
@@ -1061,10 +1062,10 @@ money :: package {
 fn self_and_reserved_word_binding_targets_are_escaped() {
     let src = r#"
 self_pkg :: package {
-  SELF :: 5
-  TYPE :: 6
+  SELF: I64 :: 5
+  TYPE: I64 :: 6
 
-  export from_param :: (self: Int, type: Int) -> Int {
+  export from_param :: (self: I64, type: I64) -> I64 {
     if SELF == TYPE {
       if self == type { self } else { type }
     } else {
@@ -1072,9 +1073,9 @@ self_pkg :: package {
     }
   }
 
-  export from_local :: () -> Int {
-    self :: 7
-    type :: 8
+  export from_local :: () -> I64 {
+    self: I64 :: 7
+    type: I64 :: 8
     if SELF == TYPE {
       if self == type { self } else { type }
     } else {
@@ -1082,11 +1083,11 @@ self_pkg :: package {
     }
   }
 
-  export lambdas :: (xs: List<Int>) -> Int {
+  export lambdas :: (xs: List<I64>) -> I64 {
     xs.fold(0, (acc, self) => if acc == SELF { self } else { SELF })
   }
 
-  export matches :: (value: Option<Int>) -> Int {
+  export matches :: (value: Option<I64>) -> I64 {
     match value {
       Some(self) => if self == SELF { self } else { SELF }
       None => 0
@@ -1125,10 +1126,10 @@ self_pkg :: package {
 fn package_binding_targets_are_reserved_in_emitted_tests() {
     let src = r#"
 suite :: package {
-  MAX_AMOUNT :: 1_000_000
-  SELF :: 1
+  MAX_AMOUNT: I64 :: 1_000_000
+  SELF: I64 :: 1
 
-  export combine :: (max_amount: Int, self: Int) -> Int {
+  export combine :: (max_amount: I64, self: I64) -> I64 {
     if MAX_AMOUNT == SELF {
       if max_amount == self { max_amount } else { self }
     } else {
@@ -1137,8 +1138,8 @@ suite :: package {
   }
 
   uses_bindings :: test {
-    max_amount :: 5
-    self :: 7
+    max_amount: I64 :: 5
+    self: I64 :: 7
     expect.eq(
       combine(max_amount, self),
       if MAX_AMOUNT == SELF {
@@ -1177,19 +1178,19 @@ suite :: package {
 fn emitted_binding_collision_package_compiles_and_tests_with_go() {
     let src = r#"
 suite :: package {
-  MAX_AMOUNT :: 1_000_000
-  SELF :: 1
+  MAX_AMOUNT: I64 :: 1_000_000
+  SELF: I64 :: 1
 
-  export combine :: (max_amount: Int, self: Int) -> Int {
+  export combine :: (max_amount: I64, self: I64) -> I64 {
     before :: if MAX_AMOUNT == self { MAX_AMOUNT } else { self }
-    max_amount :: 42
-    self :: 7
+    max_amount: I64 :: 42
+    self: I64 :: 7
     if before == self { SELF } else { max_amount }
   }
 
   uses_bindings :: test {
-    max_amount :: 5
-    self :: 8
+    max_amount: I64 :: 5
+    self: I64 :: 8
     expect.eq(combine(max_amount, self), 42)
   }
 }

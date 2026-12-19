@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 
 const MAX_SCALE: u8 = 28;
 const MAX_SCALE_I64: i64 = 28;
@@ -20,20 +20,20 @@ const fn build_pow10() -> [i128; MAX_SCALE as usize + 1] {
 const POW10: [i128; MAX_SCALE as usize + 1] = build_pow10();
 
 #[derive(Clone, Copy, Debug)]
-pub struct Decimal {
+pub struct DecimalDynamic {
     pub coef: i128,
     pub scale: u8,
 }
 
-impl Decimal {
+impl DecimalDynamic {
     /// Trusted constructor for validated literals and runtime results.
     pub const fn new(coef: i128, scale: u8) -> Self {
-        Decimal { coef, scale }
+        DecimalDynamic { coef, scale }
     }
 
     pub const fn try_new(coef: i128, scale: u8) -> Option<Self> {
         if scale <= MAX_SCALE {
-            Some(Decimal { coef, scale })
+            Some(DecimalDynamic { coef, scale })
         } else {
             None
         }
@@ -52,39 +52,39 @@ impl Decimal {
     }
 }
 
-impl LtValidate for Decimal {
+impl LtValidate for DecimalDynamic {
     fn lt_validate(&self) {
-        assert!(self.validate(), "Decimal scale out of range");
+        assert!(self.validate(), "DecimalDynamic scale out of range");
     }
 }
 
-impl LtDisp for Decimal {
+impl LtDisp for DecimalDynamic {
     fn lt_disp(&self) -> String {
         format_decimal(self)
     }
 }
 
-impl fmt::Display for Decimal {
+impl fmt::Display for DecimalDynamic {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&format_decimal(self))
     }
 }
 
-impl PartialEq for Decimal {
+impl PartialEq for DecimalDynamic {
     fn eq(&self, other: &Self) -> bool {
         self.cmp(other) == Ordering::Equal
     }
 }
 
-impl Eq for Decimal {}
+impl Eq for DecimalDynamic {}
 
-impl PartialOrd for Decimal {
+impl PartialOrd for DecimalDynamic {
     fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
-impl Ord for Decimal {
+impl Ord for DecimalDynamic {
     fn cmp(&self, other: &Self) -> Ordering {
         if self.scale == other.scale {
             return self.coef.cmp(&other.coef);
@@ -102,7 +102,6 @@ pub enum NumError {
     Overflow,
     ScaleOverflow,
     NonTerminating,
-    InvalidScale,
 }
 
 impl LtValidate for NumError {}
@@ -120,7 +119,6 @@ impl fmt::Display for NumError {
             NumError::Overflow => "NumError.Overflow",
             NumError::ScaleOverflow => "NumError.ScaleOverflow",
             NumError::NonTerminating => "NumError.NonTerminating",
-            NumError::InvalidScale => "NumError.InvalidScale",
         })
     }
 }
@@ -154,7 +152,7 @@ impl fmt::Display for Rounding {
     }
 }
 
-fn format_decimal(value: &Decimal) -> String {
+fn format_decimal(value: &DecimalDynamic) -> String {
     if value.scale == 0 {
         return value.coef.to_string();
     }
@@ -182,11 +180,11 @@ fn format_decimal(value: &Decimal) -> String {
     out
 }
 
-pub fn decimal_from_int(value: i64) -> Decimal {
-    Decimal::new(value as i128, 0)
+pub fn decimal_from_int(value: i64) -> DecimalDynamic {
+    DecimalDynamic::new(value as i128, 0)
 }
 
-pub fn decimal_to_int(value: Decimal) -> Option<i64> {
+pub fn decimal_to_int(value: DecimalDynamic) -> Option<i64> {
     if value.scale > MAX_SCALE {
         return None;
     }
@@ -206,51 +204,51 @@ pub fn decimal_to_int(value: Decimal) -> Option<i64> {
     }
 }
 
-pub fn decimal_scale(value: Decimal) -> i64 {
+pub fn decimal_scale(value: DecimalDynamic) -> i64 {
     value.scale as i64
 }
 
-fn aligned_coef(value: Decimal, scale: u8) -> Big {
+fn aligned_coef(value: DecimalDynamic, scale: u8) -> Big {
     Big::from_i128(value.coef).mul(&Big::pow10((scale - value.scale) as usize))
 }
 
-pub fn decimal_add(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_add(left: DecimalDynamic, right: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     let scale = left.scale.max(right.scale);
     let coef = aligned_coef(left, scale).add(&aligned_coef(right, scale));
     match coef.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_sub(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_sub(left: DecimalDynamic, right: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     let scale = left.scale.max(right.scale);
     let coef = aligned_coef(left, scale).sub(&aligned_coef(right, scale));
     match coef.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_mul(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_mul(left: DecimalDynamic, right: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     let scale = left.scale as u16 + right.scale as u16;
     if scale > MAX_SCALE as u16 {
         return Err(NumError::ScaleOverflow);
     }
     let coef = Big::from_i128(left.coef).mul(&Big::from_i128(right.coef));
     match coef.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale as u8)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale as u8)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_div(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_div(left: DecimalDynamic, right: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     if right.coef == 0 {
         return Err(NumError::DivisionByZero);
     }
     let start = left.scale.max(right.scale);
     if left.coef == 0 {
-        return Ok(Decimal::new(0, start));
+        return Ok(DecimalDynamic::new(0, start));
     }
     let mut numerator = if right.scale >= left.scale {
         Big::from_i128(left.coef).mul(&Big::pow10((right.scale - left.scale) as usize))
@@ -302,12 +300,12 @@ pub fn decimal_div(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
         coefficient = coefficient.neg();
     }
     match coefficient.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale as u8)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale as u8)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_rem(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_rem(left: DecimalDynamic, right: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     if right.coef == 0 {
         return Err(NumError::DivisionByZero);
     }
@@ -325,23 +323,23 @@ pub fn decimal_rem(left: Decimal, right: Decimal) -> Result<Decimal, NumError> {
         coefficient = coefficient.neg();
     }
     match coefficient.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_neg(value: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_neg(value: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     if value.coef == i128::MIN {
         return Err(NumError::Overflow);
     }
-    Ok(Decimal::new(-value.coef, value.scale))
+    Ok(DecimalDynamic::new(-value.coef, value.scale))
 }
 
-pub fn decimal_abs(value: Decimal) -> Result<Decimal, NumError> {
+pub fn decimal_abs(value: DecimalDynamic) -> Result<DecimalDynamic, NumError> {
     if value.coef == i128::MIN {
         return Err(NumError::Overflow);
     }
-    Ok(Decimal::new(value.coef.abs(), value.scale))
+    Ok(DecimalDynamic::new(value.coef.abs(), value.scale))
 }
 
 fn validate_scale(scale: i64) -> Option<u8> {
@@ -409,20 +407,20 @@ fn rounded_coefficient(num: &Big, den: &Big, scale: u8, mode: Rounding) -> Big {
     }
 }
 
-fn rounded_decimal(coefficient: Big, scale: u8) -> Result<Decimal, NumError> {
+fn rounded_decimal(coefficient: Big, scale: u8) -> Result<DecimalDynamic, NumError> {
     match coefficient.to_i128() {
-        Some(coef) => Ok(Decimal::new(coef, scale)),
+        Some(coef) => Ok(DecimalDynamic::new(coef, scale)),
         None => Err(NumError::Overflow),
     }
 }
 
-pub fn decimal_round(value: Decimal, scale: i64, mode: Rounding) -> Result<Decimal, NumError> {
+pub fn decimal_round(value: DecimalDynamic, scale: i64, mode: Rounding) -> Result<DecimalDynamic, NumError> {
     let target = match validate_scale(scale) {
         Some(target) => target,
-        None => return Err(NumError::InvalidScale),
+        None => return Err(NumError::ScaleOverflow),
     };
     if value.scale == target {
-        return Ok(Decimal::new(value.coef, target));
+        return Ok(DecimalDynamic::new(value.coef, target));
     }
     if value.scale < target {
         let coef = Big::from_i128(value.coef).mul(&Big::pow10((target - value.scale) as usize));
@@ -434,14 +432,14 @@ pub fn decimal_round(value: Decimal, scale: i64, mode: Rounding) -> Result<Decim
 }
 
 pub fn decimal_add_round(
-    left: Decimal,
-    right: Decimal,
+    left: DecimalDynamic,
+    right: DecimalDynamic,
     scale: i64,
     mode: Rounding,
-) -> Result<Decimal, NumError> {
+) -> Result<DecimalDynamic, NumError> {
     let target = match validate_scale(scale) {
         Some(target) => target,
-        None => return Err(NumError::InvalidScale),
+        None => return Err(NumError::ScaleOverflow),
     };
     let common = left.scale.max(right.scale);
     let num = aligned_coef(left, common).add(&aligned_coef(right, common));
@@ -451,14 +449,14 @@ pub fn decimal_add_round(
 }
 
 pub fn decimal_sub_round(
-    left: Decimal,
-    right: Decimal,
+    left: DecimalDynamic,
+    right: DecimalDynamic,
     scale: i64,
     mode: Rounding,
-) -> Result<Decimal, NumError> {
+) -> Result<DecimalDynamic, NumError> {
     let target = match validate_scale(scale) {
         Some(target) => target,
-        None => return Err(NumError::InvalidScale),
+        None => return Err(NumError::ScaleOverflow),
     };
     let common = left.scale.max(right.scale);
     let num = aligned_coef(left, common).sub(&aligned_coef(right, common));
@@ -468,14 +466,14 @@ pub fn decimal_sub_round(
 }
 
 pub fn decimal_mul_round(
-    left: Decimal,
-    right: Decimal,
+    left: DecimalDynamic,
+    right: DecimalDynamic,
     scale: i64,
     mode: Rounding,
-) -> Result<Decimal, NumError> {
+) -> Result<DecimalDynamic, NumError> {
     let target = match validate_scale(scale) {
         Some(target) => target,
-        None => return Err(NumError::InvalidScale),
+        None => return Err(NumError::ScaleOverflow),
     };
     let num = Big::from_i128(left.coef).mul(&Big::from_i128(right.coef));
     let denominator = Big::pow10(left.scale as usize + right.scale as usize);
@@ -484,14 +482,14 @@ pub fn decimal_mul_round(
 }
 
 pub fn decimal_div_round(
-    left: Decimal,
-    right: Decimal,
+    left: DecimalDynamic,
+    right: DecimalDynamic,
     scale: i64,
     mode: Rounding,
-) -> Result<Decimal, NumError> {
+) -> Result<DecimalDynamic, NumError> {
     let target = match validate_scale(scale) {
         Some(target) => target,
-        None => return Err(NumError::InvalidScale),
+        None => return Err(NumError::ScaleOverflow),
     };
     if right.coef == 0 {
         return Err(NumError::DivisionByZero);
@@ -531,7 +529,7 @@ fn signed_coefficient(negative: bool, magnitude: u128) -> Option<i128> {
     }
 }
 
-pub fn decimal_parse(text: &str) -> Option<Decimal> {
+pub fn decimal_parse(text: &str) -> Option<DecimalDynamic> {
     const EXPONENT_CAP: i128 = 1_000_000_000_000;
     let bytes = text.as_bytes();
     let len = bytes.len();
@@ -604,12 +602,12 @@ pub fn decimal_parse(text: &str) -> Option<Decimal> {
     let digits = combined.trim_start_matches('0');
     if digits.is_empty() {
         if scale < 0 {
-            return Some(Decimal::new(0, 0));
+            return Some(DecimalDynamic::new(0, 0));
         }
         if scale > MAX_SCALE as i128 {
-            return Some(Decimal::new(0, MAX_SCALE));
+            return Some(DecimalDynamic::new(0, MAX_SCALE));
         }
-        return Some(Decimal::new(0, scale as u8));
+        return Some(DecimalDynamic::new(0, scale as u8));
     }
     if scale < 0 {
         let shift = -scale;
@@ -621,7 +619,7 @@ pub fn decimal_parse(text: &str) -> Option<Decimal> {
             magnitude = magnitude.checked_mul(10)?;
         }
         let coef = signed_coefficient(negative, magnitude)?;
-        return Some(Decimal::new(coef, 0));
+        return Some(DecimalDynamic::new(coef, 0));
     }
     if scale <= MAX_SCALE as i128 {
         if digits.len() > 39 {
@@ -629,7 +627,7 @@ pub fn decimal_parse(text: &str) -> Option<Decimal> {
         }
         let magnitude = parse_u128_digits(digits)?;
         let coef = signed_coefficient(negative, magnitude)?;
-        return Some(Decimal::new(coef, scale as u8));
+        return Some(DecimalDynamic::new(coef, scale as u8));
     }
     let excess = scale - MAX_SCALE as i128;
     let trailing = digits
@@ -647,14 +645,14 @@ pub fn decimal_parse(text: &str) -> Option<Decimal> {
     }
     let magnitude = parse_u128_digits(kept)?;
     let coef = signed_coefficient(negative, magnitude)?;
-    Some(Decimal::new(coef, MAX_SCALE))
+    Some(DecimalDynamic::new(coef, MAX_SCALE))
 }
 
-pub fn decimal_parse_raw(text: &str) -> Option<Decimal> {
+pub fn decimal_parse_raw(text: &str) -> Option<DecimalDynamic> {
     decimal_parse(text)
 }
 
-pub fn decimal_json_string(value: Decimal) -> String {
+pub fn decimal_json_string(value: DecimalDynamic) -> String {
     if value.scale > 0 {
         format_decimal(&value)
     } else {
@@ -960,3 +958,279 @@ impl Big {
         (out, remainder as u64)
     }
 }
+
+// --- Fixed-scale DecimalDynamic<S, W> ---------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Decimal<const S: u8, W>(pub W);
+
+impl<const S: u8, W> Decimal<S, W> {
+    pub const fn new(value: W) -> Self {
+        Decimal(value)
+    }
+}
+
+impl<const S: u8> fmt::Display for Decimal<S, i64> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&format_decimal(&DecimalDynamic::new(self.0 as i128, S)))
+    }
+}
+impl<const S: u8> fmt::Display for Decimal<S, i128> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&format_decimal(&DecimalDynamic::new(self.0, S)))
+    }
+}
+impl<const S: u8> LtDisp for Decimal<S, i64> {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl<const S: u8> LtDisp for Decimal<S, i128> {
+    fn lt_disp(&self) -> String { self.to_string() }
+}
+impl<const S: u8> LtValidate for Decimal<S, i64> {}
+impl<const S: u8> LtValidate for Decimal<S, i128> {}
+
+fn fx_fits(value: i128, bits: u8) -> bool {
+    if bits == 64 {
+        value >= i64::MIN as i128 && value <= i64::MAX as i128
+    } else {
+        true
+    }
+}
+
+fn fx_result(value: i128, bits: u8) -> Result<i128, NumError> {
+    if fx_fits(value, bits) {
+        Ok(value)
+    } else {
+        Err(NumError::Overflow)
+    }
+}
+
+pub fn decimal_fixed_from_int(value: i128, scale: u8, bits: u8) -> Result<i128, NumError> {
+    let factor = Big::pow10(scale as usize);
+    let product = Big::from_i128(value).mul(&factor);
+    match product.to_i128() {
+        Some(value) if fx_fits(value, bits) => Ok(value),
+        _ => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_from_u128(value: u128, scale: u8, bits: u8) -> Result<i128, NumError> {
+    let product = Big::from_u128_mag(value).mul(&Big::pow10(scale as usize));
+    match product.to_i128() {
+        Some(value) if fx_fits(value, bits) => Ok(value),
+        _ => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_add(a: i128, b: i128, bits: u8) -> Result<i128, NumError> {
+    match a.checked_add(b) {
+        Some(value) => fx_result(value, bits),
+        None => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_sub(a: i128, b: i128, bits: u8) -> Result<i128, NumError> {
+    match a.checked_sub(b) {
+        Some(value) => fx_result(value, bits),
+        None => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_mul(a: i128, b: i128, bits: u8) -> Result<i128, NumError> {
+    let product = Big::from_i128(a).mul(&Big::from_i128(b));
+    match product.to_i128() {
+        Some(value) if fx_fits(value, bits) => Ok(value),
+        _ => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_rem(a: i128, b: i128, bits: u8) -> Result<i128, NumError> {
+    if b == 0 {
+        return Err(NumError::DivisionByZero);
+    }
+    let value = if b == -1 { 0 } else { a % b };
+    fx_result(value, bits)
+}
+
+pub fn decimal_fixed_neg(a: i128, bits: u8) -> Result<i128, NumError> {
+    match a.checked_neg() {
+        Some(value) => fx_result(value, bits),
+        None => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_abs(a: i128, bits: u8) -> Result<i128, NumError> {
+    match a.checked_abs() {
+        Some(value) => fx_result(value, bits),
+        None => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_div(a: i128, b: i128, scale: u8, bits: u8) -> Result<i128, NumError> {
+    if b == 0 {
+        return Err(NumError::DivisionByZero);
+    }
+    if a == 0 {
+        return Ok(0);
+    }
+    let mut numerator = Big::from_i128(a).mul(&Big::pow10(scale as usize));
+    let mut denominator = Big::from_i128(b);
+    let negative = numerator.is_negative() != denominator.is_negative();
+    numerator = numerator.abs();
+    denominator = denominator.abs();
+    let common = gcd_big(&numerator, &denominator);
+    let numerator = numerator.div_exact_abs(&common);
+    let denominator = denominator.div_exact_abs(&common);
+    let mut rest = denominator;
+    let mut twos = 0usize;
+    while rest.is_even() {
+        rest = rest.div_small(2).0;
+        twos += 1;
+    }
+    let mut fives = 0usize;
+    loop {
+        let (quotient, remainder) = rest.div_small(5);
+        if remainder != 0 {
+            break;
+        }
+        rest = quotient;
+        fives += 1;
+    }
+    if rest.cmp_abs(&Big::one()) != Ordering::Equal {
+        return Err(NumError::NonTerminating);
+    }
+    if twos.max(fives) > scale as usize {
+        return Err(NumError::ScaleOverflow);
+    }
+    let (mut quotient, remainder) = numerator.div_rem_abs(&denominator);
+    if !remainder.is_zero() {
+        return Err(NumError::ScaleOverflow);
+    }
+    if negative {
+        quotient = quotient.neg();
+    }
+    match quotient.to_i128() {
+        Some(value) if fx_fits(value, bits) => Ok(value),
+        _ => Err(NumError::Overflow),
+    }
+}
+
+fn fx_rounded(num: &Big, den: &Big, to_scale: u8, bits: u8, mode: Rounding) -> Result<i128, NumError> {
+    let coefficient = rounded_coefficient(num, den, to_scale, mode);
+    match coefficient.to_i128() {
+        Some(value) if fx_fits(value, bits) => Ok(value),
+        _ => Err(NumError::Overflow),
+    }
+}
+
+pub fn decimal_fixed_round(
+    value: i128,
+    from_scale: u8,
+    to_scale: u8,
+    bits: u8,
+    mode: Rounding,
+) -> Result<i128, NumError> {
+    if to_scale >= from_scale {
+        let scaled = Big::from_i128(value).mul(&Big::pow10((to_scale - from_scale) as usize));
+        return match scaled.to_i128() {
+            Some(value) if fx_fits(value, bits) => Ok(value),
+            _ => Err(NumError::Overflow),
+        };
+    }
+    let denominator = Big::pow10((from_scale - to_scale) as usize);
+    fx_rounded(&Big::from_i128(value), &denominator, 0, bits, mode)
+}
+
+pub fn decimal_fixed_add_round(
+    a: i128,
+    b: i128,
+    s1: u8,
+    s2: u8,
+    to_scale: u8,
+    bits: u8,
+    mode: Rounding,
+) -> Result<i128, NumError> {
+    let common = s1.max(s2);
+    let left = Big::from_i128(a).mul(&Big::pow10((common - s1) as usize));
+    let right = Big::from_i128(b).mul(&Big::pow10((common - s2) as usize));
+    fx_rounded(&left.add(&right), &Big::pow10(common as usize), to_scale, bits, mode)
+}
+
+pub fn decimal_fixed_sub_round(
+    a: i128,
+    b: i128,
+    s1: u8,
+    s2: u8,
+    to_scale: u8,
+    bits: u8,
+    mode: Rounding,
+) -> Result<i128, NumError> {
+    let common = s1.max(s2);
+    let left = Big::from_i128(a).mul(&Big::pow10((common - s1) as usize));
+    let right = Big::from_i128(b).mul(&Big::pow10((common - s2) as usize));
+    fx_rounded(&left.sub(&right), &Big::pow10(common as usize), to_scale, bits, mode)
+}
+
+pub fn decimal_fixed_mul_round(
+    a: i128,
+    b: i128,
+    s1: u8,
+    s2: u8,
+    to_scale: u8,
+    bits: u8,
+    mode: Rounding,
+) -> Result<i128, NumError> {
+    let numerator = Big::from_i128(a).mul(&Big::from_i128(b));
+    let denominator = Big::pow10((s1 as usize) + (s2 as usize));
+    fx_rounded(&numerator, &denominator, to_scale, bits, mode)
+}
+
+pub fn decimal_fixed_div_round(
+    a: i128,
+    b: i128,
+    s1: u8,
+    s2: u8,
+    to_scale: u8,
+    bits: u8,
+    mode: Rounding,
+) -> Result<i128, NumError> {
+    if b == 0 {
+        return Err(NumError::DivisionByZero);
+    }
+    let numerator = Big::from_i128(a).mul(&Big::pow10(s2 as usize));
+    let denominator = Big::from_i128(b).mul(&Big::pow10(s1 as usize));
+    fx_rounded(&numerator, &denominator, to_scale, bits, mode)
+}
+
+pub fn decimal_fixed_parse(text: &str, scale: u8, bits: u8) -> Option<i128> {
+    let parsed = decimal_parse(text)?;
+    let value = if scale >= parsed.scale {
+        let scaled = Big::from_i128(parsed.coef).mul(&Big::pow10((scale - parsed.scale) as usize));
+        scaled.to_i128()?
+    } else {
+        let divisor = POW10[(parsed.scale - scale) as usize];
+        if parsed.coef % divisor != 0 {
+            return None;
+        }
+        parsed.coef / divisor
+    };
+    if fx_fits(value, bits) {
+        Some(value)
+    } else {
+        None
+    }
+}
+
+pub fn decimal_fixed_disp(value: i128, scale: u8) -> String {
+    format_decimal(&DecimalDynamic::new(value, scale))
+}
+
+
+impl<const S: u8> LtBoundary for Decimal<S, i64> {
+    fn lt_boundary(self) -> Self { self }
+}
+impl<const S: u8> LtBoundary for Decimal<S, i128> {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for NumError { fn lt_boundary(self) -> Self { self } }
+impl LtBoundary for Rounding { fn lt_boundary(self) -> Self { self } }

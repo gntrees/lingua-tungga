@@ -1,5 +1,5 @@
 indent :: package {
-  export api menu :: () -> Str {
+  export api menu :: () -> Utf8 {
     `
       a
       b

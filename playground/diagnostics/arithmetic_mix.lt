@@ -1,5 +1,5 @@
 arithmetic_mix :: package {
-  export f :: () -> Int {
+  export f :: () -> I64 {
     1 + true
   }
 }

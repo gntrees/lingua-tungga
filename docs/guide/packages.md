@@ -7,8 +7,8 @@ and the file name is free.
 ```lt
 money :: package {
   export Price :: struct {
-    amount: Int
-    currency: Str
+    amount: Decimal<2>
+    currency: Utf8
   }
 }
 ```
@@ -30,9 +30,9 @@ Rules:
 
 ```lt
 money :: package {
-  export format_price :: (p: Price) -> Str { … }
+  export format_price :: (p: Price) -> Utf8 { … }
 
-  round_to_cents :: (n: Int) -> Int { n }   // private
+  round_to_cents :: (n: Decimal<2>) -> Decimal<2> { n }   // private
 }
 ```
 
@@ -55,7 +55,7 @@ checkout :: package {
   money { Price, format_price } :: import
   cash { P :: Price } :: import money from "wallet"
 
-  export total :: (p: Price) -> Str { … }
+  export total :: (p: Price) -> Utf8 { … }
 }
 ```
 

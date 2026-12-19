@@ -244,7 +244,7 @@ impl<'a> Ctx<'a> {
         let cdecl = match kind {
             MetaKind::Eq => format!("bool {name}(const void *pa, const void *pb)"),
             MetaKind::Cmp => format!("int {name}(const void *pa, const void *pb)"),
-            MetaKind::Disp => format!("lt_str {name}(const void *pa)"),
+            MetaKind::Disp => format!("lt_utf8 {name}(const void *pa)"),
         };
         self.meta_decls.push(format!("{cdecl};"));
         let target = self.meta_name(&ty, kind);
@@ -275,14 +275,21 @@ impl<'a> Ctx<'a> {
                         "if (a == NULL || b == NULL) return (a == b) ? 0 : (a == NULL ? -1 : 1); return lt_str_cmp(a, b);"
                     }
                     MetaKind::Disp => {
-                        "if (a == NULL) return lt_disp_str(\"None\"); lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_str(&buf, a); lt_buf_cstr(&buf, \")\"); return lt_buf_finish(&buf);"
+                        "if (a == NULL) return lt_disp_str(\"None\"); lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_str(&buf, a); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf);"
                     }
                 };
                 format!("{head} {{ {body} }}\n")
             }
-            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
-                self.primitive_meta(ty, kind, ctype, name)
-            }
+            Ty::Int
+            | Ty::Fixed(_)
+            | Ty::Decimal
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Bool
+            | Ty::Str
+            | Ty::Text(_)
+            | Ty::Bytes
+            | Ty::Unit => self.primitive_meta(ty, kind, ctype, name),
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
                 self.container_meta(ty, kind, ctype, name)
             }
@@ -308,13 +315,55 @@ impl<'a> Ctx<'a> {
 
     fn primitive_meta(&mut self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
         let head = meta_signature(kind, ctype, name);
+        if let Ty::Fixed(kind_fixed) = ty {
+            let name = crate::c_fixed_name(*kind_fixed);
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_fixed_{name}_eq(a, b);"),
+                MetaKind::Cmp => format!("return lt_fixed_{name}_cmp(a, b);"),
+                MetaKind::Disp => format!("return lt_fixed_{name}_disp(a);"),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if let Ty::Text(text_kind) = ty {
+            let name = crate::c_text_name(*text_kind);
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_{name}_eq(a, b);"),
+                MetaKind::Cmp => format!("return lt_{name}_cmp(a, b);"),
+                MetaKind::Disp => format!("return lt_disp_{name}(a);"),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if let Ty::DecimalFixed { scale, width } = ty {
+            let bits = width.bits();
+            let suffix = if bits == 64 { "i64" } else { "i128" };
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_fixed_{suffix}_eq(a.coef, b.coef);"),
+                MetaKind::Cmp => format!("return lt_fixed_{suffix}_cmp(a.coef, b.coef);"),
+                MetaKind::Disp => {
+                    if bits == 64 {
+                        format!("return lt_decimal_fx_disp(lt_i128_from_i64(a.coef), {scale});")
+                    } else {
+                        format!("return lt_decimal_fx_disp(a.coef, {scale});")
+                    }
+                }
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
+        if matches!(ty, Ty::JsonNumber) {
+            let body = match kind {
+                MetaKind::Eq => "return lt_json_number_eq(a, b);".to_string(),
+                MetaKind::Cmp => "return lt_json_number_cmp(a, b);".to_string(),
+                MetaKind::Disp => "return lt_json_number_disp(a);".to_string(),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
         let body = match (ty, kind) {
             (Ty::Int, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Int, MetaKind::Cmp) => "return (a < b) ? -1 : ((a > b) ? 1 : 0);".to_string(),
             (Ty::Int, MetaKind::Disp) => "return lt_disp_i64(a);".to_string(),
             (Ty::Decimal, MetaKind::Eq) => "return lt_decimal_eq(a, b);".to_string(),
             (Ty::Decimal, MetaKind::Cmp) => "return lt_decimal_cmp(a, b);".to_string(),
-            (Ty::Decimal, MetaKind::Disp) => "lt_buf buf = lt_buf_new(); char tmp[64]; if (lt_decimal_format(a, tmp, sizeof tmp)) lt_buf_str(&buf, lt_str_cstr(tmp)); else lt_buf_cstr(&buf, \"?\"); return lt_buf_finish(&buf);".to_string(),
+            (Ty::Decimal, MetaKind::Disp) => "lt_buf buf = lt_buf_new(); char tmp[64]; if (lt_decimal_format(a, tmp, sizeof tmp)) lt_buf_str(&buf, lt_str_cstr(tmp)); else lt_buf_cstr(&buf, \"?\"); return lt_buf_finish_utf8(&buf);".to_string(),
             (Ty::Bool, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Bool, MetaKind::Cmp) => "return (a == b) ? 0 : (a ? 1 : -1);".to_string(),
             (Ty::Bool, MetaKind::Disp) => "return lt_disp_bool(a);".to_string(),
@@ -431,12 +480,12 @@ impl<'a> Ctx<'a> {
                             let sub = Ty::Array(Box::new(elem.clone()), dims[1..].to_vec());
                             let sub_disp = self.meta_name(&sub, MetaKind::Disp);
                             format!(
-                                "{head} {{\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_str(&buf, {sub_disp}(a.v[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish(&buf);\n}}\n",
+                                "{head} {{\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_utf8(&buf, {sub_disp}(a.v[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish_utf8(&buf);\n}}\n",
                                 dims[0]
                             )
                         } else {
                             format!(
-                                "{head} {{\n    const {elem_ty} *pa = (const {elem_ty} *)&a.v;\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {total}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_str(&buf, {disp}(pa[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish(&buf);\n}}\n"
+                                "{head} {{\n    const {elem_ty} *pa = (const {elem_ty} *)&a.v;\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {total}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_utf8(&buf, {disp}(pa[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish_utf8(&buf);\n}}\n"
                             )
                         }
                     }
@@ -454,7 +503,7 @@ impl<'a> Ctx<'a> {
                         "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; if (a.tag == 0) return 0; return {cmp}(a.value, b.value); }}\n"
                     ),
                     MetaKind::Disp => format!(
-                        "{head} {{ if (a.tag == 0) return lt_disp_str(lt_str_cstr(\"None\")); lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_str(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish(&buf); }}\n"
+                        "{head} {{ if (a.tag == 0) return lt_disp_str(lt_str_cstr(\"None\")); lt_buf buf = lt_buf_new(); lt_buf_cstr(&buf, \"Some(\"); lt_buf_utf8(&buf, {disp}(a.value)); lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
                     ),
                 }
             }
@@ -473,7 +522,7 @@ impl<'a> Ctx<'a> {
                         "{head} {{ if (a.tag != b.tag) return a.tag < b.tag ? -1 : 1; return a.tag == 0 ? {cmp_ok}(a.ok, b.ok) : {cmp_err}(a.err, b.err); }}\n"
                     ),
                     MetaKind::Disp => format!(
-                        "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_str(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_str(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish(&buf); }}\n"
+                        "{head} {{ lt_buf buf = lt_buf_new(); if (a.tag == 0) {{ lt_buf_cstr(&buf, \"Ok(\"); lt_buf_utf8(&buf, {disp_ok}(a.ok)); }} else {{ lt_buf_cstr(&buf, \"Err(\"); lt_buf_utf8(&buf, {disp_err}(a.err)); }} lt_buf_cstr(&buf, \")\"); return lt_buf_finish_utf8(&buf); }}\n"
                     ),
                 }
             }
@@ -555,11 +604,13 @@ impl<'a> Ctx<'a> {
                         ));
                     }
                     out.push_str(&format!(
-                        "    lt_buf_str(&buf, {disp}(a.{}));\n",
+                        "    lt_buf_utf8(&buf, {disp}(a.{}));\n",
                         field(name)
                     ));
                 }
-                out.push_str("    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish(&buf);\n}\n");
+                out.push_str(
+                    "    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish_utf8(&buf);\n}\n",
+                );
                 out
             }
         }
@@ -629,14 +680,14 @@ impl<'a> Ctx<'a> {
                             }
                             let (value, _) = payload_access(&member, payload.len(), pos);
                             out.push_str(&format!(
-                                "            lt_buf_str(&buf, {disp}({value}));\n"
+                                "            lt_buf_utf8(&buf, {disp}({value}));\n"
                             ));
                         }
                         out.push_str("            lt_buf_cstr(&buf, \")\");\n");
                     }
                     out.push_str("            break;\n");
                 }
-                out.push_str("    }\n    return lt_buf_finish(&buf);\n}\n");
+                out.push_str("    }\n    return lt_buf_finish_utf8(&buf);\n}\n");
             }
         }
         out
@@ -701,11 +752,14 @@ impl<'a> Ctx<'a> {
             || domains.num
             || domains.json
             || lt_ir::prelude_is_referenced(self.program);
+        let json_number =
+            domains.json_number || domains.json || lt_ir::prelude_is_referenced(self.program);
         let sources = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.c" } else { "" },
             if bytes { " lt_bytes.c" } else { "" },
-            if decimal { " lt_decimal.c" } else { "" }
+            if decimal { " lt_decimal.c" } else { "" },
+            if json_number { " lt_json_number.c" } else { "" }
         );
         let compile_json = if json {
             "\t$(CC) $(CFLAGS) -c lt_json.c -o lt_json.o\n"
@@ -722,20 +776,27 @@ impl<'a> Ctx<'a> {
         } else {
             ""
         };
+        let compile_json_number = if json_number {
+            "\t$(CC) $(CFLAGS) -c lt_json_number.c -o lt_json_number.o\n"
+        } else {
+            ""
+        };
         let objects = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.o" } else { "" },
             if bytes { " lt_bytes.o" } else { "" },
-            if decimal { " lt_decimal.o" } else { "" }
+            if decimal { " lt_decimal.o" } else { "" },
+            if json_number { " lt_json_number.o" } else { "" }
         );
         let clean_extra = format!(
-            "{}{}{}",
+            "{}{}{}{}",
             if json { " lt_json.o" } else { "" },
             if bytes { " lt_bytes.o" } else { "" },
-            if decimal { " lt_decimal.o" } else { "" }
+            if decimal { " lt_decimal.o" } else { "" },
+            if json_number { " lt_json_number.o" } else { "" }
         );
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}{compile_decimal}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c lt_fixed.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n\t$(CC) $(CFLAGS) -c lt_fixed.c -o lt_fixed.o\n{compile_json}{compile_bytes}{compile_decimal}{compile_json_number}\t$(AR) rcs $@ lt_runtime.o lt_gen.o lt_fixed.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o lt_fixed.o{clean_extra}\n.PHONY: all clean\n"
         )
     }
 
@@ -937,9 +998,15 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match &ty {
             Ty::Int => "int64_t".to_string(),
+            Ty::Fixed(kind) => crate::c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "lt_json_number".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),
+            Ty::Text(kind) => crate::c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),
@@ -983,7 +1050,7 @@ fn meta_signature(kind: MetaKind, ctype: &str, name: &str) -> String {
     match kind {
         MetaKind::Eq => format!("bool {name}({ctype} a, {ctype} b)"),
         MetaKind::Cmp => format!("int {name}({ctype} a, {ctype} b)"),
-        MetaKind::Disp => format!("lt_str {name}({ctype} a)"),
+        MetaKind::Disp => format!("lt_utf8 {name}({ctype} a)"),
     }
 }
 

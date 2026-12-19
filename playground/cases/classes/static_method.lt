@@ -1,5 +1,5 @@
 static_method :: package {
-  export api double :: (x: Int) -> Result<Int, NumError> {
+  export api double :: (x: I64) -> Result<I64, NumError> {
     x * 2
   }
 

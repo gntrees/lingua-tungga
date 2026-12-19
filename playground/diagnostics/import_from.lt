@@ -2,6 +2,6 @@ import_from :: package {
   user :: import from "./user"
 
   export Account :: struct {
-    owner: Str
+    owner: Utf8
   }
 }

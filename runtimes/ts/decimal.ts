@@ -262,7 +262,7 @@ export function decimalRound(
   mode: Rounding,
 ): Res<Decimal, NumError> {
   const target = scaleNumber(scale);
-  if (target === null) return decimalErr(NumError.InvalidScale);
+  if (target === null) return decimalErr(NumError.ScaleOverflow);
   const coefficient = roundScaled(d.coef, pow10(d.scale), target, mode);
   return roundedDecimal(coefficient, target);
 }
@@ -274,7 +274,7 @@ export function decimalAddRound(
   mode: Rounding,
 ): Res<Decimal, NumError> {
   const target = scaleNumber(scale);
-  if (target === null) return decimalErr(NumError.InvalidScale);
+  if (target === null) return decimalErr(NumError.ScaleOverflow);
   const baseScale = Math.max(a.scale, b.scale);
   const left = a.coef * pow10(baseScale - a.scale);
   const right = b.coef * pow10(baseScale - b.scale);
@@ -289,7 +289,7 @@ export function decimalSubRound(
   mode: Rounding,
 ): Res<Decimal, NumError> {
   const target = scaleNumber(scale);
-  if (target === null) return decimalErr(NumError.InvalidScale);
+  if (target === null) return decimalErr(NumError.ScaleOverflow);
   const baseScale = Math.max(a.scale, b.scale);
   const left = a.coef * pow10(baseScale - a.scale);
   const right = b.coef * pow10(baseScale - b.scale);
@@ -304,7 +304,7 @@ export function decimalMulRound(
   mode: Rounding,
 ): Res<Decimal, NumError> {
   const target = scaleNumber(scale);
-  if (target === null) return decimalErr(NumError.InvalidScale);
+  if (target === null) return decimalErr(NumError.ScaleOverflow);
   const coefficient = roundScaled(
     a.coef * b.coef,
     pow10(a.scale + b.scale),
@@ -321,7 +321,7 @@ export function decimalDivRound(
   mode: Rounding,
 ): Res<Decimal, NumError> {
   const target = scaleNumber(scale);
-  if (target === null) return decimalErr(NumError.InvalidScale);
+  if (target === null) return decimalErr(NumError.ScaleOverflow);
   if (b.coef === 0n) return decimalErr(NumError.DivisionByZero);
   const coefficient = roundScaled(
     a.coef * pow10(b.scale),
@@ -396,4 +396,303 @@ export function validateDecimal(value: unknown): void {
   if (!validScale(value.scale) || !fitsI128(value.coef)) {
     throw new RangeError("invalid Decimal");
   }
+}
+
+// --- Fixed-scale Decimal<S, W> helpers (coefficient only) -------------------
+
+function fixedMin(bits: number): bigint {
+  return bits === 64 ? MIN_I64 : MIN_I128;
+}
+
+function fixedMax(bits: number): bigint {
+  return bits === 64 ? MAX_I64 : MAX_I128;
+}
+
+function fixedFits(value: bigint, bits: number): boolean {
+  return value >= fixedMin(bits) && value <= fixedMax(bits);
+}
+
+function fixedOk(value: bigint, bits: number): Res<bigint, NumError> {
+  if (!fixedFits(value, bits)) return Err<bigint, NumError>(NumError.Overflow);
+  return Ok<bigint, NumError>(value);
+}
+
+function fixedErr(error: NumError): Res<bigint, NumError> {
+  return Err<bigint, NumError>(error);
+}
+
+export function decimalFixedFromInt(
+  value: bigint,
+  scale: number,
+  targetBits: number,
+): Res<bigint, NumError> {
+  const factor = pow10(scale);
+  return fixedOk(value * factor, targetBits);
+}
+
+export function decimalFixedAdd(
+  a: bigint,
+  b: bigint,
+  bits: number,
+): Res<bigint, NumError> {
+  return fixedOk(a + b, bits);
+}
+
+export function decimalFixedSub(
+  a: bigint,
+  b: bigint,
+  bits: number,
+): Res<bigint, NumError> {
+  return fixedOk(a - b, bits);
+}
+
+export function decimalFixedMul(
+  a: bigint,
+  b: bigint,
+  bits: number,
+): Res<bigint, NumError> {
+  return fixedOk(a * b, bits);
+}
+
+export function decimalFixedRem(
+  a: bigint,
+  b: bigint,
+  bits: number,
+): Res<bigint, NumError> {
+  if (b === 0n) return fixedErr(NumError.DivisionByZero);
+  const value = a % b;
+  return fixedOk(value === 0n ? 0n : value, bits);
+}
+
+export function decimalFixedNeg(a: bigint, bits: number): Res<bigint, NumError> {
+  if (a === fixedMin(bits)) return fixedErr(NumError.Overflow);
+  return Ok<bigint, NumError>(-a);
+}
+
+export function decimalFixedAbs(a: bigint, bits: number): Res<bigint, NumError> {
+  if (a === fixedMin(bits)) return fixedErr(NumError.Overflow);
+  return Ok<bigint, NumError>(a < 0n ? -a : a);
+}
+
+export function decimalFixedDiv(
+  a: bigint,
+  b: bigint,
+  scale: number,
+  bits: number,
+): Res<bigint, NumError> {
+  if (b === 0n) return fixedErr(NumError.DivisionByZero);
+  if (a === 0n) return Ok<bigint, NumError>(0n);
+  let numerator = a * pow10(scale);
+  let denominator = b;
+  if (denominator < 0n) {
+    numerator = -numerator;
+    denominator = -denominator;
+  }
+  const common = gcd(numerator, denominator);
+  numerator /= common;
+  denominator /= common;
+  let rest = denominator;
+  let twos = 0;
+  let fives = 0;
+  while (rest % 2n === 0n) {
+    rest /= 2n;
+    twos += 1;
+  }
+  while (rest % 5n === 0n) {
+    rest /= 5n;
+    fives += 1;
+  }
+  if (rest !== 1n) return fixedErr(NumError.NonTerminating);
+  if (Math.max(twos, fives) > scale) return fixedErr(NumError.ScaleOverflow);
+  if (numerator % denominator !== 0n) {
+    // Required scale is <= scale, so this must be exact.
+    return fixedErr(NumError.ScaleOverflow);
+  }
+  return fixedOk(numerator / denominator, bits);
+}
+
+function roundFraction(
+  numerator: bigint,
+  denominator: bigint,
+  mode: Rounding,
+): bigint {
+  let num = numerator;
+  let den = denominator;
+  if (den < 0n) {
+    num = -num;
+    den = -den;
+  }
+  const quotient = num / den;
+  const remainder = num % den;
+  if (remainder === 0n) return quotient;
+  const negative = num < 0n;
+  const twice = absBigInt(remainder) * 2n;
+  const away = negative ? -1n : 1n;
+  switch (mode.tag) {
+    case "Trunc":
+      return quotient;
+    case "Floor":
+      return negative ? quotient - 1n : quotient;
+    case "Ceil":
+      return negative ? quotient : quotient + 1n;
+    case "HalfUp":
+      return twice >= den ? quotient + away : quotient;
+    case "HalfEven":
+      if (twice > den) return quotient + away;
+      if (twice < den) return quotient;
+      return quotient % 2n === 0n ? quotient : quotient + away;
+    default:
+      return quotient;
+  }
+}
+
+function roundedFixed(
+  numerator: bigint,
+  denominator: bigint,
+  toScale: number,
+  bits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  const scaled = numerator * pow10(toScale);
+  const coefficient = roundFraction(scaled, denominator, mode);
+  return fixedOk(coefficient, bits);
+}
+
+export function decimalFixedRound(
+  value: bigint,
+  fromScale: number,
+  toScale: number,
+  toBits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  if (toScale >= fromScale) {
+    return fixedOk(value * pow10(toScale - fromScale), toBits);
+  }
+  const denominator = pow10(fromScale - toScale);
+  return fixedOk(roundFraction(value, denominator, mode), toBits);
+}
+
+export function decimalFixedAddRound(
+  a: bigint,
+  b: bigint,
+  s1: number,
+  s2: number,
+  toScale: number,
+  toBits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  const common = Math.max(s1, s2);
+  const left = a * pow10(common - s1);
+  const right = b * pow10(common - s2);
+  return roundedFixed(left + right, pow10(common), toScale, toBits, mode);
+}
+
+export function decimalFixedSubRound(
+  a: bigint,
+  b: bigint,
+  s1: number,
+  s2: number,
+  toScale: number,
+  toBits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  const common = Math.max(s1, s2);
+  const left = a * pow10(common - s1);
+  const right = b * pow10(common - s2);
+  return roundedFixed(left - right, pow10(common), toScale, toBits, mode);
+}
+
+export function decimalFixedMulRound(
+  a: bigint,
+  b: bigint,
+  s1: number,
+  s2: number,
+  toScale: number,
+  toBits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  return roundedFixed(a * b, pow10(s1 + s2), toScale, toBits, mode);
+}
+
+export function decimalFixedDivRound(
+  a: bigint,
+  b: bigint,
+  s1: number,
+  s2: number,
+  toScale: number,
+  toBits: number,
+  mode: Rounding,
+): Res<bigint, NumError> {
+  if (b === 0n) return fixedErr(NumError.DivisionByZero);
+  const numerator = a * pow10(s2);
+  const denominator = b * pow10(s1);
+  return roundedFixed(numerator, denominator, toScale, toBits, mode);
+}
+
+export function decimalFixedParse(
+  text: string,
+  scale: number,
+  bits: number,
+): Opt<bigint> {
+  if (typeof text !== "string") return None<bigint>();
+  const match = /^([+-]?)([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?)([0-9]+))?$/.exec(text);
+  if (match === null) return None<bigint>();
+  const negative = match[1] === "-";
+  const intPart = match[2];
+  const fracPart = match[3] ?? "";
+  let exponent = 0;
+  if (match[5] !== undefined) {
+    const digits = match[5].replace(/^0+/, "");
+    if (digits.length > 12) {
+      exponent = 1_000_000_000_000;
+    } else {
+      exponent = Number(digits || "0");
+    }
+    if (match[4] === "-") exponent = -exponent;
+  }
+  const digits = (intPart + fracPart).replace(/^0+/, "");
+  if (digits === "") return Some<bigint>(0n);
+  const shift = exponent - fracPart.length + scale;
+  let magnitude: bigint;
+  if (shift >= 0) {
+    if (shift > 40 || digits.length + shift > 40) return None<bigint>();
+    magnitude = BigInt(digits) * pow10(shift);
+  } else {
+    const drop = -shift;
+    if (drop > digits.length) return None<bigint>();
+    const kept = digits.slice(0, digits.length - drop);
+    const dropped = digits.slice(digits.length - drop);
+    if ([...dropped].some((ch) => ch !== "0")) return None<bigint>();
+    if (kept === "") return Some<bigint>(0n);
+    magnitude = BigInt(kept);
+  }
+  if (negative) magnitude = -magnitude;
+  if (!fixedFits(magnitude, bits)) return None<bigint>();
+  return Some<bigint>(magnitude);
+}
+
+export function decimalFixedDisp(value: bigint, scale: number): string {
+  const negative = value < 0n;
+  const digits = absBigInt(value).toString();
+  if (scale === 0) return negative ? `-${digits}` : digits;
+  const padded = digits.length <= scale
+    ? digits.padStart(scale + 1, "0")
+    : digits;
+  const split = padded.length - scale;
+  return `${negative ? "-" : ""}${padded.slice(0, split)}.${padded.slice(split)}`;
+}
+
+export function validateDecimalFixed(value: unknown, bits: number): void {
+  if (typeof value !== "bigint" || !fixedFits(value, bits)) {
+    throw new RangeError("invalid Decimal");
+  }
+}
+
+export function boundaryDecimal(value: any, bits: number, mode: "convert" | "trap"): bigint {
+  if (typeof value !== "bigint") throw new Error("boundary expects bigint coefficient");
+  if (mode === "trap") {
+    if (!fixedFits(value, bits)) throw new Error("Decimal coefficient out of range");
+    return value;
+  }
+  return BigInt.asIntN(bits, value);
 }

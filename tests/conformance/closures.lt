@@ -1,21 +1,21 @@
 closures :: package {
-  export snapshot :: () -> List<Int> {
-    total := 1
-    add :: (x: Int) => result.unwrap_or(x + total, 0)
+  export snapshot :: () -> List<I64> {
+    total: I64 := 1
+    add :: (x: I64) => result.unwrap_or(x + total, 0)
     total = 100
     [add(1), add(2)]
   }
 
-  export capture_immutable :: () -> Result<Int, NumError> {
-    base :: 10
-    add :: (x: Int) => x + base
+  export capture_immutable :: () -> Result<I64, NumError> {
+    base: I64 :: 10
+    add :: (x: I64) => x + base
     add(5)
   }
 
-  export nested :: () -> Result<Int, NumError> {
-    outer :: 2
-    make :: (x: Int) => {
-      inner :: (y: Int) => x + y + outer
+  export nested :: () -> Result<I64, NumError> {
+    outer: I64 :: 2
+    make :: (x: I64) => {
+      inner :: (y: I64) => x + y + outer
       inner(1)
     }
     make(3)

@@ -8,8 +8,7 @@ mod lsp;
 
 use std::collections::HashMap;
 
-use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, Ty};
-use lt_ir::lower_program;
+use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Mode};
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
@@ -539,7 +538,12 @@ fn prepare(
         names.push(name);
     }
 
-    let (ir, lower_diagnostics) = lower_program(&checked.program, &checked.types, names);
+    let (ir, lower_diagnostics) = lt_ir::lower_program_with_boundary(
+        &checked.program,
+        &checked.types,
+        names,
+        manager.manifest.api.boundary,
+    );
     if !lower_diagnostics.is_empty() {
         for (module, diagnostic) in &lower_diagnostics {
             let path = &checked.program.modules[*module].path;
@@ -884,7 +888,7 @@ fn cmd_init(args: &[String]) -> i32 {
 
 fn init_source(package: &str) -> String {
     format!(
-        "{package} :: package {{\n  export greet :: (name: Str) -> Str {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+        "{package} :: package {{\n  export greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
     )
 }
 
@@ -1107,9 +1111,20 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
     match ty {
         Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
         Ty::Int => "i".to_string(),
+        Ty::Fixed(kind) => kind.name().to_lowercase(),
         Ty::Decimal => "dec".to_string(),
+        Ty::DecimalFixed { scale, width } => {
+            format!("dfx{}_{}", scale, width.name().to_lowercase())
+        }
+        Ty::JsonNumber => "jn".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
+        Ty::Text(kind) => match kind {
+            TextType::Ascii => "asc".to_string(),
+            TextType::Utf8 => "utf8".to_string(),
+            TextType::Utf16 => "utf16".to_string(),
+            TextType::Utf32 => "utf32".to_string(),
+        },
         Ty::Bytes => "by".to_string(),
         Ty::Unit => "u".to_string(),
         Ty::List(inner) => format!("l_{}", api_c_mangle(inner, program)),
@@ -1172,15 +1187,29 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
 }
 
 fn ts_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+    matches!(
+        ty,
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
+    )
 }
 
 fn py_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+    matches!(
+        ty,
+        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::Bytes | Ty::JsonNumber
+    )
 }
 
 fn go_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+    matches!(
+        ty,
+        Ty::Int
+            | Ty::Fixed(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::JsonNumber
+            | Ty::Text(lt_hir::TextType::Ascii | lt_hir::TextType::Utf8)
+    )
 }
 
 fn ts_list_element(text: String) -> String {
@@ -1208,12 +1237,80 @@ fn api_type(
             _ => "i64",
         }
         .to_string(),
+        Ty::Fixed(kind) => match target {
+            "ts" => {
+                if kind.bits() <= 32 {
+                    "number"
+                } else {
+                    "bigint"
+                }
+            }
+            "py" => "int",
+            "go" => match kind {
+                lt_hir::FixedInt::U8 => "uint8",
+                lt_hir::FixedInt::U16 => "uint16",
+                lt_hir::FixedInt::U32 => "uint32",
+                lt_hir::FixedInt::U64 => "uint64",
+                lt_hir::FixedInt::I8 => "int8",
+                lt_hir::FixedInt::I16 => "int16",
+                lt_hir::FixedInt::I32 => "int32",
+                lt_hir::FixedInt::I64 => "int64",
+                lt_hir::FixedInt::I128 => "lt.I128",
+                lt_hir::FixedInt::U128 => "lt.U128",
+            },
+            "c" => match kind {
+                lt_hir::FixedInt::U8 => "uint8_t",
+                lt_hir::FixedInt::U16 => "uint16_t",
+                lt_hir::FixedInt::U32 => "uint32_t",
+                lt_hir::FixedInt::U64 => "uint64_t",
+                lt_hir::FixedInt::I8 => "int8_t",
+                lt_hir::FixedInt::I16 => "int16_t",
+                lt_hir::FixedInt::I32 => "int32_t",
+                lt_hir::FixedInt::I64 => "int64_t",
+                lt_hir::FixedInt::I128 => "lt_i128",
+                lt_hir::FixedInt::U128 => "lt_u128",
+            },
+            _ => match kind {
+                lt_hir::FixedInt::U8 => "u8",
+                lt_hir::FixedInt::U16 => "u16",
+                lt_hir::FixedInt::U32 => "u32",
+                lt_hir::FixedInt::U64 => "u64",
+                lt_hir::FixedInt::I8 => "i8",
+                lt_hir::FixedInt::I16 => "i16",
+                lt_hir::FixedInt::I32 => "i32",
+                lt_hir::FixedInt::I64 => "i64",
+                lt_hir::FixedInt::I128 => "i128",
+                lt_hir::FixedInt::U128 => "u128",
+            },
+        }
+        .to_string(),
         Ty::Decimal => match target {
             "ts" => "lt.Decimal",
             "py" => "_lt.Decimal",
             "go" => "lt.Decimal",
             "c" => "lt_decimal",
-            _ => "lt::Decimal",
+            _ => "lt::DecimalDynamic",
+        }
+        .to_string(),
+        Ty::DecimalFixed { scale, width } => match target {
+            "ts" => "bigint".to_string(),
+            "py" => "int".to_string(),
+            "go" => format!("lt.Decimal{}{}", scale, width.name()),
+            "c" => format!("lt_decimal_{}_{}", scale, width.name().to_lowercase()),
+            _ => {
+                let storage = match width {
+                    lt_hir::DecimalWidth::I64 => "i64",
+                    lt_hir::DecimalWidth::I128 => "i128",
+                };
+                format!("lt::Decimal<{scale}, {storage}>")
+            }
+        },
+        Ty::JsonNumber => match target {
+            "ts" => "lt.JsonNumber",
+            "py" => "_lt.JsonNumber",
+            "go" => "lt.JsonNumber",
+            "c" => "lt_json_number",
+            _ => "lt::JsonNumber",
         }
         .to_string(),
         Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),
@@ -1223,6 +1320,32 @@ fn api_type(
             "go" => "string",
             "c" => "lt_str",
             _ => "String",
+        }
+        .to_string(),
+        Ty::Text(kind) => match target {
+            "ts" => "string",
+            "py" => match kind {
+                TextType::Utf16 => "_lt.Utf16",
+                _ => "str",
+            },
+            "go" => match kind {
+                TextType::Ascii => "lt.Ascii",
+                TextType::Utf8 => "lt.Utf8",
+                TextType::Utf16 => "lt.Utf16",
+                TextType::Utf32 => "lt.Utf32",
+            },
+            "c" => match kind {
+                TextType::Ascii => "lt_ascii",
+                TextType::Utf8 => "lt_utf8",
+                TextType::Utf16 => "lt_utf16",
+                TextType::Utf32 => "lt_utf32",
+            },
+            _ => match kind {
+                TextType::Ascii => "lt::Ascii",
+                TextType::Utf8 => "lt::Utf8",
+                TextType::Utf16 => "lt::Utf16",
+                TextType::Utf32 => "lt::Utf32",
+            },
         }
         .to_string(),
         Ty::Bytes => match target {

@@ -1,6 +1,6 @@
 jsx_children :: package {
   export Element :: struct {
-    tag: Str
+    tag: Utf8
   }
 
   export render :: () -> Element {

@@ -1,21 +1,21 @@
 lambda_case :: package {
-  doubled :: (xs: List<Int>) -> List<Int> {
+  doubled :: (xs: List<I64>) -> List<I64> {
     xs.map((x) => match x * 2 {
       Ok(value) => value
       Err(_) => 0
     })
   }
 
-  long_words :: (words: List<Str>) -> List<Str> {
+  long_words :: (words: List<Utf8>) -> List<Utf8> {
     words.filter((word) => word.len() > 2)
   }
 
-  export api doubled_sum :: (a: Int, b: Int) -> Result<Int, NumError> {
-    start: Result<Int, NumError> :: Ok(0)
+  export api doubled_sum :: (a: I64, b: I64) -> Result<I64, NumError> {
+    start: Result<I64, NumError> :: Ok(0)
     doubled([a, b]).fold(start, (total, x) => total + x)
   }
 
-  export api long_word_count :: (first: Str, second: Str, third: Str) -> Int {
+  export api long_word_count :: (first: Utf8, second: Utf8, third: Utf8) -> U64 {
     long_words([first, second, third]).len()
   }
 

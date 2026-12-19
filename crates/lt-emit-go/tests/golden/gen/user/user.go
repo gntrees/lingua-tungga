@@ -12,11 +12,11 @@ func Lt_UserRoleMember(_0 int64) lt.Variant {
 }
 
 type Lt_UserUser struct {
-	Name string
+	Name lt.Utf8
 	Role lt.Variant
 }
 
-func NewLt_UserUser(name string, role lt.Variant) Lt_UserUser {
+func NewLt_UserUser(name lt.Utf8, role lt.Variant) Lt_UserUser {
 	return Lt_UserUser{
 		Name: name,
 		Role: role,
@@ -54,15 +54,15 @@ func (self Lt_UserUser) String() string {
 	return self.LtDisplay()
 }
 
-func Lt_UserLabel(u Lt_UserUser) string {
+func Lt_UserLabel(u Lt_UserUser) lt.Utf8 {
 	__match1 := u.Role
 	__matched2 := false
 	if !__matched2 && __match1.Tag == "Admin" {
-		return "admin"
+		return lt.Utf8("admin")
 	}
 	if !__matched2 && __match1.Tag == "Member" {
 		level := __match1.Values[0].(int64)
-		return "member-" + lt.Disp(level)
+		return lt.Utf8("member-" + lt.Disp(level))
 	}
 	if !__matched2 {
 		panic("unreachable")

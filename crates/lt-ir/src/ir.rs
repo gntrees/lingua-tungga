@@ -4,7 +4,10 @@
 //! its final type; resolution decisions (which struct, which function, which
 //! enum variant) are already made, so an emitter only has to render.
 
-use lt_hir::{DecimalLit, ModuleId, Ty, TypeName};
+use lt_hir::{
+    fixed_int_for, parse_endian_helper, BoundaryMode, DecimalLit, DecimalWidth, FixedInt, ModuleId,
+    TextType, Ty, TypeName,
+};
 
 #[derive(Debug, Clone)]
 pub struct IrProgram {
@@ -51,6 +54,7 @@ pub struct IrFn {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub boundary: BoundaryMode,
     pub generics: Vec<String>,
     pub params: Vec<IrParam>,
     pub ret: Ty,
@@ -155,8 +159,21 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum IrExpr {
     Int(i64),
+    /// A fixed-width integer literal as its width-bit two's-complement pattern.
+    FixedInt {
+        ty: FixedInt,
+        bits: u128,
+    },
     Decimal(DecimalLit),
-    Str(String),
+    /// A fixed-scale `Decimal<S, W>` literal; the type carries scale/width.
+    DecimalFixed {
+        value: DecimalLit,
+        ty: Ty,
+    },
+    Str {
+        value: String,
+        ty: Ty,
+    },
     Bool(bool),
     List {
         items: Vec<IrExpr>,
@@ -284,10 +301,12 @@ pub enum IrExpr {
     ToStr {
         value: Box<IrExpr>,
         ty: Ty,
+        out: Ty,
     },
     Template {
         parts: Vec<String>,
         exprs: Vec<IrExpr>,
+        ty: Ty,
     },
     Try {
         value: Box<IrExpr>,
@@ -399,6 +418,26 @@ pub enum Builtin {
     StrChars,
     StrParseInt,
     StrParseDecimal,
+    TextLen,
+    TextSlice,
+    TextGet,
+    TextChars,
+    TextIndex,
+    TextConvert {
+        from: TextType,
+        to: TextType,
+    },
+    TextToBytes {
+        from: TextType,
+        endian: Option<bool>,
+        optional: bool,
+    },
+    BytesToText {
+        to: TextType,
+        endian: Option<bool>,
+    },
+    LegacyStrToUtf8,
+    Utf8ToLegacyStr,
     IntAdd,
     IntSub,
     IntMul,
@@ -420,6 +459,109 @@ pub enum Builtin {
     DecimalSubRound,
     DecimalMulRound,
     DecimalDivRound,
+    DecimalFixedFromInt {
+        scale: u8,
+        width: DecimalWidth,
+        from: FixedInt,
+    },
+    DecimalFixedFromJsonNumber {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedAdd {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedSub {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedMul {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedDiv {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedRem {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedNeg {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedAbs {
+        scale: u8,
+        width: DecimalWidth,
+    },
+    DecimalFixedRound {
+        from_scale: u8,
+        from_width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedAddRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedSubRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedMulRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    DecimalFixedDivRound {
+        s1: u8,
+        s2: u8,
+        width: DecimalWidth,
+        to_scale: u8,
+        to_width: DecimalWidth,
+    },
+    JsonNumber,
+    FixedAdd(FixedInt),
+    FixedSub(FixedInt),
+    FixedMul(FixedInt),
+    FixedDiv(FixedInt),
+    FixedRem(FixedInt),
+    FixedNeg(FixedInt),
+    FixedBitAnd(FixedInt),
+    FixedBitOr(FixedInt),
+    FixedBitXor(FixedInt),
+    FixedBitNot(FixedInt),
+    FixedShl(FixedInt),
+    FixedShr(FixedInt),
+    FixedTo {
+        from: FixedInt,
+        to: FixedInt,
+    },
+    FixedTryTo {
+        from: FixedInt,
+        to: FixedInt,
+    },
+    BytesGetEndian {
+        bits: u16,
+        signed: bool,
+        little: bool,
+    },
+    BytesPutEndian {
+        bits: u16,
+        signed: bool,
+        little: bool,
+    },
     BytesFromStr,
     BytesToStr,
     BytesLen,
@@ -487,6 +629,152 @@ pub enum Builtin {
 impl Builtin {
     pub fn from_method(receiver: &Ty, method: &str) -> Option<Builtin> {
         use Builtin::*;
+        if let Ty::Fixed(from) = receiver {
+            if let Some(rest) = method.strip_prefix("try_to_") {
+                if let Some(to) = FixedInt::from_name(rest) {
+                    return Some(FixedTryTo { from: *from, to });
+                }
+            }
+            if let Some(rest) = method.strip_prefix("to_") {
+                if let Some(to) = FixedInt::from_name(rest) {
+                    return Some(FixedTo { from: *from, to });
+                }
+            }
+        }
+        if matches!(receiver, Ty::Bytes) {
+            if let Some((is_get, bits, signed, little)) = parse_endian_helper(method) {
+                if fixed_int_for(bits, signed).is_some() {
+                    return Some(if is_get {
+                        BytesGetEndian {
+                            bits,
+                            signed,
+                            little,
+                        }
+                    } else {
+                        BytesPutEndian {
+                            bits,
+                            signed,
+                            little,
+                        }
+                    });
+                }
+            }
+        }
+        if let Ty::Text(kind) = receiver {
+            if let Some(rest) = method.strip_prefix("to_") {
+                if let Some(target) = match rest {
+                    "ascii" => Some(TextType::Ascii),
+                    "utf8" => Some(TextType::Utf8),
+                    "utf16" => Some(TextType::Utf16),
+                    "utf32" => Some(TextType::Utf32),
+                    _ => None,
+                } {
+                    return Some(TextConvert {
+                        from: *kind,
+                        to: target,
+                    });
+                }
+                match rest {
+                    "bytes" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: None,
+                            optional: true,
+                        })
+                    }
+                    "bytes_le" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: Some(true),
+                            optional: true,
+                        })
+                    }
+                    "bytes_be" => {
+                        return Some(TextToBytes {
+                            from: *kind,
+                            endian: Some(false),
+                            optional: true,
+                        })
+                    }
+                    _ => {}
+                }
+            }
+            if *kind == TextType::Utf8 {
+                let mapped = match method {
+                    "len" => Some(StrLen),
+                    "trim" => Some(StrTrim),
+                    "trim_indent" => Some(StrTrimIndent),
+                    "lower" => Some(StrLower),
+                    "upper" => Some(StrUpper),
+                    "split" => Some(StrSplit),
+                    "starts_with" => Some(StrStartsWith),
+                    "ends_with" => Some(StrEndsWith),
+                    "contains" => Some(StrContains),
+                    "replace" => Some(StrReplace),
+                    "slice" => Some(StrSlice),
+                    "chars" => Some(StrChars),
+                    "parse_int" => Some(StrParseInt),
+                    "parse_decimal" => Some(StrParseDecimal),
+                    "get" => Some(TextGet),
+                    _ => None,
+                };
+                if mapped.is_some() {
+                    return mapped;
+                }
+            } else {
+                let mapped = match method {
+                    "len" => Some(TextLen),
+                    "slice" => Some(TextSlice),
+                    "get" => Some(TextGet),
+                    "chars" => Some(TextChars),
+                    _ => None,
+                };
+                if mapped.is_some() {
+                    return mapped;
+                }
+            }
+        }
+        if matches!(receiver, Ty::Bytes) {
+            match method {
+                "to_utf8" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf8,
+                        endian: None,
+                    })
+                }
+                "to_ascii" => {
+                    return Some(BytesToText {
+                        to: TextType::Ascii,
+                        endian: None,
+                    })
+                }
+                "to_utf16_le" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf16,
+                        endian: Some(true),
+                    })
+                }
+                "to_utf16_be" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf16,
+                        endian: Some(false),
+                    })
+                }
+                "to_utf32_le" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf32,
+                        endian: Some(true),
+                    })
+                }
+                "to_utf32_be" => {
+                    return Some(BytesToText {
+                        to: TextType::Utf32,
+                        endian: Some(false),
+                    })
+                }
+                _ => {}
+            }
+        }
         Some(match (receiver, method) {
             (Ty::Str, "len") => StrLen,
             (Ty::Str, "trim") => StrTrim,

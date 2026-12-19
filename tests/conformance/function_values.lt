@@ -3,7 +3,7 @@ function_values :: package {
   function_values_extra { bump } :: import
 
   export Flag :: enum {
-    On(Str)
+    On(Utf8)
     Off
   }
 
@@ -11,19 +11,19 @@ function_values :: package {
     f(x)
   }
 
-  export inc :: (v: Int) -> Result<Int, NumError> {
+  export inc :: (v: I64) -> Result<I64, NumError> {
     v + 1
   }
 
-  hidden :: (v: Int) -> Result<Int, NumError> {
+  hidden :: (v: I64) -> Result<I64, NumError> {
     v + 5
   }
 
-  export label :: (v: Int) -> Str {
+  export label :: (v: I64) -> Utf8 {
     `fn ${v}`
   }
 
-  export guarded :: (t: Flag) -> Str {
+  export guarded :: (t: Flag) -> Utf8 {
     match t {
       Flag.On(label) if label == "x" => label
       Flag.On(other) => other

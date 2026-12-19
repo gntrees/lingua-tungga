@@ -3,3 +3,4 @@
 // the library instead of the runtime module.
 export type { Opt, Res } from "../_lingua_rt/index";
 export { Some, None } from "../_lingua_rt/index";
+export { Ok, Err } from "../_lingua_rt/index";

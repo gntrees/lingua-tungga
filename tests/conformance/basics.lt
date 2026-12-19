@@ -1,9 +1,9 @@
 basics :: package {
-  export max_int :: () -> Int {
+  export max_int :: () -> I64 {
     9223372036854775807
   }
 
-  export min_int :: () -> Int {
+  export min_int :: () -> I64 {
     -9223372036854775808
   }
 

@@ -1,7 +1,7 @@
 aliases :: package {
   cash { P :: Price, format :: label } :: import money
 
-  export api tag :: (amount: Int) -> Str {
+  export api tag :: (amount: I64) -> Utf8 {
     price: P :: cash.Price(amount: amount)
     format(price)
   }

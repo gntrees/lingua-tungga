@@ -212,6 +212,17 @@ def disp_desc(value: Any, desc: Any) -> str:
         if value.tag == "ok":
             return f"Ok({disp_desc(value.values[0], desc[1])})"
         return f"Err({disp_desc(value.values[0], desc[2])})"
+    if kind == "decimal_fixed":
+        scale = desc[1]
+        if scale == 0:
+            return str(value)
+        sign = "-" if value < 0 else ""
+        digits = str(abs(value))
+        if len(digits) <= scale:
+            digits = "0" * (scale - len(digits) + 1) + digits
+        return f"{sign}{digits[:-scale]}.{digits[-scale:]}"
+    if kind == "json_number":
+        return str(value)
     return disp(value)
 
 
@@ -280,6 +291,31 @@ def _copy_desc(value: Any, desc: Any) -> Any:
         )
     if kind == "named":
         return _copy_any(value) if desc[1] else value
+    if kind == "named_struct":
+        copied = type(value)(
+            **{
+                field.name: _copy_desc(getattr(value, field.name), field_desc)
+                for field, field_desc in zip(fields(value), desc[1])
+            }
+        )
+        if hasattr(value, "_lt_descs"):
+            object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+        return copied
+    if kind == "named_enum":
+        for tag, payload_descs in desc[1]:
+            if value.tag == tag:
+                copied = type(value)(
+                    value.tag,
+                    tuple(
+                        _copy_desc(item, item_desc)
+                        for item, item_desc in zip(value.values, payload_descs)
+                    ),
+                    value.order,
+                )
+                if hasattr(value, "_lt_descs"):
+                    object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+                return copied
+        return value
     return value
 
 

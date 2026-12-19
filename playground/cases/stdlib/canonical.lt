@@ -1,15 +1,15 @@
 stdlib_canonical_case :: package {
-  export api summarize :: (xs: List<Int>, label: Str) -> Str {
+  export api summarize :: (xs: List<I64>, label: Utf8) -> Utf8 {
     mapped :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
-    text_len :: str.len(label)
-    empty_map: Map<Str, Int> :: map.empty()
+    text_len :: utf8.len(label).to_I64()
+    empty_map: Map<Utf8, I64> :: map.empty()
     lookup_map :: map.insert(empty_map, label, text_len)
-    ordered: Dict<Int> :: ["n": list.len(mapped)]
+    ordered: Dict<I64> :: ["n": list.len(mapped).to_I64()]
     item_count :: set.len(set.insert(set.empty(), 4))
     maybe :: option.map(Some(text_len), (x) => result.unwrap_or(x * 2, 0))
-    ok: Result<Int, Str> :: Ok(3)
+    ok: Result<I64, Utf8> :: Ok(3)
     mapped_result :: result.unwrap_or(result.map(ok, (x) => result.unwrap_or(x + 1, 0)), 0)
-    fixed: Int[2] :: [4, 5]
+    fixed: I64[2] :: [4, 5]
     last :: option.unwrap_or(array.get(fixed, 1), 0)
     joined :: list.join(list.map(mapped, (x) => display.to_string(x)), ",")
     stored :: option.unwrap_or(map.get(lookup_map, label), 0)
@@ -23,7 +23,7 @@ stdlib_canonical_case :: package {
   }
 
   receiver_sugar_lowers_to_the_same_builtins :: test {
-    expect.eq(str.len("😀"), 1)
+    expect.eq(utf8.len("😀"), 1)
     expect.eq(list.len([1, 2, 3]), 3)
     expect.eq(option.is_some(Some(1)), true)
     expect.eq(display.to_string(7), "7")

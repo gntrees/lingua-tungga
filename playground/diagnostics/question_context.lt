@@ -1,5 +1,5 @@
 question_context :: package {
-  export f :: (value: Option<Int>) -> Result<Int, Str> {
+  export f :: (value: Option<I64>) -> Result<I64, Utf8> {
     value?
   }
 }

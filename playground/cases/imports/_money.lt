@@ -1,9 +1,9 @@
 money :: package {
   export api Price :: struct {
-    amount: Int
+    amount: I64
   }
 
-  export api label :: (price: Price) -> Str {
+  export api label :: (price: Price) -> Utf8 {
     `Rp${price.amount}`
   }
 }

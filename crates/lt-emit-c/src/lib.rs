@@ -14,20 +14,24 @@ mod meta;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::emit::Tail;
 
 pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
 pub const RUNTIME_CORE_H: &str = include_str!("../../../runtimes/c/core.h");
-pub const RUNTIME_INT_H: &str = include_str!("../../../runtimes/c/int.h");
-pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
 pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
+pub const RUNTIME_FIXED_H: &str = include_str!("../../../runtimes/c/fixed.h");
+pub const RUNTIME_FIXED_C: &str = include_str!("../../../runtimes/c/fixed.c");
+pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
+pub const RUNTIME_UTF8_H: &str = include_str!("../../../runtimes/c/utf8.h");
 pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
 pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
 pub const RUNTIME_DECIMAL_H: &str = include_str!("../../../runtimes/c/decimal.h");
 pub const RUNTIME_DECIMAL_C: &str = include_str!("../../../runtimes/c/decimal.c");
+pub const RUNTIME_JSON_NUMBER_H: &str = include_str!("../../../runtimes/c/json_number.h");
+pub const RUNTIME_JSON_NUMBER_C: &str = include_str!("../../../runtimes/c/json_number.c");
 pub const RUNTIME_DISPLAY_H: &str = include_str!("../../../runtimes/c/display.h");
 pub const RUNTIME_MAP_H: &str = include_str!("../../../runtimes/c/map.h");
 pub const RUNTIME_DICT_H: &str = include_str!("../../../runtimes/c/dict.h");
@@ -171,6 +175,43 @@ pub(crate) fn int_literal(value: i64) -> String {
     } else {
         format!("INT64_C({value})")
     }
+}
+
+pub(crate) fn c_fixed_type(kind: FixedInt) -> &'static str {
+    match kind {
+        FixedInt::U8 => "uint8_t",
+        FixedInt::U16 => "uint16_t",
+        FixedInt::U32 => "uint32_t",
+        FixedInt::U64 => "uint64_t",
+        FixedInt::I8 => "int8_t",
+        FixedInt::I16 => "int16_t",
+        FixedInt::I32 => "int32_t",
+        FixedInt::I64 => "int64_t",
+        FixedInt::I128 => "lt_i128",
+        FixedInt::U128 => "lt_u128",
+    }
+}
+
+pub(crate) fn c_text_type(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "lt_ascii",
+        TextType::Utf8 => "lt_utf8",
+        TextType::Utf16 => "lt_utf16",
+        TextType::Utf32 => "lt_utf32",
+    }
+}
+
+pub(crate) fn c_text_name(kind: TextType) -> &'static str {
+    match kind {
+        TextType::Ascii => "ascii",
+        TextType::Utf8 => "utf8",
+        TextType::Utf16 => "utf16",
+        TextType::Utf32 => "utf32",
+    }
+}
+
+pub(crate) fn c_fixed_name(kind: FixedInt) -> String {
+    kind.name().to_lowercase()
 }
 
 pub(crate) fn test_function(index: usize, title: &str) -> String {
@@ -401,9 +442,15 @@ impl<'a> Ctx<'a> {
         match &ty {
             Ty::Handle(_) => "void *".to_string(),
             Ty::Int => "int64_t".to_string(),
+            Ty::Fixed(kind) => c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "lt_json_number".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
+            Ty::Text(kind) => c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
             Ty::List(_) => "lt_list".to_string(),
@@ -520,9 +567,21 @@ impl<'a> Ctx<'a> {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
+            Ty::Fixed(kind) => c_fixed_name(*kind),
             Ty::Decimal => "dec".to_string(),
+            Ty::DecimalFixed { scale, width } => {
+                format!("dfx{}_{}", scale, width.name().to_lowercase())
+            }
+            Ty::JsonNumber => "jn".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
+            Ty::Text(kind) => match kind {
+                TextType::Ascii => "asc",
+                TextType::Utf8 => "utf8",
+                TextType::Utf16 => "utf16",
+                TextType::Utf32 => "utf32",
+            }
+            .to_string(),
             Ty::Bytes => "by".to_string(),
             Ty::Unit => "u".to_string(),
             Ty::List(inner) => format!("l_{}", self.mangle(inner)),
@@ -820,15 +879,17 @@ impl<'a> Ctx<'a> {
     pub(crate) fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
+            IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
-            IrExpr::Str(_) => Ty::Str,
+            IrExpr::DecimalFixed { ty, .. } => ty.clone(),
+            IrExpr::Str { ty, .. } => ty.clone(),
             IrExpr::Bool(_) => Ty::Bool,
             IrExpr::Var(name) => self.var_ty(name).unwrap_or(Ty::Error),
             IrExpr::Lambda { params, ret, .. } => Ty::Fn(
                 params.iter().map(|p| self.resolve(&p.ty)).collect(),
                 Box::new(self.resolve(ret)),
             ),
-            IrExpr::Template { .. } => Ty::Str,
+            IrExpr::Template { ty, .. } => ty.clone(),
             IrExpr::Expect { .. } | IrExpr::Print { .. } => Ty::Unit,
             other => expr_ty_field(other),
         }
@@ -841,7 +902,9 @@ impl<'a> Ctx<'a> {
 
 pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
-        IrExpr::ToStr { .. } => Ty::Str,
+        IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
+        IrExpr::DecimalFixed { ty, .. } => ty.clone(),
+        IrExpr::ToStr { out, .. } => out.clone(),
         IrExpr::List { ty, .. }
         | IrExpr::DictLit { ty, .. }
         | IrExpr::OrdCmp { ty, .. }
@@ -895,6 +958,8 @@ impl<'a> Ctx<'a> {
             || domains.num
             || domains.json
             || lt_ir::prelude_is_referenced(self.program);
+        let has_json_number =
+            domains.json_number || domains.json || lt_ir::prelude_is_referenced(self.program);
         let mut runtime_header = RUNTIME_H.to_string();
         let mut extra_includes = String::new();
         if has_bytes {
@@ -902,6 +967,9 @@ impl<'a> Ctx<'a> {
         }
         if has_decimal {
             extra_includes.push_str("#include \"lt_decimal.h\"\n");
+        }
+        if has_json_number {
+            extra_includes.push_str("#include \"lt_json_number.h\"\n");
         }
         if !extra_includes.is_empty() {
             if let Some(index) = runtime_header.rfind("#endif") {
@@ -918,8 +986,16 @@ impl<'a> Ctx<'a> {
                 contents: RUNTIME_CORE_H.to_string(),
             },
             EmittedFile {
-                path: PathBuf::from("lt_int.h"),
-                contents: RUNTIME_INT_H.to_string(),
+                path: PathBuf::from("lt_fixed.h"),
+                contents: RUNTIME_FIXED_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_fixed.c"),
+                contents: RUNTIME_FIXED_C.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_decimal.h"),
+                contents: RUNTIME_DECIMAL_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_list.h"),
@@ -928,6 +1004,10 @@ impl<'a> Ctx<'a> {
             EmittedFile {
                 path: PathBuf::from("lt_str.h"),
                 contents: RUNTIME_STR_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_utf8.h"),
+                contents: RUNTIME_UTF8_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_display.h"),
@@ -981,12 +1061,18 @@ impl<'a> Ctx<'a> {
         }
         if has_decimal {
             files.push(EmittedFile {
-                path: PathBuf::from("lt_decimal.h"),
-                contents: RUNTIME_DECIMAL_H.to_string(),
-            });
-            files.push(EmittedFile {
                 path: PathBuf::from("lt_decimal.c"),
                 contents: RUNTIME_DECIMAL_C.to_string(),
+            });
+        }
+        if has_json_number {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.h"),
+                contents: RUNTIME_JSON_NUMBER_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.c"),
+                contents: RUNTIME_JSON_NUMBER_C.to_string(),
             });
         }
         for module in &self.program.modules {

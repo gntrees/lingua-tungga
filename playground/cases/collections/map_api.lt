@@ -1,64 +1,64 @@
 map_api :: package {
   make :: (
-    first_key: Str,
-    first_value: Int,
-    second_key: Str,
-    second_value: Int,
-  ) -> Map<Str, Int> {
-    empty: Map<Str, Int> :: map.empty()
+    first_key: Utf8,
+    first_value: I64,
+    second_key: Utf8,
+    second_value: I64,
+  ) -> Map<Utf8, I64> {
+    empty: Map<Utf8, I64> :: map.empty()
     empty.insert(second_key, second_value).insert(first_key, first_value)
   }
 
-  keys :: (m: Map<Str, Int>) -> List<Str> {
+  keys :: (m: Map<Utf8, I64>) -> List<Utf8> {
     m.keys()
   }
 
-  values :: (m: Map<Str, Int>) -> List<Int> {
+  values :: (m: Map<Utf8, I64>) -> List<I64> {
     m.values()
   }
 
-  entries_text :: (m: Map<Str, Int>) -> List<Str> {
+  entries_text :: (m: Map<Utf8, I64>) -> List<Utf8> {
     m.entries().map((pair) => `${pair.first}=${pair.second}`)
   }
 
-  has_key :: (m: Map<Str, Int>, key: Str) -> Bool {
+  has_key :: (m: Map<Utf8, I64>, key: Utf8) -> Bool {
     m.contains_key(key)
   }
 
-  without :: (m: Map<Str, Int>, key: Str) -> Map<Str, Int> {
+  without :: (m: Map<Utf8, I64>, key: Utf8) -> Map<Utf8, I64> {
     m.remove(key)
   }
 
-  length :: (m: Map<Str, Int>) -> Int {
+  length :: (m: Map<Utf8, I64>) -> U64 {
     m.len()
   }
 
-  sample :: () -> Map<Str, Int> {
+  sample :: () -> Map<Utf8, I64> {
     make("b", 2, "a", 1)
   }
 
-  export api entry_count :: () -> Int {
+  export api entry_count :: () -> U64 {
     length(sample())
   }
 
-  export api ordered_keys :: () -> Str {
+  export api ordered_keys :: () -> Utf8 {
     keys(sample()).join(",")
   }
 
-  export api value_sum :: () -> Result<Int, NumError> {
-    start: Result<Int, NumError> :: Ok(0)
+  export api value_sum :: () -> Result<I64, NumError> {
+    start: Result<I64, NumError> :: Ok(0)
     values(sample()).fold(start, (total, x) => total + x)
   }
 
-  export api entries :: () -> Str {
+  export api entries :: () -> Utf8 {
     entries_text(sample()).join(",")
   }
 
-  export api has :: (key: Str) -> Bool {
+  export api has :: (key: Utf8) -> Bool {
     has_key(sample(), key)
   }
 
-  export api remaining :: (key: Str) -> Int {
+  export api remaining :: (key: Utf8) -> U64 {
     length(without(sample(), key))
   }
 

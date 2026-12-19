@@ -8,5 +8,5 @@ import (
 )
 
 func TestLabelOfAdmin(t *testing.T) {
-	lt.ExpectEqual(Lt_UserLabel(NewLt_UserUser("a", Lt_UserRoleAdmin)), "admin")
+	lt.ExpectEqual(Lt_UserLabel(NewLt_UserUser(lt.Utf8("a"), Lt_UserRoleAdmin)), lt.Utf8("admin"))
 }

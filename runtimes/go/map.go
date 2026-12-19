@@ -8,7 +8,7 @@ import (
 
 // --- Native Map<K,V>: map[K]V with sorted helpers ---------------------------
 
-func MapLen[K comparable, V any](value map[K]V) int64 { return int64(len(value)) }
+func MapLen[K comparable, V any](value map[K]V) uint64 { return uint64(len(value)) }
 
 func MapGet[K comparable, V any](value map[K]V, key K) Variant {
 	if item, ok := value[key]; ok {
@@ -124,7 +124,7 @@ func mapOf[K any, V any](entries []Entry[K, V]) Map[K, V] {
 	return Map[K, V]{Entries: unique}
 }
 
-func (m Map[K, V]) Len() int64 { return int64(len(m.Entries)) }
+func (m Map[K, V]) Len() uint64 { return uint64(len(m.Entries)) }
 
 func (m Map[K, V]) slot(key K) int {
 	low, high := 0, len(m.Entries)-1

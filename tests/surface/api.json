@@ -6,11 +6,11 @@
           "fields": [
             {
               "name": "title",
-              "type": "Str"
+              "type": "Utf8"
             },
             {
               "name": "pages",
-              "type": "Int"
+              "type": "I64"
             }
           ],
           "kind": "struct",
@@ -20,7 +20,7 @@
           "fields": [
             {
               "name": "cells",
-              "type": "Int[2]"
+              "type": "I64[2]"
             }
           ],
           "kind": "struct",
@@ -30,15 +30,15 @@
           "fields": [
             {
               "name": "tag",
-              "type": "Int"
+              "type": "I64"
             },
             {
               "name": "run",
-              "type": "(Int, Int) -> Int"
+              "type": "(I64, I64) -> I64"
             },
             {
               "name": "maybe",
-              "type": "Option<(Int) -> Int>"
+              "type": "Option<(I64) -> I64>"
             }
           ],
           "kind": "struct",
@@ -55,7 +55,7 @@
             {
               "name": "Reference",
               "payload": [
-                "Int"
+                "I64"
               ]
             }
           ]
@@ -70,10 +70,10 @@
             },
             {
               "name": "x",
-              "type": "Int"
+              "type": "I64"
             }
           ],
-          "ret": "Int"
+          "ret": "I64"
         },
         {
           "kind": "fn",
@@ -81,11 +81,11 @@
           "params": [
             {
               "name": "tag",
-              "type": "Int"
+              "type": "I64"
             },
             {
               "name": "f",
-              "type": "(Int, Int) -> Int"
+              "type": "(I64, I64) -> I64"
             }
           ],
           "ret": "Handler"
@@ -96,14 +96,14 @@
           "params": [
             {
               "name": "f",
-              "type": "(Int) -> Int"
+              "type": "(I64) -> I64"
             },
             {
               "name": "x",
-              "type": "Int"
+              "type": "I64"
             }
           ],
-          "ret": "Int"
+          "ret": "I64"
         },
         {
           "kind": "fn",
@@ -111,7 +111,7 @@
           "params": [
             {
               "name": "s",
-              "type": "Str"
+              "type": "Utf8"
             }
           ],
           "ret": "Option<Book>"
@@ -125,7 +125,7 @@
               "type": "Grid"
             }
           ],
-          "ret": "Option<Int>"
+          "ret": "Option<I64>"
         },
         {
           "kind": "fn",
@@ -147,7 +147,7 @@
               "type": "Genre"
             }
           ],
-          "ret": "Int"
+          "ret": "I64"
         }
       ],
       "name": "shop"

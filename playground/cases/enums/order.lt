@@ -9,7 +9,7 @@ order :: package {
     [Grade.High, Grade.Low, Grade.Mid].sort()
   }
 
-  export api sorted_text :: () -> Str {
+  export api sorted_text :: () -> Utf8 {
     sorted().map((grade) => `${grade}`).join(",")
   }
 

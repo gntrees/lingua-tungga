@@ -1,5 +1,5 @@
 json_pretty :: package {
-  export pretty :: (text: Str, indent: Int) -> Str {
+  export pretty :: (text: Utf8, indent: U64) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.pretty(value, indent)
       Err(message) => message

@@ -1,0 +1,298 @@
+//! Phase 2 text types: per-target mappings, emitted boundary validation, and
+//! C length-prefixed runtime helpers.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_lt")
+}
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let unique = format!(
+        "lt-text-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    );
+    let dir = std::env::temp_dir().join(unique);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+const SOURCE: &str = r#"text_boundary :: package {
+  export api Holder :: struct {
+    a: Ascii
+    b: Utf8
+    c: Utf16
+    d: Utf32
+    e: Bytes
+  }
+
+  export api echo_ascii :: (a: Ascii) -> Ascii { a }
+  export api echo_utf8 :: (u: Utf8) -> Utf8 { u }
+  export api echo_utf16 :: (u: Utf16) -> Utf16 { u }
+  export api echo_utf32 :: (p: Utf32) -> Utf32 { p }
+  export api conv_utf8_utf16 :: (u: Utf8) -> Option<Utf16> { u.to_utf16() }
+  export api holder_echo :: (h: Holder) -> Holder { h }
+}
+"#;
+
+fn manifest(entry: &Path, target: Option<&str>) -> serde_json::Value {
+    let mut command = Command::new(bin());
+    command.arg("api");
+    if let Some(target) = target {
+        command.args(["--target", target]);
+    }
+    let output = command.arg(entry).output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
+fn build(target: &str, entry: &Path, out: &Path) {
+    let status = Command::new(bin())
+        .args(["build", "-t", target])
+        .arg(entry)
+        .arg("--out")
+        .arg(out)
+        .status()
+        .unwrap();
+    assert!(status.success(), "build failed for {target}");
+}
+
+fn emitted(out: &Path, relative: &str) -> String {
+    std::fs::read_to_string(out.join(relative)).unwrap()
+}
+
+#[test]
+fn manifest_maps_text_types_per_target() {
+    let dir = temp_dir("manifest");
+    let entry = dir.join("boundary.lt");
+    std::fs::write(&entry, SOURCE).unwrap();
+
+    let canonical = manifest(&entry, None);
+    let items = canonical["packages"][0]["items"].as_array().unwrap();
+    let holder = items
+        .iter()
+        .find(|item| {
+            item["name"]
+                .as_str()
+                .is_some_and(|name| name == "Holder" || name.ends_with("_Holder"))
+        })
+        .unwrap();
+    let fields: Vec<&str> = holder["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|field| field["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(fields, vec!["Ascii", "Utf8", "Utf16", "Utf32", "Bytes"]);
+
+    let expectations = [
+        (
+            "ts",
+            ["string", "string", "string", "string", "Uint8Array"],
+            "echoUtf8",
+            "convUtf8Utf16",
+            "lt.Opt<string>",
+        ),
+        (
+            "py",
+            ["str", "str", "_lt.Utf16", "str", "bytes"],
+            "echo_utf8",
+            "conv_utf8_utf16",
+            "_lt.Opt[_lt.Utf16]",
+        ),
+        (
+            "go",
+            ["lt.Ascii", "lt.Utf8", "lt.Utf16", "lt.Utf32", "[]byte"],
+            "EchoUtf8",
+            "ConvUtf8Utf16",
+            "lt.Variant",
+        ),
+        (
+            "c",
+            ["lt_ascii", "lt_utf8", "lt_utf16", "lt_utf32", "lt_bytes"],
+            "text_boundary_echo_utf8",
+            "text_boundary_conv_utf8_utf16",
+            "Lt_o_utf16",
+        ),
+        (
+            "rs",
+            ["lt::Ascii", "lt::Utf8", "lt::Utf16", "lt::Utf32", "Vec<u8>"],
+            "echo_utf8",
+            "conv_utf8_utf16",
+            "Option<lt::Utf16>",
+        ),
+    ];
+    for (target, field_tys, echo_name, conv_name, conv_ret) in expectations {
+        let value = manifest(&entry, Some(target));
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let holder = items
+            .iter()
+            .find(|item| {
+                item["name"]
+                    .as_str()
+                    .is_some_and(|name| name == "Holder" || name.ends_with("_Holder"))
+            })
+            .unwrap();
+        let got: Vec<&str> = holder["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(got, field_tys, "{target}");
+        let echo = items.iter().find(|item| item["name"] == echo_name).unwrap();
+        assert_eq!(echo["params"][0]["type"], field_tys[1], "{target}");
+        assert_eq!(echo["ret"], field_tys[1], "{target}");
+        let conv = items.iter().find(|item| item["name"] == conv_name).unwrap();
+        assert_eq!(conv["ret"], conv_ret, "{target}");
+    }
+}
+
+#[test]
+fn emitters_validate_text_boundaries_and_c_helpers_run() {
+    let dir = temp_dir("emit");
+    let entry = dir.join("boundary.lt");
+    std::fs::write(&entry, SOURCE).unwrap();
+
+    let out = dir.join("out");
+
+    build("ts", &entry, &out);
+    let ts = emitted(&out, "ts/src/text_boundary.ts");
+    assert!(
+        ts.contains("a = lt.boundaryText(\"ascii\", a, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("u = lt.boundaryText(\"utf8\", u, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("u = lt.boundaryText(\"utf16\", u, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("p = lt.boundaryText(\"utf32\", p, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("export function echoUtf16(u: string): string"),
+        "{ts}"
+    );
+    assert!(out.join("ts/_lingua_rt/utf8.ts").is_file());
+
+    build("py", &entry, &out);
+    let py = emitted(&out, "py/gen/text_boundary.py");
+    assert!(
+        py.contains("a = _lt.boundary_text(\"ascii\", a, \"convert\")"),
+        "{py}"
+    );
+    assert!(
+        py.contains("u = _lt.boundary_text(\"utf8\", u, \"convert\")"),
+        "{py}"
+    );
+    assert!(
+        py.contains("def echo_utf16(u: _lt.Utf16) -> _lt.Utf16:"),
+        "{py}"
+    );
+    assert!(out.join("py/lt_runtime/utf8.py").is_file());
+
+    build("go", &entry, &out);
+    let go = emitted(&out, "go/gen/text_boundary/text_boundary.go");
+    assert!(go.contains("func EchoAscii(a lt.Ascii) lt.Ascii"), "{go}");
+    assert!(go.contains("lt.Boundary(a, \"convert\")"), "{go}");
+    assert!(go.contains("func EchoUtf16(u lt.Utf16) lt.Utf16"), "{go}");
+    assert!(go.contains("lt.Boundary(u, \"convert\")"), "{go}");
+    assert!(go.contains("func EchoUtf32(p lt.Utf32) lt.Utf32"), "{go}");
+    assert!(out.join("go/lt/utf8.go").is_file());
+
+    build("rs", &entry, &out);
+    let rs = emitted(&out, "rs/src/lib.rs");
+    assert!(rs.contains("pub struct Ascii(pub String);"), "{rs}");
+    assert!(rs.contains("pub struct Utf16(pub Vec<u16>);"), "{rs}");
+    assert!(
+        rs.contains("pub fn echo_utf16(u: crate::lt::Utf16) -> crate::lt::Utf16"),
+        "{rs}"
+    );
+    assert!(rs.contains("crate::lt::LtBoundary::lt_boundary(u)"), "{rs}");
+
+    build("c", &entry, &out);
+    let header = emitted(&out, "c/lt_api.h");
+    assert!(header.contains("lt_ascii a;"), "{header}");
+    assert!(header.contains("lt_utf16 c;"), "{header}");
+    assert!(header.contains("lt_utf32 d;"), "{header}");
+    assert!(
+        header.contains("lt_utf8 text_boundary_echo_utf8(lt_utf8 l_u);"),
+        "{header}"
+    );
+    let gen = emitted(&out, "c/lt_gen.c");
+    assert!(gen.contains("l_a = lt_ascii_boundary(l_a);"), "{gen}");
+    assert!(gen.contains("l_u = lt_utf8_boundary(l_u);"), "{gen}");
+    assert!(gen.contains("l_p = lt_utf32_boundary(l_p);"), "{gen}");
+    let utf8_header = emitted(&out, "c/lt_utf8.h");
+    assert!(
+        utf8_header.contains("utf8_to_cstr(lt_utf8 value);"),
+        "{utf8_header}"
+    );
+    assert!(
+        utf8_header.contains("lt_utf8 utf8_from_cstr(const char *value);"),
+        "{utf8_header}"
+    );
+
+    let c_dir = out.join("c");
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+#include <string.h>
+int main(void) {
+    lt_utf8 u = utf8_from_cstr("ok");
+    assert(u.len == 2 && strcmp(utf8_to_cstr(u), "ok") == 0);
+    lt_utf8 nul = lt_utf8_lit("a\0b", 3);
+    lt_utf8 echoed = text_boundary_echo_utf8(nul);
+    assert(echoed.len == 3 && echoed.data[1] == 0);
+    const uint8_t bad_utf8[1] = { 0xff };
+    lt_utf8 fixed = text_boundary_echo_utf8((lt_utf8){ bad_utf8, 1 });
+    assert(fixed.len == 3 && fixed.data[0] == 0xef && fixed.data[1] == 0xbf && fixed.data[2] == 0xbd);
+    uint16_t units[1] = { 0xD800 };
+    text_boundary_echo_utf16((lt_utf16){ units, 1 });
+    lt_utf32 pts = { (const uint32_t[]){ 0xD800 }, 1 };
+    lt_utf32 pfixed = text_boundary_echo_utf32(pts);
+    assert(pfixed.len == 1 && pfixed.data[0] == 0xFFFD);
+    const uint8_t bad_ascii[2] = { 0x80, 'A' };
+    lt_ascii mapped = text_boundary_echo_ascii((lt_ascii){ bad_ascii, 2 });
+    assert(mapped.len == 2 && mapped.data[0] == '?' && mapped.data[1] == 'A');
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&c_dir)
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.unwrap().path();
+            (path.extension().and_then(|ext| ext.to_str()) == Some("c")).then_some(path)
+        })
+        .collect();
+    sources.sort();
+    let binary = dir.join("consumer");
+    let mut command = Command::new("cc");
+    command.args(["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-I"]);
+    command.arg(&c_dir);
+    for source in &sources {
+        command.arg(source);
+    }
+    let status = command
+        .arg(&consumer)
+        .args(["-lm", "-o"])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(status.success(), "C boundary consumer compile failed");
+    assert!(Command::new(&binary).status().unwrap().success());
+}

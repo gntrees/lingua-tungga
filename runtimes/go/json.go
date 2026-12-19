@@ -15,8 +15,8 @@ type ValueFactory struct {
 	Null    Variant
 	Bool    func(bool) Variant
 	Int     func(int64) Variant
-	Decimal func(Decimal) Variant
-	Str     func(string) Variant
+	Number  func(JsonNumber) Variant
+	Str     func(Utf8) Variant
 	Array   func([]Variant) Variant
 	Object  func(Dict[Variant]) Variant
 }
@@ -89,7 +89,7 @@ func (r *jsonReader) value() Variant {
 	case '[':
 		return r.array()
 	case '"':
-		return r.make.Str(r.str())
+		return r.make.Str(Utf8(r.str()))
 	case '-':
 		return r.number()
 	}
@@ -128,7 +128,7 @@ func (r *jsonReader) object() Variant {
 		key := r.str()
 		r.space()
 		r.expect(':')
-		entries = append(entries, DictEntry[Variant]{Key: key, Value: r.value()})
+		entries = append(entries, DictEntry[Variant]{Key: Utf8(key), Value: r.value()})
 		r.space()
 		switch r.take() {
 		case '}':
@@ -215,12 +215,7 @@ func (r *jsonReader) number() Variant {
 			return r.make.Int(value)
 		}
 	}
-	decimal, ok := DecimalParseRaw(raw)
-	if !ok {
-		r.pos = start
-		r.fail("number is out of range")
-	}
-	return r.make.Decimal(decimal)
+	return r.make.Number(JsonNumber(raw))
 }
 
 func jsonNumberOK(raw string) bool {
@@ -316,9 +311,6 @@ func (r *jsonReader) str() string {
 			} else if unit >= 0xDC00 && unit <= 0xDFFF {
 				r.fail("unpaired surrogate")
 			}
-			if unit == 0 {
-				r.fail("NUL is not allowed in a Str")
-			}
 			out = append(out, unit)
 		default:
 			r.fail("invalid escape")
@@ -348,11 +340,11 @@ func (r *jsonReader) hex4() rune {
 	return rune(value)
 }
 
-func JSONParse(text string, make ValueFactory) Variant {
+func JSONParse(text Utf8, make ValueFactory) Variant {
 	defer func() {
 		// recovered below
 	}()
-	reader := &jsonReader{text: []rune(text), make: make}
+	reader := &jsonReader{text: []rune(string(text)), make: make}
 	var value Variant
 	var failure string
 	func() {
@@ -372,7 +364,7 @@ func JSONParse(text string, make ValueFactory) Variant {
 		}
 	}()
 	if failure != "" {
-		return Err(failure)
+		return Err(Utf8(failure))
 	}
 	return Ok(value)
 }
@@ -414,7 +406,11 @@ func jsonQuote(value string) string {
 	return out.String()
 }
 
-func JSONStringify(value Variant) string {
+func JSONStringify(value Variant) Utf8 {
+	return Utf8(jsonStringifyString(value))
+}
+
+func jsonStringifyString(value Variant) string {
 	switch value.Tag {
 	case "Null":
 		return "null"
@@ -425,22 +421,22 @@ func JSONStringify(value Variant) string {
 		return "false"
 	case "Int":
 		return strconv.FormatInt(value.Values[0].(int64), 10)
-	case "Decimal":
-		return DecimalJSONString(value.Values[0].(Decimal))
+	case "Number":
+		return string(value.Values[0].(JsonNumber))
 	case "Str":
-		return jsonQuote(value.Values[0].(string))
+		return jsonQuote(string(value.Values[0].(Utf8)))
 	case "Array":
 		items := value.Values[0].([]Variant)
 		parts := make([]string, len(items))
 		for index, item := range items {
-			parts[index] = JSONStringify(item)
+			parts[index] = jsonStringifyString(item)
 		}
 		return "[" + strings.Join(parts, ",") + "]"
 	case "Object":
 		entries := value.Values[0].(Dict[Variant]).Entries
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			parts[index] = jsonQuote(entry.Key) + ":" + JSONStringify(entry.Value)
+			parts[index] = jsonQuote(string(entry.Key)) + ":" + jsonStringifyString(entry.Value)
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	}
@@ -477,15 +473,19 @@ func jsonPrettyAt(value Variant, unit string, depth int) string {
 		}
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			parts[index] = inner + jsonQuote(entry.Key) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
+			parts[index] = inner + jsonQuote(string(entry.Key)) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
 		}
 		return "{\n" + strings.Join(parts, ",\n") + "\n" + outer + "}"
 	}
-	return JSONStringify(value)
+	return jsonStringifyString(value)
 }
 
 // JSONPretty renders indented JSON; indent is the number of spaces per level.
-func JSONPretty(value Variant, indent int64) string {
+func JSONPretty(value Variant, indent uint64) Utf8 {
+	return Utf8(jsonPrettyString(value, indent))
+}
+
+func jsonPrettyString(value Variant, indent uint64) string {
 	width := int(indent)
 	if width < 0 {
 		width = 0

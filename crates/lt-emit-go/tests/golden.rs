@@ -9,15 +9,15 @@ user :: package {
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
 }
 
 export User :: struct {
-  name: Str
+  name: Utf8
   role: Role
 }
 
-export label :: (u: User) -> Str {
+export label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`

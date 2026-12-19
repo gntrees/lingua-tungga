@@ -1,32 +1,32 @@
 dict_case :: package {
-  prices :: () -> Dict<Int> {
+  prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
   }
 
-  reorder :: () -> Dict<Int> {
+  reorder :: () -> Dict<I64> {
     ["a": 1].insert("b", 2).insert("a", 9)
   }
 
-  export api price_of :: (name: Str) -> Option<Int> {
+  export api price_of :: (name: Utf8) -> Option<I64> {
     prices()[name]
   }
 
-  export api lookup_text :: (name: Str) -> Str {
+  export api lookup_text :: (name: Utf8) -> Utf8 {
     match price_of(name) {
       Some(amount) => `${amount}`
       None => "missing"
     }
   }
 
-  export api stock_size :: () -> Int {
+  export api stock_size :: () -> U64 {
     prices().len()
   }
 
-  export api reordered_keys :: () -> Str {
+  export api reordered_keys :: () -> Utf8 {
     reorder().keys().join(",")
   }
 
-  export api reordered_text :: () -> Str {
+  export api reordered_text :: () -> Utf8 {
     `${reorder()}`
   }
 
@@ -34,12 +34,12 @@ dict_case :: package {
     ["a": 1, "b": 2] == ["b": 2, "a": 1]
   }
 
-  export api display_order_text :: () -> Str {
+  export api display_order_text :: () -> Utf8 {
     `${["a": 1, "b": 2]} / ${["b": 2, "a": 1]}`
   }
 
-  export api empty_size :: () -> Int {
-    nothing: Dict<Int> :: [:]
+  export api empty_size :: () -> U64 {
+    nothing: Dict<I64> :: [:]
     nothing.len()
   }
 

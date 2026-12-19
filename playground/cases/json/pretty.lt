@@ -1,12 +1,12 @@
 json_pretty :: package {
-  export api pretty :: (text: Str, indent: Int) -> Str {
+  export api pretty :: (text: Utf8, indent: U64) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.pretty(value, indent)
       Err(message) => message
     }
   }
 
-  export api compact :: (text: Str) -> Str {
+  export api compact :: (text: Utf8) -> Utf8 {
     match json.parse(text) {
       Ok(value) => json.stringify(value)
       Err(message) => message

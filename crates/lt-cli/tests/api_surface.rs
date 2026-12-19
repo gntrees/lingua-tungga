@@ -85,8 +85,8 @@ fn api_manifest_matches_the_emitted_ts_module() {
     build("ts", &entry, &out);
     let source = emitted(&out, "ts/src/shop.ts");
     assert!(
-        source.contains("lt.validateStr(s);"),
-        "TS api misses Str validation: {source}"
+        source.contains("s = lt.boundaryText(\"utf8\", s, \"convert\");"),
+        "TS api misses Utf8 validation: {source}"
     );
     let value = manifest(&entry);
     let items = value["packages"][0]["items"].as_array().unwrap();
@@ -140,8 +140,8 @@ fn api_manifest_matches_the_emitted_python_module() {
     build("py", &entry, &out);
     let source = emitted(&out, "py/gen/shop.py");
     assert!(
-        source.contains("_lt.validate_str(s)"),
-        "Python api misses Str validation: {source}"
+        source.contains("s = _lt.boundary_text(\"utf8\", s, \"convert\")"),
+        "Python api misses Utf8 validation: {source}"
     );
     let value = manifest(&entry);
     let items = value["packages"][0]["items"].as_array().unwrap();
@@ -197,19 +197,19 @@ fn api_manifest_matches_the_emitted_go_module() {
     let items = value["packages"][0]["items"].as_array().unwrap();
 
     assert!(
-        source.contains("func Parse(s string) lt.Variant"),
+        source.contains("func Parse(s lt.Utf8) lt.Variant"),
         "Go api is not using the unified representation: {source}"
     );
     assert!(
-        source.contains("lt.ValidateStr(s)"),
-        "Go api misses Str validation: {source}"
+        source.contains("lt.Boundary(s, \"convert\")"),
+        "Go api misses Utf8 validation: {source}"
     );
     assert!(
         !source.contains("Impl") && !source.contains("LtTo") && !source.contains("LtFrom"),
         "Go api still has the old C-ABI Impl boundary: {source}"
     );
     assert!(
-        source.contains("type Book struct {\n\tTitle string\n\tPages int64\n}"),
+        source.contains("type Book struct {\n\tTitle lt.Utf8\n\tPages int64\n}"),
         "Go api struct is not plain host fields: {source}"
     );
 
@@ -332,20 +332,20 @@ fn api_manifest_matches_the_emitted_c_header_and_consumer() {
 
     let gen = emitted(&out, "c/lt_gen.c");
     assert!(
-        gen.contains("lt_validate_str(l_s);"),
-        "C api misses Str validation: {gen}"
+        gen.contains("l_s = lt_utf8_boundary(l_s);"),
+        "C api misses Utf8 validation: {gen}"
     );
     let header = emitted(&out, "c/lt_api.h");
     assert!(
-        header.contains("typedef int64_t (*Lt_fp_i_i_i)(int64_t, int64_t);"),
+        header.contains("typedef int64_t (*Lt_fp_i64_i64_i64)(int64_t, int64_t);"),
         "C header is missing the function-pointer typedef: {header}"
     );
     assert!(
-        header.contains("Lt_fp_i_i_i run;"),
+        header.contains("Lt_fp_i64_i64_i64 run;"),
         "C header field is not a thin function pointer: {header}"
     );
     assert!(
-        header.contains("Lt_fp_i_i maybe;"),
+        header.contains("Lt_fp_i64_i64 maybe;"),
         "C header Option<fnptr> is not a nullable pointer: {header}"
     );
     assert!(
@@ -386,6 +386,7 @@ int main(void) {
         .args(["-std=c11", "-Wall", "-Wextra", "-I"])
         .arg(out.join("c"))
         .arg(out.join("c/lt_runtime.c"))
+        .arg(out.join("c/lt_fixed.c"))
         .arg(out.join("c/lt_gen.c"))
         .arg(&consumer)
         .args(["-lm", "-o"])
@@ -406,12 +407,12 @@ fn api_manifest_matches_the_emitted_rust_module() {
 
     let source = emitted(&out, "rs/src/lib.rs");
     assert!(
-        source.contains("pub fn parse(s: String) -> Option<Book>"),
+        source.contains("pub fn parse(s: crate::lt::Utf8) -> Option<Book>"),
         "Rust api is not native: {source}"
     );
     assert!(
-        source.contains("crate::lt::LtValidate::lt_validate(&s);"),
-        "Rust api misses Str validation: {source}"
+        source.contains("let s = crate::lt::LtBoundary::lt_boundary(s);"),
+        "Rust api misses Utf8 validation: {source}"
     );
     assert!(
         !source.contains("LtStr"),
@@ -445,13 +446,13 @@ fn rust_plain_api_lowering_compiles() {
         r#"plain_rs :: package {
   api G :: enum { A }
   api B :: struct { g: G }
-  api E :: enum { V(Int, Int) }
+  api E :: enum { V(I64, I64) }
 
   api ok :: (x: Bool) -> Bool { x }
   api make :: () -> E { E.V(1, 2) }
-  api len :: (xs: Int[2]) -> Int { xs.len() }
-  api has :: (x: Option<Int>) -> Bool { x.is_some() }
-  api next :: (x: Option<Int>) -> Option<Int> {
+  api len :: (xs: I64[2]) -> U64 { xs.len() }
+  api has :: (x: Option<I64>) -> Bool { x.is_some() }
+  api next :: (x: Option<I64>) -> Option<I64> {
     y :: x?
     match y + 1 {
       Ok(n) => Some(n)
@@ -486,7 +487,7 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
     let entry = dir.join("only.lt");
     std::fs::write(
         &entry,
-        "only_fn :: package {\n  api add :: (a: Int, b: Int) -> Int {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
+        "only_fn :: package {\n  api add :: (a: I64, b: I64) -> I64 {\n    match a + b {\n      Ok(sum) => sum\n      Err(_) => 0\n    }\n  }\n}\n",
     )
     .unwrap();
     let out = dir.join("out");
@@ -510,15 +511,15 @@ fn api_fn_only_surface_uses_a_native_rust_crate() {
 #[test]
 fn rust_plain_str_lowering_compiles() {
     let dir = temp_dir("rs-str");
-    let entry = dir.join("str.lt");
+    let entry = dir.join("utf8.lt");
     std::fs::write(
         &entry,
         r#"plain_str :: package {
-  api up :: (s: Str) -> Str { s.upper() }
-  api has :: (s: Str, x: Str) -> Bool { s.contains(x) }
-  api label :: (n: Int) -> Str { `n=${n}` }
-  api same :: (a: Str, b: Str) -> Bool { a == b }
-  api first :: (s: Str) -> Str { s.slice(0, 1) }
+  api up :: (s: Utf8) -> Utf8 { s.upper() }
+  api has :: (s: Utf8, x: Utf8) -> Bool { s.contains(x) }
+  api label :: (n: I64) -> Utf8 { `n=${n}` }
+  api same :: (a: Utf8, b: Utf8) -> Bool { a == b }
+  api first :: (s: Utf8) -> Utf8 { s.slice(0, 1) }
 }
 "#,
     )
@@ -532,7 +533,7 @@ fn rust_plain_str_lowering_compiles() {
         .unwrap();
     assert!(
         status.success(),
-        "generated Rust plain Str lowering does not compile"
+        "generated Rust plain Utf8 lowering does not compile"
     );
 }
 
@@ -545,7 +546,7 @@ fn api_handle_crosses_the_boundary() {
         r#"h :: package {
   api Catalog :: handle
 
-  api count :: (c: Catalog, f: (Catalog) -> Int) -> Int { f(c) }
+  api count :: (c: Catalog, f: (Catalog) -> I64) -> I64 { f(c) }
   api echo :: (c: Catalog) -> Catalog { c }
   api maybe :: (c: Option<Catalog>) -> Option<Catalog> { c }
 }
@@ -651,7 +652,7 @@ fn api_manifest_target_mapping() {
   export api Box<T> :: struct {
     value: T
   }
-  export api unwrap_int :: (b: Box<Int>) -> Int { b.value }
+  export api unwrap_int :: (b: Box<I64>) -> I64 { b.value }
 }
 "#,
     )
@@ -672,9 +673,9 @@ fn api_manifest_target_mapping() {
 
     for (target, fn_name, param_ty, ret_ty) in [
         ("py", "parse", "str", "_lt.Opt[Book]"),
-        ("go", "Parse", "string", "lt.Variant"),
-        ("c", "shop_parse", "lt_str", "Lt_o_n_shop_Book"),
-        ("rs", "parse", "String", "Option<Book>"),
+        ("go", "Parse", "lt.Utf8", "lt.Variant"),
+        ("c", "shop_parse", "lt_utf8", "Lt_o_n_shop_Book"),
+        ("rs", "parse", "lt::Utf8", "Option<Book>"),
     ] {
         let output = Command::new(bin())
             .args(["api", "--target", target])
@@ -877,7 +878,7 @@ fn api_target_maps_bytes_consistently() {
     let plain = dir.join("plain.lt");
     std::fs::write(
         &plain,
-        "plain_c :: package {\n  api one :: () -> Int { 1 }\n}\n",
+        "plain_c :: package {\n  api one :: () -> I64 { 1 }\n}\n",
     )
     .unwrap();
     let plain_out = dir.join("plain-c");
@@ -896,25 +897,25 @@ fn api_manifest_maps_native_and_fallback_collections() {
         &entry,
         r#"collections_map :: package {
   export api Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   export api Shapes :: struct {
-    names: List<Str>
-    prices: Dict<Int>
-    by_id: Map<Int, Str>
-    by_name: Map<Str, Str>
-    by_point: Map<Point, Int>
-    tags: Set<Str>
+    names: List<Utf8>
+    prices: Dict<I64>
+    by_id: Map<I64, Utf8>
+    by_name: Map<Utf8, Utf8>
+    by_point: Map<Point, I64>
+    tags: Set<Utf8>
     points: Set<Point>
   }
 
-  export api echo_lists :: (xs: List<Int>) -> List<Int> { xs }
-  export api echo_dicts :: (d: Dict<Int>) -> Dict<Int> { d }
-  export api echo_maps :: (m: Map<Str, Int>) -> Map<Str, Int> { m }
-  export api echo_fallback_maps :: (m: Map<Point, Int>) -> Map<Point, Int> { m }
-  export api echo_sets :: (s: Set<Int>) -> Set<Int> { s }
+  export api echo_lists :: (xs: List<I64>) -> List<I64> { xs }
+  export api echo_dicts :: (d: Dict<I64>) -> Dict<I64> { d }
+  export api echo_maps :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  export api echo_fallback_maps :: (m: Map<Point, I64>) -> Map<Point, I64> { m }
+  export api echo_sets :: (s: Set<I64>) -> Set<I64> { s }
   export api echo_fallback_sets :: (s: Set<Point>) -> Set<Point> { s }
 }
 "#,
@@ -953,12 +954,12 @@ fn api_manifest_maps_native_and_fallback_collections() {
         ),
         (
             "go",
-            "[]string",
+            "[]lt.Utf8",
             "lt.Dict[int64]",
-            "map[int64]string",
-            "map[string]string",
+            "map[int64]lt.Utf8",
+            "map[lt.Utf8]lt.Utf8",
             "lt.Map[Point, int64]",
-            "map[string]struct{}",
+            "map[lt.Utf8]struct{}",
             "lt.Set[Point]",
         ),
         (
@@ -966,12 +967,12 @@ fn api_manifest_maps_native_and_fallback_collections() {
         ),
         (
             "rs",
-            "Vec<String>",
+            "Vec<lt::Utf8>",
             "LtDict<i64>",
-            "BTreeMap<i64, String>",
-            "BTreeMap<String, String>",
+            "BTreeMap<i64, lt::Utf8>",
+            "BTreeMap<lt::Utf8, lt::Utf8>",
             "BTreeMap<Point, i64>",
-            "BTreeSet<String>",
+            "BTreeSet<lt::Utf8>",
             "BTreeSet<Point>",
         ),
     ];
@@ -999,5 +1000,64 @@ fn api_manifest_maps_native_and_fallback_collections() {
             vec![names, prices, by_id, by_name, by_point, tags, points],
             "{target}: {value}"
         );
+    }
+}
+
+#[test]
+fn api_manifest_maps_fixed_width_integer_types() {
+    let dir = temp_dir("fixed-manifest");
+    let entry = dir.join("fixed_api.lt");
+    std::fs::write(
+        &entry,
+        r#"fixed_api :: package {
+  export api Fixes :: struct {
+    a: U8
+    b: I128
+    c: U128
+  }
+  export api conv :: (x: I64) -> Option<U16> { x.try_to_U16() }
+}
+"#,
+    )
+    .unwrap();
+    for (target, a, b, c, x, ret) in [
+        (
+            "ts",
+            "number",
+            "bigint",
+            "bigint",
+            "bigint",
+            "lt.Opt<number>",
+        ),
+        ("py", "int", "int", "int", "int", "_lt.Opt[int]"),
+        ("go", "uint8", "lt.I128", "lt.U128", "int64", "lt.Variant"),
+        ("c", "uint8_t", "lt_i128", "lt_u128", "int64_t", "Lt_o_u16"),
+        ("rs", "u8", "i128", "u128", "i64", "Option<u16>"),
+    ] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let fixes = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("Fixes"))
+            .unwrap();
+        let fields: Vec<&str> = fixes["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(fields, vec![a, b, c], "{target}: {value}");
+        let conv = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("conv") || item["name"] == "Conv")
+            .unwrap();
+        assert_eq!(conv["params"][0]["type"], x, "{target}: {value}");
+        assert_eq!(conv["ret"], ret, "{target}: {value}");
     }
 }
