@@ -25,10 +25,7 @@ typedef struct {
     uint64_t hi;
 } lt_u128;
 
-/* --- strings ----------------------------------------------------------- */
-/* Str is a UTF-8, NUL-terminated `const char *`. */
-typedef const char *lt_str;
-
+/* --- encoded text types ------------------------------------------------ */
 /* Encoded text types are length-prefixed aggregates: U+0000 is data, not a
  * terminator. */
 typedef struct {
@@ -50,6 +47,93 @@ typedef struct {
     const uint32_t *data;
     size_t len;
 } lt_utf32;
+
+/* --- immutable byte sequences ------------------------------------------ */
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} lt_bytes;
+
+/* --- decimal and JSON number values ------------------------------------ */
+/* Value = coefficient x 10^-scale, where the coefficient is a full signed
+ * 128-bit two's-complement integer. `lt_decimal_valid` checks the scale; the
+ * coefficient field pair can represent every i128 value including MIN. */
+typedef struct {
+    uint64_t lo;
+    int64_t hi;
+    uint8_t scale;
+} lt_decimal;
+
+typedef enum {
+    LT_NUM_DIVISION_BY_ZERO,
+    LT_NUM_OVERFLOW,
+    LT_NUM_SCALE_OVERFLOW,
+    LT_NUM_NON_TERMINATING
+} lt_num_error;
+
+typedef enum {
+    LT_ROUND_HALF_EVEN,
+    LT_ROUND_HALF_UP,
+    LT_ROUND_TRUNC,
+    LT_ROUND_FLOOR,
+    LT_ROUND_CEIL
+} lt_rounding;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} lt_json_number;
+
+/* --- containers -------------------------------------------------------- */
+typedef struct {
+    unsigned char *data;
+    size_t len;
+    size_t cap;
+    size_t elem_size;
+} lt_list;
+
+typedef struct {
+    unsigned char *keys;
+    unsigned char *vals;
+    size_t len;
+    size_t ksize;
+    size_t vsize;
+    bool (*eq)(const void *, const void *);
+    int (*cmp)(const void *, const void *);
+} lt_map;
+
+typedef struct {
+    lt_utf8 *keys;
+    unsigned char *vals;
+    size_t len;
+    size_t vsize;
+} lt_dict;
+
+typedef struct {
+    unsigned char *data;
+    size_t len;
+    size_t elem_size;
+    int (*cmp)(const void *, const void *);
+} lt_set;
+
+/* --- string builder ---------------------------------------------------- */
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} lt_buf;
+
+lt_buf lt_buf_new(void);
+void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes);
+void lt_buf_cstr(lt_buf *buf, const char *value);
+void lt_buf_char(lt_buf *buf, uint32_t code_point);
+void lt_buf_i64(lt_buf *buf, int64_t value);
+void lt_buf_bool(lt_buf *buf, bool value);
+void lt_buf_ascii(lt_buf *buf, lt_ascii value);
+void lt_buf_utf8(lt_buf *buf, lt_utf8 value);
+void lt_buf_utf16(lt_buf *buf, lt_utf16 value);
+void lt_buf_utf32(lt_buf *buf, lt_utf32 value);
+lt_utf8 lt_buf_finish_utf8(lt_buf *buf);
 
 /* --- control ----------------------------------------------------------- */
 void lt_panic(const char *message);

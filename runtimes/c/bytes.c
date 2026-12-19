@@ -31,31 +31,6 @@ lt_bytes lt_bytes_empty(void) {
     return value;
 }
 
-lt_bytes lt_bytes_from_str(lt_str value) {
-    lt_bytes out = {NULL, 0};
-    if (value == NULL) return out;
-    size_t len = strlen(value);
-    if (len == 0) return out;
-    uint8_t *data = (uint8_t *)lt_alloc(len);
-    memcpy(data, value, len);
-    out.data = data;
-    out.len = len;
-    return out;
-}
-
-lt_str lt_bytes_to_str(lt_bytes value) {
-    if (value.len == 0) return lt_str_cstr("");
-    if (value.data == NULL) return NULL;
-    for (size_t index = 0; index < value.len; index++) {
-        if (value.data[index] == 0) return NULL;
-    }
-    if (!lt_bytes_utf8(value.data, value.len)) return NULL;
-    char *text = (char *)lt_alloc(value.len + 1);
-    memcpy(text, value.data, value.len);
-    text[value.len] = '\0';
-    return text;
-}
-
 uint64_t lt_bytes_len(lt_bytes value) {
     return (uint64_t)value.len;
 }

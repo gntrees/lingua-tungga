@@ -4,14 +4,6 @@
 
 #include "lt_core.h"
 
-/* --- immutable lists --------------------------------------------------- */
-typedef struct {
-    unsigned char *data;
-    size_t len;
-    size_t cap;
-    size_t elem_size;
-} lt_list;
-
 lt_list lt_list_new(size_t elem_size);
 lt_list lt_list_push(lt_list list, const void *elem);
 void *lt_list_at(lt_list *list, size_t index);

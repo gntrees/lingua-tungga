@@ -4,11 +4,6 @@
 
 #include "lt_core.h"
 
-typedef struct {
-    const uint8_t *data;
-    size_t len;
-} lt_json_number;
-
 bool lt_json_number_valid(const uint8_t *data, size_t len);
 bool lt_json_number_parse(const uint8_t *data, size_t len, lt_json_number *out);
 bool lt_json_number_eq(lt_json_number a, lt_json_number b);

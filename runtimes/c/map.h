@@ -3,18 +3,6 @@
 #define LT_MAP_H
 
 #include "lt_core.h"
-#include "lt_list.h"
-
-/* --- immutable maps ---------------------------------------------------- */
-typedef struct {
-    unsigned char *keys;
-    unsigned char *vals;
-    size_t len;
-    size_t ksize;
-    size_t vsize;
-    bool (*eq)(const void *, const void *);
-    int (*cmp)(const void *, const void *);
-} lt_map;
 
 lt_map lt_map_new(size_t ksize, size_t vsize,
                   bool (*eq)(const void *, const void *),

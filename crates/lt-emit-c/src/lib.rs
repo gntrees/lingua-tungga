@@ -21,7 +21,6 @@ use crate::emit::Tail;
 
 pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
 pub const RUNTIME_CORE_H: &str = include_str!("../../../runtimes/c/core.h");
-pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
 pub const RUNTIME_FIXED_H: &str = include_str!("../../../runtimes/c/fixed.h");
 pub const RUNTIME_FIXED_C: &str = include_str!("../../../runtimes/c/fixed.c");
 pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
@@ -305,6 +304,8 @@ pub(crate) struct Ctx<'a> {
     /// Locals already declared in the usage `main`, so tests share one scope
     /// without colliding on `l_x`.
     pub usage_locals: Option<HashSet<String>>,
+    /// The usage example prints a displayed value through `lt_print_utf8`.
+    pub force_text: bool,
 }
 
 impl<'a> Ctx<'a> {
@@ -337,6 +338,7 @@ impl<'a> Ctx<'a> {
             json_result_ty: None,
             with_tests,
             usage_locals: None,
+            force_text: false,
         }
     }
 
@@ -441,15 +443,15 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match &ty {
             Ty::Handle(_) => "void *".to_string(),
-            Ty::Int => "int64_t".to_string(),
+            Ty::Int | Ty::Decimal | Ty::Str => {
+                unreachable!("legacy C type is not produced by the language surface")
+            }
             Ty::Fixed(kind) => c_fixed_type(*kind).to_string(),
-            Ty::Decimal => "lt_decimal".to_string(),
             Ty::DecimalFixed { scale, width } => {
                 format!("lt_decimal_{}_{}", scale, width.name().to_lowercase())
             }
             Ty::JsonNumber => "lt_json_number".to_string(),
             Ty::Bool => "bool".to_string(),
-            Ty::Str => "lt_str".to_string(),
             Ty::Text(kind) => c_text_type(*kind).to_string(),
             Ty::Bytes => "lt_bytes".to_string(),
             Ty::Unit => "void".to_string(),
@@ -473,9 +475,7 @@ impl<'a> Ctx<'a> {
                 self.node_name(&ty).unwrap_or_else(|| "void *".to_string())
             }
             Ty::Option(inner)
-                if matches!(**inner, Ty::FnPtr(..))
-                    || matches!(**inner, Ty::Handle(..))
-                    || matches!(**inner, Ty::Str) =>
+                if matches!(**inner, Ty::FnPtr(..)) || matches!(**inner, Ty::Handle(..)) =>
             {
                 // A nullable contract pointer is just the pointer; `NULL` is
                 // `None`. This matches the Rust null niche.
@@ -566,15 +566,15 @@ impl<'a> Ctx<'a> {
     pub(crate) fn mangle(&self, ty: &Ty) -> String {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
-            Ty::Int => "i".to_string(),
+            Ty::Int | Ty::Decimal | Ty::Str => {
+                unreachable!("legacy C type is not produced by the language surface")
+            }
             Ty::Fixed(kind) => c_fixed_name(*kind),
-            Ty::Decimal => "dec".to_string(),
             Ty::DecimalFixed { scale, width } => {
                 format!("dfx{}_{}", scale, width.name().to_lowercase())
             }
             Ty::JsonNumber => "jn".to_string(),
             Ty::Bool => "b".to_string(),
-            Ty::Str => "s".to_string(),
             Ty::Text(kind) => match kind {
                 TextType::Ascii => "asc",
                 TextType::Utf8 => "utf8",
@@ -932,6 +932,87 @@ pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
 
 /* --- files ------------------------------------------------------------- */
 
+/// Per-domain runtime file plan, derived from `lt_ir::used_domains` plus the
+/// dependencies between domains.
+#[derive(Clone, Copy)]
+pub(crate) struct RuntimePlan {
+    pub fixed: bool,
+    pub text: bool,
+    pub decimal: bool,
+    pub json_number: bool,
+    pub bytes: bool,
+    pub list: bool,
+    pub map: bool,
+    pub dict: bool,
+    pub set: bool,
+    pub expect: bool,
+    pub json: bool,
+}
+
+impl<'a> Ctx<'a> {
+    pub(crate) fn runtime_plan(&self) -> RuntimePlan {
+        let domains = lt_ir::used_domains(self.program);
+        let prelude = lt_ir::prelude_is_referenced(self.program);
+        let json = self.json_value_ty.is_some();
+        let decimal = domains.decimal || domains.num;
+        RuntimePlan {
+            fixed: domains.fixed || decimal || prelude || json,
+            text: domains.text
+                || domains.str_
+                || domains.dict
+                || domains.json
+                || prelude
+                || json
+                || self.force_text,
+            decimal,
+            json_number: domains.json_number || domains.json || prelude || json,
+            bytes: domains.bytes,
+            list: domains.list || domains.json || prelude || json,
+            map: domains.map,
+            dict: domains.dict || domains.json || prelude || json,
+            set: domains.set,
+            expect: domains.expect || self.with_tests,
+            json,
+        }
+    }
+
+    pub(crate) fn runtime_header(&self, plan: &RuntimePlan) -> String {
+        let mut includes = String::new();
+        if plan.fixed {
+            includes.push_str("#include \"lt_fixed.h\"\n");
+        }
+        if plan.list {
+            includes.push_str("#include \"lt_list.h\"\n");
+        }
+        if plan.map {
+            includes.push_str("#include \"lt_map.h\"\n");
+        }
+        if plan.dict {
+            includes.push_str("#include \"lt_dict.h\"\n");
+        }
+        if plan.set {
+            includes.push_str("#include \"lt_set.h\"\n");
+        }
+        if plan.text {
+            includes.push_str("#include \"lt_utf8.h\"\n");
+        }
+        includes.push_str("#include \"lt_display.h\"\n");
+        if plan.expect {
+            includes.push_str("#include \"lt_expect.h\"\n");
+        }
+        if plan.bytes {
+            includes.push_str("#include \"lt_bytes.h\"\n");
+        }
+        if plan.decimal {
+            includes.push_str("#include \"lt_decimal.h\"\n");
+        }
+        if plan.json_number {
+            includes.push_str("#include \"lt_json_number.h\"\n");
+        }
+        RUNTIME_H.replace("// __LT_DOMAIN_INCLUDES__\n", &includes)
+    }
+}
+
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     emit_package_with(program, false)
 }
@@ -952,82 +1033,19 @@ impl<'a> Ctx<'a> {
     /// same `lt_api.h`/`lt_gen.c` pair.
     pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
         let json_file = self.json_file();
-        let domains = lt_ir::used_domains(self.program);
-        let has_bytes = domains.bytes;
-        let has_decimal = domains.decimal
-            || domains.num
-            || domains.json
-            || lt_ir::prelude_is_referenced(self.program);
-        let has_json_number =
-            domains.json_number || domains.json || lt_ir::prelude_is_referenced(self.program);
-        let mut runtime_header = RUNTIME_H.to_string();
-        let mut extra_includes = String::new();
-        if has_bytes {
-            extra_includes.push_str("#include \"lt_bytes.h\"\n");
-        }
-        if has_decimal {
-            extra_includes.push_str("#include \"lt_decimal.h\"\n");
-        }
-        if has_json_number {
-            extra_includes.push_str("#include \"lt_json_number.h\"\n");
-        }
-        if !extra_includes.is_empty() {
-            if let Some(index) = runtime_header.rfind("#endif") {
-                runtime_header.insert_str(index, &(extra_includes + "\n"));
-            }
-        }
+        let plan = self.runtime_plan();
         let mut files = vec![
             EmittedFile {
                 path: PathBuf::from("lt_runtime.h"),
-                contents: runtime_header,
+                contents: self.runtime_header(&plan),
             },
             EmittedFile {
                 path: PathBuf::from("lt_core.h"),
                 contents: RUNTIME_CORE_H.to_string(),
             },
             EmittedFile {
-                path: PathBuf::from("lt_fixed.h"),
-                contents: RUNTIME_FIXED_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_fixed.c"),
-                contents: RUNTIME_FIXED_C.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_decimal.h"),
-                contents: RUNTIME_DECIMAL_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_list.h"),
-                contents: RUNTIME_LIST_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_str.h"),
-                contents: RUNTIME_STR_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_utf8.h"),
-                contents: RUNTIME_UTF8_H.to_string(),
-            },
-            EmittedFile {
                 path: PathBuf::from("lt_display.h"),
                 contents: RUNTIME_DISPLAY_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_map.h"),
-                contents: RUNTIME_MAP_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_dict.h"),
-                contents: RUNTIME_DICT_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_set.h"),
-                contents: RUNTIME_SET_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_expect.h"),
-                contents: RUNTIME_EXPECT_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_runtime.c"),
@@ -1046,10 +1064,43 @@ impl<'a> Ctx<'a> {
                 contents: self.makefile(),
             },
         ];
-        if let Some(file) = json_file {
-            files.push(file);
+        if plan.fixed {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_fixed.h"),
+                contents: RUNTIME_FIXED_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_fixed.c"),
+                contents: RUNTIME_FIXED_C.to_string(),
+            });
         }
-        if has_bytes {
+        if plan.text {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_utf8.h"),
+                contents: RUNTIME_UTF8_H.to_string(),
+            });
+        }
+        if plan.decimal {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_decimal.h"),
+                contents: RUNTIME_DECIMAL_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_decimal.c"),
+                contents: RUNTIME_DECIMAL_C.to_string(),
+            });
+        }
+        if plan.json_number {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.h"),
+                contents: RUNTIME_JSON_NUMBER_H.to_string(),
+            });
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_json_number.c"),
+                contents: RUNTIME_JSON_NUMBER_C.to_string(),
+            });
+        }
+        if plan.bytes {
             files.push(EmittedFile {
                 path: PathBuf::from("lt_bytes.h"),
                 contents: RUNTIME_BYTES_H.to_string(),
@@ -1059,21 +1110,38 @@ impl<'a> Ctx<'a> {
                 contents: RUNTIME_BYTES_C.to_string(),
             });
         }
-        if has_decimal {
+        if plan.list {
             files.push(EmittedFile {
-                path: PathBuf::from("lt_decimal.c"),
-                contents: RUNTIME_DECIMAL_C.to_string(),
+                path: PathBuf::from("lt_list.h"),
+                contents: RUNTIME_LIST_H.to_string(),
             });
         }
-        if has_json_number {
+        if plan.map {
             files.push(EmittedFile {
-                path: PathBuf::from("lt_json_number.h"),
-                contents: RUNTIME_JSON_NUMBER_H.to_string(),
+                path: PathBuf::from("lt_map.h"),
+                contents: RUNTIME_MAP_H.to_string(),
             });
+        }
+        if plan.dict {
             files.push(EmittedFile {
-                path: PathBuf::from("lt_json_number.c"),
-                contents: RUNTIME_JSON_NUMBER_C.to_string(),
+                path: PathBuf::from("lt_dict.h"),
+                contents: RUNTIME_DICT_H.to_string(),
             });
+        }
+        if plan.set {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_set.h"),
+                contents: RUNTIME_SET_H.to_string(),
+            });
+        }
+        if plan.expect {
+            files.push(EmittedFile {
+                path: PathBuf::from("lt_expect.h"),
+                contents: RUNTIME_EXPECT_H.to_string(),
+            });
+        }
+        if let Some(file) = json_file {
+            files.push(file);
         }
         for module in &self.program.modules {
             let package = package_name(module);
@@ -1259,6 +1327,12 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         out.push_str("\nint main(void) {\n");
         out.push_str(&body);
         out.push_str("    return 0;\n}\n");
+        if body.contains("lt_print_utf8(")
+            || helpers.contains("lt_print_utf8(")
+            || defs_out.contains("lt_print_utf8(")
+        {
+            ctx.force_text = true;
+        }
         usage_files.push(EmittedFile {
             path: PathBuf::from(format!("usage/{}.c", module.name)),
             contents: out,

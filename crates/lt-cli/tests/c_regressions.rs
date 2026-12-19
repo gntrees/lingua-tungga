@@ -453,3 +453,185 @@ int main(void) {
     assert!(run.status.success());
     assert_eq!(run.stdout, b"a\0b\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn c_minimal_package_gates_runtime_files_and_compiles() {
+    let dir = temp_dir("minimal-gate");
+    let entry = dir.join("minimal.lt");
+    std::fs::write(
+        &entry,
+        r#"minimal :: package {
+  export api flag :: () -> Bool { true }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, &out);
+    let c_dir = out.join("c");
+    for omitted in [
+        "lt_fixed.h",
+        "lt_fixed.c",
+        "lt_utf8.h",
+        "lt_decimal.h",
+        "lt_decimal.c",
+        "lt_str.h",
+        "lt_str.c",
+        "lt_json_number.h",
+        "lt_json_number.c",
+        "lt_bytes.h",
+        "lt_bytes.c",
+        "lt_list.h",
+        "lt_map.h",
+        "lt_dict.h",
+        "lt_set.h",
+        "lt_expect.h",
+    ] {
+        assert!(
+            !c_dir.join(omitted).exists(),
+            "minimal C package must omit unused runtime file {omitted}"
+        );
+    }
+    let runtime_h = std::fs::read_to_string(c_dir.join("lt_runtime.h")).unwrap();
+    for include in [
+        "lt_fixed.h",
+        "lt_utf8.h",
+        "lt_decimal.h",
+        "lt_str.h",
+        "lt_json_number.h",
+        "lt_bytes.h",
+    ] {
+        assert!(
+            !runtime_h.contains(include),
+            "minimal lt_runtime.h must not include {include}:\n{runtime_h}"
+        );
+    }
+    let makefile = std::fs::read_to_string(c_dir.join("Makefile")).unwrap();
+    assert!(!makefile.contains("lt_fixed.c"), "{makefile}");
+    assert!(!makefile.contains("lt_utf8.c"), "{makefile}");
+    assert!(!makefile.contains("lt_decimal.c"), "{makefile}");
+
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+int main(void) {
+    assert(minimal_flag() == true);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&c_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    sources.sort();
+    let binary = dir.join("minimal");
+    cc(&c_dir, &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn c_utf16_utf32_literals_are_non_empty_and_safe_to_return() {
+    use lt_hir::{BoundaryMode, TextType, Ty};
+
+    let dir = temp_dir("text-literals");
+    let c_dir = dir.join("c");
+    std::fs::create_dir_all(&c_dir).unwrap();
+    let program = lt_ir::IrProgram {
+        modules: vec![lt_ir::IrModule {
+            id: 0,
+            name: "lits".to_string(),
+            is_root: true,
+            structs: Vec::new(),
+            enums: Vec::new(),
+            functions: vec![
+                lt_ir::IrFn {
+                    name: "u16".to_string(),
+                    is_export: true,
+                    is_api: true,
+                    boundary: BoundaryMode::Convert,
+                    generics: Vec::new(),
+                    params: Vec::new(),
+                    ret: Ty::Text(TextType::Utf16),
+                    body: lt_ir::IrBlock {
+                        stmts: vec![lt_ir::IrStmt::Return(Some(lt_ir::IrExpr::Str {
+                            value: "A😀".to_string(),
+                            ty: Ty::Text(TextType::Utf16),
+                        }))],
+                        ty: Ty::Text(TextType::Utf16),
+                    },
+                    is_receiver: false,
+                },
+                lt_ir::IrFn {
+                    name: "u32".to_string(),
+                    is_export: true,
+                    is_api: true,
+                    boundary: BoundaryMode::Convert,
+                    generics: Vec::new(),
+                    params: Vec::new(),
+                    ret: Ty::Text(TextType::Utf32),
+                    body: lt_ir::IrBlock {
+                        stmts: vec![lt_ir::IrStmt::Return(Some(lt_ir::IrExpr::Str {
+                            value: "A😀".to_string(),
+                            ty: Ty::Text(TextType::Utf32),
+                        }))],
+                        ty: Ty::Text(TextType::Utf32),
+                    },
+                    is_receiver: false,
+                },
+            ],
+            bindings: Vec::new(),
+            tests: Vec::new(),
+        }],
+        names: vec!["lits".to_string()],
+    };
+    let files = lt_emit_c::emit_package(&program);
+    let gen = files
+        .iter()
+        .find(|file| file.path == Path::new("lt_gen.c"))
+        .unwrap();
+    assert!(gen.contents.contains("0x0041u"), "{}", gen.contents);
+    assert!(gen.contents.contains("0xd83du"), "{}", gen.contents);
+    assert!(gen.contents.contains("0xde00u"), "{}", gen.contents);
+    assert!(gen.contents.contains("0x1f600u"), "{}", gen.contents);
+    assert!(!gen.contents.contains(".data = NULL"), "{}", gen.contents);
+    for file in &files {
+        let path = c_dir.join(&file.path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, &file.contents).unwrap();
+    }
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+int main(void) {
+    lt_utf16 a = lits_u16();
+    assert(a.len == 3);
+    assert(a.data[0] == 0x41 && a.data[1] == 0xD83D && a.data[2] == 0xDE00);
+    lt_utf32 b = lits_u32();
+    assert(b.len == 2);
+    assert(b.data[0] == 0x41 && b.data[1] == 0x1F600);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&c_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    sources.sort();
+    let binary = dir.join("literals");
+    cc(&c_dir, &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+}
