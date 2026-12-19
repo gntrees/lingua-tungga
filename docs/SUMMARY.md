@@ -46,4 +46,5 @@
   - [API surface](design/api-surface.md)
   - [Native types and namespaces](design/native-types.md)
   - [Portability matrix](design/portability-matrix.md)
+  - [Low-level types](design/low-level-types.md)
 - [Changelog](changelog.md)
