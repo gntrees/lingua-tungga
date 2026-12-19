@@ -630,3 +630,94 @@ raises(lambda: api.id("\ud800"))
         "validateAny must not use the legacy Str validation:\n{core}"
     );
 }
+
+const HANDLE_ENUM_SOURCE: &str = r#"handle_enum :: package {
+  export api Opaque :: handle
+
+  export api HandleEnum :: enum {
+    Wrap(Opaque, Utf8)
+    Empty
+  }
+
+  export api wrap_echo :: (e: HandleEnum) -> HandleEnum { e }
+  export api(convert) convert_enum :: (e: HandleEnum) -> HandleEnum { e }
+  export api(trap) trap_enum :: (e: HandleEnum) -> HandleEnum { e }
+}
+"#;
+
+#[test]
+fn python_boundary_copies_handle_bearing_api_enums() {
+    let dir = temp_dir("handle-enum");
+    let entry = dir.join("handle_enum.lt");
+    std::fs::write(&entry, HANDLE_ENUM_SOURCE).unwrap();
+    let out = dir.join("out");
+    build("py", &entry, &out);
+
+    let script = dir.join("consumer.py");
+    std::fs::write(
+        &script,
+        r#"import sys
+sys.path.insert(0, ".")
+sys.path.insert(0, "gen")
+import handle_enum as api
+import lt_runtime as lt
+
+def raises_value_error(fn):
+    try:
+        fn()
+    except ValueError:
+        return
+    except Exception as exc:
+        raise AssertionError(f"expected ValueError, got {type(exc).__name__}: {exc}")
+    raise AssertionError("expected ValueError")
+
+conn = object()
+for fn in (api.wrap_echo, api.convert_enum):
+    e = api.HandleEnum.wrap(conn, "\ud800")
+    r = fn(e)
+    assert r.tag == "Wrap" and r.values[0] is conn and r.values[1] == "\ufffd", (fn, r)
+    assert r.order == e.order
+    assert e.values[0] is conn and e.values[1] == "\ud800", "handle enum input mutated"
+
+    ok = api.HandleEnum.wrap(conn, "ok")
+    r_ok = fn(ok)
+    assert r_ok is not ok and r_ok.values[0] is conn and r_ok.values[1] == "ok"
+    assert ok.values[1] == "ok"
+
+    tagged = lt.with_desc(api.HandleEnum.wrap(conn, "ok"), ("sentinel",))
+    copied_tagged = fn(tagged)
+    assert getattr(copied_tagged, "_lt_descs", None) == ("sentinel",)
+    assert copied_tagged is not tagged
+
+    empty = api.HandleEnum.empty
+    r_empty = fn(empty)
+    assert r_empty == empty
+
+e = api.HandleEnum.wrap(conn, "\ud800")
+raises_value_error(lambda: api.trap_enum(e))
+assert e.values[0] is conn and e.values[1] == "\ud800", "trap mutated enum input"
+
+ok = api.HandleEnum.wrap(conn, "ok")
+r_ok = api.trap_enum(ok)
+assert r_ok is not ok and r_ok.values[0] is conn and r_ok.values[1] == "ok"
+
+tagged = lt.with_desc(api.HandleEnum.wrap(conn, "ok"), ("sentinel",))
+copied_tagged = api.trap_enum(tagged)
+assert getattr(copied_tagged, "_lt_descs", None) == ("sentinel",)
+assert copied_tagged is not tagged
+
+empty = api.HandleEnum.empty
+assert api.trap_enum(empty) == empty
+"#,
+    )
+    .unwrap();
+    let status = Command::new("python3")
+        .arg(&script)
+        .current_dir(out.join("py"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "Python handle-bearing enum boundary consumer failed"
+    );
+}

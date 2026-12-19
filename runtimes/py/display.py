@@ -311,7 +311,6 @@ def _copy_desc(value: Any, desc: Any) -> Any:
                         for item, item_desc in zip(value.values, payload_descs)
                     ),
                     value.order,
-                    value.kind,
                 )
                 if hasattr(value, "_lt_descs"):
                     object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
