@@ -1423,16 +1423,28 @@ impl<'a> Emitter<'a> {
             Ty::Set(inner) => {
                 let tmp = self.temp("s");
                 let item = self.temp("v");
+                let out = self.temp("sout");
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
-                    lines.push(format!("{pad}const {tmp} = [...{target}];"));
-                    lines.push(format!("{pad}{target}.clear();"));
-                    lines.push(format!("{pad}for (const {tmp}_0 of {tmp}) {{"));
-                    lines.push(format!("{pad}  let {item} = {tmp}_0;"));
-                    lines.extend(body);
-                    lines.push(format!("{pad}  {target}.add({item});"));
-                    lines.push(format!("{pad}}}"));
+                    if self.native_key(inner) {
+                        lines.push(format!("{pad}const {tmp} = [...{target}];"));
+                        lines.push(format!("{pad}{target}.clear();"));
+                        lines.push(format!("{pad}for (const {tmp}_0 of {tmp}) {{"));
+                        lines.push(format!("{pad}  let {item} = {tmp}_0;"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}  {target}.add({item});"));
+                        lines.push(format!("{pad}}}"));
+                    } else {
+                        lines.push(format!("{pad}const {tmp} = {target}.items;"));
+                        lines.push(format!("{pad}const {out}: unknown[] = [];"));
+                        lines.push(format!("{pad}for (const {tmp}_0 of {tmp}) {{"));
+                        lines.push(format!("{pad}  let {item} = {tmp}_0;"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}  {out}.push({item});"));
+                        lines.push(format!("{pad}}}"));
+                        lines.push(format!("{pad}{target} = new lt.LSet({out} as any);"));
+                    }
                 }
             }
             Ty::Map(key, value) => {
@@ -1453,15 +1465,18 @@ impl<'a> Emitter<'a> {
                         lines.push(format!("{pad}  {target}.set({k}, {v});"));
                         lines.push(format!("{pad}}}"));
                     } else {
+                        let out = self.temp("mout");
                         lines.push(format!("{pad}const {tmp} = {target}.entries;"));
+                        lines.push(format!("{pad}const {out}: unknown[] = [];"));
                         lines.push(format!(
                             "{pad}for (let {tmp}_i = 0; {tmp}_i < {tmp}.length; {tmp}_i++) {{"
                         ));
                         lines.push(format!("{pad}  let {k} = {tmp}[{tmp}_i][0];"));
                         lines.push(format!("{pad}  let {v} = {tmp}[{tmp}_i][1];"));
                         lines.extend(body);
-                        lines.push(format!("{pad}  {tmp}[{tmp}_i] = [{k}, {v}];"));
+                        lines.push(format!("{pad}  {out}.push([{k}, {v}] as const);"));
                         lines.push(format!("{pad}}}"));
+                        lines.push(format!("{pad}{target} = new lt.LMap({out} as any);"));
                     }
                 }
             }
