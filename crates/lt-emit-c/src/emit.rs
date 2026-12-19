@@ -415,24 +415,7 @@ impl<'a> Ctx<'a> {
                     format!("*({elem} *)lt_list_at(&{src}, {index})"),
                 )
             }
-            Ty::Str => {
-                lines.push(format!("{pad}lt_list {src} = lt_str_chars({});", frag.code));
-                (
-                    "lt_str".to_string(),
-                    format!("lt_list_len(&{src})"),
-                    Ty::Str,
-                    format!("*(lt_str *)lt_list_at(&{src}, {index})"),
-                )
-            }
-            _ => {
-                lines.push(format!("{pad}lt_list {src} = {};", frag.code));
-                (
-                    "int64_t".to_string(),
-                    format!("lt_list_len(&{src})"),
-                    Ty::Int,
-                    format!("*(int64_t *)lt_list_at(&{src}, {index})"),
-                )
-            }
+            _ => unreachable!("unsupported C for-loop iterable type {iter_ty:?}"),
         };
         let element = element_code;
         let bound = self.declare_local(var);
@@ -495,13 +478,10 @@ impl<'a> Ctx<'a> {
                 };
                 Frag::plain(code)
             }
-            IrExpr::Str { value, ty } => {
-                let code = match ty {
-                    Ty::Text(kind) => c_text_literal(value, *kind),
-                    _ => c_string(value),
-                };
-                Frag::plain(code)
-            }
+            IrExpr::Str { value, ty } => match ty {
+                Ty::Text(kind) => self.text_literal(value, *kind),
+                _ => Frag::plain(c_string(value)),
+            },
             IrExpr::Bool(value) => Frag::plain(if *value { "true" } else { "false" }),
             IrExpr::Var(name) => Frag::plain(
                 self.var_exprs
@@ -624,10 +604,7 @@ impl<'a> Ctx<'a> {
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let resolved = self.resolve(&operand_ty);
-                    if !matches!(
-                        resolved,
-                        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes
-                    ) {
+                    if !matches!(resolved, Ty::Fixed(_) | Ty::Bool | Ty::Bytes) {
                         let _ = self.meta_name(&resolved, MetaKind::Eq);
                     }
                 }
@@ -635,15 +612,10 @@ impl<'a> Ctx<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Un { op, value, ty } => {
-                if matches!(op, UnOp::Neg) && matches!(ty, Ty::Int) {
-                    if let IrExpr::Int(literal) = value.as_ref() {
-                        return Frag::plain(int_literal(literal.wrapping_neg()));
-                    }
-                }
                 let frag = self.expr(value, level);
                 let code = match (op, ty) {
                     (UnOp::Not, _) => format!("(!({}))", frag.code),
-                    (UnOp::Neg, Ty::Int) => format!("lt_ineg({})", frag.code),
+                    (UnOp::Neg, Ty::Int) => unreachable!("legacy Int negation is not produced"),
                     (UnOp::Neg, _) => format!("(-({}))", frag.code),
                 };
                 Frag {
@@ -681,14 +653,14 @@ impl<'a> Ctx<'a> {
                 // Int and Bool print with `printf` directly; a string or a
                 // generated `LtDisp_*` helper goes through the runtime printer.
                 match ty {
-                    Ty::Int => {
-                        prelude.push(format!("printf(\"%lld\\n\", (long long)({}));", frag.code))
-                    }
                     Ty::Bool => prelude.push(format!(
                         "printf(\"%s\\n\", ({}) ? \"true\" : \"false\");",
                         frag.code
                     )),
-                    Ty::Str | Ty::Text(_) => prelude.push(format!("lt_print(({}));", frag.code)),
+                    Ty::Int | Ty::Str | Ty::Decimal => {
+                        unreachable!("legacy C print type is not produced")
+                    }
+                    Ty::Text(_) => prelude.push(format!("lt_print(({}));", frag.code)),
                     _ => {
                         let disp = self.meta_name(&ty, MetaKind::Disp);
                         prelude.push(format!("lt_print_utf8({disp}({}));", frag.code));
@@ -719,11 +691,7 @@ impl<'a> Ctx<'a> {
                 }
                 let disp = self.meta_name(ty, MetaKind::Disp);
                 let rendered = format!("{disp}({})", frag.code);
-                let code = match out {
-                    Ty::Text(TextType::Utf8) => rendered,
-                    Ty::Str => format!("utf8_to_cstr({rendered})"),
-                    _ => rendered,
-                };
+                let code = rendered;
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -733,10 +701,10 @@ impl<'a> Ctx<'a> {
                 // A template without an interpolation is just its text.
                 if exprs.is_empty() {
                     let text = parts.first().map(String::as_str).unwrap_or("");
-                    return Frag::plain(match ty {
-                        Ty::Text(kind) => c_text_literal(text, *kind),
-                        _ => c_string(text),
-                    });
+                    return match ty {
+                        Ty::Text(kind) => self.text_literal(text, *kind),
+                        _ => Frag::plain(c_string(text)),
+                    };
                 }
                 let mut prelude = Vec::new();
                 let buffer = self.temp("buf");
@@ -768,22 +736,18 @@ impl<'a> Ctx<'a> {
                 let result = self.temp("text");
                 match ty {
                     Ty::Text(TextType::Utf8) => {
-                        let finished = self.temp("str");
-                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
-                        prelude.push(format!(
-                            "lt_utf8 {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
-                        ));
+                        prelude.push(format!("lt_utf8 {result} = lt_buf_finish_utf8(&{buffer});"));
                     }
                     Ty::Text(TextType::Ascii) => {
-                        let finished = self.temp("str");
-                        prelude.push(format!("lt_str {finished} = lt_buf_finish(&{buffer});"));
+                        let finished = self.temp("text");
                         prelude.push(format!(
-                            "lt_ascii {result} = {{ .data = (const uint8_t *){finished}, .len = {buffer}.len }};"
+                            "lt_utf8 {finished} = lt_buf_finish_utf8(&{buffer});"
+                        ));
+                        prelude.push(format!(
+                            "lt_ascii {result} = {{ .data = {finished}.data, .len = {finished}.len }};"
                         ));
                     }
-                    _ => {
-                        prelude.push(format!("lt_str {result} = lt_buf_finish(&{buffer});"));
-                    }
+                    _ => unreachable!("template expressions produce Utf8"),
                 }
                 Frag {
                     prelude,
@@ -1397,7 +1361,7 @@ impl<'a> Ctx<'a> {
         ));
         let ret = self.resolve(&self.current_ret.clone());
         match &source_ty {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..) | Ty::Str) => {
+            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
                 let ret = self.resolve(&ret);
                 let none = if nullable_fnptr(&ret) {
                     "NULL".to_string()
@@ -1946,14 +1910,9 @@ impl<'a> Ctx<'a> {
             } => self.fixed_endian_put(
                 prelude, &recv.code, &rendered, bits, signed, little, &result_ty,
             ),
-            Builtin::BytesFromStr => Frag {
-                prelude,
-                code: format!("lt_bytes_from_str({})", recv.code),
-            },
-            Builtin::BytesToStr => Frag {
-                prelude,
-                code: format!("lt_bytes_to_str({})", recv.code),
-            },
+            Builtin::BytesFromStr | Builtin::BytesToStr => {
+                unreachable!("legacy Bytes<->Str builtin is not produced by the language surface")
+            }
             Builtin::BytesLen => Frag {
                 prelude,
                 code: format!("lt_bytes_len({})", recv.code),
@@ -2125,101 +2084,94 @@ impl<'a> Ctx<'a> {
                     &result_ty,
                 )
             }
-            Builtin::LegacyStrToUtf8 => Frag {
-                prelude,
-                code: format!("utf8_from_cstr({})", recv.code),
-            },
-            Builtin::Utf8ToLegacyStr => Frag {
-                prelude,
-                code: format!("utf8_to_cstr({})", recv.code),
-            },
+            Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => {
+                unreachable!("legacy Str conversion is not produced by the language surface")
+            }
             Builtin::StrLen => {
-                if matches!(recv_ty, Ty::Text(_)) {
-                    Frag {
-                        prelude,
-                        code: format!("lt_utf8_len({})", recv.code),
-                    }
-                } else {
-                    Frag {
-                        prelude,
-                        code: format!("((int64_t)lt_str_len({}))", recv.code),
-                    }
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                Frag {
+                    prelude,
+                    code: format!("lt_{}_len({})", crate::c_text_name(kind), recv.code),
                 }
             }
             Builtin::StrTrim => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_trim"
-                } else {
-                    "lt_str_trim"
-                };
-                self.str1(prelude, function, &recv.code)
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str1(
+                    prelude,
+                    &format!("lt_{}_trim", crate::c_text_name(kind)),
+                    &recv.code,
+                )
             }
             Builtin::StrTrimIndent => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_trim_indent"
-                } else {
-                    "lt_str_trim_indent"
-                };
-                self.str1(prelude, function, &recv.code)
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str1(
+                    prelude,
+                    &format!("lt_{}_trim_indent", crate::c_text_name(kind)),
+                    &recv.code,
+                )
             }
             Builtin::StrLower => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_lower"
-                } else {
-                    "lt_str_lower"
-                };
-                self.str1(prelude, function, &recv.code)
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str1(
+                    prelude,
+                    &format!("lt_{}_lower", crate::c_text_name(kind)),
+                    &recv.code,
+                )
             }
             Builtin::StrUpper => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_upper"
-                } else {
-                    "lt_str_upper"
-                };
-                self.str1(prelude, function, &recv.code)
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str1(
+                    prelude,
+                    &format!("lt_{}_upper", crate::c_text_name(kind)),
+                    &recv.code,
+                )
             }
             Builtin::StrSplit => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_split"
-                } else {
-                    "lt_str_split"
-                };
-                self.str2(prelude, function, &recv.code, &rendered[0])
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str2(
+                    prelude,
+                    &format!("lt_{}_split", crate::c_text_name(kind)),
+                    &recv.code,
+                    &rendered[0],
+                )
             }
             Builtin::StrStartsWith => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_starts_with"
-                } else {
-                    "lt_str_starts_with"
-                };
-                self.str2bool(prelude, function, &recv.code, &rendered[0])
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str2bool(
+                    prelude,
+                    &format!("lt_{}_starts_with", crate::c_text_name(kind)),
+                    &recv.code,
+                    &rendered[0],
+                )
             }
             Builtin::StrEndsWith => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_ends_with"
-                } else {
-                    "lt_str_ends_with"
-                };
-                self.str2bool(prelude, function, &recv.code, &rendered[0])
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str2bool(
+                    prelude,
+                    &format!("lt_{}_ends_with", crate::c_text_name(kind)),
+                    &recv.code,
+                    &rendered[0],
+                )
             }
             Builtin::StrContains => {
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_contains"
-                } else {
-                    "lt_str_contains"
-                };
-                self.str2bool(prelude, function, &recv.code, &rendered[0])
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                self.str2bool(
+                    prelude,
+                    &format!("lt_{}_contains", crate::c_text_name(kind)),
+                    &recv.code,
+                    &rendered[0],
+                )
             }
             Builtin::StrReplace => {
                 let value = self.temp("str");
-                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
-                    ("lt_utf8", "lt_utf8_replace")
-                } else {
-                    ("lt_str", "lt_str_replace")
-                };
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
                 prelude.push(format!(
-                    "{ctype} {value} = {function}({}, {}, {});",
-                    recv.code, rendered[0], rendered[1]
+                    "{} {value} = lt_{}_replace({}, {}, {});",
+                    crate::c_text_type(kind),
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0],
+                    rendered[1]
                 ));
                 Frag {
                     prelude,
@@ -2228,14 +2180,14 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrSlice => {
                 let value = self.temp("str");
-                let (ctype, function) = if matches!(recv_ty, Ty::Text(_)) {
-                    ("lt_utf8", "lt_utf8_slice")
-                } else {
-                    ("lt_str", "lt_str_slice")
-                };
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
                 prelude.push(format!(
-                    "{ctype} {value} = {function}({}, {}, {});",
-                    recv.code, rendered[0], rendered[1]
+                    "{} {value} = lt_{}_slice({}, {}, {});",
+                    crate::c_text_type(kind),
+                    crate::c_text_name(kind),
+                    recv.code,
+                    rendered[0],
+                    rendered[1]
                 ));
                 Frag {
                     prelude,
@@ -2244,37 +2196,19 @@ impl<'a> Ctx<'a> {
             }
             Builtin::StrChars => {
                 let value = self.temp("chars");
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_chars"
-                } else {
-                    "lt_str_chars"
-                };
-                prelude.push(format!("lt_list {value} = {function}({});", recv.code));
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
+                prelude.push(format!(
+                    "lt_list {value} = lt_{}_chars({});",
+                    crate::c_text_name(kind),
+                    recv.code
+                ));
                 Frag {
                     prelude,
                     code: value,
                 }
             }
             Builtin::StrChar => {
-                let option = self.type_ref(&result_ty);
-                let out = self.temp("ch");
-                let value = self.temp("opt");
-                prelude.push(format!("lt_str {out} = \"\";"));
-                if nullable_fnptr(&result_ty) {
-                    prelude.push(format!(
-                        "{} {value} = lt_str_char_at({}, {}, &{out}) ? {out} : NULL;",
-                        option, recv.code, rendered[0]
-                    ));
-                } else {
-                    prelude.push(format!(
-                        "{} {value} = lt_str_char_at({}, {}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
-                        option, recv.code, rendered[0], option, option
-                    ));
-                }
-                Frag {
-                    prelude,
-                    code: value,
-                }
+                unreachable!("legacy Str indexing is not produced by the language surface")
             }
             Builtin::StrParseDecimal => {
                 if matches!(recv_ty, Ty::Text(_)) {
@@ -2295,120 +2229,25 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_parse_decimal"
-                } else {
-                    "lt_decimal_parse"
-                };
-                self.checked_option(
-                    prelude,
-                    &format!("{function}({}, &__OUT__)", recv.code),
-                    &result_ty,
-                )
+                unreachable!("Utf8.parse_decimal always targets Option<Decimal<S, W>>")
             }
-            Builtin::DecimalFromInt => Frag {
-                prelude,
-                code: format!("lt_decimal_from_i64({})", recv.code),
-            },
-            Builtin::DecimalToInt => self.checked_option(
-                prelude,
-                &format!("lt_decimal_to_i64({}, &__OUT__)", recv.code),
-                &result_ty,
-            ),
-            Builtin::DecimalScale => Frag {
-                prelude,
-                code: format!("lt_decimal_scale({})", recv.code),
-            },
-            Builtin::DecimalAdd => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_add({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalSub => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_sub({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalMul => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_mul({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalDiv => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_div({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalRem => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_rem({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalNeg => self.checked_result(
-                prelude,
-                &format!("lt_decimal_neg({}, &__OUT__, &__ERR__)", recv.code),
-                &result_ty,
-            ),
-            Builtin::DecimalAbs => self.checked_result(
-                prelude,
-                &format!("lt_decimal_abs({}, &__OUT__, &__ERR__)", recv.code),
-                &result_ty,
-            ),
-            Builtin::DecimalRound => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_round({}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
-                    recv.code, rendered[0], rendered[1]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalAddRound => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_add_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
-                    recv.code, rendered[0], rendered[1], rendered[2]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalSubRound => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_sub_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
-                    recv.code, rendered[0], rendered[1], rendered[2]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalMulRound => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_mul_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
-                    recv.code, rendered[0], rendered[1], rendered[2]
-                ),
-                &result_ty,
-            ),
-            Builtin::DecimalDivRound => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_decimal_div_round({}, {}, {}, (lt_rounding)(({}).tag), &__OUT__, &__ERR__)",
-                    recv.code, rendered[0], rendered[1], rendered[2]
-                ),
-                &result_ty,
-            ),
+            Builtin::DecimalFromInt
+            | Builtin::DecimalToInt
+            | Builtin::DecimalScale
+            | Builtin::DecimalAdd
+            | Builtin::DecimalSub
+            | Builtin::DecimalMul
+            | Builtin::DecimalDiv
+            | Builtin::DecimalRem
+            | Builtin::DecimalNeg
+            | Builtin::DecimalAbs
+            | Builtin::DecimalRound
+            | Builtin::DecimalAddRound
+            | Builtin::DecimalSubRound
+            | Builtin::DecimalMulRound
+            | Builtin::DecimalDivRound => {
+                unreachable!("legacy dynamic Decimal is not produced by the language surface")
+            }
             Builtin::DecimalFixedFromInt { scale, width, from } => {
                 let source = match (from.bits() <= 64, from.signed()) {
                     (true, true) => format!("lt_i128_from_i64((int64_t)({}))", recv.code),
@@ -2598,64 +2437,27 @@ impl<'a> Ctx<'a> {
                     &result,
                 )
             }
-            Builtin::IntAdd => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_int_add({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::IntSub => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_int_sub({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::IntMul => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_int_mul({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::IntDiv => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_int_div({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::IntRem => self.checked_result(
-                prelude,
-                &format!(
-                    "lt_int_rem({}, {}, &__OUT__, &__ERR__)",
-                    recv.code, rendered[0]
-                ),
-                &result_ty,
-            ),
-            Builtin::IntNeg => self.checked_result(
-                prelude,
-                &format!("lt_int_neg({}, &__OUT__, &__ERR__)", recv.code),
-                &result_ty,
-            ),
+            Builtin::IntAdd
+            | Builtin::IntSub
+            | Builtin::IntMul
+            | Builtin::IntDiv
+            | Builtin::IntRem
+            | Builtin::IntNeg => {
+                unreachable!("legacy Int builtin is not produced by the language surface")
+            }
             Builtin::StrParseInt => {
+                let kind = c_text_kind_of(&recv_ty).unwrap_or(TextType::Utf8);
                 let option = self.type_ref(&result_ty);
                 let out = self.temp("parsed");
                 let value = self.temp("opt");
                 prelude.push(format!("int64_t {out} = 0;"));
-                let function = if matches!(recv_ty, Ty::Text(_)) {
-                    "lt_utf8_parse_int"
-                } else {
-                    "lt_str_parse_i64"
-                };
                 prelude.push(format!(
-                    "{} {value} = {function}({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
-                    option, recv.code, option, option
+                    "{} {value} = lt_{}_parse_int({}, &{out}) ? ({} ){{ .tag = 1, .value = {out} }} : ({} ){{ .tag = 0 }};",
+                    option,
+                    crate::c_text_name(kind),
+                    recv.code,
+                    option,
+                    option
                 ));
                 Frag {
                     prelude,
@@ -2830,9 +2632,9 @@ impl<'a> Ctx<'a> {
                     .first()
                     .map(|expr| match self.expr_ty(expr) {
                         Ty::Fn(_, ret) => *ret,
-                        _ => Ty::Int,
+                        _ => Ty::Fixed(FixedInt::I64),
                     })
-                    .unwrap_or(Ty::Int);
+                    .unwrap_or(Ty::Fixed(FixedInt::I64));
                 self.list_sort_by(
                     prelude, &recv.code, &recv_ty, &rendered, &result_ty, &key_ty,
                 )
@@ -2931,7 +2733,7 @@ impl<'a> Ctx<'a> {
                     "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_utf8(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_utf8(&{buffer}, {disp}(*e)); }}",
                     rendered[0]
                 ));
-                prelude.push(format!("lt_str {value} = lt_buf_finish(&{buffer});"));
+                prelude.push(format!("lt_utf8 {value} = lt_buf_finish_utf8(&{buffer});"));
                 Frag {
                     prelude,
                     code: value,
@@ -3750,12 +3552,8 @@ impl<'a> Ctx<'a> {
             "eq" | "not_equal" => {
                 let equal = name == "eq";
                 let direct = match (&ty, equal) {
-                    (Ty::Int, true) => Some("lt_expect_eq_i64"),
-                    (Ty::Int, false) => Some("lt_expect_ne_i64"),
                     (Ty::Fixed(FixedInt::I64), true) => Some("lt_expect_eq_i64"),
                     (Ty::Fixed(FixedInt::I64), false) => Some("lt_expect_ne_i64"),
-                    (Ty::Str, true) => Some("lt_expect_eq_str"),
-                    (Ty::Str, false) => Some("lt_expect_ne_str"),
                     (Ty::Bool, true) => Some("lt_expect_eq_bool"),
                     (Ty::Bool, false) => Some("lt_expect_ne_bool"),
                     _ => None,
@@ -3788,14 +3586,7 @@ impl<'a> Ctx<'a> {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 if matches!(ty, Ty::Int) {
-                    let function = match op {
-                        BinOp::Add => "lt_iadd",
-                        BinOp::Sub => "lt_isub",
-                        BinOp::Mul => "lt_imul",
-                        BinOp::Div => "lt_idiv",
-                        _ => "lt_irem",
-                    };
-                    return format!("{function}({left}, {right})");
+                    unreachable!("legacy Int arithmetic is not produced by the language surface");
                 }
                 let symbol = match op {
                     BinOp::Add => "+",
@@ -3808,17 +3599,18 @@ impl<'a> Ctx<'a> {
             BinOp::Eq | BinOp::Ne => {
                 let negate = matches!(op, BinOp::Ne);
                 let base = match ty {
-                    Ty::Int | Ty::Bool => format!("({left} == {right})"),
+                    Ty::Bool => format!("({left} == {right})"),
+                    Ty::Int | Ty::Str | Ty::Decimal => {
+                        unreachable!("legacy C comparison type is not produced")
+                    }
                     Ty::Fixed(kind) => format!(
                         "lt_fixed_{}_eq({left}, {right})",
                         crate::c_fixed_name(*kind)
                     ),
-                    Ty::Str => format!("lt_str_eq({left}, {right})"),
                     Ty::Text(kind) => {
                         format!("lt_{}_eq({left}, {right})", crate::c_text_name(*kind))
                     }
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
-                    Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
                     Ty::DecimalFixed { width, .. } => format!(
                         "lt_fixed_{}_eq(({left}).coef, ({right}).coef)",
                         if width.bits() == 64 { "i64" } else { "i128" }
@@ -3849,13 +3641,7 @@ impl<'a> Ctx<'a> {
                     );
                 }
                 if matches!(ty, Ty::Str) {
-                    let symbol = match op {
-                        BinOp::Lt => "<",
-                        BinOp::Le => "<=",
-                        BinOp::Gt => ">",
-                        _ => ">=",
-                    };
-                    return format!("(lt_str_cmp({left}, {right}) {symbol} 0)");
+                    unreachable!("legacy Str ordering is not produced by the language surface");
                 }
                 if let Ty::Text(kind) = ty {
                     let symbol = match op {
@@ -3879,13 +3665,7 @@ impl<'a> Ctx<'a> {
                     return format!("(lt_bytes_cmp({left}, {right}) {symbol} 0)");
                 }
                 if matches!(ty, Ty::Decimal) {
-                    let symbol = match op {
-                        BinOp::Lt => "<",
-                        BinOp::Le => "<=",
-                        BinOp::Gt => ">",
-                        _ => ">=",
-                    };
-                    return format!("(lt_decimal_cmp({left}, {right}) {symbol} 0)");
+                    unreachable!("legacy Decimal ordering is not produced by the language surface");
                 }
                 if let Ty::DecimalFixed { width, .. } = ty {
                     let symbol = match op {
@@ -4275,7 +4055,10 @@ impl<'a> Ctx<'a> {
                 lines.push(format!("{pad}lt_validate_json_number({target});"));
             }
             Ty::Generic(_) => {
-                lines.push(format!("{pad}lt_validate_str({target});"));
+                unreachable!("generic api declarations are rejected for C")
+            }
+            Ty::Int | Ty::Decimal | Ty::Str => {
+                unreachable!("legacy C type is not produced by the language surface")
             }
             Ty::Bool
             | Ty::Bytes
@@ -4285,9 +4068,6 @@ impl<'a> Ctx<'a> {
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
             | Ty::Handle(_)
-            | Ty::Int
-            | Ty::Decimal
-            | Ty::Str
             | Ty::Var(_)
             | Ty::Error => {}
             Ty::Option(inner) => {
@@ -4556,18 +4336,16 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         let pad = "    ".repeat(level);
         match &ty {
-            Ty::Str => lines.push(format!("{pad}lt_validate_str({expr});")),
+            Ty::Int | Ty::Decimal | Ty::Str => {
+                unreachable!("legacy C type is not produced by the language surface")
+            }
             Ty::Text(kind) => lines.push(format!(
                 "{pad}lt_validate_{}({expr});",
                 crate::c_text_name(*kind)
             )),
-            Ty::Decimal => lines.push(format!(
-                "{pad}if (!lt_decimal_valid({expr})) lt_panic(\"invalid Decimal\");"
-            )),
             Ty::DecimalFixed { .. } => {}
             Ty::JsonNumber => lines.push(format!("{pad}lt_validate_json_number({expr});")),
             Ty::Bytes
-            | Ty::Int
             | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Unit
@@ -4579,11 +4357,6 @@ impl<'a> Ctx<'a> {
             | Ty::Error => {}
             Ty::Option(inner) => {
                 if nullable_fnptr(&ty) {
-                    if matches!(**inner, Ty::Str) {
-                        lines.push(format!("{pad}if ({expr} != NULL) {{"));
-                        self.emit_validation(lines, inner, expr, level + 1);
-                        lines.push(format!("{pad}}}"));
-                    }
                 } else {
                     let ctype = self.type_ref(&ty);
                     let tmp = self.temp("vopt");
@@ -4769,6 +4542,44 @@ pub(crate) fn c_text_kind_of(ty: &Ty) -> Option<TextType> {
     }
 }
 
+impl<'a> Ctx<'a> {
+    /// Render an encoded text literal. UTF-16/UTF-32 data is stored in a
+    /// function-local `static const` array so returning the value cannot leave
+    /// a dangling compound-literal pointer; the value itself is still built
+    /// with a C compound literal.
+    fn text_literal(&mut self, value: &str, kind: TextType) -> Frag {
+        match kind {
+            TextType::Utf16 if !value.is_empty() => {
+                let units: Vec<u16> = value.encode_utf16().collect();
+                let data = self.temp("u16");
+                let items = units
+                    .iter()
+                    .map(|unit| format!("0x{unit:04x}u"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Frag {
+                    prelude: vec![format!("static const uint16_t {data}[] = {{ {items} }};")],
+                    code: format!("(lt_utf16){{ .data = {data}, .len = {} }}", units.len()),
+                }
+            }
+            TextType::Utf32 if !value.is_empty() => {
+                let scalars: Vec<u32> = value.chars().map(|ch| ch as u32).collect();
+                let data = self.temp("u32");
+                let items = scalars
+                    .iter()
+                    .map(|scalar| format!("0x{scalar:04x}u"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                Frag {
+                    prelude: vec![format!("static const uint32_t {data}[] = {{ {items} }};")],
+                    code: format!("(lt_utf32){{ .data = {data}, .len = {} }}", scalars.len()),
+                }
+            }
+            _ => Frag::plain(c_text_literal(value, kind)),
+        }
+    }
+}
+
 fn c_text_literal(value: &str, kind: TextType) -> String {
     let quoted = c_string(value);
     let len = value.len();
@@ -4777,8 +4588,36 @@ fn c_text_literal(value: &str, kind: TextType) -> String {
             format!("(lt_ascii){{ .data = (const uint8_t *){quoted}, .len = {len} }}")
         }
         TextType::Utf8 => format!("(lt_utf8){{ .data = (const uint8_t *){quoted}, .len = {len} }}"),
-        TextType::Utf16 => "(lt_utf16){ .data = NULL, .len = 0 }".to_string(),
-        TextType::Utf32 => "(lt_utf32){ .data = NULL, .len = 0 }".to_string(),
+        TextType::Utf16 => {
+            let units: Vec<u16> = value.encode_utf16().collect();
+            if units.is_empty() {
+                return "(lt_utf16){ .data = NULL, .len = 0 }".to_string();
+            }
+            let data = units
+                .iter()
+                .map(|unit| format!("0x{unit:04x}u"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "(lt_utf16){{ .data = (const uint16_t[]){{ {data} }}, .len = {} }}",
+                units.len()
+            )
+        }
+        TextType::Utf32 => {
+            let scalars: Vec<u32> = value.chars().map(|ch| ch as u32).collect();
+            if scalars.is_empty() {
+                return "(lt_utf32){ .data = NULL, .len = 0 }".to_string();
+            }
+            let data = scalars
+                .iter()
+                .map(|scalar| format!("0x{scalar:04x}u"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "(lt_utf32){{ .data = (const uint32_t[]){{ {data} }}, .len = {} }}",
+                scalars.len()
+            )
+        }
     }
 }
 
@@ -4832,7 +4671,7 @@ fn map_types(ty: &Ty) -> (Ty, Ty) {
 }
 
 fn nullable_fnptr(ty: &Ty) -> bool {
-    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..) | Ty::Str))
+    matches!(ty, Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)))
 }
 
 fn option_inner(ty: &Ty) -> Ty {
@@ -5158,5 +4997,29 @@ fn c_fixed_to_expr(recv: &str, from: FixedInt, to: FixedInt) -> String {
         } else {
             format!("(({target}){{ .lo = ({recv}).lo, .hi = ({recv}).hi }})")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_literals_encode_utf16_units_and_utf32_scalars() {
+        let utf16 = c_text_literal("A😀", TextType::Utf16);
+        assert!(utf16.contains("0x0041u"), "{utf16}");
+        assert!(utf16.contains("0xd83du"), "{utf16}");
+        assert!(utf16.contains("0xde00u"), "{utf16}");
+        assert!(utf16.contains(".len = 3"), "{utf16}");
+        assert!(!utf16.contains("NULL"), "{utf16}");
+
+        let utf32 = c_text_literal("A😀", TextType::Utf32);
+        assert!(utf32.contains("0x0041u"), "{utf32}");
+        assert!(utf32.contains("0x1f600u"), "{utf32}");
+        assert!(utf32.contains(".len = 2"), "{utf32}");
+        assert!(!utf32.contains("NULL"), "{utf32}");
+
+        let empty = c_text_literal("", TextType::Utf16);
+        assert!(empty.contains(".len = 0"), "{empty}");
     }
 }

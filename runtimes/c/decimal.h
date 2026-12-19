@@ -4,31 +4,6 @@
 
 #include "lt_core.h"
 
-/* --- Decimal: signed i128 coefficient, scale 0..=28 -------------------- */
-/* Value = coefficient x 10^-scale, where the coefficient is a full signed
- * 128-bit two's-complement integer. `lt_decimal_valid` checks the scale; the
- * coefficient field pair can represent every i128 value including MIN. */
-typedef struct {
-    uint64_t lo;
-    int64_t hi;
-    uint8_t scale;
-} lt_decimal;
-
-typedef enum {
-    LT_NUM_DIVISION_BY_ZERO,
-    LT_NUM_OVERFLOW,
-    LT_NUM_SCALE_OVERFLOW,
-    LT_NUM_NON_TERMINATING
-} lt_num_error;
-
-typedef enum {
-    LT_ROUND_HALF_EVEN,
-    LT_ROUND_HALF_UP,
-    LT_ROUND_TRUNC,
-    LT_ROUND_FLOOR,
-    LT_ROUND_CEIL
-} lt_rounding;
-
 bool lt_decimal_valid(lt_decimal d);
 const char *lt_num_error_display(lt_num_error error);
 const char *lt_rounding_display(lt_rounding mode);
@@ -81,14 +56,6 @@ bool lt_decimal_json_string(lt_decimal d, char *buf, size_t cap);
 /* Numeric comparison ignoring stored scale: -1, 0, or 1. */
 int lt_decimal_cmp(lt_decimal a, lt_decimal b);
 bool lt_decimal_eq(lt_decimal a, lt_decimal b);
-
-/* --- checked Int arithmetic (i64) --------------------------------------- */
-bool lt_int_add(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
-bool lt_int_sub(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
-bool lt_int_mul(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
-bool lt_int_div(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
-bool lt_int_rem(int64_t a, int64_t b, int64_t *out, lt_num_error *err);
-bool lt_int_neg(int64_t a, int64_t *out, lt_num_error *err);
 
 /* --- fixed-scale Decimal<S, W> named monomorphic types ----------------- */
 typedef struct { int64_t coef; } lt_decimal_0_i64;

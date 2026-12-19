@@ -3,16 +3,6 @@
 #define LT_DICT_H
 
 #include "lt_core.h"
-#include "lt_list.h"
-#include "lt_utf8.h"
-
-/* --- immutable dicts (insertion order) --------------------------------- */
-typedef struct {
-    lt_utf8 *keys;
-    unsigned char *vals;
-    size_t len;
-    size_t vsize;
-} lt_dict;
 
 lt_dict lt_dict_new(size_t vsize);
 lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value);

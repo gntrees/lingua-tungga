@@ -3,8 +3,6 @@
 #define LT_UTF8_H
 
 #include "lt_core.h"
-#include "lt_list.h"
-#include "lt_decimal.h"
 
 lt_ascii lt_ascii_lit(const uint8_t *ptr, size_t len);
 lt_utf8 lt_utf8_lit(const char *ptr, size_t bytes);
@@ -44,10 +42,6 @@ bool lt_utf32_eq(lt_utf32 left, lt_utf32 right);
 int lt_utf32_cmp(lt_utf32 left, lt_utf32 right);
 lt_utf8 lt_disp_ascii(lt_ascii value);
 lt_utf8 lt_disp_utf8(lt_utf8 value);
-void lt_buf_ascii(lt_buf *buf, lt_ascii value);
-void lt_buf_utf8(lt_buf *buf, lt_utf8 value);
-void lt_buf_utf16(lt_buf *buf, lt_utf16 value);
-void lt_buf_utf32(lt_buf *buf, lt_utf32 value);
 lt_utf8 lt_disp_utf16(lt_utf16 value);
 lt_utf8 lt_disp_utf32(lt_utf32 value);
 lt_utf8 lt_disp_ascii_utf8(lt_ascii value);
@@ -98,7 +92,6 @@ bool lt_utf8_contains(lt_utf8 value, lt_utf8 needle);
 lt_utf8 lt_utf8_replace(lt_utf8 value, lt_utf8 from, lt_utf8 to);
 bool lt_utf8_parse_int(lt_utf8 value, int64_t *out);
 lt_utf8 lt_utf8_join(lt_list items, lt_utf8 separator);
-bool lt_utf8_parse_decimal(lt_utf8 value, lt_decimal *out);
 
 /* C const char * boundary helpers. They do not carry embedded NUL. */
 char *utf8_to_cstr(lt_utf8 value);

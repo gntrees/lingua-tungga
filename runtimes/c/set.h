@@ -3,15 +3,6 @@
 #define LT_SET_H
 
 #include "lt_core.h"
-#include "lt_list.h"
-
-/* --- immutable sets ---------------------------------------------------- */
-typedef struct {
-    unsigned char *data;
-    size_t len;
-    size_t elem_size;
-    int (*cmp)(const void *, const void *);
-} lt_set;
 
 lt_set lt_set_new(size_t elem_size, int (*cmp)(const void *, const void *));
 lt_set lt_set_insert(lt_set set, const void *elem);

@@ -3,7 +3,6 @@
 #define LT_FIXED_H
 
 #include "lt_core.h"
-#include "lt_decimal.h"
 
 #define LT_FIXED_DECL(NAME, T) \
     bool lt_fixed_##NAME##_add(T a, T b, T *out, lt_num_error *err); \

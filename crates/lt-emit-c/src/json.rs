@@ -157,8 +157,7 @@ static bool jp_string(Jp *j, lt_utf8 *out) {
         char c;
         if (!jp_take(j, &c)) return false;
         if (c == '"') {
-            lt_str text = lt_buf_finish(&buf);
-            *out = (lt_utf8){ .data = (const uint8_t *)text, .len = buf.len };
+            *out = lt_buf_finish_utf8(&buf);
             return true;
         }
         if (c != '\\') {
@@ -431,10 +430,6 @@ static void jp_escape_bytes(lt_buf *buf, const uint8_t *data, size_t len) {
     lt_buf_char(buf, '"');
 }
 
-static void jp_escape(lt_buf *buf, lt_str text) {
-    jp_escape_bytes(buf, (const uint8_t *)(text == NULL ? "" : text), text == NULL ? 0 : strlen(text));
-}
-
 static void jp_indent(lt_buf *buf, int count) {
     for (int i = 0; i < count; i++) lt_buf_char(buf, ' ');
 }
@@ -517,14 +512,12 @@ static void jp_emit(lt_buf *buf, __V__ value, int depth, int indent, bool pretty
 lt_utf8 LtJson_stringify(__V__ value) {
     lt_buf buf = lt_buf_new();
     jp_emit(&buf, value, 0, 0, false);
-    lt_str text = lt_buf_finish(&buf);
-    return (lt_utf8){ .data = (const uint8_t *)text, .len = buf.len };
+    return lt_buf_finish_utf8(&buf);
 }
 
 lt_utf8 LtJson_pretty(__V__ value, uint64_t indent) {
     lt_buf buf = lt_buf_new();
     jp_emit(&buf, value, 0, (int)indent, true);
-    lt_str text = lt_buf_finish(&buf);
-    return (lt_utf8){ .data = (const uint8_t *)text, .len = buf.len };
+    return lt_buf_finish_utf8(&buf);
 }
 "#;

@@ -4,6 +4,13 @@
 
 ### Breaking changes — low-level types (post-v4, implementation in phases)
 
+- **C runtime output is gated by used domains.** `lt_fixed.h/c`, `lt_utf8.h`, `lt_decimal.h/c`,
+  `lt_bytes.h/c`, and `lt_json_number.h/c` are emitted only when a package uses the
+  corresponding domain (plus dependencies in the Makefile), while shared types and the
+  buffer API live in `lt_core.h`. The legacy `lt_str.h` and dead `Str`/infix-`Int`/dynamic
+  `Decimal` runtime shims (`lt_str_*`, `lt_validate_str`, `lt_disp_str`, `lt_iadd...`,
+  `lt_bytes_from_str/to_str`, legacy `expect_str`) are removed. C `Utf16`/`Utf32` literals
+  now emit real encoded static arrays instead of empty values.
 - **The specification, grammar, guides, and backend mapping documentation move to the
   low-level types design in `docs/design/low-level-types.md`.** The implementation is
   tracked in the design note's phases; this entry records the specified breaking target
