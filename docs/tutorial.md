@@ -54,7 +54,7 @@ Things to note:
 - A `struct` is only data. Behavior lives in package-level functions; `b.genre_label()` is sugar for `genre_label(b)`.
 - All fields are immutable. There is no `null`; absence uses `Option<T>`.
 - `match` must be exhaustive.
-- A plain template uses `Display`. `Int`, `Str`, and structs all have it.
+- A plain template uses `Display`. `I64`, `Utf8`, `Decimal<S, W>`, and structs all have it.
 
 ## 4. Write the logic
 
@@ -81,7 +81,7 @@ Language notes:
 ```
 
 - Tests are package items written `name :: test { … }` with a `snake_case` identifier; test names share the package namespace and collision rules.
-- `sample :: () -> Int { … }` is a private helper because it has no `export`.
+- `sample :: () -> I64 { … }` is a private helper because it has no `export`.
 - Assertions use `expect.eq`, `expect.not_equal`, `expect.true`, and `expect.false`.
 
 ## 6. Check and format
@@ -91,7 +91,7 @@ lt check examples/library/catalog_test.lt
 lt fmt examples/library
 ```
 
-`lt fmt` preserves comments. Inline comments (`x: Int // note`) are rejected; move them to their own line.
+`lt fmt` preserves comments. Inline comments (`x: I64 // note`) are rejected; move them to their own line.
 
 ## 7. Compile and run
 

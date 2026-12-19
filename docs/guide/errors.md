@@ -5,7 +5,7 @@ Lingua Tungga has no exceptions. Expected failure is a value: `Option<T>` for ab
 ## Option
 
 ```lt
-export find :: (c: Catalog, title: Str) -> Option<Book> {
+export find :: (c: Catalog, title: Utf8) -> Option<Book> {
   c.books.filter((b) => b.title == title).get(0)
 }
 ```
@@ -17,7 +17,7 @@ There is no `option.unwrap`; handle `None` with `match`, `?`, or `unwrap_or`.
 ## Result
 
 ```lt
-export parse :: (text: Str) -> Result<Int, Str> {
+export parse :: (text: Utf8) -> Result<I64, Utf8> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("not a number")
@@ -40,13 +40,13 @@ NumError :: enum {
   Overflow
   ScaleOverflow
   NonTerminating
-  InvalidScale
 }
 ```
 
-`Int` overflow, division or remainder by zero, and `Decimal` overflow, scale overflow,
-non-terminating division, or invalid rounding scale become `Err(...)`; no operation wraps,
-rounds silently, or traps. `Display` for `NumError` is deterministic structural data.
+Fixed-width integer overflow, division or remainder by zero, and `Decimal<S, W>` overflow,
+scale overflow, or non-terminating division become `Err(...)`; no operation wraps, rounds
+silently, or traps. Invalid scales/widths are compile errors because they are part of the
+`Decimal<S, W>` type. `Display` for `NumError` is deterministic structural data.
 
 Numeric operators accept `T` or `Result<T, NumError>` operands. Operands evaluate left to
 right; the first `Err` operand is returned directly, otherwise operands are unwrapped and
@@ -63,7 +63,7 @@ Comparisons `== != < <= > >=` always return `Bool` and accept plain values only;
 `expr?` unwraps `Ok`/`Some` and returns the `Err`/`None` from the enclosing procedure.
 
 ```lt
-export double :: (text: Str) -> Result<Int, Str> {
+export double :: (text: Utf8) -> Result<I64, Utf8> {
   value :: parse(text)?
   match value * 2 {
     Ok(doubled) => Ok(doubled)
@@ -88,10 +88,12 @@ return `Option`, and missing `match` arms are compile errors. Traps that remain 
 failures outside language semantics, using the host's native mechanism and never used as
 normal flow:
 
-- invalid values at the `api` boundary (for example invalid UTF-8 or U+0000 in `Str`, or an
-  invalid host `Decimal` with scale > 28 or a malformed coefficient);
+- losses under `api(trap)`, or non-convertible boundary inputs under `api(convert)` (for
+  example NaN/Infinity for fixed-width numbers or cross-domain values); default
+  `api(convert)` lossy conversions are documented in the specification and are not traps;
 - unbounded recursion (stack overflow; the host stack limit is not part of the contract);
 - out-of-memory;
+- FFI misuse;
 - test-runner `expect.*` assertion failures.
 
 Out-of-bounds indexing does **not** trap: `xs[i]`, `m[k]`, `d["k"]`, and `s[i]` return `None`.

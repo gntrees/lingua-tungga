@@ -4,33 +4,112 @@
 
 | Type | Semantics |
 |---|---|
-| `Int` | 64-bit signed, two's complement. Arithmetic is checked and never wraps; arithmetic operators return `Result<Int, NumError>`. |
-| `Decimal` | Exact base-10 value: signed `i128` coefficient (full range, including `i128::MIN`) × `10^-scale`, with `scale` in `0..=28`. Scale is preserved per value. `Eq`/`Ord` compare numeric value (ignoring scale); `Display` preserves stored scale (`1.50` displays `1.50`, `5.0` displays `5.0`). Built-in `Display`/`Eq`/`Ord` cannot be overridden. |
+| `U8`, `U16`, `U32`, `U64`, `U128` | Fixed-width unsigned integers, two's complement bit patterns. Arithmetic is checked and returns `Result<T, NumError>`. |
+| `I8`, `I16`, `I32`, `I64`, `I128` | Fixed-width signed integers, two's complement. Arithmetic is checked and returns `Result<T, NumError>`. |
+| `Decimal<S, W>` | Exact fixed-scale base-10 value: coefficient of width `W` (`I64` or `I128`) with compile-time scale `S` in `0..=28`. `Decimal<S>` is sugar for `Decimal<S, I128>`. |
 | `Bool` | `true` or `false`. |
-| `Str` | Immutable UTF-8 Unicode text, without U+0000. Length and indexing count code points, not bytes or grapheme clusters. Canonical utilities use `str.*` (`str.len(s)`, `str.slice(s, 0, 2)`); receiver sugar `s.len()` is equivalent. |
-| `Bytes` | Immutable byte sequence with no literal syntax. Canonical utilities use `bytes.*` (`bytes.from_str(s)`, `bytes.len(b)`, `bytes.slice(b, 0, 2)`, `bytes.concat(a, b)`); `Bytes` displays as `Bytes(1, 2)` and compares by unsigned byte order. `Bytes` is not JSON data. |
+| `Ascii` | Immutable ASCII text: bytes `0x00..=0x7F`; U+0000 is allowed. |
+| `Utf8` | Immutable valid UTF-8 text (Unicode scalar values); U+0000 is allowed. String literals, templates, `Display`, JSON strings, and `Dict` keys use `Utf8`. |
+| `Utf16` | Immutable sequence of 16-bit code units; unpaired surrogates are allowed. |
+| `Utf32` | Immutable sequence of Unicode scalar values; lone surrogates are rejected. |
+| `Bytes` | Immutable arbitrary byte sequence with no encoding or NUL invariant and no literal syntax. |
+| `JsonNumber` | Validated nominal JSON number lexeme (for example `1.50`, `-0`, `1e2`); constructed with `json.number(Utf8) -> Option<JsonNumber>`. |
 
-## Numbers
+`Int`, `Str`, and dynamic `Decimal` are gone; there are no compatibility aliases. `Float`
+and `math` remain removed: there is no binary floating-point primitive and no exponent
+literal in source.
 
-Spec v4 is a breaking numeric redesign. `Float` and the `math` package remain removed; there is no binary floating-point primitive, no exponent literal, and no per-target IEEE-754 behavior.
+## Fixed-width integers
 
-### Decimal values and literals
+`U8`, `U16`, `U32`, `U64`, `I8`, `I16`, `I32`, `I64`, `I128`, and `U128` are nominal.
+Integer literals are contextually typed: a literal takes the fixed-width type expected by
+its context, must be in range for that type (otherwise a compile error), and defaults to
+`I64` when unconstrained. There is no implicit conversion between different fixed-width
+types, even for variables of the same signedness. A leading `-` on a literal folds into
+the literal, including `-128` for `I8` and `-9223372036854775808` for `I64`.
 
-`Decimal` is an exact base-10 value with a signed `i128` coefficient (full range, including `i128::MIN`) and a stored scale in `0..=28`. It is `coefficient × 10^-scale`. Scale is not normalized away: `1.50` displays as `1.50` and `5.0` as `5.0`, while `Eq`/`Ord` compare numeric values (`1.50 == 1.5`). Built-in `Display`, `Eq`, and `Ord` are not overridable, like `Int` and `Bytes`.
+Canonical stdlib sizes: lengths and indices are `U64`, byte values are `U8`, and Unicode
+code points are `U32`.
 
-Decimal literals are `digits.digits` with optional `_` separators inside digit runs (`1.5`, `1_000.50`). There is no exponent literal. `1.` is `Int` field access, not a decimal literal; `.5` is invalid. A leading `-` on a numeric literal folds into the literal (`-1` is `Int`, `-1.5` is `Decimal`), so negative constants do not produce `Result`. Raw input with more than 28 fractional digits is accepted only when trimming excess trailing zeros minimally reaches scale 28; any non-zero digit beyond scale 28 is rejected (compile error for literals, `None` for `str.parse_decimal`, `Err` for `json.parse`), never rounded.
+Checked arithmetic `+ - * / %` and unary `-` return `Result<T, NumError>`: overflow is
+`Err(Overflow)`, division or remainder by zero is `Err(DivisionByZero)`, `MIN / -1` is
+`Err(Overflow)`, and `MIN % -1` is `Ok(0)`. Division truncates toward zero; the remainder
+follows the sign of the dividend. Bitwise operators `& | ^ ~` operate on the same
+fixed-width type. Shifts `<< >>` take a `U64` count and use an effective shift of
+`n % width`; `>>` is arithmetic for signed types and logical for unsigned types.
 
-`Int` widens implicitly to `Decimal` in any context expecting `Decimal`: mixed arithmetic operands, typed bindings, arguments, returns, and mixed collection literals. There is no `Decimal` → `Int` implicit conversion; use `decimal.to_int`. Two `Int` operands stay `Int`.
+Conversions are receiver built-ins, not implicit coercions:
 
-### Checked arithmetic
+- `x.to_<T>()` wraps or truncates to the low bits of `T` (for example `x.to_U8()`).
+- `x.try_to_<T>() -> Option<T>` returns `Some` only when the value is representable in
+  `T`, otherwise `None`.
+- There are no `to_int` or `from_int` helpers.
 
-Arithmetic operators `+ - * / %` and unary `-` on non-literal operands are checked and return `Result<T, NumError>`. They are sugar for canonical functions: `int.add/sub/mul/div/rem/neg` → `Result<Int, NumError>`, and `decimal.add/sub/mul/div/rem/neg/abs` → `Result<Decimal, NumError>`. If both underlying operand types are `Int`, lowering uses `int.*`; otherwise it uses `decimal.*` with `Int` widening.
+`Bytes` provides little- and big-endian helpers for every width, including 128-bit
+integers; decoding validates the byte length and range as `Option`/`Result`.
 
-- `Int` overflow (including `-Int.min` and `Int.min / -1`) is `Err(Overflow)`; `/0` and `%0` are `Err(DivisionByZero)`; `Int.min % -1` is `Ok(0)`. Division truncates toward zero and `%` follows the sign of the dividend. No operation wraps.
-- `Decimal` is exact-only without silent rounding. `add`/`sub` align to the maximum scale and report `Overflow` if the coefficient does not fit `i128`. `mul` takes the exact coefficient product; a result scale above 28 is `ScaleOverflow` and coefficient overflow is `Overflow`. `div` is exact-only: non-terminating base-10 quotients are `NonTerminating`, terminating results needing more than 28 fractional digits are `ScaleOverflow`, coefficient overflow is `Overflow`, and `/0` is `DivisionByZero`; the result scale starts at `max(operand scales)` and extends minimally until the remainder is 0. `rem` aligns to `max(sa, sb)` (scaling overflow is `Overflow`), uses integer remainder truncating toward zero with the dividend's sign, and keeps that scale (`5.50 % 2.0 = 1.50`, `-7.0 % 2.0 = -1.0`). `neg`/`abs` report `Overflow` on `i128::MIN`.
-- Numeric operator operands may be `T` or `Result<T, NumError>`. Operands evaluate left to right; the first `Err` operand is returned directly, otherwise operands are unwrapped and the operation is computed. Auto-propagation is expression-level only and does not apply to user functions or other error types.
+## Text types
 
-`NumError` is a built-in enum with no payload or message function and deterministic structural `Display`:
+| Type | Invariant | Unit | U+0000 |
+|---|---|---|---|
+| `Ascii` | bytes `0x00..=0x7F` | byte | allowed |
+| `Utf8` | valid UTF-8 / Unicode scalar values | byte / text | allowed |
+| `Utf16` | 16-bit code units; unpaired surrogates allowed | code unit | allowed |
+| `Utf32` | valid Unicode scalar values; lone surrogates rejected | scalar | allowed |
+| `Bytes` | arbitrary bytes, no encoding | byte | allowed |
+
+`Utf8`/`Utf32` reject lone surrogates; `Utf16` and `Bytes` preserve them. There is no
+`Str`, `CStr`, `Text`, or `ZStr`. String literals and template interpolation produce
+`Utf8`, and `\u{0}` is allowed. `Dict` keys are `Utf8`. Full text operations live on
+`Utf8` in the `utf8.*` namespace; `Ascii`/`Utf16`/`Utf32` expose unit-level operations and
+explicit conversions only. Every conversion is explicit (`Option`/`Result`) and never
+replaces or rounds invalid input: no lossy text substitution happens inside the language.
+
+`Bytes` conversions use `bytes.to_utf8` / `bytes.from_utf8`; the old `to_str`/`from_str`
+names are gone. C `const char *` interop is boundary helpers only (`utf8_to_cstr`,
+`utf8_from_cstr`), not a language type.
+
+## Fixed-scale Decimal
+
+Only `Decimal<S, W>` exists. `S` is a compile-time scale in `0..=28` and `W` is a signed
+coefficient width, `I64` or `I128`; `Decimal<S>` is sugar for `Decimal<S, I128>`. A
+coefficient-only form is stored at runtime; scale lives in the type. `Eq` and `Ord` compare
+values of the same `(S, W)`, and `Display` renders exactly the type's scale (zero-padded).
+Built-in `Display`, `Eq`, and `Ord` cannot be overridden.
+
+`Decimal` syntax is a built-in special case (a constant scale plus default width), not
+general const generics or default type parameters. Decimal literals are contextually
+typed: unconstrained, the scale defaults to the written fractional digit count and
+`W` defaults to `I128`. A non-zero digit beyond the target `S` is a compile error; excess
+trailing zeros may be trimmed. Fixed-width integers do not implicitly convert to
+`Decimal`; use `decimal.from_<T>(x) -> Result<Decimal<S, W>, NumError>` where `S/W` come
+from context.
+
+Operations only combine the same `(W, S)`:
+
+- `+ -`: checked coefficient in `Decimal<S, W>`; overflow is `Err(Overflow)`.
+- `*`: same `W`, result `Decimal<S1 + S2, W>`; `S1 + S2 > 28` is a compile error and
+  coefficient overflow is `Err(Overflow)`.
+- `/`: exact-only at scale `S`; non-terminating quotients are `Err(NonTerminating)`,
+  terminating results needing more than `S` digits are `Err(ScaleOverflow)`, and a zero
+  divisor is `Err(DivisionByZero)`.
+- `%`: same `(W, S)`, result scale `S`, sign follows the dividend; a zero divisor is an
+  error.
+- Unary `-` and `abs`: checked overflow at the coefficient minimum.
+
+Explicit rounding only: `decimal.round`, `decimal.add_round`, `decimal.sub_round`,
+`decimal.mul_round`, and `decimal.div_round` return `Result<Decimal<S, W>, NumError>`
+with the target `S/W` taken from context; if no context determines `S/W` it is a compile
+error. Conversion between Decimal scales or widths is explicit: widening is checked for
+overflow, narrowing is exact-only, and rounding must go through the explicit rounding
+functions.
+
+`utf8.parse_decimal(Utf8) -> Option<Decimal<S, W>>` and conversion from `JsonNumber` to
+`Decimal<S, W>` are exact-only. They accept an optional sign, digits, a fraction, and an
+optional exponent (no underscores), trim excess trailing zeros minimally, never round,
+and return `None` on invalid syntax, overflow, or any non-zero digit beyond `S`.
+
+`NumError` is a built-in enum with no payload and deterministic structural `Display`:
 
 ```lt
 NumError :: enum {
@@ -38,19 +117,42 @@ NumError :: enum {
   Overflow
   ScaleOverflow
   NonTerminating
-  InvalidScale
 }
 ```
 
-`Rounding` is a built-in enum: `HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward zero), `Floor` (`-infinity`), `Ceil` (`+infinity`). Explicit rounding functions return `Result`, auto-propagate numeric `Result` arguments, require `scale` in `0..=28` (else `Err(InvalidScale)`), and store the result with exactly the requested scale padding zeros: `decimal.round(d, scale, mode)` and `decimal.add_round`/`sub_round`/`mul_round`/`div_round(a, b, scale, mode)`. The distinct names avoid same-name overloading, which the language allows only by differing receiver types.
+`InvalidScale` is removed because scale is part of the type and checked at compile time.
+`Rounding` is a built-in enum: `HalfEven`, `HalfUp` (ties away from zero), `Trunc` (toward
+zero), `Floor` (`-infinity`), and `Ceil` (`+infinity`).
 
-Other numeric helpers: `decimal.from_int(Int) -> Decimal` (total, scale 0), `decimal.scale(Decimal) -> Int`, `decimal.to_int(Decimal) -> Option<Int>` (`Some` only for exact integers fitting `i64`), and `str.parse_decimal(Str) -> Option<Decimal>` (optional sign, digits, fraction, optional exponent; no underscores; rejects invalid, out-of-range, and unrepresentable values without rounding; excess trailing zeros trimmed only as above). `str.parse_int` remains `Option<Int>`.
+Arithmetic operator operands may be `T` or `Result<T, NumError>`; operands evaluate left
+to right, the first `Err` is returned directly, and otherwise operands are unwrapped and
+computed. Auto-propagation is expression-level and does not apply to user functions or
+other error types.
 
-Comparisons `== != < <= > >=` always return `Bool` and are sugar for generic built-ins `eq.eq`/`eq.ne` and `ord.lt`/`ord.le`/`ord.gt`/`ord.ge` (`ord.cmp` remains). They accept plain values only; `Result` operands must be handled with `?` or `match` first. Using a type without `Eq`/`Ord` is a compile error.
+## JSON and `JsonNumber`
 
-`option.unwrap` and `result.unwrap` are removed; use `match`, `?`, or `unwrap_or`. Non-exhaustive `match` (including nested patterns) is a compile error, not a runtime trap. LT-level operations have no traps; arithmetic failures are `Result` values.
+`Value` is the prelude enum:
 
-JSON integrates `Decimal`: `Value` gains a `Decimal(Decimal)` variant. `json.parse` classifies number tokens by lexeme: a plain integer (no `.`/`e`/`E`) becomes `Value.Int` if it fits `i64`, otherwise `Value.Decimal` at scale 0 if it fits Decimal, otherwise `Err`; a token containing `.` or `e`/`E` becomes `Value.Decimal` only when exactly representable (exponent normalizes to coefficient and scale, no rounding), otherwise `Err`. `Value.Decimal` with scale > 0 stringifies with a decimal point preserving stored scale; scale 0 appends `e0` (for example `1000e0`) so type and scale round-trip. Plain `Value.Int` stringifies as an integer. `json.parse` keeps `Result<Value, Str>`.
+```lt
+Value :: enum {
+  Null
+  Bool(Bool)
+  Int(I64)
+  Number(JsonNumber)
+  Str(Utf8)
+  Array(List<Value>)
+  Object(Dict<Value>)
+}
+```
+
+`JsonNumber` stores the exact JSON number lexeme and accepts the full JSON number grammar,
+including exponents. `json.number(Utf8) -> Option<JsonNumber>` validates a lexeme.
+`json.parse(text: Utf8) -> Result<Value, Utf8>` turns integer tokens fitting `I64` into
+`Value.Int`, every other valid number token into `Value.Number` (numeric range is never a
+parse error), and accepts and preserves `\u0000` in strings. Malformed JSON, invalid
+strings, trailing garbage, and nesting deeper than 128 still fail. `json.stringify(Value) ->
+Utf8` writes `JsonNumber` lexemes verbatim, escapes `\u0000`, and preserves object key
+order. `Bytes` is not JSON data.
 
 ## Collections
 
@@ -58,58 +160,65 @@ JSON integrates `Decimal`: `Value` gains a `Decimal(Decimal)` variant. `json.par
 |---|---|---|
 | `List<T>` | insertion order | `[1, 2, 3]` |
 | `Map<K, V>` | sorted by `K` (`Ord`) | none; build with `map.empty()` |
-| `Dict<V>` | insertion order, `Str` keys | `["a": 1, "b": 2]`, empty `[:]` |
+| `Dict<V>` | insertion order, `Utf8` keys | `["a": 1, "b": 2]`, empty `[:]` |
 | `Set<T>` | sorted by `T` | none; build with `set.empty()` |
 
-All collection operations return a new value. Indexing is partial and returns `Option<T>`:
+All collection operations return a new value. Lengths and indices are `U64`. Indexing is
+partial and returns `Option<T>`:
 
 ```lt
 xs[0]      // Option<T>, None when out of bounds
 m[key]     // Option<V>
 d["name"]  // Option<V>
-s[1]       // Option<Str>, one code point
+s[1]       // Option<Utf8>, one Unicode scalar value
 ```
 
-`Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps output identical across targets. `Dict` ignores order for equality but preserves it for display and iteration.
+`Map` requires `K: Eq + Ord`. Its iteration order is the sorted key order, which keeps
+output identical across targets. `Dict` ignores order for equality but preserves it for
+display and iteration.
 
 ## Fixed-size arrays
 
-`T[N]` is an array whose length is part of its type. Dimensions are written
-outermost first, so `Int[2][4]` is two rows of four.
+`T[N]` is an array whose length is part of its type. Dimensions are written outermost
+first, so `I64[2][4]` is two rows of four.
 
 ```lt
 Point :: struct {
-  coords: Int[2]
+  coords: I64[2]
 }
 
-grid: Int[2][2] :: [[1, 2], [3, 4]]
+grid: I64[2][2] :: [[1, 2], [3, 4]]
 ```
 
-- A literal must have exactly `N` elements; `[1, 2, 3]` does not fit `Int[2]`.
-- `xs.len()` is `Int`; `xs[i]` is `Option<T>`, `None` when out of bounds.
-- `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an
-  index, or a `List` when the length is dynamic.
+- A literal must have exactly `N` elements; `[1, 2, 3]` does not fit `I64[2]`.
+- `xs.len()` is `U64`; `xs[i]` is `Option<T>`, `None` when out of bounds.
+- `push`, `map`, `filter`, and `for` do not apply to arrays. Use `len` with an index, or a
+  `List` when the length is dynamic.
 - `Eq`, `Ord`, and `Display` are structural; arrays display as `Array(1, 2)`.
 - In an `api` position the array is a plain host array where the target supports it.
 
 ## Structs and enums
 
-A `struct` is a nominal record with named fields. An `enum` is a nominal sum type whose variants may carry payloads.
+A `struct` is a nominal record with named fields. An `enum` is a nominal sum type whose
+variants may carry payloads.
 
 ```lt
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
 }
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 ```
 
-Two structs with the same fields are still different types. A struct and an enum never unify. Type identity is nominal per loaded module; two packages with the same name in different dependencies are different types. Types, enum variants, and type parameters are `PascalCase`.
+Two structs with the same fields are still different types. A struct and an enum never
+unify. Type identity is nominal per loaded module; two packages with the same name in
+different dependencies are different types. Types, enum variants, and type parameters are
+`PascalCase`.
 
 ### Widening with `embed`
 
@@ -117,17 +226,21 @@ A struct may embed exactly one other struct:
 
 ```lt
 export TableInfo :: struct {
-  name: Str
+  name: Utf8
   columns: List<ColumnInfo>
 }
 
 export UsersTable :: struct {
   embed table_info: TableInfo
-  id: IntColumn
+  id: I64
 }
 ```
 
-`UsersTable` can be used where `TableInfo` is expected, because the embedded field has exactly that type. The relation is one step only and applies to arguments, returns, annotated bindings, and collection elements. It does not become covariance for `List`, `Map`, `Dict`, `Option`, or `Result`. The embedded field remains an ordinary field: construct it by name, read it as `users.table_info`, and compare it structurally.
+`UsersTable` can be used where `TableInfo` is expected, because the embedded field has
+exactly that type. The relation is one step only and applies to arguments, returns,
+annotated bindings, and collection elements. It does not become covariance for `List`,
+`Map`, `Dict`, `Option`, or `Result`. The embedded field remains an ordinary field:
+construct it by name, read it as `users.table_info`, and compare it structurally.
 
 ## Option and Result
 
@@ -141,8 +254,8 @@ Result<T, E>  // Ok(T) | Err(E)
 ## Procedures as values
 
 Function types are written `(A, B) -> R`. Anonymous procedure values use the
-`(x: Int) => expr` or `(x: Int) => { ... }` form (no `fn` keyword); parameter
-types may be inferred from context.
+`(x: I64) => expr` or `(x: I64) => { ... }` form (no `fn` keyword); parameter types may
+be inferred from context.
 
 - A procedure value can live in a local, parameter, return value, or package binding, and is called as `f(x)`.
 - Closures cannot be stored in struct fields, enum payloads, or collections.
@@ -160,14 +273,32 @@ types may be inferred from context.
 
 ## Generics
 
-Generics are available on structs, enums, and procedures. Generic parameters attach to the name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Constraints are limited to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`. There are no higher-kinded types, associated types, or default type parameters.
+Generics are available on structs, enums, and procedures. Generic parameters attach to the
+name (`Box<T> :: struct`, `map<T, U> :: (...)`), not as Jai `$T`. Constraints are limited
+to the built-in traits `Eq`, `Ord`, and `Display`; `Map<K, V>` requires `K: Eq + Ord`.
+There are no higher-kinded types, associated types, or default type parameters.
 
 ```lt
-{{#include ../../playground/cases/functions/generic.lt}}
+identity<T> :: (value: T) -> T { value }
+
+same :: (value: I64) -> I64 { identity(value) }
 ```
 
 ## Complete example
 
 ```lt
-{{#include ../../playground/cases/collections/map.lt}}
+account :: package {
+  export api Balance :: struct {
+    cents: Decimal<2, I64>
+    label: Utf8
+  }
+
+  export api describe :: (b: Balance) -> Utf8 {
+    `${b.label}: ${b.cents}`
+  }
+
+  total :: (amounts: List<Decimal<2, I64>>) -> Result<Decimal<2, I64>, NumError> {
+    amounts.fold(0.00, (sum, amount) => sum + amount)
+  }
+}
 ```

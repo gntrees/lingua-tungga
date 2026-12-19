@@ -41,6 +41,7 @@
 (wildcard_pattern) @variable.builtin
 
 (primitive_type) @type.builtin
+(decimal_type "Decimal" @type.builtin)
 (boolean) @constant.builtin
 (none) @constant.builtin
 (integer) @number
@@ -67,13 +68,15 @@
 
 (test_declaration "test" @keyword)
 (handle_declaration "handle" @keyword)
+(api_modifier "convert" @constant.builtin)
+(api_modifier "trap" @constant.builtin)
 (embed) @keyword
 
 (break_statement) @keyword
 (continue_statement) @keyword
 
 ["->" "=>" "?" "::" ":=" "="] @operator
-["+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "&&" "||" "!" "|"] @operator
+["+" "-" "*" "/" "%" "==" "!=" "<" "<=" ">" ">=" "&&" "||" "!" "|" "&" "^" "~" "<<" ">>"] @operator
 
 ["(" ")" "{" "}" "[" "]" "<" ">"] @punctuation.bracket
 ["," "." ":"] @punctuation.delimiter

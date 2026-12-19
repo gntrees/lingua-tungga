@@ -1,7 +1,7 @@
 # Rust
 
-Rust is the second native target. Both `api` and non-`api` code are idiomatic
-Rust (`String`, `Vec`, `BTreeMap`, `BTreeSet`, `Option`, `Result`). A
+Rust is the second native target. Both `api` and non-`api` code are idiomatic Rust
+(`Option`, `Result`, `Vec`, `BTreeMap`, `BTreeSet`) with nominal low-level types. A
 C-compatible FFI profile is a future, separate adapter.
 
 ## Layout
@@ -11,21 +11,25 @@ C-compatible FFI profile is a future, separate adapter.
 | `out/rs/Cargo.toml` | standalone `rlib` crate |
 | `out/rs/src/lib.rs` | full inline runtime domain set under `lt::*`, one module per package, tests |
 
-The crate has no external dependencies. `lt test -t rs --run` runs
-`cargo test`. `lt build -t rs` emits the library crate; tests are only emitted
-by `lt test`.
+The crate has no external dependencies. `lt test -t rs --run` runs `cargo test`. `lt build
+-t rs` emits the library crate; tests are only emitted by `lt test`.
 
 ## Types
 
 | LT | Rust (`api` and non-`api`) |
 |---|---|
-| `Int` | `i64` (`checked_*` helpers returning `Result<i64, NumError>`) |
-| `Decimal` | `crate::lt::Decimal` (`i128` coefficient + scale 0..=28); `decimal_*` helpers return `Result<Decimal, NumError>` |
-| `Str` | `String` |
-| `Bytes` | `Vec<u8>`; helpers live in `lt::bytes`, and `LtDisp for Vec<u8>` prints `Bytes(1, 2)` |
+| `U8`/`U16`/`U32`/`U64`/`U128` | `u8`/`u16`/`u32`/`u64`/`u128` with checked helpers returning `Result<T, NumError>` |
+| `I8`/`I16`/`I32`/`I64`/`I128` | `i8`/`i16`/`i32`/`i64`/`i128` with checked helpers returning `Result<T, NumError>` |
+| `Decimal<S,W>` | `crate::lt::Decimal<S,W>` newtype around `i64`/`i128` coefficient; `S/W` are type parameters; decimal helpers return `Result<Decimal<S,W>, NumError>` |
+| `JsonNumber` | `lt::JsonNumber` newtype around the exact JSON number lexeme |
+| `Ascii` | `lt::Ascii` newtype |
+| `Utf8` | `lt::Utf8` newtype; full text operations live in `lt::utf8` |
+| `Utf16` | `lt::Utf16(Vec<u16>)` |
+| `Utf32` | `lt::Utf32(Vec<char>)` |
+| `Bytes` | `lt::Bytes(Vec<u8>)`; helpers live in `lt::bytes`, and display prints `Bytes(1, 2)` |
 | `List<T>` | `Vec<T>` |
 | `Map<K,V>` | `BTreeMap<K,V>` |
-| `Dict<V>` | `crate::lt::LtDict<V>` (insertion order) |
+| `Dict<V>` | `crate::lt::Dict<V>` (insertion order; keys are `Utf8`) |
 | `Set<T>` | `BTreeSet<T>` |
 | `Option<T>` | `Option<T>` |
 | `Result<T,E>` | `Result<T,E>` |
@@ -35,31 +39,42 @@ by `lt test`.
 | `(..) -> ..` | `Box<dyn Fn(..) -> ..>`; in an `api` function type position it stays a thin function-pointer type |
 | `api` handle (`Name :: handle`) | `*mut c_void`; `Option<handle>` is nullable |
 
-Plain structs/enums/arrays carry derived `PartialEq`/`Eq`/`PartialOrd`/`Ord`/
-`Debug` and the runtime `LtDisp`/`Display` when their fields do. `api` procedures
-are ordinary `pub fn` items inside their package module; there is no C header
-and no `LtStr` conversion layer. Package-level bindings keep `UPPER_SNAKE_CASE`
-(`MAX_AMOUNT`), and source identifiers that collide with Rust keywords
+Plain structs/enums/arrays carry derived `PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug` and
+the runtime `LtDisp`/`Display` when their fields do. `api` procedures are ordinary `pub fn`
+items inside their package module; there is no C header and no `LtStr` conversion layer.
+Fixed-width types are native Rust integers and checked arithmetic uses `checked_*` helpers;
+`Decimal<S,W>` is a newtype so only the coefficient is stored. Package-level bindings keep
+`UPPER_SNAKE_CASE` (`MAX_AMOUNT`), and source identifiers that collide with Rust keywords
 (including freed-keyword names such as `fn`, `self`, `static`, `as`) are escaped.
 
-`lt test -t rs --usage` emits an example that imports the package modules and
-prints with `println!`; no example imports the `lt` module or calls `lt_disp`
-directly. Examples compile without warnings.
+`api(convert)`/`api(trap)` per-procedure boundary modes default to `lt.toml` `[api]
+boundary = "convert"`. Convert mode truncates fractions toward zero and wraps low bits for
+fixed widths (NaN/±Infinity trap), replaces unpaired surrogates with U+FFFD when producing
+`Utf8`/`Utf32`, preserves them for `Utf16`/`Bytes`, maps out-of-range `Ascii` code points to
+`?`, and wraps out-of-`W` `Decimal` coefficients to low bits; `trap` replaces those lossy
+cases with a panic. Cross-domain conversions remain explicit functions.
+
+`lt test -t rs --usage` emits an example that imports the package modules and prints with
+`println!`; no example imports the `lt` module or calls `lt_disp` directly. Examples compile
+without warnings.
 
 ## Runtime
 
-The generated `lt` module provides the inline runtime domains (`core`, `array`,
-`list`, `option`, `result`, `map`, `set`, `str`, `bytes`, `dict`, and `ord`),
-including `LtDisp`, `LtDict`, Unicode-aware string helpers, byte helpers, and
-numeric display. `Int` arithmetic is checked (`checked_*`) and returns `Result<i64, NumError>`; `Decimal` arithmetic returns `Result<Decimal, NumError>`. Generics are native Rust generics, closures are
-`Box<dyn Fn>` captured by `move`, and JSON is a hand-written parser and
-serializer over the generated `Value` enum. The runtime uses
-`Option::is_some_and`, so the minimum toolchain is **rustc 1.70**.
+The generated `lt` module provides the inline runtime domains (`core`, `array`, `list`,
+`option`, `result`, `map`, `set`, `utf8`, `bytes`, `dict`, `json`, `decimal`, and `ord`),
+including `LtDisp`, `Dict`, Unicode-aware `utf8` helpers, byte helpers, fixed-width 128-bit
+helpers where needed, and numeric display. Fixed-width arithmetic is checked and returns
+`Result<T, NumError>`; `Decimal<S,W>` arithmetic returns `Result<Decimal<S,W>, NumError>`.
+Generics are native Rust generics, closures are `Box<dyn Fn>` captured by `move`, and JSON
+is a hand-written parser and serializer over the generated `Value` enum (`Int(I64)`,
+`Number(JsonNumber)`, `Str(Utf8)`). The runtime uses `Option::is_some_and`, so the minimum
+toolchain is **rustc 1.70**.
 
-`Str` is natively `String`; `Str` values are guaranteed to be free of U+0000 in
-LT source and `json.parse` rejects `\u0000`. `api` entry points validate
-host-provided `Str` values and panic on U+0000. `Bytes` is natively `Vec<u8>`
-and has no boundary validation.
+Text types are nominal newtypes so their invariants are explicit: `Utf8` is a valid UTF-8
+wrapper, `Utf16` holds `Vec<u16>` and preserves unpaired surrogates, `Utf32` holds
+`Vec<char>`, `Ascii` holds ASCII bytes, and `Bytes` holds arbitrary `Vec<u8>`. U+0000 is
+allowed in all of them. `api` entry points convert or trap according to their boundary mode
+rather than globally rejecting U+0000.
 
 ## Running conformance
 
@@ -68,18 +83,15 @@ bash scripts/conformance-rs.sh
 bash scripts/example-rs.sh
 ```
 
-The first emits every conformance entry and runs `cargo test`. The C consumer
-script targets the C backend; Rust output is a native rlib without a C header.
+The first emits every conformance entry and runs `cargo test`. The C consumer script
+targets the C backend; Rust output is a native rlib without a C header.
 
 ## Limitations
 
-- Single generated crate: packages are modules, not separate Cargo crates.
-  Package names are flattened to the final path segment; duplicate names across
-  dependencies are rejected.
+- Single generated crate: packages are modules, not separate Cargo crates. Package names are flattened to the final path segment; duplicate names across dependencies are rejected.
+- `Utf16` may contain unpaired surrogates and therefore is not representable as Rust `String`; `Utf8` always is.
 
 ## Notes
 
-- Managed-profile targets (TypeScript/Python) remain heap-based by design; Rust
-  follows the native profile.
-- A future C-compatible FFI profile is a separate adapter over the canonical
-  `api` manifest.
+- Managed-profile targets (TypeScript/Python) remain heap-based by design; Rust follows the native profile.
+- A future C-compatible FFI profile is a separate adapter over the canonical `api` manifest.

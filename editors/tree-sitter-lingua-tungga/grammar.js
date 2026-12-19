@@ -139,10 +139,15 @@ module.exports = grammar({
         "handle",
       ),
 
+    // `api(convert)` / `api(trap)` is valid on procedures only; bare `api`
+    // uses the `[api] boundary` default from lt.toml.
+    api_modifier: ($) =>
+      seq("api", optional(seq("(", choice("convert", "trap"), ")"))),
+
     function_declaration: ($) =>
       seq(
         optional("export"),
-        optional("api"),
+        optional($.api_modifier),
         field("name", $.identifier),
         optional($.generics),
         "::",
@@ -178,12 +183,31 @@ module.exports = grammar({
         $.function_type,
         $.optional_type,
         $.array_type,
+        $.decimal_type,
         $.generic_type,
         $.named_type,
         $.primitive_type,
       ),
 
-    primitive_type: ($) => choice("Int", "Decimal", "Bool", "Str", "Bytes"),
+    // Built-in fixed-scale Decimal syntax, not general const generics:
+    //   Decimal<2>        // Decimal<2, I128>
+    //   Decimal<2, I64>
+    decimal_type: ($) =>
+      seq(
+        "Decimal",
+        "<",
+        field("scale", $.integer),
+        optional(seq(",", field("width", choice("I64", "I128")))),
+        ">",
+      ),
+
+    primitive_type: ($) =>
+      choice(
+        "U8", "U16", "U32", "U64", "U128",
+        "I8", "I16", "I32", "I64", "I128",
+        "Ascii", "Utf8", "Utf16", "Utf32",
+        "Bool", "Bytes",
+      ),
 
     named_type: ($) => prec(-1, $.type_path),
 
@@ -336,11 +360,11 @@ module.exports = grammar({
       prec(4, seq(choice($.identifier, $.field_expression), $.template)),
 
     field_expression: ($) =>
-      prec.left(9, seq($._expression, ".", field("field", $.identifier))),
+      prec.left(12, seq($._expression, ".", field("field", $.identifier))),
 
     call_expression: ($) =>
       prec.left(
-        8,
+        12,
         seq(
           $._expression,
           "(",
@@ -352,29 +376,36 @@ module.exports = grammar({
     named_argument: ($) => seq(field("name", $.identifier), ":", $._expression),
 
     index_expression: ($) =>
-      prec.left(9, seq($._expression, "[", $._expression, "]")),
+      prec.left(12, seq($._expression, "[", $._expression, "]")),
 
-    try_expression: ($) => prec.left(10, seq($._expression, "?")),
+    try_expression: ($) => prec.left(13, seq($._expression, "?")),
 
+    // Precedence low to high: ||, &&, |, ^, &, == !=, < <= > >=, << >>,
+    // + -, * / %, unary ! - ~, postfix.
     _binary: ($) =>
       choice(
         ...binary($, "||", 1),
         ...binary($, "&&", 2),
-        ...binary($, "==", 3),
-        ...binary($, "!=", 3),
-        ...binary($, "<", 4),
-        ...binary($, "<=", 4),
-        ...binary($, ">", 4),
-        ...binary($, ">=", 4),
-        ...binary($, "+", 5),
-        ...binary($, "-", 5),
-        ...binary($, "*", 6),
-        ...binary($, "/", 6),
-        ...binary($, "%", 6),
+        ...binary($, "|", 3),
+        ...binary($, "^", 4),
+        ...binary($, "&", 5),
+        ...binary($, "==", 6),
+        ...binary($, "!=", 6),
+        ...binary($, "<", 7),
+        ...binary($, "<=", 7),
+        ...binary($, ">", 7),
+        ...binary($, ">=", 7),
+        ...binary($, "<<", 8),
+        ...binary($, ">>", 8),
+        ...binary($, "+", 9),
+        ...binary($, "-", 9),
+        ...binary($, "*", 10),
+        ...binary($, "/", 10),
+        ...binary($, "%", 10),
       ),
 
     unary_expression: ($) =>
-      prec(7, seq(choice("!", "-"), $._expression)),
+      prec(11, seq(choice("!", "-", "~"), $._expression)),
 
     lambda_expression: ($) =>
       seq(

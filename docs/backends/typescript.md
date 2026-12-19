@@ -1,23 +1,33 @@
 # TypeScript Backend
 
-First target, used to validate the IR and semantics. Status: **v2 — verified**;
-`tsc --strict` is clean and the full conformance suite passes in `vitest`.
+First target, used to validate the IR and semantics. Status: **low-level types plan
+target**; `tsc --strict` is the static gate and the full conformance suite runs in
+`vitest`.
 
 ## Representation
 
 | LT | TypeScript |
 |---|---|
-| `Int` (i64) | `bigint` + checked helpers `lt.intAdd/intSub/intMul/intDiv/intRem/intNeg` returning `Res<bigint, NumError>` |
-| `Decimal` | `lt.Decimal` (`bigint` coefficient + scale 0..=28); `lt.decimal*` helpers return `Res<Decimal, NumError>` |
-| `Str` | `string`; index/len are counted per code point (`[...s]`) |
+| `U8`/`U16`/`U32` | `number` + mask helper (`& 0xff`, `& 0xffff`, unsigned mask for 32-bit) |
+| `U64` | `bigint` + `asUintN(64)` helper |
+| `I8`/`I16`/`I32` | `number` + sign helper |
+| `I64` | `bigint` + `asIntN(64)` helper |
+| `I128` | `bigint` + `asIntN(128)` helper |
+| `U128` | `bigint` + `asUintN(128)` helper |
+| `Decimal<S,W>` | `bigint` coefficient native; `S/W` compile-time; checked helpers return `Res<bigint, NumError>` |
+| `JsonNumber` | branded `string` storing the exact JSON number lexeme |
+| `Ascii` | `string` native in `api`; invariant enforced at conversion/boundary |
+| `Utf8` | `string` native in `api`; valid UTF-8 scalar text |
+| `Utf16` | `string` (JavaScript UTF-16 code units; unpaired surrogates preserved) |
+| `Utf32` | `string` native; valid Unicode scalar values at boundaries |
 | `Bytes` | `Uint8Array`; immutable helpers live in `_lingua_rt/bytes.ts`, with copies at value boundaries |
 | `Bool` | `boolean` |
 | `List<T>` | `readonly T[]` (native array, branded via `WeakSet` helpers) |
-| `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for `Int`/`Bool`/`Str` keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
-| `Dict<V>` | native `Map<string,V>` (insertion order) |
+| `Map<K,V>` | native `Map<K,V>` with sorted-key helpers for primitive keys; `lt.LMap<K,V>` ordered-entry fallback for composite/object keys |
+| `Dict<V>` | native `Map<string,V>` (`Utf8` keys, insertion order) |
 | `(A) -> R` | `(a: A) => R`; a lambda becomes an arrow function |
-| `Value` | prelude enum `value`, rendered like a regular enum (including `Decimal(Decimal)`); `json.parse/stringify` in `lt` |
-| `Set<T>` | native `Set<T>` with sorted helpers for `Int`/`Bool`/`Str` elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
+| `Value` | prelude enum `value`, rendered like a regular enum with `Int(I64)`, `Number(JsonNumber)`, `Str(Utf8)`; `json.parse/stringify` in `lt` |
+| `Set<T>` | native `Set<T>` with sorted helpers for primitive elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
 | `enum` | a single identifier: `export type Enum` + `export const Enum`, variants called as `Enum.Variant(...)`; variant order & display live in the shared `Enum_variant` |
@@ -25,31 +35,40 @@ First target, used to validate the IR and semantics. Status: **v2 — verified**
 | package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for `export` without `api` |
 | private functions | `function _name(...)` in `lt build`; the `lt test` tree adds `export` so the separate test files can call it |
 | `export` types without `api` | renamed to `_lt_<pkg>_<Name>`; only `api` keeps the stable name |
+| `api` boundary mode | `api(convert)` / `api(trap)` wrappers around exported parameters; default from `lt.toml` `[api] boundary` |
 | package bindings | `export const MAX_AMOUNT: T = …` (uppercase `UPPER_SNAKE_CASE` kept; private: `_MAX_AMOUNT`, not exported by `lt build`) |
 | `package` | one module file: `src/<package>.ts` |
 | receiver functions | remain module functions; `p.len()` is lowered to `len(p)` |
-| `Display` | `lt.disp(value)` (including `Bytes(1, 2)` for `Uint8Array`); native `List(...)` and fixed `Array(...)` are distinguished by the `WeakSet` brand, and branded native maps distinguish sorted `Map(...)` from insertion-ordered `Dict(...)`. The owning package's `to_string` is called by `__lt_to_string`; generated classes, enum values, and `Opt`/`Res` carry `toString()` so `String(value)` matches. A usage example imports `_lingua_contract.ts` (re-exporting `Opt`, `Res`, `Some`, `None`, `Ok`, `Err`) instead of `_lingua_rt` |
-| `Eq` / `Ord` | `lt.eq(a, b)` / `lt.cmp(a, b)` |
+| `Display` | `lt.disp(value)` (including `Bytes(1, 2)` for `Uint8Array` and fixed-scale `Decimal` rendering); native `List(...)` and fixed `Array(...)` are distinguished by the `WeakSet` brand, and branded native maps distinguish sorted `Map(...)` from insertion-ordered `Dict(...)`. Text display uses `Utf8`. The owning package's `to_string` is called by `__lt_to_string`; generated classes, enum values, and `Opt`/`Res` carry `toString()` so `String(value)` matches. A usage example imports `_lingua_contract.ts` (re-exporting `Opt`, `Res`, `Some`, `None`, `Ok`, `Err`) instead of `_lingua_rt` |
+| `Eq` / `Ord` | `lt.eq(a, b)` / `lt.cmp(a, b)`; fixed-width values compare through their width semantics, `Decimal<S,W>` compares coefficients |
 | `?` on `Result`/`Option` | `const t = …; if (t.tag === "err"/"none") return t;` |
-| template | concatenation `+ lt.disp(...)` |
+| template | concatenation `+ lt.disp(...)`; result `Utf8` (`string` native) |
 | tagged template | call to a package-level function with `readonly string[]` + `readonly T[]`; values are not `disp`ed |
 | `match` | `switch (value.tag)` |
 | JSX | `new Struct({ field: …, children: lt.list([...]) })` |
 | `expect.eq` etc. | `lt.expectEqual` / `expectNotEqual` / `expectTrue` / `expectFalse` |
 | `name :: test` | `it("humanized name", …)` in `tests/<package>.test.ts`; the display label humanises underscores to spaces (`formats_with_currency` → `formats with currency`) and identifiers/functions keep the source identifier |
 
+`number` is used only for widths up to 32 bits and `bigint` for 64/128-bit widths; there is
+no automatic `number` ↔ `bigint` conversion at the `api` boundary. `Decimal<S,W>` uses a
+`bigint` coefficient, so the boundary receives a coefficient integer, never a floating-point
+scale. Boundary conversions follow `api(convert)`/`api(trap)`: default `convert` truncates
+fractions toward zero and wraps low bits for fixed integers (NaN/±Infinity trap), replaces
+unpaired surrogates in `Utf8` with U+FFFD (`Utf32` likewise; `Utf16` preserves them), maps
+out-of-range `Ascii` code points/surrogates to `?`, and wraps out-of-`W` `Decimal`
+coefficients to low bits; `trap` mode traps on each lossy case.
+
 ### Native collections and fallbacks
 
-`List<T>` is a native `readonly T[]`, `Dict<V>` is a native `Map<string,V>`,
-and primitive-key `Map`/`Set` values are native `Map`/`Set` values that stay
-sorted in storage and through helpers. A `WeakSet` brand records the LT kind
-without adding properties to host objects, so `disp`, `eq`, and `cmp` keep the
-`List`/`Array` and `Map`/`Dict`/`Set` distinctions after type erasure.
-`lt.LMap` and `lt.LSet` are minimal ordered-entry fallbacks used only when the
-key/element type is composite or an object (the JS `Map`/`Set` would compare
-by identity instead of LT structural `Eq`/`Ord`). API parameters and returned
-values are copied recursively on the boundary; value reads from package
-bindings and record fields are copied as well.
+`List<T>` is a native `readonly T[]`, `Dict<V>` is a native `Map<string,V>`, and
+primitive-key `Map`/`Set` values are native `Map`/`Set` values that stay sorted in storage
+and through helpers. A `WeakSet` brand records the LT kind without adding properties to host
+objects, so `disp`, `eq`, and `cmp` keep the `List`/`Array` and `Map`/`Dict`/`Set`
+distinctions after type erasure. `lt.LMap` and `lt.LSet` are minimal ordered-entry fallbacks
+used only when the key/element type is composite or an object (the JS `Map`/`Set` would
+compare by identity instead of LT structural `Eq`/`Ord`). API parameters and returned
+values are copied recursively on the boundary; value reads from package bindings and record
+fields are copied as well.
 
 ## Package structure
 
@@ -62,15 +81,15 @@ out/ts/
   tests/<package>.test.ts  only from `lt test`
 ```
 
-Cross-package imports use the namespace `m<id>` (`import * as m1 from "./user"`), so
-names never collide. The runtime alias is always `lt`, and a user declaration named `lt` is
+Cross-package imports use the namespace `m<id>` (`import * as m1 from "./user"`), so names
+never collide. The runtime alias is always `lt`, and a user declaration named `lt` is
 mangled to `lt_`.
 
 `lt build` emits `export` only for declarations that carry `export` in the source.
-Declarations without it stay module-local: no `import` can name them. `lt test` emits
-the same modules with `export` on every declaration, because generated tests live in
-`tests/<package>.test.ts` and the language allows tests to call private declarations.
-That test tree is an artifact, not the publishable package.
+Declarations without it stay module-local: no `import` can name them. `lt test` emits the
+same modules with `export` on every declaration, because generated tests live in
+`tests/<package>.test.ts` and the language allows tests to call private declarations. That
+test tree is an artifact, not the publishable package.
 
 ## Naming
 
@@ -87,9 +106,10 @@ That test tree is an artifact, not the publishable package.
 lt test -t ts tests/conformance/*.lt --out out/conformance --run
 ```
 
-`--run` runs `vitest`. `tsconfig.json` includes `tests/**/*.ts`, so `tsc --strict`
-also checks the test files.
+`--run` runs `vitest`. `tsconfig.json` includes `tests/**/*.ts`, so `tsc --strict` also
+checks the test files.
 
 ## Limitations
 
-- Collection and string builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `str.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`). `Str` values are free of U+0000.
+- Collection and text builtins accept both canonical pseudo-package calls (`list.map(xs, …)`, `utf8.len(s)`) and receiver sugar (`xs.map(…)`, `s.len()`). `Utf8` is a native `string` on this target, so UTF-8 validity is enforced at explicit conversions and `api` boundaries rather than stored in the runtime representation.
+- TypeScript `string` is UTF-16 natively; `Utf16` can carry unpaired surrogates, while `Utf8` conversions reject them explicitly.

@@ -2,7 +2,7 @@
 
 `scripts/bench.sh` emits `bench/bench.lt` for all three targets and measures
 its usage program (best of 3). Workload: build a `Map` of 1,000 entries via
-`map.from`, 2,000 lookups, 1,000 `Dict` inserts, sort 500 `Int`s, and one round of
+`map.from`, 2,000 lookups, 1,000 `Dict` inserts, sort 500 `I64`s, and one round of
 `json.stringify`/`parse`.
 
 Example results on the development machine (not reference numbers):

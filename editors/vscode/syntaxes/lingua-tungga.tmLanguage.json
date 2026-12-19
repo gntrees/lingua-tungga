@@ -196,7 +196,7 @@
     "types": {
       "patterns": [
         {
-          "match": "\\b(Int|Decimal|Bool|Str|Bytes)\\b",
+          "match": "\\b(U8|U16|U32|U64|U128|I8|I16|I32|I64|I128|Ascii|Utf8|Utf16|Utf32|Decimal|Bool|Bytes|JsonNumber|NumError|Rounding|Ordering)\\b",
           "name": "support.type.primitive.lingua-tungga"
         },
         {
@@ -310,7 +310,7 @@
     "operators": {
       "patterns": [
         {
-          "match": "=>|->|::|:=|\\?|==|!=|<=|>=|&&|\\|\\||[+\\-*/%<>!=]",
+          "match": "=>|->|::|:=|\\?|==|!=|<=|>=|&&|\\|\\||<<|>>|[+\\-*/%<>!=&|^~]",
           "name": "keyword.operator.lingua-tungga"
         },
         {
