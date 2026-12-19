@@ -784,9 +784,9 @@ lt_dict lt_dict_new(size_t vsize) {
     return dict;
 }
 
-static bool lt_dict_lookup(const lt_dict *dict, lt_str key, size_t *index) {
+static bool lt_dict_lookup(const lt_dict *dict, lt_utf8 key, size_t *index) {
     for (size_t i = 0; i < dict->len; i++) {
-        if (lt_str_eq(dict->keys[i], key)) {
+        if (lt_utf8_eq(dict->keys[i], key)) {
             *index = i;
             return true;
         }
@@ -794,21 +794,23 @@ static bool lt_dict_lookup(const lt_dict *dict, lt_str key, size_t *index) {
     return false;
 }
 
-lt_dict lt_dict_insert(lt_dict dict, lt_str key, const void *value) {
+lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value) {
     size_t vs = dict.vsize;
     size_t index = 0;
     if (lt_dict_lookup(&dict, key, &index)) {
         unsigned char *vals = (unsigned char *)lt_alloc(dict.len * vs);
-        lt_copy_bytes(vals, dict.vals, dict.len * vs);
+        if (dict.len > 0) lt_copy_bytes(vals, dict.vals, dict.len * vs);
         lt_copy_bytes(vals + index * vs, value, vs);
         dict.vals = vals;
         return dict;
     }
     size_t new_len = dict.len + 1;
-    lt_str *keys = (lt_str *)lt_alloc(new_len * sizeof(lt_str));
+    lt_utf8 *keys = (lt_utf8 *)lt_alloc(new_len * sizeof(lt_utf8));
     unsigned char *vals = (unsigned char *)lt_alloc(new_len * vs);
-    lt_copy_bytes(keys, dict.keys, dict.len * sizeof(lt_str));
-    lt_copy_bytes(vals, dict.vals, dict.len * vs);
+    if (dict.len > 0) {
+        lt_copy_bytes(keys, dict.keys, dict.len * sizeof(lt_utf8));
+        lt_copy_bytes(vals, dict.vals, dict.len * vs);
+    }
     keys[dict.len] = key;
     lt_copy_bytes(vals + dict.len * vs, value, vs);
     dict.keys = keys;
@@ -817,7 +819,7 @@ lt_dict lt_dict_insert(lt_dict dict, lt_str key, const void *value) {
     return dict;
 }
 
-lt_dict lt_dict_remove(lt_dict dict, lt_str key) {
+lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key) {
     size_t index = 0;
     if (!lt_dict_lookup(&dict, key, &index)) return dict;
     size_t vs = dict.vsize;
@@ -828,12 +830,14 @@ lt_dict lt_dict_remove(lt_dict dict, lt_str key) {
         dict.len = 0;
         return dict;
     }
-    lt_str *keys = (lt_str *)lt_alloc(new_len * sizeof(lt_str));
+    lt_utf8 *keys = (lt_utf8 *)lt_alloc(new_len * sizeof(lt_utf8));
     unsigned char *vals = (unsigned char *)lt_alloc(new_len * vs);
-    lt_copy_bytes(keys, dict.keys, index * sizeof(lt_str));
+    if (index > 0) {
+        lt_copy_bytes(keys, dict.keys, index * sizeof(lt_utf8));
+        lt_copy_bytes(vals, dict.vals, index * vs);
+    }
     lt_copy_bytes(keys + index, dict.keys + index + 1,
-                  (new_len - index) * sizeof(lt_str));
-    lt_copy_bytes(vals, dict.vals, index * vs);
+                  (new_len - index) * sizeof(lt_utf8));
     lt_copy_bytes(vals + index * vs, dict.vals + (index + 1) * vs,
                   (new_len - index) * vs);
     dict.keys = keys;
@@ -842,7 +846,7 @@ lt_dict lt_dict_remove(lt_dict dict, lt_str key) {
     return dict;
 }
 
-void *lt_dict_get(lt_dict *dict, lt_str key) {
+void *lt_dict_get(lt_dict *dict, lt_utf8 key) {
     size_t index = 0;
     if (dict == NULL || !lt_dict_lookup(dict, key, &index)) return NULL;
     return dict->vals + index * dict->vsize;
@@ -853,17 +857,21 @@ size_t lt_dict_len(const lt_dict *dict) {
 }
 
 lt_list lt_dict_keys(lt_dict *dict) {
-    lt_list list = lt_list_new(sizeof(lt_str));
-    list.data = (unsigned char *)lt_alloc(dict->len * sizeof(lt_str));
-    lt_copy_bytes(list.data, dict->keys, dict->len * sizeof(lt_str));
+    lt_list list = lt_list_new(sizeof(lt_utf8));
+    if (dict->len > 0) {
+        list.data = (unsigned char *)lt_alloc(dict->len * sizeof(lt_utf8));
+        lt_copy_bytes(list.data, dict->keys, dict->len * sizeof(lt_utf8));
+    }
     list.len = list.cap = dict->len;
     return list;
 }
 
 lt_list lt_dict_values(lt_dict *dict) {
     lt_list list = lt_list_new(dict->vsize);
-    list.data = (unsigned char *)lt_alloc(dict->len * dict->vsize);
-    lt_copy_bytes(list.data, dict->vals, dict->len * dict->vsize);
+    if (dict->len > 0) {
+        list.data = (unsigned char *)lt_alloc(dict->len * dict->vsize);
+        lt_copy_bytes(list.data, dict->vals, dict->len * dict->vsize);
+    }
     list.len = list.cap = dict->len;
     return list;
 }
@@ -890,7 +898,7 @@ lt_str lt_dict_disp(lt_dict *dict, lt_str (*value_disp)(const void *)) {
     lt_buf_cstr(&buf, "Dict(");
     for (size_t i = 0; i < dict->len; i++) {
         if (i != 0) lt_buf_cstr(&buf, ", ");
-        lt_buf_str(&buf, dict->keys[i]);
+        lt_buf_utf8(&buf, dict->keys[i]);
         lt_buf_cstr(&buf, ": ");
         lt_buf_str(&buf, value_disp(dict->vals + i * dict->vsize));
     }
@@ -2204,3 +2212,87 @@ lt_utf8 utf8_from_cstr(const char *value) {
 
 char *lt_utf8_to_cstr(lt_utf8 value) { return utf8_to_cstr(value); }
 lt_utf8 lt_utf8_from_cstr(const char *value) { return utf8_from_cstr(value); }
+
+/* --- boundary parameter conversion -------------------------------------- */
+
+lt_ascii lt_ascii_boundary(lt_ascii value) {
+    uint8_t *out = (uint8_t *)lt_alloc(value.len == 0 ? 1 : value.len);
+    size_t written = 0;
+    size_t index = 0;
+    while (index < value.len) {
+        unsigned char lead = value.data[index];
+        if (lead < 0x80) {
+            out[written++] = lead;
+            index++;
+            continue;
+        }
+        size_t width = lt_utf8_width(lead);
+        bool ok = width > 1 && index + width <= value.len;
+        uint32_t cp = 0;
+        if (ok) {
+            for (size_t offset = 0; offset < width; offset++) {
+                unsigned char b = value.data[index + offset];
+                if (offset == 0) {
+                    cp = width == 2 ? (b & 0x1F) : (width == 3 ? (b & 0x0F) : (b & 0x07));
+                } else {
+                    if ((b & 0xC0) != 0x80) { ok = false; break; }
+                    cp = (cp << 6) | (b & 0x3F);
+                }
+            }
+            if (ok) {
+                bool overlong = (width == 2 && cp < 0x80) || (width == 3 && cp < 0x800) || (width == 4 && cp < 0x10000);
+                if (overlong || cp > 0x10FFFF) ok = false;
+            }
+        }
+        out[written++] = (uint8_t)'?';
+        index += ok ? width : 1;
+    }
+    lt_ascii result = { out, written };
+    return result;
+}
+
+lt_utf8 lt_utf8_boundary(lt_utf8 value) {
+    lt_buf buf = lt_buf_new();
+    size_t index = 0;
+    while (index < value.len) {
+        unsigned char lead = value.data[index];
+        size_t width = lt_utf8_width(lead);
+        bool ok = width != 0 && index + width <= value.len && (width > 1 || lead < 0x80);
+        uint32_t cp = 0;
+        if (ok) {
+            for (size_t offset = 0; offset < width; offset++) {
+                unsigned char b = value.data[index + offset];
+                if (offset == 0) {
+                    cp = width == 1 ? b : (width == 2 ? (b & 0x1F) : (width == 3 ? (b & 0x0F) : (b & 0x07)));
+                } else {
+                    if ((b & 0xC0) != 0x80) { ok = false; break; }
+                    cp = (cp << 6) | (b & 0x3F);
+                }
+            }
+            if (ok) {
+                bool overlong = (width == 2 && cp < 0x80) || (width == 3 && cp < 0x800) || (width == 4 && cp < 0x10000);
+                if (overlong || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) ok = false;
+            }
+        }
+        if (ok) {
+            lt_buf_char(&buf, cp);
+            index += width;
+        } else {
+            lt_buf_char(&buf, 0xFFFD);
+            index += 1;
+        }
+    }
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+lt_utf16 lt_utf16_boundary(lt_utf16 value) { return value; }
+
+lt_utf32 lt_utf32_boundary(lt_utf32 value) {
+    uint32_t *out = (uint32_t *)lt_alloc(value.len == 0 ? sizeof(uint32_t) : value.len * sizeof(uint32_t));
+    for (size_t index = 0; index < value.len; index++) {
+        uint32_t cp = value.data[index];
+        out[index] = (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) ? 0xFFFD : cp;
+    }
+    lt_utf32 result = { out, value.len };
+    return result;
+}

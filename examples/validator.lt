@@ -1,7 +1,7 @@
 validator :: package {
   user { User } :: import
 
-  export check :: (u: User) -> Result<User, Str> {
+  export check :: (u: User) -> Result<User, Utf8> {
     if u.age < 0 {
       return Err("age must be >= 0")
     }
@@ -11,11 +11,11 @@ validator :: package {
     Ok(u)
   }
 
-  export check_all :: (users: List<User>) -> List<Result<User, Str>> {
+  export check_all :: (users: List<User>) -> List<Result<User, Utf8>> {
     users.map((u) => check(u))
   }
 
-  export describe :: (u: User) -> Str {
+  export describe :: (u: User) -> Utf8 {
     match check(u) {
       Ok(valid) => valid.greet()
       Err(message) => `invalid: ${message}`

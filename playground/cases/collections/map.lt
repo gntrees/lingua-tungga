@@ -1,35 +1,35 @@
 map_case :: package {
   export api Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
-  sample :: () -> Map<Str, Int> {
-    empty: Map<Str, Int> :: map.empty()
+  sample :: () -> Map<Utf8, I64> {
+    empty: Map<Utf8, I64> :: map.empty()
     empty.insert("b", 2).insert("a", 1)
   }
 
-  export api lookup :: (key: Str) -> Option<Int> {
+  export api lookup :: (key: Utf8) -> Option<I64> {
     sample().get(key)
   }
 
-  export api entries_text :: () -> Str {
+  export api entries_text :: () -> Utf8 {
     filled :: sample()
     `${filled.len()}:${filled.keys().join(",")}`
   }
 
-  export api empty_size :: () -> Int {
-    empty: Map<Str, Int> :: map.empty()
+  export api empty_size :: () -> U64 {
+    empty: Map<Utf8, I64> :: map.empty()
     empty.len()
   }
 
-  export api removed_size :: () -> Int {
-    empty: Map<Str, Int> :: map.empty()
+  export api removed_size :: () -> U64 {
+    empty: Map<Utf8, I64> :: map.empty()
     empty.insert("a", 1).remove("a").len()
   }
 
-  export api sorted_keys_text :: () -> Str {
-    empty: Map<Point, Str> :: map.empty()
+  export api sorted_keys_text :: () -> Utf8 {
+    empty: Map<Point, Utf8> :: map.empty()
     filled :: empty
       .insert(Point(x: 10, y: 0), "ten")
       .insert(Point(x: 2, y: 0), "two")

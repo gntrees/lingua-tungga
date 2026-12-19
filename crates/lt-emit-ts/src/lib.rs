@@ -9,7 +9,6 @@ use lt_ir::IrProgram;
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/ts/core.ts");
 pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/ts/option.ts");
 pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/ts/result.ts");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/ts/str.ts");
 pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/ts/utf8.ts");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/ts/bytes.ts");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/ts/decimal.ts");
@@ -50,10 +49,6 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
-    if d.str_ {
-        selected.insert("str");
-        selected.insert("list");
-    }
     if d.text {
         selected.insert("utf8");
         selected.insert("list");
@@ -100,7 +95,6 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
         ("core", RUNTIME_CORE),
         ("option", RUNTIME_OPTION),
         ("result", RUNTIME_RESULT),
-        ("str", RUNTIME_STR),
         ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),

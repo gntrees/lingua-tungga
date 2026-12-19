@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{fixed_int_for, DecimalWidth, FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{fixed_int_for, BoundaryMode, DecimalWidth, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -104,7 +104,20 @@ impl<'a> Ctx<'a> {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
-                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                let target = local(&param.name);
+                if function.boundary == BoundaryMode::Convert {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut lines,
+                        &ty,
+                        &target,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
+                } else {
+                    self.emit_validation(&mut lines, &ty, &target, 1);
+                }
                 for line in lines {
                     out.push_str(&line);
                     out.push('\n');
@@ -142,7 +155,20 @@ impl<'a> Ctx<'a> {
             for param in &function.params {
                 let ty = self.resolve(&param.ty);
                 let mut lines = Vec::new();
-                self.emit_validation(&mut lines, &ty, &local(&param.name), 1);
+                let target = local(&param.name);
+                if function.boundary == BoundaryMode::Convert {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut lines,
+                        &ty,
+                        &target,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
+                } else {
+                    self.emit_validation(&mut lines, &ty, &target, 1);
+                }
                 for line in lines {
                     out.push_str(&line);
                     out.push('\n');
@@ -371,10 +397,10 @@ impl<'a> Ctx<'a> {
                 lines.push(format!("{pad}lt_list {src} = lt_dict_keys(&{src}_dict);"));
                 let _ = value;
                 (
-                    "lt_str".to_string(),
+                    "lt_utf8".to_string(),
                     format!("lt_list_len(&{src})"),
-                    Ty::Str,
-                    format!("*(lt_str *)lt_list_at(&{src}, {index})"),
+                    Ty::Text(TextType::Utf8),
+                    format!("*(lt_utf8 *)lt_list_at(&{src}, {index})"),
                 )
             }
             Ty::Map(key, value) => {
@@ -3494,7 +3520,7 @@ impl<'a> Ctx<'a> {
         let entry_c = self.type_ref(&entry);
         let (first, second) = entry_fields(&entry);
         let (key_ty, value_ty) = if dict {
-            (Ty::Str, dict_value(recv_ty))
+            (Ty::Text(TextType::Utf8), dict_value(recv_ty))
         } else {
             map_types(recv_ty)
         };
@@ -4205,6 +4231,311 @@ impl<'a> Ctx<'a> {
     fn temp(&mut self, prefix: &str) -> String {
         self.temps += 1;
         format!("__{prefix}{}", self.temps)
+    }
+
+    fn emit_boundary(
+        &mut self,
+        lines: &mut Vec<String>,
+        ty: &Ty,
+        target: &str,
+        mode: BoundaryMode,
+        level: usize,
+        stack: &mut Vec<lt_hir::TypeName>,
+    ) {
+        let ty = self.resolve(ty);
+        let pad = "    ".repeat(level);
+        match &ty {
+            Ty::Text(kind) => {
+                if mode == BoundaryMode::Convert {
+                    lines.push(format!(
+                        "{pad}{target} = lt_{}_boundary({target});",
+                        crate::c_text_name(*kind)
+                    ));
+                } else {
+                    lines.push(format!(
+                        "{pad}lt_validate_{}({target});",
+                        crate::c_text_name(*kind)
+                    ));
+                }
+            }
+            Ty::JsonNumber => {
+                lines.push(format!("{pad}lt_validate_json_number({target});"));
+            }
+            Ty::Generic(_) => {
+                lines.push(format!("{pad}lt_validate_str({target});"));
+            }
+            Ty::Bool
+            | Ty::Bytes
+            | Ty::Fixed(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::Unit
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Handle(_)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
+            | Ty::Var(_)
+            | Ty::Error => {}
+            Ty::Option(inner) => {
+                if nullable_fnptr(&ty) {
+                    if matches!(**inner, Ty::Text(_)) {
+                        lines.push(format!("{pad}if ({target} != NULL) {{"));
+                        let tmp = self.temp("opt");
+                        let inner_c = self.type_ref(inner);
+                        lines.push(format!("{pad}    {inner_c} {tmp} = *({target});"));
+                        let mut body = Vec::new();
+                        self.emit_boundary(&mut body, inner, &tmp, mode, level + 1, stack);
+                        lines.extend(body);
+                        lines.push(format!("{pad}    *({target}) = {tmp};"));
+                        lines.push(format!("{pad}}}"));
+                    }
+                } else {
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("vopt");
+                    lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                    lines.push(format!("{pad}if ({tmp}.tag == 1) {{"));
+                    let mut body = Vec::new();
+                    self.emit_boundary(
+                        &mut body,
+                        inner,
+                        &format!("{tmp}.value"),
+                        mode,
+                        level + 1,
+                        stack,
+                    );
+                    lines.extend(body);
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Result(ok, err) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("vres");
+                lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                lines.push(format!("{pad}if ({tmp}.tag == 0) {{"));
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, ok, &format!("{tmp}.ok"), mode, level + 1, stack);
+                lines.extend(body);
+                lines.push(format!("{pad}}} else {{"));
+                let mut body = Vec::new();
+                self.emit_boundary(
+                    &mut body,
+                    err,
+                    &format!("{tmp}.err"),
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                lines.extend(body);
+                lines.push(format!("{pad}}}"));
+                lines.push(format!("{pad}{target} = {tmp};"));
+            }
+            Ty::List(inner) => {
+                let tmp = self.temp("list");
+                let idx = self.temp("i");
+                let elem = self.temp("e");
+                let elem_c = self.type_ref(inner);
+                lines.push(format!("{pad}lt_list {tmp} = lt_list_copy({target});"));
+                lines.push(format!(
+                    "{pad}for (size_t {idx} = 0; {idx} < lt_list_len(&{tmp}); {idx}++) {{"
+                ));
+                lines.push(format!(
+                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)lt_list_at(&{tmp}, {idx});"
+                ));
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &elem, mode, level + 1, stack);
+                lines.extend(body);
+                lines.push(format!(
+                    "{pad}    *({elem_c} *)lt_list_at(&{tmp}, {idx}) = {elem};"
+                ));
+                lines.push(format!("{pad}}}"));
+                lines.push(format!("{pad}{target} = {tmp};"));
+            }
+            Ty::Array(inner, dims) => {
+                let ctype = self.type_ref(&ty);
+                let tmp = self.temp("arr");
+                let idx = self.temp("i");
+                let elem_ty = if dims.len() > 1 {
+                    Ty::Array(inner.clone(), dims[1..].to_vec())
+                } else {
+                    (**inner).clone()
+                };
+                let count = dims.first().copied().unwrap_or(0);
+                let mut body = Vec::new();
+                let access = format!("{tmp}.v[{idx}]");
+                self.emit_boundary(&mut body, &elem_ty, &access, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {count}; {idx}++) {{"
+                    ));
+                    lines.extend(body);
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Map(key, value) => {
+                let src = self.temp("mapsrc");
+                let tmp = self.temp("map");
+                let idx = self.temp("i");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let key_c = self.type_ref(key);
+                let val_c = self.type_ref(value);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, key, &k, mode, level + 1, stack);
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}lt_map {src} = {target};"));
+                    lines.push(format!(
+                        "{pad}lt_map {tmp} = lt_map_new({src}.ksize, {src}.vsize, {src}.eq, {src}.cmp);"
+                    ));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    {key_c} {k} = *(const {key_c} *)({src}.keys + {idx} * {src}.ksize);"));
+                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.extend(body);
+                    lines.push(format!(
+                        "{pad}    {tmp} = lt_map_insert({tmp}, &{k}, &{v});"
+                    ));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Set(inner) => {
+                let src = self.temp("setsrc");
+                let tmp = self.temp("set");
+                let idx = self.temp("i");
+                let e = self.temp("e");
+                let elem_c = self.type_ref(inner);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &e, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}lt_set {src} = {target};"));
+                    lines.push(format!(
+                        "{pad}lt_set {tmp} = lt_set_new({src}.elem_size, {src}.cmp);"
+                    ));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    {elem_c} {e} = *(const {elem_c} *)({src}.data + {idx} * {src}.elem_size);"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp} = lt_set_insert({tmp}, &{e});"));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Dict(value) => {
+                let src = self.temp("dictsrc");
+                let tmp = self.temp("dict");
+                let idx = self.temp("i");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let val_c = self.type_ref(value);
+                let mut body = Vec::new();
+                let mut key_body = Vec::new();
+                self.emit_boundary(
+                    &mut key_body,
+                    &Ty::Text(TextType::Utf8),
+                    &k,
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !key_body.is_empty() || !body.is_empty() {
+                    lines.push(format!("{pad}lt_dict {src} = {target};"));
+                    lines.push(format!("{pad}lt_dict {tmp} = lt_dict_new({src}.vsize);"));
+                    lines.push(format!(
+                        "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
+                    ));
+                    lines.push(format!("{pad}    lt_utf8 {k} = {src}.keys[{idx}];"));
+                    lines.extend(key_body);
+                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.extend(body);
+                    lines.push(format!(
+                        "{pad}    {tmp} = lt_dict_insert({tmp}, {k}, &{v});"
+                    ));
+                    lines.push(format!("{pad}}}"));
+                    lines.push(format!("{pad}{target} = {tmp};"));
+                }
+            }
+            Ty::Named(name, args) => {
+                if stack.contains(name) {
+                    return;
+                }
+                stack.push(name.clone());
+                if let Some(decl) = self.find_struct(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("strct");
+                    let mut body = Vec::new();
+                    for fld in &decl.fields {
+                        let field_ty = substitute(&fld.ty, &subst);
+                        let access = format!("{tmp}.{}", field(&fld.name));
+                        self.emit_boundary(&mut body, &field_ty, &access, mode, level, stack);
+                    }
+                    if !body.is_empty() {
+                        lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}{target} = {tmp};"));
+                    }
+                } else if let Some(decl) = self.find_enum(name.module, &name.name).cloned() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let ctype = self.type_ref(&ty);
+                    let tmp = self.temp("enum");
+                    let mut cases = Vec::new();
+                    for (index, variant) in decl.variants.iter().enumerate() {
+                        if variant.payload.is_empty() {
+                            continue;
+                        }
+                        let mut body = Vec::new();
+                        for (pos, payload) in variant.payload.iter().enumerate() {
+                            let payload_ty = substitute(payload, &subst);
+                            let access = if variant.payload.len() <= 1 {
+                                format!("{tmp}.u.{}", field(&variant.name))
+                            } else {
+                                format!("{tmp}.u.{}._v{pos}", field(&variant.name))
+                            };
+                            self.emit_boundary(
+                                &mut body,
+                                &payload_ty,
+                                &access,
+                                mode,
+                                level + 1,
+                                stack,
+                            );
+                        }
+                        if !body.is_empty() {
+                            cases.push(format!("{pad}case {index}: {{"));
+                            cases.extend(body);
+                            cases.push(format!("{pad}    break;"));
+                            cases.push(format!("{pad}}}"));
+                        }
+                    }
+                    if !cases.is_empty() {
+                        lines.push(format!("{pad}{ctype} {tmp} = {target};"));
+                        lines.push(format!("{pad}switch ({tmp}.tag) {{"));
+                        lines.extend(cases);
+                        lines.push(format!("{pad}}}"));
+                        lines.push(format!("{pad}{target} = {tmp};"));
+                    }
+                }
+                stack.pop();
+            }
+        }
     }
 
     /// Emit recursive `Str` validation for a host value crossing `api`.

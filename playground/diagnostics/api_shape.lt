@@ -1,9 +1,9 @@
 api_shape :: package {
   Secret :: struct {
-    value: Int
+    value: I64
   }
 
-  export api reveal :: (s: Secret) -> Int {
+  export api reveal :: (s: Secret) -> I64 {
     s.value
   }
 }

@@ -10,18 +10,18 @@ import (
 // preserve insertion order. LtEq ignores order; LtCmp is canonical (entries
 // compared by key) so equal dicts always compare equal.
 type DictEntry[V any] struct {
-	Key   string
+	Key   Utf8
 	Value V
 }
 
 type Dict[V any] struct {
 	Entries []DictEntry[V]
-	Index   map[string]V
+	Index   map[Utf8]V
 }
 
 func NewDict[V any](entries []DictEntry[V]) Dict[V] {
 	ordered := make([]DictEntry[V], 0, len(entries))
-	positions := make(map[string]int, len(entries))
+	positions := make(map[Utf8]int, len(entries))
 	for _, entry := range entries {
 		if position, ok := positions[entry.Key]; ok {
 			// Updating a key keeps its original position, like a Python dict.
@@ -31,7 +31,7 @@ func NewDict[V any](entries []DictEntry[V]) Dict[V] {
 			ordered = append(ordered, entry)
 		}
 	}
-	index := make(map[string]V, len(ordered))
+	index := make(map[Utf8]V, len(ordered))
 	for _, entry := range ordered {
 		index[entry.Key] = entry.Value
 	}
@@ -44,7 +44,7 @@ func compareDictEntries[V any](left []DictEntry[V], right []DictEntry[V]) int {
 		limit = len(right)
 	}
 	for index := 0; index < limit; index++ {
-		if step := strings.Compare(left[index].Key, right[index].Key); step != 0 {
+		if step := strings.Compare(string(left[index].Key), string(right[index].Key)); step != 0 {
 			return step
 		}
 		if step := Cmp(left[index].Value, right[index].Value); step != 0 {
@@ -54,20 +54,20 @@ func compareDictEntries[V any](left []DictEntry[V], right []DictEntry[V]) int {
 	return len(left) - len(right)
 }
 
-func (d Dict[V]) Len() int64 { return int64(len(d.Entries)) }
+func (d Dict[V]) Len() uint64 { return uint64(len(d.Entries)) }
 
-func (d Dict[V]) Get(key string) Variant {
+func (d Dict[V]) Get(key Utf8) Variant {
 	if value, ok := d.Index[key]; ok {
 		return Some(value)
 	}
 	return None()
 }
 
-func (d Dict[V]) Insert(key string, value V) Dict[V] {
+func (d Dict[V]) Insert(key Utf8, value V) Dict[V] {
 	return NewDict(append(append([]DictEntry[V]{}, d.Entries...), DictEntry[V]{Key: key, Value: value}))
 }
 
-func (d Dict[V]) Remove(key string) Dict[V] {
+func (d Dict[V]) Remove(key Utf8) Dict[V] {
 	kept := make([]DictEntry[V], 0, len(d.Entries))
 	for _, entry := range d.Entries {
 		if entry.Key != key {
@@ -77,8 +77,8 @@ func (d Dict[V]) Remove(key string) Dict[V] {
 	return NewDict(kept)
 }
 
-func (d Dict[V]) Keys() []string {
-	keys := make([]string, len(d.Entries))
+func (d Dict[V]) Keys() []Utf8 {
+	keys := make([]Utf8, len(d.Entries))
 	for index, entry := range d.Entries {
 		keys[index] = entry.Key
 	}
@@ -93,7 +93,7 @@ func (d Dict[V]) Values() []V {
 	return values
 }
 
-func (d Dict[V]) ContainsKey(key string) bool {
+func (d Dict[V]) ContainsKey(key Utf8) bool {
 	_, ok := d.Index[key]
 	return ok
 }
@@ -129,13 +129,13 @@ func (d Dict[V]) String() string { return d.LtDisplay() }
 func (d Dict[V]) LtDisplay() string {
 	parts := make([]string, len(d.Entries))
 	for index, entry := range d.Entries {
-		parts[index] = entry.Key + ": " + Disp(entry.Value)
+		parts[index] = string(entry.Key) + ": " + Disp(entry.Value)
 	}
 	return "Dict(" + strings.Join(parts, ", ") + ")"
 }
 
 // DictEntries pairs every key with its value, in insertion order.
-func DictEntries[V any, P any](d Dict[V], pair func(string, V) P) []P {
+func DictEntries[V any, P any](d Dict[V], pair func(Utf8, V) P) []P {
 	out := make([]P, len(d.Entries))
 	for index, entry := range d.Entries {
 		out[index] = pair(entry.Key, entry.Value)

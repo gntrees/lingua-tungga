@@ -47,22 +47,22 @@ common { Address } :: import from "./common"
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
   role: Role
   address: Address?
 }
 
-export greet :: (u: User) -> Str {
+export greet :: (u: User) -> Utf8 {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export label :: (u: User) -> Str {
+export label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -70,7 +70,7 @@ export label :: (u: User) -> Str {
   }
 }
 
-export city :: (u: User) -> Str {
+export city :: (u: User) -> Utf8 {
   match u.address {
     Some(a) => a.city
     None => "-"
@@ -115,13 +115,13 @@ fn package_with_struct_and_functions() {
 models :: package {
 
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
 }
 
-export greet :: (u: User) -> Str { "hi" }
+export greet :: (u: User) -> Utf8 { "hi" }
 
-unknown :: () -> Str { "?" }
+unknown :: () -> Utf8 { "?" }
 }
 "#,
     );
@@ -133,13 +133,13 @@ unknown :: () -> Str { "?" }
     assert_eq!(user.name, "User");
     assert_eq!(user.fields.len(), 2);
     assert_eq!(user.fields[0].name, "name");
-    assert_eq!(user.fields[0].ty.name(), "Str");
+    assert_eq!(user.fields[0].ty.name(), "Utf8");
 
     let greet = package_fn(package, "greet");
     assert!(greet.is_export);
     assert_eq!(greet.params.len(), 1);
     assert_eq!(greet.params[0].name, "u");
-    assert_eq!(greet.ret.as_ref().map(Type::name), Some("Str".to_string()));
+    assert_eq!(greet.ret.as_ref().map(Type::name), Some("Utf8".to_string()));
 
     let unknown = package_fn(package, "unknown");
     assert!(!unknown.is_export);
@@ -148,10 +148,10 @@ unknown :: () -> Str { "?" }
 
 #[test]
 fn optional_type_sugar() {
-    let file = parse_ok("a :: package {\n  A :: struct { maybe: Int? }\n}");
+    let file = parse_ok("a :: package {\n  A :: struct { maybe: I64? }\n}");
     let decl = first_struct(&file);
     assert!(decl.fields[0].ty.optional);
-    assert_eq!(decl.fields[0].ty.name(), "Int");
+    assert_eq!(decl.fields[0].ty.name(), "I64");
 }
 
 #[test]
@@ -182,8 +182,8 @@ fn enum_with_payloads() {
 shapes :: package {
 
 export Shape :: enum {
-  Circle(Int)
-  Rect(Int, Int)
+  Circle(I64)
+  Rect(I64, I64)
   Point
 }
 }
@@ -209,7 +209,7 @@ greet_format :: test {
   expect.eq(1, 1)
 }
 
-helper :: () -> Int { 1 }
+helper :: () -> I64 { 1 }
 }
 "#,
     );
@@ -231,7 +231,7 @@ fn let_bindings_with_and_without_types() {
 a :: package {
   f :: () {
     a :: 1
-    b: Int :: 2
+    b: I64 :: 2
     c := 3
   }
 }
@@ -249,7 +249,7 @@ a :: package {
         other => panic!("unexpected {other:?}"),
     }
     match &stmts[1] {
-        Stmt::Let { ty, .. } => assert_eq!(ty.as_ref().map(Type::name), Some("Int".into())),
+        Stmt::Let { ty, .. } => assert_eq!(ty.as_ref().map(Type::name), Some("I64".into())),
         other => panic!("unexpected {other:?}"),
     }
     match &stmts[2] {
@@ -279,7 +279,7 @@ fn if_else_chain_and_loops() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: (xs: List<Int>) -> Int {
+  f :: (xs: List<I64>) -> I64 {
     total := 0
     for x in xs {
       if x > 0 {
@@ -328,7 +328,7 @@ fn precedence_and_associativity() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: () -> Int {
+  f :: () -> I64 {
     1 + 2 * 3 - 4
   }
 }
@@ -372,7 +372,7 @@ fn multiline_expressions_continue_inside_parens() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: () -> Int {
+  f :: () -> I64 {
     g(
       1 +
       2
@@ -428,7 +428,7 @@ fn template_literal_parts() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: () -> Str {
+  f :: () -> Utf8 {
     `a ${x} b`
   }
 }
@@ -499,7 +499,7 @@ fn match_arms_and_patterns() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: () -> Int {
+  f :: () -> I64 {
     match r {
       Role.Member(n) => n
       Role.Admin => 1
@@ -528,7 +528,7 @@ fn lambdas() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: (xs: List<Int>) {
+  f :: (xs: List<I64>) {
     xs.map((x) => x + 1)
     xs.filter((x) => { x })
   }
@@ -566,7 +566,7 @@ fn try_operator_and_field_chains() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: () -> Result<Int, Str> {
+  f :: () -> Result<I64, Utf8> {
     validate(u)?
   }
 }
@@ -603,7 +603,7 @@ fn validation_example_parses_cleanly() {
 validation :: package {
 models { User } :: import from "./models/user"
 
-export check :: (u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
@@ -613,7 +613,7 @@ export check :: (u: User) -> Result<User, Str> {
   Ok(u)
 }
 
-export check_all :: (users: List<User>) -> Result<List<User>, Str> {
+export check_all :: (users: List<User>) -> Result<List<User>, Utf8> {
   users.map((u) => check(u))
 }
 }
@@ -627,7 +627,7 @@ export check_all :: (users: List<User>) -> Result<List<User>, Str> {
 
 #[test]
 fn error_missing_field_colon() {
-    let out = parse("a :: package {\n  A :: struct { name Str }\n}");
+    let out = parse("a :: package {\n  A :: struct { name Utf8 }\n}");
     assert!(!out.diagnostics.is_empty());
     assert!(
         out.diagnostics[0].message.contains("expected"),
@@ -638,7 +638,7 @@ fn error_missing_field_colon() {
 
 #[test]
 fn error_unclosed_class_body() {
-    let out = parse("a :: package {\n  A :: struct {\n    name: Str\n");
+    let out = parse("a :: package {\n  A :: struct {\n    name: Utf8\n");
     assert!(!out.diagnostics.is_empty());
     assert!(
         out.diagnostics
@@ -743,7 +743,7 @@ fn error_import_groups_are_rejected() {
 
 #[test]
 fn error_import_after_item_is_rejected() {
-    let out = parse("a :: package {\n  A :: struct { x: Int }\n  b :: import\n}\n");
+    let out = parse("a :: package {\n  A :: struct { x: I64 }\n  b :: import\n}\n");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
@@ -802,10 +802,10 @@ fn soft_keywords_can_name_declarations_and_members() {
   from :: import
 
   export Range :: struct {
-    from: Int
+    from: I64
   }
 
-  export from :: (r: Range) -> Int {
+  export from :: (r: Range) -> I64 {
     r.from
   }
 
@@ -828,7 +828,7 @@ fn any_keyword_can_name_a_member() {
     // The position after `.` already proves this is a name, so even words that
     // can begin a statement are accepted there.
     let file = parse_ok(
-        "a :: package {\n  export f :: (b: Box) -> Int {\n    b.match + b.class + b.fn + b.none\n  }\n}\n",
+        "a :: package {\n  export f :: (b: Box) -> I64 {\n    b.match + b.class + b.fn + b.none\n  }\n}\n",
     );
     let package = first_package(&file);
     assert!(package_fn(package, "f").is_export);
@@ -836,7 +836,7 @@ fn any_keyword_can_name_a_member() {
 
 #[test]
 fn reserved_keyword_as_a_name_suggests_an_underscore() {
-    let out = parse("a :: package {\n  export match :: (x: Int) -> Int {\n    x\n  }\n}");
+    let out = parse("a :: package {\n  export match :: (x: I64) -> I64 {\n    x\n  }\n}");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
@@ -849,7 +849,7 @@ fn reserved_keyword_as_a_name_suggests_an_underscore() {
 #[test]
 fn dict_literals_keep_their_entries() {
     let file = parse_ok(
-        "a :: package {\n  export f :: () -> Dict<Int> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n",
+        "a :: package {\n  export f :: () -> Dict<I64> {\n    [\"b\": 2, \"a\": 1]\n  }\n}\n",
     );
     let package = first_package(&file);
     let function = package_fn(package, "f");
@@ -863,7 +863,7 @@ fn dict_literals_keep_their_entries() {
 
 #[test]
 fn empty_dict_is_a_colon_in_brackets() {
-    let file = parse_ok("a :: package {\n  export f :: () -> Dict<Int> {\n    [:]\n  }\n}\n");
+    let file = parse_ok("a :: package {\n  export f :: () -> Dict<I64> {\n    [:]\n  }\n}\n");
     let function = package_fn(first_package(&file), "f");
     let Stmt::Expr(Expr::Dict { entries, .. }) = &function.body.stmts[0] else {
         panic!("expected an empty dict literal");
@@ -873,7 +873,7 @@ fn empty_dict_is_a_colon_in_brackets() {
 
 #[test]
 fn dict_keys_must_be_string_literals() {
-    let out = parse("a :: package {\n  export f :: () -> Dict<Int> {\n    [name: 1]\n  }\n}\n");
+    let out = parse("a :: package {\n  export f :: () -> Dict<I64> {\n    [name: 1]\n  }\n}\n");
     assert!(
         out.diagnostics
             .iter()
@@ -891,7 +891,7 @@ fn error_does_not_panic_on_garbage() {
 
 #[test]
 fn diagnostic_renders_with_location() {
-    let src = "a :: package {\n  A :: struct { name Str }\n}";
+    let src = "a :: package {\n  A :: struct { name Utf8 }\n}";
     let out = parse(src);
     let rendered = out.diagnostics[0].render("main.lt", src);
     assert!(rendered.contains("main.lt:2:"), "{rendered}");
@@ -902,7 +902,7 @@ fn method_chains_continue_across_lines() {
     let file = parse_ok(
         r#"
 a :: package {
-  f :: (xs: List<Int>) -> Int {
+  f :: (xs: List<I64>) -> I64 {
     xs
       .filter((x) => x > 0)
       .map((x) => x * 2)
@@ -919,7 +919,7 @@ a :: package {
 #[test]
 fn embed_marker_is_distinct_from_a_field_named_embed() {
     let file = parse_ok(
-        "a :: package {\n  Row :: struct {\n    embed table_info: TableInfo\n    embed: Str\n  }\n}\n",
+        "a :: package {\n  Row :: struct {\n    embed table_info: TableInfo\n    embed: Utf8\n  }\n}\n",
     );
     let decl = first_struct(&file);
     assert_eq!(decl.fields.len(), 2);
@@ -964,7 +964,7 @@ fn export_import_cannot_be_grouped() {
 #[test]
 fn parses_fixed_array_types() {
     use lt_syntax::ast::PackageItem;
-    let out = parse("a :: package {\n  S :: struct {\n    xs: Int[3]\n    grid: Int[2][4]\n    maybe: Str[2]?\n  }\n}\n");
+    let out = parse("a :: package {\n  S :: struct {\n    xs: I64[3]\n    grid: I64[2][4]\n    maybe: Utf8[2]?\n  }\n}\n");
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
     let PackageItem::Struct(decl) = &out.file.packages[0].items[0] else {
         panic!("expected a struct");
@@ -977,7 +977,7 @@ fn parses_fixed_array_types() {
 
 #[test]
 fn zero_length_arrays_are_rejected() {
-    let out = parse("a :: package {\n  S :: struct {\n    xs: Int[0]\n  }\n}\n");
+    let out = parse("a :: package {\n  S :: struct {\n    xs: I64[0]\n  }\n}\n");
     assert!(out
         .diagnostics
         .iter()
@@ -987,7 +987,7 @@ fn zero_length_arrays_are_rejected() {
 #[test]
 fn a_paren_on_the_next_line_starts_a_statement() {
     let file = parse_ok(
-        "a :: package {\n  twice :: (n: Int) -> Int { n * 2 }\n  f :: () -> Int {\n    g :: twice\n    g\n    (3)\n  }\n}\n",
+        "a :: package {\n  twice :: (n: I64) -> I64 { n * 2 }\n  f :: () -> I64 {\n    g :: twice\n    g\n    (3)\n  }\n}\n",
     );
     let stmts = body_stmts(first_package(&file), "f");
     assert_eq!(stmts.len(), 3, "{stmts:#?}");
@@ -998,7 +998,7 @@ fn a_paren_on_the_next_line_starts_a_statement() {
 #[test]
 fn indexing_continues_inside_brackets() {
     let file = parse_ok(
-        "a :: package {\n  f :: (xs: List<Int>) -> Option<Int> {\n    id(\n      xs\n      [0]\n    )\n  }\n}\n",
+        "a :: package {\n  f :: (xs: List<I64>) -> Option<I64> {\n    id(\n      xs\n      [0]\n    )\n  }\n}\n",
     );
     let stmts = body_stmts(first_package(&file), "f");
     let Stmt::Expr(Expr::Call {
@@ -1011,7 +1011,7 @@ fn indexing_continues_inside_brackets() {
     assert!(matches!(&items[0], Expr::Index { .. }), "{items:#?}");
 
     let file = parse_ok(
-        "a :: package {\n  f :: (xs: List<Int>) -> List<Int> {\n    [\n      xs\n      [0].unwrap_or(0)\n    ]\n  }\n}\n",
+        "a :: package {\n  f :: (xs: List<I64>) -> List<I64> {\n    [\n      xs\n      [0].unwrap_or(0)\n    ]\n  }\n}\n",
     );
     let stmts = body_stmts(first_package(&file), "f");
     let Stmt::Expr(Expr::List { items, .. }) = &stmts[0] else {
@@ -1055,7 +1055,7 @@ fn jsx_closing_tag_mismatch_points_at_the_closing_name() {
 
 #[test]
 fn array_lengths_accept_digit_separators() {
-    let file = parse_ok("a :: package {\n  S :: struct {\n    xs: Int[1_0]\n  }\n}\n");
+    let file = parse_ok("a :: package {\n  S :: struct {\n    xs: I64[1_0]\n  }\n}\n");
     assert_eq!(first_struct(&file).fields[0].ty.array_dims, vec![10]);
 }
 
@@ -1141,10 +1141,10 @@ fn package_items_export_api_handle_and_bindings() {
   export api Store :: handle
   export api Role :: enum {
     Admin
-    Member(Int)
+    Member(I64)
   }
   export MAX_AMOUNT :: 1_000_000
-  LOOKUP: Map<Str, Int> :: map.empty()
+  LOOKUP: Map<Utf8, I64> :: map.empty()
   run :: () {}
 }"#,
     );
@@ -1187,7 +1187,7 @@ fn named_procedures_generics_and_function_types() {
   map<T, U> :: (xs: List<T>, f: (T) -> U) -> List<U> {
     map(xs, f)
   }
-  export api format_price :: (p: Price) -> Str {
+  export api format_price :: (p: Price) -> Utf8 {
     p.currency
   }
 }"#,
@@ -1202,14 +1202,14 @@ fn named_procedures_generics_and_function_types() {
     assert_eq!(f_ty.ret.as_ref().map(|t| t.name()), Some("U".into()));
     let price = package_fn(package, "format_price");
     assert!(price.is_export && price.is_api);
-    assert_eq!(price.ret.as_ref().map(Type::name), Some("Str".into()));
+    assert_eq!(price.ret.as_ref().map(Type::name), Some("Utf8".into()));
 }
 
 #[test]
 fn function_types_may_omit_unit_return() {
     let file = parse_ok(
         r#"lib :: package {
-  CALLBACK: (Int) :: (x) => x
+  CALLBACK: (I64) :: (x) => x
 }"#,
     );
     let package = first_package(&file);
@@ -1226,11 +1226,11 @@ fn function_types_may_omit_unit_return() {
 fn nested_parentheses_keep_procedure_lookahead() {
     let file = parse_ok(
         r#"a :: package {
-  export add_one :: (x: Int) -> Int { x + 1 }
-  export make :: () -> (Int) -> Int {
+  export add_one :: (x: I64) -> I64 { x + 1 }
+  export make :: () -> (I64) -> I64 {
     ((x) => add_one(x))
   }
-  run :: () -> Int {
+  run :: () -> I64 {
     make()(1)
   }
 }"#,
@@ -1240,7 +1240,7 @@ fn nested_parentheses_keep_procedure_lookahead() {
     let ret = make.ret.as_ref().expect("return type");
     assert_eq!(ret.path, vec!["fn".to_string()]);
     assert_eq!(ret.args.len(), 1);
-    assert_eq!(ret.ret.as_ref().map(|t| t.name()), Some("Int".into()));
+    assert_eq!(ret.ret.as_ref().map(|t| t.name()), Some("I64".into()));
     assert_eq!(make.body.stmts.len(), 1);
     let run = package_fn(package, "run");
     assert_eq!(run.body.stmts.len(), 1);
@@ -1251,8 +1251,8 @@ fn procedure_literals_and_block_bodies() {
     let file = parse_ok(
         r#"a :: package {
   HANDLER :: (u) => check(u)
-  BLOCK :: (u: Int) => { u + 1 }
-  TYPED: (Int) -> Str :: (n) => "x"
+  BLOCK :: (u: I64) => { u + 1 }
+  TYPED: (I64) -> Utf8 :: (n) => "x"
 }"#,
     );
     let package = first_package(&file);
@@ -1291,9 +1291,9 @@ fn locals_typed_mutable_assignment_and_destructuring() {
         r#"a :: package {
   f :: () {
     x :: 1
-    y: Int :: 2
+    y: I64 :: 2
     m := 3
-    n: Int := 4
+    n: I64 := 4
     m = m + 1
     Point { horizontal :: x2, y2 } :: p
     Point { horizontal :: x3, y3 } := p
@@ -1332,7 +1332,7 @@ fn locals_typed_mutable_assignment_and_destructuring() {
 fn package_scope_mutable_operator_and_old_binding_syntax_are_rejected() {
     for src in [
         "a :: package {\n  x := 1\n}\n",
-        "a :: package {\n  x: Int := 1\n}\n",
+        "a :: package {\n  x: I64 := 1\n}\n",
         "a :: package {\n  let x = 1\n}\n",
         "a :: package {\n  fn f() {}\n}\n",
     ] {

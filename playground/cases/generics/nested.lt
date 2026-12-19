@@ -7,10 +7,10 @@ nested :: package {
     b.value
   }
 
-  export api nested_get :: (value: Int) -> Int {
-    inner: Box<Int> :: Box(value: value)
-    outer: Box<Box<Int>> :: Box(value: inner)
-    out: Int :: get(get(outer))
+  export api nested_get :: (value: I64) -> I64 {
+    inner: Box<I64> :: Box(value: value)
+    outer: Box<Box<I64>> :: Box(value: inner)
+    out: I64 :: get(get(outer))
     out
   }
 

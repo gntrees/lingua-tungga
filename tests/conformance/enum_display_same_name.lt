@@ -4,14 +4,14 @@ enum_override_a :: package {
     Blue
   }
 
-  to_string :: (color: Color) -> Str {
+  to_string :: (color: Color) -> Utf8 {
     match color {
       Color.Red => "a-red!"
       Color.Blue => "a-blue!"
     }
   }
 
-  export label_a :: () -> Str {
+  export label_a :: () -> Utf8 {
     `${Color.Red}`
   }
 
@@ -26,7 +26,7 @@ enum_override_b :: package {
     Blue
   }
 
-  export label_b :: () -> Str {
+  export label_b :: () -> Utf8 {
     `${Color.Red}`
   }
 

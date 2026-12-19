@@ -312,3 +312,45 @@ export function utf8ParseInt(value: string): Opt<bigint> {
   if (parsed < -(1n << 63n) || parsed > (1n << 63n) - 1n) return None<bigint>();
   return Some(parsed);
 }
+
+// --- boundary parameter conversion -----------------------------------------
+export function boundaryText(
+  kind: TextKind,
+  value: unknown,
+  mode: "convert" | "trap",
+): string {
+  if (typeof value !== "string") throw new Error(`expected ${kind} string`);
+  if (mode === "trap") {
+    textValidate(kind, value);
+    return value;
+  }
+  if (kind === "utf16") return value;
+  if (kind === "ascii") {
+    let out = "";
+    for (const ch of value) {
+      const cp = ch.codePointAt(0) as number;
+      out += cp <= 0x7f ? ch : "?";
+    }
+    return out;
+  }
+  let out = "";
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      if (index + 1 < value.length) {
+        const next = value.charCodeAt(index + 1);
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += value[index] + value[index + 1];
+          index += 1;
+          continue;
+        }
+      }
+      out += "\uFFFD";
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      out += "\uFFFD";
+    } else {
+      out += value[index];
+    }
+  }
+  return out;
+}

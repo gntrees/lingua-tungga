@@ -1,30 +1,30 @@
 to_string_override :: package {
   export api Price :: struct {
-    cents: Int
+    cents: I64
   }
 
   export api Label :: struct {
-    text: Str
+    text: Utf8
   }
 
-  export api to_string :: (p: Price) -> Str {
+  export api to_string :: (p: Price) -> Utf8 {
     `${p.cents} cents`
   }
 
-  export api render :: (p: Price) -> Str {
+  export api render :: (p: Price) -> Utf8 {
     `${p}`
   }
 
-  export api render_to_string :: (p: Price) -> Str {
+  export api render_to_string :: (p: Price) -> Utf8 {
     p.to_string()
   }
 
-  export api label_text :: () -> Str {
+  export api label_text :: () -> Utf8 {
     label :: Label(text: "hi")
     `${label}`
   }
 
-  export api label_to_string :: () -> Str {
+  export api label_to_string :: () -> Utf8 {
     Label(text: "hi").to_string()
   }
 

@@ -17,7 +17,6 @@ json_case :: package {
     match value {
       Value.Int(n) => `int ${n}`
       Value.Number(n) => `number ${n}`
-      Value.Decimal(d) => `decimal ${d}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
       Value.Array(items) => `array ${items.len()}`

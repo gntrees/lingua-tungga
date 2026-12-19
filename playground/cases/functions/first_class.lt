@@ -1,25 +1,25 @@
 first_class :: package {
-  apply :: (f: (Int) -> Result<Int, NumError>, x: Int) -> Result<Int, NumError> {
+  apply :: (f: (I64) -> Result<I64, NumError>, x: I64) -> Result<I64, NumError> {
     f(x)
   }
 
-  export api twice :: (x: Int) -> Result<Int, NumError> {
-    apply((n: Int) => n * 2, x)
+  export api twice :: (x: I64) -> Result<I64, NumError> {
+    apply((n: I64) => n * 2, x)
   }
 
-  export api compose_step :: () -> Result<Int, NumError> {
-    ((n: Int) => n + 1)(41)
+  export api compose_step :: () -> Result<I64, NumError> {
+    ((n: I64) => n + 1)(41)
   }
 
-  parse_value :: (text: Str) -> Result<Int, Str> {
+  parse_value :: (text: Utf8) -> Result<I64, Utf8> {
     match text.parse_int() {
       Some(value) => Ok(value)
       None => Err("invalid int")
     }
   }
 
-  export api parse_twice :: (text: Str) -> Result<Int, Str> {
-    parse :: (input: Str) => {
+  export api parse_twice :: (text: Utf8) -> Result<I64, Utf8> {
+    parse :: (input: Utf8) => {
       value :: parse_value(input)?
       match value + 1 {
         Ok(next) => Ok(next)

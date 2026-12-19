@@ -1,10 +1,10 @@
 geometry :: package {
   export api Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
-  abs :: (value: Int) -> Int {
+  abs :: (value: I64) -> I64 {
     if value < 0 {
       match 0 - value {
         Ok(result) => result
@@ -15,7 +15,7 @@ geometry :: package {
     }
   }
 
-  export api distance :: (a: Point, b: Point) -> Int {
+  export api distance :: (a: Point, b: Point) -> I64 {
     dx :: match b.x - a.x {
       Ok(value) => value
       Err(_) => 0

@@ -1,10 +1,10 @@
 classes_display_case :: package {
   export api User :: struct {
-    name: Str
-    age: Int
+    name: Utf8
+    age: I64
   }
 
-  export api user_text :: (name: Str, age: Int) -> Str {
+  export api user_text :: (name: Utf8, age: I64) -> Utf8 {
     user :: User(name: name, age: age)
     `${user}`
   }

@@ -1,7 +1,7 @@
 qualified :: package {
   wallet :: import
 
-  export api checkout :: (subtotal: Int) -> Str {
+  export api checkout :: (subtotal: I64) -> Utf8 {
     wallet.format(wallet.add_vat(wallet.Money(amount: subtotal)))
   }
 

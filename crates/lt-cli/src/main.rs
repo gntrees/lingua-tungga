@@ -9,7 +9,6 @@ mod lsp;
 use std::collections::HashMap;
 
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
-use lt_ir::lower_program;
 use lt_ir::IrProgram;
 use lt_pkg::{Manager, Mode};
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
@@ -539,7 +538,12 @@ fn prepare(
         names.push(name);
     }
 
-    let (ir, lower_diagnostics) = lower_program(&checked.program, &checked.types, names);
+    let (ir, lower_diagnostics) = lt_ir::lower_program_with_boundary(
+        &checked.program,
+        &checked.types,
+        names,
+        manager.manifest.api.boundary,
+    );
     if !lower_diagnostics.is_empty() {
         for (module, diagnostic) in &lower_diagnostics {
             let path = &checked.program.modules[*module].path;
@@ -884,7 +888,7 @@ fn cmd_init(args: &[String]) -> i32 {
 
 fn init_source(package: &str) -> String {
     format!(
-        "{package} :: package {{\n  export greet :: (name: Str) -> Str {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
+        "{package} :: package {{\n  export greet :: (name: Utf8) -> Utf8 {{\n    `Hello, ${{name}}!`\n  }}\n}}\n"
     )
 }
 

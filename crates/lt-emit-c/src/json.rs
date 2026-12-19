@@ -26,7 +26,6 @@ impl<'a> Ctx<'a> {
         code = code.replace("__TAG_STR__", &tags.string.to_string());
         code = code.replace("__TAG_ARRAY__", &tags.array.to_string());
         code = code.replace("__TAG_OBJECT__", &tags.object.to_string());
-        code = code.replace("__TAG_DECIMAL__", &tags.decimal.to_string());
         code = code.replace("__TAG_NUMBER__", &tags.number.to_string());
         Some(EmittedFile {
             path: PathBuf::from("lt_json.c"),
@@ -47,7 +46,6 @@ impl<'a> Ctx<'a> {
             string: find("Str")?,
             array: find("Array")?,
             object: find("Object")?,
-            decimal: find("Decimal")?,
             number: find("Number")?,
         })
     }
@@ -60,7 +58,6 @@ struct ValueTags {
     string: usize,
     array: usize,
     object: usize,
-    decimal: usize,
     number: usize,
 }
 
@@ -335,12 +332,8 @@ static bool jp_object(Jp *j, __V__ *out, size_t depth) {
     for (;;) {
         jp_ws(j);
         if (j->i >= j->n || j->p[j->i] != '"') return jp_fail(j, "expected a key");
-        lt_utf8 key_utf8;
-        if (!jp_string(j, &key_utf8)) return false;
-        char *key_text = (char *)lt_alloc(key_utf8.len + 1);
-        if (key_utf8.len > 0) memcpy(key_text, key_utf8.data, key_utf8.len);
-        key_text[key_utf8.len] = '\0';
-        lt_str key = key_text;
+        lt_utf8 key;
+        if (!jp_string(j, &key)) return false;
         jp_ws(j);
         if (!jp_expect(j, ':')) return false;
         __V__ value;
@@ -490,7 +483,7 @@ static void jp_emit_object(lt_buf *buf, lt_dict fields, int depth, int indent, b
                     jp_indent(buf, (depth + 1) * indent);
                 }
             }
-            jp_escape(buf, fields.keys[i]);
+            jp_escape_bytes(buf, fields.keys[i].data, fields.keys[i].len);
             lt_buf_char(buf, ':');
             if (pretty) lt_buf_char(buf, ' ');
             const __V__ *value = (const __V__ *)(fields.vals + i * sizeof(__V__));
@@ -509,15 +502,6 @@ static void jp_emit(lt_buf *buf, __V__ value, int depth, int indent, bool pretty
         case __TAG_NULL__: lt_buf_cstr(buf, "null"); break;
         case __TAG_BOOL__: lt_buf_cstr(buf, value.u.Bool ? "true" : "false"); break;
         case __TAG_INT__: lt_buf_i64(buf, value.u.Int); break;
-        case __TAG_DECIMAL__: {
-            char decbuf[128];
-            if (lt_decimal_json_string(value.u.Decimal, decbuf, sizeof decbuf)) {
-                lt_buf_cstr(buf, decbuf);
-            } else {
-                lt_buf_cstr(buf, "0e0");
-            }
-            break;
-        }
         case __TAG_NUMBER__:
             if (value.u.Number.len > 0) {
                 for (size_t i = 0; i < value.u.Number.len; i++) jp_append_byte(buf, value.u.Number.data[i]);

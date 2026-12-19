@@ -1,7 +1,7 @@
 destructuring :: package {
   geometry { Point, distance } :: import
 
-  export api diagonal :: () -> Int {
+  export api diagonal :: () -> I64 {
     distance(Point(x: 0, y: 0), Point(x: 3, y: 4))
   }
 

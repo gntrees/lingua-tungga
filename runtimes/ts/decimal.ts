@@ -687,3 +687,12 @@ export function validateDecimalFixed(value: unknown, bits: number): void {
     throw new RangeError("invalid Decimal");
   }
 }
+
+export function boundaryDecimal(value: any, bits: number, mode: "convert" | "trap"): bigint {
+  if (typeof value !== "bigint") throw new Error("boundary expects bigint coefficient");
+  if (mode === "trap") {
+    if (!fixedFits(value, bits)) throw new Error("Decimal coefficient out of range");
+    return value;
+  }
+  return BigInt.asIntN(bits, value);
+}

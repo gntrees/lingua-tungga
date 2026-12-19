@@ -1,9 +1,9 @@
 export_fn :: package {
-  export api greet :: (name: Str) -> Str {
+  export api greet :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 
-  export api twice :: (n: Int) -> Result<Int, NumError> {
+  export api twice :: (n: I64) -> Result<I64, NumError> {
     n * 2
   }
 

@@ -99,6 +99,7 @@ pub struct FnInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub boundary: Option<crate::types::BoundaryMode>,
     pub generics: Vec<String>,
     pub params: Vec<(String, Ty, Span)>,
     pub ret: Ty,

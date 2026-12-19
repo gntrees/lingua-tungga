@@ -1,15 +1,15 @@
 embed_widen :: package {
   export api Base :: struct {
-    name: Str
-    size: Int
+    name: Utf8
+    size: I64
   }
 
   export api Derived :: struct {
     embed base: Base
-    extra: Str
+    extra: Utf8
   }
 
-  export api describe :: (b: Base) -> Str {
+  export api describe :: (b: Base) -> Utf8 {
     `${b.name}:${b.size}`
   }
 

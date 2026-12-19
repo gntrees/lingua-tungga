@@ -17,13 +17,16 @@ json_case :: package {
     match value {
       Value.Int(n) => `int ${n}`
       Value.Number(n) => `number ${n}`
-      Value.Decimal(d) => `decimal ${d}`
       Value.Str(s) => `str ${s}`
       Value.Null => "null"
       Value.Array(items) => `array ${items.len()}`
       Value.Object(fields) => `object ${fields.len()}`
       Value.Bool(b) => `bool ${b}`
     }
+  }
+
+  nul_object_keys_are_preserved :: test {
+    expect.eq(round_trip("{\"a\\u0000b\":1}"), "{\"a\\u0000b\":1}")
   }
 
   json_round_trip :: test {

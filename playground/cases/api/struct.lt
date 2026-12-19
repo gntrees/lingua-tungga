@@ -1,19 +1,19 @@
 api_struct :: package {
   api Price :: struct {
-    amount: Int
-    currency: Str
+    amount: I64
+    currency: Utf8
   }
 
   api Mode :: enum {
     Exact
-    Up(Int)
+    Up(I64)
   }
 
-  export api format :: (p: Price) -> Str {
+  export api format :: (p: Price) -> Utf8 {
     `${p.amount} ${p.currency}`
   }
 
-  export api bump :: (p: Price, step: Int) -> Price {
+  export api bump :: (p: Price, step: I64) -> Price {
     amount :: match p.amount + step {
       Ok(value) => value
       Err(_) => p.amount
@@ -21,7 +21,7 @@ api_struct :: package {
     Price(amount: amount, currency: p.currency)
   }
 
-  export api rank :: (r: Mode) -> Int {
+  export api rank :: (r: Mode) -> I64 {
     match r {
       Mode.Exact => 0
       Mode.Up(n) => n

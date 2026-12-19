@@ -1,5 +1,5 @@
 // Encoded text types and their explicit conversions.
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 use std::fmt;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -395,7 +395,30 @@ pub fn utf8_upper(value: &Utf8) -> Utf8 {
     Utf8(value.0.to_uppercase())
 }
 pub fn utf8_trim_indent(value: &Utf8) -> Utf8 {
-    Utf8(super::str::str_trim_indent(&value.0))
+    let mut lines: Vec<&str> = value.0.split('\n').collect();
+    if lines.first().is_some_and(|line| line.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let indent = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| line.len().saturating_sub(line.trim_start().len()))
+        .min()
+        .unwrap_or(0);
+    let out: Vec<String> = lines
+        .iter()
+        .map(|line| {
+            if line.len() >= indent {
+                line[indent..].to_string()
+            } else {
+                String::new()
+            }
+        })
+        .collect();
+    Utf8(out.join("\n"))
 }
 pub fn utf8_split(value: &Utf8, separator: &Utf8) -> Vec<Utf8> {
     if separator.0.is_empty() {
@@ -431,4 +454,20 @@ pub fn utf8_parse_int(value: &Utf8) -> Option<i64> {
 pub fn utf8_join(items: &[Utf8], separator: &Utf8) -> Utf8 {
     let parts: Vec<String> = items.iter().map(|item| item.0.clone()).collect();
     Utf8(parts.join(&separator.0))
+}
+
+
+impl LtBoundary for Ascii {
+    fn lt_boundary(self) -> Self {
+        Ascii(self.0.chars().map(|ch| if (ch as u32) <= 0x7F { ch } else { '?' }).collect())
+    }
+}
+impl LtBoundary for Utf8 {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for Utf16 {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for Utf32 {
+    fn lt_boundary(self) -> Self { self }
 }

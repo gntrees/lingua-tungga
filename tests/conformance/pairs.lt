@@ -1,9 +1,9 @@
 pairs :: package {
-  export with_index :: (xs: List<Str>) -> List<Pair<Int, Str>> {
+  export with_index :: (xs: List<Utf8>) -> List<Pair<U64, Utf8>> {
     xs.enumerate()
   }
 
-  export zip_names :: (keys: List<Str>, values: List<Int>) -> List<Pair<Str, Int>> {
+  export zip_names :: (keys: List<Utf8>, values: List<I64>) -> List<Pair<Utf8, I64>> {
     keys.zip(values)
   }
 
@@ -21,11 +21,11 @@ pairs :: package {
   }
 
   entries_keep_the_collection_s_order :: test {
-    prices: Dict<Int> :: ["b": 2, "a": 1]
+    prices: Dict<I64> :: ["b": 2, "a": 1]
     dict_pairs :: prices.entries()
     expect.eq(dict_pairs.map((p) => p.first), ["b", "a"])
 
-    base: Map<Str, Int> :: map.empty()
+    base: Map<Utf8, I64> :: map.empty()
     map_pairs :: base.insert("z", 9).entries()
     expect.eq(map_pairs.get(0).map((p) => p.second), Some(9))
   }

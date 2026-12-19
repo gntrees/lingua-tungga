@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 
 const MAX_SCALE: u8 = 28;
 const MAX_SCALE_I64: i64 = 28;
@@ -1224,3 +1224,13 @@ pub fn decimal_fixed_parse(text: &str, scale: u8, bits: u8) -> Option<i128> {
 pub fn decimal_fixed_disp(value: i128, scale: u8) -> String {
     format_decimal(&DecimalDynamic::new(value, scale))
 }
+
+
+impl<const S: u8> LtBoundary for Decimal<S, i64> {
+    fn lt_boundary(self) -> Self { self }
+}
+impl<const S: u8> LtBoundary for Decimal<S, i128> {
+    fn lt_boundary(self) -> Self { self }
+}
+impl LtBoundary for NumError { fn lt_boundary(self) -> Self { self } }
+impl LtBoundary for Rounding { fn lt_boundary(self) -> Self { self } }

@@ -1,10 +1,10 @@
 jsx :: package {
   export Label :: struct {
-    value: Str
-    children: List<Str>
+    value: Utf8
+    children: List<Utf8>
   }
 
-  export make_label :: (prefix: Str, text: Str) -> Label {
+  export make_label :: (prefix: Utf8, text: Utf8) -> Label {
     <Label value="prefix">{prefix}</Label>
   }
 

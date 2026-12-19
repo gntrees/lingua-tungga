@@ -153,6 +153,7 @@ __all__ = [
     "fixed_shr",
     "fixed_to",
     "fixed_try_to",
+    "boundary_fixed",
 ]
 
 
@@ -270,3 +271,26 @@ def fixed_try_to(
     if low <= value <= high:
         return Some(value)
     return None_()
+
+
+def boundary_fixed(value: Any, bits: int, signed: bool, mode: str) -> int:
+    import math
+
+    if isinstance(value, bool):
+        raise ValueError("boundary fixed integer expected")
+    if isinstance(value, int):
+        integer = value
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("boundary fixed integer is not finite")
+        if mode == "trap" and value != math.trunc(value):
+            raise ValueError("boundary fixed integer has a fraction")
+        integer = math.trunc(value)
+    else:
+        raise ValueError("boundary fixed integer expected")
+    low, high = _fixed_bounds(bits, signed)
+    if mode == "trap":
+        if not (low <= integer <= high):
+            raise ValueError("boundary fixed integer out of range")
+        return integer
+    return _fixed_norm(integer, bits, signed)

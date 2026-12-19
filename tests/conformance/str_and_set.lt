@@ -1,10 +1,10 @@
 str_and_set :: package {
-  export first_char :: (s: Str) -> Option<Str> {
+  export first_char :: (s: Utf8) -> Option<Utf8> {
     s[0]
   }
 
-  export count_set :: (xs: Set<Int>) -> Result<Int, NumError> {
-    n: Int := 0
+  export count_set :: (xs: Set<I64>) -> Result<I64, NumError> {
+    n: I64 := 0
     for x in xs {
       n = (n + 1)?
     }
@@ -17,7 +17,7 @@ str_and_set :: package {
   }
 
   for_walks_a_set_in_order :: test {
-    base: Set<Int> :: set.empty()
+    base: Set<I64> :: set.empty()
     xs :: base.insert(3).insert(1).insert(2)
     order := ""
     for x in xs {

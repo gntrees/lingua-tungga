@@ -1,5 +1,5 @@
 ok_err :: package {
-  export api divide :: (a: Int, b: Int) -> Result<Int, Str> {
+  export api divide :: (a: I64, b: I64) -> Result<I64, Utf8> {
     if b == 0 {
       Err("division by zero")
     } else {

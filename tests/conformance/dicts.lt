@@ -1,14 +1,14 @@
 dicts :: package {
-  export prices :: () -> Dict<Int> {
+  export prices :: () -> Dict<I64> {
     ["apple": 3, "pear": 5]
   }
 
-  export label :: (price: Dict<Int>) -> Str {
+  export label :: (price: Dict<I64>) -> Utf8 {
     `${price}`
   }
 
   dict_literals_keep_insertion_order_and_last_write_wins :: test {
-    d: Dict<Int> :: ["b": 2, "a": 1, "b": 9]
+    d: Dict<I64> :: ["b": 2, "a": 1, "b": 9]
     expect.eq(d.keys(), ["b", "a"])
     expect.eq(d.values(), [9, 1])
     expect.eq(d.len(), 2)
@@ -19,7 +19,7 @@ dicts :: package {
   }
 
   insert_and_remove_preserve_order :: test {
-    d: Dict<Int> :: ["a": 1]
+    d: Dict<I64> :: ["a": 1]
     grown :: d.insert("b", 2).insert("c", 3)
     expect.eq(grown.keys(), ["a", "b", "c"])
     expect.eq(grown.remove("b").keys(), ["a", "c"])
@@ -27,23 +27,29 @@ dicts :: package {
   }
 
   an_empty_dict_needs_an_annotation :: test {
-    nothing: Dict<Int> :: [:]
+    nothing: Dict<I64> :: [:]
     expect.eq(nothing.len(), 0)
     expect.eq(nothing.get("a"), None)
   }
 
   equality_ignores_order_display_keeps_it :: test {
-    ordered: Dict<Int> :: ["a": 1, "b": 2]
-    reversed: Dict<Int> :: ["b": 2, "a": 1]
+    ordered: Dict<I64> :: ["a": 1, "b": 2]
+    reversed: Dict<I64> :: ["b": 2, "a": 1]
     expect.eq(ordered, reversed)
     expect.eq(label(ordered), "Dict(a: 1, b: 2)")
     expect.eq(label(reversed), "Dict(b: 2, a: 1)")
   }
 
   a_dict_can_be_a_map_key :: test {
-    base: Map<Dict<Int>, Str> :: map.empty()
+    base: Map<Dict<I64>, Utf8> :: map.empty()
     m :: base.insert(["a": 1], "first")
     expect.eq(m.get(["a": 1]), Some("first"))
     expect.eq(prices().len(), 2)
+  }
+
+  nul_keys_are_preserved :: test {
+    d :: ["a\u{0}b": 1]
+    expect.eq(dict.get(d, "a\u{0}b"), Some(1))
+    expect.eq(d.keys(), ["a\u{0}b"])
   }
 }

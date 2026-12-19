@@ -163,10 +163,22 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
 
     build("ts", &entry, &out);
     let ts = emitted(&out, "ts/src/text_boundary.ts");
-    assert!(ts.contains("lt.textValidate(\"ascii\", a);"), "{ts}");
-    assert!(ts.contains("lt.textValidate(\"utf8\", u);"), "{ts}");
-    assert!(ts.contains("lt.textValidate(\"utf16\", u);"), "{ts}");
-    assert!(ts.contains("lt.textValidate(\"utf32\", p);"), "{ts}");
+    assert!(
+        ts.contains("a = lt.boundaryText(\"ascii\", a, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("u = lt.boundaryText(\"utf8\", u, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("u = lt.boundaryText(\"utf16\", u, \"convert\");"),
+        "{ts}"
+    );
+    assert!(
+        ts.contains("p = lt.boundaryText(\"utf32\", p, \"convert\");"),
+        "{ts}"
+    );
     assert!(
         ts.contains("export function echoUtf16(u: string): string"),
         "{ts}"
@@ -175,8 +187,14 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
 
     build("py", &entry, &out);
     let py = emitted(&out, "py/gen/text_boundary.py");
-    assert!(py.contains("_lt.validate_text(\"ascii\", a)"), "{py}");
-    assert!(py.contains("_lt.validate_text(\"utf8\", u)"), "{py}");
+    assert!(
+        py.contains("a = _lt.boundary_text(\"ascii\", a, \"convert\")"),
+        "{py}"
+    );
+    assert!(
+        py.contains("u = _lt.boundary_text(\"utf8\", u, \"convert\")"),
+        "{py}"
+    );
     assert!(
         py.contains("def echo_utf16(u: _lt.Utf16) -> _lt.Utf16:"),
         "{py}"
@@ -186,9 +204,9 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
     build("go", &entry, &out);
     let go = emitted(&out, "go/gen/text_boundary/text_boundary.go");
     assert!(go.contains("func EchoAscii(a lt.Ascii) lt.Ascii"), "{go}");
-    assert!(go.contains("lt.ValidateAscii(a)"), "{go}");
+    assert!(go.contains("lt.Boundary(a, \"convert\")"), "{go}");
     assert!(go.contains("func EchoUtf16(u lt.Utf16) lt.Utf16"), "{go}");
-    assert!(go.contains("lt.ValidateUtf16(u)"), "{go}");
+    assert!(go.contains("lt.Boundary(u, \"convert\")"), "{go}");
     assert!(go.contains("func EchoUtf32(p lt.Utf32) lt.Utf32"), "{go}");
     assert!(out.join("go/lt/utf8.go").is_file());
 
@@ -200,7 +218,7 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
         rs.contains("pub fn echo_utf16(u: crate::lt::Utf16) -> crate::lt::Utf16"),
         "{rs}"
     );
-    assert!(rs.contains("LtValidate::lt_validate(&u);"), "{rs}");
+    assert!(rs.contains("crate::lt::LtBoundary::lt_boundary(u)"), "{rs}");
 
     build("c", &entry, &out);
     let header = emitted(&out, "c/lt_api.h");
@@ -212,9 +230,9 @@ fn emitters_validate_text_boundaries_and_c_helpers_run() {
         "{header}"
     );
     let gen = emitted(&out, "c/lt_gen.c");
-    assert!(gen.contains("lt_validate_ascii(l_a);"), "{gen}");
-    assert!(gen.contains("lt_validate_utf8(l_u);"), "{gen}");
-    assert!(gen.contains("lt_validate_utf32(l_p);"), "{gen}");
+    assert!(gen.contains("l_a = lt_ascii_boundary(l_a);"), "{gen}");
+    assert!(gen.contains("l_u = lt_utf8_boundary(l_u);"), "{gen}");
+    assert!(gen.contains("l_p = lt_utf32_boundary(l_p);"), "{gen}");
     let utf8_header = emitted(&out, "c/lt_utf8.h");
     assert!(
         utf8_header.contains("utf8_to_cstr(lt_utf8 value);"),
@@ -238,12 +256,17 @@ int main(void) {
     lt_utf8 nul = lt_utf8_lit("a\0b", 3);
     lt_utf8 echoed = text_boundary_echo_utf8(nul);
     assert(echoed.len == 3 && echoed.data[1] == 0);
+    const uint8_t bad_utf8[1] = { 0xff };
+    lt_utf8 fixed = text_boundary_echo_utf8((lt_utf8){ bad_utf8, 1 });
+    assert(fixed.len == 3 && fixed.data[0] == 0xef && fixed.data[1] == 0xbf && fixed.data[2] == 0xbd);
     uint16_t units[1] = { 0xD800 };
     text_boundary_echo_utf16((lt_utf16){ units, 1 });
-    lt_utf32 pts = { (const uint32_t[]){ 65 }, 1 };
-    text_boundary_echo_utf32(pts);
-    lt_ascii ascii = { (const uint8_t[]){ 65 }, 1 };
-    text_boundary_echo_ascii(ascii);
+    lt_utf32 pts = { (const uint32_t[]){ 0xD800 }, 1 };
+    lt_utf32 pfixed = text_boundary_echo_utf32(pts);
+    assert(pfixed.len == 1 && pfixed.data[0] == 0xFFFD);
+    const uint8_t bad_ascii[2] = { 0x80, 'A' };
+    lt_ascii mapped = text_boundary_echo_ascii((lt_ascii){ bad_ascii, 2 });
+    assert(mapped.len == 2 && mapped.data[0] == '?' && mapped.data[1] == 'A');
     return 0;
 }
 "#,

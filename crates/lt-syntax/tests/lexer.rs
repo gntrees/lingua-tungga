@@ -321,13 +321,13 @@ fn jsx_text_child_and_nesting() {
 #[test]
 fn generic_arguments_are_not_jsx() {
     assert_eq!(
-        kinds("x: List<Int> :: y"),
+        kinds("x: List<I64> :: y"),
         vec![
             TokenKind::Ident("x".into()),
             TokenKind::Colon,
             TokenKind::Ident("List".into()),
             TokenKind::Lt,
-            TokenKind::Ident("Int".into()),
+            TokenKind::Ident("I64".into()),
             TokenKind::Gt,
             TokenKind::ColonColon,
             TokenKind::Ident("y".into()),
@@ -491,7 +491,7 @@ fn jsx_starts_where_an_expression_starts() {
 
 #[test]
 fn a_comparison_stays_a_comparison_on_the_same_line() {
-    for src in ["a < b", "a<b", "List<Int>"] {
+    for src in ["a < b", "a<b", "List<I64>"] {
         let ks = kinds(src);
         assert!(
             !ks.contains(&TokenKind::JsxTagOpen),

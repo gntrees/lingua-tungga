@@ -3,7 +3,6 @@ import { Res } from "./core";
 import { Err, Ok } from "./result";
 import { list } from "./list";
 import { dictOf } from "./dict";
-import { decimalJsonString, type Decimal } from "./decimal";
 import type { JsonNumber } from "./json_number";
 
 // --- JSON -------------------------------------------------------------------
@@ -16,7 +15,6 @@ export type ValueFactory<T> = {
   Bool: (value: boolean) => T;
   Int: (value: bigint) => T;
   Number: (value: JsonNumber) => T;
-  Decimal: (value: Decimal) => T;
   Str: (value: string) => T;
   Array: (items: readonly T[]) => T;
   Object: (entries: Map<string, T>) => T;
@@ -247,8 +245,6 @@ export function jsonStringify(value: unknown): string {
       return (tagged.values[0] as bigint).toString();
     case "Number":
       return String(tagged.values[0] as JsonNumber);
-    case "Decimal":
-      return decimalJsonString(tagged.values[0] as Decimal);
     case "Str":
       return jsonQuote(tagged.values[0] as string);
     case "Array": {

@@ -1,5 +1,5 @@
 local_let :: package {
-  export api count_up :: (limit: Int) -> Result<Int, NumError> {
+  export api count_up :: (limit: I64) -> Result<I64, NumError> {
     total := 0
     index := 0
     while index < limit {
@@ -9,7 +9,7 @@ local_let :: package {
     Ok(total)
   }
 
-  export api doubled :: (n: Int) -> Result<Int, NumError> {
+  export api doubled :: (n: I64) -> Result<I64, NumError> {
     result :: n * 2
     result
   }

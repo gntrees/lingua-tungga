@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
-    parse_signed_decimal_literal, types::substitute, BindingInfo, DecimalWidth, EnumInfo, FixedInt,
-    FnInfo, ModuleId, Program, StructInfo, TextType, Ty, TypeName, TypeTable,
+    parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
+    EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo, TextType, Ty, TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -19,6 +19,15 @@ pub struct LowerOutput {
 }
 
 pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerOutput {
+    lower_with_boundary(program, types, names, BoundaryMode::Convert)
+}
+
+pub fn lower_with_boundary(
+    program: &Program,
+    types: &TypeTable,
+    names: Vec<String>,
+    default_boundary: BoundaryMode,
+) -> LowerOutput {
     let mut modules = Vec::new();
     let mut diagnostics = Vec::new();
 
@@ -27,6 +36,7 @@ pub fn lower(program: &Program, types: &TypeTable, names: Vec<String>) -> LowerO
             program,
             types,
             module: module_id,
+            default_boundary,
             diags: Vec::new(),
             scopes: Vec::new(),
             fn_generics: Vec::new(),
@@ -361,6 +371,7 @@ struct Lowerer<'a> {
     program: &'a Program,
     types: &'a TypeTable,
     module: ModuleId,
+    default_boundary: BoundaryMode,
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Ty>>,
     fn_generics: Vec<String>,
@@ -989,27 +1000,43 @@ impl<'a> Lowerer<'a> {
             let actual = lowerer.ty_of(item);
             (lowerer.expr(item), actual)
         };
+        let fixed = match &ty {
+            Ty::Result(ok, _) => match ok.as_ref() {
+                Ty::Fixed(kind) => *kind,
+                _ => {
+                    return self.unsupported(span, format!("unsupported builtin call `int.{name}`"))
+                }
+            },
+            Ty::Fixed(kind) => *kind,
+            _ => return self.unsupported(span, format!("unsupported builtin call `int.{name}`")),
+        };
         match name {
             "add" | "sub" | "mul" | "div" | "rem" => {
                 if items.len() < 2 {
                     return IrExpr::Var("undefined".to_string());
                 }
                 let kind = match name {
-                    "add" => Builtin::IntAdd,
-                    "sub" => Builtin::IntSub,
-                    "mul" => Builtin::IntMul,
-                    "div" => Builtin::IntDiv,
-                    _ => Builtin::IntRem,
+                    "add" => Builtin::FixedAdd(fixed),
+                    "sub" => Builtin::FixedSub(fixed),
+                    "mul" => Builtin::FixedMul(fixed),
+                    "div" => Builtin::FixedDiv(fixed),
+                    _ => Builtin::FixedRem(fixed),
                 };
                 let operands = vec![lower_value(self, items[0]), lower_value(self, items[1])];
-                self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Int)
+                self.numeric_result_builtin(kind, &operands, &[], ty, &Ty::Fixed(fixed))
             }
             "neg" => {
                 let Some(item) = items.first() else {
                     return IrExpr::Var("undefined".to_string());
                 };
                 let operands = vec![lower_value(self, item)];
-                self.numeric_result_builtin(Builtin::IntNeg, &operands, &[], ty, &Ty::Int)
+                self.numeric_result_builtin(
+                    Builtin::FixedNeg(fixed),
+                    &operands,
+                    &[],
+                    ty,
+                    &Ty::Fixed(fixed),
+                )
             }
             _ => self.unsupported(span, format!("unsupported builtin call `int.{name}`")),
         }
@@ -1386,23 +1413,25 @@ impl<'a> Lowerer<'a> {
         }
         match (kind, receiver) {
             (ListLen, _) => Vec::new(),
-            (BytesGet, _) => one(Ty::Int),
-            (BytesSlice, _) => vec![Some(Ty::Int), Some(Ty::Int)],
+            (BytesGet, _) => one(Ty::Fixed(FixedInt::U64)),
+            (BytesSlice, _) => vec![
+                Some(Ty::Fixed(FixedInt::U64)),
+                Some(Ty::Fixed(FixedInt::U64)),
+            ],
             (BytesGetEndian { .. }, _) => one(Ty::Fixed(FixedInt::U64)),
             (BytesPutEndian { bits, signed, .. }, _) => vec![
                 Some(Ty::Fixed(FixedInt::U64)),
                 fixed_int_for(bits, signed).map(Ty::Fixed),
             ],
             (BytesConcat, _) => one(Ty::Bytes),
-            (ListGet, _) => one(Ty::Int),
-            (ArrayGet, _) => one(Ty::Int),
+            (ListGet, _) => one(Ty::Fixed(FixedInt::U64)),
+            (ArrayGet, _) => one(Ty::Fixed(FixedInt::U64)),
             (ListPush, Ty::List(inner)) => one((**inner).clone()),
             (ListConcat, Ty::List(inner)) => one(Ty::list((**inner).clone())),
             (ListContains | ListIndexOf, Ty::List(inner)) => one((**inner).clone()),
             (ListJoin, Ty::List(inner)) => match inner.as_ref() {
-                Ty::Str => one(Ty::Str),
                 Ty::Text(TextType::Utf8) => one(Ty::Text(TextType::Utf8)),
-                _ => one(Ty::Str),
+                _ => one(Ty::Text(TextType::Utf8)),
             },
             (SetInsert | SetRemove | SetContains, Ty::Set(inner)) => one((**inner).clone()),
             (SetUnion | SetIntersect | SetDifference, Ty::Set(inner)) => {
@@ -1412,8 +1441,10 @@ impl<'a> Lowerer<'a> {
             (MapInsert, Ty::Map(key, value)) => {
                 vec![Some((**key).clone()), Some((**value).clone())]
             }
-            (DictGet | DictRemove | DictContainsKey, _) => one(Ty::Str),
-            (DictInsert, Ty::Dict(value)) => vec![Some(Ty::Str), Some((**value).clone())],
+            (DictGet | DictRemove | DictContainsKey, _) => one(Ty::Text(TextType::Utf8)),
+            (DictInsert, Ty::Dict(value)) => {
+                vec![Some(Ty::Text(TextType::Utf8)), Some((**value).clone())]
+            }
             (OptionUnwrapOr, Ty::Option(inner)) => one((**inner).clone()),
             (ResultUnwrapOr, Ty::Result(ok, _)) => one((**ok).clone()),
             _ => Vec::new(),
@@ -1659,6 +1690,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            boundary: info.boundary.unwrap_or(self.default_boundary),
             generics: decl.generics.clone(),
             params,
             ret: info.ret.clone(),
@@ -1943,13 +1975,13 @@ impl<'a> Lowerer<'a> {
                 let (element, iter_ir) = match iter_ty.clone() {
                     Ty::List(inner) => (*inner, self.expr(iter)),
                     Ty::Dict(_) => (
-                        Ty::Str,
+                        Ty::Text(TextType::Utf8),
                         IrExpr::Builtin {
                             kind: Builtin::DictKeys,
                             receiver: Box::new(self.expr(iter)),
                             recv_ty: iter_ty.clone(),
                             args: Vec::new(),
-                            ty: Ty::list(Ty::Str),
+                            ty: Ty::list(Ty::Text(TextType::Utf8)),
                         },
                     ),
                     Ty::Set(inner) => {
@@ -3642,12 +3674,15 @@ impl<'a> Lowerer<'a> {
             .params
             .get(1)
             .map(|(_, ty, _)| ty.clone())
-            .unwrap_or_else(|| Ty::list(Ty::Str));
+            .unwrap_or_else(|| Ty::list(Ty::Text(TextType::Utf8)));
 
         let type_args = self.fn_type_args(
             &decl.params,
             &decl.generics,
-            &[Ty::list(Ty::Str), Ty::list(Ty::Str)],
+            &[
+                Ty::list(Ty::Text(TextType::Utf8)),
+                Ty::list(Ty::Text(TextType::Utf8)),
+            ],
         );
         IrExpr::FnCall {
             module,
@@ -3659,10 +3694,10 @@ impl<'a> Lowerer<'a> {
                         .iter()
                         .map(|part| IrExpr::Str {
                             value: part.clone(),
-                            ty: Ty::Str,
+                            ty: Ty::Text(TextType::Utf8),
                         })
                         .collect(),
-                    ty: Ty::list(Ty::Str),
+                    ty: Ty::list(Ty::Text(TextType::Utf8)),
                 },
                 IrExpr::List {
                     items: exprs.iter().map(|inner| self.expr(inner)).collect(),
@@ -3707,7 +3742,7 @@ impl<'a> Lowerer<'a> {
             let value = match &attr.value {
                 ast::JsxAttrValue::Str(value) => IrExpr::Str {
                     value: value.clone(),
-                    ty: Ty::Str,
+                    ty: Ty::Text(TextType::Utf8),
                 },
                 ast::JsxAttrValue::Expr(expr) => self.expr(expr),
             };
@@ -3737,9 +3772,9 @@ impl<'a> Lowerer<'a> {
                         ast::JsxChild::Text(text) => (
                             IrExpr::Str {
                                 value: text.clone(),
-                                ty: Ty::Str,
+                                ty: Ty::Text(TextType::Utf8),
                             },
-                            Ty::Str,
+                            Ty::Text(TextType::Utf8),
                         ),
                         ast::JsxChild::Expr(expr) => (self.expr(expr), self.ty_of(expr)),
                     };
@@ -3765,7 +3800,7 @@ impl<'a> Lowerer<'a> {
                 let actual = match element.attrs.iter().find(|attr| attr.name == field.name) {
                     Some(attr) => match &attr.value {
                         ast::JsxAttrValue::Expr(expr) => self.ty_of(expr),
-                        ast::JsxAttrValue::Str(_) => Ty::Str,
+                        ast::JsxAttrValue::Str(_) => Ty::Text(TextType::Utf8),
                     },
                     None => field.ty.clone(),
                 };

@@ -46,25 +46,25 @@ user :: package {
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Str {
+export greet :: (u: User) -> Utf8 {
   `Hi ${u.name}, you are ${u.age}`
 }
 
-export older :: (u: User) -> Result<Int, NumError> {
+export older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Str {
+export label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(n) => `member-${n}`
@@ -110,7 +110,10 @@ fn emits_a_typed_package() {
     assert!(user.contains("export class _lt_user_User"));
     assert!(user.contains("readonly age: bigint;"));
     assert!(user.contains("export function _lt_user_greet(u: _lt_user_User): string"));
-    assert!(user.contains("lt.intAdd(u.age, 1n)"), "{user}");
+    assert!(
+        user.contains("lt.fixedAddBig(64, true, u.age, 1n)"),
+        "{user}"
+    );
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
@@ -137,21 +140,21 @@ const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
 
-export check :: (u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export describe :: (u: User) -> Str {
+export describe :: (u: User) -> Utf8 {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export all :: (users: List<User>) -> List<Result<User, Str>> {
+export all :: (users: List<User>) -> List<Result<User, Utf8>> {
   users.map((u) => check(u))
 }
 
@@ -185,7 +188,7 @@ fn try_operator_returns_early() {
     let src = r#"
 main :: package {
 
-go :: (x: Option<Int>) -> Option<Int> {
+go :: (x: Option<I64>) -> Option<I64> {
   value :: x?
   Some(value)
 }
@@ -206,11 +209,11 @@ fn errors_and_lists_render() {
     let src = r#"
 main :: package {
 
-total :: (xs: List<Int>) -> Int {
+total :: (xs: List<I64>) -> I64 {
   xs.fold(0, (acc, x) => x)
 }
 
-names :: (xs: List<Str>) -> Str {
+names :: (xs: List<Utf8>) -> Utf8 {
   xs.join(", ")
 }
 
@@ -241,7 +244,7 @@ fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
 
-f :: (x: Int) -> Str {
+f :: (x: I64) -> Utf8 {
   x.to_string()
 }
 
@@ -262,11 +265,11 @@ export MaybeBox<T> :: enum {
   Value(T)
 }
 
-make :: () -> MaybeBox<Int> {
+make :: () -> MaybeBox<I64> {
   MaybeBox.Value(7)
 }
 
-unwrap :: (value: MaybeBox<Int>) -> Int {
+unwrap :: (value: MaybeBox<I64>) -> I64 {
   match value {
     MaybeBox.Empty => 0
     MaybeBox.Value(n) => n
@@ -283,7 +286,7 @@ fn empty_collection_types_settle_before_emission() {
     // print `unknown` here.
     let source = r#"
 infer :: package {
-  export build :: () -> Map<Str, Int> {
+  export build :: () -> Map<Utf8, I64> {
     map.empty().insert("a", 1)
   }
 }
@@ -316,13 +319,13 @@ fn a_guard_lambda_snapshot_is_declared_before_the_match() {
     let source = r#"
 guard :: package {
   export Tagged :: enum {
-    Labeled(Str)
+    Labeled(Utf8)
     Plain
   }
 
-  export pick :: (k: Int, t: Tagged) -> Str {
+  export pick :: (k: I64, t: Tagged) -> Utf8 {
     match t {
-      Tagged.Labeled(label) if ((_x: Int) => k)(0) == k => label
+      Tagged.Labeled(label) if ((_x: I64) => k)(0) == k => label
       Tagged.Labeled(other) => other
       Tagged.Plain => "plain"
     }
@@ -355,27 +358,27 @@ fn unit_functions_and_lambdas_use_void() {
     // passed as a value both type-check.
     let source = r#"
 unit :: package {
-  tick :: (x: Int) {
+  tick :: (x: I64) {
     y :: x
   }
 
-  export apply :: (f: (Int)) -> Int {
+  export apply :: (f: (I64)) -> I64 {
     f(1)
     0
   }
 
-  export by_ref :: () -> Int {
+  export by_ref :: () -> I64 {
     apply(tick)
   }
 
-  export by_lambda :: () -> Int {
-    f :: (x: Int) => tick(x)
+  export by_lambda :: () -> I64 {
+    f :: (x: I64) => tick(x)
     f(1)
     0
   }
 
-  export by_block :: () -> Int {
-    f :: (x: Int) => { tick(x) }
+  export by_block :: () -> I64 {
+    f :: (x: I64) => { tick(x) }
     f(1)
     0
   }
@@ -398,21 +401,21 @@ fn distinct_spellings_stay_distinct() {
     let source = r#"
 names :: package {
   export Pair :: struct {
-    foo: Int
-    foo_: Int
+    foo: I64
+    foo_: I64
   }
 
-  export pick :: (_foo: Int, __foo: Int) -> Int {
+  export pick :: (_foo: I64, __foo: I64) -> I64 {
     if _foo == __foo { _foo } else { __foo }
   }
 
-  count :: () -> Int {
+  count :: () -> I64 {
     1
   }
 
-  BONUS: Int :: 2
+  BONUS: I64 :: 2
 
-  export tails :: () -> Int {
+  export tails :: () -> I64 {
     a_1 :: 1
     a1 :: 2
     if a_1 == a1 { count() } else { BONUS }
@@ -437,20 +440,20 @@ fn build_hides_private_declarations_and_test_output_exports_them() {
     let source = r#"
 priv :: package {
   Point :: struct {
-    x: Int
+    x: I64
   }
 
   Kind :: enum {
     A
   }
 
-  helper :: () -> Int {
+  helper :: () -> I64 {
     1
   }
 
-  SECRET: Int :: 2
+  SECRET: I64 :: 2
 
-  export total :: (p: Point, k: Kind) -> Int {
+  export total :: (p: Point, k: Kind) -> I64 {
     if helper() < SECRET { p.x } else { 0 }
   }
 
@@ -492,7 +495,7 @@ fn a_local_named_lt_does_not_shadow_the_runtime() {
     // S6: `lt` is the runtime import, so a parameter of that name is escaped.
     let source = r#"
 shadow :: package {
-  export f :: (lt: Int) -> Int {
+  export f :: (lt: I64) -> I64 {
     match lt + 1 {
       Ok(value) => value
       Err(_) => lt
@@ -503,7 +506,10 @@ shadow :: package {
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
     let module = find(&files, "src/shadow.ts");
     assert!(module.contains("(lt$: bigint): bigint"), "{module}");
-    assert!(module.contains("lt.intAdd(lt$, 1n)"), "{module}");
+    assert!(
+        module.contains("lt.fixedAddBig(64, true, lt$, 1n)"),
+        "{module}"
+    );
 }
 
 #[test]
@@ -511,7 +517,7 @@ fn a_let_may_shadow_a_parameter() {
     // S18: TypeScript rejects a `const` that repeats a parameter's name.
     let source = r#"
 shadow :: package {
-  export f :: (x: Int) -> Int {
+  export f :: (x: I64) -> I64 {
     x :: x
     x
   }
@@ -530,18 +536,18 @@ fn globals_are_reached_through_the_runtime() {
     let source = r#"
 globals :: package {
   BigInt :: struct {
-    x: Int
+    x: I64
   }
 
   Error :: struct {
-    x: Int
+    x: I64
   }
 
-  export size :: (xs: Int[3]) -> Int {
+  export size :: (xs: I64[3]) -> U64 {
     xs.len()
   }
 
-  export pick :: (o: Option<Int>) -> Int {
+  export pick :: (o: Option<I64>) -> I64 {
     match o {
       Some(n) => n
       None => 0
@@ -565,7 +571,7 @@ empty :: package {
   export Nothing :: enum {
   }
 
-  export count :: (value: Nothing) -> Int {
+  export count :: (value: Nothing) -> I64 {
     match value {
     }
   }
@@ -589,11 +595,11 @@ fn ordering_operators_use_the_runtime() {
     // and keeps `NaN` unordered.
     let source = r#"
 cmp :: package {
-  export before :: (a: Str, b: Str) -> Bool {
+  export before :: (a: Utf8, b: Utf8) -> Bool {
     a < b
   }
 
-  export after :: (a: Str, b: Str) -> Bool {
+  export after :: (a: Utf8, b: Utf8) -> Bool {
     a >= b
   }
 }
@@ -610,12 +616,12 @@ fn runtime_helpers_cover_the_audit_edges() {
     let files = emit(
         &[(
             "a.lt",
-            "a :: package {\nexport size :: (s: Str) -> Int { str.len(s) }\n}\n",
+            "a :: package {\nexport size :: (s: Utf8) -> U64 { utf8.len(s) }\n}\n",
         )],
         "a.lt",
     );
     let runtime = find(&files, "_lingua_rt/core.ts");
-    let str = find(&files, "_lingua_rt/str.ts");
+    let str = find(&files, "_lingua_rt/utf8.ts");
     assert!(str.contains("parsed > (1n << 63n) - 1n"), "{str}");
     assert!(
         str.contains("separator === \"\" ? [...value] : value.split(separator)"),
@@ -638,11 +644,11 @@ fn a_let_may_shadow_a_match_binding() {
     let source = r#"
 shadow :: package {
   E :: enum {
-    A(Int)
+    A(I64)
     B
   }
 
-  export f :: (e: E) -> Int {
+  export f :: (e: E) -> I64 {
     match e {
       E.A(x) => {
         x :: x
@@ -666,8 +672,8 @@ fn generated_temps_do_not_collide_with_source_names() {
     // capitalised prefix that `snake_case` cannot reach.
     let source = r#"
 temps :: package {
-  export f :: (o: Option<Int>) -> Int {
-    __match1: Int :: 9
+  export f :: (o: Option<I64>) -> I64 {
+    __match1: I64 :: 9
     y :: match o {
       Some(n) => n
       None => 0
@@ -687,10 +693,10 @@ temps :: package {
 fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
     let lib = r#"
 money :: package {
-  export MAX_AMOUNT: Int :: 1_000_000
-  LIMIT: Int :: 42
+  export MAX_AMOUNT: I64 :: 1_000_000
+  LIMIT: I64 :: 42
 
-  export read :: () -> Int {
+  export read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 
@@ -703,7 +709,7 @@ money :: package {
 app :: package {
   money :: import
 
-  export total :: () -> Int {
+  export total :: () -> I64 {
     money.MAX_AMOUNT
   }
 }
@@ -734,18 +740,18 @@ fn freed_keywords_escape_where_typescript_reserves_them() {
     let src = r#"
 keywords :: package {
   S :: struct {
-    let: Int
-    class: Int
-    static: Int
-    self: Int
+    let: I64
+    class: I64
+    static: I64
+    self: I64
   }
 
-  class :: (let: Int) -> Int {
+  class :: (let: I64) -> I64 {
     let :: let
     let
   }
 
-  export run :: () -> Int {
+  export run :: () -> I64 {
     s :: S(let: 1, class: 2, static: 3, self: 4)
     if class(1) == s.class { class(1) } else { s.class }
   }

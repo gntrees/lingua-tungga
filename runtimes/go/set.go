@@ -8,7 +8,7 @@ import (
 
 // --- Native Set<T>: map[T]struct{} with sorted helpers ----------------------
 
-func SetLen[T comparable](value map[T]struct{}) int64 { return int64(len(value)) }
+func SetLen[T comparable](value map[T]struct{}) uint64 { return uint64(len(value)) }
 
 func SetInsert[T comparable](value map[T]struct{}, item T) map[T]struct{} {
 	out := make(map[T]struct{}, len(value)+1)
@@ -100,7 +100,7 @@ func setOf[T any](values []T) Set[T] {
 	return Set[T]{Items: unique}
 }
 
-func (s Set[T]) Len() int64 { return int64(len(s.Items)) }
+func (s Set[T]) Len() uint64 { return uint64(len(s.Items)) }
 
 func (s Set[T]) Insert(value T) Set[T] { return setOf(append(append([]T{}, s.Items...), value)) }
 

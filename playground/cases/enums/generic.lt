@@ -4,19 +4,19 @@ generic :: package {
     Value(T)
   }
 
-  label :: (value: MaybeBox<Int>) -> Str {
+  label :: (value: MaybeBox<I64>) -> Utf8 {
     match value {
       MaybeBox.Empty => "empty"
       MaybeBox.Value(n) => `value:${n}`
     }
   }
 
-  export api empty_label :: () -> Str {
-    empty: MaybeBox<Int> :: MaybeBox.Empty
+  export api empty_label :: () -> Utf8 {
+    empty: MaybeBox<I64> :: MaybeBox.Empty
     label(empty)
   }
 
-  export api value_label :: (n: Int) -> Str {
+  export api value_label :: (n: I64) -> Utf8 {
     label(MaybeBox.Value(n))
   }
 

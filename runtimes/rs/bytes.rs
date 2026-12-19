@@ -1,4 +1,4 @@
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 
 /// Bytes is `Vec<u8>` in Rust, so its display goes through this explicit
 /// helper to stay distinct from `List<U8>` (which uses `List(...)`).
@@ -11,33 +11,18 @@ pub fn bytes_empty() -> Vec<u8> {
     Vec::new()
 }
 
-pub fn bytes_from_str(value: &str) -> Vec<u8> {
-    value.as_bytes().to_vec()
+pub fn bytes_len(value: &[u8]) -> u64 {
+    value.len() as u64
 }
 
-pub fn bytes_to_str(value: &[u8]) -> Option<String> {
-    if value.contains(&0) {
-        return None;
-    }
-    std::str::from_utf8(value).ok().map(str::to_string)
+pub fn bytes_get(value: &[u8], index: u64) -> Option<u8> {
+    value.get(index as usize).copied()
 }
 
-pub fn bytes_len(value: &[u8]) -> i64 {
-    value.len() as i64
-}
-
-pub fn bytes_get(value: &[u8], index: i64) -> Option<i64> {
-    if index < 0 || (index as usize) >= value.len() {
-        None
-    } else {
-        Some(value[index as usize] as i64)
-    }
-}
-
-pub fn bytes_slice(value: &[u8], start: i64, end: i64) -> Vec<u8> {
-    let len = value.len() as i64;
-    let from = if start < 0 { start.saturating_add(len) } else { start }.clamp(0, len);
-    let to = if end < 0 { end.saturating_add(len) } else { end }.clamp(0, len);
+pub fn bytes_slice(value: &[u8], start: u64, end: u64) -> Vec<u8> {
+    let len = value.len() as u64;
+    let from = start.min(len);
+    let to = end.min(len);
     if from >= to {
         return Vec::new();
     }
@@ -130,3 +115,4 @@ pub fn bytes_put_endian<T: EndianBytes>(
     out[start..end].copy_from_slice(&raw);
     Some(out)
 }
+

@@ -675,7 +675,13 @@ impl Formatter<'_> {
             out.push_str("export ");
         }
         if decl.is_api {
-            out.push_str("api ");
+            out.push_str("api");
+            if let Some(mode) = decl.boundary {
+                out.push('(');
+                out.push_str(mode.name());
+                out.push(')');
+            }
+            out.push(' ');
         }
         out.push_str(&decl.name);
         out.push_str(&generics_text(&decl.generics));

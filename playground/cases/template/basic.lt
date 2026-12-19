@@ -1,10 +1,10 @@
 basic :: package {
   export api User :: struct {
-    name: Str
-    age: Int
+    name: Utf8
+    age: I64
   }
 
-  export api greeting :: (name: Str, age: Int) -> Str {
+  export api greeting :: (name: Utf8, age: I64) -> Utf8 {
     user :: User(name: name, age: age)
     `Hi ${user.name}, age ${user.age}`
   }

@@ -1,13 +1,13 @@
 trim :: package {
-  export api tidy :: (text: Str) -> Str {
+  export api tidy :: (text: Utf8) -> Utf8 {
     text.trim()
   }
 
-  export api shouted :: (text: Str) -> Str {
+  export api shouted :: (text: Utf8) -> Utf8 {
     text.upper()
   }
 
-  export api whispered :: (text: Str) -> Str {
+  export api whispered :: (text: Utf8) -> Utf8 {
     text.lower()
   }
 

@@ -13,7 +13,6 @@ pub const RUNTIME_LIST: &str = include_str!("../../../runtimes/go/list.go");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/go/set.go");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/go/map.go");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/go/dict.go");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/go/str.go");
 pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/go/utf8.go");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/go/bytes.go");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/go/decimal.go");
@@ -62,9 +61,6 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         selected.insert("dict");
         selected.insert("map");
     }
-    if d.str_ || d.text {
-        selected.insert("str");
-    }
     if d.text {
         selected.insert("utf8");
         selected.insert("option");
@@ -109,13 +105,12 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     // Transitive closure over Go runtime file dependencies.
     loop {
         let before = selected.len();
-        if selected.contains("list") || selected.contains("bytes") || selected.contains("str") {
+        if selected.contains("list") || selected.contains("bytes") {
             selected.insert("option");
         }
         if selected.contains("set")
             || selected.contains("map")
             || selected.contains("dict")
-            || selected.contains("str")
             || selected.contains("json")
         {
             selected.insert("list");
@@ -142,7 +137,6 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
         ("set", RUNTIME_SET),
         ("map", RUNTIME_MAP),
         ("dict", RUNTIME_DICT),
-        ("str", RUNTIME_STR),
         ("utf8", RUNTIME_UTF8),
         ("bytes", RUNTIME_BYTES),
         ("decimal", RUNTIME_DECIMAL),

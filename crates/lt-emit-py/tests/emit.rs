@@ -56,25 +56,25 @@ user :: package {
 
 export Role :: enum {
   Admin
-  Member(Int)
+  Member(I64)
   Guest
 }
 
 export User :: struct {
-  name: Str
-  age: Int
+  name: Utf8
+  age: I64
   role: Role
 }
 
-export greet :: (u: User) -> Str {
+export greet :: (u: User) -> Utf8 {
   `Hi ${u.name}`
 }
 
-export older :: (u: User) -> Result<Int, NumError> {
+export older :: (u: User) -> Result<I64, NumError> {
   u.age + 1
 }
 
-export label :: (u: User) -> Str {
+export label :: (u: User) -> Utf8 {
   match u.role {
     Role.Admin => "admin"
     Role.Member(level) => `member-${level}`
@@ -112,7 +112,10 @@ fn emits_a_python_package() {
     assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_User:"));
     assert!(module.contains("    name: str\n"));
     assert!(module.contains("def _lt_user_greet(u: _lt_user_User) -> str:"));
-    assert!(module.contains("_lt.int_add(u.age, 1)"));
+    assert!(
+        module.contains("_lt.fixed_add(u.age, 1, 64, True)"),
+        "{module}"
+    );
     assert!(module.contains("def to_display(self) -> str:"));
     assert!(module.contains("if not __matched") && module.contains("== \"Member\":"));
 }
@@ -136,21 +139,21 @@ const VALIDATOR: &str = r#"
 validator :: package {
   user { User } :: import
 
-export check :: (u: User) -> Result<User, Str> {
+export check :: (u: User) -> Result<User, Utf8> {
   if u.age < 0 {
     return Err("age must be >= 0")
   }
   Ok(u)
 }
 
-export describe :: (u: User) -> Str {
+export describe :: (u: User) -> Utf8 {
   match check(u) {
     Ok(valid) => valid.greet()
     Err(message) => `invalid: ${message}`
   }
 }
 
-export all :: (users: List<User>) -> List<Result<User, Str>> {
+export all :: (users: List<User>) -> List<Result<User, Utf8>> {
   users.map((u) => check(u))
 }
 
@@ -162,19 +165,19 @@ fn try_option_and_result_use_tags() {
     let src = r#"
 main :: package {
 
-go :: (value: Option<Int>) -> Option<Int> {
+go :: (value: Option<I64>) -> Option<I64> {
   inner :: value?
   Some(inner)
 }
 
-parse :: (text: Str) -> Result<Int, Str> {
+parse :: (text: Utf8) -> Result<I64, Utf8> {
   match text.parse_int() {
     Some(value) => Ok(value)
     None => Err("bad number")
   }
 }
 
-run :: () -> Result<Int, Str> {
+run :: () -> Result<I64, Utf8> {
   number :: parse("42")?
   Ok(number)
 }
@@ -203,7 +206,7 @@ fn tests_are_emitted_to_pytest_files() {
     let src = r#"
 suite :: package {
 
-export add :: (a: Int, b: Int) -> Result<Int, NumError> { a + b }
+export add :: (a: I64, b: I64) -> Result<I64, NumError> { a + b }
 
 adds :: test {
   expect.eq(add(1, 2), 3)
@@ -276,7 +279,7 @@ fn to_string_uses_the_display_runtime() {
     let src = r#"
 a :: package {
 
-f :: (x: Int) -> Str {
+f :: (x: I64) -> Utf8 {
   x.to_string()
 }
 
@@ -299,7 +302,7 @@ export Color :: enum {
   Green
 }
 
-export pick :: (c: Color) -> Int {
+export pick :: (c: Color) -> I64 {
   match c {
     Red => 1
     other => 2
@@ -321,11 +324,11 @@ fn a_lambda_parameter_shadows_an_arm_binding() {
     let src = r#"
 a :: package {
 
-E :: enum { B(Int) }
+E :: enum { B(I64) }
 
-export run :: (x: Int, e: E) -> List<Int> {
+export run :: (x: I64, e: E) -> List<I64> {
   match e {
-    E.B(x) => [1, 2].map((x: Int) => x)
+    E.B(x) => [1, 2].map((x: I64) => x)
   }
 }
 
@@ -349,12 +352,12 @@ fn a_private_name_does_not_overwrite_the_runtime_import() {
 a :: package {
 
 T :: struct {
-  y: Int
+  y: I64
 }
 
-lt :: () -> Int { 1 }
+lt :: () -> I64 { 1 }
 
-export run :: () -> Str {
+export run :: () -> Utf8 {
   T(y: 1).to_string()
 }
 
@@ -382,23 +385,23 @@ fn leading_underscores_keep_names_distinct() {
 a :: package {
 
 F :: struct {
-  _z: Int
-  z: Int
+  _z: I64
+  z: I64
 }
 
-foo :: () -> Int { 1 }
+foo :: () -> I64 { 1 }
 
-BAR: Int :: 2
+BAR: I64 :: 2
 
-export MAX_AMOUNT: Int :: 1
+export MAX_AMOUNT: I64 :: 1
 
-export fns :: () -> Int { if foo() == BAR { BAR } else { MAX_AMOUNT } }
+export fns :: () -> I64 { if foo() == BAR { BAR } else { MAX_AMOUNT } }
 
-export params :: (_x: Int, x: Int) -> Int { if _x == x { _x } else { x } }
+export params :: (_x: I64, x: I64) -> I64 { if _x == x { _x } else { x } }
 
-export fields :: () -> Int {
+export fields :: () -> I64 {
   f :: F(_z: 1, z: 2)
-  _local: Int :: 3
+  _local: I64 :: 3
   if f._z == f.z { f._z } else { _local }
 }
 
@@ -429,10 +432,10 @@ fn a_guarded_irrefutable_struct_arm_keeps_the_fallback() {
 a :: package {
 
 P :: struct {
-  x: Int
+  x: I64
 }
 
-export run :: (p: P) -> Int {
+export run :: (p: P) -> I64 {
   y :: match p {
     P { x } if x > 0 => x
   }
@@ -450,7 +453,7 @@ fn a_field_named_lt_cmp_is_renamed() {
 a :: package {
 
 S :: struct {
-  lt_cmp: Int
+  lt_cmp: I64
 }
 
 export run :: () -> List<S> {
@@ -519,11 +522,11 @@ fn upper_snake_bindings_keep_uppercase_and_references_agree() {
         &[
             (
                 "money.lt",
-                "money :: package {\n  export MAX_AMOUNT: Int :: 1_000_000\n  LIMIT: Int :: 42\n\n  export read :: () -> Int {\n    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }\n  }\n}\n",
+                "money :: package {\n  export MAX_AMOUNT: I64 :: 1_000_000\n  LIMIT: I64 :: 42\n\n  export read :: () -> I64 {\n    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }\n  }\n}\n",
             ),
             (
                 "app.lt",
-                "app :: package {\n  money :: import\n\n  export total :: () -> Int {\n    money.MAX_AMOUNT\n  }\n}\n",
+                "app :: package {\n  money :: import\n\n  export total :: () -> I64 {\n    money.MAX_AMOUNT\n  }\n}\n",
             ),
         ],
         "app.lt",
@@ -546,15 +549,15 @@ fn freed_keywords_escape_python_keywords_and_self() {
     let src = r#"
 keywords :: package {
   S :: struct {
-    as: Int
-    class: Int
-    self: Int
+    as: I64
+    class: I64
+    self: I64
   }
 
-  class :: (as: Int) -> Int { as }
+  class :: (as: I64) -> I64 { as }
 
-  export run :: (as: Int, class: Int, self: Int) -> Int {
-    let: Int :: 1
+  export run :: (as: I64, class: I64, self: I64) -> I64 {
+    let: I64 :: 1
     class :: if self == as { self } else { as }
     if S(as: as, class: class, self: class).self == let {
       S(as: as, class: class, self: class).self

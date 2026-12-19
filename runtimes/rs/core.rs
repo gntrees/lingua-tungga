@@ -76,3 +76,38 @@ impl LtDisp for str {
 impl LtDisp for () {
     fn lt_disp(&self) -> String { "()".to_string() }
 }
+
+
+/// Convert a host `Ascii` value under `api(convert)`: non-ASCII -> '?'.
+pub fn ascii_boundary(value: String) -> String {
+    value.chars().map(|ch| if (ch as u32) <= 0x7F { ch } else { '?' }).collect()
+}
+
+/// Convert a host value crossing `api(convert)`.
+pub trait LtBoundary {
+    fn lt_boundary(self) -> Self;
+}
+
+macro_rules! boundary_identity {
+    ($($ty:ty),*) => {
+        $(impl LtBoundary for $ty { fn lt_boundary(self) -> Self { self } })*
+    };
+}
+boundary_identity!(u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize, bool, (), *mut core::ffi::c_void, *const core::ffi::c_void);
+impl<R> LtBoundary for fn() -> R { fn lt_boundary(self) -> Self { self } }
+impl<R> LtBoundary for extern "C" fn() -> R { fn lt_boundary(self) -> Self { self } }
+macro_rules! boundary_fn {
+    ($($arg:ident),+) => {
+        impl<R, $($arg),+> LtBoundary for fn($($arg),+) -> R { fn lt_boundary(self) -> Self { self } }
+        impl<R, $($arg),+> LtBoundary for extern "C" fn($($arg),+) -> R { fn lt_boundary(self) -> Self { self } }
+    };
+}
+boundary_fn!(A);
+boundary_fn!(A, B);
+boundary_fn!(A, B, C);
+boundary_fn!(A, B, C, D);
+boundary_fn!(A, B, C, D, E);
+boundary_fn!(A, B, C, D, E, F);
+boundary_fn!(A, B, C, D, E, F, G);
+boundary_fn!(A, B, C, D, E, F, G, H);
+impl LtBoundary for String { fn lt_boundary(self) -> Self { self } }

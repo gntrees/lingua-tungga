@@ -9,7 +9,7 @@ qualified :: package {
     }
   }
 
-  export describe :: (shape: enums.Shape) -> Str {
+  export describe :: (shape: enums.Shape) -> Utf8 {
     match shape {
       enums.Shape.Point => "point"
       enums.Shape.Circle(radius) => `circle ${radius}`

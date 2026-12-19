@@ -1,33 +1,33 @@
 list_query :: package {
-  index_of :: (xs: List<Int>, needle: Int) -> Option<Int> {
+  index_of :: (xs: List<I64>, needle: I64) -> Option<U64> {
     xs.index_of(needle)
   }
 
-  at :: (xs: List<Int>, index: Int) -> Option<Int> {
+  at :: (xs: List<I64>, index: U64) -> Option<I64> {
     xs.get(index)
   }
 
-  has_big :: (xs: List<Int>) -> Bool {
+  has_big :: (xs: List<I64>) -> Bool {
     xs.any((x) => x > 1)
   }
 
-  export api position :: (a: Int, b: Int, needle: Int) -> Option<Int> {
+  export api position :: (a: I64, b: I64, needle: I64) -> Option<U64> {
     index_of([a, b], needle)
   }
 
-  export api value_at :: (a: Int, b: Int, index: Int) -> Option<Int> {
+  export api value_at :: (a: I64, b: I64, index: U64) -> Option<I64> {
     at([a, b], index)
   }
 
-  export api any_big :: (a: Int, b: Int) -> Bool {
+  export api any_big :: (a: I64, b: I64) -> Bool {
     has_big([a, b])
   }
 
-  export api has :: (a: Int, b: Int, c: Int, needle: Int) -> Bool {
+  export api has :: (a: I64, b: I64, c: I64, needle: I64) -> Bool {
     [a, b, c].contains(needle)
   }
 
-  export api all_big :: (a: Int, b: Int) -> Bool {
+  export api all_big :: (a: I64, b: I64) -> Bool {
     [a, b].all((x) => x > 1)
   }
 

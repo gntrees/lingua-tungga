@@ -21,11 +21,10 @@ use crate::emit::Tail;
 
 pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
 pub const RUNTIME_CORE_H: &str = include_str!("../../../runtimes/c/core.h");
+pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
 pub const RUNTIME_FIXED_H: &str = include_str!("../../../runtimes/c/fixed.h");
 pub const RUNTIME_FIXED_C: &str = include_str!("../../../runtimes/c/fixed.c");
-pub const RUNTIME_INT_H: &str = include_str!("../../../runtimes/c/int.h");
 pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
-pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
 pub const RUNTIME_UTF8_H: &str = include_str!("../../../runtimes/c/utf8.h");
 pub const RUNTIME_BYTES_H: &str = include_str!("../../../runtimes/c/bytes.h");
 pub const RUNTIME_BYTES_C: &str = include_str!("../../../runtimes/c/bytes.c");
@@ -985,10 +984,6 @@ impl<'a> Ctx<'a> {
             EmittedFile {
                 path: PathBuf::from("lt_core.h"),
                 contents: RUNTIME_CORE_H.to_string(),
-            },
-            EmittedFile {
-                path: PathBuf::from("lt_int.h"),
-                contents: RUNTIME_INT_H.to_string(),
             },
             EmittedFile {
                 path: PathBuf::from("lt_fixed.h"),

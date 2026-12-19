@@ -1,20 +1,20 @@
 destructuring_case :: package {
   export Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
-  export sum :: (p: Point) -> Result<Int, NumError> {
+  export sum :: (p: Point) -> Result<I64, NumError> {
     Point { x, y } :: p
     x + y
   }
 
-  export renamed :: (p: Point) -> Result<Int, NumError> {
+  export renamed :: (p: Point) -> Result<I64, NumError> {
     Point { horizontal :: x, y } :: p
     horizontal - y
   }
 
-  export from_call :: () -> Result<Int, NumError> {
+  export from_call :: () -> Result<I64, NumError> {
     Point { x, y } :: Point(x: 1, y: 2)
     x + y
   }

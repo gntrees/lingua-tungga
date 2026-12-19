@@ -28,9 +28,9 @@ export function bytesLen(value: Uint8Array): bigint {
   return BigInt(value.length);
 }
 
-export function bytesGet(value: Uint8Array, index: bigint): Opt<bigint> {
-  if (index < 0n || index >= BigInt(value.length)) return None<bigint>();
-  return Some(BigInt(value[Number(index)]));
+export function bytesGet(value: Uint8Array, index: bigint): Opt<number> {
+  if (index < 0n || index >= BigInt(value.length)) return None<number>();
+  return Some(value[Number(index)]);
 }
 
 export function bytesSlice(value: Uint8Array, start: bigint, end: bigint): Uint8Array {

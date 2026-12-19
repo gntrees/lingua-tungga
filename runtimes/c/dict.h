@@ -4,19 +4,20 @@
 
 #include "lt_core.h"
 #include "lt_list.h"
+#include "lt_utf8.h"
 
 /* --- immutable dicts (insertion order) --------------------------------- */
 typedef struct {
-    lt_str *keys;
+    lt_utf8 *keys;
     unsigned char *vals;
     size_t len;
     size_t vsize;
 } lt_dict;
 
 lt_dict lt_dict_new(size_t vsize);
-lt_dict lt_dict_insert(lt_dict dict, lt_str key, const void *value);
-lt_dict lt_dict_remove(lt_dict dict, lt_str key);
-void *lt_dict_get(lt_dict *dict, lt_str key);
+lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value);
+lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key);
+void *lt_dict_get(lt_dict *dict, lt_utf8 key);
 size_t lt_dict_len(const lt_dict *dict);
 lt_list lt_dict_keys(lt_dict *dict);
 lt_list lt_dict_values(lt_dict *dict);

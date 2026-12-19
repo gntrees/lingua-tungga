@@ -1,5 +1,5 @@
 result_and_then :: package {
-  export api halve :: (value: Result<Int, Str>) -> Result<Int, Str> {
+  export api halve :: (value: Result<I64, Utf8>) -> Result<I64, Utf8> {
     value.and_then((x) =>
       match x % 2 {
         Err(_) => Err("numeric error")
@@ -16,7 +16,7 @@ result_and_then :: package {
     )
   }
 
-  export api status :: (value: Result<Int, Str>) -> Str {
+  export api status :: (value: Result<I64, Utf8>) -> Utf8 {
     if value.is_ok() {
       "ok"
     } else if value.is_err() {
@@ -26,7 +26,7 @@ result_and_then :: package {
     }
   }
 
-  export api fallback :: (value: Result<Int, Str>) -> Int {
+  export api fallback :: (value: Result<I64, Utf8>) -> I64 {
     value.unwrap_or(0)
   }
 

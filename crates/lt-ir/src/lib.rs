@@ -21,7 +21,17 @@ pub fn lower_program(
     types: &TypeTable,
     names: Vec<String>,
 ) -> (IrProgram, Vec<(ModuleId, Diagnostic)>) {
-    let output = lower(program, types, names);
+    lower_program_with_boundary(program, types, names, lt_hir::BoundaryMode::Convert)
+}
+
+/// Lower with the project's default `api` boundary mode from `lt.toml`.
+pub fn lower_program_with_boundary(
+    program: &Program,
+    types: &TypeTable,
+    names: Vec<String>,
+    default_boundary: lt_hir::BoundaryMode,
+) -> (IrProgram, Vec<(ModuleId, Diagnostic)>) {
+    let output = lower::lower_with_boundary(program, types, names, default_boundary);
     (output.program, output.diagnostics)
 }
 

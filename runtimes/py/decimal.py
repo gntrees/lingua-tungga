@@ -679,4 +679,21 @@ __all__.extend([
     "decimal_fixed_add_round", "decimal_fixed_sub_round", "decimal_fixed_mul_round",
     "decimal_fixed_div_round", "decimal_fixed_parse", "decimal_fixed_display",
     "validate_decimal_fixed",
+    "boundary_decimal_fixed",
 ])
+
+
+def boundary_decimal_fixed(value: Any, bits: int, mode: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("boundary expects int coefficient")
+    low = -(1 << (bits - 1))
+    high = (1 << (bits - 1)) - 1
+    if mode == "trap":
+        if not (low <= value <= high):
+            raise ValueError("invalid Decimal")
+        return value
+    mask = (1 << bits) - 1
+    wrapped = value & mask
+    if wrapped >= (1 << (bits - 1)):
+        wrapped -= 1 << bits
+    return wrapped

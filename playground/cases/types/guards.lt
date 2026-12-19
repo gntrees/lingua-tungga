@@ -1,11 +1,11 @@
 guards_case :: package {
   export api E :: enum {
-    A(Int)
-    B(Int)
+    A(I64)
+    B(I64)
     C
   }
 
-  export api bucket :: (e: E) -> Int {
+  export api bucket :: (e: E) -> I64 {
     match e {
       E.A(n) if n > 10 => 2
       E.A(n) => 1

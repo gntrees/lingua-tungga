@@ -1,34 +1,34 @@
 collections_set_case :: package {
-  dedupe :: (xs: List<Int>) -> Set<Int> {
-    empty: Set<Int> :: set.empty()
+  dedupe :: (xs: List<I64>) -> Set<I64> {
+    empty: Set<I64> :: set.empty()
     xs.fold(empty, (acc, x) => acc.insert(x))
   }
 
-  listed :: (s: Set<Int>) -> Str {
-    out: List<Str> := []
+  listed :: (s: Set<I64>) -> Utf8 {
+    out: List<Utf8> := []
     for value in s {
       out = out.push(`${value}`)
     }
     out.join(",")
   }
 
-  export api deduped_size :: (a: Int, b: Int, c: Int) -> Int {
+  export api deduped_size :: (a: I64, b: I64, c: I64) -> U64 {
     dedupe([a, b, c]).len()
   }
 
-  export api union_text :: (a: Int, b: Int) -> Str {
+  export api union_text :: (a: I64, b: I64) -> Utf8 {
     left :: dedupe([a, b])
     right :: dedupe([b, a])
     listed(left.union(right))
   }
 
-  export api shared_size :: (a: Int, b: Int) -> Int {
+  export api shared_size :: (a: I64, b: I64) -> U64 {
     left :: dedupe([a, b])
     right :: dedupe([b])
     left.intersect(right).len()
   }
 
-  export api difference_text :: (a: Int, b: Int) -> Str {
+  export api difference_text :: (a: I64, b: I64) -> Utf8 {
     left :: dedupe([a, b])
     right :: dedupe([b])
     listed(left.difference(right))

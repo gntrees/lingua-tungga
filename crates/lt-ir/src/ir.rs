@@ -5,8 +5,8 @@
 //! enum variant) are already made, so an emitter only has to render.
 
 use lt_hir::{
-    fixed_int_for, parse_endian_helper, DecimalLit, DecimalWidth, FixedInt, ModuleId, TextType, Ty,
-    TypeName,
+    fixed_int_for, parse_endian_helper, BoundaryMode, DecimalLit, DecimalWidth, FixedInt, ModuleId,
+    TextType, Ty, TypeName,
 };
 
 #[derive(Debug, Clone)]
@@ -54,6 +54,7 @@ pub struct IrFn {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub boundary: BoundaryMode,
     pub generics: Vec<String>,
     pub params: Vec<IrParam>,
     pub ret: Ty,

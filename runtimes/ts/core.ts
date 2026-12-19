@@ -414,3 +414,36 @@ export function validateAny(value: unknown, seen: Set<object> = new Set()): void
   }
   for (const key of Object.keys(object)) validateAny(object[key], seen);
 }
+
+// --- boundary parameter conversion -----------------------------------------
+export function boundaryFixed(
+  value: any,
+  bits: number,
+  signed: boolean,
+  mode: "convert" | "trap",
+): any {
+  const wide = bits > 32;
+  const expected = wide ? "bigint" : "number";
+  if (typeof value !== expected) {
+    throw new Error(`boundary expects ${expected}`);
+  }
+  let integer: bigint;
+  if (wide) {
+    integer = value as bigint;
+  } else {
+    if (!Number.isFinite(value)) throw new Error("boundary fixed integer is not finite");
+    integer = BigInt(Math.trunc(value));
+  }
+  if (mode === "trap") {
+    const min = signed ? -(1n << BigInt(bits - 1)) : 0n;
+    const max = signed ? (1n << BigInt(bits - 1)) - 1n : (1n << BigInt(bits)) - 1n;
+    if (!wide && (value as number) !== Math.trunc(value as number)) {
+      throw new Error("boundary fixed integer has a fraction");
+    }
+    if (integer < min || integer > max) {
+      throw new Error("boundary fixed integer is out of range");
+    }
+  }
+  const wrapped = signed ? BigInt.asIntN(bits, integer) : BigInt.asUintN(bits, integer);
+  return wide ? wrapped : Number(wrapped);
+}

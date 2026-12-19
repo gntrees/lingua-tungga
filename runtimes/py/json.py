@@ -220,8 +220,6 @@ def json_stringify(value: Any) -> str:
         return str(value.values[0])
     if tag == "Number":
         return str(value.values[0])
-    if tag == "Decimal":
-        return decimal_json_string(value.values[0])
     if tag == "Str":
         return json.dumps(value.values[0], ensure_ascii=False)
     if tag == "Array":

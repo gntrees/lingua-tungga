@@ -1,21 +1,21 @@
 api_array :: package {
   api Grid :: struct {
-    cells: Int[2]
+    cells: I64[2]
   }
 
-  export api make :: (a: Int, b: Int) -> Grid {
+  export api make :: (a: I64, b: I64) -> Grid {
     Grid(cells: [a, b])
   }
 
-  export api first :: (g: Grid) -> Option<Int> {
+  export api first :: (g: Grid) -> Option<I64> {
     g.cells[0]
   }
 
-  export api last :: (g: Grid) -> Option<Int> {
+  export api last :: (g: Grid) -> Option<I64> {
     g.cells[1]
   }
 
-  export api cell_count :: (g: Grid) -> Int {
+  export api cell_count :: (g: Grid) -> U64 {
     g.cells.len()
   }
 

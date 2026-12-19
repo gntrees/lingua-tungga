@@ -1,6 +1,6 @@
 control_flow :: package {
-  export sum_until_big :: (xs: List<Int>) -> Result<Int, NumError> {
-    total: Int := 0
+  export sum_until_big :: (xs: List<I64>) -> Result<I64, NumError> {
+    total: I64 := 0
     for x in xs {
       if x < 0 {
         continue
@@ -13,7 +13,7 @@ control_flow :: package {
     Ok(total)
   }
 
-  export keys_of :: (d: Dict<Int>, m: Map<Str, Int>) -> Str {
+  export keys_of :: (d: Dict<I64>, m: Map<Utf8, I64>) -> Utf8 {
     out := ""
     for key in d {
       out = `${out}${key}`
@@ -30,8 +30,8 @@ control_flow :: package {
   }
 
   for_walks_keys :: test {
-    d: Dict<Int> :: ["a": 1, "b": 2]
-    base: Map<Str, Int> :: map.empty()
+    d: Dict<I64> :: ["a": 1, "b": 2]
+    base: Map<Utf8, I64> :: map.empty()
     expect.eq(keys_of(d, base.insert("z", 9)), "abz")
   }
 }

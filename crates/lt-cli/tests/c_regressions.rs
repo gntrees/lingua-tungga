@@ -61,10 +61,10 @@ fn c_api_edges_compile_and_run() {
         r#"c_reg :: package {
   api Empty :: enum { A B }
 
-  api text :: () -> Str { "huh??!" }
-  api at :: (xs: Int[3], f: () -> Int) -> Option<Int> { xs[f()] }
-  api inner :: (x: Option<(Int) -> Int>) -> Option<(Int) -> Int> { x }
-  api outer :: (x: Option<Option<(Int) -> Int>>) -> Option<(Int) -> Int> { inner(x?) }
+  api text :: () -> Utf8 { "huh??!" }
+  api at :: (xs: I64[3], f: () -> U64) -> Option<I64> { xs[f()] }
+  api inner :: (x: Option<(I64) -> I64>) -> Option<(I64) -> I64> { x }
+  api outer :: (x: Option<Option<(I64) -> I64>>) -> Option<(I64) -> I64> { inner(x?) }
 }
 "#,
     )
@@ -81,14 +81,14 @@ fn c_api_edges_compile_and_run() {
 #include <string.h>
 
 static int calls = 0;
-static int64_t one(void) { calls += 1; return 1; }
+static uint64_t one(void) { calls += 1; return 1; }
 
 int main(void) {
-    lt_str s = c_reg_text();
-    assert(strlen(s) == 6);
-    assert(memcmp(s, "huh\?\?!", 6) == 0);
-    Lt_a_i_3 xs = { .v = { 10, 20, 30 } };
-    Lt_o_i r = c_reg_at(xs, one);
+    lt_utf8 s = c_reg_text();
+    assert(s.len == 6);
+    assert(memcmp(s.data, "huh\?\?!", 6) == 0);
+    Lt_a_i64_3 xs = { .v = { 10, 20, 30 } };
+    Lt_o_i64 r = c_reg_at(xs, one);
     assert(calls == 1);
     assert(r.tag == 1 && r.value == 20);
     (void)c_reg_outer;
@@ -162,7 +162,7 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
     std::fs::write(
         &entry,
         r#"c_usage :: package {
-  api greet :: (name: Str) -> Str {
+  api greet :: (name: Utf8) -> Utf8 {
     `Hello, ${name}!`
   }
 

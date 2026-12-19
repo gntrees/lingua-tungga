@@ -23,8 +23,8 @@ pub use program::{
 };
 pub use types::{
     fixed_int_for, parse_decimal_literal, parse_decimal_literal_for, parse_endian_helper,
-    parse_signed_decimal_literal, DecimalLit, DecimalWidth, FixedInt, Refs, TextType, Ty, TypeName,
-    TypeTable,
+    parse_signed_decimal_literal, BoundaryMode, DecimalLit, DecimalWidth, FixedInt, Refs, TextType,
+    Ty, TypeName, TypeTable,
 };
 
 /// A diagnostic together with the file it belongs to.

@@ -1,5 +1,5 @@
 while_case :: package {
-  export api count_to :: (limit: Int) -> Result<Int, NumError> {
+  export api count_to :: (limit: I64) -> Result<I64, NumError> {
     index := 0
     total := 0
     while index < limit {
@@ -9,11 +9,11 @@ while_case :: package {
     Ok(total)
   }
 
-  positive :: (n: Int) -> Bool {
+  positive :: (n: I64) -> Bool {
     n > 0
   }
 
-  export api steps_until_zero :: (start: Int) -> Result<Int, NumError> {
+  export api steps_until_zero :: (start: I64) -> Result<I64, NumError> {
     n := start
     steps := 0
     while positive(n) {
@@ -23,7 +23,7 @@ while_case :: package {
     Ok(steps)
   }
 
-  export api first_square_over :: (limit: Int) -> Result<Int, NumError> {
+  export api first_square_over :: (limit: I64) -> Result<I64, NumError> {
     n := 0
     while n < 100 {
       square :: (n * n)?

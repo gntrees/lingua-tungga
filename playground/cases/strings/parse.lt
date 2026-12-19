@@ -1,5 +1,5 @@
 parse :: package {
-  export api to_int :: (text: Str) -> Option<Int> {
+  export api to_int :: (text: Utf8) -> Option<I64> {
     text.parse_int()
   }
 

@@ -1,5 +1,5 @@
 // Validated nominal JSON number lexeme.
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -73,5 +73,13 @@ pub fn json_number_parse(text: &str) -> Option<JsonNumber> {
         Some(JsonNumber(text.to_string()))
     } else {
         None
+    }
+}
+
+
+impl LtBoundary for JsonNumber {
+    fn lt_boundary(self) -> Self {
+        assert!(json_number_valid(&self.0), "invalid JsonNumber");
+        self
     }
 }

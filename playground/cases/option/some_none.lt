@@ -1,9 +1,9 @@
 some_none :: package {
-  export api one :: () -> Option<Int> {
+  export api one :: () -> Option<I64> {
     Some(1)
   }
 
-  export api nothing :: () -> Option<Int> {
+  export api nothing :: () -> Option<I64> {
     None
   }
 

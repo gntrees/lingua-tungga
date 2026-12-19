@@ -1,35 +1,35 @@
 capture_case :: package {
-  snapshot :: () -> List<Result<Int, NumError>> {
+  snapshot :: () -> List<Result<I64, NumError>> {
     total := 1
-    add :: (x: Int) => x + total
+    add :: (x: I64) => x + total
     total = 100
     [add(1), add(2)]
   }
 
-  nested :: () -> Result<Int, NumError> {
+  nested :: () -> Result<I64, NumError> {
     outer :: 2
-    make :: (x: Int) => {
-      inner :: (y: Int) => x + y + outer
+    make :: (x: I64) => {
+      inner :: (y: I64) => x + y + outer
       inner(1)
     }
     make(3)
   }
 
-  make_adder :: (base: Int) -> (Int) -> Result<Int, NumError> {
+  make_adder :: (base: I64) -> (I64) -> Result<I64, NumError> {
     (x) => x + base
   }
 
   // A snapshot keeps the value it saw: the copy sums 2 + 3, not 101 + 102.
-  export api snapshot_sum :: () -> Result<Int, NumError> {
-    start: Result<Int, NumError> :: Ok(0)
+  export api snapshot_sum :: () -> Result<I64, NumError> {
+    start: Result<I64, NumError> :: Ok(0)
     snapshot().fold(start, (total, x) => total + x)
   }
 
-  export api nested_total :: () -> Result<Int, NumError> {
+  export api nested_total :: () -> Result<I64, NumError> {
     nested()
   }
 
-  export api adder_total :: (base: Int, value: Int) -> Result<Int, NumError> {
+  export api adder_total :: (base: I64, value: I64) -> Result<I64, NumError> {
     make_adder(base)(value)
   }
 

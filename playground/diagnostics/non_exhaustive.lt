@@ -4,7 +4,7 @@ non_exhaustive :: package {
     Green
   }
 
-  export label :: (c: Color) -> Str {
+  export label :: (c: Color) -> Utf8 {
     match c {
       Color.Red => "red"
     }

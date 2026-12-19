@@ -1,5 +1,5 @@
 units :: package {
   export api Price :: struct {
-    amount: Int
+    amount: I64
   }
 }

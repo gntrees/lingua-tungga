@@ -432,10 +432,37 @@ func Utf8Trim(value Utf8) Utf8  { return Utf8(strings.TrimSpace(string(value))) 
 func Utf8Lower(value Utf8) Utf8 { return Utf8(strings.ToLower(string(value))) }
 func Utf8Upper(value Utf8) Utf8 { return Utf8(strings.ToUpper(string(value))) }
 
-func Utf8TrimIndent(value Utf8) Utf8 { return Utf8(StrTrimIndent(string(value))) }
+func Utf8TrimIndent(value Utf8) Utf8 {
+	lines := strings.Split(string(value), "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	common := -1
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		width := len(line) - len(strings.TrimLeft(line, " \t"))
+		if common < 0 || width < common {
+			common = width
+		}
+	}
+	if common <= 0 {
+		return Utf8(strings.Join(lines, "\n"))
+	}
+	for index, line := range lines {
+		if len(line) >= common {
+			lines[index] = line[common:]
+		}
+	}
+	return Utf8(strings.Join(lines, "\n"))
+}
 
 func Utf8Split(value Utf8, separator Utf8) []Utf8 {
-	parts := StrSplit(string(value), string(separator))
+	parts := strings.Split(string(value), string(separator))
 	out := make([]Utf8, len(parts))
 	for index, part := range parts {
 		out[index] = Utf8(part)
@@ -453,7 +480,10 @@ func Utf8Contains(value Utf8, needle Utf8) bool {
 	return strings.Contains(string(value), string(needle))
 }
 func Utf8Replace(value Utf8, old Utf8, replacement Utf8) Utf8 {
-	return Utf8(StrReplace(string(value), string(old), string(replacement)))
+	if string(old) == "" {
+		return value
+	}
+	return Utf8(strings.ReplaceAll(string(value), string(old), string(replacement)))
 }
 
 func Utf8ParseInt(value Utf8) Variant {

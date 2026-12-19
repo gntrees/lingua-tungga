@@ -443,7 +443,7 @@ impl<'a> Ctx<'a> {
             (NodeKind::Struct { .. }, MetaKind::Disp) => {
                 if let Some(symbol) = self.display_override(&node.ty) {
                     // `to_string` replaces the generated `Type(field: …)`.
-                    return format!("{head} {{ return {symbol}(a); }}\n");
+                    return format!("{head} {{ return utf8_to_cstr({symbol}(a)); }}\n");
                 }
                 let NodeKind::Struct { fields } = &node.kind else {
                     unreachable!("matched a struct")
@@ -455,7 +455,7 @@ impl<'a> Ctx<'a> {
             }
             (NodeKind::Enum { variants }, MetaKind::Disp) => {
                 if let Some(symbol) = self.display_override(&node.ty) {
-                    return format!("{head} {{ return {symbol}(a); }}\n");
+                    return format!("{head} {{ return utf8_to_cstr({symbol}(a)); }}\n");
                 }
                 self.enum_meta(&ctype, &display_name, variants, kind, &head)
             }
@@ -794,7 +794,7 @@ impl<'a> Ctx<'a> {
             if json_number { " lt_json_number.o" } else { "" }
         );
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile_json}{compile_bytes}{compile_decimal}{compile_json_number}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a: lt_runtime.c lt_gen.c lt_fixed.c{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n\t$(CC) $(CFLAGS) -c lt_fixed.c -o lt_fixed.o\n{compile_json}{compile_bytes}{compile_decimal}{compile_json_number}\t$(AR) rcs $@ lt_runtime.o lt_gen.o lt_fixed.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o lt_fixed.o{clean_extra}\n.PHONY: all clean\n"
         )
     }
 

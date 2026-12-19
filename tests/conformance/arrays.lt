@@ -1,21 +1,21 @@
 arrays :: package {
   Point :: struct {
-    coords: Int[2]
+    coords: I64[2]
   }
 
   Line :: struct {
     points: Point[2]
   }
 
-  export get :: (xs: Int[3], i: Int) -> Option<Int> {
+  export get :: (xs: I64[3], i: U64) -> Option<I64> {
     xs[i]
   }
 
-  export size :: (xs: Int[3]) -> Int {
+  export size :: (xs: I64[3]) -> U64 {
     xs.len()
   }
 
-  export total :: (p: Point) -> Result<Int, NumError> {
+  export total :: (p: Point) -> Result<I64, NumError> {
     a :: option.unwrap_or(p.coords[0], 0)
     b :: option.unwrap_or(p.coords[1], 0)
     a + b
@@ -42,14 +42,14 @@ arrays :: package {
     expect.eq(size([1, 2, 3]), 3)
     expect.eq(get([1, 2, 3], 1), Some(2))
     expect.eq(get([1, 2, 3], 3), None)
-    expect.eq(get([1, 2, 3], -1), None)
+    expect.eq(get([1, 2, 3], 99), None)
     expect.true(same(p, Point(coords: [3, 4])))
     expect.false(same(p, Point(coords: [3, 5])))
     expect.eq(p.to_string(), "Point(coords: Array(3, 4))")
   }
 
   nested_arrays :: test {
-    grid: Int[2][2] :: [[1, 2], [3, 4]]
+    grid: I64[2][2] :: [[1, 2], [3, 4]]
     expect.eq(
       match grid[1] {
         Some(row) => option.unwrap_or(row[0], 0)

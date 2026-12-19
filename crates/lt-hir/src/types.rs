@@ -33,6 +33,31 @@ impl fmt::Display for TypeName {
     }
 }
 
+/// `api` parameter boundary conversion mode (`convert` default or `trap`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BoundaryMode {
+    #[default]
+    Convert,
+    Trap,
+}
+
+impl BoundaryMode {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "convert" => Some(BoundaryMode::Convert),
+            "trap" => Some(BoundaryMode::Trap),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            BoundaryMode::Convert => "convert",
+            BoundaryMode::Trap => "trap",
+        }
+    }
+}
+
 /// A parsed `Bytes` endian helper method: `(is_get, bits, signed, little)`.
 pub fn parse_endian_helper(name: &str) -> Option<(bool, u16, bool, bool)> {
     let (is_get, rest) = if let Some(rest) = name.strip_prefix("get_") {

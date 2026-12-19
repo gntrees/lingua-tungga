@@ -1,10 +1,10 @@
 ord_cmp :: package {
   export api Size :: struct {
-    width: Int
-    height: Int
+    width: I64
+    height: I64
   }
 
-  export api ints :: (a: Int, b: Int) -> Str {
+  export api ints :: (a: I64, b: I64) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -12,7 +12,7 @@ ord_cmp :: package {
     }
   }
 
-  export api texts :: (a: Str, b: Str) -> Str {
+  export api texts :: (a: Utf8, b: Utf8) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"
@@ -20,7 +20,7 @@ ord_cmp :: package {
     }
   }
 
-  export api sizes :: (a: Size, b: Size) -> Str {
+  export api sizes :: (a: Size, b: Size) -> Utf8 {
     match ord.cmp(a, b) {
       Ordering.Less => "less"
       Ordering.Equal => "equal"

@@ -1,41 +1,41 @@
 types_bytes_case :: package {
-  export api encoded_len :: (text: Str) -> Int {
-    data :: bytes.from_str(text)
+  export api encoded_len :: (text: Utf8) -> U64 {
+    data :: bytes.from_utf8(text)
     bytes.len(data)
   }
 
-  export api byte_at :: (text: Str, index: Int) -> Option<Int> {
-    bytes.get(bytes.from_str(text), index)
+  export api byte_at :: (text: Utf8, index: U64) -> Option<U8> {
+    bytes.get(bytes.from_utf8(text), index)
   }
 
-  export api roundtrip :: (text: Str) -> Str {
-    match bytes.to_str(bytes.from_str(text)) {
+  export api roundtrip :: (text: Utf8) -> Utf8 {
+    match bytes.to_utf8(bytes.from_utf8(text)) {
       Some(value) => value
       None => "invalid"
     }
   }
 
-  export api sliced_text :: (text: Str, start: Int, end: Int) -> Str {
-    data :: bytes.slice(bytes.from_str(text), start, end)
-    option.unwrap_or(bytes.to_str(data), "invalid")
+  export api sliced_text :: (text: Utf8, start: U64, end: U64) -> Utf8 {
+    data :: bytes.slice(bytes.from_utf8(text), start, end)
+    option.unwrap_or(bytes.to_utf8(data), "invalid")
   }
 
-  export api take_two_bytes :: (text: Str) -> Bytes {
-    bytes.slice(bytes.from_str(text), 0, 2)
+  export api take_two_bytes :: (text: Utf8) -> Bytes {
+    bytes.slice(bytes.from_utf8(text), 0, 2)
   }
 
-  export api bytes_text :: (text: Str) -> Str {
-    display.to_string(bytes.from_str(text))
+  export api bytes_text :: (text: Utf8) -> Utf8 {
+    display.to_string(bytes.from_utf8(text))
   }
 
-  export api prefix_join :: (left: Str, right: Str) -> Str {
+  export api prefix_join :: (left: Utf8, right: Utf8) -> Utf8 {
     head :: take_two_bytes(left)
-    tail :: bytes.from_str(right)
-    option.unwrap_or(bytes.to_str(bytes.concat(head, tail)), "invalid")
+    tail :: bytes.from_utf8(right)
+    option.unwrap_or(bytes.to_utf8(bytes.concat(head, tail)), "invalid")
   }
 
-  export api same_bytes :: (left: Str, right: Str) -> Bool {
-    bytes.from_str(left) == bytes.from_str(right)
+  export api same_bytes :: (left: Utf8, right: Utf8) -> Bool {
+    bytes.from_utf8(left) == bytes.from_utf8(right)
   }
 
   utf_8_byte_lengths_and_indexing :: test {
@@ -46,7 +46,7 @@ types_bytes_case :: package {
 
   roundtrip_and_slices_use_bytes :: test {
     expect.eq(roundtrip("ok"), "ok")
-    expect.eq(sliced_text("abcdef", -3, -1), "de")
+    expect.eq(sliced_text("abcdef", 3, 5), "de")
     expect.eq(sliced_text("é", 0, 1), "invalid")
   }
 

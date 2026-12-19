@@ -116,12 +116,29 @@ pub struct Field {
     pub span: Span,
 }
 
+/// Per-procedure `api(convert)` / `api(trap)` boundary mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApiBoundary {
+    Convert,
+    Trap,
+}
+
+impl ApiBoundary {
+    pub fn name(self) -> &'static str {
+        match self {
+            ApiBoundary::Convert => "convert",
+            ApiBoundary::Trap => "trap",
+        }
+    }
+}
+
 /// A package-level function. A function whose first parameter is a struct/enum
 /// type is callable with receiver sugar (`p.len()` ≡ `len(p)`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FnDecl {
     pub is_export: bool,
     pub is_api: bool,
+    pub boundary: Option<ApiBoundary>,
     pub name: String,
     pub generics: Vec<String>,
     pub params: Vec<Param>,

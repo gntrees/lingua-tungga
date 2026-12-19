@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lt_hir::types::substitute;
-use lt_hir::{fixed_int_for, FixedInt, ModuleId, TextType, Ty, TypeName};
+use lt_hir::{fixed_int_for, BoundaryMode, FixedInt, ModuleId, TextType, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -1359,7 +1359,7 @@ impl<'a> Emitter<'a> {
             .map(|function| self.fn_target(self.module.id, &function.name));
         if let Some(target) = override_target {
             out.push_str(&format!(
-                "func init() {{\n\tlt.RegisterDisplay({}, {}, func(v lt.Variant) string {{ return {target}(v) }})\n}}\n\n",
+                "func init() {{\n\tlt.RegisterDisplay({}, {}, func(v lt.Variant) string {{ return string({target}(v)) }})\n}}\n\n",
                 quote(&self.module.name),
                 quote(&decl.name)
             ));
@@ -1559,7 +1559,7 @@ impl<'a> Emitter<'a> {
         out.push_str(&format!("func ({receiver}) LtDisplay() string {{\n"));
         if overrides_display {
             let target = self.fn_target(self.module.id, "to_string");
-            out.push_str(&format!("\treturn {target}(self)\n"));
+            out.push_str(&format!("\treturn string({target}(self))\n"));
         } else if class.fields.is_empty() {
             out.push_str(&format!("\treturn {}\n", quote(&class.name)));
         } else {
@@ -1887,14 +1887,26 @@ impl<'a> Emitter<'a> {
             render_return(&ret)
         );
         if function.is_api {
-            let mut validation_lines = Vec::new();
-            for param in &function.params {
-                let name = self.resolve(&param.name);
-                self.emit_validation(&mut validation_lines, &param.ty, &name, 1);
-            }
-            for line in validation_lines {
-                out.push_str(&line);
-                out.push('\n');
+            if function.boundary == BoundaryMode::Convert {
+                for param in &function.params {
+                    let name = self.resolve(&param.name);
+                    if !matches!(
+                        param.ty,
+                        Ty::Unit | Ty::Fn(_, _) | Ty::FnPtr(_, _) | Ty::Handle(_)
+                    ) {
+                        out.push_str(&format!("\t{name} = lt.Boundary({name}, \"convert\")\n"));
+                    }
+                }
+            } else {
+                let mut validation_lines = Vec::new();
+                for param in &function.params {
+                    let name = self.resolve(&param.name);
+                    self.emit_validation(&mut validation_lines, &param.ty, &name, 1);
+                }
+                for line in validation_lines {
+                    out.push_str(&line);
+                    out.push('\n');
+                }
             }
             for param in &function.params {
                 if self.ty_needs_copy(&param.ty) {
@@ -2611,13 +2623,12 @@ impl<'a> Emitter<'a> {
                         self.qualify(*prelude, &target)
                     };
                     format!(
-                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Number: {}, Decimal: {}, Str: {}, Array: {}, Object: {}}})",
+                        "lt.JSONParse({}, lt.ValueFactory{{Null: {}, Bool: {}, Int: {}, Number: {}, Str: {}, Array: {}, Object: {}}})",
                         rendered.join(", "),
                         v("Null"),
                         v("Bool"),
                         v("Int"),
                         v("Number"),
-                        v("Decimal"),
                         v("Str"),
                         v("Array"),
                         v("Object")
@@ -3663,7 +3674,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::JsonNumber => "lt.JsonNumberParse(string".to_string() + &format!("({recv}))"),
             Builtin::ListLen => format!("lt.ListLen({recv})"),
-            Builtin::ArrayLen => format!("int64(len({recv}))"),
+            Builtin::ArrayLen => format!("uint64(len({recv}))"),
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
             Builtin::ListGet => format!("lt.ListGet({recv}, {})", args.join(", ")),
             Builtin::ListPush => format!("lt.ListPush({recv}, {})", args.join(", ")),
@@ -3694,7 +3705,7 @@ impl<'a> Emitter<'a> {
                 let pair = self.struct_target(prelude, "Pair");
                 let pair = self.qualify(prelude, &pair);
                 format!(
-                    "lt.ListEnumerate({recv}, func(__i int64, __v {second}) {pair}[int64, {second}] {{ return {pair}[int64, {second}]{{First: __i, Second: __v}} }})"
+                    "lt.ListEnumerate({recv}, func(__i uint64, __v {second}) {pair}[uint64, {second}] {{ return {pair}[uint64, {second}]{{First: __i, Second: __v}} }})"
                 )
             }
             Builtin::ListZip => {

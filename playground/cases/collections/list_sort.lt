@@ -1,17 +1,17 @@
 list_sort :: package {
-  sorted :: (xs: List<Int>) -> List<Int> {
+  sorted :: (xs: List<I64>) -> List<I64> {
     xs.sort()
   }
 
-  reversed :: (xs: List<Int>) -> List<Int> {
+  reversed :: (xs: List<I64>) -> List<I64> {
     xs.reverse()
   }
 
-  export api smallest :: (a: Int, b: Int, c: Int) -> Int {
+  export api smallest :: (a: I64, b: I64, c: I64) -> I64 {
     option.unwrap_or(sorted([a, b, c])[0], 0)
   }
 
-  export api last_of :: (a: Int, b: Int, c: Int) -> Int {
+  export api last_of :: (a: I64, b: I64, c: I64) -> I64 {
     option.unwrap_or(reversed([a, b, c])[0], 0)
   }
 

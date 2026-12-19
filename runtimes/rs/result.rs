@@ -1,4 +1,4 @@
-use super::core::{LtDisp, LtValidate};
+use super::core::{LtBoundary, LtDisp, LtValidate};
 
 impl<T: LtValidate, E: LtValidate> LtValidate for Result<T, E> {
     fn lt_validate(&self) {
@@ -15,5 +15,11 @@ impl<T: LtDisp, E: LtDisp> LtDisp for Result<T, E> {
             Ok(value) => format!("Ok({})", value.lt_disp()),
             Err(error) => format!("Err({})", error.lt_disp()),
         }
+    }
+}
+
+impl<T: LtBoundary, E: LtBoundary> LtBoundary for Result<T, E> {
+    fn lt_boundary(self) -> Self {
+        match self { Ok(v) => Ok(v.lt_boundary()), Err(e) => Err(e.lt_boundary()) }
     }
 }

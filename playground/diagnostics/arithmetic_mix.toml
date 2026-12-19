@@ -1,4 +1,4 @@
-title = "Int arithmetic rejects non-Int operands"
+title = "I64 arithmetic rejects non-I64 operands"
 feature = "diagnostics/strict"
 why = "There is no implicit conversion, so arithmetic never depends on the target."
 expect = "arithmetic needs"

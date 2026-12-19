@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated_at": "2026-12-18T11:06:07Z",
+  "generated_at": "2026-12-19T17:35:54Z",
   "cases": {
     "api/collections": {
       "ts": {
@@ -3784,15 +3784,15 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "decimal 1.0",
-          "decimal 15.0",
-          "decimal 100000000000000000000",
+          "number 1.0",
+          "number 1.50e1",
+          "number 100000000000000000000",
           "1.50",
-          "1000e0",
-          "100000000000000000000e0",
+          "1e3",
+          "100000000000000000000",
           "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1",
-          "number is out of range at offset 0",
+          "number 1e999999999999",
           "invalid number at offset 0"
         ]
       },
@@ -3800,15 +3800,15 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "decimal 1.0",
-          "decimal 15.0",
-          "decimal 100000000000000000000",
+          "number 1.0",
+          "number 1.50e1",
+          "number 100000000000000000000",
           "1.50",
-          "1000e0",
-          "100000000000000000000e0",
+          "1e3",
+          "100000000000000000000",
           "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1",
-          "number is out of range at offset 0",
+          "number 1e999999999999",
           "invalid number at offset 0"
         ]
       },
@@ -3816,15 +3816,15 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "decimal 1.0",
-          "decimal 15.0",
-          "decimal 100000000000000000000",
+          "number 1.0",
+          "number 1.50e1",
+          "number 100000000000000000000",
           "1.50",
-          "1000e0",
-          "100000000000000000000e0",
+          "1e3",
+          "100000000000000000000",
           "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1",
-          "number is out of range at offset 0",
+          "number 1e999999999999",
           "invalid number at offset 0"
         ]
       },
@@ -3832,15 +3832,15 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "decimal 1.0",
-          "decimal 15.0",
-          "decimal 100000000000000000000",
+          "number 1.0",
+          "number 1.50e1",
+          "number 100000000000000000000",
           "1.50",
-          "1000e0",
-          "100000000000000000000e0",
+          "1e3",
+          "100000000000000000000",
           "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1",
-          "number is out of range at offset 0",
+          "number 1e999999999999",
           "invalid number at offset 0"
         ]
       },
@@ -3848,15 +3848,15 @@
         "status": "pass",
         "lines": [
           "int 1",
-          "decimal 1.0",
-          "decimal 15.0",
-          "decimal 100000000000000000000",
+          "number 1.0",
+          "number 1.50e1",
+          "number 100000000000000000000",
           "1.50",
-          "1000e0",
-          "100000000000000000000e0",
+          "1e3",
+          "100000000000000000000",
           "{\"b\":2,\"a\":[1,\"x\",true,null]}",
           "expected a key at offset 1",
-          "number is out of range at offset 0",
+          "number 1e999999999999",
           "invalid number at offset 0"
         ]
       }

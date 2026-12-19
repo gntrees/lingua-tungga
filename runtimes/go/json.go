@@ -16,7 +16,6 @@ type ValueFactory struct {
 	Bool    func(bool) Variant
 	Int     func(int64) Variant
 	Number  func(JsonNumber) Variant
-	Decimal func(Decimal) Variant
 	Str     func(Utf8) Variant
 	Array   func([]Variant) Variant
 	Object  func(Dict[Variant]) Variant
@@ -129,7 +128,7 @@ func (r *jsonReader) object() Variant {
 		key := r.str()
 		r.space()
 		r.expect(':')
-		entries = append(entries, DictEntry[Variant]{Key: key, Value: r.value()})
+		entries = append(entries, DictEntry[Variant]{Key: Utf8(key), Value: r.value()})
 		r.space()
 		switch r.take() {
 		case '}':
@@ -424,8 +423,6 @@ func jsonStringifyString(value Variant) string {
 		return strconv.FormatInt(value.Values[0].(int64), 10)
 	case "Number":
 		return string(value.Values[0].(JsonNumber))
-	case "Decimal":
-		return DecimalJSONString(value.Values[0].(Decimal))
 	case "Str":
 		return jsonQuote(string(value.Values[0].(Utf8)))
 	case "Array":
@@ -439,7 +436,7 @@ func jsonStringifyString(value Variant) string {
 		entries := value.Values[0].(Dict[Variant]).Entries
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			parts[index] = jsonQuote(entry.Key) + ":" + jsonStringifyString(entry.Value)
+			parts[index] = jsonQuote(string(entry.Key)) + ":" + jsonStringifyString(entry.Value)
 		}
 		return "{" + strings.Join(parts, ",") + "}"
 	}
@@ -476,7 +473,7 @@ func jsonPrettyAt(value Variant, unit string, depth int) string {
 		}
 		parts := make([]string, len(entries))
 		for index, entry := range entries {
-			parts[index] = inner + jsonQuote(entry.Key) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
+			parts[index] = inner + jsonQuote(string(entry.Key)) + ": " + jsonPrettyAt(entry.Value, unit, depth+1)
 		}
 		return "{\n" + strings.Join(parts, ",\n") + "\n" + outer + "}"
 	}

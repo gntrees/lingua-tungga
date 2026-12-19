@@ -10,13 +10,13 @@
 [[feature]]
 id = "types/int"
 group = "basic"
-title = "Int is i64 with checked Result arithmetic"
+title = "I64 is a fixed-width integer with checked Result arithmetic"
 spec = "#5.1"
 
 [[feature]]
 id = "types/string"
 group = "basic"
-title = "Str counts code points"
+title = "Utf8 counts code points"
 spec = "#5.1"
 
 [[feature]]
@@ -40,13 +40,13 @@ spec = "#5.4a"
 [[feature]]
 id = "ops/arithmetic"
 group = "basic"
-title = "Checked Int arithmetic returns Result"
+title = "Checked fixed-width integer arithmetic returns Result"
 spec = "#8"
 
 [[feature]]
 id = "ops/division"
 group = "basic"
-title = "Checked Int division truncates toward zero"
+title = "Checked integer division truncates toward zero"
 spec = "#8"
 
 [[feature]]
@@ -298,7 +298,7 @@ spec = "#5.2"
 [[feature]]
 id = "types/json"
 group = "advanced"
-title = "JSON parses into Int and exact Decimal Value"
+title = "JSON parses into Int and exact JsonNumber lexemes"
 spec = "#5.2"
 
 [[feature]]

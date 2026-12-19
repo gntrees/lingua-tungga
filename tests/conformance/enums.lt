@@ -1,11 +1,11 @@
 enums :: package {
   export Shape :: enum {
-    Circle(Int)
-    Rect(Int, Int)
+    Circle(I64)
+    Rect(I64, I64)
     Point
   }
 
-  export area :: (shape: Shape) -> Result<Int, NumError> {
+  export area :: (shape: Shape) -> Result<I64, NumError> {
     match shape {
       Shape.Circle(radius) => radius * radius
       Shape.Rect(width, height) => width * height

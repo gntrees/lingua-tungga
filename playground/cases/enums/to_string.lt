@@ -1,21 +1,21 @@
 enum_to_string_override :: package {
   export api Tier :: enum {
     Free
-    Paid(Int)
+    Paid(I64)
   }
 
-  export api to_string :: (tier: Tier) -> Str {
+  export api to_string :: (tier: Tier) -> Utf8 {
     match tier {
       Tier.Free => "free"
       Tier.Paid(level) => `paid:${level}`
     }
   }
 
-  export api tier_text :: (tier: Tier) -> Str {
+  export api tier_text :: (tier: Tier) -> Utf8 {
     `${tier}`
   }
 
-  export api tier_method :: (tier: Tier) -> Str {
+  export api tier_method :: (tier: Tier) -> Utf8 {
     tier.to_string()
   }
 

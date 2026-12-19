@@ -691,6 +691,33 @@ impl<'a> Parser<'a> {
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
         let is_api = self.eat(&TokenKind::Api).is_some();
+        let mut boundary = None;
+        if is_api && self.at(&TokenKind::LParen) {
+            self.bump();
+            let (mode, span) = match self.expect_ident("as boundary mode") {
+                Some(value) => value,
+                None => (String::new(), self.peek().span),
+            };
+            boundary = Some(match mode.as_str() {
+                "convert" => ApiBoundary::Convert,
+                "trap" => ApiBoundary::Trap,
+                other => {
+                    self.error(
+                        format!(
+                            "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                        ),
+                        span,
+                        self.peek().line,
+                        self.peek().col,
+                    );
+                    ApiBoundary::Convert
+                }
+            });
+            self.expect(TokenKind::RParen, "to close api boundary mode")?;
+        } else if !is_api && self.at(&TokenKind::LParen) {
+            // Diagnose `Name(convert) :: ...` only when it is not a procedure
+            // header (`Name :: (...) -> ...` already consumed the `::`).
+        }
         if is_api && self.at(&TokenKind::Export) {
             self.error_here("`export` comes before `api`: write `export api Name :: …`");
             self.bump();
@@ -735,11 +762,17 @@ impl<'a> Parser<'a> {
         self.expect_package_def_op();
 
         if self.at(&TokenKind::Struct) {
+            if boundary.is_some() {
+                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            }
             return self
                 .parse_struct(start, is_export, is_api, name, generics)
                 .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
+            if boundary.is_some() {
+                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            }
             return self
                 .parse_enum(start, is_export, is_api, name, generics)
                 .map(PackageItem::Enum);
@@ -751,6 +784,9 @@ impl<'a> Parser<'a> {
                 || matches!(next.kind, TokenKind::RBrace | TokenKind::Eof);
             if handle_decl {
                 self.bump();
+                if boundary.is_some() {
+                    self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+                }
                 if !is_api {
                     self.error_here(
                         "a handle must be a contract type: write `export api Name :: handle`",
@@ -795,7 +831,7 @@ impl<'a> Parser<'a> {
         }
         if self.at(&TokenKind::LParen) && self.procedure_decl_follows() {
             return self
-                .parse_fn(start, is_export, is_api, name, generics)
+                .parse_fn(start, is_export, is_api, boundary, name, generics)
                 .map(PackageItem::Fn);
         }
 
@@ -899,6 +935,7 @@ impl<'a> Parser<'a> {
         start: usize,
         is_export: bool,
         is_api: bool,
+        boundary: Option<ApiBoundary>,
         name: String,
         generics: Vec<String>,
     ) -> Option<FnDecl> {
@@ -921,6 +958,7 @@ impl<'a> Parser<'a> {
         Some(FnDecl {
             is_export,
             is_api,
+            boundary,
             name,
             generics,
             params,

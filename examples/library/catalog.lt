@@ -13,11 +13,11 @@ catalog :: package {
     Catalog(books: c.books.push(book))
   }
 
-  export size :: (c: Catalog) -> Int {
+  export size :: (c: Catalog) -> U64 {
     c.books.len()
   }
 
-  export find_by_author :: (c: Catalog, author: Str) -> List<Book> {
+  export find_by_author :: (c: Catalog, author: Utf8) -> List<Book> {
     c.books.filter((book) => book.author == author)
   }
 

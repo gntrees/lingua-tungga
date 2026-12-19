@@ -18,13 +18,12 @@ pub const RUNTIME_OPTION: &str = include_str!("../../../runtimes/rs/option.rs");
 pub const RUNTIME_RESULT: &str = include_str!("../../../runtimes/rs/result.rs");
 pub const RUNTIME_MAP: &str = include_str!("../../../runtimes/rs/map.rs");
 pub const RUNTIME_SET: &str = include_str!("../../../runtimes/rs/set.rs");
-pub const RUNTIME_STR: &str = include_str!("../../../runtimes/rs/str.rs");
 pub const RUNTIME_BYTES: &str = include_str!("../../../runtimes/rs/bytes.rs");
 pub const RUNTIME_UTF8: &str = include_str!("../../../runtimes/rs/utf8.rs");
 pub const RUNTIME_DICT: &str = include_str!("../../../runtimes/rs/dict.rs");
 pub const RUNTIME_DECIMAL: &str = include_str!("../../../runtimes/rs/decimal.rs");
-pub const RUNTIME_INT: &str = include_str!("../../../runtimes/rs/int.rs");
 pub const RUNTIME_JSON_NUMBER: &str = include_str!("../../../runtimes/rs/json_number.rs");
+pub const RUNTIME_FIXED: &str = include_str!("../../../runtimes/rs/fixed.rs");
 
 #[derive(Debug, Clone)]
 pub struct EmittedFile {
@@ -391,26 +390,22 @@ impl<'a> Emitter<'a> {
             ("result", RUNTIME_RESULT),
             ("map", RUNTIME_MAP),
             ("set", RUNTIME_SET),
-            ("str", RUNTIME_STR),
             ("bytes", RUNTIME_BYTES),
             ("utf8", RUNTIME_UTF8),
             ("dict", RUNTIME_DICT),
             ("decimal", RUNTIME_DECIMAL),
             ("json_number", RUNTIME_JSON_NUMBER),
-            ("int", RUNTIME_INT),
+            ("fixed", RUNTIME_FIXED),
         ] {
             out.push_str(&format!("pub mod {name} {{\n{source}\n}}\n"));
         }
-        out.push_str("pub use core::{validate_str, LtDisp, LtValidate};\n");
+        out.push_str("pub use core::{LtBoundary, LtDisp, LtValidate};\n");
         out.push_str("pub use decimal::*;\n");
         out.push_str("pub use json_number::*;\n");
-        out.push_str("pub use int::{int_add, int_div, int_mul, int_neg, int_rem, int_sub};\n");
+
         out.push_str("pub use dict::LtDict;\n");
         out.push_str(
-            "pub use str::{parse_i64, str_char_at, str_slice, str_split, str_trim_indent};\n",
-        );
-        out.push_str(
-            "pub use bytes::{bytes_concat, bytes_disp, bytes_empty, bytes_from_str, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice, bytes_to_str};\n",
+            "pub use bytes::{bytes_concat, bytes_disp, bytes_empty, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice};\n",
         );
         out.push_str("pub use utf8::*;\n");
         out.push_str("}\n\n");
@@ -463,6 +458,14 @@ impl<'a> Emitter<'a> {
         }
         for enumeration in &module.enums {
             out.push_str(&self.validation_impl_enum(enumeration));
+        }
+        for strukt in &module.structs {
+            if !strukt.is_handle {
+                out.push_str(&self.boundary_impl_struct(strukt));
+            }
+        }
+        for enumeration in &module.enums {
+            out.push_str(&self.boundary_impl_enum(enumeration));
         }
         for (index, binding) in module.bindings.iter().enumerate() {
             out.push_str(&self.binding(module, binding, index));
@@ -762,7 +765,7 @@ impl<'a> Emitter<'a> {
         if display_override {
             let target = self.fn_target(module.id, "to_string");
             out.push_str(&format!(
-                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone())\n        }}\n    }}\n\n"
+                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
             ));
         } else {
             out.push_str(&format!(
@@ -975,6 +978,61 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    fn boundary_impl_struct(&self, strukt: &IrStruct) -> String {
+        let name = type_ident(&strukt.name);
+        let generics = self.generics(&strukt.generics);
+        let bounds = self.bounds(&strukt.generics, "crate::lt::LtBoundary");
+        let mut out = format!(
+            "    impl{bounds} crate::lt::LtBoundary for {name}{generics} {{\n        fn lt_boundary(self) -> Self {{\n"
+        );
+        if strukt.fields.is_empty() {
+            out.push_str("            self\n");
+        } else {
+            out.push_str("            Self {\n");
+            for fld in &strukt.fields {
+                let id = ident(&fld.name);
+                out.push_str(&format!(
+                    "                {id}: crate::lt::LtBoundary::lt_boundary(self.{id}),\n"
+                ));
+            }
+            out.push_str("            }\n");
+        }
+        out.push_str("        }\n    }\n\n");
+        out
+    }
+
+    fn boundary_impl_enum(&self, enumeration: &IrEnum) -> String {
+        let name = type_ident(&enumeration.name);
+        let generics = self.generics(&enumeration.generics);
+        let bounds = self.bounds(&enumeration.generics, "crate::lt::LtBoundary");
+        let mut out = format!(
+            "    impl{bounds} crate::lt::LtBoundary for {name}{generics} {{\n        fn lt_boundary(self) -> Self {{\n            match self {{\n"
+        );
+        for variant in &enumeration.variants {
+            let vname = type_ident(&variant.name);
+            if variant.payload.is_empty() {
+                out.push_str(&format!(
+                    "                {name}::{vname} => {name}::{vname},\n"
+                ));
+            } else {
+                let binds: Vec<String> = (0..variant.payload.len())
+                    .map(|index| format!("v{index}"))
+                    .collect();
+                let converted: Vec<String> = binds
+                    .iter()
+                    .map(|b| format!("crate::lt::LtBoundary::lt_boundary({b})"))
+                    .collect();
+                out.push_str(&format!(
+                    "                {name}::{vname}({}) => {name}::{vname}({}),\n",
+                    binds.join(", "),
+                    converted.join(", ")
+                ));
+            }
+        }
+        out.push_str("            }\n        }\n    }\n\n");
+        out
+    }
+
     fn enum_impls(&self, module: &IrModule, enumeration: &IrEnum) -> String {
         if enumeration
             .variants
@@ -1001,7 +1059,7 @@ impl<'a> Emitter<'a> {
         if override_display {
             let target = self.fn_target(module.id, "to_string");
             out.push_str(&format!(
-                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone())\n        }}\n    }}\n\n"
+                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
             ));
             out.push_str(&format!(
                 "    impl{disp_bounds} core::fmt::Display for {name}{generics} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n\n"
@@ -1200,16 +1258,24 @@ impl<'a> Emitter<'a> {
         let name = ident(&function.name);
         let mut validates_param = false;
         if function.is_api {
-            for param in &function.params {
-                if !matches!(param.ty, Ty::Error | Ty::Var(_))
-                    && self.ty_needs_validation(&param.ty, &mut HashSet::new())
-                {
-                    validates_param = true;
+            if function.boundary == lt_hir::BoundaryMode::Convert {
+                validates_param = true;
+            } else {
+                for param in &function.params {
+                    if !matches!(param.ty, Ty::Error | Ty::Var(_))
+                        && self.ty_needs_validation(&param.ty, &mut HashSet::new())
+                    {
+                        validates_param = true;
+                    }
                 }
             }
         }
         let generics = if function.is_api && validates_param && !function.generics.is_empty() {
-            self.bounds(&function.generics, "crate::lt::LtValidate")
+            if function.boundary == lt_hir::BoundaryMode::Convert {
+                self.bounds(&function.generics, "crate::lt::LtBoundary")
+            } else {
+                self.bounds(&function.generics, "crate::lt::LtValidate")
+            }
         } else {
             self.generics(&function.generics)
         };
@@ -1224,14 +1290,25 @@ impl<'a> Emitter<'a> {
             "    pub fn {name}{generics}({params}) -> {ret} {{\n"
         ));
         if function.is_api {
-            for param in &function.params {
-                if !matches!(param.ty, Ty::Error | Ty::Var(_))
-                    && self.ty_needs_validation(&param.ty, &mut HashSet::new())
-                {
-                    out.push_str(&format!(
-                        "    crate::lt::LtValidate::lt_validate(&{});\n",
-                        ident(&param.name)
-                    ));
+            if function.boundary == lt_hir::BoundaryMode::Convert {
+                for param in &function.params {
+                    if !matches!(param.ty, Ty::Error | Ty::Var(_)) {
+                        let id = ident(&param.name);
+                        out.push_str(&format!(
+                            "    let {id} = crate::lt::LtBoundary::lt_boundary({id});\n"
+                        ));
+                    }
+                }
+            } else {
+                for param in &function.params {
+                    if !matches!(param.ty, Ty::Error | Ty::Var(_))
+                        && self.ty_needs_validation(&param.ty, &mut HashSet::new())
+                    {
+                        out.push_str(&format!(
+                            "    crate::lt::LtValidate::lt_validate(&{});\n",
+                            ident(&param.name)
+                        ));
+                    }
                 }
             }
         }
@@ -2129,18 +2206,18 @@ impl<'a> Emitter<'a> {
             Builtin::IntDiv => format!("crate::lt::int_div({recv}, {})", arg(0)),
             Builtin::IntRem => format!("crate::lt::int_rem({recv}, {})", arg(0)),
             Builtin::IntNeg => format!("crate::lt::int_neg({recv})"),
-            Builtin::FixedAdd(k) => format!("crate::lt::int::{}::add({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedSub(k) => format!("crate::lt::int::{}::sub({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedMul(k) => format!("crate::lt::int::{}::mul({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedDiv(k) => format!("crate::lt::int::{}::div({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedRem(k) => format!("crate::lt::int::{}::rem({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedNeg(k) => format!("crate::lt::int::{}::neg({recv})", fixed_module(k)),
-            Builtin::FixedBitAnd(k) => format!("crate::lt::int::{}::bit_and({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitOr(k) => format!("crate::lt::int::{}::bit_or({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitXor(k) => format!("crate::lt::int::{}::bit_xor({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitNot(k) => format!("crate::lt::int::{}::bit_not({recv})", fixed_module(k)),
-            Builtin::FixedShl(k) => format!("crate::lt::int::{}::shl({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedShr(k) => format!("crate::lt::int::{}::shr({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedAdd(k) => format!("crate::lt::fixed::{}::add({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedSub(k) => format!("crate::lt::fixed::{}::sub({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedMul(k) => format!("crate::lt::fixed::{}::mul({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedDiv(k) => format!("crate::lt::fixed::{}::div({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedRem(k) => format!("crate::lt::fixed::{}::rem({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedNeg(k) => format!("crate::lt::fixed::{}::neg({recv})", fixed_module(k)),
+            Builtin::FixedBitAnd(k) => format!("crate::lt::fixed::{}::bit_and({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitOr(k) => format!("crate::lt::fixed::{}::bit_or({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitXor(k) => format!("crate::lt::fixed::{}::bit_xor({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitNot(k) => format!("crate::lt::fixed::{}::bit_not({recv})", fixed_module(k)),
+            Builtin::FixedShl(k) => format!("crate::lt::fixed::{}::shl({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedShr(k) => format!("crate::lt::fixed::{}::shr({recv}, {})", fixed_module(k), arg(0)),
             Builtin::FixedTo { to, .. } => format!("(({recv}) as {})", fixed_module(to)),
             Builtin::FixedTryTo { to, .. } => format!("<{}>::try_from({recv}).ok()", fixed_module(to)),
             Builtin::BytesGetEndian { bits, signed, little } => {
@@ -2354,18 +2431,17 @@ impl<'a> Emitter<'a> {
                 rs_decimal_wrap(result_ty, &call)
             }
             Builtin::JsonNumber => format!("crate::lt::json_number_parse(&({recv}).0)"),
-            Builtin::ListLen => format!("(({recv}).len() as i64)"),
-            Builtin::ArrayLen => format!("(({recv}).len() as i64)"),
+            Builtin::ListLen => format!("(({recv}).len() as u64)"),
+            Builtin::ArrayLen => format!("(({recv}).len() as u64)"),
             Builtin::ListGet => format!(
-                "{{ let mut __v = {recv}; let __i = {}; if __i >= 0 && (__i as usize) < __v.len() {{ Some(__v.swap_remove(__i as usize)) }} else {{ None }} }}",
+                "{{ let mut __v = {recv}; let __i = {}; if (__i as usize) < __v.len() {{ Some(__v.swap_remove(__i as usize)) }} else {{ None }} }}",
                 arg(0)
             ),
             Builtin::ArrayGet => {
                 format!(
-                    "{{ let __v = {recv}; let __i = {}; if __i >= 0 && (__i as usize) < __v.len() {{ __v.into_iter().nth(__i as usize) }} else {{ None }} }}",
+                    "{{ let __v = {recv}; let __i = {}; if (__i as usize) < __v.len() {{ __v.into_iter().nth(__i as usize) }} else {{ None }} }}",
                     arg(0)
                 )
-
             }
             Builtin::ListPush => format!("{{ let mut __v = ({recv}).clone(); __v.push({}); __v }}", arg(0)),
             Builtin::ListPop => format!("{{ let mut __v = ({recv}).clone(); __v.pop() }}"),
@@ -2401,7 +2477,7 @@ impl<'a> Emitter<'a> {
                 let entry_ty = self.type_ctor(&entry);
                 let (first, second) = entry_fields(&entry);
                 format!(
-                    "({recv}).iter().cloned().enumerate().map(|(i, x)| {entry_ty} {{ {}: i as i64, {}: x }}).collect::<Vec<_>>()",
+                    "({recv}).iter().cloned().enumerate().map(|(i, x)| {entry_ty} {{ {}: i as u64, {}: x }}).collect::<Vec<_>>()",
                     ident(&first),
                     ident(&second)
                 )
@@ -2421,7 +2497,7 @@ impl<'a> Emitter<'a> {
             Builtin::ListConcat => format!("{{ let mut __v = ({recv}).clone(); __v.extend({}); __v }}", arg(0)),
             Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),
             Builtin::ListIndexOf => format!(
-                "({recv}).iter().position(|__x| *__x == {}).map(|index| index as i64)",
+                "({recv}).iter().position(|__x| *__x == {}).map(|index| index as u64)",
                 arg(0)
             ),
             Builtin::ListJoin => {
@@ -2439,7 +2515,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             Builtin::MapLen | Builtin::DictLen | Builtin::SetLen => {
-                format!("(({recv}).len() as i64)")
+                format!("(({recv}).len() as u64)")
             }
             Builtin::MapGet => format!("{{ let mut __m = {recv}; __m.remove(&{}) }}", arg(0)),
             Builtin::DictGet => format!("{{ let mut __d = {recv}; __d.take(&{}) }}", arg(0)),
@@ -3394,7 +3470,7 @@ const JSON_MODULE: &str = r#"
                 self.ws();
                 self.expect(b':')?;
                 let value = self.value(depth + 1)?;
-                fields = fields.insert(key, value);
+                fields = fields.insert(crate::lt::Utf8(key), value);
                 self.ws();
                 match self.take()? {
                     b'}' => return Ok(Value::Object(fields)),
@@ -3483,7 +3559,6 @@ const JSON_MODULE: &str = r#"
             Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
             Value::Int(value) => out.push_str(&value.to_string()),
             Value::Number(value) => out.push_str(&value.0),
-            Value::Decimal(value) => out.push_str(&crate::lt::decimal_json_string(*value)),
             Value::Str(value) => escape_json(out, &value.0),
             Value::Array(items) => {
                 out.push('[');
@@ -3509,7 +3584,7 @@ const JSON_MODULE: &str = r#"
                             out.push(',');
                             if pretty { out.push('\n'); indent_json(out, (depth + 1) * indent); }
                         }
-                        escape_json(out, key);
+                        escape_json(out, &key.0);
                         out.push(':');
                         if pretty { out.push(' '); }
                         emit_json(out, value, depth + 1, indent, pretty);

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{FixedInt, ModuleId, TextType, Ty};
+use lt_hir::{BoundaryMode, FixedInt, ModuleId, TextType, Ty};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -1363,245 +1363,276 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn ty_needs_validation(
-        &self,
+    fn emit_boundary(
+        &mut self,
+        lines: &mut Vec<String>,
         ty: &Ty,
-        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
-    ) -> bool {
-        match ty {
-            Ty::Str | Ty::Decimal | Ty::DecimalFixed { .. } | Ty::JsonNumber | Ty::Text(_) => true,
-            Ty::Int
-            | Ty::Fixed(_)
-            | Ty::Bool
-            | Ty::Bytes
-            | Ty::Unit
-            | Ty::Handle(_)
-            | Ty::Fn(_, _)
-            | Ty::FnPtr(_, _)
-            | Ty::Error
-            | Ty::Var(_) => false,
-            Ty::Generic(_) => true,
-            Ty::Dict(_) => true,
-            Ty::Array(inner, _) | Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) => {
-                self.ty_needs_validation(inner, seen)
-            }
-            Ty::Map(key, value) | Ty::Result(key, value) => {
-                self.ty_needs_validation(key, seen) || self.ty_needs_validation(value, seen)
-            }
-            Ty::Named(name, args) => {
-                if !seen.insert(name.clone()) {
-                    return false;
-                }
-                let mut result = false;
-                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
-                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
-                        let subst: std::collections::HashMap<String, Ty> = decl
-                            .generics
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        result = decl.fields.iter().any(|field| {
-                            let field_ty = substitute(&field.ty, &subst);
-                            self.ty_needs_validation(&field_ty, seen)
-                        });
-                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
-                        let subst: std::collections::HashMap<String, Ty> = decl
-                            .generics
-                            .iter()
-                            .cloned()
-                            .zip(args.iter().cloned())
-                            .collect();
-                        result = decl.variants.iter().any(|variant| {
-                            variant.payload.iter().any(|payload| {
-                                let payload_ty = substitute(payload, &subst);
-                                self.ty_needs_validation(&payload_ty, seen)
-                            })
-                        });
-                    }
-                }
-                seen.remove(name);
-                result
-            }
-        }
-    }
-
-    fn emit_validation(&mut self, lines: &mut Vec<String>, ty: &Ty, expr: &str, level: usize) {
-        if !self.ty_needs_validation(ty, &mut std::collections::HashSet::new()) {
-            return;
-        }
+        target: &str,
+        mode: BoundaryMode,
+        level: usize,
+        stack: &mut Vec<lt_hir::TypeName>,
+    ) {
         let pad = "    ".repeat(level);
         match ty {
-            Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
-            Ty::Text(kind) => lines.push(format!(
-                "{pad}_lt.validate_text(\"{}\", {expr})",
-                py_text_kind(*kind)
-            )),
-            Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
-            Ty::DecimalFixed { width, .. } => lines.push(format!(
-                "{pad}_lt.validate_decimal_fixed({expr}, {})",
-                width.bits()
-            )),
-            Ty::JsonNumber => lines.push(format!("{pad}_lt.validate_json_number({expr})")),
-            Ty::Int
-            | Ty::Fixed(_)
-            | Ty::Bool
+            Ty::Fixed(kind) => {
+                let signed = if kind.signed() { "True" } else { "False" };
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_fixed({target}, {}, {signed}, \"{}\")",
+                    kind.bits(),
+                    mode.name()
+                ));
+            }
+            Ty::Text(kind) => {
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_text(\"{}\", {target}, \"{}\")",
+                    py_text_kind(*kind),
+                    mode.name()
+                ));
+            }
+            Ty::DecimalFixed { width, .. } => {
+                lines.push(format!(
+                    "{pad}{target} = _lt.boundary_decimal_fixed({target}, {}, \"{}\")",
+                    width.bits(),
+                    mode.name()
+                ));
+            }
+            Ty::JsonNumber => {
+                lines.push(format!("{pad}_lt.validate_json_number({target})"));
+            }
+            Ty::Generic(_) => {
+                lines.push(format!("{pad}_lt.validate_any({target})"));
+            }
+            Ty::Bool
             | Ty::Bytes
             | Ty::Unit
             | Ty::Handle(_)
             | Ty::Fn(_, _)
             | Ty::FnPtr(_, _)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
             | Ty::Var(_)
             | Ty::Error => {}
-            Ty::Generic(_) => lines.push(format!("{pad}_lt.validate_any({expr})")),
+            Ty::List(inner) => {
+                let idx = self.temp("i");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}for {idx} in range(len({target})):"));
+                    lines.push(format!("{pad}    {item} = {target}[{idx}]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {target}[{idx}] = {item}"));
+                }
+            }
             Ty::Array(inner, dims) => {
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}for {loop_var} in {expr}:"));
-                let inner_ty = if dims.len() > 1 {
+                let tmp = self.temp("arr");
+                let idx = self.temp("i");
+                let item = self.temp("v");
+                let elem_ty = if dims.len() > 1 {
                     Ty::Array(inner.clone(), dims[1..].to_vec())
                 } else {
                     (**inner).clone()
                 };
-                self.emit_validation(lines, &inner_ty, &loop_var, level + 1);
-            }
-            Ty::List(inner) => {
-                let tmp = self.temp("v");
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}for {loop_var} in {tmp}:"));
-                self.emit_validation(lines, inner, &loop_var, level + 1);
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, &elem_ty, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = list({target})"));
+                    lines.push(format!("{pad}for {idx} in range(len({tmp})):"));
+                    lines.push(format!("{pad}    {item} = {tmp}[{idx}]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[{idx}] = {item}"));
+                    lines.push(format!("{pad}{target} = tuple({tmp})"));
+                }
             }
             Ty::Set(inner) => {
-                let tmp = self.temp("v");
-                let loop_var = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if self.native_key(inner) {
-                    lines.push(format!("{pad}for {loop_var} in {tmp}:"));
-                } else {
-                    lines.push(format!("{pad}for {loop_var} in {tmp}.items:"));
+                let tmp = self.temp("set");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = set()"));
+                    if self.native_key(inner) {
+                        lines.push(format!("{pad}for {item} in {target}:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.add({item})"));
+                    } else {
+                        lines.push(format!("{pad}for {item} in {target}.items:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.add({item})"));
+                    }
+                    lines.push(format!("{pad}{target} = {tmp}"));
                 }
-                self.emit_validation(lines, inner, &loop_var, level + 1);
             }
             Ty::Map(key, value) => {
-                let tmp = self.temp("v");
-                let entry = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if self.native_key(key) {
-                    lines.push(format!("{pad}for {entry} in {tmp}.items():"));
-                } else {
-                    lines.push(format!("{pad}for {entry} in {tmp}.entries:"));
+                let tmp = self.temp("map");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, key, &k, mode, level + 1, stack);
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    if self.native_key(key) {
+                        lines.push(format!("{pad}{tmp} = {{}}"));
+                        lines.push(format!("{pad}for {k}, {v} in {target}.items():"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}[{k}] = {v}"));
+                    } else {
+                        lines.push(format!("{pad}{tmp} = []"));
+                        lines.push(format!("{pad}for {k}, {v} in {target}.entries:"));
+                        lines.extend(body);
+                        lines.push(format!("{pad}    {tmp}.append(({k}, {v}))"));
+                        lines.push(format!("{pad}{tmp} = type({target}).create({tmp})"));
+                    }
+                    lines.push(format!("{pad}{target} = {tmp}"));
                 }
-                self.emit_validation(lines, key, &format!("{entry}[0]"), level + 1);
-                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
             }
             Ty::Dict(value) => {
-                let tmp = self.temp("v");
-                let entry = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}for {entry} in {tmp}.items():"));
-                lines.push(format!("{pad}    _lt.validate_str({entry}[0])"));
-                self.emit_validation(lines, value, &format!("{entry}[1]"), level + 1);
+                let tmp = self.temp("dict");
+                let k = self.temp("k");
+                let v = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(
+                    &mut body,
+                    &Ty::Text(TextType::Utf8),
+                    &k,
+                    mode,
+                    level + 1,
+                    stack,
+                );
+                self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}{tmp} = {{}}"));
+                    lines.push(format!("{pad}for {k}, {v} in {target}.items():"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[{k}] = {v}"));
+                    lines.push(format!("{pad}{target} = {tmp}"));
+                }
             }
             Ty::Option(inner) => {
-                let tmp = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                lines.push(format!("{pad}if {tmp}.tag == \"some\":"));
-                self.emit_validation(lines, inner, &format!("{tmp}.values[0]"), level + 1);
+                let tmp = self.temp("vals");
+                let item = self.temp("v");
+                let mut body = Vec::new();
+                self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
+                if !body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"some\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
+                }
             }
             Ty::Result(ok, err) => {
-                let ok_needs = self.ty_needs_validation(ok, &mut std::collections::HashSet::new());
-                let err_needs =
-                    self.ty_needs_validation(err, &mut std::collections::HashSet::new());
-                let tmp = self.temp("v");
-                lines.push(format!("{pad}{tmp} = {expr}"));
-                if ok_needs && err_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
-                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
-                    lines.push(format!("{pad}else:"));
-                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
-                } else if ok_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"ok\":"));
-                    self.emit_validation(lines, ok, &format!("{tmp}.values[0]"), level + 1);
-                } else if err_needs {
-                    lines.push(format!("{pad}if {tmp}.tag == \"err\":"));
-                    self.emit_validation(lines, err, &format!("{tmp}.values[0]"), level + 1);
+                let tmp = self.temp("vals");
+                let item = self.temp("v");
+                let mut ok_body = Vec::new();
+                let mut err_body = Vec::new();
+                self.emit_boundary(&mut ok_body, ok, &item, mode, level + 1, stack);
+                self.emit_boundary(&mut err_body, err, &item, mode, level + 1, stack);
+                if !ok_body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"ok\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(ok_body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
+                }
+                if !err_body.is_empty() {
+                    lines.push(format!("{pad}if {target}.tag == \"err\":"));
+                    lines.push(format!("{pad}    {tmp} = list({target}.values)"));
+                    lines.push(format!("{pad}    {item} = {tmp}[0]"));
+                    lines.extend(err_body);
+                    lines.push(format!("{pad}    {tmp}[0] = {item}"));
+                    lines.push(format!(
+                        "{pad}    object.__setattr__({target}, \"values\", tuple({tmp}))"
+                    ));
                 }
             }
             Ty::Named(name, args) => {
-                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
-                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                if stack.contains(name) {
+                    return;
+                }
+                stack.push(name.clone());
+                if let Some(module) = self
+                    .program
+                    .modules
+                    .iter()
+                    .find(|m| m.id == name.module)
+                    .cloned()
+                {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name).cloned()
+                    {
                         let subst: std::collections::HashMap<String, Ty> = decl
                             .generics
                             .iter()
                             .cloned()
                             .zip(args.iter().cloned())
                             .collect();
-                        let fields: Vec<(String, Ty)> = decl
-                            .fields
-                            .iter()
-                            .map(|field| (field.name.clone(), substitute(&field.ty, &subst)))
-                            .collect();
-                        let tmp = self.temp("v");
-                        lines.push(format!("{pad}{tmp} = {expr}"));
-                        for (field_name, field_ty) in fields {
-                            let access = format!("{tmp}.{}", field_member(&field_name));
-                            self.emit_validation(lines, &field_ty, &access, level);
+                        for field in &decl.fields {
+                            let field_ty = substitute(&field.ty, &subst);
+                            let item = self.temp("f");
+                            let member_name = field_member(&field.name);
+                            lines.push(format!(
+                                "{pad}{item} = getattr({target}, \"{member_name}\")"
+                            ));
+                            let mut body = Vec::new();
+                            self.emit_boundary(&mut body, &field_ty, &item, mode, level, stack);
+                            lines.extend(body);
+                            lines.push(format!(
+                                "{pad}object.__setattr__({target}, \"{member_name}\", {item})"
+                            ));
                         }
-                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                    } else if let Some(decl) =
+                        module.enums.iter().find(|e| e.name == name.name).cloned()
+                    {
                         let subst: std::collections::HashMap<String, Ty> = decl
                             .generics
                             .iter()
                             .cloned()
                             .zip(args.iter().cloned())
                             .collect();
-                        let variants: Vec<(String, Vec<Ty>)> = decl
-                            .variants
-                            .iter()
-                            .map(|variant| {
-                                (
-                                    variant.name.clone(),
-                                    variant
-                                        .payload
-                                        .iter()
-                                        .map(|payload| substitute(payload, &subst))
-                                        .collect(),
-                                )
-                            })
-                            .collect();
-                        let needed: Vec<(String, Vec<Ty>)> = variants
-                            .into_iter()
-                            .filter(|(_, payload)| {
-                                payload.iter().any(|ty| {
-                                    self.ty_needs_validation(
-                                        ty,
-                                        &mut std::collections::HashSet::new(),
-                                    )
-                                })
-                            })
-                            .collect();
-                        if !needed.is_empty() {
-                            let tmp = self.temp("v");
-                            lines.push(format!("{pad}{tmp} = {expr}"));
-                            for (index, (variant, payload)) in needed.iter().enumerate() {
-                                let kw = if index == 0 { "if" } else { "elif" };
-                                lines.push(format!("{pad}{kw} {tmp}.tag == {}:", quote(variant)));
-                                for (pos, payload_ty) in payload.iter().enumerate() {
-                                    if self.ty_needs_validation(
-                                        payload_ty,
-                                        &mut std::collections::HashSet::new(),
-                                    ) {
-                                        self.emit_validation(
-                                            lines,
-                                            payload_ty,
-                                            &format!("{tmp}.values[{pos}]"),
-                                            level + 1,
-                                        );
-                                    }
-                                }
+                        for variant in &decl.variants {
+                            let payload: Vec<Ty> = variant
+                                .payload
+                                .iter()
+                                .map(|p| substitute(p, &subst))
+                                .collect();
+                            if payload.is_empty() {
+                                continue;
+                            }
+                            let mut body = Vec::new();
+                            let vals = self.temp("vals");
+                            body.push(format!("{pad}    {vals} = list({target}.values)"));
+                            for (index, payload_ty) in payload.iter().enumerate() {
+                                let item = self.temp("v");
+                                body.push(format!("{pad}    {item} = {vals}[{index}]"));
+                                self.emit_boundary(
+                                    &mut body,
+                                    payload_ty,
+                                    &item,
+                                    mode,
+                                    level + 1,
+                                    stack,
+                                );
+                                body.push(format!("{pad}    {vals}[{index}] = {item}"));
+                            }
+                            body.push(format!(
+                                "{pad}    object.__setattr__({target}, \"values\", tuple({vals}))"
+                            ));
+                            if body.len() > 1 {
+                                lines
+                                    .push(format!("{pad}if {target}.tag == \"{}\":", variant.name));
+                                lines.extend(body);
                             }
                         }
                     }
                 }
+                stack.pop();
             }
         }
     }
@@ -1627,10 +1658,34 @@ impl<'a> Emitter<'a> {
             let mut validation_lines = Vec::new();
             for param in &function.params {
                 let local = member(&param.name);
-                self.emit_validation(&mut validation_lines, &param.ty, &local, 1);
+                if function.boundary == BoundaryMode::Trap {
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut validation_lines,
+                        &param.ty,
+                        &local,
+                        BoundaryMode::Trap,
+                        1,
+                        &mut stack,
+                    );
+                }
                 if self.ty_needs_copy(&param.ty) {
                     let copied = self.copy_expr(&param.ty, &local);
                     validation_lines.push(format!("    {local} = {copied}"));
+                }
+            }
+            if function.boundary == BoundaryMode::Convert {
+                for param in &function.params {
+                    let local = member(&param.name);
+                    let mut stack = Vec::new();
+                    self.emit_boundary(
+                        &mut validation_lines,
+                        &param.ty,
+                        &local,
+                        BoundaryMode::Convert,
+                        1,
+                        &mut stack,
+                    );
                 }
             }
             for line in validation_lines {

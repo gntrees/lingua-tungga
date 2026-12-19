@@ -1,7 +1,7 @@
 // Word frequency report: a small, end-to-end program that exercises Dict,
 // first-class functions, sort_by, Value and json.
 words_case :: package {
-  export count :: (text: Str) -> Dict<I64> {
+  export count :: (text: Utf8) -> Dict<I64> {
     counts: Dict<I64> := [:]
     for word in words_of(text) {
       current :: counts.get(word)
@@ -17,19 +17,19 @@ words_case :: package {
     counts
   }
 
-  words_of :: (text: Str) -> List<Str> {
+  words_of :: (text: Utf8) -> List<Utf8> {
     text
       .lower()
       .split(" ")
       .filter((word) => word.len() > 0)
   }
 
-  export ranked :: (text: Str) -> List<Pair<Str, I64>> {
+  export ranked :: (text: Utf8) -> List<Pair<Utf8, I64>> {
     // Ties keep the dict's order; `sort_by` is stable.
     count(text).entries().sort_by((entry) => result.unwrap_or(0 - entry.second, 0))
   }
 
-  export report :: (text: Str, limit: I64) -> Utf8 {
+  export report :: (text: Utf8, limit: I64) -> Utf8 {
     fields: Dict<Value> := [:]
     taken: I64 := 0
     for entry in ranked(text) {

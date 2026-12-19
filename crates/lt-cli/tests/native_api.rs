@@ -23,47 +23,47 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 const SOURCE: &str = r#"native_api :: package {
-  SEED: List<Int> :: [7, 8]
+  SEED: List<I64> :: [7, 8]
 
   export api Holder :: struct {
-    name: Str
-    note: Str
+    name: Utf8
+    note: Utf8
   }
 
   export api Opaque :: handle
 
   export api Session :: struct {
     conn: Opaque
-    label: Str
+    label: Utf8
   }
 
-  export api items :: () -> List<Int> { [1, 2] }
-  export api seed_copy :: () -> List<Int> { SEED }
-  export api echo :: (s: Str) -> Str { s }
-  export api some_empty :: () -> Option<Str> { Some("") }
-  export api none_str :: () -> Option<Str> { None }
-  export api opt_echo :: (v: Option<Str>) -> Str { option.unwrap_or(v, "") }
-  export api list_join :: (xs: List<Str>) -> Str { list.join(xs, ",") }
-  export api map_echo :: (m: Map<Str, Str>) -> Str { option.unwrap_or(map.get(m, "k"), "") }
-  export api holder_name :: (h: Holder) -> Str { h.name }
-  export api session_label :: (s: Session) -> Str { s.label }
+  export api items :: () -> List<I64> { [1, 2] }
+  export api seed_copy :: () -> List<I64> { SEED }
+  export api echo :: (s: Utf8) -> Utf8 { s }
+  export api some_empty :: () -> Option<Utf8> { Some("") }
+  export api none_str :: () -> Option<Utf8> { None }
+  export api opt_echo :: (v: Option<Utf8>) -> Utf8 { option.unwrap_or(v, "") }
+  export api list_join :: (xs: List<Utf8>) -> Utf8 { list.join(xs, ",") }
+  export api map_echo :: (m: Map<Utf8, Utf8>) -> Utf8 { option.unwrap_or(map.get(m, "k"), "") }
+  export api holder_name :: (h: Holder) -> Utf8 { h.name }
+  export api session_label :: (s: Session) -> Utf8 { s.label }
 
-  SEED_BYTES: Bytes :: bytes.from_str("seed")
+  SEED_BYTES: Bytes :: bytes.from_utf8("seed")
 
   export api Blob :: struct {
     data: Bytes
-    label: Str
+    label: Utf8
   }
 
   export api Packet :: enum {
     Raw(Bytes)
-    Label(Str)
+    Label(Utf8)
   }
 
   export api bytes_echo :: (b: Bytes) -> Bytes { b }
   export api seed_bytes_copy :: () -> Bytes { SEED_BYTES }
-  export api bytes_to_str_opt :: (b: Bytes) -> Option<Str> { bytes.to_str(b) }
-  export api bytes_len :: (b: Bytes) -> Int { bytes.len(b) }
+  export api bytes_to_str_opt :: (b: Bytes) -> Option<Utf8> { bytes.to_utf8(b) }
+  export api bytes_len :: (b: Bytes) -> U64 { bytes.len(b) }
   export api blob_data :: (b: Blob) -> Bytes { b.data }
   export api raw_payload :: (p: Packet) -> Bytes {
     match p {
@@ -75,12 +75,12 @@ const SOURCE: &str = r#"native_api :: package {
 "#;
 
 const COLLECTION_SOURCE: &str = r#"collections_api :: package {
-  SEED_LIST: List<Int> :: [7, 8]
-  SEED_DICT: Dict<Int> :: ["b": 2, "a": 1]
-  SEED_MAP: Map<Str, Int> :: map.empty().insert("b", 2).insert("a", 1)
-  SEED_SET: Set<Int> :: set.empty().insert(3).insert(1).insert(2)
-  SEED_NESTED: List<List<Int>> :: [[1, 2], [3]]
-  SEED_COMPOSITE_MAP: Map<Point, Int> :: map.empty()
+  SEED_LIST: List<I64> :: [7, 8]
+  SEED_DICT: Dict<I64> :: ["b": 2, "a": 1]
+  SEED_MAP: Map<Utf8, I64> :: map.empty().insert("b", 2).insert("a", 1)
+  SEED_SET: Set<I64> :: set.empty().insert(3).insert(1).insert(2)
+  SEED_NESTED: List<List<I64>> :: [[1, 2], [3]]
+  SEED_COMPOSITE_MAP: Map<Point, I64> :: map.empty()
     .insert(Point(x: 2, y: 0), 2)
     .insert(Point(x: 1, y: 0), 1)
   SEED_COMPOSITE_SET: Set<Point> :: set.empty()
@@ -88,13 +88,13 @@ const COLLECTION_SOURCE: &str = r#"collections_api :: package {
     .insert(Point(x: 1, y: 0))
 
   export api Point :: struct {
-    x: Int
-    y: Int
+    x: I64
+    y: I64
   }
 
   export api Holder :: struct {
-    items: List<Int>
-    lookup: Map<Str, Int>
+    items: List<I64>
+    lookup: Map<Utf8, I64>
   }
 
   SEED_HOLDER: Holder :: Holder(
@@ -102,31 +102,31 @@ const COLLECTION_SOURCE: &str = r#"collections_api :: package {
     lookup: map.empty().insert("x", 9)
   )
 
-  export api list_items :: () -> List<Int> { SEED_LIST }
-  export api list_echo :: (xs: List<Int>) -> List<Int> { xs }
-  export api dict_items :: () -> Dict<Int> { SEED_DICT }
-  export api dict_echo :: (d: Dict<Int>) -> Dict<Int> { d }
-  export api map_items :: () -> Map<Str, Int> { SEED_MAP }
-  export api map_echo :: (m: Map<Str, Int>) -> Map<Str, Int> { m }
-  export api set_items :: () -> Set<Int> { SEED_SET }
-  export api set_echo :: (s: Set<Int>) -> Set<Int> { s }
-  export api nested_list :: () -> List<List<Int>> { SEED_NESTED }
-  export api nested_echo :: (xs: List<List<Int>>) -> List<List<Int>> { xs }
+  export api list_items :: () -> List<I64> { SEED_LIST }
+  export api list_echo :: (xs: List<I64>) -> List<I64> { xs }
+  export api dict_items :: () -> Dict<I64> { SEED_DICT }
+  export api dict_echo :: (d: Dict<I64>) -> Dict<I64> { d }
+  export api map_items :: () -> Map<Utf8, I64> { SEED_MAP }
+  export api map_echo :: (m: Map<Utf8, I64>) -> Map<Utf8, I64> { m }
+  export api set_items :: () -> Set<I64> { SEED_SET }
+  export api set_echo :: (s: Set<I64>) -> Set<I64> { s }
+  export api nested_list :: () -> List<List<I64>> { SEED_NESTED }
+  export api nested_echo :: (xs: List<List<I64>>) -> List<List<I64>> { xs }
   export api holder_items :: () -> Holder { SEED_HOLDER }
   export api holder_echo :: (h: Holder) -> Holder { h }
-  export api composite_map :: () -> Map<Point, Int> { SEED_COMPOSITE_MAP }
+  export api composite_map :: () -> Map<Point, I64> { SEED_COMPOSITE_MAP }
   export api composite_map_keys :: () -> List<Point> { SEED_COMPOSITE_MAP.keys() }
-  export api composite_map_get :: (p: Point) -> Option<Int> { map.get(SEED_COMPOSITE_MAP, p) }
-  export api composite_map_echo :: (m: Map<Point, Int>) -> Map<Point, Int> { m }
+  export api composite_map_get :: (p: Point) -> Option<I64> { map.get(SEED_COMPOSITE_MAP, p) }
+  export api composite_map_echo :: (m: Map<Point, I64>) -> Map<Point, I64> { m }
   export api composite_set :: () -> Set<Point> { SEED_COMPOSITE_SET }
   export api composite_set_contains :: (p: Point) -> Bool { set.contains(SEED_COMPOSITE_SET, p) }
   export api composite_set_echo :: (s: Set<Point>) -> Set<Point> { s }
-  export api maybe_dict :: () -> Option<Dict<Int>> { Some(SEED_DICT) }
-  export api maybe_map :: () -> Option<Map<Str, Int>> { Some(SEED_MAP) }
-  export api desc_list :: (xs: List<Int>) -> Str { `${xs}` }
-  export api desc_dict :: (d: Dict<Int>) -> Str { `${d}` }
-  export api desc_map :: (m: Map<Str, Int>) -> Str { `${m}` }
-  export api desc_set :: (s: Set<Int>) -> Str { `${s}` }
+  export api maybe_dict :: () -> Option<Dict<I64>> { Some(SEED_DICT) }
+  export api maybe_map :: () -> Option<Map<Utf8, I64>> { Some(SEED_MAP) }
+  export api desc_list :: (xs: List<I64>) -> Utf8 { `${xs}` }
+  export api desc_dict :: (d: Dict<I64>) -> Utf8 { `${d}` }
+  export api desc_map :: (m: Map<Utf8, I64>) -> Utf8 { `${m}` }
+  export api desc_set :: (s: Set<I64>) -> Utf8 { `${s}` }
 }
 "#;
 
@@ -153,6 +153,7 @@ fn rust_native_api_boundary_and_value_isolation() {
     std::fs::write(
         crate_dir.join("examples/consumer.rs"),
         r#"use lingua_tungga_out::native_api::*;
+use lingua_tungga_out::lt::Utf8;
 use std::collections::BTreeMap;
 fn main() {
     let mut xs = items();
@@ -161,36 +162,36 @@ fn main() {
     let mut seed = seed_copy();
     seed.push(99);
     assert_eq!(seed_copy(), vec![7, 8]);
-    assert_eq!(echo("ok".to_string()), "ok");
-    assert_eq!(some_empty(), Some(String::new()));
+    assert_eq!(echo(Utf8("ok".to_string())).0, "ok");
+    assert_eq!(some_empty(), Some(Utf8(String::new())));
     assert_eq!(none_str(), None);
-    assert!(std::panic::catch_unwind(|| echo("a\0b".to_string())).is_err());
-    assert!(std::panic::catch_unwind(|| opt_echo(Some("a\0b".to_string()))).is_err());
-    assert!(std::panic::catch_unwind(|| list_join(vec!["ok".into(), "a\0b".into()])).is_err());
+    assert_eq!(echo(Utf8("a\0b".to_string())).0, "a\0b");
+    assert_eq!(opt_echo(Some(Utf8("a\0b".to_string()))).0, "a\0b");
+    assert_eq!(list_join(vec![Utf8("ok".into()), Utf8("a\0b".into())]).0, "ok,a\0b");
     let mut map = BTreeMap::new();
-    map.insert("k".to_string(), "a\0b".to_string());
-    assert!(std::panic::catch_unwind(|| map_echo(map)).is_err());
-    let holder = Holder { name: "a\0b".to_string(), note: "ok".to_string() };
-    assert!(std::panic::catch_unwind(|| holder_name(holder)).is_err());
-    let session = Session { conn: std::ptr::null_mut(), label: "ok".to_string() };
-    assert_eq!(session_label(session), "ok");
-    let bad_session = Session { conn: std::ptr::null_mut(), label: "a\0b".to_string() };
-    assert!(std::panic::catch_unwind(|| session_label(bad_session)).is_err());
+    map.insert(Utf8("k".into()), Utf8("a\0b".into()));
+    assert_eq!(map_echo(map).0, "a\0b");
+    let holder = Holder { name: Utf8("a\0b".into()), note: Utf8("ok".into()) };
+    assert_eq!(holder_name(holder).0, "a\0b");
+    let session = Session { conn: std::ptr::null_mut(), label: Utf8("ok".into()) };
+    assert_eq!(session_label(session).0, "ok");
+    let nul_session = Session { conn: std::ptr::null_mut(), label: Utf8("a\0b".into()) };
+    assert_eq!(session_label(nul_session).0, "a\0b");
     let mut raw = bytes_echo(vec![0xff, 0, 1]);
     assert_eq!(raw, vec![0xff, 0, 1]);
     raw[0] = 0;
     assert_eq!(bytes_len(raw), 3);
-    assert_eq!(bytes_to_str_opt(vec![0xff]), None);
-    assert_eq!(bytes_to_str_opt(vec![0]), None);
-    assert_eq!(bytes_to_str_opt(Vec::new()), Some(String::new()));
-    assert_eq!(bytes_to_str_opt(b"ok".to_vec()), Some("ok".to_string()));
+    assert_eq!(bytes_to_str_opt(vec![0xff]).map(|u| u.0), None);
+    assert_eq!(bytes_to_str_opt(vec![0]).map(|u| u.0), Some("\0".to_string()));
+    assert_eq!(bytes_to_str_opt(Vec::new()).map(|u| u.0), Some(String::new()));
+    assert_eq!(bytes_to_str_opt(b"ok".to_vec()).map(|u| u.0), Some("ok".to_string()));
     let mut seed = seed_bytes_copy();
     seed[0] = b'x';
     assert_eq!(seed_bytes_copy(), b"seed".to_vec());
-    let blob = Blob { data: vec![1, 2, 3], label: "b".to_string() };
+    let blob = Blob { data: vec![1, 2, 3], label: Utf8("b".into()) };
     assert_eq!(blob_data(blob), vec![1, 2, 3]);
     assert_eq!(raw_payload(Packet::Raw(vec![9, 8])), vec![9, 8]);
-    assert_eq!(raw_payload(Packet::Label("x".to_string())), Vec::<u8>::new());
+    assert_eq!(raw_payload(Packet::Label(Utf8("x".into()))), Vec::<u8>::new());
 }
 "#,
     )
@@ -234,24 +235,21 @@ func main() {
 	if api.Echo("ok") != "ok" { panic("echo") }
 	if api.SomeEmpty().Tag != "some" { panic("some_empty") }
 	if api.NoneStr().Tag != "none" { panic("none_str") }
-	expectPanic := func(fn func()) {
-		defer func() { if recover() == nil { panic("expected validation trap") } }()
-		fn()
-	}
-	expectPanic(func() { api.Echo("\xff") })
-	expectPanic(func() { api.OptEcho(lt.Some("a\x00b")) })
-	expectPanic(func() { api.ListJoin([]string{"ok", "a\x00b"}) })
-	expectPanic(func() { api.MapEcho(map[string]string{"k": "a\x00b"}) })
-	expectPanic(func() { api.HolderName(api.Holder{Name: "a\x00b", Note: "ok"}) })
-	if api.SessionLabel(api.Session{Conn: "a\x00b", Label: "ok"}) != "ok" { panic("handle skipped") }
-	expectPanic(func() { api.SessionLabel(api.Session{Conn: "a\x00b", Label: "a\x00b"}) })
+	if api.Echo("a\x00b") != "a\x00b" { panic("nul preserved") }
+	if api.OptEcho(lt.Some(lt.Utf8("a\x00b"))) != "a\x00b" { panic("opt nul") }
+	if api.ListJoin([]lt.Utf8{"ok", "a\x00b"}) != "ok,a\x00b" { panic("list nul") }
+	if api.MapEcho(map[lt.Utf8]lt.Utf8{lt.Utf8("k"): lt.Utf8("a\x00b")}) != "a\x00b" { panic("map nul") }
+	if api.HolderName(api.Holder{Name: "a\x00b", Note: "ok"}) != "a\x00b" { panic("holder nul") }
+	if api.SessionLabel(api.Session{Conn: nil, Label: "ok"}) != "ok" { panic("handle skipped") }
+	if api.SessionLabel(api.Session{Conn: nil, Label: "a\x00b"}) != "a\x00b" { panic("session nul") }
+	if got := string(api.Echo(lt.Utf8("\xff"))); got != "\uFFFD" { panic("utf8 conversion") }
 	raw := api.BytesEcho([]byte{0xff, 0, 1})
 	if len(raw) != 3 || raw[0] != 0xff || raw[1] != 0 || raw[2] != 1 { panic("bytes echo") }
 	if api.BytesLen(raw) != 3 { panic("bytes len") }
 	if api.BytesToStrOpt([]byte{0xff}).Tag != "none" { panic("invalid utf8") }
-	if api.BytesToStrOpt([]byte{0}).Tag != "none" { panic("nul") }
+	if api.BytesToStrOpt([]byte{0}).Values[0].(lt.Utf8) != "\x00" { panic("nul bytes") }
 	if api.BytesToStrOpt([]byte{}).Tag != "some" { panic("empty bytes") }
-	if api.BytesToStrOpt([]byte("ok")).Values[0].(string) != "ok" { panic("valid bytes") }
+	if api.BytesToStrOpt([]byte("ok")).Values[0].(lt.Utf8) != "ok" { panic("valid bytes") }
 	bytesSeed := api.SeedBytesCopy()
 	bytesSeed[0] = 'x'
 	if string(api.SeedBytesCopy()) != "seed" { panic("binding isolation") }
@@ -296,25 +294,18 @@ assert api.seed_copy() == [7, 8], "binding isolation"
 assert api.echo("ok") == "ok"
 assert api.some_empty().tag == "some"
 assert api.none_str().tag == "none"
-
-def expect_error(fn):
-    try:
-        fn()
-        raise AssertionError("expected validation error")
-    except ValueError:
-        pass
-
-expect_error(lambda: api.echo("a\0b"))
-expect_error(lambda: api.opt_echo(lt_rt.Some("a\0b")))
-expect_error(lambda: api.list_join(["ok", "a\0b"]))
-expect_error(lambda: api.map_echo({"k": "a\0b"}))
-expect_error(lambda: api.holder_name(api.Holder(name="a\0b", note="ok")))
-assert api.session_label(api.Session(conn="a\0b", label="ok")) == "ok"
-expect_error(lambda: api.session_label(api.Session(conn="a\0b", label="a\0b")))
+assert api.echo("a\0b") == "a\0b"
+assert api.opt_echo(lt_rt.Some("a\0b")) == "a\0b"
+assert api.list_join(["ok", "a\0b"]) == "ok,a\0b"
+assert api.map_echo({"k": "a\0b"}) == "a\0b"
+assert api.holder_name(api.Holder(name="a\0b", note="ok")) == "a\0b"
+assert api.session_label(api.Session(conn="a", label="ok")) == "ok"
+assert api.session_label(api.Session(conn="a", label="a\0b")) == "a\0b"
+assert api.echo("\ud800") == "\ufffd"
 assert api.bytes_echo(b"\xff\x00\x01") == b"\xff\x00\x01"
 assert api.bytes_len(b"\xff\x00\x01") == 3
 assert api.bytes_to_str_opt(b"\xff").tag == "none"
-assert api.bytes_to_str_opt(b"\x00").tag == "none"
+assert api.bytes_to_str_opt(b"\x00").values[0] == "\0"
 assert api.bytes_to_str_opt(b"").tag == "some"
 assert api.bytes_to_str_opt(b"ok").values[0] == "ok"
 assert api.seed_bytes_copy() == b"seed"
@@ -340,7 +331,10 @@ fn typescript_native_api_typechecks_and_validates() {
     let out = dir.join("out");
     build(&entry, "ts", &out);
     let source = std::fs::read_to_string(out.join("ts/src/native_api.ts")).unwrap();
-    assert!(source.contains("lt.validateStr(s);"), "{source}");
+    assert!(
+        source.contains("s = lt.boundaryText(\"utf8\", s, \"convert\");"),
+        "{source}"
+    );
     assert!(
         source.contains("export function bytesEcho(b: Uint8Array): Uint8Array"),
         "{source}"
@@ -382,6 +376,11 @@ fn c_native_api_option_str_and_boundary_validation() {
 #include <assert.h>
 #include <string.h>
 
+static int utf8_is(const lt_utf8 value, const char *text) {
+    size_t len = strlen(text);
+    return value.len == len && (len == 0 || memcmp(value.data, text, len) == 0);
+}
+
 int main(void) {
     lt_list xs = native_api_items();
     assert(lt_list_len(&xs) == 2);
@@ -390,31 +389,34 @@ int main(void) {
     assert(*(const int64_t *)lt_list_at(&seed, 0) == 7);
     lt_list seed2 = native_api_seed_copy();
     assert(lt_list_len(&seed2) == 2);
-    assert(strcmp(native_api_echo("ok"), "ok") == 0);
-    const char *empty = native_api_some_empty();
-    assert(empty != NULL && strcmp(empty, "") == 0);
-    assert(native_api_none_str() == NULL);
-    native_api_Session session = { .conn = (void *)"a", .label = "ok" };
-    assert(strcmp(native_api_session_label(session), "ok") == 0);
+    assert(utf8_is(native_api_echo((lt_utf8){ (const uint8_t *)"ok", 2 }), "ok"));
+    Lt_o_utf8 some = native_api_some_empty();
+    assert(some.tag == 1 && some.value.len == 0);
+    Lt_o_utf8 none = native_api_none_str();
+    assert(none.tag == 0);
+    lt_utf8 nul = lt_utf8_lit("a\0b", 3);
+    lt_utf8 col = native_api_echo(nul);
+    assert(col.len == 3 && col.data[1] == 0);
+    native_api_Session session = { .conn = (void *)"a", .label = { (const uint8_t *)"ok", 2 } };
+    assert(utf8_is(native_api_session_label(session), "ok"));
     const uint8_t raw_bytes[3] = { 0xff, 0, 1 };
     lt_bytes raw = { .data = raw_bytes, .len = 3 };
     lt_bytes echoed = native_api_bytes_echo(raw);
     assert(echoed.len == 3 && memcmp(echoed.data, raw_bytes, 3) == 0);
     assert(native_api_bytes_len(raw) == 3);
-    assert(native_api_bytes_to_str_opt(raw) == NULL);
-    const uint8_t nul_bytes[1] = { 0 };
-    lt_bytes nul = { .data = nul_bytes, .len = 1 };
-    assert(native_api_bytes_to_str_opt(nul) == NULL);
+    assert(native_api_bytes_to_str_opt(raw).tag == 0);
+    lt_bytes nul_bytes = { .data = (const uint8_t *)"\0", .len = 1 };
+    Lt_o_utf8 nul_text = native_api_bytes_to_str_opt(nul_bytes);
+    assert(nul_text.tag == 1 && nul_text.value.len == 1 && nul_text.value.data[0] == 0);
     lt_bytes empty_bytes = lt_bytes_empty();
-    const char *empty_text = native_api_bytes_to_str_opt(empty_bytes);
-    assert(empty_text != NULL && strcmp(empty_text, "") == 0);
-    const uint8_t ok_bytes[2] = { 'o', 'k' };
-    lt_bytes ok = { .data = ok_bytes, .len = 2 };
-    assert(strcmp(native_api_bytes_to_str_opt(ok), "ok") == 0);
+    Lt_o_utf8 empty_text = native_api_bytes_to_str_opt(empty_bytes);
+    assert(empty_text.tag == 1 && empty_text.value.len == 0);
+    lt_bytes ok = { .data = (const uint8_t *)"ok", .len = 2 };
+    assert(utf8_is(native_api_bytes_to_str_opt(ok).value, "ok"));
     lt_bytes seed_bytes = native_api_seed_bytes_copy();
     assert(seed_bytes.len == 4 && memcmp(seed_bytes.data, "seed", 4) == 0);
     assert(native_api_bytes_echo((lt_bytes){ .data = (const uint8_t *)"ab", .len = 2 }).len == 2);
-    native_api_Blob blob = { .data = raw, .label = "b" };
+    native_api_Blob blob = { .data = raw, .label = { (const uint8_t *)"b", 1 } };
     assert(memcmp(native_api_blob_data(blob).data, raw_bytes, 3) == 0);
     lt_arena_reset();
     return 0;
@@ -438,57 +440,6 @@ int main(void) {
         .status()
         .unwrap()
         .success());
-
-    let bad = dir.join("bad.c");
-    std::fs::write(
-        &bad,
-        r#"#include "lt_api.h"
-#include <string.h>
-int main(int argc, char **argv) {
-    (void)argc;
-    if (strcmp(argv[1], "echo") == 0) native_api_echo("\xff");
-    if (strcmp(argv[1], "opt") == 0) native_api_opt_echo("\xff");
-    if (strcmp(argv[1], "list") == 0) {
-        lt_list list = lt_list_new(sizeof(const char *));
-        const char *bad = "\xff";
-        list = lt_list_push(list, &bad);
-        native_api_list_join(list);
-    }
-    if (strcmp(argv[1], "map") == 0) {
-        lt_map map = lt_map_new(sizeof(lt_str), sizeof(lt_str), NULL, NULL);
-        lt_str v = "\xff";
-        map = lt_map_insert(map, &v, &v);
-        native_api_map_echo(map);
-    }
-    if (strcmp(argv[1], "struct") == 0) {
-        native_api_Holder h = { .name = "\xff", .note = "ok" };
-        native_api_holder_name(h);
-    }
-    if (strcmp(argv[1], "session") == 0) {
-        native_api_Session s = { .conn = (void *)"a", .label = "\xff" };
-        native_api_session_label(s);
-    }
-    return 0;
-}
-"#,
-    )
-    .unwrap();
-    let status = Command::new("cc")
-        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
-        .arg(&c_dir)
-        .arg(c_dir.join("lt_runtime.c"))
-        .arg(c_dir.join("lt_bytes.c"))
-        .arg(c_dir.join("lt_gen.c"))
-        .arg(&bad)
-        .args(["-lm", "-o"])
-        .arg(dir.join("bad"))
-        .status()
-        .unwrap();
-    assert!(status.success(), "C invalid-input consumer did not compile");
-    for case in ["echo", "opt", "list", "map", "struct", "session"] {
-        let run = Command::new(dir.join("bad")).arg(case).status().unwrap();
-        assert!(!run.success(), "invalid UTF-8 must trap in C case {case}");
-    }
 }
 
 #[test]
@@ -523,15 +474,15 @@ fn rust_generic_api_validation_bounds_compile() {
         &entry,
         r#"generic_api :: package {
   export api Point :: struct {
-    name: Str
-    x: Int
+    name: Utf8
+    x: I64
   }
   export api Named<T> :: struct {
-    name: Str
+    name: Utf8
     value: T
   }
   export api id<T> :: (value: T) -> T { value }
-  export api keep :: (n: Named<Point>) -> Str { n.name }
+  export api keep :: (n: Named<Point>) -> Utf8 { n.name }
 }
 "#,
     )
@@ -567,7 +518,7 @@ fn native_targets_validate_generic_api_parameters() {
     let py = std::fs::read_to_string(out.join("py/gen/generic_api.py")).unwrap();
     assert!(py.contains("_lt.validate_any(value)"), "{py}");
     let go = std::fs::read_to_string(out.join("go/gen/generic_api/generic_api.go")).unwrap();
-    assert!(go.contains("lt.ValidateAny(value)"), "{go}");
+    assert!(go.contains("lt.Boundary(value, \"convert\")"), "{go}");
 }
 
 #[test]
@@ -580,17 +531,17 @@ fn rust_handle_and_fn_leaves_build_in_api_validation() {
   export api Opaque :: handle
   export api Both<T> :: struct { value: T }
 
-  export api res_handle :: (r: Result<Opaque, Str>) -> Int {
+  export api res_handle :: (r: Result<Opaque, Utf8>) -> I64 {
     match r {
       Ok(_) => 1
       Err(_) => 0
     }
   }
 
-  export api list_handle :: (xs: List<Opaque>) -> Int { list.len(xs) }
-  export api map_handle :: (m: Map<Str, Opaque>) -> Int { map.len(m) }
-  export api both_handle :: (b: Both<Opaque>) -> Int { 1 }
-  export api both_fn :: (b: Both<(Int) -> Int>) -> Int { 1 }
+  export api list_handle :: (xs: List<Opaque>) -> U64 { list.len(xs) }
+  export api map_handle :: (m: Map<Utf8, Opaque>) -> U64 { map.len(m) }
+  export api both_handle :: (b: Both<Opaque>) -> I64 { 1 }
+  export api both_fn :: (b: Both<(I64) -> I64>) -> I64 { 1 }
 }
 "#,
     )
@@ -652,11 +603,11 @@ func main() {
 	m := api.MapItems()
 	m["c"] = 3
 	if len(api.MapItems()) != 2 { panic("map binding isolation") }
-	inpMap := map[string]int64{"x": 1}
+	inpMap := map[lt.Utf8]int64{"x": 1}
 	outMap := api.MapEcho(inpMap)
 	outMap["x"] = 9
 	if inpMap["x"] != 1 { panic("map boundary isolation") }
-	if api.DescMap(map[string]int64{"a": 1, "b": 2}) != "Map(a: 1, b: 2)" { panic("map display") }
+	if api.DescMap(map[lt.Utf8]int64{"a": 1, "b": 2}) != "Map(a: 1, b: 2)" { panic("map display") }
 
 	s := api.SetItems()
 	s[int64(99)] = struct{}{}
@@ -678,7 +629,7 @@ func main() {
 	holder := api.HolderItems()
 	holder.Items[0] = 99
 	if api.HolderItems().Items[0] != 4 { panic("holder binding isolation") }
-	inpHolder := api.NewHolder([]int64{8}, map[string]int64{"y": 2})
+	inpHolder := api.NewHolder([]int64{8}, map[lt.Utf8]int64{"y": 2})
 	outHolder := api.HolderEcho(inpHolder)
 	outHolder.Items[0] = 9
 	if inpHolder.Items[0] != 8 { panic("holder boundary isolation") }

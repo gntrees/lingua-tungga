@@ -1012,22 +1012,6 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
                 "to_bytes_le",
                 "to_bytes_be",
             ]),
-            "str" => Some(&[
-                "len",
-                "trim",
-                "trim_indent",
-                "lower",
-                "upper",
-                "split",
-                "starts_with",
-                "ends_with",
-                "contains",
-                "replace",
-                "slice",
-                "chars",
-                "parse_int",
-                "parse_decimal",
-            ]),
             "bytes" => Some(&[
                 "empty",
                 "from_utf8",
@@ -1063,10 +1047,8 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
     for builtin_type in [
         "Bool",
-        "Int",
         "Decimal",
         "JsonNumber",
-        "Str",
         "Ascii",
         "Utf8",
         "Utf16",
@@ -1086,8 +1068,8 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
         items.push(item(builtin_type, 7, None));
     }
     for pseudo in [
-        "str", "utf8", "bytes", "list", "map", "dict", "set", "array", "option", "result",
-        "display", "json", "expect", "ord", "eq",
+        "utf8", "bytes", "list", "map", "dict", "set", "array", "option", "result", "display",
+        "json", "expect", "ord", "eq", "int", "decimal",
     ] {
         items.push(item(pseudo, 9, None));
     }

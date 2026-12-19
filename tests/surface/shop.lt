@@ -1,45 +1,45 @@
 shop :: package {
   api Book :: struct {
-    title: Str
-    pages: Int
+    title: Utf8
+    pages: I64
   }
 
   api Grid :: struct {
-    cells: Int[2]
+    cells: I64[2]
   }
 
   api Genre :: enum {
     Fiction
-    Reference(Int)
+    Reference(I64)
   }
 
   api Handler :: struct {
-    tag: Int
-    run: (Int, Int) -> Int
-    maybe: Option<(Int) -> Int>
+    tag: I64
+    run: (I64, I64) -> I64
+    maybe: Option<(I64) -> I64>
   }
 
-  api call_handler :: (h: Handler, x: Int) -> Int {
+  api call_handler :: (h: Handler, x: I64) -> I64 {
     h.run(h.tag, x)
   }
 
-  api make_handler :: (tag: Int, f: (Int, Int) -> Int) -> Handler {
+  api make_handler :: (tag: I64, f: (I64, I64) -> I64) -> Handler {
     Handler(tag: tag, run: f, maybe: None)
   }
 
-  twice :: (f: (Int) -> Int, x: Int) -> Int {
+  twice :: (f: (I64) -> I64, x: I64) -> I64 {
     f(f(x))
   }
 
-  api apply_twice :: (f: (Int) -> Int, x: Int) -> Int {
+  api apply_twice :: (f: (I64) -> I64, x: I64) -> I64 {
     twice(f, x)
   }
 
-  export api parse :: (s: Str) -> Option<Book> {
+  export api parse :: (s: Utf8) -> Option<Book> {
     None
   }
 
-  api first_cell :: (g: Grid) -> Option<Int> {
+  api first_cell :: (g: Grid) -> Option<I64> {
     g.cells[0]
   }
 
@@ -47,14 +47,14 @@ shop :: package {
     Genre.Fiction
   }
 
-  api genre_rank :: (g: Genre) -> Int {
+  api genre_rank :: (g: Genre) -> I64 {
     match g {
       Genre.Fiction => 0
       Genre.Reference(n) => n
     }
   }
 
-  export internal_helper :: () -> Int {
+  export internal_helper :: () -> I64 {
     1
   }
 }

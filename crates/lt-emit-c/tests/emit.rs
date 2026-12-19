@@ -35,10 +35,10 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 fn upper_snake_bindings_keep_uppercase_and_prefixes() {
     let src = r#"
 money :: package {
-  export MAX_AMOUNT: Int :: 1_000_000
-  LIMIT: Int :: 42
+  export MAX_AMOUNT: I64 :: 1_000_000
+  LIMIT: I64 :: 42
 
-  export read :: () -> Int {
+  export read :: () -> I64 {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
   }
 }
@@ -54,7 +54,7 @@ money :: package {
         "{generated}"
     );
     assert!(
-        generated.contains("if ((Lt_money_MAX_AMOUNT() == Lt_money_LIMIT()))"),
+        generated.contains("if (lt_fixed_i64_eq(Lt_money_MAX_AMOUNT(), Lt_money_LIMIT()))"),
         "{generated}"
     );
     assert!(!generated.contains("bind_MAX_AMOUNT"), "{generated}");
@@ -64,7 +64,7 @@ money :: package {
 app :: package {
   money :: import
 
-  export total :: () -> Int {
+  export total :: () -> I64 {
     money.MAX_AMOUNT
   }
 }
@@ -82,13 +82,13 @@ fn freed_keywords_are_escaped_as_fields_and_locals() {
     let src = r#"
 keywords :: package {
   S :: struct {
-    static: Int
-    self: Int
+    static: I64
+    self: I64
   }
 
-  static :: (x: Int) -> Int { x }
+  static :: (x: I64) -> I64 { x }
 
-  export run :: (static: Int, self: Int) -> Int {
+  export run :: (static: I64, self: I64) -> I64 {
     local_static :: if static == self { static } else { self }
     if S(static: local_static, self: self).static == local_static {
       S(static: local_static, self: self).static

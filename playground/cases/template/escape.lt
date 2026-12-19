@@ -1,5 +1,5 @@
 escape :: package {
-  export api literal :: () -> Str {
+  export api literal :: () -> Utf8 {
     `a \` b \${not} ${1}`
   }
 

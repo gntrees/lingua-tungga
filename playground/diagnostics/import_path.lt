@@ -2,6 +2,6 @@ import_path :: package {
   x { X } :: import x "./x"
 
   export A :: struct {
-    x: Int
+    x: I64
   }
 }

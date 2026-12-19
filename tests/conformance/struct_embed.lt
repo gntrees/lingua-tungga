@@ -1,23 +1,23 @@
 struct_embed :: package {
   export ColumnInfo :: struct {
-    name: Str
-    sql_type: Str
+    name: Utf8
+    sql_type: Utf8
   }
 
   export IntColumn :: struct {
-    name: Str
-    sql_type: Str
+    name: Utf8
+    sql_type: Utf8
   }
 
   export StrColumn :: struct {
-    name: Str
-    sql_type: Str
+    name: Utf8
+    sql_type: Utf8
   }
 
   export TableInfo :: struct {
-    name: Str
-    schema: Option<Str>
-    alias: Option<Str>
+    name: Utf8
+    schema: Option<Utf8>
+    alias: Option<Utf8>
     columns: List<ColumnInfo>
   }
 
@@ -29,7 +29,7 @@ struct_embed :: package {
   }
 
   export Select :: struct {
-    sql: Str
+    sql: Utf8
   }
 
   export select_all :: () -> Select {

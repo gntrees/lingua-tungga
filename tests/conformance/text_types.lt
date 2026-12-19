@@ -19,7 +19,7 @@ text_types :: package {
     a :: "abc".to_ascii()?
     b :: bytes.from_ascii(a)
     Some(
-      a.len() == 3 && a.get(0) == Some(97) && a.get(3) == None && a.chars().len() == 3 && a.to_utf8() == Some("abc") && a.to_bytes() == Some(bytes.from_ascii(a)) && b == bytes.from_utf8("abc") && "é".to_ascii() == None && "😀".to_ascii() == None && bytes.from_str("é").to_ascii() == None
+      a.len() == 3 && a.get(0) == Some(97) && a.get(3) == None && a.chars().len() == 3 && a.to_utf8() == Some("abc") && a.to_bytes() == Some(bytes.from_ascii(a)) && b == bytes.from_utf8("abc") && "é".to_ascii() == None && "😀".to_ascii() == None && bytes.from_utf8("é").to_ascii() == None
     )
   }
 
@@ -29,7 +29,7 @@ text_types :: package {
   }
 
   unpaired_surrogate_ok :: () -> Option<Bool> {
-    base: Bytes :: bytes.from_str("ab")
+    base: Bytes :: bytes.from_utf8("ab")
     raw: Bytes :: option.unwrap_or(base.put_u16_le(0, 55296), bytes.empty())
     units :: raw.to_utf16_le()?
     Some(
@@ -58,8 +58,8 @@ text_types :: package {
   bytes_roundtrip_ok :: () -> Bool {
     u: Utf8 :: "A\u{0}é"
     b: Bytes :: bytes.from_utf8(u)
-    lone: Bytes :: bytes.from_str("é").slice(0, 1)
-    bytes.len(b) == 4 && b.get(1) == Some(0) && bytes.to_utf8(b) == Some(u) && bytes.to_utf8(bytes.from_str("ok")) == Some("ok") && lone.to_utf8() == None && b.to_utf8() == Some(u) && u.to_bytes() == Some(b)
+    lone: Bytes :: bytes.from_utf8("é").slice(0, 1)
+    bytes.len(b) == 4 && b.get(1) == Some(0) && bytes.to_utf8(b) == Some(u) && bytes.to_utf8(bytes.from_utf8("ok")) == Some("ok") && lone.to_utf8() == None && b.to_utf8() == Some(u) && u.to_bytes() == Some(b)
   }
 
   unit_ops_ok :: () -> Option<Bool> {

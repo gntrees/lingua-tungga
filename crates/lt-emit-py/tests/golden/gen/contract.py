@@ -4,6 +4,9 @@ from __future__ import annotations
 from lt_runtime import Opt as Opt
 from lt_runtime import Some as some, None_ as none
 
+from lt_runtime import Res as Res
+from lt_runtime import Ok as ok, Err as err
+
 from lt_runtime import with_desc as with_desc
 
-__all__ = ["Opt", "some", "none", "with_desc"]
+__all__ = ["Opt", "some", "none", "Res", "ok", "err", "with_desc"]

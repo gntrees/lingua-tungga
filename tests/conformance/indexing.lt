@@ -1,13 +1,13 @@
 indexing :: package {
-  export first :: (xs: List<Int>) -> Option<Int> {
+  export first :: (xs: List<I64>) -> Option<I64> {
     xs[0]
   }
 
-  export by_key :: (prices: Dict<Int>, name: Str) -> Option<Int> {
+  export by_key :: (prices: Dict<I64>, name: Utf8) -> Option<I64> {
     prices[name]
   }
 
-  export lookup :: (table: Map<Str, Int>, key: Str) -> Option<Int> {
+  export lookup :: (table: Map<Utf8, I64>, key: Utf8) -> Option<I64> {
     table[key]
   }
 
@@ -17,11 +17,11 @@ indexing :: package {
   }
 
   indexing_a_dict_and_a_map_uses_their_key_types :: test {
-    prices: Dict<Int> :: ["apple": 3]
+    prices: Dict<I64> :: ["apple": 3]
     expect.eq(by_key(prices, "apple"), Some(3))
     expect.eq(by_key(prices, "pear"), None)
 
-    base: Map<Str, Int> :: map.empty()
+    base: Map<Utf8, I64> :: map.empty()
     table :: base.insert("a", 1)
     expect.eq(lookup(table, "a"), Some(1))
     expect.eq(lookup(table, "b"), None)

@@ -1,7 +1,7 @@
 import_dot :: package {
   . :: import from "./_helper"
 
-  export label :: () -> Str {
+  export label :: () -> Utf8 {
     "dot"
   }
 }

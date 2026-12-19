@@ -51,7 +51,7 @@ fn git_project(tag: &str) -> PathBuf {
     write(&dir.join("lt.toml"), "[dependencies]\n");
     write(
         &dir.join("util.lt"),
-        "util :: package {\n  export twice :: (x: Int) -> Int { x * 2 }\n}\n",
+        "util :: package {\n  export twice :: (x: I64) -> I64 { x * 2 }\n}\n",
     );
     std::process::Command::new("git")
         .args(["init", "--quiet"])
@@ -127,7 +127,7 @@ fn path_dependency_is_live_and_transitive() {
     );
     write(
         &app.join("app.lt"),
-        "app :: package {\n  export f :: () -> Int { 1 }\n}\n",
+        "app :: package {\n  export f :: () -> I64 { 1 }\n}\n",
     );
     write(
         &utils.join("lt.toml"),
@@ -135,12 +135,12 @@ fn path_dependency_is_live_and_transitive() {
     );
     write(
         &utils.join("util.lt"),
-        "util :: package {\n  export twice :: (x: Int) -> Int { x * 2 }\n}\n",
+        "util :: package {\n  export twice :: (x: I64) -> I64 { x * 2 }\n}\n",
     );
     write(&base.join("lt.toml"), "[dependencies]\n");
     write(
         &base.join("base.lt"),
-        "base :: package {\n  export one :: () -> Int { 1 }\n}\n",
+        "base :: package {\n  export one :: () -> I64 { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -178,7 +178,7 @@ fn git_dependency_pins_and_verifies() {
     );
     write(
         &root.join("app.lt"),
-        "app :: package {\n  export f :: () -> Int { 1 }\n}\n",
+        "app :: package {\n  export f :: () -> I64 { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -208,7 +208,7 @@ fn git_dependency_pins_and_verifies() {
         .join(&commit);
     write(
         &checkout.join("util.lt"),
-        "util :: package {\n  export twice :: (x: Int) -> Int { x * 3 }\n}\n",
+        "util :: package {\n  export twice :: (x: I64) -> I64 { x * 3 }\n}\n",
     );
     let mut tampered = open_manager(&root, Mode::Locked, &cache);
     let error = tampered.resolve(&root, "util").unwrap_err();
@@ -262,7 +262,7 @@ fn add_and_remove_rewrite_manifest_and_lock() {
     write(&dep.join("lt.toml"), "[dependencies]\n");
     write(
         &dep.join("dep.lt"),
-        "dep :: package {\n  export one :: () -> Int { 1 }\n}\n",
+        "dep :: package {\n  export one :: () -> I64 { 1 }\n}\n",
     );
 
     let cache = root.join("cache");
@@ -335,7 +335,7 @@ fn transitive_requirements_pick_the_highest_satisfying_all() {
     write(&common.join("lt.toml"), "[dependencies]\n");
     write(
         &common.join("common.lt"),
-        "common :: package {\n  export one :: () -> Int { 1 }\n}\n",
+        "common :: package {\n  export one :: () -> I64 { 1 }\n}\n",
     );
     std::process::Command::new("git")
         .args(["init", "--quiet"])

@@ -1,13 +1,13 @@
 option_predicates :: package {
-  export api present :: (value: Option<Int>) -> Bool {
+  export api present :: (value: Option<I64>) -> Bool {
     value.is_some()
   }
 
-  export api absent :: (value: Option<Int>) -> Bool {
+  export api absent :: (value: Option<I64>) -> Bool {
     value.is_none()
   }
 
-  export api doubled :: (value: Option<Int>) -> Option<Int> {
+  export api doubled :: (value: Option<I64>) -> Option<I64> {
     value.map((x) =>
       match x * 2 {
         Ok(double) => double
@@ -22,7 +22,7 @@ option_predicates :: package {
   }
 
   none_is_absent_and_not_present :: test {
-    empty: Option<Int> :: None
+    empty: Option<I64> :: None
     expect.false(present(empty))
     expect.true(absent(empty))
   }

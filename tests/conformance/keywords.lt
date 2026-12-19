@@ -1,29 +1,29 @@
 keywords :: package {
   export Range :: struct {
-    from: Int
-    to: Int
+    from: I64
+    to: I64
   }
 
-  export from :: (r: Range) -> Int {
+  export from :: (r: Range) -> I64 {
     r.from
   }
 
-  export widen :: (r: Range, delta: Int) -> Result<Range, NumError> {
+  export widen :: (r: Range, delta: I64) -> Result<Range, NumError> {
     from :: (r.from - delta)?
     to :: (r.to + delta)?
     Ok(Range(from: from, to: to))
   }
 
-  export label :: () -> Str {
+  export label :: () -> Utf8 {
     `<${range_label(1, 2)}>`
   }
 
-  range_label :: (from: Int, to: Int) -> Str {
+  range_label :: (from: I64, to: I64) -> Utf8 {
     `${from}..${to}`
   }
 
-  export shadow :: () -> Result<Int, NumError> {
-    from: Int :: 7
+  export shadow :: () -> Result<I64, NumError> {
+    from: I64 :: 7
     in :: (from + 1)?
     as :: (in * 2)?
     Ok(as)

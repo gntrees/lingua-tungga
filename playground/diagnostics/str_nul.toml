@@ -1,5 +1,5 @@
-title = "Str forbids U+0000"
+title = "Legacy Str type is removed"
 feature = "diagnostics/strict"
-why = "Str is UTF-8 text without NUL; the lexer rejects the escape so no target can carry an embedded NUL."
+why = "Str was removed in v5; Utf8 allows U+0000 and legacy type names are rejected."
 kind = "diagnostic"
-expect = "NUL (U+0000) is not allowed in a Str literal"
+expect = "unknown type `Str`"

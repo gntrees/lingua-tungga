@@ -74,6 +74,12 @@ void lt_validate_utf8(lt_utf8 value);
 void lt_validate_utf16(lt_utf16 value);
 void lt_validate_utf32(lt_utf32 value);
 
+/* Boundary conversion (convert mode). */
+lt_ascii lt_ascii_boundary(lt_ascii value);
+lt_utf8 lt_utf8_boundary(lt_utf8 value);
+lt_utf16 lt_utf16_boundary(lt_utf16 value);
+lt_utf32 lt_utf32_boundary(lt_utf32 value);
+
 /* Explicit text-to-text conversions. Each returns false on invalid input. */
 bool lt_ascii_to_ascii(lt_ascii value, lt_ascii *out);
 bool lt_utf8_to_utf8(lt_utf8 value, lt_utf8 *out);

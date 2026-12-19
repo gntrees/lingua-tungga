@@ -7,13 +7,13 @@ generic_fn :: package {
     items.get(0)
   }
 
-  export api same :: (value: Int) -> Int {
-    out: Int :: identity(value)
+  export api same :: (value: I64) -> I64 {
+    out: I64 :: identity(value)
     out
   }
 
-  export api first_of :: (a: Str, b: Str) -> Option<Str> {
-    out: Option<Str> :: first([a, b])
+  export api first_of :: (a: Utf8, b: Utf8) -> Option<Utf8> {
+    out: Option<Utf8> :: first([a, b])
     out
   }
 

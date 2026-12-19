@@ -1,5 +1,5 @@
 str_nul :: package {
-  export bad :: () -> Str {
+  export legacy :: () -> Str {
     "a\u{0}b"
   }
 }

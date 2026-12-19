@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal, overload
 
 from .option import None_, Opt, Some
 
@@ -225,6 +225,12 @@ def text_to_bytes_option(source: str, endian: str, value: Any) -> Opt[bytes]:
     return Some(text_to_bytes(source, endian, value))
 
 
+@overload
+def bytes_to_text(target: Literal["ascii", "utf8", "utf32"], endian: str, value: bytes) -> Opt[str]: ...
+
+@overload
+def bytes_to_text(target: Literal["utf16"], endian: str, value: bytes) -> Opt[Utf16]: ...
+
 def bytes_to_text(target: str, endian: str, value: bytes) -> Opt[Any]:
     if target == "ascii":
         if any(byte > 0x7F for byte in value):
@@ -371,4 +377,27 @@ __all__ = [
     "utf8_trim",
     "utf8_trim_indent",
     "utf8_upper",
+    "boundary_text",
 ]
+
+
+def boundary_text(kind: str, value: Any, mode: str) -> Any:
+    if mode == "trap":
+        validate_text(kind, value)
+        return value
+    if kind == "utf16":
+        if not isinstance(value, Utf16):
+            raise ValueError("expected Utf16")
+        return value
+    if not isinstance(value, str):
+        raise ValueError(f"expected {kind} str")
+    if kind == "ascii":
+        return "".join(ch if ord(ch) <= 0x7F else "?" for ch in value)
+    out: list[str] = []
+    for ch in value:
+        code = ord(ch)
+        if 0xD800 <= code <= 0xDFFF:
+            out.append("\ufffd")
+        else:
+            out.append(ch)
+    return "".join(out)

@@ -1,13 +1,13 @@
 arithmetic :: package {
-  export api add :: (first: Int, second: Int) -> Result<Int, NumError> {
+  export api add :: (first: I64, second: I64) -> Result<I64, NumError> {
     first + second
   }
 
-  export api total :: (first: Int, second: Int) -> Result<Int, NumError> {
+  export api total :: (first: I64, second: I64) -> Result<I64, NumError> {
     first + second * 2
   }
 
-  export api subtract :: (first: Int, second: Int) -> Result<Int, NumError> {
+  export api subtract :: (first: I64, second: I64) -> Result<I64, NumError> {
     first - second
   }
 
