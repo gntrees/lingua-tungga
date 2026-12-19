@@ -109,7 +109,7 @@ int lt_bytes_cmp(lt_bytes left, lt_bytes right) {
     return left.len < right.len ? -1 : 1;
 }
 
-lt_str lt_disp_bytes(lt_bytes value) {
+lt_utf8 lt_disp_bytes(lt_bytes value) {
     lt_buf buf = lt_buf_new();
     lt_buf_cstr(&buf, "Bytes(");
     for (size_t index = 0; index < value.len; index++) {
@@ -117,7 +117,7 @@ lt_str lt_disp_bytes(lt_bytes value) {
         lt_buf_i64(&buf, (int64_t)value.data[index]);
     }
     lt_buf_cstr(&buf, ")");
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 /* --- text <-> bytes conversions ---------------------------------------- */

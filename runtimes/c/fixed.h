@@ -20,7 +20,7 @@
     T lt_fixed_##NAME##_shr(T a, uint64_t count); \
     int lt_fixed_##NAME##_cmp(T a, T b); \
     bool lt_fixed_##NAME##_eq(T a, T b); \
-    lt_str lt_fixed_##NAME##_disp(T a);
+    lt_utf8 lt_fixed_##NAME##_disp(T a);
 
 LT_FIXED_DECL(i8, int8_t)
 LT_FIXED_DECL(i16, int16_t)

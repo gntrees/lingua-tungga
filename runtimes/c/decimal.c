@@ -1408,7 +1408,7 @@ bool lt_decimal_fx_parse(const uint8_t *data, size_t len, int scale, int bits,
     return true;
 }
 
-lt_str lt_decimal_fx_disp(lt_i128 coef, int scale) {
+lt_utf8 lt_decimal_fx_disp(lt_i128 coef, int scale) {
     lt_decimal d = fx_to_legacy(coef, (uint8_t)scale);
     char tmp[128];
     lt_buf buf = lt_buf_new();
@@ -1417,5 +1417,5 @@ lt_str lt_decimal_fx_disp(lt_i128 coef, int scale) {
     } else {
         lt_buf_cstr(&buf, "?");
     }
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }

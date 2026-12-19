@@ -179,13 +179,21 @@ lt_buf lt_buf_new(void) {
 }
 
 static void lt_buf_reserve(lt_buf *buf, size_t extra) {
-    if (extra > (size_t)PTRDIFF_MAX || buf->len > (size_t)PTRDIFF_MAX - extra - 1) {
+    const size_t limit = (size_t)PTRDIFF_MAX;
+    if (extra >= limit || buf->len >= limit - extra) {
         lt_panic("text buffer too large");
         return;
     }
-    if (buf->len + extra + 1 <= buf->cap) return;
+    size_t need = buf->len + extra + 1;
+    if (need <= buf->cap) return;
     size_t cap = buf->cap == 0 ? 64 : buf->cap;
-    while (cap < buf->len + extra + 1) cap *= 2;
+    while (cap < need) {
+        if (cap > limit / 2) {
+            cap = need;
+            break;
+        }
+        cap *= 2;
+    }
     char *data = (char *)lt_alloc(cap);
     if (buf->data != NULL) {
         memcpy(data, buf->data, buf->len);
@@ -261,25 +269,31 @@ lt_str lt_buf_finish(lt_buf *buf) {
 
 /* --- display ----------------------------------------------------------- */
 
-lt_str lt_disp_i64(int64_t value) {
+lt_utf8 lt_disp_i64(int64_t value) {
     char text[32];
     snprintf(text, sizeof(text), "%lld", (long long)value);
     size_t len = strlen(text);
     char *data = (char *)lt_alloc(len + 1);
     memcpy(data, text, len + 1);
-    return data;
+    lt_utf8 out = {(const uint8_t *)data, len};
+    return out;
 }
 
-lt_str lt_disp_bool(bool value) {
-    return lt_str_cstr(value ? "true" : "false");
+lt_utf8 lt_disp_bool(bool value) {
+    const char *text = value ? "true" : "false";
+    lt_utf8 out = {(const uint8_t *)text, value ? 4 : 5};
+    return out;
 }
 
-lt_str lt_disp_str(lt_str value) {
-    return value;
+lt_utf8 lt_disp_str(lt_str value) {
+    if (value == NULL) value = "";
+    lt_utf8 out = {(const uint8_t *)value, strlen(value)};
+    return out;
 }
 
-lt_str lt_disp_unit(void) {
-    return lt_str_cstr("()");
+lt_utf8 lt_disp_unit(void) {
+    lt_utf8 out = {(const uint8_t *)"()", 2};
+    return out;
 }
 
 void lt_print(lt_str text) {
@@ -616,17 +630,17 @@ bool lt_list_eq(lt_list a, lt_list b, size_t elem_size,
     return true;
 }
 
-lt_str lt_list_disp(lt_list *list, lt_str (*disp)(const void *)) {
+lt_utf8 lt_list_disp(lt_list *list, lt_utf8 (*disp)(const void *)) {
     lt_buf buf = lt_buf_new();
     lt_buf_cstr(&buf, "List(");
     if (list != NULL) {
         for (size_t i = 0; i < list->len; i++) {
             if (i != 0) lt_buf_cstr(&buf, ", ");
-            lt_buf_str(&buf, disp(list->data + i * list->elem_size));
+            lt_buf_utf8(&buf, disp(list->data + i * list->elem_size));
         }
     }
     lt_buf_cstr(&buf, ")");
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 /* --- immutable maps ---------------------------------------------------- */
@@ -773,18 +787,18 @@ bool lt_map_eq(lt_map *a, lt_map *b, bool (*value_eq)(const void *, const void *
     return true;
 }
 
-lt_str lt_map_disp(lt_map *map, lt_str (*key_disp)(const void *),
-                   lt_str (*value_disp)(const void *)) {
+lt_utf8 lt_map_disp(lt_map *map, lt_utf8 (*key_disp)(const void *),
+                    lt_utf8 (*value_disp)(const void *)) {
     lt_buf buf = lt_buf_new();
     lt_buf_cstr(&buf, "Map(");
     for (size_t i = 0; i < map->len; i++) {
         if (i != 0) lt_buf_cstr(&buf, ", ");
-        lt_buf_str(&buf, key_disp(map->keys + i * map->ksize));
+        lt_buf_utf8(&buf, key_disp(map->keys + i * map->ksize));
         lt_buf_cstr(&buf, ": ");
-        lt_buf_str(&buf, value_disp(map->vals + i * map->vsize));
+        lt_buf_utf8(&buf, value_disp(map->vals + i * map->vsize));
     }
     lt_buf_cstr(&buf, ")");
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 /* --- immutable dicts --------------------------------------------------- */
@@ -903,17 +917,17 @@ bool lt_dict_eq(lt_dict *a, lt_dict *b,
     return true;
 }
 
-lt_str lt_dict_disp(lt_dict *dict, lt_str (*value_disp)(const void *)) {
+lt_utf8 lt_dict_disp(lt_dict *dict, lt_utf8 (*value_disp)(const void *)) {
     lt_buf buf = lt_buf_new();
     lt_buf_cstr(&buf, "Dict(");
     for (size_t i = 0; i < dict->len; i++) {
         if (i != 0) lt_buf_cstr(&buf, ", ");
         lt_buf_utf8(&buf, dict->keys[i]);
         lt_buf_cstr(&buf, ": ");
-        lt_buf_str(&buf, value_disp(dict->vals + i * dict->vsize));
+        lt_buf_utf8(&buf, value_disp(dict->vals + i * dict->vsize));
     }
     lt_buf_cstr(&buf, ")");
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 /* --- immutable sets ---------------------------------------------------- */
@@ -1137,15 +1151,15 @@ bool lt_set_eq(lt_set *a, lt_set *b) {
     return true;
 }
 
-lt_str lt_set_disp(lt_set *set, lt_str (*elem_disp)(const void *)) {
+lt_utf8 lt_set_disp(lt_set *set, lt_utf8 (*elem_disp)(const void *)) {
     lt_buf buf = lt_buf_new();
     lt_buf_cstr(&buf, "Set(");
     for (size_t i = 0; i < set->len; i++) {
         if (i != 0) lt_buf_cstr(&buf, ", ");
-        lt_buf_str(&buf, elem_disp(set->data + i * set->elem_size));
+        lt_buf_utf8(&buf, elem_disp(set->data + i * set->elem_size));
     }
     lt_buf_cstr(&buf, ")");
-    return lt_buf_finish(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 /* --- string helpers ---------------------------------------------------- */
@@ -1472,7 +1486,7 @@ void lt_buf_utf8(lt_buf *buf, lt_utf8 value) {
     lt_text_buf_append(buf, value.data, value.len);
 }
 
-static lt_utf8 lt_text_buf_finish_utf8(lt_buf *buf) {
+lt_utf8 lt_buf_finish_utf8(lt_buf *buf) {
     lt_str text = lt_buf_finish(buf);
     lt_utf8 out = {(const uint8_t *)text, buf->len};
     return out;
@@ -1761,52 +1775,39 @@ int lt_utf32_cmp(lt_utf32 left, lt_utf32 right) {
     return left.len < right.len ? -1 : 1;
 }
 
-static lt_str lt_text_utf8_display(lt_utf8 value) {
-    char *text = (char *)lt_alloc(value.len + 1);
-    if (value.len > 0) memcpy(text, value.data, value.len);
-    text[value.len] = '\0';
-    return text;
+lt_utf8 lt_disp_ascii(lt_ascii value) {
+    lt_utf8 out = {value.data, value.len};
+    return out;
 }
 
-lt_str lt_disp_ascii(lt_ascii value) {
-    char *text = (char *)lt_alloc(value.len + 1);
-    if (value.len > 0) memcpy(text, value.data, value.len);
-    text[value.len] = '\0';
-    return text;
-}
-
-lt_str lt_disp_utf8(lt_utf8 value) {
-    return lt_text_utf8_display(value);
-}
-
-lt_str lt_disp_utf16(lt_utf16 value) {
-    lt_buf buf = lt_buf_new();
-    lt_buf_utf16(&buf, value);
-    return lt_buf_finish(&buf);
-}
-
-lt_str lt_disp_utf32(lt_utf32 value) {
-    lt_buf buf = lt_buf_new();
-    lt_buf_utf32(&buf, value);
-    return lt_buf_finish(&buf);
+lt_utf8 lt_disp_utf8(lt_utf8 value) {
+    return value;
 }
 
 lt_utf8 lt_disp_ascii_utf8(lt_ascii value) {
     lt_buf buf = lt_buf_new();
     lt_buf_ascii(&buf, value);
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
+}
+
+lt_utf8 lt_disp_utf16(lt_utf16 value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_utf16(&buf, value);
+    return lt_buf_finish_utf8(&buf);
 }
 
 lt_utf8 lt_disp_utf16_utf8(lt_utf16 value) {
+    return lt_disp_utf16(value);
+}
+
+lt_utf8 lt_disp_utf32(lt_utf32 value) {
     lt_buf buf = lt_buf_new();
-    lt_buf_utf16(&buf, value);
-    return lt_text_buf_finish_utf8(&buf);
+    lt_buf_utf32(&buf, value);
+    return lt_buf_finish_utf8(&buf);
 }
 
 lt_utf8 lt_disp_utf32_utf8(lt_utf32 value) {
-    lt_buf buf = lt_buf_new();
-    lt_buf_utf32(&buf, value);
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_disp_utf32(value);
 }
 
 static void lt_print_bytes_line(const char *data, size_t len) {
@@ -1872,7 +1873,7 @@ static lt_utf8 lt_text_utf8_from_points(const uint32_t *points, size_t count) {
     for (size_t index = 0; index < count; index++) {
         lt_buf_char(&buf, points[index]);
     }
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 static lt_utf16 lt_text_utf16_from_points(const uint32_t *points, size_t count) {
@@ -2007,7 +2008,7 @@ bool lt_utf16_to_utf8(lt_utf16 value, lt_utf8 *out) {
         }
         lt_buf_char(&buf, cp);
     }
-    lt_utf8 result = lt_text_buf_finish_utf8(&buf);
+    lt_utf8 result = lt_buf_finish_utf8(&buf);
     if (out != NULL) *out = result;
     return true;
 }
@@ -2118,7 +2119,7 @@ lt_utf8 lt_utf8_trim_indent(lt_utf8 value) {
             line_start = index + 1;
         }
     }
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 static lt_utf8 lt_text_utf8_case(lt_utf8 value, bool upper) {
@@ -2199,7 +2200,7 @@ lt_utf8 lt_utf8_replace(lt_utf8 value, lt_utf8 from, lt_utf8 to) {
             index++;
         }
     }
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 bool lt_utf8_parse_int(lt_utf8 value, int64_t *out) {
@@ -2248,7 +2249,7 @@ lt_utf8 lt_utf8_join(lt_list items, lt_utf8 separator) {
         const lt_utf8 *item = (const lt_utf8 *)lt_list_at(&items, index);
         if (item != NULL) lt_text_buf_append(&buf, item->data, item->len);
     }
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 char *utf8_to_cstr(lt_utf8 value) {
@@ -2351,7 +2352,7 @@ lt_utf8 lt_utf8_boundary(lt_utf8 value) {
             index += 1;
         }
     }
-    return lt_text_buf_finish_utf8(&buf);
+    return lt_buf_finish_utf8(&buf);
 }
 
 lt_utf16 lt_utf16_boundary(lt_utf16 value) { return value; }

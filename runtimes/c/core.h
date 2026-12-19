@@ -29,6 +29,28 @@ typedef struct {
 /* Str is a UTF-8, NUL-terminated `const char *`. */
 typedef const char *lt_str;
 
+/* Encoded text types are length-prefixed aggregates: U+0000 is data, not a
+ * terminator. */
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} lt_ascii;
+
+typedef struct {
+    const uint8_t *data;
+    size_t len;
+} lt_utf8;
+
+typedef struct {
+    const uint16_t *data;
+    size_t len;
+} lt_utf16;
+
+typedef struct {
+    const uint32_t *data;
+    size_t len;
+} lt_utf32;
+
 /* --- control ----------------------------------------------------------- */
 void lt_panic(const char *message);
 

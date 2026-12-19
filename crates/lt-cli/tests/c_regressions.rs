@@ -346,6 +346,16 @@ fn c_text_preserves_nul_in_templates_display_and_print() {
   export api display_utf16 :: (u: Utf16) -> Utf8 { display.to_string(u) }
   export api display_utf32 :: (p: Utf32) -> Utf8 { display.to_string(p) }
   export api method_ascii :: (a: Ascii) -> Utf8 { a.to_string() }
+  export Holder :: struct { value: Utf8 }
+  export api display_option :: (s: Utf8) -> Utf8 { display.to_string(Some(s)) }
+  export api display_list :: (s: Utf8) -> Utf8 { display.to_string([s]) }
+  export api display_struct :: (s: Utf8) -> Utf8 { display.to_string(Holder(value: s)) }
+  export api display_result :: (s: Utf8) -> Utf8 {
+    r: Result<Utf8, Utf8> :: Ok(s)
+    display.to_string(r)
+  }
+  export api template_option :: (s: Utf8) -> Utf8 { `${Some(s)}` }
+  export api template_list :: (s: Utf8) -> Utf8 { `${[s]}` }
 
   print_nul :: test {
     s: Utf8 :: "a\u{0}b"
@@ -364,6 +374,10 @@ fn c_text_preserves_nul_in_templates_display_and_print() {
 #include "lt_api.h"
 #include <assert.h>
 #include <string.h>
+
+static int utf8_is_lit(lt_utf8 value, const char *bytes, size_t len) {
+    return value.len == len && (len == 0 || memcmp(value.data, bytes, len) == 0);
+}
 
 static int utf8_is(lt_utf8 value, const uint8_t *bytes, size_t len) {
     return value.len == len && (len == 0 || memcmp(value.data, bytes, len) == 0);
@@ -389,6 +403,12 @@ int main(void) {
     assert(utf8_is(text_nul_display_utf16(u), ascii_bytes, 1));
     assert(utf8_is(text_nul_display_utf32(p), ascii_bytes, 1));
     assert(utf8_is(text_nul_method_ascii(a), ascii_bytes, 1));
+    assert(utf8_is_lit(text_nul_display_option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
+    assert(utf8_is_lit(text_nul_display_list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
+    assert(utf8_is_lit(text_nul_display_struct(s), "Holder(value: a\0b)", sizeof "Holder(value: a\0b)" - 1));
+    assert(utf8_is_lit(text_nul_display_result(s), "Ok(a\0b)", sizeof "Ok(a\0b)" - 1));
+    assert(utf8_is_lit(text_nul_template_option(s), "Some(a\0b)", sizeof "Some(a\0b)" - 1));
+    assert(utf8_is_lit(text_nul_template_list(s), "List(a\0b)", sizeof "List(a\0b)" - 1));
     return 0;
 }
 "#,

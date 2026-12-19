@@ -12,11 +12,12 @@ static uint64_t lt_fixed_abs64(int64_t value) {
     return (uint64_t)value;
 }
 
-static lt_str lt_fixed_copy_text(const char *text) {
+static lt_utf8 lt_fixed_copy_text(const char *text) {
     size_t len = strlen(text);
     char *data = (char *)lt_alloc(len + 1);
     memcpy(data, text, len + 1);
-    return data;
+    lt_utf8 out = {(const uint8_t *)data, len};
+    return out;
 }
 
 /* --- native signed widths ---------------------------------------------- */
@@ -118,7 +119,7 @@ static lt_str lt_fixed_copy_text(const char *text) {
         return (a < b) ? -1 : ((a > b) ? 1 : 0); \
     } \
     bool lt_fixed_##NAME##_eq(T a, T b) { return a == b; } \
-    lt_str lt_fixed_##NAME##_disp(T a) { \
+    lt_utf8 lt_fixed_##NAME##_disp(T a) { \
         char text[64]; \
         snprintf(text, sizeof(text), FORMAT, (long long)a); \
         return lt_fixed_copy_text(text); \
@@ -203,7 +204,7 @@ LT_DEFINE_SIGNED(i64, int64_t, INT64_MIN, INT64_MAX, "%lld")
         return (a < b) ? -1 : ((a > b) ? 1 : 0); \
     } \
     bool lt_fixed_##NAME##_eq(T a, T b) { return a == b; } \
-    lt_str lt_fixed_##NAME##_disp(T a) { \
+    lt_utf8 lt_fixed_##NAME##_disp(T a) { \
         char text[64]; \
         snprintf(text, sizeof(text), "%llu", (unsigned long long)a); \
         return lt_fixed_copy_text(text); \
@@ -589,7 +590,7 @@ static void lt_u128_to_decimal(lt_u128 value, char *out, size_t cap) {
     out[pos] = '\0';
 }
 
-lt_str lt_fixed_i128_disp(lt_i128 value) {
+lt_utf8 lt_fixed_i128_disp(lt_i128 value) {
     char text[64];
     if ((int64_t)value.hi < 0) {
         lt_u128 mag = lt_i128_magnitude(value);
@@ -689,7 +690,7 @@ lt_u128 lt_fixed_u128_shr(lt_u128 a, uint64_t count) {
 int lt_fixed_u128_cmp(lt_u128 a, lt_u128 b) { return lt_u128_cmp_raw(a, b); }
 bool lt_fixed_u128_eq(lt_u128 a, lt_u128 b) { return a.lo == b.lo && a.hi == b.hi; }
 
-lt_str lt_fixed_u128_disp(lt_u128 value) {
+lt_utf8 lt_fixed_u128_disp(lt_u128 value) {
     char text[64];
     lt_u128_to_decimal(value, text, sizeof(text));
     return lt_fixed_copy_text(text);

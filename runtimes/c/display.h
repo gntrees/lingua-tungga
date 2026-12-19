@@ -5,9 +5,9 @@
 #include "lt_core.h"
 
 /* --- display ----------------------------------------------------------- */
-lt_str lt_disp_i64(int64_t value);
-lt_str lt_disp_bool(bool value);
-lt_str lt_disp_str(lt_str value);
-lt_str lt_disp_unit(void);
+lt_utf8 lt_disp_i64(int64_t value);
+lt_utf8 lt_disp_bool(bool value);
+lt_utf8 lt_disp_str(lt_str value);
+lt_utf8 lt_disp_unit(void);
 
 #endif

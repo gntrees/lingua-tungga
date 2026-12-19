@@ -13,8 +13,8 @@
 #include "lt_set.h"
 #include "lt_expect.h"
 
-/* Length-aware printing: encoded text types print every byte, including
- * U+0000; legacy Str and generated display helpers keep the C string path. */
+/* Length-aware printing: encoded text types and generated display helpers
+ * print every byte, including U+0000; legacy Str uses the C string path. */
 #define lt_print(value) _Generic((value), \
     lt_ascii: lt_print_ascii, \
     lt_utf8: lt_print_utf8, \

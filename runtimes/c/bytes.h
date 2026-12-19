@@ -19,7 +19,7 @@ lt_bytes lt_bytes_slice(lt_bytes value, uint64_t start, uint64_t end);
 lt_bytes lt_bytes_concat(lt_bytes left, lt_bytes right);
 bool lt_bytes_eq(lt_bytes left, lt_bytes right);
 int lt_bytes_cmp(lt_bytes left, lt_bytes right);
-lt_str lt_disp_bytes(lt_bytes value);
+lt_utf8 lt_disp_bytes(lt_bytes value);
 
 
 bool lt_ascii_to_bytes(lt_ascii value, lt_bytes *out);

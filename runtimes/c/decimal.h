@@ -177,6 +177,6 @@ bool lt_decimal_fx_div_round(lt_i128 a, lt_i128 b, int s1, int s2, int to_scale,
                              int to_bits, lt_rounding mode, lt_i128 *out, lt_num_error *err);
 bool lt_decimal_fx_parse(const uint8_t *data, size_t len, int scale, int bits,
                          lt_i128 *out);
-lt_str lt_decimal_fx_disp(lt_i128 coef, int scale);
+lt_utf8 lt_decimal_fx_disp(lt_i128 coef, int scale);
 
 #endif

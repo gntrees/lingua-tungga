@@ -54,11 +54,12 @@ int lt_json_number_cmp(lt_json_number a, lt_json_number b) {
     return 0;
 }
 
-lt_str lt_json_number_disp(lt_json_number value) {
+lt_utf8 lt_json_number_disp(lt_json_number value) {
     char *text = (char *)lt_alloc(value.len + 1);
     if (value.len > 0) memcpy(text, value.data, value.len);
     text[value.len] = '\0';
-    return text;
+    lt_utf8 out = {(const uint8_t *)text, value.len};
+    return out;
 }
 
 void lt_validate_json_number(lt_json_number value) {

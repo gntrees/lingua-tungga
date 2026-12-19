@@ -6,28 +6,6 @@
 #include "lt_list.h"
 #include "lt_decimal.h"
 
-/* Encoded text types are length-prefixed aggregates: U+0000 is data, not a
- * terminator. */
-typedef struct {
-    const uint8_t *data;
-    size_t len;
-} lt_ascii;
-
-typedef struct {
-    const uint8_t *data;
-    size_t len;
-} lt_utf8;
-
-typedef struct {
-    const uint16_t *data;
-    size_t len;
-} lt_utf16;
-
-typedef struct {
-    const uint32_t *data;
-    size_t len;
-} lt_utf32;
-
 lt_ascii lt_ascii_lit(const uint8_t *ptr, size_t len);
 lt_utf8 lt_utf8_lit(const char *ptr, size_t bytes);
 lt_utf16 lt_utf16_lit(const uint16_t *ptr, size_t len);
@@ -64,14 +42,14 @@ bool lt_utf16_eq(lt_utf16 left, lt_utf16 right);
 int lt_utf16_cmp(lt_utf16 left, lt_utf16 right);
 bool lt_utf32_eq(lt_utf32 left, lt_utf32 right);
 int lt_utf32_cmp(lt_utf32 left, lt_utf32 right);
-lt_str lt_disp_ascii(lt_ascii value);
-lt_str lt_disp_utf8(lt_utf8 value);
+lt_utf8 lt_disp_ascii(lt_ascii value);
+lt_utf8 lt_disp_utf8(lt_utf8 value);
 void lt_buf_ascii(lt_buf *buf, lt_ascii value);
 void lt_buf_utf8(lt_buf *buf, lt_utf8 value);
 void lt_buf_utf16(lt_buf *buf, lt_utf16 value);
 void lt_buf_utf32(lt_buf *buf, lt_utf32 value);
-lt_str lt_disp_utf16(lt_utf16 value);
-lt_str lt_disp_utf32(lt_utf32 value);
+lt_utf8 lt_disp_utf16(lt_utf16 value);
+lt_utf8 lt_disp_utf32(lt_utf32 value);
 lt_utf8 lt_disp_ascii_utf8(lt_ascii value);
 lt_utf8 lt_disp_utf16_utf8(lt_utf16 value);
 lt_utf8 lt_disp_utf32_utf8(lt_utf32 value);

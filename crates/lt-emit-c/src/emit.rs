@@ -691,7 +691,7 @@ impl<'a> Ctx<'a> {
                     Ty::Str | Ty::Text(_) => prelude.push(format!("lt_print(({}));", frag.code)),
                     _ => {
                         let disp = self.meta_name(&ty, MetaKind::Disp);
-                        prelude.push(format!("lt_print({disp}({}));", frag.code));
+                        prelude.push(format!("lt_print_utf8({disp}({}));", frag.code));
                     }
                 }
                 Frag {
@@ -720,12 +720,8 @@ impl<'a> Ctx<'a> {
                 let disp = self.meta_name(ty, MetaKind::Disp);
                 let rendered = format!("{disp}({})", frag.code);
                 let code = match out {
-                    Ty::Text(TextType::Utf8) => format!("utf8_from_cstr({rendered})"),
-                    Ty::Text(kind) => {
-                        // Only Utf8/Str are valid display targets today.
-                        let _ = kind;
-                        rendered
-                    }
+                    Ty::Text(TextType::Utf8) => rendered,
+                    Ty::Str => format!("utf8_to_cstr({rendered})"),
                     _ => rendered,
                 };
                 Frag {
@@ -765,7 +761,7 @@ impl<'a> Ctx<'a> {
                             ));
                         } else {
                             let disp = self.meta_name(&inner_ty, MetaKind::Disp);
-                            prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
+                            prelude.push(format!("lt_buf_utf8(&{buffer}, {disp}({}));", frag.code));
                         }
                     }
                 }
@@ -2932,7 +2928,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_list {src} = {};", recv.code));
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 prelude.push(format!(
-                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_str(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_str(&{buffer}, {disp}(*e)); }}",
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_utf8(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_utf8(&{buffer}, {disp}(*e)); }}",
                     rendered[0]
                 ));
                 prelude.push(format!("lt_str {value} = lt_buf_finish(&{buffer});"));
