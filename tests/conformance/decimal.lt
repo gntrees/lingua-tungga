@@ -183,7 +183,8 @@ decimal_cases :: package {
     expect.eq(match_width(Err(NumError.Overflow)), 2.5)
     expect.eq(match_expected(Some(3)), 3.0)
     expect.eq(match_expected(None), 0.0)
-    typed: Decimal :: match Some(4) {
+    four: Int :: 4
+    typed: Decimal :: match Some(four) {
       Some(v) => v
       None => 0
     }

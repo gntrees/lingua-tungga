@@ -280,7 +280,7 @@ impl<'a> Ctx<'a> {
                 };
                 format!("{head} {{ {body} }}\n")
             }
-            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
+            Ty::Int | Ty::Fixed(_) | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => {
                 self.primitive_meta(ty, kind, ctype, name)
             }
             Ty::List(_) | Ty::Map(_, _) | Ty::Set(_) | Ty::Dict(_) => {
@@ -308,6 +308,15 @@ impl<'a> Ctx<'a> {
 
     fn primitive_meta(&mut self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
         let head = meta_signature(kind, ctype, name);
+        if let Ty::Fixed(kind_fixed) = ty {
+            let name = crate::c_fixed_name(*kind_fixed);
+            let body = match kind {
+                MetaKind::Eq => format!("return lt_fixed_{name}_eq(a, b);"),
+                MetaKind::Cmp => format!("return lt_fixed_{name}_cmp(a, b);"),
+                MetaKind::Disp => format!("return lt_fixed_{name}_disp(a);"),
+            };
+            return format!("{head} {{ {body} }}\n");
+        }
         let body = match (ty, kind) {
             (Ty::Int, MetaKind::Eq) => "return a == b;".to_string(),
             (Ty::Int, MetaKind::Cmp) => "return (a < b) ? -1 : ((a > b) ? 1 : 0);".to_string(),
@@ -937,6 +946,7 @@ impl<'a> Ctx<'a> {
         let ty = self.resolve(ty);
         match &ty {
             Ty::Int => "int64_t".to_string(),
+            Ty::Fixed(kind) => crate::c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "const char *".to_string(),

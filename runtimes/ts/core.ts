@@ -139,7 +139,7 @@ function sortedSetValues(value: Set<unknown>): unknown[] {
 }
 
 export function disp(value: unknown): string {
-  if (typeof value === "bigint") return value.toString();
+  if (typeof value === "bigint" || typeof value === "number") return value.toString();
   if (typeof value === "string") return value;
   if (typeof value === "boolean") return value ? "true" : "false";
   if (value === null || value === undefined) return "None";
@@ -246,6 +246,7 @@ export function cmp(a: unknown, b: unknown): number {
     }
   }
   if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
   if (typeof a === "string" && typeof b === "string") return strCmp(a, b);
   if (typeof a === "boolean" && typeof b === "boolean") return Number(a) - Number(b);
   if (Array.isArray(a) && Array.isArray(b)) return compareItems(a, b);
@@ -259,6 +260,7 @@ export function order(a: unknown, b: unknown): number {
   if (a instanceof Uint8Array && b instanceof Uint8Array) return bytesCmp(a, b);
   if (typeof a === "string" && typeof b === "string") return strCmp(a, b);
   if (typeof a === "bigint" && typeof b === "bigint") return a < b ? -1 : a > b ? 1 : 0;
+  if (typeof a === "number" && typeof b === "number") return a < b ? -1 : a > b ? 1 : 0;
   return 0;
 }
 

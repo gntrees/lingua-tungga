@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::types::substitute;
-use lt_hir::{ModuleId, Ty, TypeName};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty, TypeName};
 use lt_ir::*;
 
 pub const RUNTIME_CORE: &str = include_str!("../../../runtimes/rs/core.rs");
@@ -320,6 +320,26 @@ fn int_literal(value: i64) -> String {
     }
 }
 
+fn fixed_module(kind: FixedInt) -> String {
+    kind.name().to_lowercase()
+}
+
+fn fixed_literal(kind: FixedInt, bits: u128) -> String {
+    let suffix = fixed_module(kind);
+    if kind.signed() {
+        let value = kind.to_i128(bits);
+        if kind == FixedInt::I128 && value == i128::MIN {
+            "i128::MIN".to_string()
+        } else if kind == FixedInt::I64 && value == i64::MIN as i128 {
+            "i64::MIN".to_string()
+        } else {
+            format!("{value}{suffix}")
+        }
+    } else {
+        format!("{}{suffix}", bits & kind.mask())
+    }
+}
+
 impl<'a> Emitter<'a> {}
 
 /* --- emitter ----------------------------------------------------------- */
@@ -376,7 +396,7 @@ impl<'a> Emitter<'a> {
             "pub use str::{parse_i64, str_char_at, str_slice, str_split, str_trim_indent};\n",
         );
         out.push_str(
-            "pub use bytes::{bytes_concat, bytes_empty, bytes_from_str, bytes_get, bytes_len, bytes_slice, bytes_to_str};\n",
+            "pub use bytes::{bytes_concat, bytes_disp, bytes_empty, bytes_from_str, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice, bytes_to_str};\n",
         );
         out.push_str("}\n\n");
         for module in &self.program.modules {
@@ -451,7 +471,13 @@ impl<'a> Emitter<'a> {
     /// needed for non-Copy host values.
     fn is_copy_ty(&self, ty: &Ty) -> bool {
         match ty {
-            Ty::Int | Ty::Decimal | Ty::Bool | Ty::Unit | Ty::FnPtr(..) | Ty::Handle(_) => true,
+            Ty::Int
+            | Ty::Fixed(_)
+            | Ty::Decimal
+            | Ty::Bool
+            | Ty::Unit
+            | Ty::FnPtr(..)
+            | Ty::Handle(_) => true,
             Ty::Array(inner, _) | Ty::Option(inner) => self.is_copy_ty(inner),
             Ty::Result(ok, err) => self.is_copy_ty(ok) && self.is_copy_ty(err),
             _ => false,
@@ -529,6 +555,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Handle(_) => "*mut core::ffi::c_void".to_string(),
             Ty::Int => "i64".to_string(),
+            Ty::Fixed(kind) => kind.name().to_lowercase(),
             Ty::Decimal => "crate::lt::Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "String".to_string(),
@@ -718,10 +745,15 @@ impl<'a> Emitter<'a> {
                 if index > 0 {
                     out.push_str("            out.push_str(\", \");\n");
                 }
+                let field_expr = if matches!(f.ty, Ty::Bytes) {
+                    format!("crate::lt::bytes_disp(&self.{})", ident(&f.name))
+                } else {
+                    format!("self.{}.lt_disp()", ident(&f.name))
+                };
                 out.push_str(&format!(
-                    "            out.push_str({});\n            out.push_str(&self.{}.lt_disp());\n",
+                    "            out.push_str({});\n            out.push_str(&{});\n",
                     rust_string(&format!("{}: ", f.name)),
-                    ident(&f.name)
+                    field_expr
                 ));
             }
             out.push_str("            out.push(')');\n            out\n        }\n    }\n\n");
@@ -757,6 +789,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str | Ty::Decimal => true,
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1019,16 +1052,24 @@ impl<'a> Emitter<'a> {
                     .map(|i| format!("v{i}"))
                     .collect();
                 let placeholders = vec!["{}"; variant.payload.len()].join(", ");
+                let rendered_payloads = binds
+                    .iter()
+                    .zip(variant.payload.iter())
+                    .map(|(b, ty)| {
+                        if matches!(ty, Ty::Bytes) {
+                            format!("crate::lt::bytes_disp(&{b})")
+                        } else {
+                            format!("{b}.lt_disp()")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
                 out.push_str(&format!(
                     "                {name}::{}({}) => format!({}, {}),\n",
                     type_ident(&variant.name),
                     binds.join(", "),
                     rust_string(&format!("{name}.{}({placeholders})", variant.name)),
-                    binds
-                        .iter()
-                        .map(|b| format!("{b}.lt_disp()"))
-                        .collect::<Vec<_>>()
-                        .join(", ")
+                    rendered_payloads
                 ));
             }
         }
@@ -1098,7 +1139,9 @@ impl<'a> Emitter<'a> {
 
     fn cmp_expr(&self, ty: &Ty, left: &str, right: &str) -> String {
         match ty {
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes => format!("{left}.cmp(&{right})"),
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes => {
+                format!("{left}.cmp(&{right})")
+            }
             _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
         }
     }
@@ -1313,6 +1356,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
+            IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
@@ -1326,6 +1370,7 @@ impl<'a> Emitter<'a> {
     fn expr(&mut self, expr: &IrExpr) -> String {
         match expr {
             IrExpr::Int(value) => int_literal(*value),
+            IrExpr::FixedInt { ty, bits } => fixed_literal(*ty, *bits),
             IrExpr::Decimal(value) => {
                 let coef = if value.coef == i128::MIN {
                     "i128::MIN".to_string()
@@ -1411,11 +1456,11 @@ impl<'a> Emitter<'a> {
             } => self.new_variant(target, variant, args, ty),
             IrExpr::Field { base, name, .. } => {
                 let code = self.expr(base);
-                format!("{}.{}", self.paren(code), ident(name))
+                format!("{}.{}", self.paren(code.to_string()), ident(name))
             }
             IrExpr::Upcast { value, field, .. } => {
                 let code = self.expr(value);
-                format!("{}.{}", self.paren(code), ident(field))
+                format!("{}.{}", self.paren(code.to_string()), ident(field))
             }
             IrExpr::FnCall {
                 module,
@@ -1526,21 +1571,12 @@ impl<'a> Emitter<'a> {
                 // A value with a native `Display` prints with the language's own
                 // `println!`; only the types without one fall back to `lt_disp`.
                 let code = self.expr(value);
-                if self.expr_has_display(value) {
-                    format!("println!(\"{{}}\", {code})")
-                } else {
-                    format!("println!(\"{{}}\", {}.lt_disp())", self.paren(code))
-                }
+                let shown = self.display_code(&self.expr_ty(value), &code);
+                format!("println!(\"{{}}\", {shown})")
             }
             IrExpr::ToStr { value, .. } => {
                 let rendered = self.expr(value);
-                // `Display` renders the same text as `LtDisp`, so a value that
-                // has it uses the prelude's `to_string`.
-                if self.expr_has_display(value) {
-                    format!("{}.to_string()", self.paren(rendered))
-                } else {
-                    format!("{}.lt_disp()", self.paren(rendered))
-                }
+                self.display_code(&self.expr_ty(value), &rendered)
             }
             IrExpr::Template { parts, exprs } => {
                 let mut out = String::from("{ let mut __text = String::new(); ");
@@ -1550,17 +1586,8 @@ impl<'a> Emitter<'a> {
                     }
                     if let Some(inner) = exprs.get(index) {
                         let value = self.expr(inner);
-                        if self.expr_has_display(inner) {
-                            out.push_str(&format!(
-                                "__text.push_str(&{}.to_string()); ",
-                                self.paren(value)
-                            ));
-                        } else {
-                            out.push_str(&format!(
-                                "__text.push_str(&{}.lt_disp()); ",
-                                self.paren(value)
-                            ));
-                        }
+                        let shown = self.display_code(&self.expr_ty(inner), &value);
+                        out.push_str(&format!("__text.push_str(&{shown}); "));
                     }
                 }
                 out.push_str("__text }");
@@ -1767,13 +1794,14 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Whether a value has a native `Display`, so a usage example can print it
-    /// with `println!("{}", value)` instead of the runtime's `lt_disp`.
-    fn expr_has_display(&self, expr: &IrExpr) -> bool {
-        matches!(
-            self.expr_ty(expr),
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Named(..)
-        )
+    fn display_code(&self, ty: &Ty, code: &str) -> String {
+        match ty {
+            Ty::Bytes => format!("crate::lt::bytes_disp(&{})", self.paren(code.to_string())),
+            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Named(..) => {
+                format!("{}.to_string()", self.paren(code.to_string()))
+            }
+            _ => format!("{}.lt_disp()", self.paren(code.to_string())),
+        }
     }
 
     fn builtin(
@@ -1865,6 +1893,35 @@ impl<'a> Emitter<'a> {
             Builtin::IntDiv => format!("crate::lt::int_div({recv}, {})", arg(0)),
             Builtin::IntRem => format!("crate::lt::int_rem({recv}, {})", arg(0)),
             Builtin::IntNeg => format!("crate::lt::int_neg({recv})"),
+            Builtin::FixedAdd(k) => format!("crate::lt::int::{}::add({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedSub(k) => format!("crate::lt::int::{}::sub({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedMul(k) => format!("crate::lt::int::{}::mul({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedDiv(k) => format!("crate::lt::int::{}::div({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedRem(k) => format!("crate::lt::int::{}::rem({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedNeg(k) => format!("crate::lt::int::{}::neg({recv})", fixed_module(k)),
+            Builtin::FixedBitAnd(k) => format!("crate::lt::int::{}::bit_and({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitOr(k) => format!("crate::lt::int::{}::bit_or({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitXor(k) => format!("crate::lt::int::{}::bit_xor({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitNot(k) => format!("crate::lt::int::{}::bit_not({recv})", fixed_module(k)),
+            Builtin::FixedShl(k) => format!("crate::lt::int::{}::shl({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedShr(k) => format!("crate::lt::int::{}::shr({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedTo { to, .. } => format!("(({recv}) as {})", fixed_module(to)),
+            Builtin::FixedTryTo { to, .. } => format!("<{}>::try_from({recv}).ok()", fixed_module(to)),
+            Builtin::BytesGetEndian { bits, signed, little } => {
+                let target = fixed_int_for(bits, signed).map(fixed_module).unwrap_or_else(|| "u8".to_string());
+                format!(
+                    "crate::lt::bytes_get_endian::<{target}>(&({recv}), {}, {little})",
+                    arg(0)
+                )
+            }
+            Builtin::BytesPutEndian { bits, signed, little } => {
+                let target = fixed_int_for(bits, signed).map(fixed_module).unwrap_or_else(|| "u8".to_string());
+                format!(
+                    "crate::lt::bytes_put_endian::<{target}>(&({recv}), {}, {}, {little})",
+                    arg(0),
+                    arg(1)
+                )
+            }
             Builtin::DecimalFromInt => format!("crate::lt::decimal_from_int({recv})"),
             Builtin::DecimalToInt => format!("crate::lt::decimal_to_int({recv})"),
             Builtin::DecimalScale => format!("crate::lt::decimal_scale({recv})"),
@@ -2541,6 +2598,7 @@ fn walk_expr(
             IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
         },
         IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
@@ -2607,6 +2665,7 @@ fn is_void_expr(expr: &IrExpr) -> bool {
 fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
         IrExpr::Int(_) => Ty::Int,
+        IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::Decimal(_) => Ty::Decimal,
         IrExpr::Str(_) => Ty::Str,
         IrExpr::Bool(_) => Ty::Bool,

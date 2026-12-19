@@ -390,7 +390,7 @@ foo :: () -> Int { 1 }
 
 BAR: Int :: 2
 
-export MAX_AMOUNT :: 1
+export MAX_AMOUNT: Int :: 1
 
 export fns :: () -> Int { if foo() == BAR { BAR } else { MAX_AMOUNT } }
 
@@ -398,7 +398,7 @@ export params :: (_x: Int, x: Int) -> Int { if _x == x { _x } else { x } }
 
 export fields :: () -> Int {
   f :: F(_z: 1, z: 2)
-  _local :: 3
+  _local: Int :: 3
   if f._z == f.z { f._z } else { _local }
 }
 
@@ -519,7 +519,7 @@ fn upper_snake_bindings_keep_uppercase_and_references_agree() {
         &[
             (
                 "money.lt",
-                "money :: package {\n  export MAX_AMOUNT :: 1_000_000\n  LIMIT :: 42\n\n  export read :: () -> Int {\n    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }\n  }\n}\n",
+                "money :: package {\n  export MAX_AMOUNT: Int :: 1_000_000\n  LIMIT: Int :: 42\n\n  export read :: () -> Int {\n    if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }\n  }\n}\n",
             ),
             (
                 "app.lt",
@@ -554,7 +554,7 @@ keywords :: package {
   class :: (as: Int) -> Int { as }
 
   export run :: (as: Int, class: Int, self: Int) -> Int {
-    let :: 1
+    let: Int :: 1
     class :: if self == as { self } else { as }
     if S(as: as, class: class, self: class).self == let {
       S(as: as, class: class, self: class).self

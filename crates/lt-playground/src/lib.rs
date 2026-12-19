@@ -753,7 +753,11 @@ fn collect_block(block: &IrBlock, used: &mut BTreeSet<String>) {
 
 fn collect_expr(expr: &IrExpr, used: &mut BTreeSet<String>) {
     match expr {
-        IrExpr::Int(_) | IrExpr::Decimal(_) | IrExpr::Str(_) | IrExpr::Bool(_) => {}
+        IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
+        | IrExpr::Decimal(_)
+        | IrExpr::Str(_)
+        | IrExpr::Bool(_) => {}
         IrExpr::List { items, .. } => {
             for item in items {
                 collect_expr(item, used);
@@ -911,6 +915,7 @@ fn private_usage_expr(module: &lt_ir::IrModule, expr: &IrExpr) -> Option<String>
 
     match expr {
         IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)

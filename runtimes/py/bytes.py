@@ -40,12 +40,36 @@ def bytes_concat(left: bytes, right: bytes) -> bytes:
     return left + right
 
 
+def bytes_get_int(
+    value: bytes, offset: int, bits: int, signed: bool, little: bool
+) -> Opt[int]:
+    width = bits // 8
+    if offset < 0 or offset + width > len(value):
+        return None_()
+    chunk = value[offset : offset + width]
+    return Some(int.from_bytes(chunk, "little" if little else "big", signed=signed))
+
+
+def bytes_put_int(
+    value: bytes, offset: int, item: int, bits: int, signed: bool, little: bool
+) -> Opt[bytes]:
+    del signed
+    width = bits // 8
+    if offset < 0 or offset + width > len(value):
+        return None_()
+    raw = (item & ((1 << bits) - 1)).to_bytes(width, "little" if little else "big", signed=False)
+    out = value[:offset] + raw + value[offset + width :]
+    return Some(out)
+
+
 __all__ = [
     'bytes_concat',
     'bytes_empty',
     'bytes_from_str',
     'bytes_get',
+    'bytes_get_int',
     'bytes_len',
+    'bytes_put_int',
     'bytes_slice',
     'bytes_to_str',
 ]

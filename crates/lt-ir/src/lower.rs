@@ -3,8 +3,9 @@
 use std::collections::{HashMap, HashSet};
 
 use lt_hir::{
-    builtin_enum, parse_decimal_literal, parse_signed_decimal_literal, types::substitute,
-    BindingInfo, EnumInfo, FnInfo, ModuleId, Program, StructInfo, Ty, TypeName, TypeTable,
+    builtin_enum, fixed_int_for, parse_decimal_literal, parse_signed_decimal_literal,
+    types::substitute, BindingInfo, EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo, Ty,
+    TypeName, TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -326,6 +327,9 @@ fn lower_binop(op: AstBinOp) -> BinOp {
         AstBinOp::Ge => BinOp::Ge,
         AstBinOp::And => BinOp::And,
         AstBinOp::Or => BinOp::Or,
+        AstBinOp::BitAnd | AstBinOp::BitOr | AstBinOp::BitXor | AstBinOp::Shl | AstBinOp::Shr => {
+            BinOp::And
+        }
     }
 }
 
@@ -1167,6 +1171,11 @@ impl<'a> Lowerer<'a> {
             (ListLen, _) => Vec::new(),
             (BytesGet, _) => one(Ty::Int),
             (BytesSlice, _) => vec![Some(Ty::Int), Some(Ty::Int)],
+            (BytesGetEndian { .. }, _) => one(Ty::Fixed(FixedInt::U64)),
+            (BytesPutEndian { bits, signed, .. }, _) => vec![
+                Some(Ty::Fixed(FixedInt::U64)),
+                fixed_int_for(bits, signed).map(Ty::Fixed),
+            ],
             (BytesConcat, _) => one(Ty::Bytes),
             (ListGet, _) => one(Ty::Int),
             (ArrayGet, _) => one(Ty::Int),
@@ -1784,13 +1793,25 @@ impl<'a> Lowerer<'a> {
 
     fn expr(&mut self, expr: &ast::Expr) -> IrExpr {
         match expr {
-            ast::Expr::Int { raw, span } => match raw.replace('_', "").parse::<i64>() {
-                Ok(value) => IrExpr::Int(value),
-                Err(_) => {
-                    self.diag(*span, "integer literal does not fit in `Int` (i64)");
-                    IrExpr::Int(0)
+            ast::Expr::Int { raw, span } => {
+                if let Ty::Fixed(kind) = self.ty_of(expr) {
+                    match kind.parse_literal(raw, false) {
+                        Ok(bits) => IrExpr::FixedInt { ty: kind, bits },
+                        Err(message) => {
+                            self.diag(*span, message);
+                            IrExpr::FixedInt { ty: kind, bits: 0 }
+                        }
+                    }
+                } else {
+                    match raw.replace('_', "").parse::<i64>() {
+                        Ok(value) => IrExpr::Int(value),
+                        Err(_) => {
+                            self.diag(*span, "integer literal does not fit in `Int` (i64)");
+                            IrExpr::Int(0)
+                        }
+                    }
                 }
-            },
+            }
             ast::Expr::Decimal { raw, span } => match parse_decimal_literal(raw) {
                 Ok(value) => IrExpr::Decimal(value),
                 Err(message) => {
@@ -2090,11 +2111,17 @@ impl<'a> Lowerer<'a> {
             ast::Expr::Match {
                 scrutinee, arms, ..
             } => self.match_expr(scrutinee, arms, expr),
-            ast::Expr::Binary { op, lhs, rhs, .. } => {
+            ast::Expr::Binary {
+                op,
+                lhs,
+                rhs,
+                span: _,
+            } => {
                 let ty = self.ty_of(expr);
                 let result_base = match &ty {
                     Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
                     Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
+                    Ty::Result(ok, _) if matches!(**ok, Ty::Fixed(_)) => Some((**ok).clone()),
                     _ => None,
                 };
                 let arithmetic = matches!(
@@ -2102,18 +2129,22 @@ impl<'a> Lowerer<'a> {
                     AstBinOp::Add | AstBinOp::Sub | AstBinOp::Mul | AstBinOp::Div | AstBinOp::Rem
                 );
                 if let (Some(base), true) = (result_base, arithmetic) {
-                    let is_decimal = base == Ty::Decimal;
-                    let kind = match (op, is_decimal) {
-                        (AstBinOp::Add, true) => Builtin::DecimalAdd,
-                        (AstBinOp::Sub, true) => Builtin::DecimalSub,
-                        (AstBinOp::Mul, true) => Builtin::DecimalMul,
-                        (AstBinOp::Div, true) => Builtin::DecimalDiv,
-                        (AstBinOp::Rem, true) => Builtin::DecimalRem,
-                        (AstBinOp::Add, false) => Builtin::IntAdd,
-                        (AstBinOp::Sub, false) => Builtin::IntSub,
-                        (AstBinOp::Mul, false) => Builtin::IntMul,
-                        (AstBinOp::Div, false) => Builtin::IntDiv,
-                        (AstBinOp::Rem, false) => Builtin::IntRem,
+                    let kind = match (op, &base) {
+                        (AstBinOp::Add, Ty::Decimal) => Builtin::DecimalAdd,
+                        (AstBinOp::Sub, Ty::Decimal) => Builtin::DecimalSub,
+                        (AstBinOp::Mul, Ty::Decimal) => Builtin::DecimalMul,
+                        (AstBinOp::Div, Ty::Decimal) => Builtin::DecimalDiv,
+                        (AstBinOp::Rem, Ty::Decimal) => Builtin::DecimalRem,
+                        (AstBinOp::Add, Ty::Int) => Builtin::IntAdd,
+                        (AstBinOp::Sub, Ty::Int) => Builtin::IntSub,
+                        (AstBinOp::Mul, Ty::Int) => Builtin::IntMul,
+                        (AstBinOp::Div, Ty::Int) => Builtin::IntDiv,
+                        (AstBinOp::Rem, Ty::Int) => Builtin::IntRem,
+                        (AstBinOp::Add, Ty::Fixed(k)) => Builtin::FixedAdd(*k),
+                        (AstBinOp::Sub, Ty::Fixed(k)) => Builtin::FixedSub(*k),
+                        (AstBinOp::Mul, Ty::Fixed(k)) => Builtin::FixedMul(*k),
+                        (AstBinOp::Div, Ty::Fixed(k)) => Builtin::FixedDiv(*k),
+                        (AstBinOp::Rem, Ty::Fixed(k)) => Builtin::FixedRem(*k),
                         _ => unreachable!(),
                     };
                     let lhs_ty = self.ty_of(lhs);
@@ -2122,6 +2153,26 @@ impl<'a> Lowerer<'a> {
                     let rhs_ir = self.expr(rhs);
                     let operands = vec![(lhs_ir, lhs_ty), (rhs_ir, rhs_ty)];
                     return self.numeric_result_builtin(kind, &operands, &[], ty, &base);
+                }
+                if let Ty::Fixed(kind) = ty.clone() {
+                    let receiver = self.expr(lhs);
+                    let lhs_ty = self.ty_of(lhs);
+                    let arg = self.expr(rhs);
+                    let builtin_kind = match op {
+                        AstBinOp::BitAnd => Builtin::FixedBitAnd(kind),
+                        AstBinOp::BitOr => Builtin::FixedBitOr(kind),
+                        AstBinOp::BitXor => Builtin::FixedBitXor(kind),
+                        AstBinOp::Shl => Builtin::FixedShl(kind),
+                        AstBinOp::Shr => Builtin::FixedShr(kind),
+                        _ => Builtin::FixedAdd(kind),
+                    };
+                    return IrExpr::Builtin {
+                        kind: builtin_kind,
+                        receiver: Box::new(receiver),
+                        recv_ty: lhs_ty,
+                        args: vec![arg],
+                        ty,
+                    };
                 }
                 let lhs_ty = self.ty_of(lhs);
                 let rhs_ty = self.ty_of(rhs);
@@ -2151,6 +2202,15 @@ impl<'a> Lowerer<'a> {
                 if matches!(op, AstUnOp::Neg) {
                     match value.as_ref() {
                         ast::Expr::Int { raw, span } => {
+                            if let Ty::Fixed(kind) = ty.clone() {
+                                return match kind.parse_literal(raw, true) {
+                                    Ok(bits) => IrExpr::FixedInt { ty: kind, bits },
+                                    Err(message) => {
+                                        self.diag(*span, message);
+                                        IrExpr::FixedInt { ty: kind, bits: 0 }
+                                    }
+                                };
+                            }
                             let clean = raw.replace('_', "");
                             let value = if clean == "9223372036854775808" {
                                 i64::MIN
@@ -2187,15 +2247,17 @@ impl<'a> Lowerer<'a> {
                     let neg_base = match &ty {
                         Ty::Result(ok, _) if matches!(**ok, Ty::Decimal) => Some(Ty::Decimal),
                         Ty::Result(ok, _) if matches!(**ok, Ty::Int) => Some(Ty::Int),
+                        Ty::Result(ok, _) if matches!(**ok, Ty::Fixed(_)) => Some((**ok).clone()),
                         _ => None,
                     };
                     if let Some(base) = neg_base {
                         let value_ty = self.ty_of(value);
                         let value_ir = self.expr(value);
-                        let kind = if base == Ty::Decimal {
-                            Builtin::DecimalNeg
-                        } else {
-                            Builtin::IntNeg
+                        let kind = match &base {
+                            Ty::Decimal => Builtin::DecimalNeg,
+                            Ty::Int => Builtin::IntNeg,
+                            Ty::Fixed(k) => Builtin::FixedNeg(*k),
+                            _ => unreachable!(),
                         };
                         return self.numeric_result_builtin(
                             kind,
@@ -2206,10 +2268,22 @@ impl<'a> Lowerer<'a> {
                         );
                     }
                 }
+                if let (AstUnOp::BitNot, Ty::Fixed(kind)) = (op, &ty) {
+                    let value_ty = self.ty_of(value);
+                    let value_ir = self.expr(value);
+                    return IrExpr::Builtin {
+                        kind: Builtin::FixedBitNot(*kind),
+                        receiver: Box::new(value_ir),
+                        recv_ty: value_ty,
+                        args: Vec::new(),
+                        ty,
+                    };
+                }
                 IrExpr::Un {
                     op: match op {
                         AstUnOp::Not => UnOp::Not,
                         AstUnOp::Neg => UnOp::Neg,
+                        AstUnOp::BitNot => UnOp::Not,
                     },
                     value: Box::new(self.expr(value)),
                     ty,

@@ -35,8 +35,8 @@ fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
 fn upper_snake_bindings_keep_uppercase() {
     let src = r#"
 money :: package {
-  export MAX_AMOUNT :: 1_000_000
-  LIMIT :: 42
+  export MAX_AMOUNT: Int :: 1_000_000
+  LIMIT: Int :: 42
 
   export read :: () -> Int {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }

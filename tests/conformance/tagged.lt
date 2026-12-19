@@ -19,7 +19,7 @@ tagged :: package {
   }
 
   keeps_parts_and_typed_values_apart :: test {
-    id :: 7
+    id: Int :: 7
     name :: "bo"
     query :: compose`SELECT * FROM t WHERE id = ${SqlArg.I(id)} AND name = ${SqlArg.S(name)}`
     expect.eq(query.text, "SELECT * FROM t WHERE id = | AND name = |::i7|sbo")

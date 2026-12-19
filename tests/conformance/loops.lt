@@ -1,6 +1,6 @@
 loops :: package {
   export sum :: (xs: List<Int>) -> Result<Int, NumError> {
-    total := 0
+    total: Int := 0
     for x in xs {
       total = (total + x)?
     }
@@ -9,7 +9,7 @@ loops :: package {
 
   export count_down :: (start: Int) -> Result<Int, NumError> {
     left := start
-    steps := 0
+    steps: Int := 0
     while left > 0 {
       left = (left - 1)?
       steps = (steps + 1)?

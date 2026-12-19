@@ -23,7 +23,7 @@ keywords :: package {
   }
 
   export shadow :: () -> Result<Int, NumError> {
-    from :: 7
+    from: Int :: 7
     in :: (from + 1)?
     as :: (in * 2)?
     Ok(as)

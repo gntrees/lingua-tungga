@@ -457,10 +457,10 @@ fn error_unexpected_character() {
 }
 
 #[test]
-fn error_single_ampersand() {
-    let (_, errors) = tokenize("a & b");
-    assert_eq!(errors.len(), 1, "{errors:#?}");
-    assert!(errors[0].message.contains("expected `&&`"));
+fn single_ampersand_is_bitwise_and() {
+    let (tokens, errors) = tokenize("a & b");
+    assert!(errors.is_empty(), "{errors:#?}");
+    assert!(tokens.iter().any(|token| token.kind == TokenKind::Amp));
 }
 
 #[test]

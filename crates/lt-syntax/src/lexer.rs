@@ -321,6 +321,9 @@ impl<'a> Lexer<'a> {
                 if self.peek_at(1) == Some('=') {
                     self.bump_n(2);
                     self.emit(TokenKind::LtEq, mark)
+                } else if self.peek_at(1) == Some('<') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::Shl, mark)
                 } else {
                     self.bump();
                     self.emit(TokenKind::Lt, mark)
@@ -330,6 +333,9 @@ impl<'a> Lexer<'a> {
                 if self.peek_at(1) == Some('=') {
                     self.bump_n(2);
                     self.emit(TokenKind::GtEq, mark)
+                } else if self.peek_at(1) == Some('>') {
+                    self.bump_n(2);
+                    self.emit(TokenKind::Shr, mark)
                 } else {
                     self.bump();
                     self.emit(TokenKind::Gt, mark)
@@ -341,9 +347,16 @@ impl<'a> Lexer<'a> {
                     self.emit(TokenKind::AmpAmp, mark)
                 } else {
                     self.bump();
-                    self.error_at(mark, "expected `&&`, found `&`");
-                    self.lex_normal()
+                    self.emit(TokenKind::Amp, mark)
                 }
+            }
+            '^' => {
+                self.bump();
+                self.emit(TokenKind::Caret, mark)
+            }
+            '~' => {
+                self.bump();
+                self.emit(TokenKind::Tilde, mark)
             }
             '|' => {
                 if self.peek_at(1) == Some('|') {

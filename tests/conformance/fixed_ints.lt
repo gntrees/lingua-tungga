@@ -1,0 +1,147 @@
+fixed_ints :: package {
+  uint_ranges_and_checked_arithmetic :: test {
+    a: U8 :: 250
+    expect.eq(a + 10, Err(NumError.Overflow))
+    expect.eq(a + 5, Ok(255))
+    b: U8 :: 5
+    expect.eq(b - 10, Err(NumError.Overflow))
+    expect.eq(b - 3, Ok(2))
+    expect.eq(a + 0, Ok(250))
+    expect.eq(a * 2, Err(NumError.Overflow))
+    expect.eq(b * 3, Ok(15))
+    expect.eq(b / 2, Ok(2))
+    expect.eq(b / 0, Err(NumError.DivisionByZero))
+    expect.eq(b % 2, Ok(1))
+    expect.eq(b % 0, Err(NumError.DivisionByZero))
+    expect.eq((-b), Err(NumError.Overflow))
+    z: U8 :: 0
+    expect.eq((-z), Ok(0))
+
+    i: I8 :: -120
+    expect.eq(i - 10, Err(NumError.Overflow))
+    expect.eq(i + 10, Ok(-110))
+    expect.eq(i * 2, Err(NumError.Overflow))
+    expect.eq(i / -1, Ok(120))
+    expect.eq(i % -1, Ok(0))
+    min: I8 :: -128
+    expect.eq(min / -1, Err(NumError.Overflow))
+    expect.eq(min % -1, Ok(0))
+    expect.eq((-min), Err(NumError.Overflow))
+    expect.eq(-7 / 2, Ok(-3))
+    expect.eq(-7 % 2, Ok(-1))
+    expect.eq(7 / 2, Ok(3))
+  }
+
+  wide_arithmetic :: test {
+    u: U64 :: 18446744073709551615
+    expect.eq(u + 1, Err(NumError.Overflow))
+    expect.eq(u - 1, Ok(18446744073709551614))
+    expect.eq(u / 2, Ok(9223372036854775807))
+    i: I64 :: -9223372036854775808
+    expect.eq(i / -1, Err(NumError.Overflow))
+    expect.eq(i % -1, Ok(0))
+    expect.eq((-i), Err(NumError.Overflow))
+    u128: U128 :: 340282366920938463463374607431768211455
+    expect.eq(u128 + 1, Err(NumError.Overflow))
+    expect.eq(u128 / 2, Ok(170141183460469231731687303715884105727))
+    expect.eq(u128 % 10, Ok(5))
+    i128: I128 :: -170141183460469231731687303715884105728
+    expect.eq(i128 / -1, Err(NumError.Overflow))
+    expect.eq(i128 % -1, Ok(0))
+    expect.eq((-i128), Err(NumError.Overflow))
+    expect.eq(i128 + 1, Ok(-170141183460469231731687303715884105727))
+    max_i128: I128 :: 170141183460469231731687303715884105727
+    expect.eq(max_i128 + 1, Err(NumError.Overflow))
+  }
+
+  bitwise_and_shifts :: test {
+    a: U8 :: 240
+    b: U8 :: 15
+    expect.eq(a & b, 0)
+    expect.eq(a | b, 255)
+    expect.eq(a ^ b, 255)
+    expect.eq(~a, 15)
+    expect.eq(a << 4, 0)
+    expect.eq(a >> 4, 15)
+    expect.eq(b << 4, 240)
+    expect.eq(b << 20, 240)
+    expect.eq(a >> 12, 15)
+    s: I8 :: -16
+    expect.eq(s >> 2, -4)
+    expect.eq(s >> 9, -8)
+    expect.eq(s << 1, -32)
+    expect.eq(~s, 15)
+    u: U128 :: 340282366920938463463374607431768211455
+    expect.eq(u & 255, 255)
+    expect.eq(u ^ 255, 340282366920938463463374607431768211200)
+    expect.eq(u >> 120, 255)
+    expect.eq(~u, 0)
+    one: U128 :: 1
+    expect.eq(one << 127, 170141183460469231731687303715884105728)
+    neg: I128 :: -16
+    expect.eq(neg >> 2, -4)
+    expect.eq(neg >> 130, -4)
+  }
+
+  conversions :: test {
+    a: U8 :: 250
+    i8: I8 :: a.to_I8()
+    expect.eq(i8, -6)
+    u16: U16 :: i8.to_U16()
+    expect.eq(u16, 65530)
+    u128: U128 :: a.to_U128()
+    expect.eq(u128, 250)
+    expect.eq(a.try_to_I8(), None)
+    expect.eq(a.try_to_U16(), Some(250))
+    expect.eq(i8.try_to_U8(), None)
+    expect.eq(i8.try_to_I16(), Some(-6))
+    big: I128 :: -1
+    expect.eq(big.to_U128(), 340282366920938463463374607431768211455)
+    expect.eq(big.try_to_I16(), Some(-1))
+    expect.eq(big.try_to_U16(), None)
+    big_u: U128 :: 340282366920938463463374607431768211455
+    expect.eq(big_u.to_I8(), -1)
+    expect.eq(big_u.try_to_I128(), None)
+    expect.eq(big_u.try_to_U128(), Some(340282366920938463463374607431768211455))
+    max_i: I64 :: 9223372036854775807
+    expect.eq(max_i.try_to_I32(), None)
+    expect.eq(max_i.try_to_I64(), Some(9223372036854775807))
+  }
+
+  bytes_endian_helpers :: test {
+    raw: Bytes :: bytes.from_str("0123456789abcdef")
+    stored_u16: Bytes :: option.unwrap_or(raw.put_u16_le(0, 4660), bytes.empty())
+    expect.eq(stored_u16.get_u16_le(0), Some(4660))
+    expect.eq(stored_u16.get_u16_be(0), Some(13330))
+    stored_i16: Bytes :: option.unwrap_or(raw.put_i16_be(2, -2), bytes.empty())
+    expect.eq(stored_i16.get_i16_be(2), Some(-2))
+    expect.eq(stored_i16.get_u16_be(2), Some(65534))
+    stored_u32: Bytes :: option.unwrap_or(raw.put_u32_le(4, 305419896), bytes.empty())
+    expect.eq(stored_u32.get_u32_le(4), Some(305419896))
+    expect.eq(stored_u32.get_u32_be(4), Some(2018915346))
+    stored_i32: Bytes :: option.unwrap_or(raw.put_i32_le(4, -2), bytes.empty())
+    expect.eq(stored_i32.get_i32_le(4), Some(-2))
+    stored_u64: Bytes :: option.unwrap_or(raw.put_u64_le(8, 81985529216486895), bytes.empty())
+    expect.eq(stored_u64.get_u64_le(8), Some(81985529216486895))
+    stored_i64: Bytes :: option.unwrap_or(raw.put_i64_be(8, -2), bytes.empty())
+    expect.eq(stored_i64.get_i64_be(8), Some(-2))
+    expect.eq(raw.put_u64_le(10, 1), None)
+    long: Bytes :: bytes.from_str("0123456789abcdef")
+    stored_u128: Bytes :: option.unwrap_or(long.put_u128_le(0, 340282366920938463463374607431768211455), bytes.empty())
+    expect.eq(stored_u128.get_u128_le(0), Some(340282366920938463463374607431768211455))
+    stored_i128: Bytes :: option.unwrap_or(long.put_i128_be(0, -2), bytes.empty())
+    expect.eq(stored_i128.get_i128_be(0), Some(-2))
+    expect.eq(long.get_u8(0), Some(48))
+    stored_u8: Bytes :: option.unwrap_or(long.put_u8_be(0, 255), bytes.empty())
+    expect.eq(stored_u8.get_u8(0), Some(255))
+    expect.eq(long.get_u128_le(1), None)
+  }
+
+  default_literal_type :: test {
+    x :: 42
+    expect.eq(x, 42)
+    y: I64 :: x
+    expect.eq(y, 42)
+    expect.eq(display.to_string(y), "42")
+  }
+}

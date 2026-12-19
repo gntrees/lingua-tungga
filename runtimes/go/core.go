@@ -226,8 +226,26 @@ func Disp(value any) string {
 			return "true"
 		}
 		return "false"
+	case int8:
+		return strconv.FormatInt(int64(v), 10)
+	case int16:
+		return strconv.FormatInt(int64(v), 10)
+	case int32:
+		return strconv.FormatInt(int64(v), 10)
 	case int64:
 		return strconv.FormatInt(v, 10)
+	case int:
+		return strconv.FormatInt(int64(v), 10)
+	case uint8:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint16:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint32:
+		return strconv.FormatUint(uint64(v), 10)
+	case uint64:
+		return strconv.FormatUint(v, 10)
+	case uint:
+		return strconv.FormatUint(uint64(v), 10)
 	case string:
 		return v
 	}
@@ -363,8 +381,36 @@ func Cmp(a, b any) int {
 		}
 	}
 	switch left := a.(type) {
+	case int8:
+		if right, ok := b.(int8); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case int16:
+		if right, ok := b.(int16); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case int32:
+		if right, ok := b.(int32); ok {
+			return compareOrdered(left < right, left > right)
+		}
 	case int64:
 		if right, ok := b.(int64); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint8:
+		if right, ok := b.(uint8); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint16:
+		if right, ok := b.(uint16); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint32:
+		if right, ok := b.(uint32); ok {
+			return compareOrdered(left < right, left > right)
+		}
+	case uint64:
+		if right, ok := b.(uint64); ok {
 			return compareOrdered(left < right, left > right)
 		}
 	case string:

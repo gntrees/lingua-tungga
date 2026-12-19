@@ -4,7 +4,7 @@
 //! its final type; resolution decisions (which struct, which function, which
 //! enum variant) are already made, so an emitter only has to render.
 
-use lt_hir::{DecimalLit, ModuleId, Ty, TypeName};
+use lt_hir::{fixed_int_for, parse_endian_helper, DecimalLit, FixedInt, ModuleId, Ty, TypeName};
 
 #[derive(Debug, Clone)]
 pub struct IrProgram {
@@ -155,6 +155,11 @@ pub enum UnOp {
 #[derive(Debug, Clone)]
 pub enum IrExpr {
     Int(i64),
+    /// A fixed-width integer literal as its width-bit two's-complement pattern.
+    FixedInt {
+        ty: FixedInt,
+        bits: u128,
+    },
     Decimal(DecimalLit),
     Str(String),
     Bool(bool),
@@ -420,6 +425,36 @@ pub enum Builtin {
     DecimalSubRound,
     DecimalMulRound,
     DecimalDivRound,
+    FixedAdd(FixedInt),
+    FixedSub(FixedInt),
+    FixedMul(FixedInt),
+    FixedDiv(FixedInt),
+    FixedRem(FixedInt),
+    FixedNeg(FixedInt),
+    FixedBitAnd(FixedInt),
+    FixedBitOr(FixedInt),
+    FixedBitXor(FixedInt),
+    FixedBitNot(FixedInt),
+    FixedShl(FixedInt),
+    FixedShr(FixedInt),
+    FixedTo {
+        from: FixedInt,
+        to: FixedInt,
+    },
+    FixedTryTo {
+        from: FixedInt,
+        to: FixedInt,
+    },
+    BytesGetEndian {
+        bits: u16,
+        signed: bool,
+        little: bool,
+    },
+    BytesPutEndian {
+        bits: u16,
+        signed: bool,
+        little: bool,
+    },
     BytesFromStr,
     BytesToStr,
     BytesLen,
@@ -487,6 +522,37 @@ pub enum Builtin {
 impl Builtin {
     pub fn from_method(receiver: &Ty, method: &str) -> Option<Builtin> {
         use Builtin::*;
+        if let Ty::Fixed(from) = receiver {
+            if let Some(rest) = method.strip_prefix("try_to_") {
+                if let Some(to) = FixedInt::from_name(rest) {
+                    return Some(FixedTryTo { from: *from, to });
+                }
+            }
+            if let Some(rest) = method.strip_prefix("to_") {
+                if let Some(to) = FixedInt::from_name(rest) {
+                    return Some(FixedTo { from: *from, to });
+                }
+            }
+        }
+        if matches!(receiver, Ty::Bytes) {
+            if let Some((is_get, bits, signed, little)) = parse_endian_helper(method) {
+                if fixed_int_for(bits, signed).is_some() {
+                    return Some(if is_get {
+                        BytesGetEndian {
+                            bits,
+                            signed,
+                            little,
+                        }
+                    } else {
+                        BytesPutEndian {
+                            bits,
+                            signed,
+                            little,
+                        }
+                    });
+                }
+            }
+        }
         Some(match (receiver, method) {
             (Ty::Str, "len") => StrLen,
             (Ty::Str, "trim") => StrTrim,

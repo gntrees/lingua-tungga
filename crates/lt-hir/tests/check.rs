@@ -202,7 +202,7 @@ fn value_names_are_snake_case() {
 #[test]
 fn package_binding_names_are_upper_snake_case() {
     let body = r#"
-MAX_AMOUNT :: 1_000_000
+MAX_AMOUNT: Int :: 1_000_000
 
 export read :: () -> Int {
   MAX_AMOUNT
@@ -805,7 +805,7 @@ fn import_aliases_follow_the_bound_declaration_kind() {
             "money.lt",
             pkg(
                 "money",
-                "export Price :: struct {\n  amount: Int\n}\n\nexport format :: (p: Price) -> Str {\n  \"x\"\n}\n\nexport MAX_AMOUNT :: 10",
+                "export Price :: struct {\n  amount: Int\n}\n\nexport format :: (p: Price) -> Str {\n  \"x\"\n}\n\nexport MAX_AMOUNT: Int :: 10",
             ),
         ),
         (
@@ -934,7 +934,7 @@ fn package_level_bindings_are_inferred() {
     let body = r#"
 LIMIT :: 10
 
-export at_limit :: (n: Int) -> Bool {
+export at_limit :: (n: I64) -> Bool {
   n >= LIMIT
 }
 "#;
@@ -1677,9 +1677,9 @@ export get :: () -> Result<Int, NumError> {
   TOTAL
 }
 
-TOTAL :: A + B
-A :: 1
-B :: 2
+TOTAL: Result<Int, NumError> :: A + B
+A: Int :: 1
+B: Int :: 2
 "#;
     assert_ok(&one("order", body), "order.lt");
 }
@@ -1717,8 +1717,8 @@ export read :: () -> Int {
   TOTAL
 }
 
-TOTAL :: result.unwrap_or(BASE + 1, 0)
-BASE :: 10
+TOTAL: Int :: result.unwrap_or(BASE + 1, 0)
+BASE: Int :: 10
 "#;
     let files = one("order", body);
     let mut loader = MapLoader::new();
@@ -1743,7 +1743,7 @@ export Point :: struct {
   y: Int
 }
 
-X :: 10
+X: Int :: 10
 P :: Point(x: 1, y: 2)
 TOTAL :: match P {
   Point { x: y } => result.unwrap_or(X + y, 0)
@@ -2475,7 +2475,8 @@ export Point :: struct { x: Int }
 export run :: (xs: List<Int>, m: Map<Str, Int>, d: Dict<Int>, s: Str, p: Point) -> Str {
   a: Int[2] :: [1, 2]
   ys :: list.map(xs, (x) => result.unwrap_or(x + 1, 0))
-  z :: list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), 0, (acc, x) => result.unwrap_or(acc + x, 0))
+  zero: Int :: 0
+  z :: list.fold(list.push(ys, array.get(a, 0).unwrap_or(0)), zero, (acc, x) => result.unwrap_or(acc + x, 0))
   v1 :: str.len(s)
   v2 :: str.slice(s, 0, 1)
   v3 :: option.unwrap_or(map.get(m, "k"), 0)
@@ -2994,4 +2995,62 @@ export nested :: (c: Bool, d: Bool) -> Decimal {
         "dec_pos_min.lt",
         "does not fit in a signed 128-bit coefficient",
     );
+}
+
+#[test]
+fn fixed_integer_literals_default_to_i64_and_contextually_type() {
+    let body = r#"
+export defaulted :: () -> I64 {
+  x :: 42
+  x
+}
+
+export narrow :: () -> U8 { 255 }
+export signed_min :: () -> I8 { -128 }
+export wide :: () -> U128 { 340282366920938463463374607431768211455 }
+"#;
+    assert_ok(&one("fixed_literals", body), "fixed_literals.lt");
+}
+
+#[test]
+fn fixed_integer_literals_outside_the_target_range_are_rejected() {
+    let too_big = one(
+        "fixed_range",
+        "export f :: () -> U8 { 256 }\nexport g :: () -> I8 { 128 }",
+    );
+    assert_has(&too_big, "fixed_range.lt", "does not fit in `U8`");
+    assert_has(&too_big, "fixed_range.lt", "does not fit in `I8`");
+
+    let negative_unsigned = one("fixed_neg", "export f :: () -> U8 { -1 }");
+    assert_has(
+        &negative_unsigned,
+        "fixed_neg.lt",
+        "negative integer literal does not fit in `U8`",
+    );
+}
+
+#[test]
+fn fixed_integer_operations_require_matching_widths_and_u64_shifts() {
+    let mixed = one(
+        "fixed_mixed",
+        "export f :: (a: U8, b: U16) -> Result<U8, NumError> { a + b }",
+    );
+    assert_has(&mixed, "fixed_mixed.lt", "same fixed-width type");
+
+    let bad_shift = one(
+        "fixed_shift",
+        "export f :: (a: U8, s: U32) -> U8 { a << s }",
+    );
+    assert_has(&bad_shift, "fixed_shift.lt", "expected `U64`");
+}
+
+#[test]
+fn fixed_integer_receiver_conversions_typecheck() {
+    let body = r#"
+export wrap :: (x: I8) -> U16 { x.to_U16() }
+export checked :: (x: I8) -> Option<U16> { x.try_to_U16() }
+export endian :: (b: Bytes) -> Option<I64> { b.get_i64_be(0) }
+export put :: (b: Bytes, v: U32) -> Option<Bytes> { b.put_u32_le(0, v) }
+"#;
+    assert_ok(&one("fixed_conv", body), "fixed_conv.lt");
 }

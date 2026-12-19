@@ -8,6 +8,17 @@ pub trait LtValidate {
 }
 
 impl LtValidate for i64 {}
+macro_rules! fixed_core {
+    ($($ty:ty),*) => {
+        $(
+            impl LtValidate for $ty {}
+            impl LtDisp for $ty {
+                fn lt_disp(&self) -> String { self.to_string() }
+            }
+        )*
+    };
+}
+fixed_core!(u8, u16, u32, u64, u128, i8, i16, i32, i128);
 impl LtValidate for bool {}
 impl LtValidate for () {}
 impl LtValidate for *mut core::ffi::c_void {}

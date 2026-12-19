@@ -5,7 +5,7 @@ audit_2026_12_rust_closures :: package {
   // assignment inside a `Box<dyn Fn>` closure, which does not compile.
 
   export snapshot_write :: () -> List<Int> {
-    total := 1
+    total: Int := 1
     inc :: () => {
       total = result.unwrap_or(total + 1, total)
       total
@@ -15,7 +15,7 @@ audit_2026_12_rust_closures :: package {
   }
 
   export snapshot_write_nested :: () -> List<Int> {
-    total := 1
+    total: Int := 1
     outer :: () => {
       inner :: () => {
         total = result.unwrap_or(total + 1, total)

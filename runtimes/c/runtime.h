@@ -3,6 +3,7 @@
 #define LT_RUNTIME_H
 
 #include "lt_core.h"
+#include "lt_fixed.h"
 #include "lt_int.h"
 #include "lt_list.h"
 #include "lt_str.h"

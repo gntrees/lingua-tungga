@@ -3,7 +3,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lt_hir::types::substitute;
-use lt_hir::{ModuleId, Ty, TypeName};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty, TypeName};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -835,12 +835,18 @@ impl<'a> Emitter<'a> {
     fn has_stringer(&self, ty: &Ty) -> bool {
         matches!(
             ty,
-            Ty::Int | Ty::Bool | Ty::Str | Ty::Named(..) | Ty::Option(_) | Ty::Result(_, _)
+            Ty::Int
+                | Ty::Fixed(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::Named(..)
+                | Ty::Option(_)
+                | Ty::Result(_, _)
         )
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
     }
 
     fn ty_contains_handle(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
@@ -953,6 +959,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
@@ -1134,6 +1141,7 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "int64".to_string(),
+            Ty::Fixed(kind) => go_fixed_type(*kind),
             Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "string".to_string(),
@@ -1214,6 +1222,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
@@ -1535,6 +1544,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str | Ty::Decimal => true,
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1598,6 +1608,7 @@ impl<'a> Emitter<'a> {
             Ty::Str => lines.push(format!("{pad}lt.ValidateStr({expr})")),
             Ty::Decimal => lines.push(format!("{pad}lt.ValidateDecimal({expr})")),
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -2372,6 +2383,10 @@ impl<'a> Emitter<'a> {
                 // inside generic constructors such as `lt.Some(1)`.
                 code: format!("int64({value})"),
             },
+            IrExpr::FixedInt { ty, bits } => Frag {
+                prelude: Vec::new(),
+                code: go_fixed_literal(*ty, *bits),
+            },
             IrExpr::Decimal(value) => {
                 let bits = value.coef as u128;
                 let lo = bits as u64;
@@ -2912,16 +2927,16 @@ impl<'a> Emitter<'a> {
                     BinOp::Rem => format!("({} % {})", left.code, right.code),
                     // A scalar compares natively; a record still needs the
                     // structural `lt.Eq`.
-                    BinOp::Eq if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+                    BinOp::Eq if go_scalar_eq(&operand_ty) => {
                         format!("({} == {})", left.code, right.code)
                     }
-                    BinOp::Ne if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+                    BinOp::Ne if go_scalar_eq(&operand_ty) => {
                         format!("({} != {})", left.code, right.code)
                     }
                     BinOp::Eq => format!("lt.Eq({}, {})", left.code, right.code),
                     BinOp::Ne => format!("!lt.Eq({}, {})", left.code, right.code),
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
-                        if matches!(operand_ty, Some(Ty::Int | Ty::Bool | Ty::Str)) =>
+                        if go_scalar_order(&operand_ty) =>
                     {
                         let symbol = match op {
                             BinOp::Lt => "<",
@@ -2929,7 +2944,11 @@ impl<'a> Emitter<'a> {
                             BinOp::Gt => ">",
                             _ => ">=",
                         };
-                        format!("({} {symbol} {})", left.code, right.code)
+                        format!(
+                            "({left} {symbol} {right})",
+                            left = left.code,
+                            right = right.code
+                        )
                     }
                     BinOp::Lt => format!("(lt.Cmp({}, {}) < 0)", left.code, right.code),
                     BinOp::Le => format!("(lt.Cmp({}, {}) <= 0)", left.code, right.code),
@@ -3099,6 +3118,69 @@ impl<'a> Emitter<'a> {
         };
 
         match kind {
+            Builtin::FixedAdd(k) => go_fixed_arith("Add", k, recv, &args.join(", ")),
+            Builtin::FixedSub(k) => go_fixed_arith("Sub", k, recv, &args.join(", ")),
+            Builtin::FixedMul(k) => go_fixed_arith("Mul", k, recv, &args.join(", ")),
+            Builtin::FixedDiv(k) => go_fixed_arith("Div", k, recv, &args.join(", ")),
+            Builtin::FixedRem(k) => go_fixed_arith("Rem", k, recv, &args.join(", ")),
+            Builtin::FixedNeg(k) => go_fixed_neg(k, recv),
+            Builtin::FixedBitAnd(k) => go_fixed_bit("And", k, recv, &args.join(", ")),
+            Builtin::FixedBitOr(k) => go_fixed_bit("Or", k, recv, &args.join(", ")),
+            Builtin::FixedBitXor(k) => go_fixed_bit("Xor", k, recv, &args.join(", ")),
+            Builtin::FixedBitNot(k) => go_fixed_bit_not(k, recv),
+            Builtin::FixedShl(k) => go_fixed_shift("Shl", k, recv, &args.join(", ")),
+            Builtin::FixedShr(k) => go_fixed_shift("Shr", k, recv, &args.join(", ")),
+            Builtin::FixedTo { from, to } => go_fixed_to(recv, from, to),
+            Builtin::FixedTryTo { from, to } => go_fixed_try_to(recv, from, to),
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => {
+                let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+                let offset = args.first().cloned().unwrap_or_default();
+                if target.bits() <= 64 {
+                    let kind = if signed {
+                        "BytesGetSigned"
+                    } else {
+                        "BytesGetUnsigned"
+                    };
+                    format!(
+                        "lt.{kind}[{}]({recv}, uint64({offset}), {}, {little})",
+                        go_fixed_type(target),
+                        bits
+                    )
+                } else if signed {
+                    format!("lt.BytesGetI128({recv}, uint64({offset}), {little})")
+                } else {
+                    format!("lt.BytesGetU128({recv}, uint64({offset}), {little})")
+                }
+            }
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => {
+                let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+                let offset = args.first().cloned().unwrap_or_default();
+                let value = args.get(1).cloned().unwrap_or_default();
+                if target.bits() <= 64 {
+                    let kind = if signed {
+                        "BytesPutSigned"
+                    } else {
+                        "BytesPutUnsigned"
+                    };
+                    format!(
+                        "lt.{kind}[{}]({recv}, uint64({offset}), {value}, {}, {little})",
+                        go_fixed_type(target),
+                        bits
+                    )
+                } else if signed {
+                    format!("lt.BytesPutI128({recv}, uint64({offset}), {value}, {little})")
+                } else {
+                    format!("lt.BytesPutU128({recv}, uint64({offset}), {value}, {little})")
+                }
+            }
             Builtin::BytesFromStr => format!("lt.BytesFromStr({recv})"),
             Builtin::BytesToStr => format!("lt.BytesToStr({recv})"),
             Builtin::BytesLen => format!("lt.BytesLen({recv})"),
@@ -3568,6 +3650,7 @@ fn expr_reads_name(expr: &IrExpr, name: &str) -> bool {
             }
         }
         IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_)
@@ -3594,7 +3677,14 @@ fn unresolved_ty(ty: &Ty) -> bool {
             params.iter().any(unresolved_ty) || unresolved_ty(ret)
         }
         Ty::Named(_, args) => args.iter().any(unresolved_ty),
-        Ty::Handle(_) | Ty::Int | Ty::Decimal | Ty::Bool | Ty::Str | Ty::Bytes | Ty::Unit => false,
+        Ty::Handle(_)
+        | Ty::Int
+        | Ty::Fixed(_)
+        | Ty::Decimal
+        | Ty::Bool
+        | Ty::Str
+        | Ty::Bytes
+        | Ty::Unit => false,
     }
 }
 
@@ -3702,4 +3792,175 @@ fn program_prelude(program: &IrProgram) -> ModuleId {
         .find(|module| module.name == "value")
         .map(|module| module.id)
         .unwrap_or(0)
+}
+
+fn go_fixed_type(kind: FixedInt) -> String {
+    match kind {
+        FixedInt::U8 => "uint8",
+        FixedInt::U16 => "uint16",
+        FixedInt::U32 => "uint32",
+        FixedInt::U64 => "uint64",
+        FixedInt::I8 => "int8",
+        FixedInt::I16 => "int16",
+        FixedInt::I32 => "int32",
+        FixedInt::I64 => "int64",
+        FixedInt::I128 => "lt.I128",
+        FixedInt::U128 => "lt.U128",
+    }
+    .to_string()
+}
+
+fn go_fixed_literal(kind: FixedInt, bits: u128) -> String {
+    match kind {
+        FixedInt::I128 => {
+            let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+            let hi = ((bits >> 64) & 0xffff_ffff_ffff_ffff) as u64;
+            format!("lt.I128FromBits(0x{hi:016x}, 0x{lo:016x})")
+        }
+        FixedInt::U128 => {
+            let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+            let hi = ((bits >> 64) & 0xffff_ffff_ffff_ffff) as u64;
+            format!("lt.U128FromBits(0x{hi:016x}, 0x{lo:016x})")
+        }
+        _ => {
+            let ty = go_fixed_type(kind);
+            if kind.signed() {
+                format!("{ty}({})", kind.to_i128(bits))
+            } else {
+                format!("{ty}({})", bits & kind.mask())
+            }
+        }
+    }
+}
+
+fn go_fixed_arith(op: &str, kind: FixedInt, recv: &str, arg: &str) -> String {
+    if kind.bits() <= 64 {
+        let sign = if kind.signed() { "Signed" } else { "Unsigned" };
+        format!("lt.Fixed{op}{sign}({recv}, {arg}, {})", kind.bits())
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}{op}({recv}, {arg})")
+    }
+}
+
+fn go_fixed_neg(kind: FixedInt, recv: &str) -> String {
+    if kind.bits() <= 64 {
+        let sign = if kind.signed() { "Signed" } else { "Unsigned" };
+        format!("lt.FixedNeg{sign}({recv}, {})", kind.bits())
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}Neg({recv})")
+    }
+}
+
+fn go_fixed_bit(op: &str, kind: FixedInt, recv: &str, arg: &str) -> String {
+    if kind.bits() <= 64 {
+        let symbol = match op {
+            "And" => "&",
+            "Or" => "|",
+            _ => "^",
+        };
+        format!("(({recv}) {symbol} ({arg}))")
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}Bit{op}({recv}, {arg})")
+    }
+}
+
+fn go_fixed_bit_not(kind: FixedInt, recv: &str) -> String {
+    if kind.bits() <= 64 {
+        format!("(^{recv})")
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}BitNot({recv})")
+    }
+}
+
+fn go_fixed_shift(op: &str, kind: FixedInt, recv: &str, arg: &str) -> String {
+    if kind.bits() <= 64 {
+        let symbol = if op == "Shl" { "<<" } else { ">>" };
+        format!("(({recv}) {symbol} (uint64({arg}) % {}))", kind.bits())
+    } else {
+        let prefix = if kind.signed() { "I128" } else { "U128" };
+        format!("lt.{prefix}{op}({recv}, uint64({arg}))")
+    }
+}
+
+fn go_fixed_to(recv: &str, from: FixedInt, to: FixedInt) -> String {
+    let target = go_fixed_type(to);
+    if to.bits() <= 64 {
+        if from.bits() <= 64 {
+            format!("{target}({recv})")
+        } else {
+            format!("{target}(({recv}).Lo)")
+        }
+    } else if from.bits() <= 64 {
+        let prefix = if to.signed() { "I128" } else { "U128" };
+        if from.signed() {
+            format!("lt.{prefix}FromInt64(int64({recv}))")
+        } else {
+            format!("lt.{prefix}FromUint64(uint64({recv}))")
+        }
+    } else if from == to {
+        format!("({recv})")
+    } else {
+        match to {
+            FixedInt::I128 => format!("lt.U128ToI128({recv})"),
+            _ => format!("lt.I128ToU128({recv})"),
+        }
+    }
+}
+
+fn go_fixed_try_to(recv: &str, from: FixedInt, to: FixedInt) -> String {
+    if to.bits() <= 64 {
+        let target = go_fixed_type(to);
+        if from.bits() <= 64 {
+            let fn_name = match (from.signed(), to.signed()) {
+                (true, true) => "FixedTrySignedToSigned",
+                (true, false) => "FixedTrySignedToUnsigned",
+                (false, true) => "FixedTryUnsignedToSigned",
+                (false, false) => "FixedTryUnsignedToUnsigned",
+            };
+            let source = if from.signed() {
+                format!("int64({recv})")
+            } else {
+                format!("uint64({recv})")
+            };
+            format!("lt.{fn_name}[{target}]({source}, {})", to.bits())
+        } else {
+            let fn_name = if from.signed() { "I128" } else { "U128" };
+            let kind = if to.signed() { "Signed" } else { "Unsigned" };
+            format!("lt.{fn_name}TryTo{kind}[{target}]({recv}, {})", to.bits())
+        }
+    } else if from.bits() <= 64 {
+        let target_signed = to.signed();
+        match (target_signed, from.signed()) {
+            (true, true) => format!("lt.I128TryFromInt64(int64({recv}))"),
+            (true, false) => format!("lt.I128TryFromUint64(uint64({recv}))"),
+            (false, true) => format!("lt.U128TryFromInt64(int64({recv}))"),
+            (false, false) => format!("lt.U128TryFromUint64(uint64({recv}))"),
+        }
+    } else if from == to {
+        format!("lt.Some[{}]({recv})", go_fixed_type(to))
+    } else {
+        match to {
+            FixedInt::I128 => format!("lt.U128TryToI128({recv})"),
+            _ => format!("lt.I128TryToU128({recv})"),
+        }
+    }
+}
+
+fn go_scalar_eq(operand: &Option<Ty>) -> bool {
+    matches!(
+        operand,
+        Some(Ty::Int | Ty::Bool | Ty::Str) | Some(Ty::Fixed(_))
+    )
+}
+
+fn go_scalar_order(operand: &Option<Ty>) -> bool {
+    match operand {
+        Some(Ty::Int | Ty::Bool | Ty::Str) => true,
+        Some(Ty::Fixed(kind)) => kind.bits() <= 64,
+        _ => false,
+    }
 }

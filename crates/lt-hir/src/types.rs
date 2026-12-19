@@ -33,6 +33,55 @@ impl fmt::Display for TypeName {
     }
 }
 
+/// A parsed `Bytes` endian helper method: `(is_get, bits, signed, little)`.
+pub fn parse_endian_helper(name: &str) -> Option<(bool, u16, bool, bool)> {
+    let (is_get, rest) = if let Some(rest) = name.strip_prefix("get_") {
+        (true, rest)
+    } else if let Some(rest) = name.strip_prefix("put_") {
+        (false, rest)
+    } else {
+        return None;
+    };
+    let (kind, bits, suffix) = match rest.as_bytes() {
+        [kind, b'8', tail @ ..] => (*kind, 8u16, tail),
+        [kind, b'1', b'6', tail @ ..] => (*kind, 16, tail),
+        [kind, b'3', b'2', tail @ ..] => (*kind, 32, tail),
+        [kind, b'6', b'4', tail @ ..] => (*kind, 64, tail),
+        [kind, b'1', b'2', b'8', tail @ ..] => (*kind, 128, tail),
+        _ => return None,
+    };
+    let signed = match kind {
+        b'i' => true,
+        b'u' => false,
+        _ => return None,
+    };
+    let suffix = std::str::from_utf8(suffix).ok()?;
+    let little = match suffix {
+        "" if bits == 8 => true,
+        "_le" => true,
+        "_be" => false,
+        _ => return None,
+    };
+    Some((is_get, bits, signed, little))
+}
+
+/// The fixed integer type for a width/signed pair.
+pub fn fixed_int_for(bits: u16, signed: bool) -> Option<FixedInt> {
+    Some(match (bits, signed) {
+        (8, false) => FixedInt::U8,
+        (16, false) => FixedInt::U16,
+        (32, false) => FixedInt::U32,
+        (64, false) => FixedInt::U64,
+        (128, false) => FixedInt::U128,
+        (8, true) => FixedInt::I8,
+        (16, true) => FixedInt::I16,
+        (32, true) => FixedInt::I32,
+        (64, true) => FixedInt::I64,
+        (128, true) => FixedInt::I128,
+        _ => return None,
+    })
+}
+
 /// A parsed Decimal literal: coefficient and explicit fractional scale.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecimalLit {
@@ -95,9 +144,158 @@ pub fn parse_signed_decimal_literal(raw: &str, negative: bool) -> Result<Decimal
     })
 }
 
+/// Public fixed-width integer types. Values are two's-complement bit patterns
+/// of exactly `bits` bits; signedness controls comparison, shifts and checked
+/// bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FixedInt {
+    U8,
+    U16,
+    U32,
+    U64,
+    I8,
+    I16,
+    I32,
+    I64,
+    I128,
+    U128,
+}
+
+impl FixedInt {
+    pub const ALL: [FixedInt; 10] = [
+        FixedInt::U8,
+        FixedInt::U16,
+        FixedInt::U32,
+        FixedInt::U64,
+        FixedInt::I8,
+        FixedInt::I16,
+        FixedInt::I32,
+        FixedInt::I64,
+        FixedInt::I128,
+        FixedInt::U128,
+    ];
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "U8" => FixedInt::U8,
+            "U16" => FixedInt::U16,
+            "U32" => FixedInt::U32,
+            "U64" => FixedInt::U64,
+            "I8" => FixedInt::I8,
+            "I16" => FixedInt::I16,
+            "I32" => FixedInt::I32,
+            "I64" => FixedInt::I64,
+            "I128" => FixedInt::I128,
+            "U128" => FixedInt::U128,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FixedInt::U8 => "U8",
+            FixedInt::U16 => "U16",
+            FixedInt::U32 => "U32",
+            FixedInt::U64 => "U64",
+            FixedInt::I8 => "I8",
+            FixedInt::I16 => "I16",
+            FixedInt::I32 => "I32",
+            FixedInt::I64 => "I64",
+            FixedInt::I128 => "I128",
+            FixedInt::U128 => "U128",
+        }
+    }
+
+    pub fn bits(self) -> u32 {
+        match self {
+            FixedInt::U8 | FixedInt::I8 => 8,
+            FixedInt::U16 | FixedInt::I16 => 16,
+            FixedInt::U32 | FixedInt::I32 => 32,
+            FixedInt::U64 | FixedInt::I64 => 64,
+            FixedInt::I128 | FixedInt::U128 => 128,
+        }
+    }
+
+    pub fn signed(self) -> bool {
+        matches!(
+            self,
+            FixedInt::I8 | FixedInt::I16 | FixedInt::I32 | FixedInt::I64 | FixedInt::I128
+        )
+    }
+
+    pub fn mask(self) -> u128 {
+        if self.bits() == 128 {
+            u128::MAX
+        } else {
+            (1u128 << self.bits()) - 1
+        }
+    }
+
+    /// Validate and encode a source integer literal as its width-bit pattern.
+    pub fn parse_literal(self, raw: &str, negative: bool) -> Result<u128, String> {
+        let clean = raw.replace('_', "");
+        if clean.is_empty() {
+            return Err(format!("invalid integer literal for `{}`", self.name()));
+        }
+        let magnitude = clean.parse::<u128>().map_err(|_| {
+            format!(
+                "integer literal does not fit in `{}` ({} bits)",
+                self.name(),
+                self.bits()
+            )
+        })?;
+        if negative {
+            if !self.signed() {
+                return Err(format!(
+                    "negative integer literal does not fit in `{}`",
+                    self.name()
+                ));
+            }
+            let limit = 1u128 << (self.bits() - 1);
+            if magnitude > limit {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+            Ok((0u128.wrapping_sub(magnitude)) & self.mask())
+        } else {
+            let max = if self.signed() {
+                (1u128 << (self.bits() - 1)) - 1
+            } else {
+                self.mask()
+            };
+            if magnitude > max {
+                return Err(format!(
+                    "integer literal does not fit in `{}` ({} bits)",
+                    self.name(),
+                    self.bits()
+                ));
+            }
+            Ok(magnitude & self.mask())
+        }
+    }
+
+    /// Decode a width-bit pattern as the mathematical signed value when signed.
+    pub fn to_i128(self, bits: u128) -> i128 {
+        let bits = bits & self.mask();
+        if !self.signed() || self.bits() == 128 {
+            return bits as i128;
+        }
+        let sign = 1u128 << (self.bits() - 1);
+        if bits & sign != 0 {
+            (bits as i128) - (1i128 << self.bits())
+        } else {
+            bits as i128
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    Fixed(FixedInt),
     Decimal,
     Bool,
     Str,
@@ -177,6 +375,7 @@ impl fmt::Display for Ty {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Ty::Int => f.write_str("Int"),
+            Ty::Fixed(kind) => f.write_str(kind.name()),
             Ty::Decimal => f.write_str("Decimal"),
             Ty::Bool => f.write_str("Bool"),
             Ty::Str => f.write_str("Str"),

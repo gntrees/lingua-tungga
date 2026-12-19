@@ -1107,6 +1107,7 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
     match ty {
         Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
         Ty::Int => "i".to_string(),
+        Ty::Fixed(kind) => kind.name().to_lowercase(),
         Ty::Decimal => "dec".to_string(),
         Ty::Bool => "b".to_string(),
         Ty::Str => "s".to_string(),
@@ -1172,15 +1173,15 @@ fn api_c_mangle(ty: &Ty, program: &lt_hir::Program) -> String {
 }
 
 fn ts_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
 }
 
 fn py_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
 }
 
 fn go_native_key(ty: &Ty) -> bool {
-    matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+    matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
 }
 
 fn ts_list_element(text: String) -> String {
@@ -1206,6 +1207,53 @@ fn api_type(
             "go" => "int64",
             "c" => "int64_t",
             _ => "i64",
+        }
+        .to_string(),
+        Ty::Fixed(kind) => match target {
+            "ts" => {
+                if kind.bits() <= 32 {
+                    "number"
+                } else {
+                    "bigint"
+                }
+            }
+            "py" => "int",
+            "go" => match kind {
+                lt_hir::FixedInt::U8 => "uint8",
+                lt_hir::FixedInt::U16 => "uint16",
+                lt_hir::FixedInt::U32 => "uint32",
+                lt_hir::FixedInt::U64 => "uint64",
+                lt_hir::FixedInt::I8 => "int8",
+                lt_hir::FixedInt::I16 => "int16",
+                lt_hir::FixedInt::I32 => "int32",
+                lt_hir::FixedInt::I64 => "int64",
+                lt_hir::FixedInt::I128 => "lt.I128",
+                lt_hir::FixedInt::U128 => "lt.U128",
+            },
+            "c" => match kind {
+                lt_hir::FixedInt::U8 => "uint8_t",
+                lt_hir::FixedInt::U16 => "uint16_t",
+                lt_hir::FixedInt::U32 => "uint32_t",
+                lt_hir::FixedInt::U64 => "uint64_t",
+                lt_hir::FixedInt::I8 => "int8_t",
+                lt_hir::FixedInt::I16 => "int16_t",
+                lt_hir::FixedInt::I32 => "int32_t",
+                lt_hir::FixedInt::I64 => "int64_t",
+                lt_hir::FixedInt::I128 => "lt_i128",
+                lt_hir::FixedInt::U128 => "lt_u128",
+            },
+            _ => match kind {
+                lt_hir::FixedInt::U8 => "u8",
+                lt_hir::FixedInt::U16 => "u16",
+                lt_hir::FixedInt::U32 => "u32",
+                lt_hir::FixedInt::U64 => "u64",
+                lt_hir::FixedInt::I8 => "i8",
+                lt_hir::FixedInt::I16 => "i16",
+                lt_hir::FixedInt::I32 => "i32",
+                lt_hir::FixedInt::I64 => "i64",
+                lt_hir::FixedInt::I128 => "i128",
+                lt_hir::FixedInt::U128 => "u128",
+            },
         }
         .to_string(),
         Ty::Decimal => match target {

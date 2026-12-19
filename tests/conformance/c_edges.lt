@@ -36,7 +36,7 @@ c_edges :: package {
 
   while_condition_is_re_evaluated :: test {
     x: Option<Int> := Some(3)
-    n := 0
+    n: Int := 0
     while option.unwrap_or(x, 0) > 0 {
       x = x.map((v) => result.unwrap_or(v - 1, 0))
       n = result.unwrap_or(n + 1, n)
@@ -54,7 +54,7 @@ c_edges :: package {
   }
 
   unit_else_if :: test {
-    x :: 1
+    x: Int :: 1
     if x > 0 {
       log(x)
     } else if x < 0 {

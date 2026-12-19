@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{FixedInt, ModuleId, Ty};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -616,6 +616,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
@@ -631,7 +632,7 @@ impl<'a> Emitter<'a> {
     fn display_expr(&self, value: &IrExpr, code: &str) -> String {
         match self.expr_ty(value) {
             Some(Ty::Bool) => format!("(\"true\" if {code} else \"false\")"),
-            Some(Ty::Int | Ty::Str | Ty::Named(..)) => format!("str({code})"),
+            Some(Ty::Int | Ty::Fixed(_) | Ty::Str | Ty::Named(..)) => format!("str({code})"),
             Some(
                 ty @ (Ty::Array(..)
                 | Ty::Option(_)
@@ -649,12 +650,12 @@ impl<'a> Emitter<'a> {
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)
+        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
     }
 
     fn descriptor(&self, ty: &Ty) -> String {
         match ty {
-            Ty::Int => "(\"int\",)".to_string(),
+            Ty::Int | Ty::Fixed(_) => "(\"int\",)".to_string(),
             Ty::Decimal => "(\"decimal\",)".to_string(),
             Ty::Bool => "(\"bool\",)".to_string(),
             Ty::Str => "(\"str\",)".to_string(),
@@ -854,6 +855,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
@@ -878,7 +880,7 @@ impl<'a> Emitter<'a> {
 
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
-            Ty::Int => self.primitive("int"),
+            Ty::Int | Ty::Fixed(_) => self.primitive("int"),
             Ty::Decimal => "_lt.Decimal".to_string(),
             Ty::Bool => self.primitive("bool"),
             Ty::Str => self.primitive("str"),
@@ -1322,6 +1324,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str | Ty::Decimal => true,
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1385,6 +1388,7 @@ impl<'a> Emitter<'a> {
             Ty::Str => lines.push(format!("{pad}_lt.validate_str({expr})")),
             Ty::Decimal => lines.push(format!("{pad}_lt.validate_decimal({expr})")),
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -2033,6 +2037,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
+            IrExpr::FixedInt { ty, bits } => Frag {
+                prelude: Vec::new(),
+                code: fixed_value_text(*ty, *bits),
+            },
             IrExpr::Decimal(value) => Frag {
                 prelude: Vec::new(),
                 code: format!("_lt.Decimal({}, {})", value.coef, value.scale),
@@ -2487,6 +2495,7 @@ impl<'a> Emitter<'a> {
                     Some(Ty::Bool) => format!("print(\"true\" if {} else \"false\")", frag.code),
                     Some(
                         Ty::Int
+                        | Ty::Fixed(_)
                         | Ty::Decimal
                         | Ty::Str
                         | Ty::Named(..)
@@ -2695,10 +2704,10 @@ impl<'a> Emitter<'a> {
             }
             // A scalar compares natively; only a record/container needs the
             // structural `eq`.
-            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)) => {
                 format!("({left} == {right})")
             }
-            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str)) => {
+            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)) => {
                 format!("({left} != {right})")
             }
             BinOp::Eq => format!("_lt.eq({left}, {right})"),
@@ -2710,7 +2719,10 @@ impl<'a> Emitter<'a> {
                     BinOp::Gt => ">",
                     _ => ">=",
                 };
-                if matches!(operand, Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes)) {
+                if matches!(
+                    operand,
+                    Some(Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes)
+                ) {
                     format!("({left} {symbol} {right})")
                 } else {
                     format!("(_lt.cmp({left}, {right}) {symbol} 0)")
@@ -2731,6 +2743,94 @@ impl<'a> Emitter<'a> {
             _ => false,
         };
         match kind {
+            Builtin::FixedAdd(k) => format!(
+                "_lt.fixed_add({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedSub(k) => format!(
+                "_lt.fixed_sub({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedMul(k) => format!(
+                "_lt.fixed_mul({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedDiv(k) => format!(
+                "_lt.fixed_div({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedRem(k) => format!(
+                "_lt.fixed_rem({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedNeg(k) => format!("_lt.fixed_neg({recv}, {})", fixed_meta(k)),
+            Builtin::FixedBitAnd(k) => format!(
+                "_lt.fixed_bit_and({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitOr(k) => format!(
+                "_lt.fixed_bit_or({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitXor(k) => format!(
+                "_lt.fixed_bit_xor({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedBitNot(k) => format!("_lt.fixed_bit_not({recv}, {})", fixed_meta(k)),
+            Builtin::FixedShl(k) => format!(
+                "_lt.fixed_shl({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedShr(k) => format!(
+                "_lt.fixed_shr({recv}, {}, {})",
+                args.join(", "),
+                fixed_meta(k)
+            ),
+            Builtin::FixedTo { from, to } => format!(
+                "_lt.fixed_to({recv}, {}, {}, {}, {})",
+                from.bits(),
+                py_bool(from.signed()),
+                to.bits(),
+                py_bool(to.signed())
+            ),
+            Builtin::FixedTryTo { from, to } => format!(
+                "_lt.fixed_try_to({recv}, {}, {}, {}, {})",
+                from.bits(),
+                py_bool(from.signed()),
+                to.bits(),
+                py_bool(to.signed())
+            ),
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => format!(
+                "_lt.bytes_get_int({recv}, {}, {}, {}, {})",
+                args.join(", "),
+                bits,
+                py_bool(signed),
+                py_bool(little)
+            ),
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => format!(
+                "_lt.bytes_put_int({recv}, {}, {}, {}, {})",
+                args.join(", "),
+                bits,
+                py_bool(signed),
+                py_bool(little)
+            ),
             Builtin::BytesFromStr => format!("_lt.bytes_from_str({recv})"),
             Builtin::BytesToStr => format!("_lt.bytes_to_str({recv})"),
             Builtin::BytesLen => format!("_lt.bytes_len({recv})"),
@@ -2984,5 +3084,25 @@ fn bare_generic(ty: &Ty) -> bool {
             params.iter().any(bare_generic) || bare_generic(ret)
         }
         _ => false,
+    }
+}
+
+fn py_bool(value: bool) -> &'static str {
+    if value {
+        "True"
+    } else {
+        "False"
+    }
+}
+
+fn fixed_meta(kind: FixedInt) -> String {
+    format!("{}, {}", kind.bits(), py_bool(kind.signed()))
+}
+
+fn fixed_value_text(kind: FixedInt, bits: u128) -> String {
+    if kind.signed() {
+        kind.to_i128(bits).to_string()
+    } else {
+        (bits & kind.mask()).to_string()
     }
 }

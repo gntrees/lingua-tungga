@@ -667,7 +667,7 @@ fn generated_temps_do_not_collide_with_source_names() {
     let source = r#"
 temps :: package {
   export f :: (o: Option<Int>) -> Int {
-    __match1 :: 9
+    __match1: Int :: 9
     y :: match o {
       Some(n) => n
       None => 0
@@ -687,8 +687,8 @@ temps :: package {
 fn upper_snake_bindings_stay_uppercase_and_test_labels_humanise() {
     let lib = r#"
 money :: package {
-  export MAX_AMOUNT :: 1_000_000
-  LIMIT :: 42
+  export MAX_AMOUNT: Int :: 1_000_000
+  LIMIT: Int :: 42
 
   export read :: () -> Int {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }

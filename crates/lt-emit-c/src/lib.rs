@@ -14,13 +14,15 @@ mod meta;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{FixedInt, ModuleId, Ty};
 use lt_ir::*;
 
 use crate::emit::Tail;
 
 pub const RUNTIME_H: &str = include_str!("../../../runtimes/c/runtime.h");
 pub const RUNTIME_CORE_H: &str = include_str!("../../../runtimes/c/core.h");
+pub const RUNTIME_FIXED_H: &str = include_str!("../../../runtimes/c/fixed.h");
+pub const RUNTIME_FIXED_C: &str = include_str!("../../../runtimes/c/fixed.c");
 pub const RUNTIME_INT_H: &str = include_str!("../../../runtimes/c/int.h");
 pub const RUNTIME_LIST_H: &str = include_str!("../../../runtimes/c/list.h");
 pub const RUNTIME_STR_H: &str = include_str!("../../../runtimes/c/str.h");
@@ -171,6 +173,25 @@ pub(crate) fn int_literal(value: i64) -> String {
     } else {
         format!("INT64_C({value})")
     }
+}
+
+pub(crate) fn c_fixed_type(kind: FixedInt) -> &'static str {
+    match kind {
+        FixedInt::U8 => "uint8_t",
+        FixedInt::U16 => "uint16_t",
+        FixedInt::U32 => "uint32_t",
+        FixedInt::U64 => "uint64_t",
+        FixedInt::I8 => "int8_t",
+        FixedInt::I16 => "int16_t",
+        FixedInt::I32 => "int32_t",
+        FixedInt::I64 => "int64_t",
+        FixedInt::I128 => "lt_i128",
+        FixedInt::U128 => "lt_u128",
+    }
+}
+
+pub(crate) fn c_fixed_name(kind: FixedInt) -> String {
+    kind.name().to_lowercase()
 }
 
 pub(crate) fn test_function(index: usize, title: &str) -> String {
@@ -401,6 +422,7 @@ impl<'a> Ctx<'a> {
         match &ty {
             Ty::Handle(_) => "void *".to_string(),
             Ty::Int => "int64_t".to_string(),
+            Ty::Fixed(kind) => c_fixed_type(*kind).to_string(),
             Ty::Decimal => "lt_decimal".to_string(),
             Ty::Bool => "bool".to_string(),
             Ty::Str => "lt_str".to_string(),
@@ -520,6 +542,7 @@ impl<'a> Ctx<'a> {
         match ty {
             Ty::Handle(name) => format!("h_{}_{}", name.module, name.name),
             Ty::Int => "i".to_string(),
+            Ty::Fixed(kind) => c_fixed_name(*kind),
             Ty::Decimal => "dec".to_string(),
             Ty::Bool => "b".to_string(),
             Ty::Str => "s".to_string(),
@@ -820,6 +843,7 @@ impl<'a> Ctx<'a> {
     pub(crate) fn expr_ty(&self, expr: &IrExpr) -> Ty {
         match expr {
             IrExpr::Int(_) => Ty::Int,
+            IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
             IrExpr::Decimal(_) => Ty::Decimal,
             IrExpr::Str(_) => Ty::Str,
             IrExpr::Bool(_) => Ty::Bool,
@@ -841,6 +865,7 @@ impl<'a> Ctx<'a> {
 
 pub(crate) fn expr_ty_field(expr: &IrExpr) -> Ty {
     match expr {
+        IrExpr::FixedInt { ty, .. } => Ty::Fixed(*ty),
         IrExpr::ToStr { .. } => Ty::Str,
         IrExpr::List { ty, .. }
         | IrExpr::DictLit { ty, .. }
@@ -922,6 +947,18 @@ impl<'a> Ctx<'a> {
                 contents: RUNTIME_INT_H.to_string(),
             },
             EmittedFile {
+                path: PathBuf::from("lt_fixed.h"),
+                contents: RUNTIME_FIXED_H.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_fixed.c"),
+                contents: RUNTIME_FIXED_C.to_string(),
+            },
+            EmittedFile {
+                path: PathBuf::from("lt_decimal.h"),
+                contents: RUNTIME_DECIMAL_H.to_string(),
+            },
+            EmittedFile {
                 path: PathBuf::from("lt_list.h"),
                 contents: RUNTIME_LIST_H.to_string(),
             },
@@ -980,10 +1017,6 @@ impl<'a> Ctx<'a> {
             });
         }
         if has_decimal {
-            files.push(EmittedFile {
-                path: PathBuf::from("lt_decimal.h"),
-                contents: RUNTIME_DECIMAL_H.to_string(),
-            });
             files.push(EmittedFile {
                 path: PathBuf::from("lt_decimal.c"),
                 contents: RUNTIME_DECIMAL_C.to_string(),

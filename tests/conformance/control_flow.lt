@@ -1,6 +1,6 @@
 control_flow :: package {
   export sum_until_big :: (xs: List<Int>) -> Result<Int, NumError> {
-    total := 0
+    total: Int := 0
     for x in xs {
       if x < 0 {
         continue

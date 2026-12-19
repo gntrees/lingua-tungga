@@ -1001,3 +1001,62 @@ fn api_manifest_maps_native_and_fallback_collections() {
         );
     }
 }
+
+#[test]
+fn api_manifest_maps_fixed_width_integer_types() {
+    let dir = temp_dir("fixed-manifest");
+    let entry = dir.join("fixed_api.lt");
+    std::fs::write(
+        &entry,
+        r#"fixed_api :: package {
+  export api Fixes :: struct {
+    a: U8
+    b: I128
+    c: U128
+  }
+  export api conv :: (x: I64) -> Option<U16> { x.try_to_U16() }
+}
+"#,
+    )
+    .unwrap();
+    for (target, a, b, c, x, ret) in [
+        (
+            "ts",
+            "number",
+            "bigint",
+            "bigint",
+            "bigint",
+            "lt.Opt<number>",
+        ),
+        ("py", "int", "int", "int", "int", "_lt.Opt[int]"),
+        ("go", "uint8", "lt.I128", "lt.U128", "int64", "lt.Variant"),
+        ("c", "uint8_t", "lt_i128", "lt_u128", "int64_t", "Lt_o_u16"),
+        ("rs", "u8", "i128", "u128", "i64", "Option<u16>"),
+    ] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let fixes = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("Fixes"))
+            .unwrap();
+        let fields: Vec<&str> = fixes["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|field| field["type"].as_str().unwrap())
+            .collect();
+        assert_eq!(fields, vec![a, b, c], "{target}: {value}");
+        let conv = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("conv") || item["name"] == "Conv")
+            .unwrap();
+        assert_eq!(conv["params"][0]["type"], x, "{target}: {value}");
+        assert_eq!(conv["ret"], ret, "{target}: {value}");
+    }
+}

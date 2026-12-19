@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use lt_hir::types::substitute;
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty};
 use lt_ir::*;
 
 const RESERVED: &[&str] = &[
@@ -616,6 +616,7 @@ impl<'a> Emitter<'a> {
     fn expr_ty(&self, expr: &IrExpr) -> Option<Ty> {
         match expr {
             IrExpr::Int(_) => Some(Ty::Int),
+            IrExpr::FixedInt { ty, .. } => Some(Ty::Fixed(*ty)),
             IrExpr::Decimal(_) => Some(Ty::Decimal),
             IrExpr::Str(_) => Some(Ty::Str),
             IrExpr::Bool(_) => Some(Ty::Bool),
@@ -632,12 +633,18 @@ impl<'a> Emitter<'a> {
     fn has_to_string(&self, ty: &Ty) -> bool {
         matches!(
             ty,
-            Ty::Int | Ty::Str | Ty::Bool | Ty::Named(..) | Ty::Option(_) | Ty::Result(_, _)
+            Ty::Int
+                | Ty::Fixed(_)
+                | Ty::Str
+                | Ty::Bool
+                | Ty::Named(..)
+                | Ty::Option(_)
+                | Ty::Result(_, _)
         )
     }
 
     fn native_key(&self, ty: &Ty) -> bool {
-        matches!(ty, Ty::Int | Ty::Bool | Ty::Str)
+        matches!(ty, Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str)
     }
 
     fn list_ref(&mut self, inner: &Ty) -> String {
@@ -654,6 +661,13 @@ impl<'a> Emitter<'a> {
     fn type_ref(&mut self, ty: &Ty) -> String {
         match ty {
             Ty::Int => "bigint".to_string(),
+            Ty::Fixed(kind) => {
+                if kind.bits() <= 32 {
+                    "number".to_string()
+                } else {
+                    "bigint".to_string()
+                }
+            }
             Ty::Decimal => "lt.Decimal".to_string(),
             Ty::Bool => "boolean".to_string(),
             Ty::Str => "string".to_string(),
@@ -850,6 +864,7 @@ impl<'a> Emitter<'a> {
                 result
             }
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Decimal
             | Ty::Bool
             | Ty::Str
@@ -1274,6 +1289,7 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Str | Ty::Decimal => true,
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1335,6 +1351,7 @@ impl<'a> Emitter<'a> {
             Ty::Str => lines.push(format!("{pad}lt.validateStr({expr});")),
             Ty::Decimal => lines.push(format!("{pad}lt.validateDecimal({expr});")),
             Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Bytes
             | Ty::Unit
@@ -1895,6 +1912,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Int(value) => Frag {
                 prelude: Vec::new(),
                 code: format!("{value}n"),
+            },
+            IrExpr::FixedInt { ty, bits } => Frag {
+                prelude: Vec::new(),
+                code: ts_fixed_literal(*ty, *bits),
             },
             IrExpr::Decimal(value) => Frag {
                 prelude: Vec::new(),
@@ -2510,15 +2531,17 @@ impl<'a> Emitter<'a> {
             BinOp::Ne if matches!(operand, Some(Ty::Bool)) => {
                 format!("((({left}) as boolean) !== (({right}) as boolean))")
             }
-            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Str)) => {
+            BinOp::Eq if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Str)) => {
                 format!("({left} === {right})")
             }
-            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Str)) => {
+            BinOp::Ne if matches!(operand, Some(Ty::Int | Ty::Fixed(_) | Ty::Str)) => {
                 format!("({left} !== {right})")
             }
             BinOp::Eq => format!("lt.eq({left}, {right})"),
             BinOp::Ne => format!("!lt.eq({left}, {right})"),
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge if matches!(operand, Some(Ty::Int)) => {
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+                if matches!(operand, Some(Ty::Int | Ty::Fixed(_))) =>
+            {
                 let symbol = match op {
                     BinOp::Lt => "<",
                     BinOp::Le => "<=",
@@ -2547,6 +2570,82 @@ impl<'a> Emitter<'a> {
 
     fn builtin(&mut self, kind: Builtin, recv: &str, args: &[String]) -> String {
         match kind {
+            Builtin::FixedAdd(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedAdd", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedSub(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedSub", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedMul(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedMul", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedDiv(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedDiv", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedRem(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedRem", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedNeg(k) => format!("lt.{}", ts_fixed_un("fixedNeg", k, recv)),
+            Builtin::FixedBitAnd(k) => format!(
+                "lt.{}",
+                ts_fixed_bin("fixedBitAnd", k, recv, &args.join(", "))
+            ),
+            Builtin::FixedBitOr(k) => format!(
+                "lt.{}",
+                ts_fixed_bin("fixedBitOr", k, recv, &args.join(", "))
+            ),
+            Builtin::FixedBitXor(k) => format!(
+                "lt.{}",
+                ts_fixed_bin("fixedBitXor", k, recv, &args.join(", "))
+            ),
+            Builtin::FixedBitNot(k) => format!("lt.{}", ts_fixed_un("fixedBitNot", k, recv)),
+            Builtin::FixedShl(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedShl", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedShr(k) => {
+                format!("lt.{}", ts_fixed_bin("fixedShr", k, recv, &args.join(", ")))
+            }
+            Builtin::FixedTo { from, to } => format!(
+                "lt.{}({recv}, {}, {}, {}, {})",
+                ts_to_name("fixedTo", from, to),
+                from.bits(),
+                from.signed(),
+                to.bits(),
+                to.signed()
+            ),
+            Builtin::FixedTryTo { from, to } => format!(
+                "lt.{}({recv}, {}, {}, {}, {})",
+                ts_to_name("fixedTryTo", from, to),
+                from.bits(),
+                from.signed(),
+                to.bits(),
+                to.signed()
+            ),
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => {
+                let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+                let suffix = if target.bits() <= 32 { "Small" } else { "Big" };
+                format!(
+                    "lt.bytesGetEndian{suffix}({recv}, {}, {}, {}, {little})",
+                    args.first().cloned().unwrap_or_default(),
+                    bits,
+                    signed
+                )
+            }
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => format!(
+                "lt.bytesPutEndian({recv}, {}, {}, {}, {}, {little})",
+                args.first().cloned().unwrap_or_default(),
+                args.get(1).cloned().unwrap_or_default(),
+                bits,
+                signed
+            ),
             Builtin::BytesFromStr => format!("lt.bytesFromStr({recv})"),
             Builtin::BytesToStr => format!("lt.bytesToStr({recv})"),
             Builtin::BytesLen => format!("lt.bytesLen({recv})"),
@@ -2692,4 +2791,40 @@ fn program_prelude(program: &IrProgram) -> ModuleId {
         .find(|module| module.name == "value")
         .map(|module| module.id)
         .unwrap_or(0)
+}
+
+fn ts_fixed_bin(name: &str, kind: FixedInt, recv: &str, arg: &str) -> String {
+    let suffix = if kind.bits() <= 32 { "Small" } else { "Big" };
+    format!(
+        "{name}{suffix}({}, {}, {recv}, {arg})",
+        kind.bits(),
+        kind.signed()
+    )
+}
+
+fn ts_fixed_un(name: &str, kind: FixedInt, recv: &str) -> String {
+    let suffix = if kind.bits() <= 32 { "Small" } else { "Big" };
+    format!("{name}{suffix}({}, {}, {recv})", kind.bits(), kind.signed())
+}
+
+fn ts_to_name(base: &str, from: FixedInt, to: FixedInt) -> String {
+    let from_suffix = if from.bits() <= 32 { "Small" } else { "Big" };
+    let to_suffix = if to.bits() <= 32 { "Small" } else { "Big" };
+    format!("{base}{from_suffix}{to_suffix}")
+}
+
+fn ts_fixed_literal(kind: FixedInt, bits: u128) -> String {
+    if kind.bits() <= 32 {
+        let value = if kind.signed() {
+            kind.to_i128(bits) as f64
+        } else {
+            (bits & kind.mask()) as f64
+        };
+        format!("{value}")
+    } else if kind.signed() {
+        let value = kind.to_i128(bits);
+        format!("{value}n")
+    } else {
+        format!("{}n", bits & kind.mask())
+    }
 }

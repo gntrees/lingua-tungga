@@ -571,10 +571,10 @@ fn a_shadowed_binding_is_tracked_per_scope() {
 a :: package {
 
 export f :: (c: Bool) -> Int {
-  x :: 1
+  x: Int :: 1
   if c {
-    x :: 2
-    y :: x
+    x: Int :: 2
+    y: Int :: x
     y
   } else {
     0
@@ -599,10 +599,10 @@ export f :: (c: Bool) -> Int {
 a :: package {
 
 export f :: (c: Bool) -> Int {
-  x :: 1
+  x: Int :: 1
   if c {
-    x :: 2
-    y :: 1
+    x: Int :: 2
+    y: Int :: 1
     y
   } else {
     0
@@ -929,8 +929,8 @@ matches_a_returned_option :: test {
 fn upper_snake_bindings_map_to_pascal_and_camel_case() {
     let lib = r#"
 money :: package {
-  export MAX_AMOUNT :: 1_000_000
-  LIMIT :: 42
+  export MAX_AMOUNT: Int :: 1_000_000
+  LIMIT: Int :: 42
 
   export read :: () -> Int {
     if MAX_AMOUNT == LIMIT { MAX_AMOUNT } else { LIMIT }
@@ -999,11 +999,11 @@ keywords :: package {
 fn locals_and_parameters_escape_package_binding_targets() {
     let src = r#"
 money :: package {
-  MAX_AMOUNT :: 1_000_000
+  MAX_AMOUNT: Int :: 1_000_000
 
   export compute :: (max_amount: Int) -> Int {
     before :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
-    max_amount :: 42
+    max_amount: Int :: 42
     after :: if MAX_AMOUNT == max_amount { MAX_AMOUNT } else { max_amount }
     if before == after { before } else { after }
   }
@@ -1013,7 +1013,7 @@ money :: package {
   }
 
   export loops :: (xs: List<Int>) -> Int {
-    total := 0
+    total: Int := 0
     for max_amount in xs {
       total = if max_amount == MAX_AMOUNT { max_amount } else { total }
     }
@@ -1061,8 +1061,8 @@ money :: package {
 fn self_and_reserved_word_binding_targets_are_escaped() {
     let src = r#"
 self_pkg :: package {
-  SELF :: 5
-  TYPE :: 6
+  SELF: Int :: 5
+  TYPE: Int :: 6
 
   export from_param :: (self: Int, type: Int) -> Int {
     if SELF == TYPE {
@@ -1073,8 +1073,8 @@ self_pkg :: package {
   }
 
   export from_local :: () -> Int {
-    self :: 7
-    type :: 8
+    self: Int :: 7
+    type: Int :: 8
     if SELF == TYPE {
       if self == type { self } else { type }
     } else {
@@ -1125,8 +1125,8 @@ self_pkg :: package {
 fn package_binding_targets_are_reserved_in_emitted_tests() {
     let src = r#"
 suite :: package {
-  MAX_AMOUNT :: 1_000_000
-  SELF :: 1
+  MAX_AMOUNT: Int :: 1_000_000
+  SELF: Int :: 1
 
   export combine :: (max_amount: Int, self: Int) -> Int {
     if MAX_AMOUNT == SELF {
@@ -1137,8 +1137,8 @@ suite :: package {
   }
 
   uses_bindings :: test {
-    max_amount :: 5
-    self :: 7
+    max_amount: Int :: 5
+    self: Int :: 7
     expect.eq(
       combine(max_amount, self),
       if MAX_AMOUNT == SELF {
@@ -1177,19 +1177,19 @@ suite :: package {
 fn emitted_binding_collision_package_compiles_and_tests_with_go() {
     let src = r#"
 suite :: package {
-  MAX_AMOUNT :: 1_000_000
-  SELF :: 1
+  MAX_AMOUNT: Int :: 1_000_000
+  SELF: Int :: 1
 
   export combine :: (max_amount: Int, self: Int) -> Int {
     before :: if MAX_AMOUNT == self { MAX_AMOUNT } else { self }
-    max_amount :: 42
-    self :: 7
+    max_amount: Int :: 42
+    self: Int :: 7
     if before == self { SELF } else { max_amount }
   }
 
   uses_bindings :: test {
-    max_amount :: 5
-    self :: 8
+    max_amount: Int :: 5
+    self: Int :: 8
     expect.eq(combine(max_amount, self), 42)
   }
 }

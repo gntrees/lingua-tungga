@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lt_hir::{ModuleId, Ty};
+use lt_hir::{fixed_int_for, FixedInt, ModuleId, Ty};
 use lt_ir::*;
 
 use crate::meta::MetaKind;
@@ -428,6 +428,7 @@ impl<'a> Ctx<'a> {
         let _ = level;
         match expr {
             IrExpr::Int(value) => Frag::plain(int_literal(*value)),
+            IrExpr::FixedInt { ty, bits } => Frag::plain(c_fixed_literal(*ty, *bits)),
             IrExpr::Decimal(value) => {
                 let bits = value.coef as u128;
                 let lo = bits as u64;
@@ -565,7 +566,10 @@ impl<'a> Ctx<'a> {
                 // make sure that helper is emitted for this type.
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     let resolved = self.resolve(&operand_ty);
-                    if !matches!(resolved, Ty::Int | Ty::Bool | Ty::Str | Ty::Bytes) {
+                    if !matches!(
+                        resolved,
+                        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Bytes
+                    ) {
                         let _ = self.meta_name(&resolved, MetaKind::Eq);
                     }
                 }
@@ -1621,6 +1625,141 @@ impl<'a> Ctx<'a> {
             .collect();
         let result_ty = self.resolve(ty);
         match kind {
+            Builtin::FixedAdd(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_add({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedSub(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_sub({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedMul(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_mul({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedDiv(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_div({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedRem(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_rem({}, {}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedNeg(k) => self.checked_result(
+                prelude,
+                &format!(
+                    "lt_fixed_{}_neg({}, &__OUT__, &__ERR__)",
+                    crate::c_fixed_name(k),
+                    recv.code
+                ),
+                &result_ty,
+            ),
+            Builtin::FixedBitAnd(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_and({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitOr(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_or({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitXor(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_xor({}, {})",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedBitNot(k) => Frag {
+                prelude,
+                code: format!("lt_fixed_{}_not({})", crate::c_fixed_name(k), recv.code),
+            },
+            Builtin::FixedShl(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_shl({}, (uint64_t)({}))",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedShr(k) => Frag {
+                prelude,
+                code: format!(
+                    "lt_fixed_{}_shr({}, (uint64_t)({}))",
+                    crate::c_fixed_name(k),
+                    recv.code,
+                    rendered.first().cloned().unwrap_or_default()
+                ),
+            },
+            Builtin::FixedTo { from, to } => Frag {
+                prelude,
+                code: c_fixed_to_expr(&recv.code, from, to),
+            },
+            Builtin::FixedTryTo { from, to } => {
+                self.fixed_try_to(prelude, &recv.code, from, to, &result_ty)
+            }
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => self.fixed_endian_get(
+                prelude,
+                &recv.code,
+                &rendered.first().cloned().unwrap_or_default(),
+                bits,
+                signed,
+                little,
+                &result_ty,
+            ),
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => self.fixed_endian_put(
+                prelude, &recv.code, &rendered, bits, signed, little, &result_ty,
+            ),
             Builtin::BytesFromStr => Frag {
                 prelude,
                 code: format!("lt_bytes_from_str({})", recv.code),
@@ -2984,6 +3123,8 @@ impl<'a> Ctx<'a> {
                 let direct = match (&ty, equal) {
                     (Ty::Int, true) => Some("lt_expect_eq_i64"),
                     (Ty::Int, false) => Some("lt_expect_ne_i64"),
+                    (Ty::Fixed(FixedInt::I64), true) => Some("lt_expect_eq_i64"),
+                    (Ty::Fixed(FixedInt::I64), false) => Some("lt_expect_ne_i64"),
                     (Ty::Str, true) => Some("lt_expect_eq_str"),
                     (Ty::Str, false) => Some("lt_expect_ne_str"),
                     (Ty::Bool, true) => Some("lt_expect_eq_bool"),
@@ -3039,6 +3180,10 @@ impl<'a> Ctx<'a> {
                 let negate = matches!(op, BinOp::Ne);
                 let base = match ty {
                     Ty::Int | Ty::Bool => format!("({left} == {right})"),
+                    Ty::Fixed(kind) => format!(
+                        "lt_fixed_{}_eq({left}, {right})",
+                        crate::c_fixed_name(*kind)
+                    ),
                     Ty::Str => format!("lt_str_eq({left}, {right})"),
                     Ty::Bytes => format!("lt_bytes_eq({left}, {right})"),
                     Ty::Decimal => format!("lt_decimal_eq({left}, {right})"),
@@ -3054,6 +3199,18 @@ impl<'a> Ctx<'a> {
                 }
             }
             BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if let Ty::Fixed(kind) = ty {
+                    let symbol = match op {
+                        BinOp::Lt => "<",
+                        BinOp::Le => "<=",
+                        BinOp::Gt => ">",
+                        _ => ">=",
+                    };
+                    return format!(
+                        "(lt_fixed_{}_cmp({left}, {right}) {symbol} 0)",
+                        crate::c_fixed_name(*kind)
+                    );
+                }
                 if matches!(ty, Ty::Str) {
                     let symbol = match op {
                         BinOp::Lt => "<",
@@ -3094,6 +3251,322 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    fn fixed_try_to(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        from: FixedInt,
+        to: FixedInt,
+        result_ty: &Ty,
+    ) -> Frag {
+        let option_c = self.type_ref(result_ty);
+        let target_c = crate::c_fixed_type(to);
+        let from_c = crate::c_fixed_type(from);
+        let src = self.temp("fixed_src");
+        let out = self.temp("fixed_opt_out");
+        let opt = self.temp("fixed_opt");
+        prelude.push(format!("{from_c} {src} = {recv};"));
+        prelude.push(format!("{target_c} {out} = {{0}};"));
+        prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+        if to.bits() <= 64 && from.bits() <= 64 {
+            if from.signed() {
+                let canonical = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {canonical} = (int64_t){src};"));
+                let cond = if to.signed() {
+                    let (lo, hi) = c_fixed_signed_bounds(to);
+                    format!("{canonical} >= {lo} && {canonical} <= {hi}")
+                } else {
+                    let hi = c_fixed_unsigned_max(to);
+                    format!("{canonical} >= 0 && (uint64_t){canonical} <= {hi}")
+                };
+                prelude.push(format!("if ({cond}) {{"));
+                prelude.push(format!("    {out} = ({target_c}){canonical};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                let canonical = self.temp("fixed_uv");
+                prelude.push(format!("uint64_t {canonical} = (uint64_t){src};"));
+                let cond = if to.signed() {
+                    let (_lo, hi) = c_fixed_signed_bounds(to);
+                    format!("{canonical} <= (uint64_t){hi}")
+                } else {
+                    let hi = c_fixed_unsigned_max(to);
+                    format!("{canonical} <= {hi}")
+                };
+                prelude.push(format!("if ({cond}) {{"));
+                prelude.push(format!("    {out} = ({target_c}){canonical};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            }
+        } else if to.bits() <= 64 {
+            let prefix = if from.signed() { "i128" } else { "u128" };
+            if to.signed() {
+                let (lo, hi) = c_fixed_signed_bounds(to);
+                let outv = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {outv} = 0;"));
+                prelude.push(format!(
+                    "if (lt_{prefix}_fits_signed({src}, {}, &{outv}) && {outv} >= {lo} && {outv} <= {hi}) {{",
+                    to.bits()
+                ));
+                prelude.push(format!("    {out} = ({target_c}){outv};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                let hi = c_fixed_unsigned_max(to);
+                let outv = self.temp("fixed_uv");
+                prelude.push(format!("uint64_t {outv} = 0;"));
+                prelude.push(format!(
+                    "if (lt_{prefix}_fits_unsigned({src}, {}, &{outv}) && {outv} <= {hi}) {{",
+                    to.bits()
+                ));
+                prelude.push(format!("    {out} = ({target_c}){outv};"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            }
+        } else if from.bits() <= 64 {
+            if to == FixedInt::I128 {
+                let expr = if from.signed() {
+                    format!("lt_i128_from_i64((int64_t){src})")
+                } else {
+                    format!("lt_i128_from_u64((uint64_t){src})")
+                };
+                prelude.push(format!("{out} = {expr};"));
+                prelude.push(format!(
+                    "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+            } else if from.signed() {
+                let sv = self.temp("fixed_sv");
+                prelude.push(format!("int64_t {sv} = (int64_t){src};"));
+                prelude.push(format!("if ({sv} >= 0) {{"));
+                prelude.push(format!("    {out} = lt_u128_from_i64({sv});"));
+                prelude.push(format!(
+                    "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+                prelude.push("}".to_string());
+            } else {
+                prelude.push(format!("{out} = lt_u128_from_u64((uint64_t){src});"));
+                prelude.push(format!(
+                    "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+                ));
+            }
+        } else if from == to {
+            prelude.push(format!("{out} = {src};"));
+            prelude.push(format!(
+                "{opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+        } else if from == FixedInt::I128 && to == FixedInt::U128 {
+            prelude.push(format!("if (({src}.hi >> 63) == 0) {{"));
+            prelude.push(format!("    {out}.lo = {src}.lo; {out}.hi = {src}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        } else {
+            prelude.push(format!("if ({src}.hi < UINT64_C(0x8000000000000000)) {{"));
+            prelude.push(format!("    {out}.lo = {src}.lo; {out}.hi = {src}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        }
+        Frag { prelude, code: opt }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_endian_get(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        offset_expr: &str,
+        bits: u16,
+        signed: bool,
+        little: bool,
+        result_ty: &Ty,
+    ) -> Frag {
+        let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+        let target_c = crate::c_fixed_type(target);
+        let option_c = self.type_ref(result_ty);
+        let bytes = self.temp("fixed_bytes");
+        let offset = self.temp("fixed_off");
+        let out = self.temp("fixed_out");
+        let opt = self.temp("fixed_opt");
+        prelude.push(format!("lt_bytes {bytes} = {recv};"));
+        prelude.push(format!("uint64_t {offset} = (uint64_t)({offset_expr});"));
+        let width = bits / 8;
+        if target.bits() <= 64 {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("{target_c} {out} = ({target_c})0;"));
+            prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+            prelude.push(format!(
+                "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+            ));
+            prelude.push(format!("    uint64_t {raw} = 0;"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        {raw} |= ((uint64_t){bytes}.data[(size_t){offset} + fixed_i]) << (8 * fixed_i);"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        {raw} = ({raw} << 8) | (uint64_t){bytes}.data[(size_t){offset} + fixed_i];"
+                ));
+            }
+            prelude.push("    }".to_string());
+            if signed && bits < 64 {
+                prelude.push(format!(
+                    "    if (({raw} & (UINT64_C(1) << {})) != 0) {raw} |= ~UINT64_C(0) << {bits};",
+                    bits - 1
+                ));
+            }
+            let value_expr = if signed {
+                format!("({target_c})(int64_t){raw}")
+            } else {
+                format!("({target_c}){raw}")
+            };
+            prelude.push(format!("    {out} = {value_expr};"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        } else {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("{target_c} {out} = {{0}};"));
+            prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+            prelude.push(format!(
+                "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+            ));
+            prelude.push(format!("    lt_u128 {raw} = {{0, 0}};"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        size_t fixed_pos = (size_t){offset} + ({width} - 1 - fixed_i);"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        size_t fixed_pos = (size_t){offset} + fixed_i;"
+                ));
+            }
+            prelude.push(format!(
+                "        uint8_t fixed_byte = {bytes}.data[fixed_pos];"
+            ));
+            prelude.push(format!(
+                "        {raw}.hi = ({raw}.hi << 8) | ({raw}.lo >> 56); {raw}.lo = ({raw}.lo << 8) | (uint64_t)fixed_byte;"
+            ));
+            prelude.push("    }".to_string());
+            prelude.push(format!("    {out}.lo = {raw}.lo; {out}.hi = {raw}.hi;"));
+            prelude.push(format!(
+                "    {opt} = ({option_c}){{ .tag = 1, .value = {out} }};"
+            ));
+            prelude.push("}".to_string());
+        }
+        Frag { prelude, code: opt }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fixed_endian_put(
+        &mut self,
+        mut prelude: Vec<String>,
+        recv: &str,
+        rendered: &[String],
+        bits: u16,
+        signed: bool,
+        little: bool,
+        result_ty: &Ty,
+    ) -> Frag {
+        let target = fixed_int_for(bits, signed).unwrap_or(FixedInt::U8);
+        let target_c = crate::c_fixed_type(target);
+        let option_c = self.type_ref(result_ty);
+        let bytes = self.temp("fixed_bytes");
+        let offset = self.temp("fixed_off");
+        let value = self.temp("fixed_value");
+        let opt = self.temp("fixed_opt");
+        let width = bits / 8;
+        prelude.push(format!("lt_bytes {bytes} = {recv};"));
+        prelude.push(format!(
+            "uint64_t {offset} = (uint64_t)({});",
+            rendered.first().cloned().unwrap_or_default()
+        ));
+        prelude.push(format!(
+            "{target_c} {value} = ({target_c})({});",
+            rendered.get(1).cloned().unwrap_or_default()
+        ));
+        prelude.push(format!("{option_c} {opt} = ({option_c}){{ .tag = 0 }};"));
+        prelude.push(format!(
+            "if ({offset} <= (uint64_t){bytes}.len && {width}ULL <= (uint64_t){bytes}.len - {offset}) {{"
+        ));
+        prelude.push(format!(
+            "    uint8_t *fixed_data = (uint8_t *)lt_alloc({bytes}.len == 0 ? 1 : {bytes}.len);"
+        ));
+        prelude.push(format!(
+            "    for (size_t fixed_i = 0; fixed_i < {bytes}.len; fixed_i++) fixed_data[fixed_i] = {bytes}.data[fixed_i];"
+        ));
+        if target.bits() <= 64 {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!("    uint64_t {raw} = (uint64_t){value};"));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            prelude.push(format!(
+                "        uint8_t fixed_byte = (uint8_t)({raw} & 0xFFU);"
+            ));
+            prelude.push(format!("        {raw} >>= 8;"));
+            if little {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + fixed_i] = fixed_byte;"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + ({width} - 1 - fixed_i)] = fixed_byte;"
+                ));
+            }
+            prelude.push("    }".to_string());
+        } else {
+            let raw = self.temp("fixed_raw");
+            prelude.push(format!(
+                "    lt_u128 {raw} = {{ .lo = {value}.lo, .hi = {value}.hi }};"
+            ));
+            prelude.push(format!(
+                "    for (size_t fixed_i = 0; fixed_i < {width}; fixed_i++) {{"
+            ));
+            prelude.push(format!(
+                "        uint8_t fixed_byte = (uint8_t)({raw}.lo & 0xFFU);"
+            ));
+            prelude.push(format!(
+                "        {raw}.lo = ({raw}.lo >> 8) | ({raw}.hi << 56); {raw}.hi >>= 8;"
+            ));
+            if little {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + fixed_i] = fixed_byte;"
+                ));
+            } else {
+                prelude.push(format!(
+                    "        fixed_data[(size_t){offset} + ({width} - 1 - fixed_i)] = fixed_byte;"
+                ));
+            }
+            prelude.push("    }".to_string());
+        }
+        prelude.push(format!(
+            "    lt_bytes fixed_new = {{ .data = fixed_data, .len = {bytes}.len }};"
+        ));
+        prelude.push(format!(
+            "    {opt} = ({option_c}){{ .tag = 1, .value = fixed_new }};"
+        ));
+        prelude.push("}".to_string());
+        Frag { prelude, code: opt }
+    }
+
     fn expr_ty_from_rendered(&self, _rendered: &[String], _recv_ty: &Ty) -> Option<Ty> {
         None
     }
@@ -3114,6 +3587,7 @@ impl<'a> Ctx<'a> {
             )),
             Ty::Bytes
             | Ty::Int
+            | Ty::Fixed(_)
             | Ty::Bool
             | Ty::Unit
             | Ty::Fn(_, _)
@@ -3422,6 +3896,7 @@ fn collect_free(expr: &IrExpr, bound: &mut HashSet<String>, out: &mut BTreeSet<S
         }
         IrExpr::BindingRef { .. }
         | IrExpr::Int(_)
+        | IrExpr::FixedInt { .. }
         | IrExpr::Decimal(_)
         | IrExpr::Str(_)
         | IrExpr::Bool(_) => {}
@@ -3595,5 +4070,76 @@ fn collect_pattern_bindings(pattern: &IrPattern, bound: &mut HashSet<String>) {
 impl Frag {
     fn with_ty(self, _ty: Ty) -> Self {
         self
+    }
+}
+
+fn c_fixed_literal(kind: FixedInt, bits: u128) -> String {
+    if kind == FixedInt::I128 || kind == FixedInt::U128 {
+        let lo = (bits & 0xffff_ffff_ffff_ffff) as u64;
+        let hi = ((bits >> 64) & 0xffff_ffff_ffff_ffff) as u64;
+        let ty = if kind == FixedInt::I128 {
+            "lt_i128"
+        } else {
+            "lt_u128"
+        };
+        return format!("(({ty}){{ .lo = UINT64_C(0x{lo:016x}), .hi = UINT64_C(0x{hi:016x}) }})");
+    }
+    let ctype = crate::c_fixed_type(kind);
+    if kind.signed() {
+        if kind == FixedInt::I64 && kind.to_i128(bits) == i64::MIN as i128 {
+            "INT64_MIN".to_string()
+        } else {
+            format!("(({ctype}){})", kind.to_i128(bits))
+        }
+    } else {
+        format!("(({ctype})UINT64_C({}))", bits & kind.mask())
+    }
+}
+
+fn c_fixed_signed_bounds(kind: FixedInt) -> (String, String) {
+    if kind == FixedInt::I64 {
+        return ("INT64_MIN".to_string(), "INT64_MAX".to_string());
+    }
+    if kind == FixedInt::I128 {
+        return ("((int64_t)INT64_MIN)".to_string(), "INT64_MAX".to_string());
+    }
+    let bits = kind.bits();
+    let half = 1i128 << (bits - 1);
+    (format!("({}LL)", -half), format!("({}LL)", half - 1))
+}
+
+fn c_fixed_unsigned_max(kind: FixedInt) -> String {
+    if kind == FixedInt::U64
+        || kind == FixedInt::I64
+        || kind == FixedInt::I128
+        || kind == FixedInt::U128
+    {
+        return "UINT64_MAX".to_string();
+    }
+    format!("{}ULL", (1u128 << kind.bits()) - 1)
+}
+
+fn c_fixed_to_expr(recv: &str, from: FixedInt, to: FixedInt) -> String {
+    if to.bits() <= 64 {
+        let target = crate::c_fixed_type(to);
+        if from.bits() <= 64 {
+            format!("(({target})({recv}))")
+        } else {
+            format!("(({target})(({recv}).lo))")
+        }
+    } else {
+        let target = crate::c_fixed_type(to);
+        if from.bits() <= 64 {
+            let prefix = if to.signed() { "i128" } else { "u128" };
+            if from.signed() {
+                format!("lt_{prefix}_from_i64((int64_t)({recv}))")
+            } else {
+                format!("lt_{prefix}_from_u64((uint64_t)({recv}))")
+            }
+        } else if from == to {
+            format!("({recv})")
+        } else {
+            format!("(({target}){{ .lo = ({recv}).lo, .hi = ({recv}).hi }})")
+        }
     }
 }

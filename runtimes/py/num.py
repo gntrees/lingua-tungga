@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, ClassVar
 
+from .option import None_, Opt, Some
 from .result import Err, Ok, Res
 
 
@@ -142,4 +143,134 @@ __all__ = [
     "int_div",
     "int_rem",
     "int_neg",
+    "fixed_add",
+    "fixed_sub",
+    "fixed_mul",
+    "fixed_div",
+    "fixed_rem",
+    "fixed_neg",
+    "fixed_bit_and",
+    "fixed_bit_or",
+    "fixed_bit_xor",
+    "fixed_bit_not",
+    "fixed_shl",
+    "fixed_shr",
+    "fixed_to",
+    "fixed_try_to",
 ]
+
+
+# --- Fixed-width integer helpers -------------------------------------------
+
+
+def _fixed_bounds(bits: int, signed: bool) -> tuple[int, int]:
+    if signed:
+        return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
+    return 0, (1 << bits) - 1
+
+
+def _fixed_norm(value: int, bits: int, signed: bool) -> int:
+    mask = (1 << bits) - 1
+    value &= mask
+    if signed and value >= (1 << (bits - 1)):
+        value -= 1 << bits
+    return value
+
+
+def _fixed_check(value: int, bits: int, signed: bool) -> Res[int, NumError]:
+    low, high = _fixed_bounds(bits, signed)
+    if low <= value <= high:
+        return Ok(value)
+    return Err(NumError.overflow)
+
+
+def fixed_add(a: int, b: int, bits: int, signed: bool) -> Res[int, NumError]:
+    return _fixed_check(a + b, bits, signed)
+
+
+def fixed_sub(a: int, b: int, bits: int, signed: bool) -> Res[int, NumError]:
+    return _fixed_check(a - b, bits, signed)
+
+
+def fixed_mul(a: int, b: int, bits: int, signed: bool) -> Res[int, NumError]:
+    return _fixed_check(a * b, bits, signed)
+
+
+def fixed_div(a: int, b: int, bits: int, signed: bool) -> Res[int, NumError]:
+    if b == 0:
+        return Err(NumError.division_by_zero)
+    if signed:
+        low, _high = _fixed_bounds(bits, True)
+        if a == low and b == -1:
+            return Err(NumError.overflow)
+        quotient = abs(a) // abs(b)
+        if (a < 0) != (b < 0):
+            quotient = -quotient
+        return Ok(quotient)
+    return Ok(a // b)
+
+
+def fixed_rem(a: int, b: int, bits: int, signed: bool) -> Res[int, NumError]:
+    if b == 0:
+        return Err(NumError.division_by_zero)
+    if signed:
+        low, _high = _fixed_bounds(bits, True)
+        if a == low and b == -1:
+            return Ok(0)
+        quotient = abs(a) // abs(b)
+        if (a < 0) != (b < 0):
+            quotient = -quotient
+        return Ok(a - quotient * b)
+    return Ok(a % b)
+
+
+def fixed_neg(a: int, bits: int, signed: bool) -> Res[int, NumError]:
+    if not signed:
+        return Ok(0) if a == 0 else Err(NumError.overflow)
+    return _fixed_check(-a, bits, signed)
+
+
+def fixed_bit_and(a: int, b: int, bits: int, signed: bool) -> int:
+    return _fixed_norm(a & b, bits, signed)
+
+
+def fixed_bit_or(a: int, b: int, bits: int, signed: bool) -> int:
+    return _fixed_norm(a | b, bits, signed)
+
+
+def fixed_bit_xor(a: int, b: int, bits: int, signed: bool) -> int:
+    return _fixed_norm(a ^ b, bits, signed)
+
+
+def fixed_bit_not(a: int, bits: int, signed: bool) -> int:
+    return _fixed_norm(~a, bits, signed)
+
+
+def fixed_shl(a: int, count: int, bits: int, signed: bool) -> int:
+    shift = count % bits
+    return _fixed_norm(a << shift, bits, signed)
+
+
+def fixed_shr(a: int, count: int, bits: int, signed: bool) -> int:
+    shift = count % bits
+    if signed:
+        return _fixed_norm(a >> shift, bits, signed)
+    mask = (1 << bits) - 1
+    return (a & mask) >> shift
+
+
+def fixed_to(
+    value: int, from_bits: int, from_signed: bool, to_bits: int, to_signed: bool
+) -> int:
+    del from_bits, from_signed
+    return _fixed_norm(value, to_bits, to_signed)
+
+
+def fixed_try_to(
+    value: int, from_bits: int, from_signed: bool, to_bits: int, to_signed: bool
+) -> Opt[int]:
+    del from_bits, from_signed
+    low, high = _fixed_bounds(to_bits, to_signed)
+    if low <= value <= high:
+        return Some(value)
+    return None_()

@@ -4,7 +4,7 @@ str_and_set :: package {
   }
 
   export count_set :: (xs: Set<Int>) -> Result<Int, NumError> {
-    n := 0
+    n: Int := 0
     for x in xs {
       n = (n + 1)?
     }

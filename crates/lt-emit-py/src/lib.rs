@@ -59,7 +59,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     if d.bytes {
         selected.insert("bytes");
     }
-    if d.num || d.decimal || d.json || prelude_referenced {
+    if d.num || d.fixed || d.decimal || d.json || prelude_referenced {
         selected.insert("num");
         selected.insert("option");
         selected.insert("result");

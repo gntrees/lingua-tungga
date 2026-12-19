@@ -10,6 +10,7 @@ pub struct Domains {
     pub str_: bool,
     pub bytes: bool,
     pub decimal: bool,
+    pub fixed: bool,
     pub num: bool,
     pub list: bool,
     pub map: bool,
@@ -69,6 +70,7 @@ fn visit_ty(ty: &Ty, d: &mut Domains) {
         Ty::Str => d.str_ = true,
         Ty::Bytes => d.bytes = true,
         Ty::Decimal => d.decimal = true,
+        Ty::Fixed(_) => d.fixed = true,
         Ty::List(inner) => {
             d.list = true;
             visit_ty(inner, d);
@@ -146,6 +148,7 @@ fn visit_stmt(stmt: &IrStmt, d: &mut Domains) {
 fn visit_expr(expr: &IrExpr, d: &mut Domains) {
     match expr {
         IrExpr::Decimal(_) => d.decimal = true,
+        IrExpr::FixedInt { .. } => d.fixed = true,
         IrExpr::Int(_) | IrExpr::Str(_) | IrExpr::Bool(_) | IrExpr::Var(_) => {}
         IrExpr::List { items, ty } => {
             visit_ty(ty, d);
@@ -269,6 +272,22 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::IntDiv
                 | Builtin::IntRem
                 | Builtin::IntNeg => d.num = true,
+                Builtin::FixedAdd(_)
+                | Builtin::FixedSub(_)
+                | Builtin::FixedMul(_)
+                | Builtin::FixedDiv(_)
+                | Builtin::FixedRem(_)
+                | Builtin::FixedNeg(_)
+                | Builtin::FixedBitAnd(_)
+                | Builtin::FixedBitOr(_)
+                | Builtin::FixedBitXor(_)
+                | Builtin::FixedBitNot(_)
+                | Builtin::FixedShl(_)
+                | Builtin::FixedShr(_)
+                | Builtin::FixedTo { .. }
+                | Builtin::FixedTryTo { .. }
+                | Builtin::BytesGetEndian { .. }
+                | Builtin::BytesPutEndian { .. } => d.fixed = true,
                 Builtin::StrParseDecimal
                 | Builtin::DecimalFromInt
                 | Builtin::DecimalToInt

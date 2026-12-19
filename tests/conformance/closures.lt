@@ -1,19 +1,19 @@
 closures :: package {
   export snapshot :: () -> List<Int> {
-    total := 1
+    total: Int := 1
     add :: (x: Int) => result.unwrap_or(x + total, 0)
     total = 100
     [add(1), add(2)]
   }
 
   export capture_immutable :: () -> Result<Int, NumError> {
-    base :: 10
+    base: Int :: 10
     add :: (x: Int) => x + base
     add(5)
   }
 
   export nested :: () -> Result<Int, NumError> {
-    outer :: 2
+    outer: Int :: 2
     make :: (x: Int) => {
       inner :: (y: Int) => x + y + outer
       inner(1)
