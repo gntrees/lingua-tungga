@@ -56,36 +56,26 @@ lt_str lt_bytes_to_str(lt_bytes value) {
     return text;
 }
 
-int64_t lt_bytes_len(lt_bytes value) {
-    return (int64_t)value.len;
+uint64_t lt_bytes_len(lt_bytes value) {
+    return (uint64_t)value.len;
 }
 
-bool lt_bytes_get(lt_bytes value, int64_t index, int64_t *out) {
-    if (index < 0 || (uint64_t)index >= (uint64_t)value.len) return false;
+bool lt_bytes_get(lt_bytes value, uint64_t index, int64_t *out) {
+    if (index >= (uint64_t)value.len) return false;
     if (out != NULL) *out = (int64_t)value.data[index];
     return true;
 }
 
-lt_bytes lt_bytes_slice(lt_bytes value, int64_t start, int64_t end) {
-    int64_t length = (int64_t)value.len;
-    if (start < 0) {
-        if (start < -length) start = 0;
-        else start += length;
-    }
-    if (end < 0) {
-        if (end < -length) end = 0;
-        else end += length;
-    }
-    if (start < 0) start = 0;
-    if (end > length) end = length;
-    if (end < 0) end = 0;
+lt_bytes lt_bytes_slice(lt_bytes value, uint64_t start, uint64_t end) {
+    uint64_t length = (uint64_t)value.len;
     if (start > length) start = length;
+    if (end > length) end = length;
     if (start > end) start = end;
     size_t count = (size_t)(end - start);
     lt_bytes out = {NULL, 0};
     if (count == 0) return out;
     uint8_t *data = (uint8_t *)lt_alloc(count);
-    memcpy(data, value.data + start, count);
+    memcpy(data, value.data + (size_t)start, count);
     out.data = data;
     out.len = count;
     return out;

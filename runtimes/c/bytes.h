@@ -13,9 +13,9 @@ typedef struct {
 lt_bytes lt_bytes_empty(void);
 lt_bytes lt_bytes_from_str(lt_str value);
 lt_str lt_bytes_to_str(lt_bytes value);
-int64_t lt_bytes_len(lt_bytes value);
-bool lt_bytes_get(lt_bytes value, int64_t index, int64_t *out);
-lt_bytes lt_bytes_slice(lt_bytes value, int64_t start, int64_t end);
+uint64_t lt_bytes_len(lt_bytes value);
+bool lt_bytes_get(lt_bytes value, uint64_t index, int64_t *out);
+lt_bytes lt_bytes_slice(lt_bytes value, uint64_t start, uint64_t end);
 lt_bytes lt_bytes_concat(lt_bytes left, lt_bytes right);
 bool lt_bytes_eq(lt_bytes left, lt_bytes right);
 int lt_bytes_cmp(lt_bytes left, lt_bytes right);

@@ -206,3 +206,230 @@ fn c_usage_uses_lt_str_and_lt_print_and_runs() {
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout), "Hello, world!\n");
 }
+
+#[cfg(unix)]
+#[test]
+fn c_trap_api_dict_keys_validate_utf8() {
+    let dir = temp_dir("dict-trap");
+    let entry = dir.join("trap_dict.lt");
+    std::fs::write(
+        &entry,
+        r#"trap_dict :: package {
+  export api(trap) echo_dict :: (d: Dict<I64>) -> Dict<I64> { d }
+  export api(trap) dict_len :: (d: Dict<I64>) -> U64 { d.len() }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, &out);
+    let generated = std::fs::read_to_string(out.join("c/lt_gen.c")).unwrap();
+    assert!(generated.contains("lt_validate_utf8("), "{generated}");
+    assert!(!generated.contains("lt_validate_str("), "{generated}");
+
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_runtime.h"
+#include "lt_api.h"
+#include <assert.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    (void)argv;
+    lt_utf8 key = lt_utf8_lit("a\0b", 3);
+    int64_t value = 7;
+    if (argc > 1) {
+        const uint8_t bad[1] = { 0xff };
+        lt_utf8 invalid = { bad, 1 };
+        lt_dict bad_dict = lt_dict_new(sizeof(int64_t));
+        bad_dict = lt_dict_insert(bad_dict, invalid, &value);
+        trap_dict_echo_dict(bad_dict);
+        return 0;
+    }
+    lt_dict dict = lt_dict_new(sizeof(int64_t));
+    dict = lt_dict_insert(dict, key, &value);
+    lt_dict echoed = trap_dict_echo_dict(dict);
+    assert(echoed.len == 1);
+    assert(echoed.keys[0].len == 3 && echoed.keys[0].data[1] == 0);
+    assert(trap_dict_dict_len(dict) == 1);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    let binary = dir.join("consumer");
+    cc(&out.join("c"), &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+    assert!(!Command::new(&binary).arg("bad").status().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn c_bytes_slice_uses_unsigned_clamping() {
+    let dir = temp_dir("bytes-u64");
+    let entry = dir.join("bytes_u64.lt");
+    std::fs::write(
+        &entry,
+        r#"bytes_u64 :: package {
+  export api slice_bytes :: (b: Bytes, start: U64, end: U64) -> Bytes {
+    bytes.slice(b, start, end)
+  }
+  export api byte_len :: (b: Bytes) -> U64 { bytes.len(b) }
+  export api byte_get :: (b: Bytes, index: U64) -> Option<U8> {
+    bytes.get(b, index)
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, &out);
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_runtime.h"
+#include "lt_api.h"
+#include <assert.h>
+#include <string.h>
+
+int main(void) {
+    const uint8_t data[6] = { 'a', 'b', 'c', 'd', 'e', 'f' };
+    lt_bytes value = { data, 6 };
+    lt_bytes tail = bytes_u64_slice_bytes(value, 3, UINT64_MAX);
+    assert(tail.len == 3 && memcmp(tail.data, "def", 3) == 0);
+    lt_bytes empty = bytes_u64_slice_bytes(value, UINT64_MAX, 6);
+    assert(empty.len == 0);
+    lt_bytes empty2 = bytes_u64_slice_bytes(value, UINT64_MAX, UINT64_MAX);
+    assert(empty2.len == 0);
+    assert(bytes_u64_byte_len(value) == UINT64_C(6));
+    Lt_o_u8 got = bytes_u64_byte_get(value, UINT64_C(1));
+    assert(got.tag == 1 && got.value == 'b');
+    Lt_o_u8 none = bytes_u64_byte_get(value, UINT64_MAX);
+    assert(none.tag == 0);
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    let binary = dir.join("consumer");
+    cc(&out.join("c"), &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn c_text_preserves_nul_in_templates_display_and_print() {
+    let dir = temp_dir("text-nul");
+    let entry = dir.join("text_nul.lt");
+    std::fs::write(
+        &entry,
+        r#"text_nul :: package {
+  export api template_nul :: (s: Utf8) -> Utf8 {
+    `a\u{0}${s}c\u{0}`
+  }
+  export api interpolate_texts :: (a: Ascii, u: Utf16, p: Utf32) -> Utf8 {
+    `${a}/${u}/${p}`
+  }
+  export api display_utf8 :: (u: Utf8) -> Utf8 { display.to_string(u) }
+  export api display_ascii :: (a: Ascii) -> Utf8 { display.to_string(a) }
+  export api display_utf16 :: (u: Utf16) -> Utf8 { display.to_string(u) }
+  export api display_utf32 :: (p: Utf32) -> Utf8 { display.to_string(p) }
+  export api method_ascii :: (a: Ascii) -> Utf8 { a.to_string() }
+
+  print_nul :: test {
+    s: Utf8 :: "a\u{0}b"
+    expect.eq(s, s)
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, &out);
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_runtime.h"
+#include "lt_api.h"
+#include <assert.h>
+#include <string.h>
+
+static int utf8_is(lt_utf8 value, const uint8_t *bytes, size_t len) {
+    return value.len == len && (len == 0 || memcmp(value.data, bytes, len) == 0);
+}
+
+int main(void) {
+    const uint8_t nul_text[3] = { 'a', 0, 'b' };
+    lt_utf8 s = { nul_text, 3 };
+    const uint8_t template_expected[7] = { 'a', 0, 'a', 0, 'b', 'c', 0 };
+    lt_utf8 templated = text_nul_template_nul(s);
+    assert(utf8_is(templated, template_expected, sizeof template_expected));
+    const uint8_t ascii_bytes[1] = { 0 };
+    lt_ascii a = { ascii_bytes, 1 };
+    const uint16_t utf16_units[1] = { 0 };
+    lt_utf16 u = { utf16_units, 1 };
+    const uint32_t utf32_points[1] = { 0 };
+    lt_utf32 p = { utf32_points, 1 };
+    const uint8_t interp_expected[5] = { 0, '/', 0, '/', 0 };
+    lt_utf8 interp = text_nul_interpolate_texts(a, u, p);
+    assert(utf8_is(interp, interp_expected, sizeof interp_expected));
+    assert(utf8_is(text_nul_display_utf8(s), nul_text, 3));
+    assert(utf8_is(text_nul_display_ascii(a), ascii_bytes, 1));
+    assert(utf8_is(text_nul_display_utf16(u), ascii_bytes, 1));
+    assert(utf8_is(text_nul_display_utf32(p), ascii_bytes, 1));
+    assert(utf8_is(text_nul_method_ascii(a), ascii_bytes, 1));
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    let binary = dir.join("consumer");
+    cc(&out.join("c"), &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+
+    // The usage example rewrites `expect.eq` to `Print`; text values must not
+    // stop at an embedded NUL in stdout either.
+    let usage_out = dir.join("usage_out");
+    let output = Command::new(bin())
+        .args(["test", "-t", "c", "--usage"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&usage_out)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let usage = usage_out.join("c/usage/text_nul.c");
+    let usage_sources: Vec<PathBuf> = std::fs::read_dir(usage_out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("tests.c"))
+        .collect();
+    let usage_binary = dir.join("usage");
+    cc(
+        &usage_out.join("c"),
+        &usage_sources,
+        &usage,
+        &usage_binary,
+        true,
+    );
+    let run = Command::new(&usage_binary).output().unwrap();
+    assert!(run.status.success());
+    assert_eq!(run.stdout, b"a\0b\n");
+}

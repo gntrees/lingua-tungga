@@ -688,7 +688,7 @@ impl<'a> Ctx<'a> {
                         "printf(\"%s\\n\", ({}) ? \"true\" : \"false\");",
                         frag.code
                     )),
-                    Ty::Str => prelude.push(format!("lt_print({});", frag.code)),
+                    Ty::Str | Ty::Text(_) => prelude.push(format!("lt_print(({}));", frag.code)),
                     _ => {
                         let disp = self.meta_name(&ty, MetaKind::Disp);
                         prelude.push(format!("lt_print({disp}({}));", frag.code));
@@ -707,6 +707,15 @@ impl<'a> Ctx<'a> {
                         prelude: frag.prelude,
                         code: frag.code,
                     };
+                }
+                if matches!(out, Ty::Text(TextType::Utf8)) {
+                    if let Ty::Text(kind) = ty {
+                        let helper = format!("lt_disp_{}_utf8", crate::c_text_name(*kind));
+                        return Frag {
+                            prelude: frag.prelude,
+                            code: format!("{helper}({})", frag.code),
+                        };
+                    }
                 }
                 let disp = self.meta_name(ty, MetaKind::Disp);
                 let rendered = format!("{disp}({})", frag.code);
@@ -738,14 +747,22 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
-                        prelude.push(format!("lt_buf_str(&{buffer}, {});", c_string(part)));
+                        prelude.push(format!(
+                            "lt_buf_bytes(&{buffer}, {}, {});",
+                            c_string(part),
+                            part.len()
+                        ));
                     }
                     if let Some(inner) = exprs.get(index) {
                         let frag = self.expr(inner, level);
                         prelude.extend(frag.prelude);
-                        let inner_ty = self.expr_ty(inner);
-                        if matches!(inner_ty, Ty::Text(TextType::Utf8)) {
-                            prelude.push(format!("lt_buf_utf8(&{buffer}, {});", frag.code));
+                        let inner_ty = self.resolve(&self.expr_ty(inner));
+                        if let Ty::Text(kind) = inner_ty {
+                            prelude.push(format!(
+                                "lt_buf_{}(&{buffer}, {});",
+                                crate::c_text_name(kind),
+                                frag.code
+                            ));
                         } else {
                             let disp = self.meta_name(&inner_ty, MetaKind::Disp);
                             prelude.push(format!("lt_buf_str(&{buffer}, {disp}({}));", frag.code));
@@ -1943,7 +1960,7 @@ impl<'a> Ctx<'a> {
             },
             Builtin::BytesLen => Frag {
                 prelude,
-                code: format!("((int64_t)lt_bytes_len({}))", recv.code),
+                code: format!("lt_bytes_len({})", recv.code),
             },
             Builtin::BytesGet => {
                 let option = self.type_ref(&result_ty);
@@ -4675,7 +4692,7 @@ impl<'a> Ctx<'a> {
                 lines.push(format!(
                     "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
                 ));
-                lines.push(format!("{pad}    lt_validate_str({tmp}.keys[{idx}]);"));
+                lines.push(format!("{pad}    lt_validate_utf8({tmp}.keys[{idx}]);"));
                 lines.push(format!(
                     "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
                 ));

@@ -1,5 +1,7 @@
 #include "lt_runtime.h"
 
+#undef lt_print
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,6 +179,10 @@ lt_buf lt_buf_new(void) {
 }
 
 static void lt_buf_reserve(lt_buf *buf, size_t extra) {
+    if (extra > (size_t)PTRDIFF_MAX || buf->len > (size_t)PTRDIFF_MAX - extra - 1) {
+        lt_panic("text buffer too large");
+        return;
+    }
     if (buf->len + extra + 1 <= buf->cap) return;
     size_t cap = buf->cap == 0 ? 64 : buf->cap;
     while (cap < buf->len + extra + 1) cap *= 2;
@@ -188,8 +194,12 @@ static void lt_buf_reserve(lt_buf *buf, size_t extra) {
     buf->cap = cap;
 }
 
-static void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes) {
+void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes) {
     if (bytes == 0) return;
+    if (bytes > (size_t)PTRDIFF_MAX) {
+        lt_panic("text buffer too large");
+        return;
+    }
     lt_buf_reserve(buf, bytes);
     memcpy(buf->data + buf->len, data, bytes);
     buf->len += bytes;
@@ -1444,10 +1454,18 @@ static bool lt_text_ascii_valid(const uint8_t *data, size_t len) {
 
 static void lt_text_buf_append(lt_buf *buf, const uint8_t *data, size_t bytes) {
     if (bytes == 0) return;
+    if (bytes > (size_t)PTRDIFF_MAX) {
+        lt_panic("text buffer too large");
+        return;
+    }
     lt_buf_reserve(buf, bytes);
     memcpy(buf->data + buf->len, data, bytes);
     buf->len += bytes;
     buf->data[buf->len] = '\0';
+}
+
+void lt_buf_ascii(lt_buf *buf, lt_ascii value) {
+    lt_text_buf_append(buf, value.data, value.len);
 }
 
 void lt_buf_utf8(lt_buf *buf, lt_utf8 value) {
@@ -1471,6 +1489,18 @@ static void lt_text_append_utf16_utf8(lt_buf *buf, lt_utf16 value) {
         } else {
             lt_buf_char(buf, cp);
         }
+    }
+}
+
+void lt_buf_utf16(lt_buf *buf, lt_utf16 value) {
+    lt_text_append_utf16_utf8(buf, value);
+}
+
+void lt_buf_utf32(lt_buf *buf, lt_utf32 value) {
+    for (size_t index = 0; index < value.len; index++) {
+        uint32_t cp = value.data[index];
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
+        lt_buf_char(buf, cp);
     }
 }
 
@@ -1751,18 +1781,57 @@ lt_str lt_disp_utf8(lt_utf8 value) {
 
 lt_str lt_disp_utf16(lt_utf16 value) {
     lt_buf buf = lt_buf_new();
-    lt_text_append_utf16_utf8(&buf, value);
+    lt_buf_utf16(&buf, value);
     return lt_buf_finish(&buf);
 }
 
 lt_str lt_disp_utf32(lt_utf32 value) {
     lt_buf buf = lt_buf_new();
-    for (size_t index = 0; index < value.len; index++) {
-        uint32_t cp = value.data[index];
-        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) cp = 0xFFFD;
-        lt_buf_char(&buf, cp);
-    }
+    lt_buf_utf32(&buf, value);
     return lt_buf_finish(&buf);
+}
+
+lt_utf8 lt_disp_ascii_utf8(lt_ascii value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_ascii(&buf, value);
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+lt_utf8 lt_disp_utf16_utf8(lt_utf16 value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_utf16(&buf, value);
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+lt_utf8 lt_disp_utf32_utf8(lt_utf32 value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_utf32(&buf, value);
+    return lt_text_buf_finish_utf8(&buf);
+}
+
+static void lt_print_bytes_line(const char *data, size_t len) {
+    if (len > 0 && data != NULL) fwrite(data, 1, len, stdout);
+    fputc('\n', stdout);
+}
+
+void lt_print_ascii(lt_ascii value) {
+    lt_print_bytes_line((const char *)value.data, value.len);
+}
+
+void lt_print_utf8(lt_utf8 value) {
+    lt_print_bytes_line((const char *)value.data, value.len);
+}
+
+void lt_print_utf16(lt_utf16 value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_utf16(&buf, value);
+    lt_print_bytes_line(buf.data, buf.len);
+}
+
+void lt_print_utf32(lt_utf32 value) {
+    lt_buf buf = lt_buf_new();
+    lt_buf_utf32(&buf, value);
+    lt_print_bytes_line(buf.data, buf.len);
 }
 
 /* --- validation -------------------------------------------------------- */

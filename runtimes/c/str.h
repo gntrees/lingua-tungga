@@ -22,6 +22,7 @@ typedef struct {
 } lt_buf;
 
 lt_buf lt_buf_new(void);
+void lt_buf_bytes(lt_buf *buf, const char *data, size_t bytes);
 void lt_buf_str(lt_buf *buf, lt_str value);
 void lt_buf_cstr(lt_buf *buf, const char *value);
 void lt_buf_char(lt_buf *buf, uint32_t code_point);
