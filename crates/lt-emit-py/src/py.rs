@@ -689,7 +689,23 @@ impl<'a> Emitter<'a> {
         )
     }
 
+    fn tuple_literal(items: &[String]) -> String {
+        match items.len() {
+            0 => "()".to_string(),
+            1 => format!("({},)", items[0]),
+            _ => format!("({})", items.join(", ")),
+        }
+    }
+
     fn descriptor(&self, ty: &Ty) -> String {
+        self.descriptor_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    fn descriptor_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> String {
         match ty {
             Ty::Int | Ty::Fixed(_) => "(\"int\",)".to_string(),
             Ty::Decimal => "(\"decimal\",)".to_string(),
@@ -702,24 +718,75 @@ impl<'a> Emitter<'a> {
             Ty::Bytes => "(\"bytes\",)".to_string(),
             Ty::Unit => "(\"unit\",)".to_string(),
             Ty::Handle(_) => "(\"handle\",)".to_string(),
-            Ty::List(inner) => format!("(\"list\", {})", self.descriptor(inner)),
-            Ty::Array(inner, _) => format!("(\"array\", {})", self.descriptor(inner)),
-            Ty::Set(inner) => format!("(\"set\", {})", self.descriptor(inner)),
+            Ty::List(inner) => format!("(\"list\", {})", self.descriptor_in(inner, seen)),
+            Ty::Array(inner, _) => format!("(\"array\", {})", self.descriptor_in(inner, seen)),
+            Ty::Set(inner) => format!("(\"set\", {})", self.descriptor_in(inner, seen)),
             Ty::Map(key, value) => format!(
                 "(\"map\", {}, {})",
-                self.descriptor(key),
-                self.descriptor(value)
+                self.descriptor_in(key, seen),
+                self.descriptor_in(value, seen)
             ),
-            Ty::Dict(value) => format!("(\"dict\", {})", self.descriptor(value)),
-            Ty::Option(inner) => format!("(\"option\", {})", self.descriptor(inner)),
+            Ty::Dict(value) => format!("(\"dict\", {})", self.descriptor_in(value, seen)),
+            Ty::Option(inner) => format!("(\"option\", {})", self.descriptor_in(inner, seen)),
             Ty::Result(ok, err) => format!(
                 "(\"result\", {}, {})",
-                self.descriptor(ok),
-                self.descriptor(err)
+                self.descriptor_in(ok, seen),
+                self.descriptor_in(err, seen)
             ),
-            Ty::Named(..) => {
+            Ty::Named(name, args) => {
                 let safe = !self.ty_contains_handle(ty, &mut std::collections::HashSet::new());
-                format!("(\"named\", {})", if safe { "True" } else { "False" })
+                if safe {
+                    return "(\"named\", True)".to_string();
+                }
+                if !seen.insert(name.clone()) {
+                    return "(\"named\", False)".to_string();
+                }
+                let mut rendered = "(\"named\", False)".to_string();
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let field_descs: Vec<String> = decl
+                            .fields
+                            .iter()
+                            .map(|field| self.descriptor_in(&substitute(&field.ty, &subst), seen))
+                            .collect();
+                        rendered =
+                            format!("(\"named_struct\", {})", Self::tuple_literal(&field_descs));
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        let variants: Vec<String> = decl
+                            .variants
+                            .iter()
+                            .map(|variant| {
+                                let payload_descs: Vec<String> = variant
+                                    .payload
+                                    .iter()
+                                    .map(|payload| {
+                                        self.descriptor_in(&substitute(payload, &subst), seen)
+                                    })
+                                    .collect();
+                                format!(
+                                    "({}, {})",
+                                    quote(&variant.name),
+                                    Self::tuple_literal(&payload_descs)
+                                )
+                            })
+                            .collect();
+                        rendered = format!("(\"named_enum\", {})", Self::tuple_literal(&variants));
+                    }
+                }
+                seen.remove(name);
+                rendered
             }
             Ty::Fn(..) | Ty::FnPtr(..) | Ty::Generic(_) | Ty::Var(_) | Ty::Error => {
                 "(\"opaque\",)".to_string()
@@ -913,12 +980,101 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn ty_has_boundary_op_in(
+        &self,
+        ty: &Ty,
+        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
+    ) -> bool {
+        match ty {
+            Ty::Fixed(_)
+            | Ty::Text(_)
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Generic(_) => true,
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.ty_has_boundary_op_in(inner, seen)
+            }
+            Ty::Array(inner, _) => self.ty_has_boundary_op_in(inner, seen),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.ty_has_boundary_op_in(key, seen) || self.ty_has_boundary_op_in(value, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.ty_has_boundary_op_in(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: std::collections::HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.ty_has_boundary_op_in(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            Ty::Bool
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Handle(_)
+            | Ty::Fn(_, _)
+            | Ty::FnPtr(_, _)
+            | Ty::Int
+            | Ty::Decimal
+            | Ty::Str
+            | Ty::Var(_)
+            | Ty::Error => false,
+        }
+    }
+
+    fn ty_has_boundary_op(&self, ty: &Ty) -> bool {
+        self.ty_has_boundary_op_in(ty, &mut std::collections::HashSet::new())
+    }
+
+    /// Whether an `api` parameter must be copied before trap/convert boundary
+    /// logic. Containers keep their existing value-isolation copy; named
+    /// records, enums, options and results also need a copy whenever their
+    /// leaves can be rewritten, since boundary emission updates their fields.
+    fn ty_needs_boundary_copy(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::List(_) | Ty::Map(_, _) | Ty::Dict(_) | Ty::Set(_) => true,
+            Ty::Array(_, _) | Ty::Option(_) | Ty::Result(_, _) | Ty::Named(..) => {
+                self.ty_needs_copy(ty) || self.ty_has_boundary_op(ty)
+            }
+            _ => false,
+        }
+    }
+
     fn copy_expr(&self, ty: &Ty, code: &str) -> String {
         if self.ty_needs_copy(ty) {
             format!("_lt.copy_desc({code}, {})", self.descriptor(ty))
         } else {
             code.to_string()
         }
+    }
+
+    fn boundary_copy_expr(&self, ty: &Ty, code: &str) -> String {
+        format!("_lt.copy_desc({code}, {})", self.descriptor(ty))
     }
 
     fn type_ref(&mut self, ty: &Ty) -> String {
@@ -1658,6 +1814,10 @@ impl<'a> Emitter<'a> {
             let mut validation_lines = Vec::new();
             for param in &function.params {
                 let local = member(&param.name);
+                if self.ty_needs_boundary_copy(&param.ty) {
+                    let copied = self.boundary_copy_expr(&param.ty, &local);
+                    validation_lines.push(format!("    {local} = {copied}"));
+                }
                 if function.boundary == BoundaryMode::Trap {
                     let mut stack = Vec::new();
                     self.emit_boundary(
@@ -1668,10 +1828,6 @@ impl<'a> Emitter<'a> {
                         1,
                         &mut stack,
                     );
-                }
-                if self.ty_needs_copy(&param.ty) {
-                    let copied = self.copy_expr(&param.ty, &local);
-                    validation_lines.push(format!("    {local} = {copied}"));
                 }
             }
             if function.boundary == BoundaryMode::Convert {

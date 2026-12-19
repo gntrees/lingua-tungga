@@ -390,3 +390,243 @@ fn main() {
         .unwrap();
     assert!(status.success(), "rust boundary consumer failed");
 }
+
+const IMMUTABLE_SOURCE: &str = r#"immutable :: package {
+  export api Simple :: struct {
+    a: Ascii
+  }
+
+  export api Box :: struct {
+    a: Ascii
+    b: Utf8
+  }
+
+  export api Labeled :: enum {
+    Label(Ascii)
+  }
+
+  export api Opaque :: handle
+
+  export api Session :: struct {
+    conn: Opaque
+    label: Utf8
+  }
+
+  export api simple_echo :: (s: Simple) -> Simple { s }
+  export api box_echo :: (b: Box) -> Box { b }
+  export api labeled_echo :: (e: Labeled) -> Labeled { e }
+  export api opt_echo :: (o: Option<Ascii>) -> Option<Ascii> { o }
+  export api res_echo :: (r: Result<Ascii, Ascii>) -> Result<Ascii, Ascii> { r }
+  export api list_simple_echo :: (xs: List<Simple>) -> List<Simple> { xs }
+  export api map_simple_echo :: (m: Map<Utf8, Simple>) -> Map<Utf8, Simple> { m }
+  export api session_echo :: (s: Session) -> Session { s }
+  export api(trap) trap_map :: (m: Map<Utf8, Ascii>) -> Map<Utf8, Ascii> { m }
+  export api(trap) trap_set :: (s: Set<Ascii>) -> Set<Ascii> { s }
+  export api(trap) trap_dict :: (d: Dict<Ascii>) -> Dict<Ascii> { d }
+  export api id<T> :: (value: T) -> T { value }
+}
+"#;
+
+fn function_body<'a>(source: &'a str, name: &str) -> &'a str {
+    let start = source
+        .find(&format!("function {name}"))
+        .unwrap_or_else(|| panic!("missing function {name} in:\n{source}"));
+    let rest = &source[start..];
+    let end = rest
+        .find("\n}\n")
+        .map(|index| index + 3)
+        .unwrap_or(rest.len());
+    &rest[..end]
+}
+
+#[test]
+fn ts_py_boundary_inputs_are_not_mutated_and_generic_utf8_allows_nul() {
+    let dir = temp_dir("immutable");
+    let entry = dir.join("immutable.lt");
+    std::fs::write(&entry, IMMUTABLE_SOURCE).unwrap();
+    let out = dir.join("out");
+
+    build("py", &entry, &out);
+    let script = dir.join("consumer.py");
+    std::fs::write(
+        &script,
+        r#"import sys
+sys.path.insert(0, ".")
+sys.path.insert(0, "gen")
+import immutable as api
+import lt_runtime as lt
+
+def raises(fn):
+    try:
+        fn()
+    except Exception:
+        return
+    raise AssertionError("expected trap")
+
+s = api.Simple(a="é")
+r = api.simple_echo(s)
+assert r.a == "?" and s.a == "é", "simple struct input mutated"
+
+b = api.Box(a="é", b="\ud800")
+rb = api.box_echo(b)
+assert rb.a == "?" and rb.b == "\ufffd"
+assert b.a == "é" and b.b == "\ud800", "struct fields mutated"
+
+e = api.Labeled.label("é")
+re = api.labeled_echo(e)
+assert re.values[0] == "?" and e.values[0] == "é", "enum payload mutated"
+
+o = lt.Some("é")
+ro = api.opt_echo(o)
+assert ro.values[0] == "?" and o.values[0] == "é", "option payload mutated"
+
+ok = lt.Ok("é")
+rok = api.res_echo(ok)
+assert rok.values[0] == "?" and ok.values[0] == "é", "ok payload mutated"
+err = lt.Err("é")
+rerr = api.res_echo(err)
+assert rerr.tag == "err" and rerr.values[0] == "?"
+assert err.values[0] == "é", "err payload mutated"
+
+sx = api.Simple(a="é")
+xs = [sx]
+rx = api.list_simple_echo(xs)
+assert rx[0].a == "?" and xs[0].a == "é" and sx.a == "é", "named element mutated"
+
+m = {"k": api.Simple(a="é")}
+rm = api.map_simple_echo(m)
+assert rm["k"].a == "?" and m["k"].a == "é", "named map value mutated"
+
+conn = object()
+session = api.Session(conn=conn, label="\ud800")
+rsession = api.session_echo(session)
+assert rsession.conn is conn and rsession.label == "\ufffd"
+assert session.label == "\ud800", "handle struct input mutated"
+
+trap_map = {"k": "é"}
+raises(lambda: api.trap_map(trap_map))
+assert trap_map["k"] == "é", "trap map corrupted input"
+trap_set = {"é"}
+raises(lambda: api.trap_set(trap_set))
+assert trap_set == {"é"}, "trap set corrupted input"
+trap_dict = {"k": "é"}
+raises(lambda: api.trap_dict(trap_dict))
+assert trap_dict["k"] == "é", "trap dict corrupted input"
+
+assert api.id("a\0b") == "a\0b"
+raises(lambda: api.id("\ud800"))
+"#,
+    )
+    .unwrap();
+    let status = Command::new("python3")
+        .arg(&script)
+        .current_dir(out.join("py"))
+        .status()
+        .unwrap();
+    assert!(
+        status.success(),
+        "Python boundary immutability consumer failed"
+    );
+
+    build("ts", &entry, &out);
+    let ts = read(&out, "ts/src/immutable.ts");
+    let simple = function_body(&ts, "simpleEcho");
+    assert!(simple.contains("new Simple("), "{simple}");
+    assert!(
+        simple.find("s = ((__Bc").unwrap() < simple.find("boundaryText").unwrap(),
+        "simple struct must be copied before conversion:\n{simple}"
+    );
+
+    let boxed = function_body(&ts, "boxEcho");
+    assert!(
+        boxed.find("b = ((__Bc").unwrap() < boxed.find("boundaryText").unwrap(),
+        "struct field conversion must follow the copy:\n{boxed}"
+    );
+
+    let labeled = function_body(&ts, "labeledEcho");
+    assert!(
+        labeled.find("e = ((__Bc").unwrap() < labeled.find("boundaryText").unwrap(),
+        "enum payload conversion must follow the copy:\n{labeled}"
+    );
+
+    let optional = function_body(&ts, "optEcho");
+    assert!(
+        optional.find("o = lt.optCopy(o").unwrap() < optional.find("boundaryText").unwrap(),
+        "option wrapper must be copied before conversion:\n{optional}"
+    );
+
+    let result = function_body(&ts, "resEcho");
+    assert!(
+        result.find("r = lt.resCopy(r").unwrap() < result.find("boundaryText").unwrap(),
+        "result wrapper must be copied before conversion:\n{result}"
+    );
+
+    let list = function_body(&ts, "listSimpleEcho");
+    assert!(list.contains("new Simple("), "{list}");
+    assert!(
+        list.find("xs = lt.listCopy(xs").unwrap() < list.find("boundaryText").unwrap(),
+        "named list elements must be copied before conversion:\n{list}"
+    );
+
+    let map = function_body(&ts, "mapSimpleEcho");
+    assert!(map.contains("new Simple("), "{map}");
+    assert!(
+        map.find("m = lt.mapCopy(m").unwrap() < map.find("boundaryText").unwrap(),
+        "named map values must be copied before conversion:\n{map}"
+    );
+
+    let session = function_body(&ts, "sessionEcho");
+    assert!(
+        session.contains("conn: __Bc") && session.contains("label: __Bc"),
+        "handle-preserving session copy must copy its fields:\n{session}"
+    );
+    assert!(
+        session.find("s = ((__Bc").unwrap() < session.find("boundaryText").unwrap(),
+        "handle struct conversion must follow the copy:\n{session}"
+    );
+
+    for (name, copy_prefix) in [
+        ("trapMap", "m = lt.mapCopy(m"),
+        ("trapSet", "s = lt.setCopy(s"),
+        ("trapDict", "d = lt.dictCopy(d"),
+    ] {
+        let body = function_body(&ts, name);
+        let copy_at = body
+            .find(copy_prefix)
+            .unwrap_or_else(|| panic!("missing boundary copy in {name}:\n{body}"));
+        let clear_at = body
+            .find(".clear()")
+            .unwrap_or_else(|| panic!("missing trap clear in {name}:\n{body}"));
+        assert!(
+            copy_at < clear_at,
+            "trap {name} must copy before clearing the collection:\n{body}"
+        );
+    }
+
+    let core = read(&out, "ts/_lingua_rt/core.ts");
+    let validate_utf8 = core
+        .find("export function validateUtf8")
+        .expect("missing validateUtf8 in runtime");
+    let validate_str = core
+        .find("export function validateStr")
+        .expect("missing validateStr in runtime");
+    let validate_any = core
+        .find("export function validateAny")
+        .expect("missing validateAny in runtime");
+    assert!(
+        core[validate_utf8..validate_str].contains("lone surrogate"),
+        "validateUtf8 must reject lone surrogates:\n{core}"
+    );
+    assert!(
+        !core[validate_utf8..validate_str].contains("U+0000"),
+        "generic UTF-8 validation must allow U+0000:\n{core}"
+    );
+    assert!(
+        core[validate_any..].contains("validateUtf8(value)"),
+        "validateAny must validate strings as Utf8:\n{core}"
+    );
+    assert!(
+        !core[validate_any..].contains("validateStr(value)"),
+        "validateAny must not use the legacy Str validation:\n{core}"
+    );
+}

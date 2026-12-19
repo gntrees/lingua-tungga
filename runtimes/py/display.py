@@ -291,6 +291,32 @@ def _copy_desc(value: Any, desc: Any) -> Any:
         )
     if kind == "named":
         return _copy_any(value) if desc[1] else value
+    if kind == "named_struct":
+        copied = type(value)(
+            **{
+                field.name: _copy_desc(getattr(value, field.name), field_desc)
+                for field, field_desc in zip(fields(value), desc[1])
+            }
+        )
+        if hasattr(value, "_lt_descs"):
+            object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+        return copied
+    if kind == "named_enum":
+        for tag, payload_descs in desc[1]:
+            if value.tag == tag:
+                copied = type(value)(
+                    value.tag,
+                    tuple(
+                        _copy_desc(item, item_desc)
+                        for item, item_desc in zip(value.values, payload_descs)
+                    ),
+                    value.order,
+                    value.kind,
+                )
+                if hasattr(value, "_lt_descs"):
+                    object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+                return copied
+        return value
     return value
 
 

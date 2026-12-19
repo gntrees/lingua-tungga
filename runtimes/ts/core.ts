@@ -362,6 +362,21 @@ export function strCmp(left: string, right: string): number {
   }
 }
 
+export function validateUtf8(value: string): void {
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    if (unit >= 0xd800 && unit <= 0xdbff) {
+      const low = value.charCodeAt(i + 1);
+      if (!(low >= 0xdc00 && low <= 0xdfff)) {
+        throw new Error("Utf8 contains a lone surrogate");
+      }
+      i++;
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      throw new Error("Utf8 contains a lone surrogate");
+    }
+  }
+}
+
 export function validateStr(value: string): void {
   if (value.includes("\0")) throw new Error("Str contains U+0000");
   for (let i = 0; i < value.length; i++) {
@@ -380,7 +395,7 @@ export function validateStr(value: string): void {
 // is erased in the emitted API. Mirrors Rust's `T: LtValidate` bound.
 export function validateAny(value: unknown, seen: Set<object> = new Set()): void {
   if (typeof value === "string") {
-    validateStr(value);
+    validateUtf8(value);
     return;
   }
   if (value === null || typeof value !== "object") return;
