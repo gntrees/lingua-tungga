@@ -587,7 +587,7 @@ func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 		seen[ptr] = true
 		validateAnyValue(value.Elem(), seen)
 	case reflect.String:
-		ValidateStr(value.String())
+		ValidateUtf8(Utf8(value.String()))
 	case reflect.Slice:
 		if value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8 {
 			return

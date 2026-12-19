@@ -284,21 +284,10 @@ func TextConvert(from, to string, value any) Variant {
 }
 
 func text_to_bytes_raw(source, endian string, value any) ([]byte, bool) {
-	points, ok := text_points(source, value)
-	if !ok {
-		return nil, false
-	}
 	little := endian != "be"
-	switch source {
-	case "ascii":
-		out := make([]byte, 0, len(points))
-		for _, cp := range points {
-			out = append(out, byte(cp))
-		}
-		return out, true
-	case "utf8":
-		return []byte(string(points)), true
-	case "utf16":
+	if source == "utf16" {
+		// Utf16 preserves unpaired surrogates, so serialize its code units
+		// directly instead of routing through scalar validation.
 		units, ok := value.(Utf16)
 		if !ok {
 			return nil, false
@@ -312,6 +301,20 @@ func text_to_bytes_raw(source, endian string, value any) ([]byte, bool) {
 			}
 		}
 		return out, true
+	}
+	points, ok := text_points(source, value)
+	if !ok {
+		return nil, false
+	}
+	switch source {
+	case "ascii":
+		out := make([]byte, 0, len(points))
+		for _, cp := range points {
+			out = append(out, byte(cp))
+		}
+		return out, true
+	case "utf8":
+		return []byte(string(points)), true
 	default:
 		out := make([]byte, 0, len(points)*4)
 		for _, cp := range points {

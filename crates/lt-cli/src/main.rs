@@ -1203,7 +1203,12 @@ fn py_native_key(ty: &Ty) -> bool {
 fn go_native_key(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
+        Ty::Int
+            | Ty::Fixed(_)
+            | Ty::Bool
+            | Ty::Str
+            | Ty::JsonNumber
+            | Ty::Text(lt_hir::TextType::Ascii | lt_hir::TextType::Utf8)
     )
 }
 

@@ -885,7 +885,12 @@ impl<'a> Emitter<'a> {
     fn native_key(&self, ty: &Ty) -> bool {
         matches!(
             ty,
-            Ty::Int | Ty::Fixed(_) | Ty::Bool | Ty::Str | Ty::Text(_) | Ty::JsonNumber
+            Ty::Int
+                | Ty::Fixed(_)
+                | Ty::Bool
+                | Ty::Str
+                | Ty::JsonNumber
+                | Ty::Text(TextType::Ascii | TextType::Utf8)
         )
     }
 
@@ -1746,7 +1751,7 @@ impl<'a> Emitter<'a> {
                 let entry = self.temp("v");
                 lines.push(format!("{pad}{tmp} := {expr}"));
                 lines.push(format!("{pad}for _, {entry} := range {tmp}.Entries {{"));
-                lines.push(format!("{pad}\tlt.ValidateStr({entry}.Key)"));
+                lines.push(format!("{pad}\tlt.ValidateUtf8({entry}.Key)"));
                 self.emit_validation(lines, value, &format!("{entry}.Value"), level + 1);
                 lines.push(format!("{pad}}}"));
             }
