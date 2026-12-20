@@ -357,7 +357,7 @@ fn api_manifest_matches_the_emitted_c_header_and_consumer() {
         "C header is missing the callback-taking function: {header}"
     );
 
-    let consumer = out.join("c/consumer.c");
+    let consumer = out.join("consumer.c");
     std::fs::write(
         &consumer,
         r#"#include "lt_api.h"
@@ -382,19 +382,26 @@ int main(void) {
 "#,
     )
     .unwrap();
-    let status = Command::new("cc")
-        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
-        .arg(out.join("c"))
-        .arg(out.join("c/lt_runtime.c"))
-        .arg(out.join("c/lt_fixed.c"))
-        .arg(out.join("c/lt_gen.c"))
+    let mut c_sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    c_sources.sort();
+    let mut cc = Command::new("cc");
+    cc.args(["-std=c11", "-Wall", "-Wextra", "-I"])
+        .arg(out.join("c"));
+    for source in &c_sources {
+        cc.arg(source);
+    }
+    let status = cc
         .arg(&consumer)
         .args(["-lm", "-o"])
-        .arg(out.join("c/consumer"))
+        .arg(out.join("consumer"))
         .status()
         .unwrap();
     assert!(status.success(), "C consumer did not compile");
-    let run = Command::new(out.join("c/consumer")).status().unwrap();
+    let run = Command::new(out.join("consumer")).status().unwrap();
     assert!(run.success(), "C consumer failed");
 }
 

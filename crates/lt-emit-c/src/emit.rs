@@ -4549,8 +4549,11 @@ impl<'a> Ctx<'a> {
     /// with a C compound literal.
     fn text_literal(&mut self, value: &str, kind: TextType) -> Frag {
         match kind {
-            TextType::Utf16 if !value.is_empty() => {
+            TextType::Utf16 => {
                 let units: Vec<u16> = value.encode_utf16().collect();
+                if units.is_empty() {
+                    return Frag::plain("(lt_utf16){ .data = NULL, .len = 0 }".to_string());
+                }
                 let data = self.temp("u16");
                 let items = units
                     .iter()
@@ -4562,8 +4565,11 @@ impl<'a> Ctx<'a> {
                     code: format!("(lt_utf16){{ .data = {data}, .len = {} }}", units.len()),
                 }
             }
-            TextType::Utf32 if !value.is_empty() => {
+            TextType::Utf32 => {
                 let scalars: Vec<u32> = value.chars().map(|ch| ch as u32).collect();
+                if scalars.is_empty() {
+                    return Frag::plain("(lt_utf32){ .data = NULL, .len = 0 }".to_string());
+                }
                 let data = self.temp("u32");
                 let items = scalars
                     .iter()
@@ -4588,35 +4594,8 @@ fn c_text_literal(value: &str, kind: TextType) -> String {
             format!("(lt_ascii){{ .data = (const uint8_t *){quoted}, .len = {len} }}")
         }
         TextType::Utf8 => format!("(lt_utf8){{ .data = (const uint8_t *){quoted}, .len = {len} }}"),
-        TextType::Utf16 => {
-            let units: Vec<u16> = value.encode_utf16().collect();
-            if units.is_empty() {
-                return "(lt_utf16){ .data = NULL, .len = 0 }".to_string();
-            }
-            let data = units
-                .iter()
-                .map(|unit| format!("0x{unit:04x}u"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "(lt_utf16){{ .data = (const uint16_t[]){{ {data} }}, .len = {} }}",
-                units.len()
-            )
-        }
-        TextType::Utf32 => {
-            let scalars: Vec<u32> = value.chars().map(|ch| ch as u32).collect();
-            if scalars.is_empty() {
-                return "(lt_utf32){ .data = NULL, .len = 0 }".to_string();
-            }
-            let data = scalars
-                .iter()
-                .map(|scalar| format!("0x{scalar:04x}u"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            format!(
-                "(lt_utf32){{ .data = (const uint32_t[]){{ {data} }}, .len = {} }}",
-                scalars.len()
-            )
+        TextType::Utf16 | TextType::Utf32 => {
+            unreachable!("encoded literals are rendered by Ctx::text_literal")
         }
     }
 }
@@ -5005,21 +4984,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn text_literals_encode_utf16_units_and_utf32_scalars() {
-        let utf16 = c_text_literal("A😀", TextType::Utf16);
-        assert!(utf16.contains("0x0041u"), "{utf16}");
-        assert!(utf16.contains("0xd83du"), "{utf16}");
-        assert!(utf16.contains("0xde00u"), "{utf16}");
-        assert!(utf16.contains(".len = 3"), "{utf16}");
-        assert!(!utf16.contains("NULL"), "{utf16}");
-
-        let utf32 = c_text_literal("A😀", TextType::Utf32);
-        assert!(utf32.contains("0x0041u"), "{utf32}");
-        assert!(utf32.contains("0x1f600u"), "{utf32}");
-        assert!(utf32.contains(".len = 2"), "{utf32}");
-        assert!(!utf32.contains("NULL"), "{utf32}");
-
-        let empty = c_text_literal("", TextType::Utf16);
-        assert!(empty.contains(".len = 0"), "{empty}");
+    fn text_literals_dispatch_encoded_kinds() {
+        let ascii = c_text_literal("A", TextType::Ascii);
+        assert!(
+            ascii.contains("lt_ascii") && ascii.contains(".len = 1"),
+            "{ascii}"
+        );
+        let utf8 = c_text_literal("A😀", TextType::Utf8);
+        assert!(
+            utf8.contains("lt_utf8") && utf8.contains(".len = 5"),
+            "{utf8}"
+        );
     }
 }

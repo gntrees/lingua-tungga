@@ -10,7 +10,9 @@
   buffer API live in `lt_core.h`. The legacy `lt_str.h` and dead `Str`/infix-`Int`/dynamic
   `Decimal` runtime shims (`lt_str_*`, `lt_validate_str`, `lt_disp_str`, `lt_iadd...`,
   `lt_bytes_from_str/to_str`, legacy `expect_str`) are removed. C `Utf16`/`Utf32` literals
-  now emit real encoded static arrays instead of empty values.
+  now emit real encoded static arrays instead of empty values, the legacy `lt_str` C type
+  mapping is removed, and C consumer scripts/tests compile every emitted `.c` file rather
+  than hardcoding gated runtime sources.
 - **The specification, grammar, guides, and backend mapping documentation move to the
   low-level types design in `docs/design/low-level-types.md`.** The implementation is
   tracked in the design note's phases; this entry records the specified breaking target

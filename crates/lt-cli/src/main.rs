@@ -1314,14 +1314,7 @@ fn api_type(
         }
         .to_string(),
         Ty::Bool => if target == "ts" { "boolean" } else { "bool" }.to_string(),
-        Ty::Str => match target {
-            "ts" => "string",
-            "py" => "str",
-            "go" => "string",
-            "c" => "lt_str",
-            _ => "String",
-        }
-        .to_string(),
+        Ty::Str => unreachable!("legacy Str type removed"),
         Ty::Text(kind) => match target {
             "ts" => "string",
             "py" => match kind {
