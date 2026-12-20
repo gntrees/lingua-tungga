@@ -14,6 +14,6 @@ else
 fi
 
 cc -std=c11 -Wall -Wextra -Werror -I "$out/c" \
-  "$out/c/lt_runtime.c" "$out/c/lt_fixed.c" "$out/c/lt_gen.c" "$root/examples/c/consumer.c" \
+  "$out/c"/*.c "$root/examples/c/consumer.c" \
   -lm -o "$out/c/consumer"
 "$out/c/consumer"

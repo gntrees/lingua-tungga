@@ -424,12 +424,18 @@ int main(void) {
 "#,
     )
     .unwrap();
-    let status = Command::new("cc")
-        .args(["-std=c11", "-Wall", "-Wextra", "-I"])
-        .arg(&c_dir)
-        .arg(c_dir.join("lt_runtime.c"))
-        .arg(c_dir.join("lt_bytes.c"))
-        .arg(c_dir.join("lt_gen.c"))
+    let mut c_sources: Vec<PathBuf> = std::fs::read_dir(&c_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    c_sources.sort();
+    let mut cc = Command::new("cc");
+    cc.args(["-std=c11", "-Wall", "-Wextra", "-I"]).arg(&c_dir);
+    for source in &c_sources {
+        cc.arg(source);
+    }
+    let status = cc
         .arg(&consumer)
         .args(["-lm", "-o"])
         .arg(dir.join("consumer"))
