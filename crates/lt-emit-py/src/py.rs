@@ -249,6 +249,91 @@ fn py_endian_name(endian: Option<bool>) -> &'static str {
     }
 }
 
+/// A Python expression describing a concrete type, used to select receiver
+/// `to_string` overrides by exact instantiation at runtime.
+fn py_type_key_in(ty: &Ty, generics: Option<&[String]>) -> String {
+    if let (Ty::Generic(name), Some(generics)) = (ty, generics) {
+        if let Some(index) = generics.iter().position(|generic| generic == name) {
+            return format!("[\"$var\", {index}]");
+        }
+    }
+    match ty {
+        Ty::Int => "[\"int\"]".to_string(),
+        Ty::Fixed(kind) => format!("[\"fixed\", {}]", quote(kind.name())),
+        Ty::Decimal => "[\"decimal\"]".to_string(),
+        Ty::DecimalFixed { scale, width } => {
+            format!("[\"decimal_fixed\", {scale}, {}]", width.bits())
+        }
+        Ty::JsonNumber => "[\"json_number\"]".to_string(),
+        Ty::Bool => "[\"bool\"]".to_string(),
+        Ty::Str => "[\"str\"]".to_string(),
+        Ty::Text(kind) => format!("[\"text\", {}]", quote(py_text_kind(*kind))),
+        Ty::Bytes => "[\"bytes\"]".to_string(),
+        Ty::Unit => "[\"unit\"]".to_string(),
+        Ty::List(inner) => format!("[\"list\", {}]", py_type_key_in(inner, generics)),
+        Ty::Dict(value) => format!("[\"dict\", {}]", py_type_key_in(value, generics)),
+        Ty::Map(key, value) => format!(
+            "[\"map\", {}, {}]",
+            py_type_key_in(key, generics),
+            py_type_key_in(value, generics)
+        ),
+        Ty::Set(inner) => format!("[\"set\", {}]", py_type_key_in(inner, generics)),
+        Ty::Array(inner, dims) => format!(
+            "[\"array\", {}, [{}]]",
+            py_type_key_in(inner, generics),
+            dims.iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Ty::Option(inner) => format!("[\"option\", {}]", py_type_key_in(inner, generics)),
+        Ty::Result(ok, err) => format!(
+            "[\"result\", {}, {}]",
+            py_type_key_in(ok, generics),
+            py_type_key_in(err, generics)
+        ),
+        Ty::Fn(params, ret) => format!(
+            "[\"fn\", [{}], {}]",
+            params
+                .iter()
+                .map(|param| py_type_key_in(param, generics))
+                .collect::<Vec<_>>()
+                .join(", "),
+            py_type_key_in(ret, generics)
+        ),
+        Ty::FnPtr(params, ret) => format!(
+            "[\"fnptr\", [{}], {}]",
+            params
+                .iter()
+                .map(|param| py_type_key_in(param, generics))
+                .collect::<Vec<_>>()
+                .join(", "),
+            py_type_key_in(ret, generics)
+        ),
+        Ty::Named(name, args) => format!(
+            "[\"named\", {}, {}, [{}]]",
+            name.module,
+            quote(&name.name),
+            args.iter()
+                .map(|arg| py_type_key_in(arg, generics))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        Ty::Handle(name) => format!("[\"handle\", {}, {}]", name.module, quote(&name.name)),
+        Ty::Generic(name) => format!("[\"generic\", {}]", quote(name)),
+        Ty::Var(index) => format!("[\"var\", {index}]"),
+        Ty::Error => "[\"error\"]".to_string(),
+    }
+}
+
+fn py_type_key(ty: &Ty) -> String {
+    py_type_key_in(ty, None)
+}
+
+fn py_type_pattern(ty: &Ty, generics: &[String]) -> String {
+    py_type_key_in(ty, Some(generics))
+}
+
 fn indent(level: usize) -> String {
     "    ".repeat(level)
 }
@@ -912,11 +997,7 @@ impl<'a> Emitter<'a> {
         self.ty_needs_copy_in(ty, &mut std::collections::HashSet::new())
     }
 
-    fn ty_needs_copy_in(
-        &self,
-        ty: &Ty,
-        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
-    ) -> bool {
+    fn ty_needs_copy_in(&self, ty: &Ty, seen: &mut std::collections::HashSet<String>) -> bool {
         match ty {
             Ty::List(_) | Ty::Dict(_) | Ty::Map(_, _) | Ty::Set(_) => true,
             Ty::Array(inner, _) => self.ty_needs_copy_in(inner, seen),
@@ -925,10 +1006,8 @@ impl<'a> Emitter<'a> {
                 self.ty_needs_copy_in(ok, seen) || self.ty_needs_copy_in(err, seen)
             }
             Ty::Named(name, args) => {
-                if self.ty_contains_handle(ty, &mut std::collections::HashSet::new()) {
-                    return false;
-                }
-                if !seen.insert(name.clone()) {
+                let key = py_type_key(ty);
+                if !seen.insert(key.clone()) {
                     return false;
                 }
                 let mut result = false;
@@ -959,7 +1038,7 @@ impl<'a> Emitter<'a> {
                         });
                     }
                 }
-                seen.remove(name);
+                seen.remove(&key);
                 result
             }
             Ty::Int
@@ -1264,6 +1343,66 @@ impl<'a> Emitter<'a> {
 
     // --------------------------------------------------------------- decls
 
+    /// Attach concrete type-argument metadata to a named value crossing a
+    /// generic call/field boundary.
+    fn with_named_type_metadata(&self, ty: &Ty, code: String) -> String {
+        let Ty::Named(_, args) = ty else {
+            return code;
+        };
+        if args.is_empty() || args.iter().any(has_unresolved_generic) {
+            return code;
+        }
+        let keys: Vec<String> = args.iter().map(py_type_key).collect();
+        format!("_lt.with_type({code}, [{}])", keys.join(", "))
+    }
+
+    /// The receiver `to_string` override for a declaration, plus a condition
+    /// when a specialized receiver only applies to exact type arguments.
+    fn display_override(
+        &self,
+        module: ModuleId,
+        owner: &str,
+        generics: &[String],
+    ) -> Option<(String, Option<String>)> {
+        let module_decl = self.program.modules.iter().find(|m| m.id == module)?;
+        let function = module_decl.functions.iter().find(|function| {
+            function.name == "to_string"
+                && function.is_receiver
+                && matches!(
+                    function.params.first().map(|param| &param.ty),
+                    Some(Ty::Named(name, _)) if name.module == module && name.name == owner
+                )
+        })?;
+        let Ty::Named(_, args) = &function.params.first()?.ty else {
+            return None;
+        };
+        let target = self.value_target(module, "to_string");
+        let mut bound = std::collections::BTreeSet::new();
+        let universal = args.len() == generics.len()
+            && args.iter().all(|arg| match arg {
+                Ty::Generic(name) => function
+                    .generics
+                    .iter()
+                    .position(|generic| generic == name)
+                    .is_some_and(|index| bound.insert(index)),
+                _ => false,
+            });
+        if universal {
+            return Some((target, None));
+        }
+        let patterns: Vec<String> = args
+            .iter()
+            .map(|arg| py_type_pattern(arg, &function.generics))
+            .collect();
+        Some((
+            target,
+            Some(format!(
+                "_lt.match_type(getattr(self, \"_lt_type\", None), [{}])",
+                patterns.join(", ")
+            )),
+        ))
+    }
+
     fn enum_decl(&mut self, decl: &IrEnum) -> String {
         let shadow_names: Vec<String> = decl
             .variants
@@ -1296,19 +1435,21 @@ impl<'a> Emitter<'a> {
 
         // Display stays structural unless a receiver `to_string` override exists.
         let display_ret = self.primitive("str");
-        let overrides_display = self.module.functions.iter().any(|function| {
-            function.name == "to_string"
-                && function.is_receiver
-                && matches!(
-                    function.params.first().map(|param| &param.ty),
-                    Some(Ty::Named(owner, _)) if owner.name == decl.name
-                )
-        });
+        let override_display = self.display_override(self.module.id, &decl.name, &decl.generics);
         out.push_str(&format!("    def to_display(self) -> {display_ret}:\n"));
-        if overrides_display {
-            let target = self.value_target(self.module.id, "to_string");
-            out.push_str(&format!("        return {target}(self)\n"));
-        } else {
+        if let Some((target, condition)) = &override_display {
+            if let Some(condition) = condition {
+                out.push_str(&format!(
+                    "        if {condition}:\n            return {target}(self)\n"
+                ));
+            } else {
+                out.push_str(&format!("        return {target}(self)\n"));
+            }
+        }
+        if override_display
+            .as_ref()
+            .is_none_or(|(_, condition)| condition.is_some())
+        {
             if !decl.generics.is_empty() {
                 out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
             }
@@ -1469,11 +1610,7 @@ impl<'a> Emitter<'a> {
             return out;
         }
 
-        let overrides_display = self.module.functions.iter().any(|function| {
-            function.name == "to_string"
-                && function.is_receiver
-                && matches!(function.params.first().map(|p| &p.ty), Some(Ty::Named(name, _)) if name.name == class.name)
-        });
+        let override_display = self.display_override(self.module.id, &class.name, &class.generics);
 
         let cmp_ret = self.primitive("int");
         out.push_str(&format!(
@@ -1489,34 +1626,45 @@ impl<'a> Emitter<'a> {
 
         let display_ret = self.primitive("str");
         out.push_str(&format!("    def to_display(self) -> {display_ret}:\n"));
-        if overrides_display {
-            let target = self.value_target(self.module.id, "to_string");
-            out.push_str(&format!("        return {target}(self)\n"));
-        } else if class.fields.is_empty() {
-            out.push_str(&format!("        return {}\n", quote(&class.name)));
-        } else {
-            if !class.generics.is_empty() {
-                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
-            }
-            let mut expression = quote(&format!("{}(", class.name));
-            for (index, field) in class.fields.iter().enumerate() {
-                if index > 0 {
-                    expression.push_str(" + \", \"");
-                }
-                let desc = self.descriptor(&field.ty);
-                let desc = if class.generics.is_empty() {
-                    desc
-                } else {
-                    format!("(_descs[{index}] if _descs is not None else {desc})")
-                };
-                expression.push_str(&format!(
-                    " + {} + _lt.disp_desc(self.{}, {desc})",
-                    quote(&format!("{}: ", field.name)),
-                    field_member(&field.name)
+        if let Some((target, condition)) = &override_display {
+            if let Some(condition) = condition {
+                out.push_str(&format!(
+                    "        if {condition}:\n            return {target}(self)\n"
                 ));
+            } else {
+                out.push_str(&format!("        return {target}(self)\n"));
             }
-            expression.push_str(" + \")\"");
-            out.push_str(&format!("        return {}\n", expression));
+        }
+        if override_display
+            .as_ref()
+            .is_none_or(|(_, condition)| condition.is_some())
+        {
+            if class.fields.is_empty() {
+                out.push_str(&format!("        return {}\n", quote(&class.name)));
+            } else {
+                if !class.generics.is_empty() {
+                    out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+                }
+                let mut expression = quote(&format!("{}(", class.name));
+                for (index, field) in class.fields.iter().enumerate() {
+                    if index > 0 {
+                        expression.push_str(" + \", \"");
+                    }
+                    let desc = self.descriptor(&field.ty);
+                    let desc = if class.generics.is_empty() {
+                        desc
+                    } else {
+                        format!("(_descs[{index}] if _descs is not None else {desc})")
+                    };
+                    expression.push_str(&format!(
+                        " + {} + _lt.disp_desc(self.{}, {desc})",
+                        quote(&format!("{}: ", field.name)),
+                        field_member(&field.name)
+                    ));
+                }
+                expression.push_str(" + \")\"");
+                out.push_str(&format!("        return {}\n", expression));
+            }
         }
         out.push_str(&format!(
             "\n    def __str__(self) -> {display_ret}:\n        return self.to_display()\n"
@@ -1915,8 +2063,9 @@ impl<'a> Emitter<'a> {
                 let declared = self.type_ref(ty);
                 self.vars.insert(name.clone(), ty.clone());
                 let local = self.bind_local(name);
+                let value = self.with_named_type_metadata(ty, frag.code);
                 let mut lines = frag.prelude;
-                lines.push(format!("{pad}{local}: {declared} = {}", frag.code));
+                lines.push(format!("{pad}{local}: {declared} = {value}"));
                 lines
             }
             IrStmt::Assign { name, value } => {
@@ -1954,6 +2103,10 @@ impl<'a> Emitter<'a> {
                     scope.insert(var.clone(), local.clone());
                 }
                 lines.push(format!("{pad}for {local} in {}:", frag.code));
+                let retagged = self.with_named_type_metadata(ty, local.clone());
+                if retagged != local {
+                    lines.push(format!("{}{} = {}", indent(level + 1), local, retagged));
+                }
                 lines.extend(self.indented_block(body, level + 1, &Tail::Plain));
                 self.aliases.pop();
                 lines
@@ -2078,6 +2231,10 @@ impl<'a> Emitter<'a> {
 
         let mut catch_all = false;
         for arm in arms {
+            let saved_vars = self.vars.clone();
+            for (name, ty) in pattern_bindings(&arm.pattern) {
+                self.vars.insert(name, ty);
+            }
             // Variant arms add one `if` per payload level that `args` does not
             // count; a struct arm's depth is already the nesting inside it.
             let depth = match &arm.pattern {
@@ -2181,12 +2338,12 @@ impl<'a> Emitter<'a> {
                 IrPattern::Binding { name, ty } => {
                     catch_all = arm.guard.is_none();
                     let declared = self.type_ref(ty);
-                    self.vars.insert(name.clone(), ty.clone());
                     lines.push(format!("{pad}if not {done}:"));
                     let local = self.declare(name);
                     let mut scope = std::collections::HashMap::new();
                     scope.insert(name.clone(), local.clone());
-                    let bind = format!("{}{}: {} = {binding}", indent(level + 1), local, declared);
+                    let bound = self.with_named_type_metadata(ty, binding.to_string());
+                    let bind = format!("{}{}: {} = {bound}", indent(level + 1), local, declared);
                     if let Some(guard) = &arm.guard {
                         lines.push(bind);
                         self.aliases.push(scope);
@@ -2220,6 +2377,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            self.vars = saved_vars;
         }
 
         if !catch_all {
@@ -2253,9 +2411,9 @@ impl<'a> Emitter<'a> {
             IrPattern::Wildcard => core,
             IrPattern::Binding { name, ty } => {
                 let declared = self.type_ref(ty);
-                self.vars.insert(name.clone(), ty.clone());
                 let local = scope.get(name).cloned().unwrap_or_else(|| member(name));
-                let mut lines = vec![format!("{pad}{local}: {declared} = {value}")];
+                let bound = self.with_named_type_metadata(ty, value.to_string());
+                let mut lines = vec![format!("{pad}{local}: {declared} = {bound}")];
                 lines.extend(core);
                 lines
             }
@@ -2386,6 +2544,7 @@ impl<'a> Emitter<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Lambda { params, ret, body } => {
+                let saved_vars = self.vars.clone();
                 let name = self.temp("lambda");
                 for param in params {
                     self.vars.insert(param.name.clone(), param.ty.clone());
@@ -2446,6 +2605,7 @@ impl<'a> Emitter<'a> {
                     IrLambdaBody::Block(block) => self.block_lines(block, level + 1, &Tail::Return),
                 };
                 self.aliases.pop();
+                self.vars = saved_vars;
                 if inner.is_empty() {
                     prelude.push(format!("{}pass", indent(level + 1)));
                 }
@@ -2480,7 +2640,7 @@ impl<'a> Emitter<'a> {
                     ),
                 }
             }
-            IrExpr::CallValue { callee, args, .. } => {
+            IrExpr::CallValue { callee, args, ty } => {
                 let callee_frag = self.expr(callee, level);
                 let mut prelude = callee_frag.prelude;
                 let rendered: Vec<String> = args
@@ -2491,10 +2651,11 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("{}({})", callee_frag.code, rendered.join(", ")),
-                }
+                let code = self.with_named_type_metadata(
+                    ty,
+                    format!("{}({})", callee_frag.code, rendered.join(", ")),
+                );
+                Frag { prelude, code }
             }
             IrExpr::MapFrom {
                 entries,
@@ -2597,6 +2758,7 @@ impl<'a> Emitter<'a> {
             } => {
                 let frag = self.expr(base, level);
                 let code = self.copy_expr(ty, &format!("{}.{}", frag.code, field_member(name)));
+                let code = self.with_named_type_metadata(ty, code);
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -2628,6 +2790,10 @@ impl<'a> Emitter<'a> {
                             "_lt.with_desc"
                         };
                         code = format!("{helper}({code}, ({},))", descs.join(", "));
+                    }
+                    if !type_args.is_empty() && !type_args.iter().any(has_unresolved_generic) {
+                        let keys: Vec<String> = type_args.iter().map(py_type_key).collect();
+                        code = format!("_lt.with_type({code}, [{}])", keys.join(", "));
                     }
                 }
                 Frag { prelude, code }
@@ -2676,9 +2842,9 @@ impl<'a> Emitter<'a> {
                         } else {
                             format!("{reference}({})", rendered.join(", "))
                         };
-                        if let Ty::Named(_, type_args) = ty {
+                        let typed = if let Ty::Named(_, type_args) = ty {
                             let descs = self.enum_variant_descs(*module, name, variant, type_args);
-                            if !descs.is_empty() {
+                            let mut code = if !descs.is_empty() {
                                 let helper = if self.usage_mode {
                                     "contract.with_desc"
                                 } else {
@@ -2687,16 +2853,33 @@ impl<'a> Emitter<'a> {
                                 format!("{helper}({base}, ({},))", descs.join(", "))
                             } else {
                                 base
+                            };
+                            if !type_args.is_empty()
+                                && (rendered.is_empty()
+                                    || !type_args.iter().any(has_unresolved_generic))
+                            {
+                                let keys: Vec<String> = type_args.iter().map(py_type_key).collect();
+                                code = if rendered.is_empty() {
+                                    format!("_lt.with_type({code}, [{}], True)", keys.join(", "))
+                                } else {
+                                    format!("_lt.with_type({code}, [{}])", keys.join(", "))
+                                };
                             }
+                            code
                         } else {
                             base
-                        }
+                        };
+                        typed
                     }
                 };
                 Frag { prelude, code }
             }
             IrExpr::FnCall {
-                module, name, args, ..
+                module,
+                name,
+                args,
+                ty,
+                ..
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -2715,10 +2898,9 @@ impl<'a> Emitter<'a> {
                     self.use_module(*module);
                     self.qualify(*module, &callee)
                 };
-                Frag {
-                    prelude,
-                    code: format!("{target}({})", rendered.join(", ")),
-                }
+                let code =
+                    self.with_named_type_metadata(ty, format!("{target}({})", rendered.join(", ")));
+                Frag { prelude, code }
             }
             IrExpr::Builtin {
                 kind,
@@ -2737,10 +2919,9 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered, ty),
-                }
+                let built = self.builtin(*kind, &recv.code, recv_ty, &rendered, ty);
+                let code = self.with_named_type_metadata(ty, built);
+                Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {
                 let mut prelude = Vec::new();
@@ -2827,7 +3008,9 @@ impl<'a> Emitter<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Try {
-                value, source_ty, ..
+                value,
+                source_ty,
+                ty,
             } => {
                 let frag = self.expr(value, level);
                 let mut prelude = frag.prelude;
@@ -2847,10 +3030,8 @@ impl<'a> Emitter<'a> {
                         indent(level + 1)
                     ));
                 }
-                Frag {
-                    prelude,
-                    code: format!("{temp}.values[0]"),
-                }
+                let code = self.with_named_type_metadata(ty, format!("{temp}.values[0]"));
+                Frag { prelude, code }
             }
             IrExpr::If { ty, .. } => {
                 if matches!(ty, Ty::Unit) {
@@ -3649,6 +3830,24 @@ fn bare_generic(ty: &Ty) -> bool {
         Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
             params.iter().any(bare_generic) || bare_generic(ret)
         }
+        _ => false,
+    }
+}
+
+fn has_unresolved_generic(ty: &Ty) -> bool {
+    match ty {
+        Ty::Generic(_) | Ty::Var(_) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            has_unresolved_generic(inner)
+        }
+        Ty::Array(inner, _) => has_unresolved_generic(inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            has_unresolved_generic(key) || has_unresolved_generic(value)
+        }
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(has_unresolved_generic) || has_unresolved_generic(ret)
+        }
+        Ty::Named(_, args) => args.iter().any(has_unresolved_generic),
         _ => false,
     }
 }
