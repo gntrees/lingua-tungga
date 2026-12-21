@@ -550,6 +550,7 @@ fn c_utf16_utf32_literals_are_non_empty_and_safe_to_return() {
             is_root: true,
             structs: Vec::new(),
             enums: Vec::new(),
+            handles: Vec::new(),
             functions: vec![
                 lt_ir::IrFn {
                     name: "u16".to_string(),

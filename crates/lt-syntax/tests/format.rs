@@ -703,6 +703,24 @@ shop :: package {
 }
 
 #[test]
+fn formats_handle_declarations_and_handle_bindings() {
+    let src = "\nshop :: package {\n  export api Store :: handle\n  api Internal :: handle\n  x :: handle\n  export y :: handle\n}\n";
+    let expected = "\
+shop :: package {
+  export api Store :: handle
+
+  api Internal :: handle
+
+  x :: handle
+
+  export y :: handle
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(expected);
+}
+
+#[test]
 fn formats_name_first_import_aliases_sources_and_exports() {
     let src = "\
 app :: package {

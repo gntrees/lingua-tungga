@@ -435,34 +435,29 @@ impl<'a> Emitter<'a> {
         out.push_str("    use crate::lt::{LtDict, LtDisp};\n");
         out.push_str("    use std::cmp::Ordering as CmpOrdering;\n");
         out.push_str("    use std::collections::{BTreeMap, BTreeSet};\n\n");
+        for handle in &module.handles {
+            out.push_str(&self.handle_decl(handle));
+        }
         for strukt in &module.structs {
-            if !strukt.is_handle {
-                out.push_str(&self.struct_decl(module, strukt));
-            }
+            out.push_str(&self.struct_decl(module, strukt));
         }
         for enumeration in &module.enums {
             out.push_str(&self.enum_decl(module, enumeration));
         }
         for strukt in &module.structs {
-            if !strukt.is_handle {
-                out.push_str(&self.struct_impls(module, strukt));
-            }
+            out.push_str(&self.struct_impls(module, strukt));
         }
         for enumeration in &module.enums {
             out.push_str(&self.enum_impls(module, enumeration));
         }
         for strukt in &module.structs {
-            if !strukt.is_handle {
-                out.push_str(&self.validation_impl_struct(strukt));
-            }
+            out.push_str(&self.validation_impl_struct(strukt));
         }
         for enumeration in &module.enums {
             out.push_str(&self.validation_impl_enum(enumeration));
         }
         for strukt in &module.structs {
-            if !strukt.is_handle {
-                out.push_str(&self.boundary_impl_struct(strukt));
-            }
+            out.push_str(&self.boundary_impl_struct(strukt));
         }
         for enumeration in &module.enums {
             out.push_str(&self.boundary_impl_enum(enumeration));
@@ -682,6 +677,13 @@ impl<'a> Emitter<'a> {
     }
 
     /* --- idiomatic declarations --------------------------------------- */
+
+    fn handle_decl(&self, handle: &IrHandle) -> String {
+        format!(
+            "    pub type {} = *mut core::ffi::c_void;\n\n",
+            type_ident(&handle.name)
+        )
+    }
 
     fn struct_decl(&self, _module: &IrModule, strukt: &IrStruct) -> String {
         let generics = self.generics(&strukt.generics);

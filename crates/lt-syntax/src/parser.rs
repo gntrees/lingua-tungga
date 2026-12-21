@@ -777,37 +777,22 @@ impl<'a> Parser<'a> {
                 .parse_enum(start, is_export, is_api, name, generics)
                 .map(PackageItem::Enum);
         }
-        if matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
-            let next = self.peek_at(1);
-            let handle_decl = is_api
-                || next.line > self.peek().line
-                || matches!(next.kind, TokenKind::RBrace | TokenKind::Eof);
-            if handle_decl {
-                self.bump();
-                if boundary.is_some() {
-                    self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
-                }
-                if !is_api {
-                    self.error_here(
-                        "a handle must be a contract type: write `export api Name :: handle`",
-                    );
-                }
-                if !generics.is_empty() {
-                    self.error_here("handles cannot take generic parameters");
-                }
-                if self.at(&TokenKind::LBrace) {
-                    self.error_here("a handle has no fields; write `Name :: handle`");
-                }
-                return Some(PackageItem::Struct(StructDecl {
-                    is_export,
-                    is_api: true,
-                    is_handle: true,
-                    name,
-                    generics: Vec::new(),
-                    fields: Vec::new(),
-                    span: Span::new(start, self.last_end),
-                }));
+        if is_api && matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
+            self.bump();
+            if boundary.is_some() {
+                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
             }
+            if !generics.is_empty() {
+                self.error_here("handles cannot take generic parameters");
+            }
+            if self.at(&TokenKind::LBrace) {
+                self.error_here("a handle has no fields; write `Name :: handle`");
+            }
+            return Some(PackageItem::Handle(HandleDecl {
+                is_export,
+                name,
+                span: Span::new(start, self.last_end),
+            }));
         }
         if self.at(&TokenKind::Import) {
             self.error_here(if is_api {
@@ -902,7 +887,6 @@ impl<'a> Parser<'a> {
         Some(StructDecl {
             is_export,
             is_api,
-            is_handle: false,
             name,
             generics,
             fields,

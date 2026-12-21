@@ -53,6 +53,7 @@ pub fn lower_with_boundary(
 
         let mut structs = Vec::new();
         let mut enums = Vec::new();
+        let mut handles = Vec::new();
         let mut functions = Vec::new();
         let mut bindings = Vec::new();
         let mut tests = Vec::new();
@@ -67,6 +68,14 @@ pub fn lower_with_boundary(
                 ast::PackageItem::Enum(decl) => {
                     if let Some(info) = module.enums.iter().find(|e| e.name == decl.name) {
                         enums.push(lowerer.lower_enum(decl, info));
+                    }
+                }
+                ast::PackageItem::Handle(decl) => {
+                    if let Some(info) = module.handles.iter().find(|h| h.name == decl.name) {
+                        handles.push(IrHandle {
+                            name: info.name.clone(),
+                            is_export: info.is_export,
+                        });
                     }
                 }
                 ast::PackageItem::Fn(decl) => {
@@ -104,6 +113,7 @@ pub fn lower_with_boundary(
             is_root: program.dependencies[module.dependency].is_root,
             structs,
             enums,
+            handles,
             functions,
             bindings,
             tests,
@@ -1642,7 +1652,6 @@ impl<'a> Lowerer<'a> {
             generics: decl.generics.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
-            is_handle: info.is_handle,
             fields: info
                 .fields
                 .iter()

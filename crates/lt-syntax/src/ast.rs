@@ -75,6 +75,7 @@ pub struct PackageDecl {
 pub enum PackageItem {
     Struct(StructDecl),
     Enum(EnumDecl),
+    Handle(HandleDecl),
     Fn(FnDecl),
     Binding(BindingDecl),
     Test(TestDecl),
@@ -85,6 +86,7 @@ impl PackageItem {
         match self {
             PackageItem::Struct(i) => i.span,
             PackageItem::Enum(i) => i.span,
+            PackageItem::Handle(i) => i.span,
             PackageItem::Fn(i) => i.span,
             PackageItem::Binding(i) => i.span,
             PackageItem::Test(i) => i.span,
@@ -97,12 +99,18 @@ impl PackageItem {
 pub struct StructDecl {
     pub is_export: bool,
     pub is_api: bool,
-    /// `api handle Name`: an opaque pointer, not a record. It has no fields
-    /// and is only produced by the host boundary.
-    pub is_handle: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<Field>,
+    pub span: Span,
+}
+
+/// `[export] api Name :: handle`: an opaque pointer owned by the host. It has
+/// no fields, generics, or methods.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HandleDecl {
+    pub is_export: bool,
+    pub name: String,
     pub span: Span,
 }
 

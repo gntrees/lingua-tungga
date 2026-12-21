@@ -449,6 +449,7 @@ impl<'a> Loader<'a> {
                 imports: Vec::new(),
                 structs: Vec::new(),
                 enums: Vec::new(),
+                handles: Vec::new(),
                 functions: Vec::new(),
                 bindings: Vec::new(),
                 tests: Vec::new(),

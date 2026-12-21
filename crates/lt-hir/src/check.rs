@@ -7,8 +7,8 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, ImportInfo, ModuleId, Program,
-    StructInfo, TestInfo, VariantInfo,
+    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo, ImportInfo, ModuleId,
+    Program, StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
     contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
@@ -647,6 +647,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
     for module_id in 0..program.modules.len() {
         let mut structs: Vec<StructInfo> = Vec::new();
         let mut enums: Vec<EnumInfo> = Vec::new();
+        let mut handles: Vec<HandleInfo> = Vec::new();
         let mut functions: Vec<FnInfo> = Vec::new();
         let mut bindings: Vec<BindingInfo> = Vec::new();
         let mut tests: Vec<TestInfo> = Vec::new();
@@ -680,6 +681,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Enum(decl) => {
                         (&decl.name, decl.span, format!("enum `{}`", decl.name))
                     }
+                    ast::PackageItem::Handle(decl) => {
+                        (&decl.name, decl.span, format!("handle `{}`", decl.name))
+                    }
                     ast::PackageItem::Fn(decl) => {
                         (&decl.name, decl.span, format!("function `{}`", decl.name))
                     }
@@ -702,7 +706,6 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             name: decl.name.clone(),
                             is_export: decl.is_export,
                             is_api: decl.is_api,
-                            is_handle: decl.is_handle,
                             generics: decl.generics.clone(),
                             fields: Vec::new(),
                             span: decl.span,
@@ -749,6 +752,17 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             is_api: decl.is_api,
                             generics: decl.generics.clone(),
                             variants: Vec::new(),
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
+                    ast::PackageItem::Handle(decl) => {
+                        check_type_name(
+                            &mut local, source, decl.span, &decl.name, "handle", is_prelude,
+                        );
+                        handles.push(HandleInfo {
+                            name: decl.name.clone(),
+                            is_export: decl.is_export,
                             span: decl.span,
                             ast_index: index,
                         });
@@ -804,6 +818,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         diagnostics.extend(local.into_iter().map(|d| (module_id, d)));
         program.modules[module_id].structs = structs;
         program.modules[module_id].enums = enums;
+        program.modules[module_id].handles = handles;
         program.modules[module_id].functions = functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
@@ -948,7 +963,6 @@ fn resolve_struct(
         name: info.name.clone(),
         is_export: info.is_export,
         is_api: info.is_api,
-        is_handle: info.is_handle,
         generics: info.generics.clone(),
         fields,
         span: info.span,
@@ -1320,22 +1334,7 @@ fn resolve_type(
     } else {
         match lookup_type(program, module_id, qualifier, &name) {
             Some((type_name, arity)) => {
-                if args.len() != arity {
-                    arity_error(arity, diagnostics);
-                    Ty::Error
-                } else if args.iter().any(contains_function) {
-                    diag(
-                        diagnostics,
-                        source,
-                        ty.span,
-                        "a nominal type cannot hold a function type argument".to_string(),
-                    );
-                    Ty::Error
-                } else if program
-                    .struct_of(&type_name)
-                    .map(|info| info.is_handle)
-                    .unwrap_or(false)
-                {
+                if program.handle_of(&type_name).is_some() {
                     if !args.is_empty() {
                         diag(
                             diagnostics,
@@ -1347,6 +1346,17 @@ fn resolve_type(
                     } else {
                         Ty::Handle(type_name)
                     }
+                } else if args.len() != arity {
+                    arity_error(arity, diagnostics);
+                    Ty::Error
+                } else if args.iter().any(contains_function) {
+                    diag(
+                        diagnostics,
+                        source,
+                        ty.span,
+                        "a nominal type cannot hold a function type argument".to_string(),
+                    );
+                    Ty::Error
                 } else {
                     Ty::Named(type_name, args.clone())
                 }
@@ -1464,6 +1474,21 @@ fn find_public_struct<'a>(
     find_public_struct(program, next, &target_name)
 }
 
+fn find_public_handle<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a HandleInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.handles.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_handle(program, next, &target_name)
+}
+
 fn find_public_enum<'a>(
     program: &'a Program,
     module: ModuleId,
@@ -1543,6 +1568,15 @@ fn lookup_type(
                 decl.generics.len(),
             ));
         }
+        if let Some((owner, decl)) = find_public_handle(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
+            ));
+        }
         if let Some((owner, decl)) = find_public_enum(program, module, name) {
             return Some((
                 TypeName {
@@ -1562,6 +1596,15 @@ fn lookup_type(
                 name: name.to_string(),
             },
             decl.generics.len(),
+        ));
+    }
+    if program.find_handle(module_id, name).is_some() {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            0,
         ));
     }
     if let Some(decl) = program.find_enum(module_id, name) {
@@ -1584,6 +1627,15 @@ fn lookup_type(
                 decl.generics.len(),
             ));
         }
+        if let Some((owner, decl)) = find_public_handle(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
+            ));
+        }
         if let Some((owner, decl)) = find_public_enum(program, module, &target_name) {
             return Some((
                 TypeName {
@@ -1604,6 +1656,15 @@ fn lookup_type(
                     name: decl.name.clone(),
                 },
                 decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_handle(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
             ));
         }
         if let Some((owner, decl)) = find_public_enum(program, module, name) {
@@ -1637,6 +1698,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             .iter()
             .map(|decl| decl.name.as_str())
             .chain(module.enums.iter().map(|decl| decl.name.as_str()))
+            .chain(module.handles.iter().map(|decl| decl.name.as_str()))
             .chain(module.functions.iter().map(|decl| decl.name.as_str()))
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
@@ -1733,7 +1795,8 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
             let target = &program.modules[import.module];
             for item in &import.items {
                 let is_type = find_public_struct(program, import.module, &item.name).is_some()
-                    || find_public_enum(program, import.module, &item.name).is_some();
+                    || find_public_enum(program, import.module, &item.name).is_some()
+                    || find_public_handle(program, import.module, &item.name).is_some();
                 let is_value = !is_type
                     && (find_public_fn(program, import.module, &item.name).is_some()
                         || find_public_binding(program, import.module, &item.name).is_some());
@@ -1772,6 +1835,7 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
 
                 let private = target.structs.iter().any(|decl| decl.name == item.name)
                     || target.enums.iter().any(|decl| decl.name == item.name)
+                    || target.handles.iter().any(|decl| decl.name == item.name)
                     || target.functions.iter().any(|decl| decl.name == item.name)
                     || target.bindings.iter().any(|decl| decl.name == item.name);
 
@@ -3045,6 +3109,24 @@ impl<'a> Checker<'a> {
         None
     }
 
+    fn handle_ref(&self, name: &str) -> Option<&'a HandleInfo> {
+        let program = self.program;
+        if let Some(decl) = program.find_handle(self.module, name) {
+            return Some(decl);
+        }
+        if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+            if let Some((_, decl)) = find_public_handle(program, module, &target_name) {
+                return Some(decl);
+            }
+        }
+        if let Some(module) = program.prelude() {
+            if let Some((_, decl)) = find_public_handle(program, module, name) {
+                return Some(decl);
+            }
+        }
+        None
+    }
+
     fn enum_ref(&self, name: &str) -> Option<(&'a EnumInfo, TypeName)> {
         let program = self.program;
         if let Some(decl) = program.find_enum(self.module, name) {
@@ -3566,7 +3648,12 @@ impl<'a> Checker<'a> {
                             }
                         }
                     } else {
-                        self.diag(*span, format!("unknown variable `{name}`"));
+                        let message = if name == "handle" {
+                            "unknown variable `handle`; if you meant an opaque handle, write `api Name :: handle`".to_string()
+                        } else {
+                            format!("unknown variable `{name}`")
+                        };
+                        self.diag(*span, message);
                         Ty::Error
                     }
                 }
@@ -3951,14 +4038,6 @@ impl<'a> Checker<'a> {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
                 let left = self.resolve_deep(&left_raw);
                 let right = self.resolve_deep(&right_raw);
-                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
-                    self.diag(
-                        span,
-                        "Result operand must be handled with ? or match before comparison"
-                            .to_string(),
-                    );
-                    return Ty::Bool;
-                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -3967,6 +4046,14 @@ impl<'a> Checker<'a> {
                     self.diag(
                         span,
                         "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
                             .to_string(),
                     );
                     return Ty::Bool;
@@ -3991,14 +4078,6 @@ impl<'a> Checker<'a> {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
                 let left = self.resolve_deep(&left_raw);
                 let right = self.resolve_deep(&right_raw);
-                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
-                    self.diag(
-                        span,
-                        "Result operand must be handled with ? or match before comparison"
-                            .to_string(),
-                    );
-                    return Ty::Bool;
-                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -4007,6 +4086,14 @@ impl<'a> Checker<'a> {
                     self.diag(
                         span,
                         "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
                             .to_string(),
                     );
                     return Ty::Bool;
@@ -4996,8 +5083,10 @@ impl<'a> Checker<'a> {
         }
         if find_public_struct(self.program, module, name).is_some()
             || find_public_enum(self.program, module, name).is_some()
+            || find_public_handle(self.program, module, name).is_some()
             || self.program.find_struct(module, name).is_some()
             || self.program.find_enum(module, name).is_some()
+            || self.program.find_handle(module, name).is_some()
         {
             self.diag(
                 span,
@@ -5059,6 +5148,14 @@ impl<'a> Checker<'a> {
                 if let Some((decl, type_name)) = self.struct_ref(name) {
                     let decl = decl.clone();
                     return self.construct_struct(&decl, type_name, args, span, expected);
+                }
+                if let Some(decl) = self.handle_ref(name) {
+                    let message = format!(
+                        "`{}` is an opaque handle; it can only come from the host boundary",
+                        decl.name
+                    );
+                    self.diag(span, message);
+                    return Ty::Error;
                 }
                 match name.as_str() {
                     "Some" => {
@@ -5282,6 +5379,18 @@ impl<'a> Checker<'a> {
                             let (left, right) = self.check_pair_expr(items[0], items[1], None);
                             let left_res = self.resolve_deep(&left);
                             let right_res = self.resolve_deep(&right);
+                            if contains_function(&left_res)
+                                || contains_function(&right_res)
+                                || self.type_contains_fnptr(&left_res)
+                                || self.type_contains_fnptr(&right_res)
+                            {
+                                self.diag(
+                                    span,
+                                    "values containing a function or opaque handle cannot be ordered"
+                                        .to_string(),
+                                );
+                                return Ty::Error;
+                            }
                             if matches!(&left_res, Ty::Result(_, _))
                                 || matches!(&right_res, Ty::Result(_, _))
                             {
@@ -5301,14 +5410,6 @@ impl<'a> Checker<'a> {
                                 } else {
                                     Ty::Bool
                                 };
-                            }
-                            if contains_function(&left_res)
-                                || contains_function(&right_res)
-                                || self.type_contains_fnptr(&left_res)
-                                || self.type_contains_fnptr(&right_res)
-                            {
-                                self.diag(span, "functions cannot be ordered".to_string());
-                                return Ty::Error;
                             }
                             let numeric_mix = matches!(
                                 (&left_res, &right_res),
@@ -5568,16 +5669,6 @@ impl<'a> Checker<'a> {
         span: Span,
         expected: Option<&Ty>,
     ) -> Ty {
-        if decl.is_handle {
-            self.diag(
-                span,
-                format!(
-                    "`{}` is an opaque handle; it can only come from the host boundary",
-                    decl.name
-                ),
-            );
-            return Ty::Error;
-        }
         let ast::Args::Named(named) = args else {
             self.diag(
                 span,
@@ -5854,6 +5945,24 @@ impl<'a> Checker<'a> {
             return Ty::Error;
         }
 
+        if let Some((_, decl)) = find_public_handle(self.program, module, name) {
+            self.diag(
+                span,
+                format!(
+                    "`{}` is an opaque handle; it can only come from the host boundary",
+                    decl.name
+                ),
+            );
+            return Ty::Error;
+        }
+        if self.program.find_handle(module, name).is_some() {
+            self.diag(
+                span,
+                format!("`{name}` is private to package `{package}`; add `export`"),
+            );
+            return Ty::Error;
+        }
+
         if let Some((owner, decl)) = find_public_struct(self.program, module, name) {
             let decl = decl.clone();
             let type_name = TypeName {
@@ -6063,7 +6172,7 @@ impl<'a> Checker<'a> {
             if contains_function(&receiver_ty) || self.type_contains_fnptr(&receiver_ty) {
                 self.diag(
                     span,
-                    "a value containing a function cannot be converted to `Utf8`",
+                    "a value containing a function or opaque handle cannot be converted to `Utf8`",
                 );
                 return Ty::Error;
             }
@@ -6425,13 +6534,6 @@ impl<'a> Checker<'a> {
         let (left, right) = self.check_pair_expr(items[0], items[1], None);
         let left_res = self.resolve_deep(&left);
         let right_res = self.resolve_deep(&right);
-        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
-            self.diag(
-                span,
-                "Result operand must be handled with ? or match before comparison".to_string(),
-            );
-            return Ty::Bool;
-        }
         if contains_function(&left_res)
             || contains_function(&right_res)
             || self.type_contains_fnptr(&left_res)
@@ -6440,6 +6542,13 @@ impl<'a> Checker<'a> {
             self.diag(
                 span,
                 "values containing a function or opaque handle cannot be compared".to_string(),
+            );
+            return Ty::Bool;
+        }
+        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+            self.diag(
+                span,
+                "Result operand must be handled with ? or match before comparison".to_string(),
             );
             return Ty::Bool;
         }
@@ -6831,7 +6940,7 @@ impl<'a> Checker<'a> {
         if contains_function(&ty) || self.type_contains_fnptr(&ty) {
             self.diag(
                 span,
-                "a value containing a function cannot be converted to `Utf8`",
+                "a value containing a function or opaque handle cannot be converted to `Utf8`",
             );
             return Ty::Error;
         }

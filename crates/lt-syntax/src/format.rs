@@ -143,6 +143,11 @@ fn collect_file(file: &File, out: &mut Vec<Container>) {
                         .map(|variant| variant.span.start)
                         .collect(),
                 }),
+                PackageItem::Handle(decl) => out.push(Container {
+                    start: decl.span.start,
+                    end: decl.span.end,
+                    children: Vec::new(),
+                }),
                 PackageItem::Fn(decl) => {
                     out.push(Container {
                         start: decl.span.start,
@@ -628,6 +633,7 @@ impl Formatter<'_> {
         match item {
             PackageItem::Struct(decl) => self.struct_text(decl, indent),
             PackageItem::Enum(decl) => self.enum_text(decl, indent),
+            PackageItem::Handle(decl) => self.handle_text(decl),
             PackageItem::Fn(decl) => self.fn_text(decl, indent),
             PackageItem::Binding(decl) => self.binding_text(decl, indent),
             PackageItem::Test(decl) => self.test_text(decl, indent),
@@ -643,10 +649,6 @@ impl Formatter<'_> {
             head.push_str("api ");
         }
         head.push_str(&decl.name);
-        if decl.is_handle {
-            head.push_str(" :: handle");
-            return head;
-        }
         head.push_str(&generics_text(&decl.generics));
         head.push_str(" :: struct");
 
@@ -667,6 +669,17 @@ impl Formatter<'_> {
             return format!("{head} {{}}");
         }
         format!("{head} {{\n{body}{}}}", pad(indent))
+    }
+
+    fn handle_text(&self, decl: &HandleDecl) -> String {
+        let mut out = String::new();
+        if decl.is_export {
+            out.push_str("export ");
+        }
+        out.push_str("api ");
+        out.push_str(&decl.name);
+        out.push_str(" :: handle");
+        out
     }
 
     fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
