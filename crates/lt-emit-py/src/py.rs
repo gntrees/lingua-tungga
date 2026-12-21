@@ -2063,8 +2063,9 @@ impl<'a> Emitter<'a> {
                 let declared = self.type_ref(ty);
                 self.vars.insert(name.clone(), ty.clone());
                 let local = self.bind_local(name);
+                let value = self.with_named_type_metadata(ty, frag.code);
                 let mut lines = frag.prelude;
-                lines.push(format!("{pad}{local}: {declared} = {}", frag.code));
+                lines.push(format!("{pad}{local}: {declared} = {value}"));
                 lines
             }
             IrStmt::Assign { name, value } => {
@@ -2102,6 +2103,10 @@ impl<'a> Emitter<'a> {
                     scope.insert(var.clone(), local.clone());
                 }
                 lines.push(format!("{pad}for {local} in {}:", frag.code));
+                let retagged = self.with_named_type_metadata(ty, local.clone());
+                if retagged != local {
+                    lines.push(format!("{}{} = {}", indent(level + 1), local, retagged));
+                }
                 lines.extend(self.indented_block(body, level + 1, &Tail::Plain));
                 self.aliases.pop();
                 lines
@@ -2337,7 +2342,8 @@ impl<'a> Emitter<'a> {
                     let local = self.declare(name);
                     let mut scope = std::collections::HashMap::new();
                     scope.insert(name.clone(), local.clone());
-                    let bind = format!("{}{}: {} = {binding}", indent(level + 1), local, declared);
+                    let bound = self.with_named_type_metadata(ty, binding.to_string());
+                    let bind = format!("{}{}: {} = {bound}", indent(level + 1), local, declared);
                     if let Some(guard) = &arm.guard {
                         lines.push(bind);
                         self.aliases.push(scope);
@@ -2406,7 +2412,8 @@ impl<'a> Emitter<'a> {
             IrPattern::Binding { name, ty } => {
                 let declared = self.type_ref(ty);
                 let local = scope.get(name).cloned().unwrap_or_else(|| member(name));
-                let mut lines = vec![format!("{pad}{local}: {declared} = {value}")];
+                let bound = self.with_named_type_metadata(ty, value.to_string());
+                let mut lines = vec![format!("{pad}{local}: {declared} = {bound}")];
                 lines.extend(core);
                 lines
             }

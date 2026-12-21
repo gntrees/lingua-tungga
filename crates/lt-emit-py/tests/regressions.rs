@@ -300,3 +300,41 @@ assert value.inner.inner == [True], value.inner.inner
 "#,
     );
 }
+
+#[test]
+fn nested_named_metadata_survives_generic_container_returns() {
+    let source = r#"nested_meta :: package {
+  Wrap<T> :: struct {
+    value: T
+  }
+
+  to_string :: (w: Wrap<I64>) -> Utf8 { "int-wrap" }
+
+  opt_mk<T> :: (x: T) -> Option<Wrap<T>> { Some(Wrap(value: x)) }
+  list_mk<T> :: (x: T) -> List<Wrap<T>> { [Wrap(value: x)] }
+
+  export api option_match :: () -> Utf8 {
+    match opt_mk(7) {
+      Some(w) => `${w}`
+      None => "none"
+    }
+  }
+
+  export api list_loop :: () -> Utf8 {
+    found: Utf8 := "none"
+    for w in list_mk(7) {
+      found = `${w}`
+    }
+    found
+  }
+}
+"#;
+    let (dir, _files) = emit_source(source, "nested_meta");
+    run_python(
+        &dir,
+        r#"import gen.nested_meta as m
+assert m.option_match() == "int-wrap", m.option_match()
+assert m.list_loop() == "int-wrap", m.list_loop()
+"#,
+    );
+}
