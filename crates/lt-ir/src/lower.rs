@@ -2819,6 +2819,35 @@ impl<'a> Lowerer<'a> {
                     };
                 }
 
+                // A local variable shadows a package function of the same name.
+                let local_ty = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name).cloned());
+                if let Some(callee_ty) = local_ty {
+                    if matches!(callee_ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)) {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        let params: Vec<(String, Ty, Span)> = match &callee_ty {
+                            Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
+                                .iter()
+                                .enumerate()
+                                .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        let args = self.lower_args(&items, &params);
+                        return IrExpr::CallValue {
+                            callee: Box::new(self.expr(callee)),
+                            args,
+                            ty,
+                        };
+                    }
+                    return self.unsupported(span, format!("`{name}` is not callable"));
+                }
+
                 if let Some((module, decl)) = self.fn_ref(name) {
                     let fn_name = decl.name.clone();
                     return self.positional_call(args, span, module, &fn_name, ty);
@@ -2826,12 +2855,7 @@ impl<'a> Lowerer<'a> {
 
                 // A local or package binding of function type. The callee's own
                 // span may not be in the type table, so consult the scope first.
-                let callee_ty = self
-                    .scopes
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.get(name).cloned())
-                    .unwrap_or_else(|| self.ty_of(callee));
+                let callee_ty = self.ty_of(callee);
                 if matches!(callee_ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)) {
                     let Some(items) = self.positional(args, span) else {
                         return IrExpr::Var("undefined".to_string());
@@ -2911,7 +2935,7 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if owner == "map" && name == "from" {
+                    if !is_local && owner == "map" && name == "from" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -2931,7 +2955,10 @@ impl<'a> Lowerer<'a> {
                             prelude,
                         };
                     }
-                    if (owner == "map" || owner == "set" || owner == "bytes") && name == "empty" {
+                    if !is_local
+                        && (owner == "map" || owner == "set" || owner == "bytes")
+                        && name == "empty"
+                    {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -2940,7 +2967,8 @@ impl<'a> Lowerer<'a> {
                         }
                         return IrExpr::EmptyCollection { ty };
                     }
-                    if owner == "bytes"
+                    if !is_local
+                        && owner == "bytes"
                         && matches!(
                             name.as_str(),
                             "from_utf8"
@@ -2982,7 +3010,7 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if owner == "bytes" && name == "from_str" {
+                    if !is_local && owner == "bytes" && name == "from_str" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3004,7 +3032,7 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if owner == "ord" && name == "cmp" {
+                    if !is_local && owner == "ord" && name == "cmp" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3035,7 +3063,7 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if owner == "json" {
+                    if !is_local && owner == "json" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3083,7 +3111,7 @@ impl<'a> Lowerer<'a> {
                             ty,
                         };
                     }
-                    if owner == "expect" {
+                    if !is_local && owner == "expect" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3099,7 +3127,7 @@ impl<'a> Lowerer<'a> {
                             tys,
                         };
                     }
-                    if owner == "display" && name == "to_string" {
+                    if !is_local && owner == "display" && name == "to_string" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3114,13 +3142,13 @@ impl<'a> Lowerer<'a> {
                         }
                         return IrExpr::Var("undefined".to_string());
                     }
-                    if owner == "decimal" {
+                    if !is_local && owner == "decimal" {
                         return self.decimal_namespace_call(name, args, span, ty);
                     }
-                    if owner == "int" {
+                    if !is_local && owner == "int" {
                         return self.int_namespace_call(name, args, span, ty);
                     }
-                    if owner == "eq" {
+                    if !is_local && owner == "eq" {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3129,7 +3157,10 @@ impl<'a> Lowerer<'a> {
                             return self.comparison_bin(op, items[0], items[1], ty);
                         }
                     }
-                    if owner == "ord" && matches!(name.as_str(), "lt" | "le" | "gt" | "ge") {
+                    if !is_local
+                        && owner == "ord"
+                        && matches!(name.as_str(), "lt" | "le" | "gt" | "ge")
+                    {
                         let Some(items) = self.positional(args, span) else {
                             return IrExpr::Var("undefined".to_string());
                         };
@@ -3143,22 +3174,24 @@ impl<'a> Lowerer<'a> {
                             return self.comparison_bin(op, items[0], items[1], ty);
                         }
                     }
-                    if matches!(
-                        owner.as_str(),
-                        "str"
-                            | "utf8"
-                            | "ascii"
-                            | "utf16"
-                            | "utf32"
-                            | "list"
-                            | "map"
-                            | "dict"
-                            | "set"
-                            | "array"
-                            | "option"
-                            | "result"
-                            | "bytes"
-                    ) {
+                    if !is_local
+                        && matches!(
+                            owner.as_str(),
+                            "str"
+                                | "utf8"
+                                | "ascii"
+                                | "utf16"
+                                | "utf32"
+                                | "list"
+                                | "map"
+                                | "dict"
+                                | "set"
+                                | "array"
+                                | "option"
+                                | "result"
+                                | "bytes"
+                        )
+                    {
                         return self.builtin_namespace_call(name, args, span, ty);
                     }
                 }

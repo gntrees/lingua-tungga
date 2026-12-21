@@ -3433,3 +3433,17 @@ fn return_only_generic_is_reported_without_partial_use_guard() {
         "appears only in the return type",
     );
 }
+
+#[test]
+fn generic_struct_key_instantiation_is_checked() {
+    let body = r#"
+api Store :: handle
+export Box<T> :: struct { m: Map<T, I64> }
+export keys :: (b: Box<Store>) -> U64 { b.m.len() }
+"#;
+    assert_has(
+        &one("generic_key", body),
+        "generic_key.lt",
+        "`Map` keys must support",
+    );
+}

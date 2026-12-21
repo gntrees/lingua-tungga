@@ -930,13 +930,14 @@ fn check_type_collection_keys(
     ty: &Ty,
     span: Span,
     diagnostics: &mut Vec<Diagnostic>,
+    seen: &mut HashSet<TypeName>,
 ) {
     match ty {
         Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
-            check_type_collection_keys(program, source, inner, span, diagnostics)
+            check_type_collection_keys(program, source, inner, span, diagnostics, seen)
         }
         Ty::Array(inner, _) => {
-            check_type_collection_keys(program, source, inner, span, diagnostics)
+            check_type_collection_keys(program, source, inner, span, diagnostics, seen)
         }
         Ty::Set(inner) => {
             if type_contains_non_comparable(program, inner, &mut HashSet::new()) {
@@ -948,7 +949,7 @@ fn check_type_collection_keys(
                         .to_string(),
                 );
             }
-            check_type_collection_keys(program, source, inner, span, diagnostics);
+            check_type_collection_keys(program, source, inner, span, diagnostics, seen);
         }
         Ty::Map(key, value) => {
             if type_contains_non_comparable(program, key, &mut HashSet::new()) {
@@ -960,23 +961,70 @@ fn check_type_collection_keys(
                         .to_string(),
                 );
             }
-            check_type_collection_keys(program, source, key, span, diagnostics);
-            check_type_collection_keys(program, source, value, span, diagnostics);
+            check_type_collection_keys(program, source, key, span, diagnostics, seen);
+            check_type_collection_keys(program, source, value, span, diagnostics, seen);
         }
         Ty::Result(ok, err) => {
-            check_type_collection_keys(program, source, ok, span, diagnostics);
-            check_type_collection_keys(program, source, err, span, diagnostics);
+            check_type_collection_keys(program, source, ok, span, diagnostics, seen);
+            check_type_collection_keys(program, source, err, span, diagnostics, seen);
         }
         Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
             for param in params {
-                check_type_collection_keys(program, source, param, span, diagnostics);
+                check_type_collection_keys(program, source, param, span, diagnostics, seen);
             }
-            check_type_collection_keys(program, source, ret, span, diagnostics);
+            check_type_collection_keys(program, source, ret, span, diagnostics, seen);
         }
-        Ty::Named(_, args) => {
+        Ty::Named(name, args) => {
             for arg in args {
-                check_type_collection_keys(program, source, arg, span, diagnostics);
+                check_type_collection_keys(program, source, arg, span, diagnostics, seen);
             }
+            if !seen.insert(name.clone()) {
+                return;
+            }
+            if let Some(decl) = program.struct_of(name) {
+                if !decl.generics.is_empty() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    for field in &decl.fields {
+                        let field_ty = substitute(&field.ty, &subst);
+                        check_type_collection_keys(
+                            program,
+                            source,
+                            &field_ty,
+                            span,
+                            diagnostics,
+                            seen,
+                        );
+                    }
+                }
+            } else if let Some(decl) = program.enum_of(name) {
+                if !decl.generics.is_empty() {
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    for variant in &decl.variants {
+                        for payload in &variant.payload {
+                            let payload = substitute(payload, &subst);
+                            check_type_collection_keys(
+                                program,
+                                source,
+                                &payload,
+                                span,
+                                diagnostics,
+                                seen,
+                            );
+                        }
+                    }
+                }
+            }
+            seen.remove(name);
         }
         _ => {}
     }
@@ -986,29 +1034,58 @@ fn check_declared_collection_keys(
     program: &Program,
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
 ) {
+    let mut seen = HashSet::new();
     for module in &program.modules {
         let source = &module.source;
         let mut local = Vec::new();
         for strukt in &module.structs {
             for field in &strukt.fields {
-                check_type_collection_keys(program, source, &field.ty, field.span, &mut local);
+                seen.clear();
+                check_type_collection_keys(
+                    program, source, &field.ty, field.span, &mut local, &mut seen,
+                );
             }
         }
         for enumeration in &module.enums {
             for variant in &enumeration.variants {
                 for payload in &variant.payload {
-                    check_type_collection_keys(program, source, payload, variant.span, &mut local);
+                    seen.clear();
+                    check_type_collection_keys(
+                        program,
+                        source,
+                        payload,
+                        variant.span,
+                        &mut local,
+                        &mut seen,
+                    );
                 }
             }
         }
         for function in &module.functions {
             for (_, ty, span) in &function.params {
-                check_type_collection_keys(program, source, ty, *span, &mut local);
+                seen.clear();
+                check_type_collection_keys(program, source, ty, *span, &mut local, &mut seen);
             }
-            check_type_collection_keys(program, source, &function.ret, function.span, &mut local);
+            seen.clear();
+            check_type_collection_keys(
+                program,
+                source,
+                &function.ret,
+                function.span,
+                &mut local,
+                &mut seen,
+            );
         }
         for binding in &module.bindings {
-            check_type_collection_keys(program, source, &binding.ty, binding.span, &mut local);
+            seen.clear();
+            check_type_collection_keys(
+                program,
+                source,
+                &binding.ty,
+                binding.span,
+                &mut local,
+                &mut seen,
+            );
         }
         diagnostics.extend(local.into_iter().map(|d| (module.id, d)));
     }
