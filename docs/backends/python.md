@@ -29,6 +29,8 @@ gate and the full conformance suite passes in `pytest`.
 | `Set<T>` | native `set[T]` with sorted helpers for hashable primitive elements; `_lt.LSet[T]` ordered-entry fallback for composite/unhashable elements |
 | `Option<T>` | `_lt.Opt` (`tag` = `"some"`/`"none"`, `values` tuple) |
 | `Result<T,E>` | `_lt.Res` (`tag` = `"ok"`/`"err"`) |
+| `Handle` (`Name :: handle`) | `object` |
+| `Option<Handle>` | `_lt.Opt[object]` |
 | `enum` | `@dataclass(frozen=True)` with `tag`/`values`/`order`; variants are `Shape.circle(...)` (`@staticmethod`) and `Shape.Point` (`ClassVar`); display via `to_display` |
 | `struct` | `@dataclass(frozen=True)`; fields become named constructor parameters, plus `lt_cmp` and `to_display`; `embed` fields remain regular fields and widens to `users.table_info` |
 | package-level functions | `def name(...)` for `api`; `def _lt_<pkg>_name(...)` for `export` without `api`; `def _name(...)` for private |
@@ -45,6 +47,11 @@ gate and the full conformance suite passes in `pytest`.
 | JSX | constructor call with keyword arguments |
 | `expect.eq` etc. | `_lt.expect_equal` / `expect_not_equal` / `expect_true` / `expect_false` |
 | `name :: test` | `def test_<name>() -> None` in `tests/test_<package>.py`, derived from the `snake_case` test identifier |
+
+`Handle` is an opaque host-owned value, not a pointer or an integer ID; the host creates,
+owns, and frees it. Python uses the tagged `Option` runtime (`_lt.Opt[object]`) for
+`Option<Handle>`, not the nullable-pointer optimization; types containing a handle lose
+`Eq`/`Ord`/`Display`.
 
 `Python int` is unbounded, so fixed-width helpers mask/sign-check operations to the declared
 width; there are no implicit conversions between widths. `Decimal<S,W>` is an `int`

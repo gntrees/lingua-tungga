@@ -136,7 +136,9 @@ without fear of cycles.
 **Freed identifiers:** `let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self` are no
 longer keywords. They are ordinary identifiers and can be used as source names; there are
 no reserved-word errors or parser special-casing for the old syntax. `test` and `handle`
-are contextual after `::` (`name :: test { ... }`, `export api Store :: handle`).
+are contextual after `::` (`name :: test { ... }`; only `api ... :: handle` declares a
+handle, so `export api Store :: handle` is a handle declaration while `Name :: handle`
+without `api` is an ordinary binding and `handle` remains usable as an ordinary identifier).
 
 **Soft keywords.** A keyword may become a *name* when the position is unambiguously a name:
 
@@ -748,12 +750,29 @@ plain C aggregates plus its runtime: fixed-width `stdint` types or portable
 structs, `lt_bytes`, and `lt_json_number`. An `api` type graph must still be acyclic
 where a target lays types out by value; recursion is rejected with a diagnostic.
 
-**Opaque handles.** `Name :: handle` with `api` (for example `export api Store :: handle`)
-declares a pointer-sized opaque value owned by the host. It has no fields and no constructor;
-LT never allocates or frees it. `Option<Handle>` is the nullable form (`NULL` in C). A handle
-cannot be compared, ordered, or displayed, and a type containing one loses
-`Eq`/`Ord`/`Display`. The manifest lists the declaration as `kind: "handle"` and
-references the type as `handle(Name)`.
+**Opaque handles.** A handle is an opaque host-owned value, not a pointer and not an integer
+ID. Only `Name :: handle` with `api` (for example `export api Store :: handle`) declares a
+handle. `handle` is contextual, not a reserved keyword, remains usable as an ordinary
+identifier, and `Name :: handle` without `api` is an ordinary binding. A handle has no
+fields, no constructor, and no generics. The host creates, owns, and frees it; LT never
+allocates or frees it. LT can store a handle in fields, payloads, arrays, `Option`, and
+`Result`, select, pass, and return it, and hand it to host callbacks (function pointers),
+but cannot inspect, compare, order, or display it. Types containing a handle lose
+`Eq`/`Ord`/`Display`. `Option<Handle>` is the nullable form.
+
+| Target | `Handle` | `Option<Handle>` |
+|---|---|---|
+| C | `void *` | `void *` (`NULL` = `None`) |
+| Rust | `*mut core::ffi::c_void` | `Option<*mut core::ffi::c_void>` |
+| TypeScript | `unknown` | `lt.Opt<unknown>` |
+| Python | `object` | `_lt.Opt[object]` |
+| Go | `any` | `lt.Variant` |
+
+The nullable-pointer optimization applies only to C and Rust; TypeScript, Python, and Go
+use their tagged `Option` runtime. The manifest lists the declaration as `kind: "handle"`
+and references the type as `handle(Name)`. The C emitter emits no `LtEq_*`, `LtCmp_*`, or
+`LtDisp_*` helpers for handles or types containing handles, matching the spec and the other
+targets.
 
 **Boundary mode (`convert` vs `trap`).** The global default is declared in `lt.toml`:
 
@@ -811,8 +830,9 @@ Go/C, and the `Decimal<S, W>` newtype in Rust; the scale is never stored at runt
 `type JsonNumber string`, C `lt_json_number {ptr,len}`, and a Rust newtype. Built-in
 enums `NumError` and `Rounding` also require target mappings when they appear in `api`
 signatures or in `Result<T, NumError>` values across the contract. Text `Option` types
-are ordinary tagged optionals; only `Option<handle>` and nullable function pointers use
-null-pointer representations.
+are ordinary tagged optionals; in C and Rust, `Option<handle>` and nullable function
+pointers use null-pointer representations, while TypeScript, Python, and Go use their
+tagged `Option` runtime.
 
 ---
 
@@ -1273,8 +1293,9 @@ normal flow.
   C uses plain structs, length-prefixed `lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`/`lt_bytes`/
   `lt_json_number` structs, fixed-width C integers plus portable `lt_i128`/`lt_u128`, named
   monomorphized `Decimal<S,W>` coefficient structs, array wrappers, tag-plus-payload enums,
-  and runtime containers; `Option<(..) -> ..>` and `Option<handle>` are nullable pointers,
-  while text options are tagged structs. `Decimal<S, W>` stores only its coefficient
+  and runtime containers; in C, `Option<(..) -> ..>` and `Option<handle>` are nullable
+  pointers, while text options are tagged structs and TS/Python/Go use their tagged `Option`
+  runtime. `Decimal<S, W>` stores only its coefficient
   (`bigint`/`int` on TypeScript/Python, monomorphized named `int64`/128 type on Go/C,
   newtype on Rust), with `S/W` compile-time. `JsonNumber` preserves the exact lexeme on all
   targets. Boundary `convert`/`trap` modes determine parameter coercion/validation per

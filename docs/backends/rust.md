@@ -37,10 +37,14 @@ The crate has no external dependencies. `lt test -t rs --run` runs `cargo test`.
 | `enum` | native `enum` |
 | `T[N]` | `[T; N]` |
 | `(..) -> ..` | `Box<dyn Fn(..) -> ..>`; in an `api` function type position it stays a thin function-pointer type |
-| `api` handle (`Name :: handle`) | `*mut c_void`; `Option<handle>` is nullable |
+| `Handle` (`Name :: handle`) | `*mut core::ffi::c_void` |
+| `Option<Handle>` | `Option<*mut core::ffi::c_void>` |
 
 Plain structs/enums/arrays carry derived `PartialEq`/`Eq`/`PartialOrd`/`Ord`/`Debug` and
-the runtime `LtDisp`/`Display` when their fields do. `api` procedures are ordinary `pub fn`
+the runtime `LtDisp`/`Display` when their fields do. A handle is an opaque host-owned value,
+not a pointer or an integer ID; the host creates, owns, and frees it. The nullable-pointer
+optimization applies to `Option<Handle>` as shown above, and types containing a handle lose
+`Eq`/`Ord`/`Display`. `api` procedures are ordinary `pub fn`
 items inside their package module; there is no C header and no `LtStr` conversion layer.
 Fixed-width types are native Rust integers and checked arithmetic uses `checked_*` helpers;
 `Decimal<S,W>` is a newtype so only the coefficient is stored. Package-level bindings keep

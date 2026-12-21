@@ -58,13 +58,18 @@ matches and goes through checked helpers otherwise.
 | `enum` | `uint8_t tag` + `union` of payloads |
 | `T[N]` | generated wrapper struct `{ T v[N]; }` |
 | `(..) -> ..` | non-`api`: `{ void *env; R (*fn)(void *, ..); }`; `api`: thin `typedef R (*Lt_fp_...)(..)` |
-| `api` handle (`Name :: handle`) | `void *`; `Option<handle>` is nullable |
+| `Handle` (`Name :: handle`) | `void *` |
+| `Option<Handle>` | `void *` (`NULL` = `None`) |
 
 Arrays and function values use generated named wrappers so they can be passed and returned
 by value. `Option`/`Result`/enum types are monomorphized: each concrete instantiation gets
 its own C type and its own equality, ordering, and display functions. The exception is
 `Option<(..) -> ..>` and `Option<handle>`, which are emitted as nullable pointers with no
-generated struct or metadata. `const char *` is **not** an LT language type; C text values
+generated struct or metadata. A handle is an opaque host-owned value, not a pointer or an
+integer ID; the host creates, owns, and frees it, while LT only stores, passes, returns,
+and hands it to host callbacks. Types containing a handle lose `Eq`/`Ord`/`Display`, and C
+emits no `LtEq_*`, `LtCmp_*`, or `LtDisp_*` helpers for handles or types containing them.
+`const char *` is **not** an LT language type; C text values
 use the length-prefixed structs above, and `const char *` interop is limited to boundary
 helpers (`utf8_to_cstr`, `utf8_from_cstr`) that do not carry NUL.
 
@@ -76,7 +81,8 @@ mistaken for the contract. Package-level bindings keep `UPPER_SNAKE_CASE` (`MAX_
 prefixed `Lt_money_MAX_AMOUNT` as applicable). Host-reserved identifiers, including source
 names matching freed keywords such as `static`, are escaped. Structural types keep
 generated names such as `Lt_o_n_shop_Book` for `Option<Book>`; the mangle is deterministic
-per type. An `api handle` is emitted as `void *` with no named C type.
+per type. An `api handle` is emitted as `void *` with no named C type, and `Option<handle>`
+uses the same nullable `void *` representation (`NULL` = `None`).
 
 `api(convert)`/`api(trap)` per-procedure boundary modes default to `lt.toml` `[api]
 boundary = "convert"`. Convert mode truncates fractions toward zero and wraps low bits for

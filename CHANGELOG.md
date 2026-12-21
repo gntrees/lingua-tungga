@@ -190,6 +190,16 @@
 
 ### Changed
 
+- **`api handle` declarations are first-class instead of empty structs.** Handle
+  declarations now flow through the AST, HIR, IR, and LSP as their own kind. The
+  parser requires `api` (`export api Name :: handle`) and keeps `handle` usable
+  as an ordinary identifier; `Name :: handle` without `api` is a binding, and an
+  unresolved `handle` gets a checker hint to write `api Name :: handle`. The C
+  emitter no longer emits dead `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers for handles
+  or types containing handles. Docs clarify that a handle is an opaque
+  host-owned value, not a pointer or an integer ID, with per-target `Handle` /
+  `Option<Handle>` mappings; the manifest surface is unchanged (`kind: "handle"`,
+  type string `handle(Name)`).
 - **Runtime output is split per domain and emitted selectively** (TypeScript
   `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C per-domain headers with
   `lt_runtime.c` with selective `lt_bytes.{h,c}`, Rust inline `lt::*` modules);

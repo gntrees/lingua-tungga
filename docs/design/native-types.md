@@ -85,6 +85,13 @@ Landed in the current tree:
   `Eq`/`Ord`/`Display`, API surface and manifest support, conformance and
   native-api host tests. The `Bytes` type name and `bytes` namespace are
   reserved.
+- **Opaque handles**: `api Name :: handle` is a first-class declaration kind
+  (AST/HIR/IR/LSP) instead of an empty struct. `handle` remains contextual and
+  usable as an ordinary identifier; only `api ... :: handle` declares a handle,
+  so `Name :: handle` without `api` is an ordinary binding with a checker hint
+  to add `api`. Handles are opaque host-owned values, not pointers or integer
+  IDs, with the per-target mapping below; types containing a handle lose
+  `Eq`/`Ord`/`Display`, and C emits no dead `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers.
 
 Still open / deliberate fallbacks:
 
@@ -212,10 +219,17 @@ No `::` token was added for this decision; the later Jai-style syntax cut adds
 - Default targeted output no longer promises a C ABI. The old `LtStr`,
   `ApiTy` tagged forms, `lt_api.h` cross-language contract, and Go `Impl`
   boundary types are replaced by the native mapping below.
-- `api handle` remains an opaque host-owned value with no constructor, fields,
-  `Eq`, `Ord`, or `Display`. Representation per target: C `void *`; Rust opaque
-  newtype/pointer; TypeScript opaque/branded type; Python `object` alias; Go
-  `any`/empty interface. `Option<Handle>` is the nullable form.
+- `api handle` remains an opaque host-owned value, not a pointer or an integer
+  ID, with no constructor, fields, generics, `Eq`, `Ord`, or `Display`; types
+  containing a handle lose `Eq`/`Ord`/`Display`. LT never allocates or frees it:
+  the host creates, owns, and frees it, while LT stores, selects, passes,
+  returns, and hands it to host callbacks. Current per-target mapping: C
+  `void *` (`Option<Handle>`: `void *`, `NULL` = `None`); Rust
+  `*mut core::ffi::c_void` (`Option<*mut core::ffi::c_void>`); TypeScript
+  `unknown` (`lt.Opt<unknown>`); Python `object` (`_lt.Opt[object]`); Go `any`
+  (`lt.Variant`). Only C and Rust use the nullable-pointer optimization;
+  TypeScript, Python, and Go use their tagged `Option` runtime. The manifest
+  stays `kind: "handle"` with type string `handle(Name)`.
 - `lt api` keeps emitting a deterministic **canonical semantic manifest**
   (declarations and LT types only). `lt api --target <ts|py|go|c|rs>` emits the
   per-target mapped names/types; the canonical manifest remains the input for a
@@ -244,7 +258,14 @@ generated helper type only when the host lacks a suitable type.
 | `enum` | native `enum` | tagged union/const namespace | frozen dataclass/union | generated tag+payload type | tag + union |
 | `T[N]` | `[T; N]` | read-only array/tuple | tuple | `[N]T` | generated wrapper struct around `T v[N]` |
 | `(..) -> ..` | `Box<dyn Fn(...) -> ...>` | function | callable | func | closure struct `{ void *env; R (*fn)(void *, ...); }` |
-| `api handle` | opaque newtype/pointer | opaque/branded type | `object` alias | `any`/empty interface | `void *` |
+| `Handle` (`Name :: handle`) | `*mut core::ffi::c_void` | `unknown` | `object` | `any` | `void *` |
+| `Option<Handle>` | `Option<*mut core::ffi::c_void>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) |
+
+`Option<Handle>` uses a nullable pointer only in C and Rust; TypeScript, Python, and Go use
+their tagged `Option` runtime. A handle is an opaque host-owned value, not a pointer or an
+integer ID; the host creates, owns, and frees it, and LT only stores, passes, returns, and
+hands it to host callbacks. Types containing a handle lose `Eq`/`Ord`/`Display`, and C
+emits no `LtEq_*`, `LtCmp_*`, or `LtDisp_*` helpers for handles or handle-containing types.
 
 **Key semantics for native `Map`/`Set`.** Host hash maps do not all preserve
 LT structural equality/order: JS `Map` compares object keys by identity,

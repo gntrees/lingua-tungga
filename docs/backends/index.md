@@ -36,13 +36,19 @@ The package name, not the file name, determines the module. A file may declare o
 | `Dict<V>` | `Map<string,V>` (`Utf8` keys) | `dict[str,V]` (`Utf8` keys) | `lt.Dict[V]` | `lt_dict` | `lt::Dict<V>` |
 | `Set<T>` | `Set<T>` (primitive elements) / `lt.LSet` fallback | `set[T]` (primitive hashable elements) / `_lt.LSet` fallback | `map[T]struct{}` (primitive comparable elements) / `lt.Set` fallback | `lt_set` | `BTreeSet<T>` |
 | `T[N]` | `readonly [T, ...]` tuple | `tuple[T, ...]` | `[N]T` | wrapper `{ T v[N]; }` | `[T; N]` |
-| `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Variant` / `lt.Opt[T]` | tagged struct; handle nullable | `Option<T>` / tagged struct* |
+| `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Variant` / `lt.Opt[T]` | tagged struct; `Option<handle>` and `Option<(..) -> ..>` are nullable pointers | `Option<T>` / tagged struct* |
 | `Result<T,E>` | `lt.Res<T,E>` | `lt.Res[T,E]` | `lt.Variant` / `lt.Res[T,E]` | tagged struct | `Result<T,E>` / tagged struct |
 | `struct` | readonly class | frozen dataclass | struct + constructor | plain struct | struct + derives |
 | `enum` | tagged union | frozen dataclass | `Variant` | tag + union | native enum / tag + union |
-| `handle` | opaque object | opaque wrapper | opaque pointer/wrapper | `void *` | opaque newtype/pointer |
+| `Handle` (`Name :: handle`) | `unknown` | `object` | `any` | `void *` | `*mut core::ffi::c_void` |
+| `Option<Handle>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) | `Option<*mut core::ffi::c_void>` |
 
-\* `Option<(..) -> ..>` and `Option<handle>` are nullable pointers in C and Rust, not tagged structs.
+\* `Option<(..) -> ..>` and `Option<handle>` are nullable pointers in C and Rust, not
+tagged structs; TypeScript, Python, and Go use their tagged `Option` runtime for
+`Option<Handle>`. A handle is an opaque host-owned value, not a pointer or an integer ID;
+the host creates, owns, and frees it, while LT only stores, passes, returns, and hands it
+to host callbacks. Types containing a handle lose `Eq`/`Ord`/`Display`, and C emits no
+dead `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers for handles or handle-containing types.
 
 C/Go use a portable multi-limb runtime (no `__int128` dependency) for 128-bit arithmetic, bitwise, shifts, comparison, display, conversions, and endian helpers. C text types are length-prefixed structs (`lt_ascii`/`lt_utf8`/`lt_utf16`/`lt_utf32`), not `const char *`; C interop uses boundary helpers only. TypeScript/Python `api` signatures use native primitive/text spellings (`number`/`bigint`, `string`/`str`); Go/C/Rust keep nominal/defined/newtype representations.
 

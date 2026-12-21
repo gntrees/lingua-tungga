@@ -159,10 +159,19 @@ and lexicographic; `Display` is `Array(1, 2)`. Variable-length data uses fixed
 capacity plus a count (`items: Item[100]`, `len: Int`) or a `Str` JSON payload.
 
 **Stateful APIs use `api handle`.** A host object crosses as an opaque
-pointer: `export api Catalog :: handle` with `api count :: (c: Catalog) -> Int { ... }`. The handle
-is consumer-owned; LT never allocates or frees it, cannot construct it, and
-cannot compare it. `Option<Handle>` is the nullable form. Variable-length
-payloads still use `Str` (JSON) or a fixed capacity plus a count.
+host-owned value (not a pointer or integer ID): `export api Catalog :: handle`
+with `api count :: (c: Catalog) -> Int { ... }`. The handle is consumer-owned;
+the host creates, owns, and frees it, and LT never allocates or frees it, cannot
+construct it, cannot compare or order it, and cannot display it; types
+containing a handle lose `Eq`/`Ord`/`Display`. `Option<Handle>` is the nullable
+form. Current per-target mapping: C `void *` (`Option<Handle>`: `void *`,
+`NULL` = `None`); Rust `*mut core::ffi::c_void` (`Option<*mut core::ffi::c_void>`);
+TypeScript `unknown` (`lt.Opt<unknown>`); Python `object` (`_lt.Opt[object]`);
+Go `any` (`lt.Variant`). Only C and Rust use the nullable-pointer optimization;
+TypeScript, Python, and Go use their tagged `Option` runtime. The manifest stays
+`kind: "handle"` with type string `handle(Name)`; C emits no dead `LtEq_*`,
+`LtCmp_*`, or `LtDisp_*` helpers for handles or handle-containing types.
+Variable-length payloads still use `Str` (JSON) or a fixed capacity plus a count.
 `examples/library/catalog.lt` stays an LT-to-LT library and is valid unchanged.
 
 **Go must monomorphise `Option`, `Result`, and user enums** at `api` positions.
