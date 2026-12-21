@@ -3212,7 +3212,7 @@ impl<'a> Lowerer<'a> {
                             let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
                             let mut lowered = vec![receiver];
                             lowered.extend(self.lower_args(&items, &params[1..]));
-                            let mut actual = vec![params[0].1.clone()];
+                            let mut actual = vec![receiver_ty.clone()];
                             actual.extend(items.iter().map(|item| self.ty_of(item)));
                             let type_args = self.fn_type_args(&params, &generics, &actual);
                             return IrExpr::FnCall {
