@@ -27,9 +27,10 @@
   archives, content-addressed cache entries, and `vendor/`/`--offline`
   support. Yanked versions are skipped by fresh resolution/update and warn
   when already locked. Attestation digests, OIDC trusted publishing, and
-  optional transparency-log checks are opt-in; tokens stay out of `lt.toml`
-  and `lt.lock`. Published packages may depend only on registry packages;
-  path and git dependencies are rejected at publish time.
+  optional transparency-log checks are opt-in; attestation bundles are
+  verified against the index digest during resolution, and tokens stay out of
+  `lt.toml` and `lt.lock`. Published packages may depend only on registry
+  packages; path and git dependencies are rejected at publish time.
 - **Multi-version per source remains deferred (Phase 5).** Lock v2 node IDs
   reserve room for semver-incompatible majors, but one version per source is
   still enforced.

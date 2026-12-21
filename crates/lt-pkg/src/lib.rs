@@ -763,6 +763,8 @@ pub struct Manager {
     pub offline: bool,
     pub fetched: Vec<String>,
     pub load_error: Option<String>,
+    /// Lock read/version errors are fatal for commands other than `update --all`.
+    lock_load_error: Option<String>,
     pub warnings: Vec<String>,
     /// Directory passed to `Manager::new` before workspace-root discovery.
     origin_root: PathBuf,
@@ -875,8 +877,10 @@ impl Manager {
         for (member_dir, member_manifest) in &members {
             manifests.insert(member_dir.clone(), member_manifest.clone());
         }
+        let lock_load_error = lock_error.clone();
         // Update commands are the repair path for an unreadable/old lock, so
-        // they start from an empty lock instead of refusing to run.
+        // they start from an empty lock instead of refusing to run. `add`,
+        // `remove`, and `update <key>` still check `lock_load_error` below.
         let load_error = if mode == Mode::Update {
             manifest_error
         } else {
@@ -894,6 +898,7 @@ impl Manager {
             offline: false,
             fetched: Vec::new(),
             load_error,
+            lock_load_error,
             warnings: Vec::new(),
             origin_root,
             root_manifest,
@@ -927,6 +932,9 @@ impl Manager {
     /// Re-resolve one root dependency and its transitive movable closure while
     /// all other locked sources stay pinned.
     pub fn update_key(&mut self, key: &str) -> Result<(), String> {
+        if let Some(error) = &self.lock_load_error {
+            return Err(error.clone());
+        }
         if !self.manifest.dependencies.contains_key(key) {
             return Err(format!(
                 "dependency `{key}` is not declared in `{}/lt.toml`",
@@ -968,7 +976,9 @@ impl Manager {
 
     pub fn add(&mut self, key: &str, spec: DepSpec) -> Result<(), String> {
         validate_spec(key, &spec)?;
-        let manifest_path = self.root.join("lt.toml");
+        if let Some(error) = &self.lock_load_error {
+            return Err(error.clone());
+        }
         let previous_effective = self.manifest.clone();
         let previous_root = self.root_manifest.clone();
         let previous_members = self.members.clone();
@@ -978,19 +988,44 @@ impl Manager {
         let previous_dirty = self.dirty;
         let previous_mode = self.mode;
 
+        let member_index = self
+            .members
+            .iter()
+            .position(|(dir, _)| dir == &self.origin_root && dir != &self.root);
+        let target_dir = match member_index {
+            Some(index) => self.members[index].0.clone(),
+            None => self.root.clone(),
+        };
+        if let Some(owner) = self.dep_origin.get(key) {
+            if owner != &target_dir {
+                return Err(format!(
+                    "dependency `{key}` is already declared in `{}`; remove it there before adding it from `{}`",
+                    owner.join("lt.toml").display(),
+                    target_dir.join("lt.toml").display()
+                ));
+            }
+        }
+
         self.mode = Mode::Update;
         self.manifest
             .dependencies
             .insert(key.to_string(), spec.clone());
-        self.root_manifest
-            .dependencies
-            .insert(key.to_string(), spec);
-        let root_dir = if self.root == Path::new(".") {
-            PathBuf::from(".")
-        } else {
-            self.root.clone()
-        };
-        self.dep_origin.insert(key.to_string(), root_dir);
+        self.dep_origin.insert(key.to_string(), target_dir.clone());
+        match member_index {
+            Some(index) => {
+                self.members[index]
+                    .1
+                    .dependencies
+                    .insert(key.to_string(), spec.clone());
+                self.manifests
+                    .insert(self.members[index].0.clone(), self.members[index].1.clone());
+            }
+            None => {
+                self.root_manifest
+                    .dependencies
+                    .insert(key.to_string(), spec);
+            }
+        }
         self.manifests
             .insert(self.root.clone(), self.manifest.clone());
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
@@ -998,10 +1033,15 @@ impl Manager {
         ordered.extend(keys.into_iter().filter(|other| other != key));
         let written = self
             .resolve_update(&ordered, false, Some(key))
-            .and_then(|()| {
-                self.root_manifest
-                    .save(&manifest_path)
-                    .map_err(|error| format!("cannot write lt.toml: {error}"))
+            .and_then(|()| match member_index {
+                Some(index) => self.members[index]
+                    .1
+                    .save(&self.members[index].0.join("lt.toml"))
+                    .map_err(|error| format!("cannot write lt.toml: {error}")),
+                None => self
+                    .root_manifest
+                    .save(&self.root.join("lt.toml"))
+                    .map_err(|error| format!("cannot write lt.toml: {error}")),
             });
         if let Err(error) = written {
             self.manifest = previous_effective;
@@ -1023,28 +1063,29 @@ impl Manager {
     }
 
     pub fn remove(&mut self, key: &str) -> Result<(), String> {
+        if let Some(error) = &self.lock_load_error {
+            return Err(error.clone());
+        }
         if !self.manifest.dependencies.contains_key(key) {
             return Err(format!("`{key}` is not a dependency"));
         }
+        let mut removed_any = false;
         if self.root_manifest.dependencies.remove(key).is_some() {
             self.root_manifest
                 .save(&self.root.join("lt.toml"))
                 .map_err(|error| format!("cannot write lt.toml: {error}"))?;
-        } else {
-            let mut removed = false;
-            for (member_dir, member_manifest) in &mut self.members {
-                if let Some(spec) = member_manifest.dependencies.remove(key) {
-                    let _ = spec;
-                    member_manifest
-                        .save(&member_dir.join("lt.toml"))
-                        .map_err(|error| format!("cannot write lt.toml: {error}"))?;
-                    removed = true;
-                    break;
-                }
+            removed_any = true;
+        }
+        for (member_dir, member_manifest) in &mut self.members {
+            if member_manifest.dependencies.remove(key).is_some() {
+                member_manifest
+                    .save(&member_dir.join("lt.toml"))
+                    .map_err(|error| format!("cannot write lt.toml: {error}"))?;
+                removed_any = true;
             }
-            if !removed {
-                return Err(format!("`{key}` is not declared in a workspace manifest"));
-            }
+        }
+        if !removed_any {
+            return Err(format!("`{key}` is not declared in a workspace manifest"));
         }
         self.manifest.dependencies.remove(key);
         self.dep_origin.remove(key);
@@ -1175,22 +1216,34 @@ impl Manager {
         } else {
             config.token(&registry_name)?
         };
+        // Read and validate local inputs before mutating registry state.
+        let attestation_bytes = match attestation {
+            Some(path) => {
+                Some(std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)
+            }
+            None => None,
+        };
         let archive = build_publish_archive(
             &origin_root,
             &package_manifest,
             &package.name,
             &package.version,
         )?;
-        registry::publish_archive(
+        let published = registry::publish_archive(
             &entry,
             &package.name,
             &package.version,
             &archive,
             token.as_deref(),
-        )?;
-        if let Some(path) = attestation {
-            let bytes =
-                std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        );
+        if let Err(error) = published {
+            // Retrying with an attestation after a successful publish hits
+            // 409; still let the attestation upload complete.
+            if attestation_bytes.is_none() || !error.contains("already published") {
+                return Err(error);
+            }
+        }
+        if let Some(bytes) = attestation_bytes {
             registry::upload_attestation(
                 &entry,
                 &package.name,
@@ -1567,10 +1620,14 @@ impl Manager {
                     checksum,
                     yanked,
                     attestation,
+                    attestation_url,
                     entry,
                     package,
                     index,
                 } => {
+                    if let (Some(url), Some(digest)) = (attestation_url, attestation) {
+                        registry::verify_attestation(entry, url, digest)?;
+                    }
                     let root = self.ensure_registry_tree(entry, package, version, checksum)?;
                     let files = hash_files(&root)?;
                     let id = format!("{source}@{version}");
@@ -1877,37 +1934,25 @@ impl DependencyResolver for Manager {
             }
         } else if let Some(alias) = &spec.registry {
             let config = registry::RegistryConfig::load()?;
-            let parent_target = self.lock_parent_edge_target(&from, key);
-            let (source, package) = if let Some(target) = parent_target {
-                if target.kind == "registry" {
-                    (target.source.clone(), target)
-                } else {
-                    let entry = config.resolve(alias)?;
-                    let source = format!("registry+{}#{}", entry.index, key);
-                    let package = self
-                        .lock
-                        .packages
-                        .values()
-                        .find(|package| package.source == source && package.kind == "registry")
-                        .cloned()
-                        .ok_or_else(|| {
-                            format!("dependency `{key}` is not locked; run `lt update {key}`")
-                        })?;
-                    (source, package)
+            let entry = config.resolve(alias)?;
+            let source = format!("registry+{}#{}", entry.index, key);
+            let package = if let Some(target) = self.lock_parent_edge_target(&from, key) {
+                if target.kind != "registry" || target.source != source {
+                    return Err(format!(
+                        "locked source `{}` does not match dependency `{key}` (`{source}`); run `lt update {key}`",
+                        target.source
+                    ));
                 }
+                target
             } else {
-                let entry = config.resolve(alias)?;
-                let source = format!("registry+{}#{}", entry.index, key);
-                let package = self
-                    .lock
+                self.lock
                     .packages
                     .values()
                     .find(|package| package.source == source && package.kind == "registry")
                     .cloned()
                     .ok_or_else(|| {
                         format!("dependency `{key}` is not locked; run `lt update {key}`")
-                    })?;
-                (source, package)
+                    })?
             };
             let version = package
                 .version
@@ -1930,7 +1975,12 @@ impl DependencyResolver for Manager {
                 ));
             }
             let index = package.registry.clone().unwrap_or_default();
-            let entry = registry_entry_for_index(&index);
+            if index != entry.index {
+                return Err(format!(
+                    "lock package `{}` has registry `{index}`, expected `{}`; run `lt update`",
+                    package.id, entry.index
+                ));
+            }
             let name = source
                 .rsplit_once('#')
                 .map(|(_, name)| name.to_string())
@@ -2393,17 +2443,17 @@ fn git_requirement_matches(
     version: Option<&str>,
 ) -> Result<bool, String> {
     let requirement = requirement.trim();
-    if requirement.is_empty() || requirement == "*" {
-        return Ok(true);
-    }
     if is_commit(requirement) {
         return Ok(requirement.eq_ignore_ascii_case(commit));
     }
-    let req = VersionReq::parse(requirement)?;
+    let req = if requirement.is_empty() {
+        VersionReq::Any
+    } else {
+        VersionReq::parse(requirement)?
+    };
     match &req {
-        VersionReq::Any => Ok(true),
         VersionReq::ExactTag(tag) => Ok(version == Some(tag.as_str())),
-        VersionReq::Semver { .. } => {
+        VersionReq::Any | VersionReq::Semver { .. } => {
             let Some(version) = version else {
                 return Ok(false);
             };
@@ -2417,13 +2467,14 @@ fn git_requirement_matches(
 
 fn registry_requirement_matches(requirement: &str, version: &str) -> Result<bool, String> {
     let requirement = requirement.trim();
-    if requirement.is_empty() || requirement == "*" {
-        return Ok(true);
-    }
     if is_commit(requirement) {
         return Ok(false);
     }
-    let req = VersionReq::parse(requirement)?;
+    let req = if requirement.is_empty() {
+        VersionReq::Any
+    } else {
+        VersionReq::parse(requirement)?
+    };
     let Some(parsed) = Version::parse_tag(version) else {
         return Ok(false);
     };
@@ -2488,6 +2539,7 @@ enum Candidate {
         checksum: String,
         yanked: bool,
         attestation: Option<String>,
+        attestation_url: Option<String>,
         entry: registry::RegistryEntry,
         package: String,
         index: String,
@@ -3436,6 +3488,7 @@ impl<'a> Solver<'a> {
                         checksum: checksum.clone(),
                         yanked: *yanked,
                         attestation: attestation.clone(),
+                        attestation_url: metadata.attestation.clone(),
                         entry: entry.clone(),
                         package: package.clone(),
                         index: index.clone(),
@@ -3482,7 +3535,16 @@ fn constraint_matches_git(
     };
     for requirement in parsed {
         match requirement {
-            VersionReq::Any => {}
+            VersionReq::Any => {
+                if let Some(version) = version {
+                    let Some(parsed_version) = Version::parse_tag(version) else {
+                        return Ok(false);
+                    };
+                    if !requirement.matches(&parsed_version) {
+                        return Ok(false);
+                    }
+                }
+            }
             VersionReq::ExactTag(tag) => {
                 if version != Some(tag.as_str()) {
                     return Ok(false);

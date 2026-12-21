@@ -303,6 +303,7 @@ struct ServerState {
     last_attestation_token: Option<String>,
     last_yank_token: Option<String>,
     last_publish_format: Option<String>,
+    fail_attestation_once: bool,
 }
 
 #[derive(Clone)]
@@ -311,6 +312,7 @@ struct StoredPackage {
     checksum: String,
     yanked: bool,
     attestation_sha256: Option<String>,
+    attestation: Option<Vec<u8>>,
     dependencies: Vec<IndexDependency>,
 }
 
@@ -509,6 +511,7 @@ fn route(
                 checksum: checksum.clone(),
                 yanked: false,
                 attestation_sha256: None,
+                attestation: None,
                 dependencies: Vec::new(),
             },
         );
@@ -541,6 +544,10 @@ fn route(
         {
             return (401, Vec::new(), "application/json");
         }
+        if guard.fail_attestation_once {
+            guard.fail_attestation_once = false;
+            return (500, b"transient attestation failure".to_vec(), "text/plain");
+        }
         let digest = sha256_hex(body);
         if let Some(stored) = guard
             .packages
@@ -548,6 +555,7 @@ fn route(
             .and_then(|versions| versions.get_mut(version))
         {
             stored.attestation_sha256 = Some(digest);
+            stored.attestation = Some(body.to_vec());
             return (201, Vec::new(), "application/json");
         }
         return (404, Vec::new(), "application/json");
@@ -640,6 +648,18 @@ fn route(
     if method == "GET" {
         let path = path.trim_start_matches('/');
         if let Some((package, rest)) = path.split_once('/') {
+            if let Some(version) = rest.strip_suffix("/attestation") {
+                let guard = state.lock().unwrap();
+                if let Some(bytes) = guard
+                    .packages
+                    .get(package)
+                    .and_then(|versions| versions.get(version))
+                    .and_then(|stored| stored.attestation.clone())
+                {
+                    return (200, bytes, "application/json");
+                }
+                return (404, Vec::new(), "application/json");
+            }
             if let Some(version) = rest.strip_suffix(".tar.gz") {
                 let guard = state.lock().unwrap();
                 if let Some(stored) = guard
@@ -697,6 +717,17 @@ fn registry_publish_yank_trust_and_checksum_flows() {
     let attestation_sum = sha256_hex(std::fs::read(&attestation_path).unwrap().as_slice());
 
     let mut publisher = open_manager(&package_dir, Mode::Update, &base.join("pub-cache"));
+    server.state.lock().unwrap().fail_attestation_once = true;
+    let error = publisher
+        .publish(Some("main"), Some(&attestation_path), false)
+        .unwrap_err();
+    assert!(error.contains("500"), "{error}");
+    assert!(server.state.lock().unwrap().packages.contains_key("money"));
+    assert!(server.state.lock().unwrap().packages["money"]["1.0.0"]
+        .attestation_sha256
+        .is_none());
+    // Retrying hits 409 on the immutable version but still uploads the
+    // attestation, so the failed post-publish step is recoverable.
     publisher
         .publish(Some("main"), Some(&attestation_path), false)
         .unwrap();
@@ -709,6 +740,27 @@ fn registry_publish_yank_trust_and_checksum_flows() {
         Some("application/gzip")
     );
     assert_eq!(server.state.lock().unwrap().oidc_exchanges, 0);
+    assert_eq!(
+        server.state.lock().unwrap().packages["money"]["1.0.0"]
+            .attestation_sha256
+            .as_deref(),
+        Some(attestation_sum.as_str())
+    );
+
+    // A missing attestation file fails before publishing anything.
+    let broken_dir = base.join("broken");
+    write(
+        &broken_dir.join("lt.toml"),
+        "[package]\nname = \"broken\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\n[dependencies]\n",
+    );
+    write(&broken_dir.join("broken.lt"), "broken :: package {}\n");
+    let mut broken = open_manager(&broken_dir, Mode::Update, &base.join("broken-cache"));
+    let missing = base.join("missing-attestation.json");
+    let error = broken
+        .publish(Some("main"), Some(&missing), false)
+        .unwrap_err();
+    assert!(error.contains("missing-attestation.json"), "{error}");
+    assert!(!server.state.lock().unwrap().packages.contains_key("broken"));
 
     // The index now advertises the archive checksum and attestation digest.
     let index_bytes = {
@@ -755,6 +807,37 @@ fn registry_publish_yank_trust_and_checksum_flows() {
     assert!(extracted.join("money.lt").is_file());
     assert!(!extracted.join(".hidden").exists());
     assert!(!extracted.join("vendor").exists());
+
+    // Attestation bytes are fetched and verified against the index digest.
+    {
+        let mut guard = server.state.lock().unwrap();
+        let stored = guard
+            .packages
+            .get_mut("money")
+            .unwrap()
+            .get_mut("1.0.0")
+            .unwrap();
+        stored.attestation = Some(b"tampered attestation".to_vec());
+    }
+    let bad_attestation = base.join("bad-attestation");
+    write(
+        &bad_attestation.join("lt.toml"),
+        "[dependencies]\nmoney = { registry = \"main\", version = \"^1.0\" }\n",
+    );
+    let mut bad_manager = open_manager(&bad_attestation, Mode::Update, &base.join("bad-att-cache"));
+    let error = bad_manager.update_all().unwrap_err();
+    assert!(error.contains("attestation"), "{error}");
+    assert!(error.contains("checksum mismatch"), "{error}");
+    {
+        let mut guard = server.state.lock().unwrap();
+        let stored = guard
+            .packages
+            .get_mut("money")
+            .unwrap()
+            .get_mut("1.0.0")
+            .unwrap();
+        stored.attestation = Some(std::fs::read(&attestation_path).unwrap());
+    }
 
     let mut vendor_manager = open_manager(&project, Mode::Locked, &cache);
     assert_eq!(vendor_manager.vendor().unwrap(), 1);
@@ -820,4 +903,73 @@ fn registry_publish_yank_trust_and_checksum_flows() {
 
     std::env::remove_var("LT_TOKEN_MAIN");
     std::env::remove_var("LT_CONFIG");
+}
+
+#[test]
+fn registry_index_cache_is_scoped_by_index_url_and_validates_attestation_digest() {
+    let base = temp_dir("index-key");
+    let reg_a = base.join("a");
+    let reg_b = base.join("b");
+    std::fs::create_dir_all(&reg_a).unwrap();
+    std::fs::create_dir_all(&reg_b).unwrap();
+    let index_for = |version: &str| IndexFile {
+        format: 1,
+        name: "money".to_string(),
+        versions: vec![IndexVersion {
+            version: version.to_string(),
+            checksum: "a".repeat(64),
+            yanked: false,
+            dependencies: Vec::new(),
+            attestation: None,
+            attestation_sha256: None,
+        }],
+    };
+    write(
+        &reg_a.join("money.json"),
+        &serde_json::to_string(&index_for("1.0.0")).unwrap(),
+    );
+    write(
+        &reg_b.join("money.json"),
+        &serde_json::to_string(&index_for("2.0.0")).unwrap(),
+    );
+    let entry_for = |root: &Path| registry::RegistryEntry {
+        index: file_url(root),
+        transparency_log: None,
+        transparency_checkpoint: None,
+    };
+    let entry_a = entry_for(&reg_a);
+    let entry_b = entry_for(&reg_b);
+    let cache = base.join("cache");
+
+    let index_a = registry::fetch_index(&entry_a, "money", &cache, false).unwrap();
+    assert_eq!(index_a.versions[0].version, "1.0.0");
+    // Offline against a different registry index must not reuse A's cache.
+    let error = registry::fetch_index(&entry_b, "money", &cache, true).unwrap_err();
+    assert!(error.contains("not cached"), "{error}");
+
+    let index_b = registry::fetch_index(&entry_b, "money", &cache, false).unwrap();
+    assert_eq!(index_b.versions[0].version, "2.0.0");
+    let cached_a = registry::fetch_index(&entry_a, "money", &cache, true).unwrap();
+    let cached_b = registry::fetch_index(&entry_b, "money", &cache, true).unwrap();
+    assert_eq!(cached_a.versions[0].version, "1.0.0");
+    assert_eq!(cached_b.versions[0].version, "2.0.0");
+
+    // Attestation metadata requires a valid digest paired with a URL.
+    let bad_dir = base.join("bad");
+    std::fs::create_dir_all(&bad_dir).unwrap();
+    let mut bad = index_for("1.0.0");
+    bad.versions[0].attestation = Some("money/1.0.0/attestation".to_string());
+    bad.versions[0].attestation_sha256 = Some("not-a-sha256".to_string());
+    write(
+        &bad_dir.join("money.json"),
+        &serde_json::to_string(&bad).unwrap(),
+    );
+    let error = registry::fetch_index(
+        &entry_for(&bad_dir),
+        "money",
+        &base.join("bad-cache"),
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("invalid sha256 checksum"), "{error}");
 }

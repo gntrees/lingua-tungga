@@ -130,7 +130,11 @@ impl VersionReq {
                     }
                     "^" | "~" | ">=" | "<=" | ">" | "<" => {
                         let operand = strip_v_prefix(rest);
-                        if operand.is_empty() {
+                        if operand.is_empty()
+                            || operand.starts_with(|ch: char| {
+                                matches!(ch, '>' | '<' | '=' | '!' | '^' | '~' | ',' | ' ' | '\t')
+                            })
+                        {
                             return Err(format!("invalid version requirement `{original}`"));
                         }
                         pieces.push(format!("{op}{operand}"));
@@ -334,6 +338,9 @@ mod tests {
         ));
         assert!(VersionReq::parse(">=abc").is_err());
         assert!(VersionReq::parse(">=1.0.0,").is_err());
+        assert!(VersionReq::parse("> =1.0").is_err());
+        assert!(VersionReq::parse(">= =1.0").is_err());
+        assert!(VersionReq::parse("^ =1.0").is_err());
         assert!(VersionReq::parse("").is_err());
         assert!(matches!(VersionReq::parse("*").unwrap(), VersionReq::Any));
         let req = VersionReq::parse("=1.2.3").unwrap();

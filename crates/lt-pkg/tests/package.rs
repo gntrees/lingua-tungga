@@ -1922,3 +1922,247 @@ fn workspace_member_resolves_dependencies_declared_by_root_and_siblings() {
         .expect("repeat resolve is cached");
     assert_eq!(resolved_lib.root, rootdep);
 }
+
+#[test]
+fn locked_registry_alias_must_still_match_the_locked_index() {
+    let root = temp_project("locked-registry-alias");
+    let reg_a = root.join("reg-a");
+    let reg_b = root.join("reg-b");
+    for (dir, body) in [(&reg_a, "a"), (&reg_b, "b")] {
+        std::fs::create_dir_all(dir.join("money")).unwrap();
+        let archive = lt_pkg::registry::build_archive(&[
+            ("lt.toml".to_string(), b"[dependencies]\n".to_vec()),
+            (
+                "money.lt".to_string(),
+                format!("money :: package {{\n  export tag :: () -> Utf8 {{ \"{body}\" }}\n}}\n")
+                    .into_bytes(),
+            ),
+        ])
+        .unwrap();
+        let checksum = sha256_hex(&archive);
+        std::fs::write(dir.join("money/1.0.0.tar.gz"), &archive).unwrap();
+        let index = lt_pkg::registry::IndexFile {
+            format: 1,
+            name: "money".to_string(),
+            versions: vec![lt_pkg::registry::IndexVersion {
+                version: "1.0.0".to_string(),
+                checksum,
+                yanked: false,
+                dependencies: Vec::new(),
+                attestation: None,
+                attestation_sha256: None,
+            }],
+        };
+        std::fs::write(
+            dir.join("money.json"),
+            serde_json::to_string_pretty(&index).unwrap(),
+        )
+        .unwrap();
+    }
+    let config = root.join("config.toml");
+    let write_config = |registry_dir: &Path| {
+        write(
+            &config,
+            &format!(
+                "[registries.main]\nindex = \"{}\"\n",
+                file_url(registry_dir)
+            ),
+        );
+    };
+    write_config(&reg_a);
+    std::env::set_var("LT_CONFIG", &config);
+
+    let app = root.join("app");
+    write(
+        &app.join("lt.toml"),
+        "[dependencies]\nmoney = { registry = \"main\", version = \"^1.0\" }\n",
+    );
+    write(&app.join("app.lt"), "app :: package {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\napp = { path = \"app\" }\n",
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+    let locked_source = format!("registry+{}#money", file_url(&reg_a));
+    assert!(update
+        .lock
+        .packages
+        .values()
+        .any(|package| package.source == locked_source));
+
+    write_config(&reg_b);
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let app_root = locked.resolve(&root, "app").unwrap().root;
+    let error = locked.resolve(&app_root, "money").unwrap_err();
+    assert!(error.contains("does not match"), "{error}");
+    assert!(error.contains("lt update"), "{error}");
+    std::env::remove_var("LT_CONFIG");
+}
+
+#[test]
+fn remove_and_update_key_reject_a_v1_lock_instead_of_pruning_it() {
+    let root = temp_project("v1-lock-remove");
+    let a = root.join("a");
+    let b = root.join("b");
+    write(&a.join("lt.toml"), "[dependencies]\n");
+    write(&a.join("a.lt"), "a :: package {}\n");
+    write(&b.join("lt.toml"), "[dependencies]\n");
+    write(&b.join("b.lt"), "b :: package {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    write(&root.join("lt.lock"), "version = 1\n");
+
+    let mut manager = open_manager(&root, Mode::Update, &root.join("cache"));
+    let error = manager.remove("b").unwrap_err();
+    assert!(error.contains("lt update --all"), "{error}");
+    assert!(std::fs::read_to_string(root.join("lt.toml"))
+        .unwrap()
+        .contains("b ="));
+    let error = manager.update_key("a").unwrap_err();
+    assert!(error.contains("lt update --all"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("lt.lock")).unwrap(),
+        "version = 1\n"
+    );
+}
+
+#[test]
+fn workspace_member_add_writes_member_manifest_and_rejects_cross_manifest_duplicates() {
+    let root = temp_project("workspace-add-member");
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let rootdep = root.join("rootdep");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\", \"lib\"]\n\n[dependencies]\nrootdep = { path = \"rootdep\" }\n",
+    );
+    write(&app.join("lt.toml"), "[dependencies]\n");
+    write(&app.join("app.lt"), "app :: package {}\n");
+    write(&lib.join("lt.toml"), "[dependencies]\n");
+    write(&lib.join("lib.lt"), "lib :: package {}\n");
+    write(&rootdep.join("lt.toml"), "[dependencies]\n");
+    write(&rootdep.join("rootdep.lt"), "rootdep :: package {}\n");
+
+    let mut manager = open_manager(&app, Mode::Update, &root.join("cache"));
+    manager
+        .add(
+            "lib",
+            DepSpec {
+                git: None,
+                path: Some("../lib".to_string()),
+                registry: None,
+                version: None,
+                root: None,
+            },
+        )
+        .unwrap();
+    manager.save().unwrap();
+    let app_manifest = std::fs::read_to_string(app.join("lt.toml")).unwrap();
+    assert!(app_manifest.contains("lib ="), "{app_manifest}");
+    let root_manifest = std::fs::read_to_string(root.join("lt.toml")).unwrap();
+    assert!(!root_manifest.contains("lib ="), "{root_manifest}");
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(lock
+        .packages
+        .keys()
+        .any(|id| id.starts_with("path+") && id.ends_with("lib")));
+
+    let error = manager
+        .add(
+            "rootdep",
+            DepSpec {
+                git: None,
+                path: Some("../rootdep".to_string()),
+                registry: None,
+                version: None,
+                root: None,
+            },
+        )
+        .unwrap_err();
+    assert!(error.contains("already declared"), "{error}");
+    assert!(error.contains("rootdep"), "{error}");
+}
+
+#[test]
+fn workspace_remove_deletes_shared_key_from_every_manifest() {
+    let root = temp_project("workspace-remove-shared");
+    let repo = git_project("workspace-remove-shared-dep");
+    let url = file_url(&repo);
+    let app = root.join("app");
+    write(
+        &root.join("lt.toml"),
+        &format!(
+            "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\nshared = {{ git = \"{url}\", version = \"^1.0\" }}\n"
+        ),
+    );
+    write(
+        &app.join("lt.toml"),
+        &format!("[dependencies]\nshared = {{ git = \"{url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&app.join("app.lt"), "app :: package {}\n");
+
+    let mut manager = open_manager(&root, Mode::Update, &root.join("cache"));
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+    manager.remove("shared").unwrap();
+    manager.save().unwrap();
+    for manifest in [root.join("lt.toml"), app.join("lt.toml")] {
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        assert!(
+            !text.contains("shared"),
+            "{} still declares shared: {text}",
+            manifest.display()
+        );
+    }
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(!lock.roots.contains_key("shared"));
+}
+
+#[test]
+fn wildcard_requirement_does_not_accept_a_locked_prerelease() {
+    let repo = temp_project("prerelease-wildcard");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+    write(&repo.join("util.lt"), "util :: package {  }\n");
+    git_commit(&repo, "beta");
+    git_tag(&repo, "v1.1.0-beta.1");
+    let url = file_url(&repo);
+
+    let root = temp_project("prerelease-wildcard-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"^1.1.0-beta.1\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert_eq!(
+        package_for(&lock, &url).version.as_deref(),
+        Some("v1.1.0-beta.1")
+    );
+
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let error = locked.resolve(&root, "util").unwrap_err();
+    assert!(error.contains("does not satisfy"), "{error}");
+    assert!(error.contains('*'), "{error}");
+
+    let mut reupdate = open_manager(&root, Mode::Update, &cache);
+    reupdate.update_all().unwrap();
+    reupdate.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert_eq!(package_for(&lock, &url).version.as_deref(), Some("v1.0.0"));
+}

@@ -1596,7 +1596,7 @@ fn add_registry_dependency_from_file_registry() {
     let config = dir.join("config.toml");
     std::fs::write(
         &config,
-        format!("[registries.main]\nindex = \"{index_url}\"\n"),
+        format!("default = \"main\"\n\n[registries.main]\nindex = \"{index_url}\"\n"),
     )
     .unwrap();
 
@@ -1618,6 +1618,21 @@ fn add_registry_dependency_from_file_registry() {
         lock.contains(&format!("registry+{index_url}#money@1.0.0")),
         "{lock}"
     );
+
+    // With a configured default, `lt add` may omit `--registry` and still
+    // writes the explicit registry name into the manifest.
+    let default_project = dir.join("default-project");
+    std::fs::create_dir_all(&default_project).unwrap();
+    std::fs::write(default_project.join("lt.toml"), "[dependencies]\n").unwrap();
+    let output = Command::new(bin())
+        .current_dir(&default_project)
+        .env("LT_CONFIG", &config)
+        .args(["add", "money", "--version", "^1.0"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let manifest = std::fs::read_to_string(default_project.join("lt.toml")).unwrap();
+    assert!(manifest.contains("registry = \"main\""), "{manifest}");
 }
 
 #[test]

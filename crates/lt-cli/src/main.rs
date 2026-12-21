@@ -2107,6 +2107,15 @@ fn cmd_add(args: &[String]) -> i32 {
         eprintln!("lt: `add` needs a dependency key");
         return 2;
     };
+    if git.is_none() && path.is_none() && registry.is_none() && version.is_some() {
+        match lt_pkg::registry::RegistryConfig::load().and_then(|config| config.default_entry()) {
+            Ok((name, _)) => registry = Some(name),
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        }
+    }
     let sources =
         usize::from(git.is_some()) + usize::from(path.is_some()) + usize::from(registry.is_some());
     if sources != 1 {

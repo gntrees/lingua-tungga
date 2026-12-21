@@ -54,7 +54,11 @@ Rules:
   member must contain `lt.toml`; absolute paths and `..` escapes are rejected.
 - `[build] out` and `[api] boundary` keep their current semantics.
 - `lt add` writes explicit `registry = "name"`; no registry URL or credential
-  is written to committed files.
+  is written to committed files. When `--registry` is omitted and a default
+  registry is configured, `lt add` resolves that default and still writes the
+  explicit name. From a workspace member, `lt add` updates that member's
+  manifest; adding a key already declared in another workspace manifest is an
+  error.
 
 ## Workspaces
 
@@ -170,7 +174,8 @@ transparency_checkpoint = "<seq:hash>" # optional
 ```
 
 - Registry names are configured locally; `lt.toml` and `lt.lock` store the
-  registry name or canonical index URL, never credentials.
+  registry name or canonical index URL, never credentials. Index cache entries
+  are keyed by the canonical index URL as well as the package name.
 - Authentication tokens resolve from `LT_TOKEN_<REGISTRY_NAME_UPPER>` first,
   then `~/.config/lt/credentials.toml` (`[registries] name = "token"`). The
   credentials file must have mode `0600` (no group/other permissions).
@@ -201,9 +206,12 @@ transparency_checkpoint = "<seq:hash>" # optional
   version requirements. Publishing sends an archive only when `lt publish` is
   explicitly invoked; `lt build` never publishes.
 - Trust extensions are optional: `--attestation <file>` records a digest in
-  the index and lock, `--oidc` exchanges a short-lived OIDC token for a
-  publishing token, and a configured transparency log can be checked against a
-  stored checkpoint. No central authority is mandatory.
+  the index and lock, and resolution fetches and verifies the attestation bundle
+  when the index lists both its URL and SHA-256; local attestation inputs are
+  validated before publishing, and a retry after a post-publish attestation
+  failure reuses the immutable version. `--oidc` exchanges a short-lived OIDC
+  token for a publishing token, and a configured transparency log can be checked
+  against a stored checkpoint. No central authority is mandatory.
 - Cache layout: archives at `cache/blobs/sha256/<first2>/<sha256>`, extracted
   registry trees at `cache/registry/src/<sha256>/`, and git checkouts at
   `cache/checkouts/<source-hash>/<commit>/`. `lt vendor` copies locked git and

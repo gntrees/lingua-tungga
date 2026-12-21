@@ -266,7 +266,9 @@ fn canonical_http_url(value: &str, what: &str) -> Result<String, String> {
         return Ok(value.to_string());
     }
     if value.starts_with("http://") {
-        if is_loopback_http(value) || std::env::var("LT_ALLOW_INSECURE_REGISTRY").is_ok() {
+        if is_loopback_http(value)
+            || std::env::var("LT_ALLOW_INSECURE_REGISTRY").ok().as_deref() == Some("1")
+        {
             return Ok(value.to_string());
         }
         return Err(format!(
@@ -335,10 +337,12 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn index_cache_path(cache_dir: &Path, package: &str) -> PathBuf {
+fn index_cache_path(cache_dir: &Path, index: &str, package: &str) -> PathBuf {
+    let registry_key = &sha256_hex(index.as_bytes())[..16];
     cache_dir
         .join("registry")
         .join("index")
+        .join(registry_key)
         .join(format!("{package}.json"))
 }
 
@@ -520,6 +524,16 @@ fn validate_index_file(
             )
         })?;
         validate_checksum(&version.checksum, context)?;
+        match (&version.attestation, &version.attestation_sha256) {
+            (Some(_), Some(digest)) => validate_checksum(digest, context)?,
+            (None, None) => {}
+            _ => {
+                return Err(format!(
+                    "{context}: version `{}` must include both `attestation` and `attestation_sha256`",
+                    version.version
+                ));
+            }
+        }
         for dependency in &version.dependencies {
             validate_package_name(&dependency.name)
                 .map_err(|error| format!("{context}: dependency {error}"))?;
@@ -542,7 +556,7 @@ pub fn fetch_index(
     offline: bool,
 ) -> Result<IndexFile, String> {
     validate_package_name(package)?;
-    let cache_path = index_cache_path(cache_dir, package);
+    let cache_path = index_cache_path(cache_dir, &entry.index, package);
     if offline {
         if cache_path.is_file() {
             let bytes = std::fs::read(&cache_path).map_err(|error| {
@@ -771,6 +785,41 @@ fn normalize_archive_path(path: &Path) -> Result<Option<PathBuf>, String> {
     } else {
         Ok(Some(normalized))
     }
+}
+
+/// Fetch an attestation bundle and verify its SHA-256 against the index digest.
+/// Relative URLs resolve against the registry index base.
+pub fn verify_attestation(
+    entry: &RegistryEntry,
+    url: &str,
+    expected_sha256: &str,
+) -> Result<(), String> {
+    validate_checksum(expected_sha256, "attestation verification")?;
+    let url = url.trim();
+    if url.is_empty() {
+        return Err("attestation verification: empty attestation URL".to_string());
+    }
+    let resolved = if url.starts_with("http://")
+        || url.starts_with("https://")
+        || url.starts_with("file://")
+    {
+        url.to_string()
+    } else {
+        format!(
+            "{}/{}",
+            entry.index.trim_end_matches('/'),
+            url.trim_start_matches('/')
+        )
+    };
+    let context = "fetch attestation";
+    let bytes = fetch_bytes(&resolved, None, context)?;
+    let actual = sha256_hex(&bytes);
+    if !actual.eq_ignore_ascii_case(expected_sha256) {
+        return Err(format!(
+            "{context} from `{resolved}`: checksum mismatch (index says {expected_sha256}, found {actual})"
+        ));
+    }
+    Ok(())
 }
 
 /// Build a deterministic gzip-compressed tar archive from `(path, bytes)` pairs.
@@ -1578,7 +1627,13 @@ index = "http://127.0.0.1:8080/index/"
         let requests = server.take_requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].path, "/index/money.json");
-        assert!(cache.path().join("registry/index/money.json").is_file());
+        let cache_key = &sha256_hex(entry.index.as_bytes())[..16];
+        assert!(cache
+            .path()
+            .join("registry/index")
+            .join(cache_key)
+            .join("money.json")
+            .is_file());
         drop(server);
 
         let cached = fetch_index(&entry, "money", cache.path(), true).unwrap();
