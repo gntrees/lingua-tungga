@@ -55,6 +55,50 @@ enum ExPat {
     Ctor(String, Vec<ExPat>),
 }
 
+/// A type containing a closure, a contract function pointer, or an opaque
+/// handle has no `Eq`, `Ord`, or `Display`.
+fn type_contains_non_comparable(program: &Program, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
+    match ty {
+        Ty::Fn(_, _) | Ty::FnPtr(_, _) | Ty::Handle(_) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            type_contains_non_comparable(program, inner, seen)
+        }
+        Ty::Array(inner, _) => type_contains_non_comparable(program, inner, seen),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            type_contains_non_comparable(program, key, seen)
+                || type_contains_non_comparable(program, value, seen)
+        }
+        Ty::Named(name, args) => {
+            if args
+                .iter()
+                .any(|arg| type_contains_non_comparable(program, arg, seen))
+            {
+                return true;
+            }
+            if !seen.insert(name.clone()) {
+                return false;
+            }
+            let result = if let Some(decl) = program.struct_of(name) {
+                decl.fields
+                    .iter()
+                    .any(|field| type_contains_non_comparable(program, &field.ty, seen))
+            } else if let Some(decl) = program.enum_of(name) {
+                decl.variants.iter().any(|variant| {
+                    variant
+                        .payload
+                        .iter()
+                        .any(|payload| type_contains_non_comparable(program, payload, seen))
+                })
+            } else {
+                false
+            };
+            seen.remove(name);
+            result
+        }
+        _ => false,
+    }
+}
+
 /// Does this type contain the poison value anywhere?
 fn contains_error(ty: &Ty) -> bool {
     match ty {
@@ -484,7 +528,7 @@ fn check_type_name(
                 | "Utf16"
                 | "Utf32"
         )
-        && (kind == "struct" || kind == "enum")
+        && (kind == "struct" || kind == "enum" || kind == "handle")
     {
         diag(
             diagnostics,
@@ -1328,7 +1372,33 @@ fn resolve_type(
                 );
                 Ty::Error
             } else {
-                builtin_type(&name, &args)
+                let built = builtin_type(&name, &args);
+                let mut seen = HashSet::new();
+                match &built {
+                    Ty::Set(element)
+                        if type_contains_non_comparable(program, element, &mut seen) =>
+                    {
+                        diag(
+                            diagnostics,
+                            source,
+                            ty.span,
+                            "`Set` elements must support `Eq` and `Ord`; this element type contains a function or opaque handle"
+                                .to_string(),
+                        );
+                        Ty::Error
+                    }
+                    Ty::Map(key, _) if type_contains_non_comparable(program, key, &mut seen) => {
+                        diag(
+                            diagnostics,
+                            source,
+                            ty.span,
+                            "`Map` keys must support `Eq` and `Ord`; this key type contains a function or opaque handle"
+                                .to_string(),
+                        );
+                        Ty::Error
+                    }
+                    _ => built,
+                }
             }
         }
     } else {
@@ -2957,60 +3027,12 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// A collection, `Option`, `Result`, or nominal type that directly holds a
-    /// function. Inferred types must obey the same rule as annotations; nested
-    /// containers are left to the inner expression that introduced the function.
-    /// Does the type, or any api record/enum reachable from it, contain a
-    /// contract function pointer? Such values have no `Eq`, `Ord`, or
-    /// `Display`, so the checker rejects those operations statically.
+    /// A type containing a closure, contract function pointer, or opaque handle
+    /// has no `Eq`, `Ord`, or `Display`, so those operations are rejected
+    /// statically.
     fn type_contains_fnptr(&self, ty: &Ty) -> bool {
         let mut seen = HashSet::new();
-        self.type_contains_fnptr_in(ty, &mut seen)
-    }
-
-    fn type_contains_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
-        match ty {
-            Ty::FnPtr(_, _) | Ty::Handle(_) => true,
-            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
-                self.type_contains_fnptr_in(inner, seen)
-            }
-            Ty::Array(inner, _) => self.type_contains_fnptr_in(inner, seen),
-            Ty::Map(key, value) | Ty::Result(key, value) => {
-                self.type_contains_fnptr_in(key, seen) || self.type_contains_fnptr_in(value, seen)
-            }
-            Ty::Fn(params, ret) => {
-                params
-                    .iter()
-                    .any(|param| self.type_contains_fnptr_in(param, seen))
-                    || self.type_contains_fnptr_in(ret, seen)
-            }
-            Ty::Named(name, args) => {
-                if args
-                    .iter()
-                    .any(|arg| self.type_contains_fnptr_in(arg, seen))
-                {
-                    return true;
-                }
-                if !seen.insert(name.clone()) {
-                    return false;
-                }
-                if let Some(decl) = self.program.struct_of(name) {
-                    decl.fields
-                        .iter()
-                        .any(|field| self.type_contains_fnptr_in(&field.ty, seen))
-                } else if let Some(decl) = self.program.enum_of(name) {
-                    decl.variants.iter().any(|variant| {
-                        variant
-                            .payload
-                            .iter()
-                            .any(|payload| self.type_contains_fnptr_in(payload, seen))
-                    })
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        }
+        type_contains_non_comparable(self.program, ty, &mut seen)
     }
 
     fn container_holds_function(&self, ty: &Ty) -> bool {
@@ -3673,6 +3695,14 @@ impl<'a> Checker<'a> {
                 for inner in exprs {
                     let inner_ty = self.check_expr(inner, None);
                     self.require_value(inner.span(), &inner_ty);
+                    let resolved = self.resolve_deep(&inner_ty);
+                    if contains_function(&resolved) || self.type_contains_fnptr(&resolved) {
+                        self.diag(
+                            inner.span(),
+                            "a value containing a function or opaque handle cannot be interpolated"
+                                .to_string(),
+                        );
+                    }
                 }
                 Ty::Text(TextType::Utf8)
             }
@@ -5328,6 +5358,14 @@ impl<'a> Checker<'a> {
                                         && name.name == "Entry"
                                         && args.len() == 2
                                     {
+                                        if self.type_contains_fnptr(&args[0]) {
+                                            self.diag(
+                                                items[0].span(),
+                                                "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                                                    .to_string(),
+                                            );
+                                            return Ty::Error;
+                                        }
                                         return Ty::map(args[0].clone(), args[1].clone());
                                     }
                                 }
@@ -5354,11 +5392,27 @@ impl<'a> Checker<'a> {
                             let expected = expected.map(|ty| self.resolve_deep(ty));
                             if owner == "map" {
                                 if let Some(Ty::Map(key, value)) = expected {
+                                    if self.type_contains_fnptr(&key) {
+                                        self.diag(
+                                            span,
+                                            "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                                                .to_string(),
+                                        );
+                                        return Ty::Error;
+                                    }
                                     return Ty::map(*key, *value);
                                 }
                                 return Ty::map(self.fresh(), self.fresh());
                             }
                             if let Some(Ty::Set(inner)) = expected {
+                                if self.type_contains_fnptr(&inner) {
+                                    self.diag(
+                                        span,
+                                        "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle"
+                                            .to_string(),
+                                    );
+                                    return Ty::Error;
+                                }
                                 return Ty::set(*inner);
                             }
                             return Ty::set(self.fresh());
@@ -6990,6 +7044,18 @@ impl<'a> Checker<'a> {
                 };
                 let left_resolved = self.resolve_deep(&left);
                 let right_resolved = self.resolve_deep(&right);
+                if contains_function(&left_resolved)
+                    || contains_function(&right_resolved)
+                    || self.type_contains_fnptr(&left_resolved)
+                    || self.type_contains_fnptr(&right_resolved)
+                {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
                 let numeric_mix = matches!(
                     (&left_resolved, &right_resolved),
                     (Ty::Int, Ty::Decimal) | (Ty::Decimal, Ty::Int)
@@ -7423,6 +7489,14 @@ impl<'a> Checker<'a> {
                 if name == "len" {
                     return Ty::Fixed(FixedInt::U64);
                 }
+                if self.type_contains_fnptr(element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
                 let set_ty = Ty::set(*element.clone());
                 let expected = if matches!(name, "union" | "intersect" | "difference") {
                     set_ty.clone()
@@ -7452,6 +7526,16 @@ impl<'a> Checker<'a> {
                         return Ty::Error;
                     }
                 };
+                if matches!(name, "get" | "remove" | "contains_key" | "insert")
+                    && self.type_contains_fnptr(key)
+                {
+                    self.diag(
+                        span,
+                        "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
                 if items.len() != expected.len() {
                     self.diag(
                         span,
@@ -7858,7 +7942,19 @@ impl<'a> Checker<'a> {
                 );
                 Ty::Bool
             }
-            "sort" | "reverse" => {
+            "sort" => {
+                self.require_arity(args, span, 0, name);
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be ordered"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
+                list_ty
+            }
+            "reverse" => {
                 self.require_arity(args, span, 0, name);
                 list_ty
             }
@@ -7905,10 +8001,11 @@ impl<'a> Checker<'a> {
                 let Some(key_ty) = self.check_lambda(items[0], &[element], name) else {
                     return Ty::Error;
                 };
-                if contains_function(&key_ty) {
+                if contains_function(&key_ty) || self.type_contains_fnptr(&key_ty) {
                     self.diag(
                         items[0].span(),
-                        "`List.sort_by` needs an orderable key, not a function".to_string(),
+                        "`List.sort_by` needs an orderable key, not a function or opaque handle"
+                            .to_string(),
                     );
                 }
                 list_ty
@@ -7933,6 +8030,14 @@ impl<'a> Checker<'a> {
                     self.diag(span, "`List.contains` expects 1 argument".to_string());
                     return Ty::Error;
                 }
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
+                    return Ty::Error;
+                }
                 let ty = self.check_expr(items[0], Some(&element));
                 self.expect(items[0].span(), &element, &ty, " in `List.contains`");
                 Ty::Bool
@@ -7943,6 +8048,14 @@ impl<'a> Checker<'a> {
                 };
                 if items.len() != 1 {
                     self.diag(span, "`List.index_of` expects 1 argument".to_string());
+                    return Ty::Error;
+                }
+                if self.type_contains_fnptr(&element) {
+                    self.diag(
+                        span,
+                        "values containing a function or opaque handle cannot be compared"
+                            .to_string(),
+                    );
                     return Ty::Error;
                 }
                 let ty = self.check_expr(items[0], Some(&element));

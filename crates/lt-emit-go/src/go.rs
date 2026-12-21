@@ -1403,7 +1403,7 @@ impl<'a> Emitter<'a> {
 
     fn ty_has_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::FnPtr(_, _) => true,
+            Ty::FnPtr(_, _) | Ty::Handle(_) => true,
             Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
                 self.ty_has_fnptr_in(inner, seen)
             }

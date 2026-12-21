@@ -1399,7 +1399,7 @@ impl<'a> Emitter<'a> {
         seen: &mut std::collections::HashSet<lt_hir::TypeName>,
     ) -> bool {
         match ty {
-            Ty::FnPtr(_, _) => true,
+            Ty::FnPtr(_, _) | Ty::Handle(_) => true,
             Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
                 self.ty_has_fnptr_in(inner, seen)
             }

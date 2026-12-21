@@ -786,7 +786,7 @@ impl<'a> Parser<'a> {
                 self.error_here("handles cannot take generic parameters");
             }
             if self.at(&TokenKind::LBrace) {
-                self.error_here("a handle has no fields; write `Name :: handle`");
+                self.error_here("a handle has no fields; write `api Name :: handle`");
             }
             return Some(PackageItem::Handle(HandleDecl {
                 is_export,

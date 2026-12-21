@@ -1269,7 +1269,7 @@ fn handle_declaration_rejects_fields_generics_and_boundary_modes() {
     let fields = parse("h :: package {\n  api Store :: handle {\n    a: I64\n  }\n}\n");
     assert!(fields.diagnostics.iter().any(|d| d
         .message
-        .contains("a handle has no fields; write `Name :: handle`")));
+        .contains("a handle has no fields; write `api Name :: handle`")));
     let generics = parse("h :: package {\n  api Store<T> :: handle\n}\n");
     assert!(generics
         .diagnostics

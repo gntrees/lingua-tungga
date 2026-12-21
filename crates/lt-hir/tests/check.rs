@@ -2604,6 +2604,82 @@ fn handle_containing_types_reject_equality_ordering_and_display() {
 }
 
 #[test]
+fn handle_cannot_use_reserved_builtin_type_names() {
+    let source = pkg("h", "export api Utf8 :: handle");
+    assert_has(
+        &[("h.lt", source)],
+        "h.lt",
+        "`Utf8` is a reserved built-in type name",
+    );
+}
+
+#[test]
+fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
+    let sort = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort() }",
+    );
+    assert_has(&[("h.lt", sort)], "h.lt", "cannot be ordered");
+
+    let contains = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Bool { xs.contains(s) }",
+    );
+    assert_has(&[("h.lt", contains)], "h.lt", "cannot be compared");
+
+    let index_of = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Option<U64> { xs.index_of(s) }",
+    );
+    assert_has(&[("h.lt", index_of)], "h.lt", "cannot be compared");
+
+    let sort_by = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort_by((s) => s) }",
+    );
+    assert_has(
+        &[("h.lt", sort_by)],
+        "h.lt",
+        "orderable key, not a function or opaque handle",
+    );
+
+    let set = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Set<Store> { set.empty() }",
+    );
+    assert_has(&[("h.lt", set)], "h.lt", "`Set` elements must support");
+
+    let map = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Map<Store, I64> { map.empty() }",
+    );
+    assert_has(&[("h.lt", map)], "h.lt", "`Map` keys must support");
+
+    let interpolation = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Utf8 { `${s}` }",
+    );
+    assert_has(&[("h.lt", interpolation)], "h.lt", "cannot be interpolated");
+
+    let expect = pkg(
+        "h",
+        "api Store :: handle\napi none :: () -> Option<Store> { None }\nshow :: test { expect.eq(none(), None) }",
+    );
+    assert_has(&[("h.lt", expect)], "h.lt", "cannot be compared");
+}
+
+#[test]
+fn handle_containing_values_still_work_without_traits() {
+    let body = r#"
+export api Store :: handle
+
+export api xs :: (s: Store) -> List<Store> { [s] }
+export api m :: () -> Map<Utf8, Store> { map.empty() }
+"#;
+    assert_ok(&one("h", body), "h.lt");
+}
+
+#[test]
 fn receiver_method_on_handle_is_rejected() {
     let source = pkg(
         "h",
