@@ -2190,12 +2190,18 @@ impl<'a> Emitter<'a> {
                 .last()
                 .expect("a pattern needs an enclosing scope")
                 .clone();
+            // Resolve the guard before generating the arm body: a body `let`
+            // with the same source name shadows the pattern binding in the
+            // scope map even though it is declared inside the guarded block.
+            let guard_frag = arm
+                .guard
+                .as_ref()
+                .map(|guard| self.expr(guard, guard_level - 1));
             let mut core = self.block_lines(&arm.body, body_level, tail);
             if needs_done {
                 core.push(format!("{}{done} = true;", indent(body_level)));
             }
-            if let Some(guard) = &arm.guard {
-                let frag = self.expr(guard, guard_level - 1);
+            if let Some(frag) = guard_frag {
                 let mut wrapped = frag.prelude;
                 wrapped.push(format!("{}if ({}) {{", indent(guard_level), frag.code));
                 wrapped.extend(core);

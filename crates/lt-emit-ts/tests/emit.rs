@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use lt_emit_ts::{emit_package, emit_package_with_tests, emit_usage, EmittedFile};
-use lt_hir::{check_entries, BoundaryMode, DecimalWidth, MapLoader, Ty};
+use lt_hir::{check_entries, BoundaryMode, DecimalWidth, MapLoader, TextType, Ty};
 use lt_ir::{lower_program, Builtin, IrBlock, IrExpr, IrFn, IrModule, IrParam, IrProgram, IrStmt};
 
 fn lower(files: &[(&str, &str)], entry: &str) -> IrProgram {
@@ -974,19 +974,68 @@ fn fixed_decimal_parse_uses_the_fixed_runtime_for_both_receiver_kinds() {
         scale: 2,
         width: DecimalWidth::I64,
     });
-    let functions = vec![ir_fn(
-        "parse_fixed",
-        vec![("s", Ty::Str)],
-        ret.clone(),
-        ir_builtin(Builtin::StrParseDecimal, "s", Ty::Str, Vec::new(), ret),
-    )];
+    let functions = vec![
+        ir_fn(
+            "parse_fixed",
+            vec![("s", Ty::Str)],
+            ret.clone(),
+            ir_builtin(
+                Builtin::StrParseDecimal,
+                "s",
+                Ty::Str,
+                Vec::new(),
+                ret.clone(),
+            ),
+        ),
+        ir_fn(
+            "parse_utf8_fixed",
+            vec![("s", Ty::Text(TextType::Utf8))],
+            ret.clone(),
+            ir_builtin(
+                Builtin::StrParseDecimal,
+                "s",
+                Ty::Text(TextType::Utf8),
+                Vec::new(),
+                ret,
+            ),
+        ),
+    ];
     let files = emit_package(&ir_module("fixed_parse", functions));
     let module = find(&files, "src/fixed_parse.ts");
-    assert!(
-        module.contains("lt.decimalFixedParse(s, 2, 64)"),
+    assert_eq!(
+        module.matches("lt.decimalFixedParse(s, 2, 64)").count(),
+        2,
         "{module}"
     );
     assert!(!module.contains("lt.decimalParse("), "{module}");
+}
+
+#[test]
+fn a_guard_resolves_the_pattern_binding_before_a_same_named_body_let() {
+    let source = r#"
+guard_shadow :: package {
+  Kind :: enum {
+    Value(I64)
+    Other
+  }
+
+  export pick :: (k: Kind) -> I64 {
+    match k {
+      Kind.Value(x) if x > 0 => {
+        x :: x
+        x
+      }
+      _ => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("guard_shadow.lt", source)], "guard_shadow.lt");
+    let module = find(&files, "src/guard_shadow.ts");
+    assert!(module.contains("if ((x > 0n))"), "{module}");
+    assert!(!module.contains("x_2 > 0"), "{module}");
+    assert!(module.contains("const x_2: bigint = x;"), "{module}");
+    assert!(module.contains("return x_2;"), "{module}");
 }
 
 #[test]
@@ -1056,7 +1105,8 @@ brands :: package {
     );
     assert!(
         runtime.contains("leftValue.__lt_meta.brand")
-            && runtime.contains("rightValue.__lt_meta.brand"),
+            && runtime.contains("rightValue.__lt_meta.brand")
+            && runtime.contains("leftBrand !== rightBrand"),
         "{runtime}"
     );
 }
