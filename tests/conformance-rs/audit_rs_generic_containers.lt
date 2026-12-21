@@ -1,0 +1,67 @@
+generic_container_impl_bounds_rs :: package {
+  export show_map<T> :: (m: Map<T, I64>) -> Utf8 {
+    `${m}`
+  }
+
+  wrap_map<T> :: (m: Map<T, I64>) -> Utf8 {
+    show_map(m)
+  }
+
+  export show_set<T> :: (s: Set<T>) -> Utf8 {
+    `${s}`
+  }
+
+  export map_from_entries<T> :: (entries: List<Entry<T, I64>>) -> Map<T, I64> {
+    map.from(entries)
+  }
+
+  export map_compare<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  export set_compare<T> :: (a: Set<T>, b: Set<T>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  export map_equals<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Bool {
+    a == b
+  }
+
+  Holder<T> :: struct {
+    m: Map<T, I64>
+  }
+
+  export show_holder<T> :: (h: Holder<T>) -> Utf8 {
+    `${h}`
+  }
+
+  export compare_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  export equal_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Bool {
+    a == b
+  }
+
+  rust_generic_container_bounds :: test {
+    m: Map<I64, I64> :: map.empty().insert(2, 2).insert(1, 1)
+    expect.eq(show_map(m), "Map(1: 1, 2: 2)")
+    expect.eq(wrap_map(m), "Map(1: 1, 2: 2)")
+    s: Set<I64> :: set.empty().insert(2).insert(1)
+    expect.eq(show_set(s), "Set(1, 2)")
+    built: Map<I64, I64> :: map_from_entries([Entry(key: 2, value: 20), Entry(key: 1, value: 10)])
+    expect.eq(built.keys(), [1, 2])
+    later: Map<I64, I64> :: map.empty().insert(2, 2)
+    earlier: Map<I64, I64> :: map.empty().insert(1, 1)
+    expect.eq(map_compare(earlier, later), Ordering.Less)
+    expect.eq(map_equals(earlier, map.empty().insert(1, 1)), true)
+    small_set: Set<I64> :: set.empty().insert(1)
+    large_set: Set<I64> :: set.empty().insert(2)
+    expect.eq(set_compare(small_set, large_set), Ordering.Less)
+    h :: Holder(m: map.empty().insert("k", 1))
+    h2 :: Holder(m: map.empty().insert("z", 2))
+    expect.eq(show_holder(h), "Holder(m: Map(k: 1))")
+    expect.eq(compare_holder(h, h2), Ordering.Less)
+    expect.eq(equal_holder(h, h), true)
+  }
+}

@@ -1,0 +1,78 @@
+generic_struct_override :: package {
+  Holder<T> :: struct {
+    value: T
+  }
+
+  to_string<T> :: (h: Holder<T>) -> Utf8 {
+    `holder:${h.value}`
+  }
+
+  export text :: (h: Holder<I64>) -> Utf8 { `${h}` }
+  export direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
+
+  generic_struct_display_override :: test {
+    h :: Holder(value: 7)
+    expect.eq(text(h), "holder:7")
+    expect.eq(direct(h), "holder:7")
+    expect.eq(`${h}`, "holder:7")
+  }
+}
+
+generic_enum_override :: package {
+  Maybe<T> :: enum {
+    Empty
+    One(T)
+  }
+
+  to_string<T> :: (m: Maybe<T>) -> Utf8 {
+    match m {
+      Maybe.Empty => "empty"
+      Maybe.One(v) => `one:${v}`
+    }
+  }
+
+  export text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
+
+  generic_enum_display_override :: test {
+    expect.eq(text_enum(Maybe.One(3)), "one:3")
+    expect.eq(text_enum(Maybe.Empty), "empty")
+    expect.eq(`${Maybe.One(4)}`, "one:4")
+  }
+}
+
+override_display_bounds :: package {
+  Pair<T> :: struct {
+    a: T
+  }
+
+  to_string<T> :: (p: Pair<T>) -> Utf8 {
+    if p.a == p.a { "eq" } else { "no" }
+  }
+
+  export show_pair<T> :: (p: Pair<T>) -> Utf8 {
+    `${p}`
+  }
+
+  override_display_bounds_check :: test {
+    expect.eq(show_pair(Pair(a: 7)), "eq")
+  }
+}
+
+generic_callee_return_inference :: package {
+  sorted_from<T> :: (items: List<T>) -> List<T> {
+    items.sort()
+  }
+
+  export wrap_sorted<T> :: (items: List<T>) -> List<T> {
+    sorted_from(items)
+  }
+
+  export sort_literal :: () -> List<I64> {
+    sorted_from([3, 1, 2])
+  }
+
+  generic_callee_return_inference_check :: test {
+    expect.eq(wrap_sorted([2, 1]), [1, 2])
+    expect.eq(sort_literal(), [1, 2, 3])
+  }
+}

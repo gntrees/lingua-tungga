@@ -63,34 +63,6 @@ audit_2026_12_rs :: package {
     need_text(x)
   }
 
-  export show_map<T> :: (m: Map<T, I64>) -> Utf8 {
-    `${m}`
-  }
-
-  wrap_map<T> :: (m: Map<T, I64>) -> Utf8 {
-    show_map(m)
-  }
-
-  export show_set<T> :: (s: Set<T>) -> Utf8 {
-    `${s}`
-  }
-
-  export map_from_entries<T> :: (entries: List<Entry<T, I64>>) -> Map<T, I64> {
-    map.from(entries)
-  }
-
-  export map_compare<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Ordering {
-    ord.cmp(a, b)
-  }
-
-  export set_compare<T> :: (a: Set<T>, b: Set<T>) -> Ordering {
-    ord.cmp(a, b)
-  }
-
-  export map_equals<T> :: (a: Map<T, I64>, b: Map<T, I64>) -> Bool {
-    a == b
-  }
-
   export snapshot_generic<T> :: (x: T) -> T {
     current: T := x
     update :: (y: T) => {
@@ -112,64 +84,8 @@ audit_2026_12_rs :: package {
     expect.eq(show_generic("hi"), "hi")
     expect.eq(wrap_text(7), "7")
     expect.eq(wrap_text("hi"), "hi")
-    m: Map<I64, I64> :: map.empty().insert(2, 2).insert(1, 1)
-    expect.eq(show_map(m), "Map(1: 1, 2: 2)")
-    expect.eq(wrap_map(m), "Map(1: 1, 2: 2)")
-    s: Set<I64> :: set.empty().insert(2).insert(1)
-    expect.eq(show_set(s), "Set(1, 2)")
-    built: Map<I64, I64> :: map_from_entries([Entry(key: 2, value: 20), Entry(key: 1, value: 10)])
-    expect.eq(built.keys(), [1, 2])
-    later: Map<I64, I64> :: map.empty().insert(2, 2)
-    earlier: Map<I64, I64> :: map.empty().insert(1, 1)
-    expect.eq(map_compare(earlier, later), Ordering.Less)
-    expect.eq(map_equals(earlier, map.empty().insert(1, 1)), true)
-    small_set: Set<I64> :: set.empty().insert(1)
-    large_set: Set<I64> :: set.empty().insert(2)
-    expect.eq(set_compare(small_set, large_set), Ordering.Less)
     expect.eq(snapshot_generic(7), 7)
     expect.eq(snapshot_generic("ok"), "ok")
-  }
-}
-
-generic_struct_override :: package {
-  Holder<T> :: struct {
-    value: T
-  }
-
-  to_string<T> :: (h: Holder<T>) -> Utf8 {
-    `holder:${h.value}`
-  }
-
-  export text :: (h: Holder<I64>) -> Utf8 { `${h}` }
-  export direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
-
-  generic_struct_display_override :: test {
-    h :: Holder(value: 7)
-    expect.eq(text(h), "holder:7")
-    expect.eq(direct(h), "holder:7")
-    expect.eq(`${h}`, "holder:7")
-  }
-}
-
-generic_enum_override :: package {
-  Maybe<T> :: enum {
-    Empty
-    One(T)
-  }
-
-  to_string<T> :: (m: Maybe<T>) -> Utf8 {
-    match m {
-      Maybe.Empty => "empty"
-      Maybe.One(v) => `one:${v}`
-    }
-  }
-
-  export text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
-
-  generic_enum_display_override :: test {
-    expect.eq(text_enum(Maybe.One(3)), "one:3")
-    expect.eq(text_enum(Maybe.Empty), "empty")
-    expect.eq(`${Maybe.One(4)}`, "one:4")
   }
 }
 
@@ -211,68 +127,5 @@ host_names :: package {
       demo_host_names(),
       "1/2/3/4/5/6/2/Some(9)/1/Ok(2)/Ordering.Less",
     )
-  }
-}
-
-override_display_bounds :: package {
-  Pair<T> :: struct {
-    a: T
-  }
-
-  to_string<T> :: (p: Pair<T>) -> Utf8 {
-    if p.a == p.a { "eq" } else { "no" }
-  }
-
-  export show_pair<T> :: (p: Pair<T>) -> Utf8 {
-    `${p}`
-  }
-
-  override_display_bounds_check :: test {
-    expect.eq(show_pair(Pair(a: 7)), "eq")
-  }
-}
-
-generic_container_impl_bounds :: package {
-  Holder<T> :: struct {
-    m: Map<T, I64>
-  }
-
-  export show_holder<T> :: (h: Holder<T>) -> Utf8 {
-    `${h}`
-  }
-
-  export compare_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Ordering {
-    ord.cmp(a, b)
-  }
-
-  export equal_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Bool {
-    a == b
-  }
-
-  generic_container_impl_check :: test {
-    h :: Holder(m: map.empty().insert("k", 1))
-    h2 :: Holder(m: map.empty().insert("z", 2))
-    expect.eq(show_holder(h), "Holder(m: Map(k: 1))")
-    expect.eq(compare_holder(h, h2), Ordering.Less)
-    expect.eq(equal_holder(h, h), true)
-  }
-}
-
-generic_callee_return_inference :: package {
-  sorted_from<T> :: (items: List<T>) -> List<T> {
-    items.sort()
-  }
-
-  export wrap_sorted<T> :: (items: List<T>) -> List<T> {
-    sorted_from(items)
-  }
-
-  export sort_literal :: () -> List<I64> {
-    sorted_from([3, 1, 2])
-  }
-
-  generic_callee_return_inference_check :: test {
-    expect.eq(wrap_sorted([2, 1]), [1, 2])
-    expect.eq(sort_literal(), [1, 2, 3])
   }
 }
