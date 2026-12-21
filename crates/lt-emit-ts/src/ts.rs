@@ -1284,18 +1284,24 @@ impl<'a> Emitter<'a> {
             None
         };
         // Ordering and display are structural unless a receiver `to_string`
-        // override exists, in which case the table delegates to it.
+        // override exists, in which case the table delegates to it. The brand
+        // names the owning enum so erased equality/ordering can tell apart
+        // different enum types that happen to share a variant tag.
+        let brand = quote(&format!(
+            "{}::{}",
+            self.program.names[self.module.id], decl.name
+        ));
         out.push_str(&format!("const {target}_variant = {{\n"));
         for (order, variant) in decl.variants.iter().enumerate() {
             if let Some(target_fn) = &override_target {
                 let _ = variant;
                 out.push_str(&format!(
-                    "  {}: {{ order: {order}, display: (value: any) => {target_fn}(value) }},\n",
+                    "  {}: {{ order: {order}, brand: {brand}, display: (value: any) => {target_fn}(value) }},\n",
                     variant.name
                 ));
             } else if variant.payload.is_empty() {
                 out.push_str(&format!(
-                    "  {}: {{ order: {order}, display: () => {} }},\n",
+                    "  {}: {{ order: {order}, brand: {brand}, display: () => {} }},\n",
                     variant.name,
                     quote(&format!("{}.{}", decl.name, variant.name))
                 ));
@@ -1310,7 +1316,7 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 out.push_str(&format!(
-                    "  {}: {{ order: {order}, display: (value: any) => `{}.{}({})` }},\n",
+                    "  {}: {{ order: {order}, brand: {brand}, display: (value: any) => `{}.{}({})` }},\n",
                     variant.name,
                     decl.name,
                     variant.name,
@@ -1441,7 +1447,7 @@ impl<'a> Emitter<'a> {
         let target = self.type_target(self.module.id, &handle.name);
         format!(
             "{}type {target} = unknown;\n",
-            self.export_prefix(handle.is_export, true)
+            self.export_prefix(handle.is_export, false)
         )
     }
 
@@ -2175,8 +2181,15 @@ impl<'a> Emitter<'a> {
             self.push_scope();
             let saved_vars = self.vars.clone();
             // Register every binding before the guard and body so their reads
-            // resolve to the same (possibly renamed) declarations.
+            // resolve to the same (possibly renamed) declarations. Snapshot the
+            // declared spellings before the body can shadow a binding with a
+            // `let` of the same source name.
             self.declare_pattern(&arm.pattern);
+            let pattern_names = self
+                .scopes
+                .last()
+                .expect("a pattern needs an enclosing scope")
+                .clone();
             let mut core = self.block_lines(&arm.body, body_level, tail);
             if needs_done {
                 core.push(format!("{}{done} = true;", indent(body_level)));
@@ -2197,12 +2210,19 @@ impl<'a> Emitter<'a> {
                             &args[index],
                             &format!("{binding}.values[{index}]"),
                             level + 1,
+                            &pattern_names,
                             inner,
                         );
                     }
                 }
                 IrPattern::Struct { .. } => {
-                    inner = self.pattern_block(&arm.pattern, &binding, level + 1, inner);
+                    inner = self.pattern_block(
+                        &arm.pattern,
+                        &binding,
+                        level + 1,
+                        &pattern_names,
+                        inner,
+                    );
                 }
                 IrPattern::Binding { .. } | IrPattern::Wildcard => {}
             }
@@ -2215,10 +2235,14 @@ impl<'a> Emitter<'a> {
             lines.push(format!("{pad}if ({condition}) {{"));
             if let IrPattern::Binding { name, ty } = &arm.pattern {
                 self.vars.insert(name.clone(), ty.clone());
+                let declared = pattern_names
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| camel(name));
                 lines.push(format!(
                     "{}const {}: {} = {binding};",
                     indent(level + 1),
-                    camel(name),
+                    declared,
                     self.type_ref(ty)
                 ));
             }
@@ -2252,6 +2276,7 @@ impl<'a> Emitter<'a> {
         pattern: &IrPattern,
         value: &str,
         level: usize,
+        pattern_names: &std::collections::BTreeMap<String, String>,
         core: Vec<String>,
     ) -> Vec<String> {
         let pad = indent(level);
@@ -2259,9 +2284,13 @@ impl<'a> Emitter<'a> {
             IrPattern::Wildcard => core,
             IrPattern::Binding { name, ty } => {
                 self.vars.insert(name.clone(), ty.clone());
+                let declared = pattern_names
+                    .get(name)
+                    .cloned()
+                    .unwrap_or_else(|| camel(name));
                 let mut lines = vec![format!(
                     "{pad}const {}: {} = {value};",
-                    camel(name),
+                    declared,
                     self.type_ref(ty)
                 )];
                 lines.extend(core);
@@ -2274,6 +2303,7 @@ impl<'a> Emitter<'a> {
                         pattern,
                         &format!("{value}.{}", camel(name)),
                         level,
+                        pattern_names,
                         inner,
                     );
                 }
@@ -2287,6 +2317,7 @@ impl<'a> Emitter<'a> {
                         &args[index],
                         &format!("{value}.values[{index}]"),
                         level + 1,
+                        pattern_names,
                         inner,
                     );
                 }
@@ -3220,19 +3251,12 @@ impl<'a> Emitter<'a> {
                 }
             }
             Builtin::StrParseDecimal => {
-                if utf8_receiver {
-                    if let Ty::Option(inner) = result_ty {
-                        if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
-                            return format!(
-                                "lt.decimalFixedParse({recv}, {scale}, {})",
-                                width.bits()
-                            );
-                        }
+                if let Ty::Option(inner) = result_ty {
+                    if let Ty::DecimalFixed { scale, width } = inner.as_ref() {
+                        return format!("lt.decimalFixedParse({recv}, {scale}, {})", width.bits());
                     }
-                    format!("lt.decimalParse({recv})")
-                } else {
-                    format!("lt.decimalParse({recv})")
                 }
+                format!("lt.decimalParse({recv})")
             }
             Builtin::IntAdd => format!("lt.intAdd({recv}, {})", args.join(", ")),
             Builtin::IntSub => format!("lt.intSub({recv}, {})", args.join(", ")),

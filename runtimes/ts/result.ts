@@ -5,8 +5,8 @@ import { Res, VariantMeta, disp, order } from "./core";
 const resDisplay = (value: any): string =>
   value.tag === "ok" ? `Ok(${disp(value.values[0])})` : `Err(${disp(value.values[0])})`;
 
-const resMeta: VariantMeta = { order: 0, display: resDisplay };
-const errMeta: VariantMeta = { order: 1, display: resDisplay };
+const resMeta: VariantMeta = { order: 0, brand: "result::Result", display: resDisplay };
+const errMeta: VariantMeta = { order: 1, brand: "result::Result", display: resDisplay };
 
 export function Ok<T, E>(value: T): Res<T, E> {
   return {

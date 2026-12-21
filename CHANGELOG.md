@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **TypeScript emitter and runtime audit fixes.** Legacy `Str` receivers route to
+  code-point runtime helpers, match bindings honor collision-renamed declarations,
+  private handles stay module-local, erased enum equality/ordering compares variant
+  type brands, and fixed-decimal parsing emits the fixed-width runtime helper.
+
 ## 0.17.0 — 2026-12-21
 
 This release rolls up all changes since `0.15.0`, including the unpublished `0.16.0` work. Where earlier entries mention the intermediate `Int`/`Str`/`Float`/dynamic `Decimal` surface, the low-level types breaking-change entries below supersede them.

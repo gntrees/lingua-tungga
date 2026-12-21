@@ -4,8 +4,8 @@ import { Opt, VariantMeta, disp, order } from "./core";
 // --- Option ----------------------------------------------------------------
 const noneDisplay = (value: any): string =>
   value.tag === "none" ? "None" : `Some(${disp(value.values[0])})`;
-const noneMeta: VariantMeta = { order: 0, display: noneDisplay };
-const someMeta: VariantMeta = { order: 1, display: noneDisplay };
+const noneMeta: VariantMeta = { order: 0, brand: "option::Option", display: noneDisplay };
+const someMeta: VariantMeta = { order: 1, brand: "option::Option", display: noneDisplay };
 
 const noneValue: Opt<never> = {
   tag: "none",

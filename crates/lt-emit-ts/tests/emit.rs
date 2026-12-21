@@ -1,8 +1,8 @@
 use std::path::PathBuf;
 
-use lt_emit_ts::{emit_package, emit_package_with_tests, EmittedFile};
-use lt_hir::{check_entries, MapLoader};
-use lt_ir::{lower_program, IrProgram};
+use lt_emit_ts::{emit_package, emit_package_with_tests, emit_usage, EmittedFile};
+use lt_hir::{check_entries, BoundaryMode, DecimalWidth, MapLoader, Ty};
+use lt_ir::{lower_program, Builtin, IrBlock, IrExpr, IrFn, IrModule, IrParam, IrProgram, IrStmt};
 
 fn lower(files: &[(&str, &str)], entry: &str) -> IrProgram {
     let mut loader = MapLoader::new();
@@ -768,4 +768,295 @@ keywords :: package {
         "{module}"
     );
     assert!(module.contains("const let$_2: bigint = let$;"), "{module}");
+}
+
+fn ir_fn(name: &str, params: Vec<(&str, Ty)>, ret: Ty, expr: IrExpr) -> IrFn {
+    IrFn {
+        name: name.to_string(),
+        is_export: true,
+        is_api: false,
+        boundary: BoundaryMode::Convert,
+        generics: Vec::new(),
+        params: params
+            .into_iter()
+            .map(|(name, ty)| IrParam {
+                name: name.to_string(),
+                ty,
+            })
+            .collect(),
+        ret: ret.clone(),
+        body: IrBlock {
+            stmts: vec![IrStmt::Return(Some(expr))],
+            ty: ret,
+        },
+        is_receiver: false,
+    }
+}
+
+fn ir_builtin(kind: Builtin, recv: &str, recv_ty: Ty, args: Vec<IrExpr>, ty: Ty) -> IrExpr {
+    IrExpr::Builtin {
+        kind,
+        receiver: Box::new(IrExpr::Var(recv.to_string())),
+        recv_ty,
+        args,
+        ty,
+    }
+}
+
+fn ir_module(name: &str, functions: Vec<IrFn>) -> IrProgram {
+    IrProgram {
+        modules: vec![IrModule {
+            id: 0,
+            name: name.to_string(),
+            is_root: true,
+            structs: Vec::new(),
+            enums: Vec::new(),
+            handles: Vec::new(),
+            functions,
+            bindings: Vec::new(),
+            tests: Vec::new(),
+        }],
+        names: vec![name.to_string()],
+    }
+}
+
+#[test]
+fn legacy_str_receivers_select_and_use_the_text_runtime_helpers() {
+    let str_ty = Ty::Str;
+    let int_ty = Ty::Int;
+    let list_str = Ty::list(Ty::Str);
+    let opt_str = Ty::option(Ty::Str);
+    let opt_int = Ty::option(Ty::Int);
+    let functions = vec![
+        ir_fn(
+            "len",
+            vec![("s", str_ty.clone())],
+            int_ty.clone(),
+            ir_builtin(
+                Builtin::StrLen,
+                "s",
+                str_ty.clone(),
+                Vec::new(),
+                int_ty.clone(),
+            ),
+        ),
+        ir_fn(
+            "char",
+            vec![("s", str_ty.clone()), ("i", int_ty.clone())],
+            opt_str.clone(),
+            ir_builtin(
+                Builtin::StrChar,
+                "s",
+                str_ty.clone(),
+                vec![IrExpr::Var("i".to_string())],
+                opt_str.clone(),
+            ),
+        ),
+        ir_fn(
+            "trim_indent",
+            vec![("s", str_ty.clone())],
+            str_ty.clone(),
+            ir_builtin(
+                Builtin::StrTrimIndent,
+                "s",
+                str_ty.clone(),
+                Vec::new(),
+                str_ty.clone(),
+            ),
+        ),
+        ir_fn(
+            "split",
+            vec![("s", str_ty.clone()), ("sep", str_ty.clone())],
+            list_str.clone(),
+            ir_builtin(
+                Builtin::StrSplit,
+                "s",
+                str_ty.clone(),
+                vec![IrExpr::Var("sep".to_string())],
+                list_str.clone(),
+            ),
+        ),
+        ir_fn(
+            "replace",
+            vec![
+                ("s", str_ty.clone()),
+                ("from", str_ty.clone()),
+                ("to", str_ty.clone()),
+            ],
+            str_ty.clone(),
+            ir_builtin(
+                Builtin::StrReplace,
+                "s",
+                str_ty.clone(),
+                vec![
+                    IrExpr::Var("from".to_string()),
+                    IrExpr::Var("to".to_string()),
+                ],
+                str_ty.clone(),
+            ),
+        ),
+        ir_fn(
+            "slice",
+            vec![
+                ("s", str_ty.clone()),
+                ("start", int_ty.clone()),
+                ("end", int_ty.clone()),
+            ],
+            str_ty.clone(),
+            ir_builtin(
+                Builtin::StrSlice,
+                "s",
+                str_ty.clone(),
+                vec![
+                    IrExpr::Var("start".to_string()),
+                    IrExpr::Var("end".to_string()),
+                ],
+                str_ty.clone(),
+            ),
+        ),
+        ir_fn(
+            "chars",
+            vec![("s", str_ty.clone())],
+            list_str,
+            ir_builtin(
+                Builtin::StrChars,
+                "s",
+                str_ty.clone(),
+                Vec::new(),
+                Ty::list(Ty::Str),
+            ),
+        ),
+        ir_fn(
+            "parse_int",
+            vec![("s", str_ty.clone())],
+            opt_int,
+            ir_builtin(
+                Builtin::StrParseInt,
+                "s",
+                str_ty.clone(),
+                Vec::new(),
+                Ty::option(Ty::Int),
+            ),
+        ),
+    ];
+    let files = emit_package(&ir_module("legacy_str", functions));
+    let runtime = find(&files, "_lingua_rt/utf8.ts");
+    for helper in [
+        "export function strLen(",
+        "export function strChar(",
+        "export const strTrimIndent =",
+        "export const strSplit =",
+        "export const strReplace =",
+        "export function strSlice(",
+        "export const strChars =",
+        "export const strParseInt =",
+    ] {
+        assert!(runtime.contains(helper), "missing {helper}:\n{runtime}");
+    }
+    let module = find(&files, "src/legacy_str.ts");
+    for call in [
+        "lt.strLen(s)",
+        "lt.strChar(s, i)",
+        "lt.strTrimIndent(s)",
+        "lt.strSplit(s, sep)",
+        "lt.strReplace(s, from, to)",
+        "lt.strSlice(s, start, end)",
+        "lt.strChars(s)",
+        "lt.strParseInt(s)",
+    ] {
+        assert!(module.contains(call), "missing {call}:\n{module}");
+    }
+}
+
+#[test]
+fn fixed_decimal_parse_uses_the_fixed_runtime_for_both_receiver_kinds() {
+    let ret = Ty::option(Ty::DecimalFixed {
+        scale: 2,
+        width: DecimalWidth::I64,
+    });
+    let functions = vec![ir_fn(
+        "parse_fixed",
+        vec![("s", Ty::Str)],
+        ret.clone(),
+        ir_builtin(Builtin::StrParseDecimal, "s", Ty::Str, Vec::new(), ret),
+    )];
+    let files = emit_package(&ir_module("fixed_parse", functions));
+    let module = find(&files, "src/fixed_parse.ts");
+    assert!(
+        module.contains("lt.decimalFixedParse(s, 2, 64)"),
+        "{module}"
+    );
+    assert!(!module.contains("lt.decimalParse("), "{module}");
+}
+
+#[test]
+fn usage_match_bindings_use_the_declared_collision_free_name() {
+    let source = r#"
+usage :: package {
+  Kind :: enum {
+    Value(I64)
+    Other
+  }
+
+  run :: test {
+    k :: Kind.Value(5)
+    n :: match k {
+      Kind.Value(console) => console
+      Kind.Other => 0
+    }
+    m :: match k {
+      console => console
+    }
+    expect.eq(m, Kind.Value(5))
+  }
+}
+"#;
+    let ir = lower(&[("usage.lt", source)], "usage.lt");
+    let files = emit_usage(&ir);
+    let usage = find(&files, "src/usage.usage.ts");
+    assert!(usage.contains("const console_2: bigint ="), "{usage}");
+    assert!(!usage.contains("const console: bigint ="), "{usage}");
+}
+
+#[test]
+fn private_handles_stay_module_local_in_package_builds() {
+    let source = r#"
+handles :: package {
+  export api Store :: handle
+  api Internal :: handle
+}
+"#;
+    let files = emit(&[("handles.lt", source)], "handles.lt");
+    let module = find(&files, "src/handles.ts");
+    assert!(module.contains("export type Store = unknown;"), "{module}");
+    assert!(module.contains("type Internal = unknown;"), "{module}");
+    assert!(!module.contains("export type Internal"), "{module}");
+}
+
+#[test]
+fn enum_variant_metadata_carries_a_brand_for_erased_comparisons() {
+    let source = r#"
+brands :: package {
+  First :: enum {
+    Same(I64)
+  }
+  Second :: enum {
+    Same(I64)
+  }
+}
+"#;
+    let files = emit(&[("brands.lt", source)], "brands.lt");
+    let module = find(&files, "src/brands.ts");
+    assert!(module.contains("brand: \"brands::First\""), "{module}");
+    assert!(module.contains("brand: \"brands::Second\""), "{module}");
+    let runtime = find(&files, "_lingua_rt/core.ts");
+    assert!(
+        runtime.contains("left.__lt_meta === right.__lt_meta"),
+        "{runtime}"
+    );
+    assert!(
+        runtime.contains("leftValue.__lt_meta.brand")
+            && runtime.contains("rightValue.__lt_meta.brand"),
+        "{runtime}"
+    );
 }

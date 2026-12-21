@@ -313,6 +313,33 @@ export function utf8ParseInt(value: string): Opt<bigint> {
   return Some(parsed);
 }
 
+// --- legacy `Str` compatibility --------------------------------------------
+// Legacy `Str` is code-point indexed in TypeScript, like `Utf8`; these helpers
+// keep its emitted calls working with the same semantics as the Utf8 helpers.
+export function strLen(value: string): bigint {
+  return utf8Len(value);
+}
+
+export function strSlice(value: string, start: bigint, end: bigint): string {
+  return utf8Slice(value, start, end);
+}
+
+export const strChars = (value: string): readonly string[] => utf8Chars(value);
+
+export const strTrimIndent = (value: string): string => utf8TrimIndent(value);
+
+export const strParseInt = (value: string): Opt<bigint> => utf8ParseInt(value);
+
+export const strSplit = (value: string, separator: string): readonly string[] =>
+  utf8Split(value, separator);
+
+export const strReplace = (value: string, from: string, to: string): string =>
+  utf8Replace(value, from, to);
+
+export function strChar(value: string, index: bigint): Opt<string> {
+  return textIndex("utf8", value, index);
+}
+
 // --- boundary parameter conversion -----------------------------------------
 export function boundaryText(
   kind: TextKind,
