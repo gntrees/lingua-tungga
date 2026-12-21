@@ -1889,3 +1889,36 @@ fn publish_requires_package_and_rejects_path_and_git_dependencies() {
     let error = manager.publish(None, None, false).unwrap_err();
     assert!(error.contains("git dependencies"), "{error}");
 }
+
+#[test]
+fn workspace_member_resolves_dependencies_declared_by_root_and_siblings() {
+    let root = temp_project("workspace-merge-resolve");
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let rootdep = root.join("rootdep");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\", \"lib\"]\n\n[dependencies]\nrootdep = { path = \"rootdep\" }\n",
+    );
+    write(&app.join("app.lt"), "app :: package {}\n");
+    write(&app.join("lt.toml"), "[dependencies]\n");
+    write(&lib.join("lib.lt"), "lib :: package {}\n");
+    write(&lib.join("lt.toml"), "[dependencies]\n");
+    write(&rootdep.join("rootdep.lt"), "rootdep :: package {}\n");
+    write(&rootdep.join("lt.toml"), "[dependencies]\n");
+
+    let cache = root.join("cache");
+    let mut update = open_manager(&app, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let mut locked = open_manager(&app, Mode::Locked, &cache);
+    let resolved = locked
+        .resolve(&app, "rootdep")
+        .expect("workspace member must see the merged dependency table");
+    assert_eq!(resolved.root, rootdep);
+    let resolved_lib = locked
+        .resolve(&app, "rootdep")
+        .expect("repeat resolve is cached");
+    assert_eq!(resolved_lib.root, rootdep);
+}

@@ -784,7 +784,7 @@ pub struct Manager {
 
 impl Manager {
     pub fn new(project_root: &Path, mode: Mode) -> Self {
-        let origin_root = normalize(if project_root.as_os_str().is_empty() {
+        let origin_root = absolute_path(if project_root.as_os_str().is_empty() {
             PathBuf::from(".")
         } else {
             project_root.to_path_buf()
@@ -1170,13 +1170,8 @@ impl Manager {
             None => config.default_entry()?,
         };
         let token = if oidc {
-            let oidc_token = std::env::var("LT_OIDC_TOKEN")
-                .map_err(|_| "`--oidc` requires `LT_OIDC_TOKEN` in the environment".to_string())?;
-            let oidc_token = oidc_token.trim();
-            if oidc_token.is_empty() {
-                return Err("`LT_OIDC_TOKEN` is empty".to_string());
-            }
-            Some(registry::exchange_oidc(&entry, oidc_token)?)
+            let oidc_token = oidc_source_token()?;
+            Some(registry::exchange_oidc(&entry, &oidc_token)?)
         } else {
             config.token(&registry_name)?
         };
@@ -1221,6 +1216,15 @@ impl Manager {
         };
         let token = config.token(&registry_name)?;
         registry::yank_version(&entry, package, version, yanked, token.as_deref())
+    }
+
+    fn is_workspace_package_root(&self, root: &Path) -> bool {
+        if root == self.root {
+            return true;
+        }
+        self.members
+            .iter()
+            .any(|(member_dir, _)| member_dir == root)
     }
 
     fn manifest_at(&mut self, root: &Path, required: bool) -> Result<Manifest, String> {
@@ -1729,7 +1733,7 @@ impl DependencyResolver for Manager {
         if self.mode == Mode::Update && !self.dirty && !self.manifest.dependencies.is_empty() {
             self.update_all()?;
         }
-        let from = normalize_path(normalize(from.to_path_buf()));
+        let from = absolute_path(from);
         if let Some(cached) = self
             .resolved_keys
             .get(&(from.clone(), key.to_string()))
@@ -1737,8 +1741,15 @@ impl DependencyResolver for Manager {
         {
             return Ok(cached);
         }
-        let manifest = self.manifest_at(&from, true)?;
-        let parent_key = if from == self.root {
+        let workspace_root = self.is_workspace_package_root(&from);
+        // Workspace members see the merged workspace dependency table; any
+        // other package root uses only its own manifest.
+        let manifest = if workspace_root {
+            self.manifest.clone()
+        } else {
+            self.manifest_at(&from, true)?
+        };
+        let parent_key = if workspace_root {
             "root".to_string()
         } else {
             self.package_keys
@@ -1752,6 +1763,14 @@ impl DependencyResolver for Manager {
                 from.display()
             )
         })?;
+        let origin = if workspace_root {
+            self.dep_origin
+                .get(key)
+                .cloned()
+                .unwrap_or_else(|| from.clone())
+        } else {
+            from.clone()
+        };
         let resolved = if let Some(path) = &spec.path {
             if Path::new(path).is_absolute() {
                 return Err(format!(
@@ -1765,10 +1784,10 @@ impl DependencyResolver for Manager {
                 ));
             }
             let subdir = normalize_subdir(raw_subdir);
-            let base = if from == Path::new(".") {
+            let base = if origin == Path::new(".") {
                 PathBuf::from(path)
             } else {
-                from.join(path)
+                origin.join(path)
             };
             let base = normalize_path(base);
             let root = if subdir == "." {
@@ -1777,7 +1796,7 @@ impl DependencyResolver for Manager {
                 normalize_path(base.join(&subdir))
             };
             self.manifest_at(&root, true)?;
-            let own_key = if from == self.root {
+            let own_key = if workspace_root {
                 key.to_string()
             } else {
                 format!("{parent_key}/{key}")
@@ -1843,7 +1862,7 @@ impl DependencyResolver for Manager {
             let root = self.checkout(&source, &clone_url, &commit, &subdir)?;
             self.verify_files(&root, &source, &package.files)?;
             self.manifest_at(&root, true)?;
-            let own_key = if from == self.root {
+            let own_key = if workspace_root {
                 key.to_string()
             } else {
                 format!("{parent_key}/{key}")
@@ -1922,7 +1941,7 @@ impl DependencyResolver for Manager {
                 self.push_warning(format!("registry package `{name}@{version}` is yanked"));
             }
             self.manifest_at(&root, true)?;
-            let own_key = if from == self.root {
+            let own_key = if workspace_root {
                 key.to_string()
             } else {
                 format!("{parent_key}/{key}")
@@ -1993,6 +2012,21 @@ fn discover_workspace_root(start: &Path) -> Option<PathBuf> {
 
 fn normalize_path(path: PathBuf) -> PathBuf {
     normalize(path)
+}
+
+/// Resolve a relative path against the process working directory. Manager
+/// state is kept absolute so workspace discovery can walk past a relative `"."`
+/// and loader/member roots compare reliably.
+fn absolute_path(path: impl AsRef<Path>) -> PathBuf {
+    let path = path.as_ref();
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    normalize_path(joined)
 }
 
 fn normalize_subdir(value: &str) -> String {
@@ -2854,7 +2888,7 @@ impl<'a> Solver<'a> {
         let mut last_conflict: Option<String> = None;
         for choice in choices {
             let mut next = state.clone();
-            let decision = match self.make_decision(&source, &state, &choice) {
+            let decision = match self.make_decision(&source, state, &choice) {
                 Ok(decision) => decision,
                 Err(SolveError::Hard(error)) => return Err(SolveError::Hard(error)),
                 Err(SolveError::Conflict(error)) => {
@@ -3202,7 +3236,7 @@ impl<'a> Solver<'a> {
                             checksum,
                             yanked: locked_package.yanked,
                             attestation: locked_package.attestation.clone(),
-                            metadata,
+                            metadata: Box::new(metadata),
                             entry,
                             package,
                             index,
@@ -3256,7 +3290,7 @@ impl<'a> Solver<'a> {
                             checksum: metadata.checksum.clone(),
                             yanked: true,
                             attestation: metadata.attestation_sha256.clone(),
-                            metadata: metadata.clone(),
+                            metadata: Box::new(metadata.clone()),
                             entry: entry.clone(),
                             package: package.clone(),
                             index: index.clone(),
@@ -3272,7 +3306,7 @@ impl<'a> Solver<'a> {
                     checksum: metadata.checksum.clone(),
                     yanked: false,
                     attestation: metadata.attestation_sha256.clone(),
-                    metadata: metadata.clone(),
+                    metadata: Box::new(metadata.clone()),
                     entry: entry.clone(),
                     package: package.clone(),
                     index: index.clone(),
@@ -3430,7 +3464,7 @@ enum CandidateChoice {
         checksum: String,
         yanked: bool,
         attestation: Option<String>,
-        metadata: registry::IndexVersion,
+        metadata: Box<registry::IndexVersion>,
         entry: registry::RegistryEntry,
         package: String,
         index: String,
@@ -3489,6 +3523,45 @@ fn describe_constraints(constraints: &[Constraint]) -> String {
         .join(", ")
 }
 
+fn oidc_source_token() -> Result<String, String> {
+    if let Ok(token) = std::env::var("LT_OIDC_TOKEN") {
+        let token = token.trim();
+        if !token.is_empty() {
+            return Ok(token.to_string());
+        }
+        return Err("`LT_OIDC_TOKEN` is empty".to_string());
+    }
+    let (Ok(url), Ok(request_token)) = (
+        std::env::var("ACTIONS_ID_TOKEN_REQUEST_URL"),
+        std::env::var("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+    ) else {
+        return Err(
+            "`--oidc` requires `LT_OIDC_TOKEN` or GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL`/`ACTIONS_ID_TOKEN_REQUEST_TOKEN` in the environment"
+                .to_string(),
+        );
+    };
+    if request_token.trim().is_empty() {
+        return Err("`ACTIONS_ID_TOKEN_REQUEST_TOKEN` is empty".to_string());
+    }
+    let separator = if url.contains('?') { '&' } else { '?' };
+    let request_url = format!("{url}{separator}audience=lt-registry");
+    let response = ureq::get(&request_url)
+        .header("Authorization", &format!("Bearer {}", request_token.trim()))
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|error| format!("OIDC token request failed: {error}"))?;
+    let mut response = response;
+    let body: serde_json::Value = response
+        .body_mut()
+        .read_json()
+        .map_err(|error| format!("OIDC token response is not valid JSON: {error}"))?;
+    body.get("value")
+        .and_then(|value| value.as_str())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "OIDC token response did not include a non-empty `value`".to_string())
+}
+
 fn build_publish_archive(
     root: &Path,
     manifest: &Manifest,
@@ -3504,7 +3577,7 @@ fn build_publish_archive(
         .build
         .out
         .as_deref()
-        .map(|out| normalize_subdir(out))
+        .map(normalize_subdir)
         .filter(|out| out != ".");
     collect_publish_files(root, root, out_dir.as_deref(), &mut files)?;
     let mut directories: BTreeSet<String> = BTreeSet::new();
