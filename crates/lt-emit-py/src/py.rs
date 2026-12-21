@@ -2919,10 +2919,9 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: self.builtin(*kind, &recv.code, recv_ty, &rendered, ty),
-                }
+                let built = self.builtin(*kind, &recv.code, recv_ty, &rendered, ty);
+                let code = self.with_named_type_metadata(ty, built);
+                Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {
                 let mut prelude = Vec::new();
@@ -3009,7 +3008,9 @@ impl<'a> Emitter<'a> {
                 Frag { prelude, code }
             }
             IrExpr::Try {
-                value, source_ty, ..
+                value,
+                source_ty,
+                ty,
             } => {
                 let frag = self.expr(value, level);
                 let mut prelude = frag.prelude;
@@ -3029,10 +3030,8 @@ impl<'a> Emitter<'a> {
                         indent(level + 1)
                     ));
                 }
-                Frag {
-                    prelude,
-                    code: format!("{temp}.values[0]"),
-                }
+                let code = self.with_named_type_metadata(ty, format!("{temp}.values[0]"));
+                Frag { prelude, code }
             }
             IrExpr::If { ty, .. } => {
                 if matches!(ty, Ty::Unit) {

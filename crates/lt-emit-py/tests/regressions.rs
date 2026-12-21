@@ -338,3 +338,34 @@ assert m.list_loop() == "int-wrap", m.list_loop()
 "#,
     );
 }
+
+#[test]
+fn named_metadata_survives_builtin_and_try_unwrapping() {
+    let source = r#"payload_meta :: package {
+  Wrap<T> :: struct {
+    value: T
+  }
+
+  to_string :: (w: Wrap<I64>) -> Utf8 { "int-wrap" }
+
+  opt_mk<T> :: (x: T) -> Option<Wrap<T>> { Some(Wrap(value: x)) }
+
+  export api unwrap_interpolate :: () -> Utf8 {
+    `${option.unwrap_or(opt_mk(7), Wrap(value: 0))}`
+  }
+
+  export api try_interpolate :: () -> Option<Utf8> {
+    Some(`${opt_mk(7)?}`)
+  }
+}
+"#;
+    let (dir, _files) = emit_source(source, "payload_meta");
+    run_python(
+        &dir,
+        r#"import gen.payload_meta as m
+assert m.unwrap_interpolate() == "int-wrap", m.unwrap_interpolate()
+value = m.try_interpolate()
+assert value.tag == "some" and value.values[0] == "int-wrap", value
+"#,
+    );
+}
