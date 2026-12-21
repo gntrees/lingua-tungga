@@ -1314,9 +1314,7 @@ fn json_number_only_programs_select_the_option_runtime() {
     let src = r#"
 a :: package {
 
-export parse :: (text: Utf8) -> Option<JsonNumber> {
-  json.number(text)
-}
+export api echo_num :: (n: JsonNumber) -> JsonNumber { n }
 
 }
 "#;
@@ -1334,7 +1332,7 @@ fn callback_signatures_contribute_runtime_domains() {
     let src = r#"
 a :: package {
 
-export apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
+export api apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
   1
 }
 
@@ -1433,4 +1431,25 @@ export api consume :: (u: Utf16, p: Utf32) -> I64 {
     let module = find(&files, "gen/a/a.go");
     assert!(module.contains("u = lt.Copy(u)"), "{module}");
     assert!(module.contains("p = lt.Copy(p)"), "{module}");
+}
+
+#[test]
+fn generic_struct_display_descriptor_preserves_instantiated_fields() {
+    let src = r#"
+a :: package {
+
+export Box<T> :: struct { value: T }
+
+export show_box :: (b: Box<List<U8>>) -> Utf8 {
+  display.to_string(b)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(b), \"t3:Box1:5:valuelp\")"),
+        "{module}"
+    );
 }

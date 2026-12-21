@@ -289,9 +289,11 @@ func DispDesc(value any, desc string) string {
 }
 
 type dispDesc struct {
-	kind     byte
-	children []dispDesc
-	variants map[string][]dispDesc
+	kind       byte
+	children   []dispDesc
+	variants   map[string][]dispDesc
+	structName string
+	fieldNames []string
 }
 
 func parseDispDescNumber(text string, pos *int) int {
@@ -337,6 +339,25 @@ func parseDispDesc(text string, pos *int) dispDesc {
 				children[child] = parseDispDesc(text, pos)
 			}
 			parsed.variants[name] = children
+		}
+	case 't':
+		nameLen := parseDispDescNumber(text, pos)
+		if *pos+nameLen > len(text) {
+			return dispDesc{kind: 'p'}
+		}
+		parsed.structName = text[*pos : *pos+nameLen]
+		*pos += nameLen
+		count := parseDispDescNumber(text, pos)
+		parsed.children = make([]dispDesc, count)
+		parsed.fieldNames = make([]string, count)
+		for index := 0; index < count; index++ {
+			fieldLen := parseDispDescNumber(text, pos)
+			if *pos+fieldLen > len(text) {
+				return dispDesc{kind: 'p'}
+			}
+			parsed.fieldNames[index] = text[*pos : *pos+fieldLen]
+			*pos += fieldLen
+			parsed.children[index] = parseDispDesc(text, pos)
 		}
 	}
 	return parsed
@@ -445,6 +466,21 @@ func dispDescValue(value any, desc dispDesc) string {
 			if variant.Tag == "err" && len(variant.Values) > 0 {
 				return "Err(" + dispDescValue(variant.Values[0], desc.children[1]) + ")"
 			}
+		}
+	case 't':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Ptr && !reflected.IsNil() {
+			reflected = reflected.Elem()
+		}
+		if reflected.Kind() == reflect.Struct {
+			parts := make([]string, 0, len(desc.children))
+			for index, child := range desc.children {
+				if index >= reflected.NumField() {
+					break
+				}
+				parts = append(parts, desc.fieldNames[index]+": "+dispDescValue(reflected.Field(index).Interface(), child))
+			}
+			return desc.structName + "(" + strings.Join(parts, ", ") + ")"
 		}
 	case 'e':
 		if variant, ok := value.(Variant); ok {

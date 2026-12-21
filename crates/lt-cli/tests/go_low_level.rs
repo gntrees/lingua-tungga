@@ -41,11 +41,15 @@ fn write_source(dir: &Path) -> PathBuf {
   export api(trap) echo_map :: (m: Map<Utf16, I64>) -> Map<Utf16, I64> { m }
   export api(trap) echo_set :: (s: Set<Utf32>) -> Set<Utf32> { s }
   export api(trap) echo_generic<T> :: (value: T) -> T { value }
+  export api parse_num :: (text: Utf8) -> Option<JsonNumber> { json.number(text) }
 
   export api raw_utf16_le :: (u: Utf16) -> Bytes { bytes.from_utf16_le(u) }
   export api raw_utf16_be :: (u: Utf16) -> Bytes { bytes.from_utf16_be(u) }
   export api opt_utf16_le :: (u: Utf16) -> Option<Bytes> { u.to_bytes_le() }
   export api opt_utf16_be :: (u: Utf16) -> Option<Bytes> { u.to_bytes_be() }
+
+  export Box<T> :: struct { value: T }
+  export show_box :: (b: Box<List<U8>>) -> Utf8 { display.to_string(b) }
 }
 "#,
     )
@@ -225,6 +229,7 @@ func main() {
 		panic("generic Utf8 NUL")
 	}
 	raises(func() { api.EchoGeneric("\xff") })
+	raises(func() { api.EchoGeneric(lt.JsonNumber("01")) })
 
 	one := lt.Utf16{0xD800}
 	le := api.RawUtf16Le(one)
@@ -245,6 +250,10 @@ func main() {
 	}
 	if lt.TextToBytes("utf32", "le", lt.Utf32{0xD800}).Tag != "none" {
 		panic("utf32 surrogate must be rejected")
+	}
+	box := api.NewLt_GoLowBox[[]uint8]([]byte{1, 2})
+	if got := string(api.Lt_GoLowShowBox(box)); got != "Box(value: List(1, 2))" {
+		panic("generic struct display: " + got)
 	}
 }
 "#,

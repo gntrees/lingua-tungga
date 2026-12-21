@@ -1132,6 +1132,26 @@ impl<'a> Emitter<'a> {
                 let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) else {
                     return "p".to_string();
                 };
+                if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                    if !seen.insert(name.clone()) {
+                        return "p".to_string();
+                    }
+                    let subst: HashMap<String, Ty> = decl
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let mut out = format!("t{}:{}", decl.name.len(), decl.name);
+                    out.push_str(&format!("{}:", decl.fields.len()));
+                    for field in &decl.fields {
+                        out.push_str(&format!("{}:{}", field.name.len(), field.name));
+                        let field_ty = substitute(&field.ty, &subst);
+                        out.push_str(&self.disp_descriptor_in(&field_ty, seen));
+                    }
+                    seen.remove(name);
+                    return out;
+                }
                 let Some(decl) = module.enums.iter().find(|e| e.name == name.name) else {
                     return "p".to_string();
                 };
