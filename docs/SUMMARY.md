@@ -43,6 +43,7 @@
 # Project
 
 - [Design notes](design/struct-subtyping.md)
+  - [Dependency management v2](design/dependency-v2.md)
   - [API surface](design/api-surface.md)
   - [Native types and namespaces](design/native-types.md)
   - [Portability matrix](design/portability-matrix.md)
