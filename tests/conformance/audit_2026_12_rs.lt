@@ -1,0 +1,155 @@
+audit_2026_12_rs :: package {
+  // Fixed-scale division with a negative denominator rounds by sign.
+  export div_round_negative :: () -> Result<Decimal<2>, NumError> {
+    decimal.div_round(1.00, -3.00, Rounding.HalfEven)
+  }
+
+  export div_round_negative_floor :: () -> Result<Decimal<2>, NumError> {
+    decimal.div_round(1.00, -3.00, Rounding.Floor)
+  }
+
+  ByteHolder :: struct {
+    data: Bytes
+  }
+
+  nested_bytes_display :: test {
+    h :: bytes.from_utf8("AB")
+    expect.eq(display.to_string(h), "Bytes(65, 66)")
+    expect.eq(`${Some(h)}`, "Some(Bytes(65, 66))")
+    expect.eq(`${[h]}`, "List(Bytes(65, 66))")
+    expect.eq(`${ByteHolder(data: h)}`, "ByteHolder(data: Bytes(65, 66))")
+    d: Dict<Bytes> :: ["k": h]
+    expect.eq(`${d}`, "Dict(k: Bytes(65, 66))")
+    m: Map<Bytes, I64> :: map.empty().insert(h, 1)
+    expect.eq(`${m}`, "Map(Bytes(65, 66): 1)")
+    s: Set<Bytes> :: set.empty().insert(h)
+    expect.eq(`${s}`, "Set(Bytes(65, 66))")
+  }
+
+  unicode_trim_indent :: test {
+    expect.eq("  a\n\u{3000}\n  b".trim_indent(), "a\n\nb")
+    expect.eq("\u{3000}a\n\u{3000}b".trim_indent(), "a\nb")
+  }
+
+  Pair<T> :: struct {
+    a: T
+  }
+
+  export get_twice<T> :: (xs: List<T>) -> List<T> {
+    first: Option<T> :: list.get(xs, 0)
+    second: Option<T> :: list.get(xs, 1)
+    match first {
+      Some(a) => match second {
+        Some(b) => [a, b]
+        None => [a]
+      }
+      None => []
+    }
+  }
+
+  export same_a<T> :: (x: Pair<T>, y: Pair<T>) -> Bool {
+    x.a == y.a
+  }
+
+  export sort_any<T> :: (xs: List<T>) -> List<T> {
+    xs.sort()
+  }
+
+  export show_generic<T> :: (x: T) -> Utf8 {
+    `${x}`
+  }
+
+  generic_body_bounds :: test {
+    expect.eq(div_round_negative(), Ok(-0.33))
+    expect.eq(div_round_negative_floor(), Ok(-0.34))
+    expect.eq(get_twice([1, 2]), [1, 2])
+    expect.eq(get_twice([1]), [1])
+    expect.eq(same_a(Pair(a: 1), Pair(a: 1)), true)
+    expect.eq(same_a(Pair(a: 1), Pair(a: 2)), false)
+    expect.eq(sort_any([3, 1, 2]), [1, 2, 3])
+    expect.eq(show_generic(7), "7")
+    expect.eq(show_generic("hi"), "hi")
+  }
+}
+
+generic_struct_override :: package {
+  Holder<T> :: struct {
+    value: T
+  }
+
+  to_string<T> :: (h: Holder<T>) -> Utf8 {
+    `holder:${h.value}`
+  }
+
+  export text :: (h: Holder<I64>) -> Utf8 { `${h}` }
+  export direct :: (h: Holder<I64>) -> Utf8 { h.to_string() }
+
+  generic_struct_display_override :: test {
+    h :: Holder(value: 7)
+    expect.eq(text(h), "holder:7")
+    expect.eq(direct(h), "holder:7")
+    expect.eq(`${h}`, "holder:7")
+  }
+}
+
+generic_enum_override :: package {
+  Maybe<T> :: enum {
+    Empty
+    One(T)
+  }
+
+  to_string<T> :: (m: Maybe<T>) -> Utf8 {
+    match m {
+      Maybe.Empty => "empty"
+      Maybe.One(v) => `one:${v}`
+    }
+  }
+
+  export text_enum :: (m: Maybe<I64>) -> Utf8 { `${m}` }
+
+  generic_enum_display_override :: test {
+    expect.eq(text_enum(Maybe.One(3)), "one:3")
+    expect.eq(text_enum(Maybe.Empty), "empty")
+    expect.eq(`${Maybe.One(4)}`, "one:4")
+  }
+}
+
+nine_arg_boundary :: package {
+  export api nine_callback :: (f: (I64, I64, I64, I64, I64, I64, I64, I64, I64) -> I64, x: I64) -> I64 {
+    f(x, 1, 2, 3, 4, 5, 6, 7, 8)
+  }
+
+  nine_arg_callback_compiles :: test {
+    expect.eq(true, true)
+  }
+}
+
+host_names :: package {
+  export String :: struct { text: I64 }
+  export Vec :: struct { n: I64 }
+  export Box :: struct { n: I64 }
+  export BTreeMap :: struct { n: I64 }
+  export BTreeSet :: struct { n: I64 }
+  export CmpOrdering :: struct { n: I64 }
+
+  export demo_host_names :: () -> Utf8 {
+    s :: String(text: 1)
+    v :: Vec(n: 2)
+    b :: Box(n: 3)
+    m :: BTreeMap(n: 4)
+    t :: BTreeSet(n: 5)
+    c :: CmpOrdering(n: 6)
+    xs :: [7, 8]
+    mp :: map.empty().insert("k", 9)
+    st :: set.empty().insert(10)
+    f :: (x: I64) => x + 1
+    `${s.text}/${v.n}/${b.n}/${m.n}/${t.n}/${c.n}/${xs.len()}/${mp.get("k")}/${st.len()}/${f(1)}/${ord.cmp(1, 2)}`
+  }
+
+  host_names_do_not_shadow_runtime_types :: test {
+    expect.eq(
+      demo_host_names(),
+      "1/2/3/4/5/6/2/Some(9)/1/Ok(2)/Ordering.Less",
+    )
+  }
+}

@@ -110,4 +110,8 @@ boundary_fn!(A, B, C, D, E);
 boundary_fn!(A, B, C, D, E, F);
 boundary_fn!(A, B, C, D, E, F, G);
 boundary_fn!(A, B, C, D, E, F, G, H);
+boundary_fn!(A, B, C, D, E, F, G, H, I);
+boundary_fn!(A, B, C, D, E, F, G, H, I, J);
+boundary_fn!(A, B, C, D, E, F, G, H, I, J, K);
+boundary_fn!(A, B, C, D, E, F, G, H, I, J, K, L);
 impl LtBoundary for String { fn lt_boundary(self) -> Self { self } }

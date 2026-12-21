@@ -4,7 +4,7 @@
 //! with derives, `String`, `Vec`, `BTreeMap`, `BTreeSet`, `Option`, `Result`,
 //! and `Box<dyn Fn>`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::types::substitute;
@@ -48,12 +48,15 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
         lambda_depth: 0,
         with_tests,
         usage_mode: false,
+        fn_generics: HashSet::new(),
+        fn_bounds: HashMap::new(),
+        function_bounds: HashMap::new(),
     };
     emitter.run()
 }
 
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
-    let mut files = Vec::new();
+    let mut files = std::vec::Vec::new();
     let mut used_names = HashSet::new();
     for module in &program.modules {
         if !module.is_root {
@@ -70,6 +73,9 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             lambda_depth: 0,
             with_tests: false,
             usage_mode: true,
+            fn_generics: HashSet::new(),
+            fn_bounds: HashMap::new(),
+            function_bounds: HashMap::new(),
         };
         // The example is a separate crate, but the body was generated with
         // library paths (`crate::…`). Glob imports put those roots in scope, so
@@ -81,7 +87,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             name = format!("{name}_{}", module.id);
         }
         let _ = package;
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         // Bring only the modules the example actually names into scope:
         // its own package items are glob-imported, while cross-package paths
         // use the module names re-exported by the crate root.
@@ -108,27 +114,6 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
         if body.contains("lt::") {
             out.push_str("use lingua_tungga_out::lt;\n");
         }
-        let mut collections: Vec<&str> = Vec::new();
-        if body.contains("BTreeMap") {
-            collections.push("BTreeMap");
-        }
-        if body.contains("BTreeSet") {
-            collections.push("BTreeSet");
-        }
-        match collections.as_slice() {
-            [] => {}
-            [only] => out.push_str(&format!("use std::collections::{only};\n")),
-            many => out.push_str(&format!("use std::collections::{{{}}};\n", many.join(", "))),
-        }
-        if body.contains("CmpOrdering") {
-            out.push_str("use std::cmp::Ordering as CmpOrdering;\n");
-        }
-        if body.contains("Rc<") || body.contains("Rc::") {
-            out.push_str("use std::rc::Rc;\n");
-        }
-        if body.contains("RefCell<") {
-            out.push_str("use std::cell::RefCell;\n");
-        }
         out.push('\n');
         out.push_str("fn main() {\n");
         out.push_str(&body);
@@ -144,7 +129,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
 /* --- names ------------------------------------------------------------- */
 
 fn sanitize(name: &str) -> String {
-    let mut out = String::new();
+    let mut out = std::string::String::new();
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
             out.push(ch);
@@ -279,9 +264,11 @@ fn strip_crate_paths(text: &str) -> String {
     let mut in_string = false;
     let mut escaped = false;
     let mut skip = 0usize;
+    let mut previous: Option<char> = None;
     for (index, ch) in text.char_indices() {
         if skip > 0 {
             skip -= 1;
+            previous = Some(ch);
             continue;
         }
         if in_string {
@@ -293,18 +280,23 @@ fn strip_crate_paths(text: &str) -> String {
             } else if ch == '"' {
                 in_string = false;
             }
+            previous = Some(ch);
             continue;
         }
         if ch == '"' {
             in_string = true;
             out.push(ch);
+            previous = Some(ch);
             continue;
         }
-        if text[index..].starts_with("crate::") {
+        let boundary = !previous.is_some_and(|prev| prev.is_alphanumeric() || prev == '_');
+        if boundary && text[index..].starts_with("crate::") {
             skip = 6;
+            previous = Some(':');
             continue;
         }
         out.push(ch);
+        previous = Some(ch);
     }
     out
 }
@@ -366,6 +358,12 @@ struct Emitter<'a> {
     with_tests: bool,
     /// Rendering the runnable usage example (not the package or its tests).
     usage_mode: bool,
+    /// Type parameters of the function whose body is being emitted.
+    fn_generics: HashSet<String>,
+    /// Traits required by those type parameters, accumulated from lowered IR.
+    fn_bounds: HashMap<String, BTreeSet<String>>,
+    /// Per-module function bounds, indexed by `module.functions` order.
+    function_bounds: HashMap<(ModuleId, usize), HashMap<String, BTreeSet<String>>>,
 }
 
 impl<'a> Emitter<'a> {
@@ -377,8 +375,153 @@ impl<'a> Emitter<'a> {
             .map(|module| module.id)
     }
 
+    fn add_generic_bound(&mut self, generic: &str, bound: &str) {
+        if self.fn_generics.contains(generic) {
+            self.fn_bounds
+                .entry(generic.to_string())
+                .or_default()
+                .insert(bound.to_string());
+        }
+    }
+
+    fn require_ty_bound(&mut self, ty: &Ty, bound: &str) {
+        if self.fn_generics.is_empty() {
+            return;
+        }
+        let mut names = HashSet::new();
+        collect_generic_names(ty, &mut names);
+        for name in names {
+            self.add_generic_bound(&name, bound);
+        }
+    }
+
+    fn function_generics(&self, generics: &[String]) -> String {
+        if generics.is_empty() {
+            return String::new();
+        }
+        format!(
+            "<{}>",
+            generics
+                .iter()
+                .map(|generic| {
+                    let bounds = self.fn_bounds.get(generic);
+                    match bounds {
+                        Some(bounds) if !bounds.is_empty() => format!(
+                            "{}: {}",
+                            ident(generic),
+                            bounds.iter().cloned().collect::<Vec<_>>().join(" + ")
+                        ),
+                        _ => ident(generic),
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    /// A receiver `to_string` override that applies uniformly to the whole
+    /// declaration, with a map from the override's generic parameters to the
+    /// declaration's generic parameters.
+    fn display_override_info(
+        &self,
+        module: &IrModule,
+        type_name: &str,
+        decl_generics: &[String],
+    ) -> Option<(usize, HashMap<String, String>)> {
+        for (index, function) in module.functions.iter().enumerate() {
+            if function.name != "to_string" || !function.is_receiver || function.params.len() != 1 {
+                continue;
+            }
+            let Ty::Named(owner, args) = &function.params[0].ty else {
+                continue;
+            };
+            if owner.module != module.id
+                || owner.name != type_name
+                || args.len() != decl_generics.len()
+            {
+                continue;
+            }
+            if decl_generics.is_empty() {
+                if args.is_empty() && function.generics.is_empty() {
+                    return Some((index, HashMap::new()));
+                }
+                continue;
+            }
+            if function.generics.len() != args.len() {
+                continue;
+            }
+            let mut mapping = HashMap::new();
+            let mut seen = HashSet::new();
+            let mut universal = true;
+            for (position, arg) in args.iter().enumerate() {
+                let Ty::Generic(generic) = arg else {
+                    universal = false;
+                    break;
+                };
+                if !function.generics.contains(generic) || !seen.insert(generic.clone()) {
+                    universal = false;
+                    break;
+                }
+                mapping.insert(generic.clone(), decl_generics[position].clone());
+            }
+            if universal && seen.len() == decl_generics.len() {
+                return Some((index, mapping));
+            }
+        }
+        None
+    }
+
+    fn override_display_bounds(
+        &self,
+        module_id: ModuleId,
+        function_index: usize,
+        mapping: &HashMap<String, String>,
+        decl_generics: &[String],
+    ) -> String {
+        if decl_generics.is_empty() {
+            return String::new();
+        }
+        let mut bounds: HashMap<String, BTreeSet<String>> = decl_generics
+            .iter()
+            .map(|generic| (generic.clone(), BTreeSet::new()))
+            .collect();
+        for generic in decl_generics {
+            bounds
+                .entry(generic.clone())
+                .or_default()
+                .insert("std::clone::Clone".to_string());
+        }
+        if let Some(fn_bounds) = self.function_bounds.get(&(module_id, function_index)) {
+            for (function_generic, traits) in fn_bounds {
+                let Some(decl_generic) = mapping.get(function_generic) else {
+                    continue;
+                };
+                for bound in traits {
+                    bounds
+                        .entry(decl_generic.clone())
+                        .or_default()
+                        .insert(bound.clone());
+                }
+            }
+        }
+        format!(
+            "<{}>",
+            decl_generics
+                .iter()
+                .map(|generic| {
+                    let traits = bounds
+                        .get(generic)
+                        .map(|set| set.iter().cloned().collect::<Vec<_>>().join(" + "))
+                        .unwrap_or_default();
+                    format!("{}: {traits}", ident(generic))
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
     fn run(&mut self) -> Vec<EmittedFile> {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         out.push_str("// Generated by Lingua Tungga. Do not edit by hand.\n");
         out.push_str("#![allow(dead_code, non_camel_case_types, non_snake_case, unused_mut, unused_variables, unused_imports, unused_parens, unreachable_patterns, unused_assignments, non_shorthand_field_patterns, improper_ctypes, improper_ctypes_definitions, clippy::all)]\n\n");
         out.push_str("pub mod lt {\n");
@@ -405,7 +548,7 @@ impl<'a> Emitter<'a> {
 
         out.push_str("pub use dict::LtDict;\n");
         out.push_str(
-            "pub use bytes::{bytes_concat, bytes_disp, bytes_empty, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice};\n",
+            "pub use bytes::{Bytes, bytes_concat, bytes_disp, bytes_empty, bytes_from_str, bytes_get, bytes_get_endian, bytes_len, bytes_put_endian, bytes_slice};\n",
         );
         out.push_str("pub use utf8::*;\n");
         out.push_str("}\n\n");
@@ -429,12 +572,18 @@ impl<'a> Emitter<'a> {
     /* --- modules ------------------------------------------------------- */
 
     fn module(&mut self, module: &IrModule) -> String {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         let name = ident(&package_name(module));
         out.push_str(&format!("pub mod {name} {{\n"));
-        out.push_str("    use crate::lt::{LtDict, LtDisp};\n");
-        out.push_str("    use std::cmp::Ordering as CmpOrdering;\n");
-        out.push_str("    use std::collections::{BTreeMap, BTreeSet};\n\n");
+        out.push_str("    use crate::lt::LtDisp as _;\n\n");
+        // Functions are emitted first so display overrides know the bounds
+        // their generic signatures need; output order is unchanged below.
+        let mut functions_out = String::new();
+        for (index, function) in module.functions.iter().enumerate() {
+            functions_out.push_str(&self.function(module, function, index));
+        }
+        self.current = module.id;
+        self.vars.clear();
         for handle in &module.handles {
             out.push_str(&self.handle_decl(handle));
         }
@@ -465,9 +614,7 @@ impl<'a> Emitter<'a> {
         for (index, binding) in module.bindings.iter().enumerate() {
             out.push_str(&self.binding(module, binding, index));
         }
-        for function in &module.functions {
-            out.push_str(&self.function(module, function));
-        }
+        out.push_str(&functions_out);
         if module.name == "value" {
             out.push_str(&self.json_module());
         }
@@ -555,7 +702,7 @@ impl<'a> Emitter<'a> {
                     return format!("crate::lt::{}", type_ident(&name.name));
                 }
                 let module = if name.module == self.current {
-                    String::new()
+                    std::string::String::new()
                 } else {
                     format!("crate::{}::", ident(&package_of(self.program, name.module)))
                 };
@@ -580,16 +727,20 @@ impl<'a> Emitter<'a> {
             }
             Ty::JsonNumber => "crate::lt::JsonNumber".to_string(),
             Ty::Bool => "bool".to_string(),
-            Ty::Str => "String".to_string(),
+            Ty::Str => "std::string::String".to_string(),
             Ty::Text(TextType::Ascii) => "crate::lt::Ascii".to_string(),
             Ty::Text(TextType::Utf8) => "crate::lt::Utf8".to_string(),
             Ty::Text(TextType::Utf16) => "crate::lt::Utf16".to_string(),
             Ty::Text(TextType::Utf32) => "crate::lt::Utf32".to_string(),
-            Ty::Bytes => "Vec<u8>".to_string(),
+            Ty::Bytes => "crate::lt::Bytes".to_string(),
             Ty::Unit => "()".to_string(),
-            Ty::List(inner) => format!("Vec<{}>", self.ty(inner)),
-            Ty::Map(key, value) => format!("BTreeMap<{}, {}>", self.ty(key), self.ty(value)),
-            Ty::Set(inner) => format!("BTreeSet<{}>", self.ty(inner)),
+            Ty::List(inner) => format!("std::vec::Vec<{}>", self.ty(inner)),
+            Ty::Map(key, value) => format!(
+                "std::collections::BTreeMap<{}, {}>",
+                self.ty(key),
+                self.ty(value)
+            ),
+            Ty::Set(inner) => format!("std::collections::BTreeSet<{}>", self.ty(inner)),
             Ty::Dict(value) => format!("crate::lt::LtDict<{}>", self.ty(value)),
             Ty::Array(inner, dims) => {
                 let mut out = self.ty(inner);
@@ -606,15 +757,15 @@ impl<'a> Emitter<'a> {
                 let args = params
                     .iter()
                     .map(|p| self.ty(p))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
-                format!("Box<dyn Fn({args}) -> {}>", self.ty(ret))
+                format!("std::boxed::Box<dyn Fn({args}) -> {}>", self.ty(ret))
             }
             Ty::FnPtr(params, ret) => {
                 let args = params
                     .iter()
                     .map(|p| self.ty(p))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 format!("fn({args}) -> {}", self.ty(ret))
             }
@@ -625,7 +776,7 @@ impl<'a> Emitter<'a> {
                     return format!("crate::lt::{}", type_ident(&name.name));
                 }
                 let module = if name.module == self.current {
-                    String::new()
+                    std::string::String::new()
                 } else {
                     format!("crate::{}::", ident(&package_of(self.program, name.module)))
                 };
@@ -636,7 +787,7 @@ impl<'a> Emitter<'a> {
                     let args = args
                         .iter()
                         .map(|a| self.ty(a))
-                        .collect::<Vec<_>>()
+                        .collect::<std::vec::Vec<_>>()
                         .join(", ");
                     format!("{root}<{args}>")
                 }
@@ -648,14 +799,14 @@ impl<'a> Emitter<'a> {
 
     fn generics(&self, generics: &[String]) -> String {
         if generics.is_empty() {
-            String::new()
+            std::string::String::new()
         } else {
             format!(
                 "<{}>",
                 generics
                     .iter()
                     .map(|g| ident(g))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ")
             )
         }
@@ -663,14 +814,14 @@ impl<'a> Emitter<'a> {
 
     fn bounds(&self, generics: &[String], trait_name: &str) -> String {
         if generics.is_empty() {
-            String::new()
+            std::string::String::new()
         } else {
             format!(
                 "<{}>",
                 generics
                     .iter()
                     .map(|g| format!("{}: {}", ident(g), trait_name))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ")
             )
         }
@@ -692,7 +843,7 @@ impl<'a> Emitter<'a> {
         } else {
             "    #[derive(Clone, PartialEq, Debug)]\n"
         };
-        let mut out = String::from(derives);
+        let mut out = std::string::String::from(derives);
         out.push_str(&format!(
             "    pub struct {}{generics} {{\n",
             type_ident(&strukt.name)
@@ -719,7 +870,7 @@ impl<'a> Emitter<'a> {
         } else {
             "    #[derive(Clone, PartialEq, Debug)]\n"
         };
-        let mut out = String::from(derives);
+        let mut out = std::string::String::from(derives);
         out.push_str(&format!(
             "    pub enum {}{generics} {{\n",
             type_ident(&enumeration.name)
@@ -732,7 +883,7 @@ impl<'a> Emitter<'a> {
                     .payload
                     .iter()
                     .map(|p| self.ty(p))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 out.push_str(&format!(
                     "        {}({payload}),\n",
@@ -746,43 +897,36 @@ impl<'a> Emitter<'a> {
 
     fn struct_impls(&self, module: &IrModule, strukt: &IrStruct) -> String {
         if strukt.fields.iter().any(|f| self.ty_has_fnptr(&f.ty)) {
-            return String::new();
+            return std::string::String::new();
         }
         let name = type_ident(&strukt.name);
         let generics = self.generics(&strukt.generics);
-        let disp_bounds = self.bounds(&strukt.generics, "LtDisp");
-        let cmp_bounds = self.bounds(&strukt.generics, "PartialOrd + Eq");
-        let eq_bounds = self.bounds(&strukt.generics, "Eq");
-        let mut out = String::new();
+        let override_info = self.display_override_info(module, &strukt.name, &strukt.generics);
+        let disp_bounds = match &override_info {
+            Some((index, mapping)) => {
+                self.override_display_bounds(module.id, *index, mapping, &strukt.generics)
+            }
+            None => self.bounds(&strukt.generics, "crate::lt::LtDisp"),
+        };
+        let cmp_bounds = self.bounds(&strukt.generics, "std::cmp::PartialOrd + std::cmp::Eq");
+        let eq_bounds = self.bounds(&strukt.generics, "std::cmp::Eq");
+        let mut out = std::string::String::new();
 
-        let display_override = strukt.generics.is_empty()
-            && module.functions.iter().any(|function| {
-                function.name == "to_string"
-                    && function.is_receiver
-                    && matches!(
-                        function.params.first().map(|param| &param.ty),
-                        Some(Ty::Named(owner, _)) if owner.name == strukt.name
-                    )
-            });
-        if display_override {
+        if override_info.is_some() {
             let target = self.fn_target(module.id, "to_string");
             out.push_str(&format!(
-                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
+                "    impl{disp_bounds} crate::lt::LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> std::string::String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
             ));
         } else {
             out.push_str(&format!(
-                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            let mut out = String::new();\n            out.push_str({});\n",
+                "    impl{disp_bounds} crate::lt::LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> std::string::String {{\n            let mut out = std::string::String::new();\n            out.push_str({});\n",
                 rust_string(&format!("{name}("))
             ));
             for (index, f) in strukt.fields.iter().enumerate() {
                 if index > 0 {
                     out.push_str("            out.push_str(\", \");\n");
                 }
-                let field_expr = if matches!(f.ty, Ty::Bytes) {
-                    format!("crate::lt::bytes_disp(&self.{})", ident(&f.name))
-                } else {
-                    format!("self.{}.lt_disp()", ident(&f.name))
-                };
+                let field_expr = format!("self.{}.lt_disp()", ident(&f.name));
                 out.push_str(&format!(
                     "            out.push_str({});\n            out.push_str(&{});\n",
                     rust_string(&format!("{}: ", f.name)),
@@ -799,10 +943,10 @@ impl<'a> Emitter<'a> {
             "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"
         ));
         out.push_str(&format!(
-            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
         ));
         out.push_str(&format!(
-            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n"
+            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> std::cmp::Ordering {{\n"
         ));
         for f in &strukt.fields {
             let cmp = self.cmp_expr(
@@ -811,10 +955,10 @@ impl<'a> Emitter<'a> {
                 &format!("other.{}", ident(&f.name)),
             );
             out.push_str(&format!(
-                "            let step = {cmp};\n            if step != CmpOrdering::Equal {{ return step; }}\n"
+                "            let step = {cmp};\n            if step != std::cmp::Ordering::Equal {{ return step; }}\n"
             ));
         }
-        out.push_str("            CmpOrdering::Equal\n        }\n    }\n\n");
+        out.push_str("            std::cmp::Ordering::Equal\n        }\n    }\n\n");
         out
     }
 
@@ -1041,27 +1185,26 @@ impl<'a> Emitter<'a> {
             .iter()
             .any(|v| v.payload.iter().any(|p| self.ty_has_fnptr(p)))
         {
-            return String::new();
+            return std::string::String::new();
         }
         let name = type_ident(&enumeration.name);
         let generics = self.generics(&enumeration.generics);
-        let disp_bounds = self.bounds(&enumeration.generics, "LtDisp");
-        let cmp_bounds = self.bounds(&enumeration.generics, "PartialOrd + Eq");
-        let eq_bounds = self.bounds(&enumeration.generics, "Eq");
-        let mut out = String::new();
+        let override_info =
+            self.display_override_info(module, &enumeration.name, &enumeration.generics);
+        let disp_bounds = match &override_info {
+            Some((index, mapping)) => {
+                self.override_display_bounds(module.id, *index, mapping, &enumeration.generics)
+            }
+            None => self.bounds(&enumeration.generics, "crate::lt::LtDisp"),
+        };
+        let cmp_bounds = self.bounds(&enumeration.generics, "std::cmp::PartialOrd + std::cmp::Eq");
+        let eq_bounds = self.bounds(&enumeration.generics, "std::cmp::Eq");
+        let mut out = std::string::String::new();
 
-        let override_display = module.functions.iter().any(|function| {
-            function.name == "to_string"
-                && function.is_receiver
-                && matches!(
-                    function.params.first().map(|param| &param.ty),
-                    Some(Ty::Named(owner, _)) if owner.name == enumeration.name
-                )
-        });
-        if override_display {
+        if override_info.is_some() {
             let target = self.fn_target(module.id, "to_string");
             out.push_str(&format!(
-                "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
+                "    impl{disp_bounds} crate::lt::LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> std::string::String {{\n            {target}(self.clone()).0\n        }}\n    }}\n\n"
             ));
             out.push_str(&format!(
                 "    impl{disp_bounds} core::fmt::Display for {name}{generics} {{\n        fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {{ f.write_str(&self.lt_disp()) }}\n    }}\n\n"
@@ -1070,10 +1213,10 @@ impl<'a> Emitter<'a> {
                 "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"
             ));
             out.push_str(&format!(
-                "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+                "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
             ));
             out.push_str(&format!(
-                "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            let rank = |value: &Self| -> usize {{ match value {{\n"
+                "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> std::cmp::Ordering {{\n            let rank = |value: &Self| -> usize {{ match value {{\n"
             ));
             for (index, variant) in enumeration.variants.iter().enumerate() {
                 if variant.payload.is_empty() {
@@ -1088,7 +1231,7 @@ impl<'a> Emitter<'a> {
                     ));
                 }
             }
-            out.push_str("            } };\n            let step = rank(self).cmp(&rank(other));\n            if step != CmpOrdering::Equal { return step; }\n            match (self, other) {\n");
+            out.push_str("            } };\n            let step = rank(self).cmp(&rank(other));\n            if step != std::cmp::Ordering::Equal { return step; }\n            match (self, other) {\n");
             for variant in &enumeration.variants {
                 if variant.payload.is_empty() {
                     continue;
@@ -1105,14 +1248,14 @@ impl<'a> Emitter<'a> {
                     .enumerate()
                     .map(|(i, ty)| {
                         format!(
-                            "{{ let step = {}; if step != CmpOrdering::Equal {{ return step; }} }}",
+                            "{{ let step = {}; if step != std::cmp::Ordering::Equal {{ return step; }} }}",
                             self.cmp_expr(ty, &format!("a{i}"), &format!("b{i}"))
                         )
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(" ");
                 out.push_str(&format!(
-                    "                ({name}::{}({}), {name}::{}({})) => {{ {body} CmpOrdering::Equal }}\n",
+                    "                ({name}::{}({}), {name}::{}({})) => {{ {body} std::cmp::Ordering::Equal }}\n",
                     type_ident(&variant.name),
                     binds_a.join(", "),
                     type_ident(&variant.name),
@@ -1120,13 +1263,13 @@ impl<'a> Emitter<'a> {
                 ));
             }
             out.push_str(
-                "                _ => CmpOrdering::Equal,\n            }\n        }\n    }\n\n",
+                "                _ => std::cmp::Ordering::Equal,\n            }\n        }\n    }\n\n",
             );
             return out;
         }
 
         out.push_str(&format!(
-            "    impl{disp_bounds} LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> String {{\n            match self {{\n"
+            "    impl{disp_bounds} crate::lt::LtDisp for {name}{generics} {{\n        fn lt_disp(&self) -> std::string::String {{\n            match self {{\n"
         ));
         for variant in &enumeration.variants {
             if variant.payload.is_empty() {
@@ -1143,14 +1286,8 @@ impl<'a> Emitter<'a> {
                 let rendered_payloads = binds
                     .iter()
                     .zip(variant.payload.iter())
-                    .map(|(b, ty)| {
-                        if matches!(ty, Ty::Bytes) {
-                            format!("crate::lt::bytes_disp(&{b})")
-                        } else {
-                            format!("{b}.lt_disp()")
-                        }
-                    })
-                    .collect::<Vec<_>>()
+                    .map(|(b, _ty)| format!("{b}.lt_disp()"))
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 out.push_str(&format!(
                     "                {name}::{}({}) => format!({}, {}),\n",
@@ -1170,10 +1307,10 @@ impl<'a> Emitter<'a> {
             "    impl{eq_bounds} Eq for {name}{generics} {{}}\n\n"
         ));
         out.push_str(&format!(
-            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
+            "    impl{cmp_bounds} PartialOrd for {name}{generics} {{\n        fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {{ Some(self.cmp(other)) }}\n    }}\n\n"
         ));
         out.push_str(&format!(
-            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> CmpOrdering {{\n            let rank = |value: &Self| -> usize {{ match value {{\n"
+            "    impl{cmp_bounds} Ord for {name}{generics} {{\n        fn cmp(&self, other: &Self) -> std::cmp::Ordering {{\n            let rank = |value: &Self| -> usize {{ match value {{\n"
         ));
         for (index, variant) in enumeration.variants.iter().enumerate() {
             if variant.payload.is_empty() {
@@ -1188,7 +1325,7 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
-        out.push_str("            } };\n            let step = rank(self).cmp(&rank(other));\n            if step != CmpOrdering::Equal { return step; }\n            match (self, other) {\n");
+        out.push_str("            } };\n            let step = rank(self).cmp(&rank(other));\n            if step != std::cmp::Ordering::Equal { return step; }\n            match (self, other) {\n");
         for variant in &enumeration.variants {
             if variant.payload.is_empty() {
                 continue;
@@ -1205,14 +1342,14 @@ impl<'a> Emitter<'a> {
                 .enumerate()
                 .map(|(i, ty)| {
                     format!(
-                        "{{ let step = {}; if step != CmpOrdering::Equal {{ return step; }} }}",
+                        "{{ let step = {}; if step != std::cmp::Ordering::Equal {{ return step; }} }}",
                         self.cmp_expr(ty, &format!("a{i}"), &format!("b{i}"))
                     )
                 })
-                .collect::<Vec<_>>()
+                .collect::<std::vec::Vec<_>>()
                 .join(" ");
             out.push_str(&format!(
-                "                ({name}::{}({}), {name}::{}({})) => {{ {body} CmpOrdering::Equal }}\n",
+                "                ({name}::{}({}), {name}::{}({})) => {{ {body} std::cmp::Ordering::Equal }}\n",
                 type_ident(&variant.name),
                 binds_a.join(", "),
                 type_ident(&variant.name),
@@ -1220,7 +1357,7 @@ impl<'a> Emitter<'a> {
             ));
         }
         out.push_str(
-            "                _ => CmpOrdering::Equal,\n            }\n        }\n    }\n\n",
+            "                _ => std::cmp::Ordering::Equal,\n            }\n        }\n    }\n\n",
         );
         out
     }
@@ -1237,7 +1374,7 @@ impl<'a> Emitter<'a> {
             | Ty::Bytes => {
                 format!("{left}.cmp(&{right})")
             }
-            _ => format!("{left}.partial_cmp(&{right}).unwrap_or(CmpOrdering::Equal)"),
+            _ => format!("{left}.partial_cmp(&{right}).unwrap_or(std::cmp::Ordering::Equal)"),
         }
     }
 
@@ -1250,14 +1387,17 @@ impl<'a> Emitter<'a> {
         format!("    pub fn {name}() -> {ret} {{\n        {body}\n    }}\n\n")
     }
 
-    fn function(&mut self, module: &IrModule, function: &IrFn) -> String {
+    fn function(&mut self, module: &IrModule, function: &IrFn, index: usize) -> String {
         self.current = module.id;
         self.vars.clear();
         for param in &function.params {
             self.vars.insert(param.name.clone(), param.ty.clone());
         }
-        let mut out = String::new();
-        let name = ident(&function.name);
+        self.fn_generics = function.generics.iter().cloned().collect();
+        self.fn_bounds.clear();
+        for generic in &function.generics {
+            self.fn_bounds.entry(generic.clone()).or_default();
+        }
         let mut validates_param = false;
         if function.is_api {
             if function.boundary == lt_hir::BoundaryMode::Convert {
@@ -1272,25 +1412,25 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-        let generics = if function.is_api && validates_param && !function.generics.is_empty() {
-            if function.boundary == lt_hir::BoundaryMode::Convert {
-                self.bounds(&function.generics, "crate::lt::LtBoundary")
+        if function.is_api && validates_param && !function.generics.is_empty() {
+            let bound = if function.boundary == lt_hir::BoundaryMode::Convert {
+                "crate::lt::LtBoundary"
             } else {
-                self.bounds(&function.generics, "crate::lt::LtValidate")
+                "crate::lt::LtValidate"
+            };
+            for generic in &function.generics {
+                self.add_generic_bound(generic, bound);
             }
-        } else {
-            self.generics(&function.generics)
-        };
+        }
+        let name = ident(&function.name);
         let ret = self.ty(&function.ret);
         let params = function
             .params
             .iter()
             .map(|p| format!("{}: {}", ident(&p.name), self.ty(&p.ty)))
-            .collect::<Vec<_>>()
+            .collect::<std::vec::Vec<_>>()
             .join(", ");
-        out.push_str(&format!(
-            "    pub fn {name}{generics}({params}) -> {ret} {{\n"
-        ));
+        let mut out = std::string::String::new();
         if function.is_api {
             if function.boundary == lt_hir::BoundaryMode::Convert {
                 for param in &function.params {
@@ -1315,12 +1455,16 @@ impl<'a> Emitter<'a> {
             }
         }
         out.push_str(&self.block_return(&function.body));
-        out.push_str("    }\n\n");
-        out
+        let generics = self.function_generics(&function.generics);
+        let result = format!("    pub fn {name}{generics}({params}) -> {ret} {{\n{out}    }}\n\n");
+        let bounds = std::mem::take(&mut self.fn_bounds);
+        self.function_bounds.insert((module.id, index), bounds);
+        self.fn_generics.clear();
+        result
     }
 
     fn tests_module(&mut self, module: &IrModule) -> String {
-        let mut out = String::from("    #[cfg(test)]\n    mod tests {\n        use super::*;\n        use crate::lt::LtDisp;\n\n");
+        let mut out = std::string::String::from("    #[cfg(test)]\n    mod tests {\n        use super::*;\n        use crate::lt::LtDisp as _;\n\n");
         for (index, test) in module.tests.iter().enumerate() {
             self.current = module.id;
             out.push_str(&format!("        #[test]\n        fn test_{index}() {{\n"));
@@ -1334,7 +1478,7 @@ impl<'a> Emitter<'a> {
     /* --- statements ---------------------------------------------------- */
 
     fn block_return(&mut self, block: &IrBlock) -> String {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         let count = block.stmts.len();
         for (index, stmt) in block.stmts.iter().enumerate() {
             let last = index + 1 == count;
@@ -1347,7 +1491,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn block_expr(&mut self, block: &IrBlock) -> String {
-        let mut out = String::from("{\n");
+        let mut out = std::string::String::from("{\n");
         let count = block.stmts.len();
         for (index, stmt) in block.stmts.iter().enumerate() {
             let last = index + 1 == count;
@@ -1446,7 +1590,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn block_inner(&mut self, block: &IrBlock) -> String {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         for stmt in &block.stmts {
             out.push_str(&self.stmt(stmt, false));
         }
@@ -1460,7 +1604,7 @@ impl<'a> Emitter<'a> {
             Ty::List(_) | Ty::Set(_) | Ty::Array(..) => format!("({code}).iter().cloned()"),
             Ty::Map(_, _) => format!("({code}).keys().cloned()"),
             Ty::Dict(_) => format!("({code}).keys()"),
-            Ty::Str => format!("({code}).chars().map(String::from)"),
+            Ty::Str => format!("({code}).chars().map(std::string::String::from)"),
             _ => format!("({code}).iter().cloned()"),
         }
     }
@@ -1521,14 +1665,20 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::Str { value, ty } => match ty {
                 Ty::Text(TextType::Ascii) => {
-                    format!("crate::lt::Ascii(String::from({}))", rust_string(value))
+                    format!(
+                        "crate::lt::Ascii(std::string::String::from({}))",
+                        rust_string(value)
+                    )
                 }
                 Ty::Text(TextType::Utf8) => {
-                    format!("crate::lt::Utf8(String::from({}))", rust_string(value))
+                    format!(
+                        "crate::lt::Utf8(std::string::String::from({}))",
+                        rust_string(value)
+                    )
                 }
-                Ty::Text(TextType::Utf16) => "crate::lt::Utf16(Vec::new())".to_string(),
-                Ty::Text(TextType::Utf32) => "crate::lt::Utf32(Vec::new())".to_string(),
-                _ => format!("String::from({})", rust_string(value)),
+                Ty::Text(TextType::Utf16) => "crate::lt::Utf16(std::vec::Vec::new())".to_string(),
+                Ty::Text(TextType::Utf32) => "crate::lt::Utf32(std::vec::Vec::new())".to_string(),
+                _ => format!("std::string::String::from({})", rust_string(value)),
             },
             IrExpr::Bool(value) => value.to_string(),
             IrExpr::Var(name) => {
@@ -1536,12 +1686,14 @@ impl<'a> Emitter<'a> {
                 if self.is_wrapped(name) {
                     return format!("{code}.borrow().clone()");
                 }
-                match self.vars.get(name) {
+                match self.vars.get(name).cloned() {
                     Some(Ty::Fn(_, _)) | None => code,
                     Some(Ty::Error) => code,
-                    Some(ty) if contains_generic(ty) => code,
-                    Some(ty) if self.is_copy_ty(ty) => code,
-                    Some(_) => format!("{code}.clone()"),
+                    Some(ty) if self.is_copy_ty(&ty) => code,
+                    Some(ty) => {
+                        self.require_ty_bound(&ty, "std::clone::Clone");
+                        format!("{code}.clone()")
+                    }
                 }
             }
             IrExpr::BindingRef { module, name, .. } => {
@@ -1550,7 +1702,8 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::List { items, ty } => self.list_literal(items, ty),
             IrExpr::DictLit { entries, .. } => {
-                let mut out = String::from("{ let mut dict = crate::lt::LtDict::new(); ");
+                let mut out =
+                    std::string::String::from("{ let mut dict = crate::lt::LtDict::new(); ");
                 for (key, value) in entries {
                     let key_code = self.expr(key);
                     let value_code = self.expr(value);
@@ -1561,11 +1714,11 @@ impl<'a> Emitter<'a> {
             }
             IrExpr::EmptyCollection { ty } => match ty {
                 Ty::Bytes => "crate::lt::bytes_empty()".to_string(),
-                Ty::Map(_, _) => "BTreeMap::new()".to_string(),
-                Ty::Set(_) => "BTreeSet::new()".to_string(),
+                Ty::Map(_, _) => "std::collections::BTreeMap::new()".to_string(),
+                Ty::Set(_) => "std::collections::BTreeSet::new()".to_string(),
                 Ty::Dict(_) => "crate::lt::LtDict::new()".to_string(),
-                Ty::List(_) => "Vec::new()".to_string(),
-                _ => "Vec::new()".to_string(),
+                Ty::List(_) => "std::vec::Vec::new()".to_string(),
+                _ => "std::vec::Vec::new()".to_string(),
             },
             IrExpr::MapFrom { entries, .. } => {
                 let source = self.expr(entries);
@@ -1575,7 +1728,7 @@ impl<'a> Emitter<'a> {
                 };
                 let (first, second) = entry_fields(&entry_ty);
                 format!(
-                    "{{ let mut map = BTreeMap::new(); for entry in {source} {{ map.insert(entry.{}, entry.{}); }} map }}",
+                    "{{ let mut map = std::collections::BTreeMap::new(); for entry in {source} {{ map.insert(entry.{}, entry.{}); }} map }}",
                     ident(&first),
                     ident(&second)
                 )
@@ -1594,7 +1747,7 @@ impl<'a> Emitter<'a> {
                         let code = self.expr(value);
                         format!("{}: {}", ident(field_name), self.usage_arg(value, code))
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 format!("{name} {{ {fields} }}")
             }
@@ -1626,7 +1779,7 @@ impl<'a> Emitter<'a> {
                         let code = self.expr(arg);
                         self.usage_arg(arg, code)
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 format!("{target}({rendered})")
             }
@@ -1635,7 +1788,7 @@ impl<'a> Emitter<'a> {
                 if matches!(ty, Ty::FnPtr(_, _)) {
                     target
                 } else {
-                    format!("Box::new({target})")
+                    format!("std::boxed::Box::new({target})")
                 }
             }
             // A lambda is emitted in the shape of the body that created it, so
@@ -1645,7 +1798,7 @@ impl<'a> Emitter<'a> {
                 let rendered = args
                     .iter()
                     .map(|arg| self.expr(arg))
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 format!("({callee})({rendered})")
             }
@@ -1654,13 +1807,13 @@ impl<'a> Emitter<'a> {
                 let target = self.ty(ty);
                 let params = match ty {
                     Ty::Fn(params, _) => params,
-                    _ => return format!("Box::new({value}) as {target}"),
+                    _ => return format!("std::boxed::Box::new({value}) as {target}"),
                 };
                 let names: Vec<String> = (0..params.len())
                     .map(|index| format!("__a{index}"))
                     .collect();
                 format!(
-                    "Box::new(move |{}| ({value})({})) as {target}",
+                    "std::boxed::Box::new(move |{}| ({value})({})) as {target}",
                     names.join(", "),
                     names.join(", ")
                 )
@@ -1673,6 +1826,14 @@ impl<'a> Emitter<'a> {
                 ty: _,
             } => {
                 let actual = self.expr_ty(lhs);
+                match op {
+                    BinOp::Eq | BinOp::Ne => self.require_ty_bound(&actual, "std::cmp::PartialEq"),
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        self.require_ty_bound(&actual, "std::cmp::PartialOrd");
+                        self.require_ty_bound(&actual, "std::cmp::Eq");
+                    }
+                    _ => {}
+                }
                 let left = self.expr(lhs);
                 let right = self.expr(rhs);
                 self.binary(*op, &left, &right, &actual)
@@ -1698,6 +1859,7 @@ impl<'a> Emitter<'a> {
                 args,
                 ty,
             } => {
+                let arg_tys: Vec<Ty> = args.iter().map(|arg| self.expr_ty(arg)).collect();
                 let rendered: Vec<String> = args
                     .iter()
                     .map(|arg| {
@@ -1705,6 +1867,7 @@ impl<'a> Emitter<'a> {
                         self.usage_arg(arg, code)
                     })
                     .collect();
+                self.require_builtin_bounds(*kind, recv_ty, ty, &arg_tys);
                 self.builtin(*kind, receiver, recv_ty, &rendered, ty)
             }
             IrExpr::Expect { name, args, .. } => {
@@ -1720,13 +1883,15 @@ impl<'a> Emitter<'a> {
             IrExpr::Print { value } => {
                 // A value with a native `Display` prints with the language's own
                 // `println!`; only the types without one fall back to `lt_disp`.
+                let value_ty = self.expr_ty(value);
                 let code = self.expr(value);
-                let shown = self.display_code(&self.expr_ty(value), &code);
+                let shown = self.display_code(&value_ty, &code);
                 format!("println!(\"{{}}\", {shown})")
             }
             IrExpr::ToStr { value, out, .. } => {
+                let value_ty = self.expr_ty(value);
                 let rendered = self.expr(value);
-                let shown = self.display_code(&self.expr_ty(value), &rendered);
+                let shown = self.display_code(&value_ty, &rendered);
                 match out {
                     Ty::Text(TextType::Utf8) => format!("crate::lt::Utf8({shown})"),
                     Ty::Text(TextType::Ascii) => format!("crate::lt::Ascii({shown})"),
@@ -1734,14 +1899,16 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Template { parts, exprs, ty } => {
-                let mut out = String::from("{ let mut __text = String::new(); ");
+                let mut out =
+                    std::string::String::from("{ let mut __text = std::string::String::new(); ");
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
                         out.push_str(&format!("__text.push_str({}); ", rust_string(part)));
                     }
                     if let Some(inner) = exprs.get(index) {
+                        let inner_ty = self.expr_ty(inner);
                         let value = self.expr(inner);
-                        let shown = self.display_code(&self.expr_ty(inner), &value);
+                        let shown = self.display_code(&inner_ty, &value);
                         out.push_str(&format!("__text.push_str(&{shown}); "));
                     }
                 }
@@ -1807,11 +1974,13 @@ impl<'a> Emitter<'a> {
                 left, right, ty, ..
             } => {
                 let operand_ty = self.expr_ty(left);
+                self.require_ty_bound(&operand_ty, "std::cmp::PartialOrd");
+                self.require_ty_bound(&operand_ty, "std::cmp::Eq");
                 let left = self.expr(left);
                 let right = self.expr(right);
                 let cmp = self.cmp_expr(&operand_ty, &left, &right);
                 format!(
-                    "match {cmp} {{ CmpOrdering::Less => {}, CmpOrdering::Equal => {}, CmpOrdering::Greater => {} }}",
+                    "match {cmp} {{ std::cmp::Ordering::Less => {}, std::cmp::Ordering::Equal => {}, std::cmp::Ordering::Greater => {} }}",
                     self.ordering_path(ty, "Less"),
                     self.ordering_path(ty, "Equal"),
                     self.ordering_path(ty, "Greater")
@@ -1865,7 +2034,7 @@ impl<'a> Emitter<'a> {
 
     fn module_prefix(&self, module: ModuleId) -> String {
         if module == self.current {
-            String::new()
+            std::string::String::new()
         } else {
             format!("crate::{}::", ident(&package_of(self.program, module)))
         }
@@ -1958,10 +2127,11 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn display_code(&self, ty: &Ty, code: &str) -> String {
+    fn display_code(&mut self, ty: &Ty, code: &str) -> String {
+        self.require_ty_bound(ty, "crate::lt::LtDisp");
         match ty {
-            Ty::Bytes => format!("crate::lt::bytes_disp(&{})", self.paren(code.to_string())),
-            Ty::Int
+            Ty::Bytes
+            | Ty::Int
             | Ty::Fixed(_)
             | Ty::DecimalFixed { .. }
             | Ty::JsonNumber
@@ -1972,6 +2142,69 @@ impl<'a> Emitter<'a> {
                 format!("{}.to_string()", self.paren(code.to_string()))
             }
             _ => format!("{}.lt_disp()", self.paren(code.to_string())),
+        }
+    }
+
+    fn require_builtin_bounds(
+        &mut self,
+        kind: Builtin,
+        recv_ty: &Ty,
+        result_ty: &Ty,
+        arg_tys: &[Ty],
+    ) {
+        let _ = result_ty;
+        use Builtin::*;
+        match kind {
+            ListPush | ListPop | ListMap | ListFilter | ListFold | ListAny | ListAll
+            | ListEnumerate | ListReverse | ListConcat => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+            }
+            ListSort => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                self.require_ty_bound(recv_ty, "std::cmp::PartialOrd");
+                self.require_ty_bound(recv_ty, "std::cmp::Eq");
+            }
+            ListSortBy => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                if let Some(key_ty) = arg_tys.first() {
+                    let key_ty = match key_ty {
+                        Ty::Fn(_, ret) | Ty::FnPtr(_, ret) => ret.as_ref(),
+                        other => other,
+                    };
+                    self.require_ty_bound(key_ty, "std::cmp::PartialOrd");
+                    self.require_ty_bound(key_ty, "std::cmp::Eq");
+                }
+            }
+            ListZip => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+                if let Some(other_ty) = arg_tys.first() {
+                    self.require_ty_bound(other_ty, "std::clone::Clone");
+                }
+            }
+            ListContains | ListIndexOf => {
+                self.require_ty_bound(recv_ty, "std::cmp::PartialEq");
+            }
+            ListJoin => {
+                self.require_ty_bound(recv_ty, "crate::lt::LtDisp");
+            }
+            MapGet | MapInsert | MapRemove | MapContainsKey | MapKeys | MapValues | MapEntries => {
+                if let Ty::Map(key, _) = recv_ty {
+                    self.require_ty_bound(key, "std::cmp::Ord");
+                }
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+            }
+            DictGet | DictInsert | DictRemove | DictKeys | DictValues | DictEntries
+            | DictContainsKey => {
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+            }
+            SetInsert | SetRemove | SetContains | SetUnion | SetIntersect | SetDifference
+            | SetItems => {
+                if let Ty::Set(inner) = recv_ty {
+                    self.require_ty_bound(inner, "std::cmp::Ord");
+                }
+                self.require_ty_bound(recv_ty, "std::clone::Clone");
+            }
+            _ => {}
         }
     }
 
@@ -2176,7 +2409,7 @@ impl<'a> Emitter<'a> {
                 if utf8_receiver {
                     format!("crate::lt::utf8_chars(&({recv}))")
                 } else {
-                    format!("({recv}).chars().map(String::from).collect::<Vec<_>>()")
+                    format!("({recv}).chars().map(std::string::String::from).collect::<std::vec::Vec<_>>()")
                 }
             }
             Builtin::StrParseInt => {
@@ -2448,11 +2681,11 @@ impl<'a> Emitter<'a> {
             Builtin::ListPush => format!("{{ let mut __v = ({recv}).clone(); __v.push({}); __v }}", arg(0)),
             Builtin::ListPop => format!("{{ let mut __v = ({recv}).clone(); __v.pop() }}"),
             Builtin::ListMap => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().map(|__x| __f(__x)).collect::<Vec<_>>() }}",
+                "{{ let __f = {}; ({recv}).iter().cloned().map(|__x| __f(__x)).collect::<std::vec::Vec<_>>() }}",
                 arg(0)
             ),
             Builtin::ListFilter => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().filter(|__x| __f(__x.clone())).collect::<Vec<_>>() }}",
+                "{{ let __f = {}; ({recv}).iter().cloned().filter(|__x| __f(__x.clone())).collect::<std::vec::Vec<_>>() }}",
                 arg(0)
             ),
             Builtin::ListFold => format!(
@@ -2468,10 +2701,10 @@ impl<'a> Emitter<'a> {
                 arg(0)
             ),
             Builtin::ListSort => format!(
-                "{{ let mut __v = ({recv}).clone(); __v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(CmpOrdering::Equal)); __v }}"
+                "{{ let mut __v = ({recv}).clone(); __v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); __v }}"
             ),
             Builtin::ListSortBy => format!(
-                "{{ let __f = {}; let mut __v = ({recv}).clone(); __v.sort_by(|a, b| __f(a.clone()).partial_cmp(&__f(b.clone())).unwrap_or(CmpOrdering::Equal)); __v }}",
+                "{{ let __f = {}; let mut __v = ({recv}).clone(); __v.sort_by(|a, b| __f(a.clone()).partial_cmp(&__f(b.clone())).unwrap_or(std::cmp::Ordering::Equal)); __v }}",
                 arg(0)
             ),
             Builtin::ListEnumerate => {
@@ -2479,7 +2712,7 @@ impl<'a> Emitter<'a> {
                 let entry_ty = self.type_ctor(&entry);
                 let (first, second) = entry_fields(&entry);
                 format!(
-                    "({recv}).iter().cloned().enumerate().map(|(i, x)| {entry_ty} {{ {}: i as u64, {}: x }}).collect::<Vec<_>>()",
+                    "({recv}).iter().cloned().enumerate().map(|(i, x)| {entry_ty} {{ {}: i as u64, {}: x }}).collect::<std::vec::Vec<_>>()",
                     ident(&first),
                     ident(&second)
                 )
@@ -2489,13 +2722,13 @@ impl<'a> Emitter<'a> {
                 let entry_ty = self.type_ctor(&entry);
                 let (first, second) = entry_fields(&entry);
                 format!(
-                    "({recv}).iter().cloned().zip(({}).iter().cloned()).map(|(a, b)| {entry_ty} {{ {}: a, {}: b }}).collect::<Vec<_>>()",
+                    "({recv}).iter().cloned().zip(({}).iter().cloned()).map(|(a, b)| {entry_ty} {{ {}: a, {}: b }}).collect::<std::vec::Vec<_>>()",
                     arg(0),
                     ident(&first),
                     ident(&second)
                 )
             }
-            Builtin::ListReverse => format!("({recv}).iter().rev().cloned().collect::<Vec<_>>()"),
+            Builtin::ListReverse => format!("({recv}).iter().rev().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::ListConcat => format!("{{ let mut __v = ({recv}).clone(); __v.extend({}); __v }}", arg(0)),
             Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),
             Builtin::ListIndexOf => format!(
@@ -2511,7 +2744,7 @@ impl<'a> Emitter<'a> {
                     format!("crate::lt::utf8_join(&({recv}), &({}))", arg(0))
                 } else {
                     format!(
-                        "({recv}).iter().map(|__x| __x.lt_disp()).collect::<Vec<_>>().join(&{})",
+                        "({recv}).iter().map(|__x| __x.lt_disp()).collect::<std::vec::Vec<_>>().join(&{})",
                         arg(0)
                     )
                 }
@@ -2531,8 +2764,8 @@ impl<'a> Emitter<'a> {
             ),
             Builtin::MapRemove => format!("{{ let mut __m = ({recv}).clone(); __m.remove(&{}); __m }}", arg(0)),
             Builtin::DictRemove => format!("{{ let mut __d = ({recv}).clone(); __d = __d.remove(&{}); __d }}", arg(0)),
-            Builtin::MapKeys => format!("({recv}).keys().cloned().collect::<Vec<_>>()"),
-            Builtin::MapValues => format!("({recv}).values().cloned().collect::<Vec<_>>()"),
+            Builtin::MapKeys => format!("({recv}).keys().cloned().collect::<std::vec::Vec<_>>()"),
+            Builtin::MapValues => format!("({recv}).values().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::DictKeys => format!("({recv}).keys()"),
             Builtin::DictValues => format!("({recv}).values()"),
             Builtin::MapContainsKey => format!("({recv}).contains_key(&{})", arg(0)),
@@ -2541,28 +2774,28 @@ impl<'a> Emitter<'a> {
             Builtin::SetRemove => format!("{{ let mut __s = ({recv}).clone(); __s.remove(&{}); __s }}", arg(0)),
             Builtin::SetContains => format!("({recv}).contains(&{})", arg(0)),
             Builtin::SetUnion => {
-                format!("({recv}).union(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+                format!("({recv}).union(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
             }
             Builtin::SetIntersect => {
-                format!("({recv}).intersection(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+                format!("({recv}).intersection(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
             }
             Builtin::SetDifference => {
-                format!("({recv}).difference(&{}).cloned().collect::<BTreeSet<_>>()", arg(0))
+                format!("({recv}).difference(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
             }
-            Builtin::SetItems => format!("({recv}).iter().cloned().collect::<Vec<_>>()"),
+            Builtin::SetItems => format!("({recv}).iter().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::MapEntries | Builtin::DictEntries => {
                 let entry = list_elem(result_ty);
                 let entry_ty = self.type_ctor(&entry);
                 let (first, second) = entry_fields(&entry);
                 if matches!(kind, Builtin::DictEntries) {
                     format!(
-                        "({recv}).entries.iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<Vec<_>>()",
+                        "({recv}).entries.iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<std::vec::Vec<_>>()",
                         ident(&first),
                         ident(&second)
                     )
                 } else {
                     format!(
-                        "({recv}).iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<Vec<_>>()",
+                        "({recv}).iter().map(|(k, v)| {entry_ty} {{ {}: k.clone(), {}: v.clone() }}).collect::<std::vec::Vec<_>>()",
                         ident(&first),
                         ident(&second)
                     )
@@ -2684,7 +2917,7 @@ impl<'a> Emitter<'a> {
         let rendered = params
             .iter()
             .map(|param| format!("{}: {}", ident(&param.name), self.ty(&param.ty)))
-            .collect::<Vec<_>>()
+            .collect::<std::vec::Vec<_>>()
             .join(", ");
         // A nested closure must not move a wrapped snapshot out of the
         // enclosing `Fn` closure's environment: clone the `Rc` first.
@@ -2696,7 +2929,7 @@ impl<'a> Emitter<'a> {
             names.sort();
             names
         } else {
-            Vec::new()
+            std::vec::Vec::new()
         };
         let saved = self.vars.clone();
         for param in params {
@@ -2706,11 +2939,11 @@ impl<'a> Emitter<'a> {
         let result = match body {
             IrLambdaBody::Expr(expr) => {
                 let value = self.expr(expr);
-                format!("Box::new(move |{rendered}| {value})")
+                format!("std::boxed::Box::new(move |{rendered}| {value})")
             }
             IrLambdaBody::Block(block) => {
                 let body = self.block_expr(block);
-                format!("Box::new(move |{rendered}| {body})")
+                format!("std::boxed::Box::new(move |{rendered}| {body})")
             }
         };
         self.lambda_depth -= 1;
@@ -2718,7 +2951,7 @@ impl<'a> Emitter<'a> {
         if clones.is_empty() {
             result
         } else {
-            let mut prelude = String::from("{ ");
+            let mut prelude = std::string::String::from("{ ");
             for name in clones {
                 prelude.push_str(&format!(
                     "let {} = std::rc::Rc::clone(&{}); ",
@@ -2748,7 +2981,7 @@ impl<'a> Emitter<'a> {
                     .map(|(field_name, field_ty, child)| {
                         format!("{}: {}", ident(field_name), self.pattern(child, field_ty))
                     })
-                    .collect::<Vec<_>>()
+                    .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 let total = match struct_ty {
                     Ty::Named(name, _) => self
@@ -2814,7 +3047,7 @@ impl<'a> Emitter<'a> {
                             .map(|(index, child)| {
                                 self.pattern(child, payload.get(index).unwrap_or(&Ty::Error))
                             })
-                            .collect::<Vec<_>>()
+                            .collect::<std::vec::Vec<_>>()
                             .join(", ");
                         format!("{path}({rendered})")
                     }
@@ -2830,7 +3063,7 @@ impl<'a> Emitter<'a> {
                 if variant == "Some" || variant == "some" {
                     (1, vec![inner.as_ref().clone()])
                 } else {
-                    (0, Vec::new())
+                    (0, std::vec::Vec::new())
                 }
             }
             Ty::Result(ok, err) => {
@@ -2852,8 +3085,8 @@ impl<'a> Emitter<'a> {
                         .position(|v| v.name == variant)
                         .map(|index| (index, decl.variants[index].payload.clone()))
                 })
-                .unwrap_or((0, Vec::new())),
-            _ => (0, Vec::new()),
+                .unwrap_or((0, std::vec::Vec::new())),
+            _ => (0, std::vec::Vec::new()),
         }
     }
 
@@ -3106,21 +3339,31 @@ fn result_err(ty: &Ty) -> Ty {
     }
 }
 
-fn contains_generic(ty: &Ty) -> bool {
+fn collect_generic_names(ty: &Ty, out: &mut HashSet<String>) {
     match ty {
-        Ty::Generic(_) => true,
+        Ty::Generic(name) => {
+            out.insert(name.clone());
+        }
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
-            contains_generic(inner)
+            collect_generic_names(inner, out)
         }
         Ty::Map(key, value) | Ty::Result(key, value) => {
-            contains_generic(key) || contains_generic(value)
+            collect_generic_names(key, out);
+            collect_generic_names(value, out);
         }
-        Ty::Array(inner, _) => contains_generic(inner),
+        Ty::Array(inner, _) => collect_generic_names(inner, out),
         Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
-            params.iter().any(contains_generic) || contains_generic(ret)
+            for param in params {
+                collect_generic_names(param, out);
+            }
+            collect_generic_names(ret, out);
         }
-        Ty::Named(_, args) => args.iter().any(contains_generic),
-        _ => false,
+        Ty::Named(_, args) => {
+            for arg in args {
+                collect_generic_names(arg, out);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -3243,13 +3486,13 @@ const JSON_MODULE: &str = r#"
     }
 
     pub fn json_stringify(value: &Value) -> crate::lt::Utf8 {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         emit_json(&mut out, value, 0, 0, false);
         crate::lt::Utf8(out)
     }
 
     pub fn json_pretty(value: &Value, indent: u64) -> crate::lt::Utf8 {
-        let mut out = String::new();
+        let mut out = std::string::String::new();
         emit_json(&mut out, value, 0, indent as usize, true);
         crate::lt::Utf8(out)
     }
@@ -3301,7 +3544,7 @@ const JSON_MODULE: &str = r#"
 
         fn string(&mut self) -> Result<String, String> {
             self.expect(b'"')?;
-            let mut out = String::new();
+            let mut out = std::string::String::new();
             loop {
                 let byte = self.take()?;
                 match byte {
@@ -3484,7 +3727,7 @@ const JSON_MODULE: &str = r#"
 
         fn array(&mut self, depth: usize) -> Result<Value, String> {
             self.expect(b'[')?;
-            let mut items = Vec::new();
+            let mut items = std::vec::Vec::new();
             self.ws();
             if self.bytes.get(self.pos) == Some(&b']') {
                 self.pos += 1;
@@ -3620,3 +3863,22 @@ const JSON_MODULE: &str = r#"
         out.push('"');
     }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::strip_crate_paths;
+
+    #[test]
+    fn strip_crate_paths_respects_identifier_boundaries() {
+        assert_eq!(strip_crate_paths("crate::foo(1)"), "foo(1)");
+        assert_eq!(strip_crate_paths("mycrate::foo(1)"), "mycrate::foo(1)");
+        assert_eq!(
+            strip_crate_paths("crate::foo + mycrate::bar + crate::baz"),
+            "foo + mycrate::bar + baz"
+        );
+        assert_eq!(
+            strip_crate_paths("\"crate::foo mycrate::bar\""),
+            "\"crate::foo mycrate::bar\""
+        );
+    }
+}

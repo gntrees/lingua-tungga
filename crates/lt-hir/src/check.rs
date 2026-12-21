@@ -24,6 +24,7 @@ pub fn check_program(
     let mut refs = Refs::default();
     collect_declarations(&mut program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics);
+    check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
     check_api_surface(&program, &mut diagnostics);
     check_imports(&program, &mut diagnostics);
@@ -864,6 +865,77 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         program.modules[module_id].functions = functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
+    }
+}
+
+/// A generic nominal type has one Rust `Display` impl; a receiver `to_string`
+/// override must therefore cover every type parameter uniformly instead of
+/// specializing one instantiation.
+fn check_display_overrides(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        let source = &module.source;
+        for function in &module.functions {
+            if function.name != "to_string" || function.params.len() != 1 {
+                continue;
+            }
+            let (_, param_ty, span) = &function.params[0];
+            let Ty::Named(owner, args) = param_ty else {
+                continue;
+            };
+            if owner.module != module.id {
+                continue;
+            }
+            let generics = module
+                .structs
+                .iter()
+                .find(|decl| decl.name == owner.name)
+                .map(|decl| &decl.generics)
+                .or_else(|| {
+                    module
+                        .enums
+                        .iter()
+                        .find(|decl| decl.name == owner.name)
+                        .map(|decl| &decl.generics)
+                });
+            let Some(generics) = generics else {
+                continue;
+            };
+            if generics.is_empty() {
+                continue;
+            }
+            let mut seen = HashSet::new();
+            let mut universal =
+                args.len() == generics.len() && function.generics.len() == args.len();
+            if universal {
+                for arg in args {
+                    match arg {
+                        Ty::Generic(generic)
+                            if function.generics.contains(generic)
+                                && seen.insert(generic.clone()) => {}
+                        _ => {
+                            universal = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if universal {
+                continue;
+            }
+            let loc = line_col_at(source, span.start);
+            diagnostics.push((
+                module.id,
+                Diagnostic::error(
+                    format!(
+                        "`to_string` override for generic type `{}` must be generic over all of its type parameters",
+                        owner.name
+                    ),
+                    *span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
+        }
     }
 }
 

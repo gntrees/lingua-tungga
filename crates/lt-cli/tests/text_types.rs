@@ -121,7 +121,13 @@ fn manifest_maps_text_types_per_target() {
         ),
         (
             "rs",
-            ["lt::Ascii", "lt::Utf8", "lt::Utf16", "lt::Utf32", "Vec<u8>"],
+            [
+                "lt::Ascii",
+                "lt::Utf8",
+                "lt::Utf16",
+                "lt::Utf32",
+                "lt::Bytes",
+            ],
             "echo_utf8",
             "conv_utf8_utf16",
             "Option<lt::Utf16>",

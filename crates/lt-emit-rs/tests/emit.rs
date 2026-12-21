@@ -94,3 +94,55 @@ keywords :: package {
     assert!(generated.contains("let r#let: i64 ="), "{generated}");
     assert!(!generated.contains("r#self"), "{generated}");
 }
+
+#[test]
+fn specialized_generic_display_override_is_rejected() {
+    let src = r#"
+p :: package {
+  E<T> :: enum {
+    One(T)
+    Empty
+  }
+
+  export to_string :: (e: E<I64>) -> Utf8 { "one" }
+}
+"#;
+    let mut loader = MapLoader::new();
+    loader.add("p.lt", src);
+    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    assert!(
+        !checked.is_ok(),
+        "specialized display override must be rejected"
+    );
+    let text = format!("{:#?}", checked.diagnostics);
+    assert!(
+        text.contains("`to_string` override for generic type `E`"),
+        "{text}"
+    );
+}
+
+#[test]
+fn generic_display_override_gets_clone_and_body_bounds() {
+    let src = r#"
+generic_override :: package {
+  Boxed<T> :: struct { value: T }
+
+  to_string<T> :: (b: Boxed<T>) -> Utf8 { `v=${b.value}` }
+
+  export label :: (b: Boxed<I64>) -> Utf8 { `${b}` }
+}
+"#;
+    let files = emit(&[("generic_override.lt", src)], "generic_override.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains(
+            "impl<T: crate::lt::LtDisp + std::clone::Clone> crate::lt::LtDisp for Boxed<T>"
+        ),
+        "{generated}"
+    );
+    assert!(
+        generated
+            .contains("pub fn to_string<T: crate::lt::LtDisp + std::clone::Clone>(b: Boxed<T>)"),
+        "{generated}"
+    );
+}

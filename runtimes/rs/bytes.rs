@@ -1,39 +1,67 @@
 use super::core::{LtBoundary, LtDisp, LtValidate};
+use std::fmt;
 
-/// Bytes is `Vec<u8>` in Rust, so its display goes through this explicit
-/// helper to stay distinct from `List<U8>` (which uses `List(...)`).
+/// Immutable byte sequence. It is a newtype rather than `Vec<u8>` so nested
+/// containers display it as `Bytes(...)` instead of `List(...)`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Bytes(pub Vec<u8>);
+
+impl fmt::Display for Bytes {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&bytes_disp(&self.0))
+    }
+}
+
+impl LtDisp for Bytes {
+    fn lt_disp(&self) -> String {
+        self.to_string()
+    }
+}
+
+impl LtValidate for Bytes {}
+
+impl LtBoundary for Bytes {
+    fn lt_boundary(self) -> Self {
+        self
+    }
+}
+
 pub fn bytes_disp(value: &[u8]) -> String {
     let parts: Vec<String> = value.iter().map(|byte| byte.to_string()).collect();
     format!("Bytes({})", parts.join(", "))
 }
 
-pub fn bytes_empty() -> Vec<u8> {
-    Vec::new()
+pub fn bytes_empty() -> Bytes {
+    Bytes(Vec::new())
 }
 
-pub fn bytes_len(value: &[u8]) -> u64 {
-    value.len() as u64
+pub fn bytes_from_str(value: &str) -> Bytes {
+    Bytes(value.as_bytes().to_vec())
 }
 
-pub fn bytes_get(value: &[u8], index: u64) -> Option<u8> {
-    value.get(index as usize).copied()
+pub fn bytes_len(value: &Bytes) -> u64 {
+    value.0.len() as u64
 }
 
-pub fn bytes_slice(value: &[u8], start: u64, end: u64) -> Vec<u8> {
-    let len = value.len() as u64;
+pub fn bytes_get(value: &Bytes, index: u64) -> Option<u8> {
+    value.0.get(index as usize).copied()
+}
+
+pub fn bytes_slice(value: &Bytes, start: u64, end: u64) -> Bytes {
+    let len = value.0.len() as u64;
     let from = start.min(len);
     let to = end.min(len);
     if from >= to {
-        return Vec::new();
+        return Bytes(Vec::new());
     }
-    value[from as usize..to as usize].to_vec()
+    Bytes(value.0[from as usize..to as usize].to_vec())
 }
 
-pub fn bytes_concat(left: &[u8], right: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(left.len() + right.len());
-    out.extend_from_slice(left);
-    out.extend_from_slice(right);
-    out
+pub fn bytes_concat(left: &Bytes, right: &Bytes) -> Bytes {
+    let mut out = Vec::with_capacity(left.0.len() + right.0.len());
+    out.extend_from_slice(&left.0);
+    out.extend_from_slice(&right.0);
+    Bytes(out)
 }
 
 
@@ -81,13 +109,13 @@ endian_impl!(i64, 8);
 endian_impl!(i128, 16);
 
 pub fn bytes_get_endian<T: EndianBytes>(
-    value: &[u8],
+    value: &Bytes,
     offset: u64,
     little: bool,
 ) -> Option<T> {
     let start = usize::try_from(offset).ok()?;
     let end = start.checked_add(T::WIDTH)?;
-    let slice = value.get(start..end)?;
+    let slice = value.0.get(start..end)?;
     if little {
         T::endian_from_le(slice)
     } else {
@@ -96,14 +124,14 @@ pub fn bytes_get_endian<T: EndianBytes>(
 }
 
 pub fn bytes_put_endian<T: EndianBytes>(
-    value: &[u8],
+    value: &Bytes,
     offset: u64,
     item: T,
     little: bool,
-) -> Option<Vec<u8>> {
+) -> Option<Bytes> {
     let start = usize::try_from(offset).ok()?;
     let end = start.checked_add(T::WIDTH)?;
-    if end > value.len() {
+    if end > value.0.len() {
         return None;
     }
     let raw = if little {
@@ -111,8 +139,8 @@ pub fn bytes_put_endian<T: EndianBytes>(
     } else {
         item.endian_to_be()
     };
-    let mut out = value.to_vec();
+    let mut out = value.0.clone();
     out[start..end].copy_from_slice(&raw);
-    Some(out)
+    Some(Bytes(out))
 }
 
