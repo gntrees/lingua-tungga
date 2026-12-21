@@ -599,8 +599,45 @@ fn go_alias(segments: &[&str]) -> String {
 }
 
 struct DispDescriptorState {
-    seen: HashMap<TypeName, usize>,
+    seen: HashMap<TypeName, Vec<(Vec<Ty>, usize)>>,
     next_named: usize,
+}
+
+/// Allow one argument-changing instantiation of an active generic type so its
+/// own typed payloads (for example `K<List<U8>>`) render correctly, then stop
+/// further same-name expansion to keep descriptors bounded.
+const MAX_ACTIVE_NAMED_INSTANTIATIONS: usize = 2;
+
+impl DispDescriptorState {
+    fn active_index(&self, name: &TypeName, args: &[Ty]) -> Option<usize> {
+        self.seen
+            .get(name)?
+            .iter()
+            .find_map(|(active_args, index)| (active_args.as_slice() == args).then_some(*index))
+    }
+
+    fn active_count(&self, name: &TypeName) -> usize {
+        self.seen.get(name).map_or(0, Vec::len)
+    }
+
+    fn enter(&mut self, name: &TypeName, args: &[Ty]) -> usize {
+        let index = self.next_named;
+        self.next_named += 1;
+        self.seen
+            .entry(name.clone())
+            .or_default()
+            .push((args.to_vec(), index));
+        index
+    }
+
+    fn leave(&mut self, name: &TypeName) {
+        if let Some(entries) = self.seen.get_mut(name) {
+            entries.pop();
+            if entries.is_empty() {
+                self.seen.remove(name);
+            }
+        }
+    }
 }
 
 struct Emitter<'a> {
@@ -1154,12 +1191,13 @@ impl<'a> Emitter<'a> {
                     if has_override {
                         return "p".to_string();
                     }
-                    if let Some(index) = state.seen.get(name) {
+                    if let Some(index) = state.active_index(name, args) {
                         return format!("#{index}:");
                     }
-                    let index = state.next_named;
-                    state.next_named += 1;
-                    state.seen.insert(name.clone(), index);
+                    if state.active_count(name) >= MAX_ACTIVE_NAMED_INSTANTIATIONS {
+                        return "p".to_string();
+                    }
+                    state.enter(name, args);
                     let subst: HashMap<String, Ty> = decl
                         .generics
                         .iter()
@@ -1173,18 +1211,19 @@ impl<'a> Emitter<'a> {
                         let field_ty = substitute(&field.ty, &subst);
                         out.push_str(&self.disp_descriptor_in(&field_ty, state));
                     }
-                    state.seen.remove(name);
+                    state.leave(name);
                     return out;
                 }
                 let Some(decl) = module.enums.iter().find(|e| e.name == name.name) else {
                     return "p".to_string();
                 };
-                if let Some(index) = state.seen.get(name) {
+                if let Some(index) = state.active_index(name, args) {
                     return format!("#{index}:");
                 }
-                let index = state.next_named;
-                state.next_named += 1;
-                state.seen.insert(name.clone(), index);
+                if state.active_count(name) >= MAX_ACTIVE_NAMED_INSTANTIATIONS {
+                    return "p".to_string();
+                }
+                state.enter(name, args);
                 let subst: HashMap<String, Ty> = decl
                     .generics
                     .iter()
@@ -1200,7 +1239,7 @@ impl<'a> Emitter<'a> {
                         out.push_str(&self.disp_descriptor_in(&payload_ty, state));
                     }
                 }
-                state.seen.remove(name);
+                state.leave(name);
                 out
             }
             _ => "p".to_string(),

@@ -66,6 +66,13 @@ fn write_source(dir: &Path) -> PathBuf {
     Next(E)
   }
   export show_recursive :: (e: E) -> Utf8 { display.to_string(e) }
+
+  export K<T> :: enum {
+    Marker(List<U8>)
+    Raw(T)
+    Next(K<List<T>>)
+  }
+  export show_recursive_generic :: (k: K<U8>) -> Utf8 { display.to_string(k) }
 }
 "#,
     )
@@ -283,6 +290,11 @@ func main() {
 	next := api.Lt_GoLowENext(raw)
 	if got := string(api.Lt_GoLowShowRecursive(next)); got != "E.Next(E.Raw(List(1, 2)))" {
 		panic("recursive enum display: " + got)
+	}
+	marked := api.Lt_GoLowKRaw[[]uint8]([]byte{1, 2})
+	genericNext := api.Lt_GoLowKNext[uint8](marked)
+	if got := string(api.Lt_GoLowShowRecursiveGeneric(genericNext)); got != "K.Next(K.Raw(List(1, 2)))" {
+		panic("arg-changing recursive enum display: " + got)
 	}
 }
 "#,
