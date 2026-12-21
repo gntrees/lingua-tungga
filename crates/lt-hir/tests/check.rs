@@ -3318,3 +3318,118 @@ export put :: (b: Bytes, v: U32) -> Option<Bytes> { b.put_u32_le(0, v) }
 "#;
     assert_ok(&one("fixed_conv", body), "fixed_conv.lt");
 }
+
+#[test]
+fn local_binding_shadows_package_function_in_call_position() {
+    let body = r#"
+export double :: (x: I64) -> I64 { x }
+export use_it :: () -> Utf8 {
+  double: (I64) -> Utf8 :: (x) => `v${x}`
+  double(2)
+}
+"#;
+    assert_ok(&one("shadow_call", body), "shadow_call.lt");
+}
+
+#[test]
+fn decimal_multiplication_keeps_literal_scale() {
+    let body = r#"
+export mul_a :: (a: Decimal<2>) -> Result<Decimal<3>, NumError> { a * 1.5 }
+export mul_b :: (rate: Decimal<1>) -> Result<Decimal<3>, NumError> { rate * 0.25 }
+"#;
+    assert_ok(
+        &one("decimal_literal_scale", body),
+        "decimal_literal_scale.lt",
+    );
+}
+
+#[test]
+fn decimal_rounding_operands_share_width_and_contextualize_literals() {
+    let ok = one(
+        "decimal_round_ok",
+        "export f :: (a: Decimal<2, I64>) -> Result<Decimal<2, I64>, NumError> {\n  decimal.add_round(a, 0.01, Rounding.HalfUp)\n}",
+    );
+    assert_ok(&ok, "decimal_round_ok.lt");
+
+    let bad = one(
+        "decimal_round_width",
+        "export f :: (a: Decimal<2, I64>, b: Decimal<2, I128>) -> Result<Decimal<2, I128>, NumError> {\n  decimal.add_round(a, b, Rounding.HalfUp)\n}",
+    );
+    assert_has(&bad, "decimal_round_width.lt", "same Decimal width");
+}
+
+#[test]
+fn local_values_can_use_stdlib_namespace_names() {
+    let body = r#"
+export list_local :: () -> U64 {
+  list :: [1, 2]
+  list.len()
+}
+export result_local :: () -> Bool {
+  result: Result<I64, NumError> :: Ok(1)
+  result.is_ok()
+}
+"#;
+    assert_ok(&one("stdlib_local_names", body), "stdlib_local_names.lt");
+}
+
+#[test]
+fn collection_keys_are_checked_after_declarations_resolve() {
+    let body = r#"
+api Store :: handle
+export Holder :: struct { store: Store }
+export keys :: (m: Map<Holder, I64>) -> U64 { m.len() }
+"#;
+    assert_has(
+        &one("late_map_key", body),
+        "late_map_key.lt",
+        "`Map` keys must support",
+    );
+}
+
+#[test]
+fn qualified_primitive_type_requires_a_known_package() {
+    let body = "export f :: (x: nowhere.U8) -> U8 { x }";
+    assert_has(&one("qual_prim", body), "qual_prim.lt", "unknown");
+}
+
+#[test]
+fn text_namespaces_accept_ascii_utf16_utf32_receivers_and_reserve_packages() {
+    let body = r#"
+export a :: (s: Ascii) -> U64 { ascii.len(s) }
+export b :: (s: Utf16) -> U64 { utf16.len(s) }
+export c :: (s: Utf32) -> U64 { utf32.len(s) }
+"#;
+    assert_ok(&one("text_namespaces", body), "text_namespaces.lt");
+    assert_has(
+        &[("p.lt", pkg("ascii", "export f :: () -> U64 { 0 }"))],
+        "p.lt",
+        "reserved for the standard library namespace",
+    );
+}
+
+#[test]
+fn builtin_type_names_and_generics_are_reserved() {
+    let struct_name = one("reserved_builtin", "export I64 :: struct { x: U8 }");
+    assert_has(
+        &struct_name,
+        "reserved_builtin.lt",
+        "reserved built-in type name",
+    );
+    let generic_name = one("reserved_generic", "export Box<Bool> :: struct { x: Bool }");
+    assert_has(
+        &generic_name,
+        "reserved_generic.lt",
+        "reserved built-in type name",
+    );
+}
+
+#[test]
+fn return_only_generic_is_reported_without_partial_use_guard() {
+    let body = "export make<A, B> :: (a: A) -> B { a }";
+    assert_has(
+        &one("generic_ret", body),
+        "generic_ret.lt",
+        "appears only in the return type",
+    );
+}

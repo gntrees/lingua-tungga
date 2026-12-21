@@ -377,6 +377,13 @@ This release rolls up all changes since `0.15.0`, including the unpublished `0.1
 - **IR lowering regressions (2026-12 audit).** Prelude references inside match
   guards and builtin result types are detected; generic receiver calls infer
   their type arguments from the concrete receiver type.
+- **HIR checker ordering and declaration validation (2026-12 audit).** Local
+  variables and lambdas now shadow package functions and stdlib namespace names
+  in call position; fixed-scale `Decimal` multiplication keeps a literal's own
+  scale; decimal rounding requires matching operand widths and contextualizes
+  literal operands; `Set`/`Map` key comparability is checked after declarations
+  resolve; qualified primitive types, reserved builtin names, text namespaces,
+  and return-only generic parameters are validated correctly.
 - **Enum `to_string` overrides now win for Display.** A receiver `to_string`
   declared for an enum is honored by `display.to_string`, `${…}` interpolation,
   and derived display in all five targets.
