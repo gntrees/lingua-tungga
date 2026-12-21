@@ -102,16 +102,38 @@ fn manifest_rejects_ambiguous_sources() {
 fn lockfile_round_trips() {
     let dir = temp_project("lock");
     let path = dir.join("lt.lock");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let id = format!("git+https://example.test/a#{commit}");
     let mut lock = Lockfile::default();
-    lock.roots
-        .insert("a".to_string(), "git+https://example.test/a".to_string());
-    lock.save(&path).unwrap();
-    let reloaded = Lockfile::load(&path).unwrap();
-    assert_eq!(
-        reloaded.roots.get("a").unwrap(),
-        "git+https://example.test/a"
+    lock.roots.insert("a".to_string(), id.clone());
+    lock.packages.insert(
+        id.clone(),
+        lt_pkg::LockPackage {
+            id: id.clone(),
+            source: "git+https://example.test/a".to_string(),
+            kind: "git".to_string(),
+            url: Some("https://example.test/a".to_string()),
+            registry: None,
+            version: Some("v1.0.0".to_string()),
+            commit: Some(commit.to_string()),
+            checksum: None,
+            root: ".".to_string(),
+            yanked: false,
+            attestation: None,
+            log_checkpoint: None,
+            files: Vec::new(),
+            dependencies: Vec::new(),
+        },
     );
-    assert_eq!(reloaded.version, 1);
+    lock.save(&path).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(text.contains("version = 2"), "{text}");
+    assert!(text.contains("[[root]]"), "{text}");
+    assert!(text.contains("[[package]]"), "{text}");
+    let reloaded = Lockfile::load(&path).unwrap();
+    assert_eq!(reloaded.roots.get("a").unwrap(), &id);
+    assert_eq!(reloaded.version, 2);
+    assert_eq!(reloaded.packages.get(&id).unwrap().kind, "git");
 }
 
 #[test]
@@ -187,11 +209,12 @@ fn git_dependency_pins_and_verifies() {
     update.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let (source, package) = lock
+    let package = lock
         .packages
-        .iter()
-        .find(|(source, _)| source.starts_with("git+"))
+        .values()
+        .find(|package| package.source.starts_with("git+"))
         .expect("git package");
+    let source = &package.source;
     assert_eq!(package.version.as_deref(), Some("v1.0.0"));
     let commit = package.commit.clone().expect("commit");
 
@@ -717,7 +740,8 @@ fn git_init(repo: &Path) {
 fn package_for<'a>(lock: &'a Lockfile, url: &str) -> &'a lt_pkg::LockPackage {
     let source = format!("git+{url}");
     lock.packages
-        .get(&source)
+        .values()
+        .find(|package| package.source == source)
         .unwrap_or_else(|| panic!("no lock entry for {source}: {:?}", lock.packages.keys()))
 }
 
@@ -935,8 +959,7 @@ fn update_key_rewalks_roots_sharing_an_updated_dependency() {
     let b_package = lock.packages.get(b_source).unwrap();
     let edge = b_package.dependencies.first().unwrap();
     assert_eq!(
-        edge.commit.as_deref(),
-        common_package.commit.as_deref(),
+        edge.id, common_package.id,
         "shared root must be re-walked after the shared dependency moved"
     );
 
@@ -1170,10 +1193,11 @@ fn a_lock_commit_must_be_a_full_hash() {
     );
     let lock_path = root.join("lt.lock");
     for commit in ["/tmp/evil", "../../evil"] {
+        let id = format!("git+example.test/repo#{commit}");
         write(
             &lock_path,
             &format!(
-                "version = 1\n\n[[root]]\nkey = \"util\"\nsource = \"git+example.test/repo\"\n\n[[package]]\nsource = \"git+example.test/repo\"\nversion = \"v1.0.0\"\ncommit = \"{commit}\"\nfiles = []\n"
+                "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{id}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+example.test/repo\"\nkind = \"git\"\nversion = \"v1.0.0\"\ncommit = \"{commit}\"\nroot = \".\"\nfiles = []\n"
             ),
         );
         let error = Lockfile::load(&lock_path).unwrap_err();
@@ -1207,11 +1231,12 @@ fn failed_vendor_does_not_poison_the_target() {
     manager.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let (source, package) = lock
+    let package = lock
         .packages
-        .iter()
-        .find(|(source, _)| source.starts_with("git+"))
+        .values()
+        .find(|package| package.source.starts_with("git+"))
         .unwrap();
+    let source = &package.source;
     let commit = package.commit.clone().unwrap();
     let checkout = cache
         .join("checkouts")
@@ -1270,11 +1295,12 @@ fn symlinks_do_not_pull_outside_content_into_the_lock() {
     manager.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let (source, package) = lock
+    let package = lock
         .packages
-        .iter()
-        .find(|(source, _)| source.starts_with("git+"))
+        .values()
+        .find(|package| package.source.starts_with("git+"))
         .unwrap();
+    let source = &package.source;
     let paths: Vec<&str> = package
         .files
         .iter()
@@ -1381,11 +1407,12 @@ fn http_sources_keep_git_suffix_and_drop_credentials() {
     manager.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
-    let (source, package) = lock
+    let package = lock
         .packages
-        .iter()
-        .find(|(source, _)| source.starts_with("git+"))
+        .values()
+        .find(|package| package.source.starts_with("git+"))
         .unwrap();
+    let source = &package.source;
     assert!(source.ends_with("/repo"), "{source}");
     assert!(!source.contains("secret"), "{source}");
     assert!(!source.contains("user"), "{source}");
@@ -1399,16 +1426,20 @@ fn http_sources_keep_git_suffix_and_drop_credentials() {
 }
 
 #[test]
-fn a_lock_with_duplicate_package_sources_is_rejected() {
+fn a_lock_with_duplicate_package_ids_is_rejected() {
     let dir = temp_project("lock-duplicate");
     let path = dir.join("lt.lock");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let id = format!("git+https://example.test/a#{commit}");
     write(
         &path,
-        "version = 1\n\n[[package]]\nsource = \"git+https://example.test/a\"\ncommit = \"0123456789abcdef0123456789abcdef01234567\"\n\n[[package]]\nsource = \"git+https://example.test/a\"\ncommit = \"89abcdef0123456789abcdef0123456789abcdef\"\n",
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n\n[[package]]\nid = \"{id}\"\nsource = \"git+https://example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\n"
+        ),
     );
     let error = Lockfile::load(&path).unwrap_err();
     assert!(error.contains("duplicate"), "{error}");
-    assert!(error.contains("git+https://example.test/a"), "{error}");
+    assert!(error.contains(&id), "{error}");
 }
 
 #[test]
@@ -1448,4 +1479,413 @@ fn an_empty_version_requirement_is_rejected() {
         let error = Manifest::parse(text).unwrap_err();
         assert!(error.contains("version"), "{text}: {error}");
     }
+}
+
+#[test]
+fn manifest_validates_registry_specs_and_saves_them() {
+    let manifest =
+        Manifest::parse("[dependencies]\nmoney = { registry = \"main\", version = \"^1.2\" }\n")
+            .unwrap();
+    let spec = manifest.dependencies.get("money").unwrap();
+    assert_eq!(spec.registry.as_deref(), Some("main"));
+    assert_eq!(spec.version.as_deref(), Some("^1.2"));
+
+    let missing_version =
+        Manifest::parse("[dependencies]\nmoney = { registry = \"main\" }\n").unwrap_err();
+    assert!(
+        missing_version.contains("needs `version`"),
+        "{missing_version}"
+    );
+    let bad_name =
+        Manifest::parse("[dependencies]\nx = { registry = \"Main!\", version = \"^1\" }\n")
+            .unwrap_err();
+    assert!(bad_name.contains("invalid registry name"), "{bad_name}");
+    let bad_root = Manifest::parse(
+        "[dependencies]\nx = { registry = \"main\", version = \"^1\", root = \"sub\" }\n",
+    )
+    .unwrap_err();
+    assert!(bad_root.contains("`root` must be `.`"), "{bad_root}");
+    let both = Manifest::parse(
+        "[dependencies]\nx = { registry = \"main\", git = \"https://example.test/a\", version = \"^1\" }\n",
+    )
+    .unwrap_err();
+    assert!(both.contains("both"), "{both}");
+    let bad_range = Manifest::parse(
+        "[dependencies]\nx = { git = \"https://example.test/a\", version = \">=nope\" }\n",
+    )
+    .unwrap_err();
+    assert!(
+        bad_range.contains("invalid version requirement"),
+        "{bad_range}"
+    );
+
+    let dir = temp_project("registry-save");
+    let path = dir.join("lt.toml");
+    manifest.save(&path).unwrap();
+    let reloaded = Manifest::load(&path).unwrap();
+    assert_eq!(
+        reloaded
+            .dependencies
+            .get("money")
+            .unwrap()
+            .registry
+            .as_deref(),
+        Some("main")
+    );
+}
+
+#[test]
+fn workspace_merges_members_and_shares_the_root_lock() {
+    let root = temp_project("workspace");
+    let app = root.join("app");
+    let lib = root.join("lib");
+    let rootdep = root.join("rootdep");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\", \"lib\"]\n\n[dependencies]\nrootdep = { path = \"rootdep\" }\n",
+    );
+    write(
+        &app.join("lt.toml"),
+        "[dependencies]\nlib = { path = \"../lib\" }\n",
+    );
+    write(&app.join("app.lt"), "app :: package {}\n");
+    write(&lib.join("lt.toml"), "[dependencies]\n");
+    write(&lib.join("lib.lt"), "lib :: package {}\n");
+    write(&rootdep.join("lt.toml"), "[dependencies]\n");
+    write(&rootdep.join("rootdep.lt"), "rootdep :: package {}\n");
+
+    let cache = root.join("cache");
+    let mut update = open_manager(&app, Mode::Update, &cache);
+    assert_eq!(update.root, root);
+    assert_eq!(update.lock_path, root.join("lt.lock"));
+    update.update_all().unwrap();
+    update.save().unwrap();
+    assert!(root.join("lt.lock").is_file());
+    assert!(
+        !app.join("lt.lock").exists(),
+        "member lock must not be written"
+    );
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert!(lock.roots.contains_key("rootdep"));
+    assert!(lock.roots.contains_key("lib"));
+
+    let mut locked = open_manager(&app, Mode::Locked, &cache);
+    assert_eq!(locked.root, root);
+    let resolved = locked.resolve(&app, "lib").unwrap();
+    assert_eq!(resolved.root, lib);
+    assert!(locked
+        .resolve(&root, "rootdep")
+        .unwrap()
+        .root
+        .ends_with("rootdep"));
+}
+
+#[test]
+fn workspace_member_conflict_names_both_manifests_and_same_spec_merges() {
+    let root = temp_project("workspace-conflict");
+    let app = root.join("app");
+    let lib = root.join("lib");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\", \"lib\"]\n",
+    );
+    write(
+        &app.join("lt.toml"),
+        "[dependencies]\nshared = { git = \"https://example.test/shared\", version = \"^1\" }\n",
+    );
+    write(
+        &lib.join("lt.toml"),
+        "[dependencies]\nshared = { git = \"https://example.test/shared\", version = \"^1\" }\n",
+    );
+    let manager = Manager::new(&root, Mode::Update);
+    assert!(manager.load_error.is_none(), "{:?}", manager.load_error);
+    assert!(manager.manifest.dependencies.contains_key("shared"));
+
+    write(
+        &lib.join("lt.toml"),
+        "[dependencies]\nshared = { git = \"https://example.test/shared\", version = \"^2\" }\n",
+    );
+    let manager = Manager::new(&root, Mode::Locked);
+    let error = manager.load_error.expect("conflict");
+    assert!(error.contains("app/lt.toml"), "{error}");
+    assert!(error.contains("lib/lt.toml"), "{error}");
+    assert!(error.contains("shared"), "{error}");
+}
+
+#[test]
+fn workspace_members_must_be_safe_and_present() {
+    for text in [
+        "[workspace]\nmembers = [\"/absolute\"]\n",
+        "[workspace]\nmembers = [\"../outside\"]\n",
+        "[workspace]\nmembers = [\"a\", \"a\"]\n",
+        "[workspace]\nmembers = [\".\"]\n",
+    ] {
+        assert!(Manifest::parse(text).is_err(), "{text}");
+    }
+    let root = temp_project("workspace-missing");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"missing\"]\n",
+    );
+    let error = Manifest::load(&root.join("lt.toml")).unwrap_err();
+    assert!(error.contains("missing"), "{error}");
+    assert!(error.contains("lt.toml"), "{error}");
+}
+
+#[test]
+fn update_key_pins_unrelated_dependencies() {
+    let root = temp_project("update-key-pin");
+    let common = temp_project("update-key-pin-common");
+    write(&common.join("lt.toml"), "[dependencies]\n");
+    write(&common.join("common.lt"), "common :: package {}\n");
+    git_init(&common);
+    git_commit(&common, "v1");
+    git_tag(&common, "v1.0.0");
+
+    let other = temp_project("update-key-pin-other");
+    write(&other.join("lt.toml"), "[dependencies]\n");
+    write(&other.join("other.lt"), "other :: package {}\n");
+    git_init(&other);
+    git_commit(&other, "v1");
+    git_tag(&other, "v1.0.0");
+
+    let a = root.join("a");
+    let b = root.join("b");
+    write(
+        &a.join("lt.toml"),
+        &format!(
+            "[dependencies]\ncommon = {{ git = \"{}\", version = \"^1.0\" }}\n",
+            file_url(&common)
+        ),
+    );
+    write(&a.join("a.lt"), "a :: package {}\n");
+    write(
+        &b.join("lt.toml"),
+        &format!(
+            "[dependencies]\nother = {{ git = \"{}\", version = \"^1.0\" }}\n",
+            file_url(&other)
+        ),
+    );
+    write(&b.join("b.lt"), "b :: package {}\n");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    let cache = root.join("cache");
+    let mut first = open_manager(&root, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+
+    write(&common.join("common.lt"), "common :: package {  }\n");
+    git_commit(&common, "v2");
+    git_tag(&common, "v2.0.0");
+    write(&other.join("other.lt"), "other :: package {  }\n");
+    git_commit(&other, "v2");
+    git_tag(&other, "v2.0.0");
+
+    write(
+        &a.join("lt.toml"),
+        &format!(
+            "[dependencies]\ncommon = {{ git = \"{}\", version = \"^2.0\" }}\n",
+            file_url(&common)
+        ),
+    );
+
+    let mut second = open_manager(&root, Mode::Update, &cache);
+    second.update_key("a").unwrap();
+    second.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let common_package = package_for(&lock, &file_url(&common));
+    let other_package = package_for(&lock, &file_url(&other));
+    assert_eq!(common_package.version.as_deref(), Some("v2.0.0"));
+    assert_eq!(other_package.version.as_deref(), Some("v1.0.0"));
+}
+
+#[test]
+fn resolver_backtracks_when_highest_candidate_conflicts() {
+    let root = temp_project("diamond-backtrack");
+    let d = temp_project("diamond-backtrack-d");
+    write(&d.join("lt.toml"), "[dependencies]\n");
+    write(&d.join("d.lt"), "d :: package {}\n");
+    git_init(&d);
+    git_commit(&d, "v1");
+    git_tag(&d, "v1.0.0");
+    write(&d.join("d.lt"), "d :: package {  }\n");
+    git_commit(&d, "v2");
+    git_tag(&d, "v2.0.0");
+    let d_url = file_url(&d);
+
+    let a = temp_project("diamond-backtrack-a");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "a :: package {}\n");
+    git_init(&a);
+    git_commit(&a, "v1");
+    git_tag(&a, "v1.0.0");
+    write(
+        &a.join("lt.toml"),
+        &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"^2.0\" }}\n"),
+    );
+    write(&a.join("a.lt"), "a :: package {  }\n");
+    git_commit(&a, "v2");
+    git_tag(&a, "v2.0.0");
+    let a_url = file_url(&a);
+
+    let b = root.join("b");
+    write(
+        &b.join("lt.toml"),
+        &format!("[dependencies]\nd = {{ git = \"{d_url}\", version = \"^1.0\" }}\n"),
+    );
+    write(&b.join("b.lt"), "b :: package {}\n");
+    write(
+        &root.join("lt.toml"),
+        &format!(
+            "[dependencies]\na = {{ git = \"{a_url}\", version = \"*\" }}\nb = {{ path = \"b\" }}\n"
+        ),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    assert_eq!(
+        package_for(&lock, &a_url).version.as_deref(),
+        Some("v1.0.0"),
+        "resolver must backtrack from a v2 to a v1"
+    );
+    assert_eq!(
+        package_for(&lock, &d_url).version.as_deref(),
+        Some("v1.0.0")
+    );
+}
+
+#[test]
+fn range_operators_and_prerelease_opt_in_resolve_tags() {
+    let repo = temp_project("ranges-v2");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    for tag in ["v1.0.0", "v1.2.0", "v1.9.5", "v2.0.0-beta.1", "v2.0.0"] {
+        git_tag(&repo, tag);
+    }
+    let url = file_url(&repo);
+    let root = temp_project("ranges-v2-app");
+    let cache = root.join("cache");
+    for (requirement, expected) in [
+        (">=1.0.0, <2.0.0", "v1.9.5"),
+        ("!=1.9.5, >=1.0.0, <2.0.0", "v1.2.0"),
+        ("^1.0", "v1.9.5"),
+        (">=2.0.0-beta.1, <2.0.0", "v2.0.0-beta.1"),
+        (">=2.0.0-beta.1", "v2.0.0"),
+    ] {
+        write(
+            &root.join("lt.toml"),
+            &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"{requirement}\" }}\n"),
+        );
+        let mut manager = open_manager(&root, Mode::Update, &cache);
+        manager
+            .update_all()
+            .unwrap_or_else(|error| panic!("`{requirement}` failed: {error}"));
+        manager.save().unwrap();
+        let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+        let package = package_for(&lock, &url);
+        assert_eq!(
+            package.version.as_deref(),
+            Some(expected),
+            "`{requirement}` picked the wrong tag"
+        );
+    }
+}
+
+#[test]
+fn lock_v2_validation_rejects_unsafe_and_dangling_entries() {
+    let dir = temp_project("lock-validation");
+    let path = dir.join("lt.lock");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let git_id = format!("git+example.test/a#{commit}");
+    let registry_source = "registry+https://example.test/index#money";
+    let registry_id = format!("{registry_source}@1.0.0");
+    let header = format!(
+        "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+    );
+    // Unsafe package root.
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \"../outside\"\n"
+        ),
+    );
+    assert!(Lockfile::load(&path).unwrap_err().contains("unsafe root"));
+
+    // Unsafe file path.
+    write(
+        &path,
+        &format!(
+            "{header}\n[[package.files]]\npath = \"../escape.lt\"\nsha256 = \"{}\"\n",
+            "a".repeat(64)
+        ),
+    );
+    assert!(Lockfile::load(&path)
+        .unwrap_err()
+        .contains("unsafe file path"));
+
+    // Dangling edge id.
+    write(
+        &path,
+        &format!(
+            "{header}\n[[package.dependencies]]\nkey = \"bar\"\nid = \"{registry_id}\"\nrequirement = \"^1\"\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "b".repeat(64)
+        ),
+    );
+    assert!(Lockfile::load(&path).is_ok());
+
+    // Invalid registry checksum shape.
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"not-a-checksum\"\nroot = \".\"\n"
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("invalid checksum"), "{error}");
+
+    // Dangling root id.
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[root]]\nkey = \"util\"\nid = \"{git_id}\"\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "c".repeat(64)
+        ),
+    );
+    assert!(Lockfile::load(&path).unwrap_err().contains("missing id"));
+}
+
+#[test]
+fn publish_requires_package_and_rejects_path_and_git_dependencies() {
+    let root = temp_project("publish-reject");
+    write(&root.join("lt.toml"), "[dependencies]\n");
+    let mut manager = open_manager(&root, Mode::Update, &root.join("cache"));
+    let error = manager.publish(None, None, false).unwrap_err();
+    assert!(error.contains("[package]"), "{error}");
+
+    let path_root = temp_project("publish-path");
+    write(
+        &path_root.join("lt.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\n[dependencies]\ndep = { path = \"dep\" }\n",
+    );
+    let mut manager = open_manager(&path_root, Mode::Update, &path_root.join("cache"));
+    let error = manager.publish(None, None, false).unwrap_err();
+    assert!(error.contains("path dependencies"), "{error}");
+
+    let git_root = temp_project("publish-git");
+    write(
+        &git_root.join("lt.toml"),
+        "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\n[dependencies]\ndep = { git = \"https://example.test/dep\", version = \"^1\" }\n",
+    );
+    let mut manager = open_manager(&git_root, Mode::Update, &git_root.join("cache"));
+    let error = manager.publish(None, None, false).unwrap_err();
+    assert!(error.contains("git dependencies"), "{error}");
 }
