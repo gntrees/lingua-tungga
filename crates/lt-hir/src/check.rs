@@ -1451,6 +1451,7 @@ fn resolve_fn(
 }
 
 /// Resolve a syntactic type annotation against the module's scope.
+#[allow(clippy::too_many_arguments)]
 fn resolve_type(
     program: &Program,
     module_id: ModuleId,

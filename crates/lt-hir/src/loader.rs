@@ -248,7 +248,7 @@ pub fn load_with_dependencies(
                         )
                     }
                 };
-                if absolute(&entries_root).starts_with(&absolute(&manifest_root)) {
+                if absolute(&entries_root).starts_with(absolute(&manifest_root)) {
                     manifest_root
                 } else {
                     entries_root

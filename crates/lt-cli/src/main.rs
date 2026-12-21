@@ -716,10 +716,10 @@ fn cmd_test(args: &[String]) -> i32 {
             .iter()
             .filter(|(path, _)| {
                 path.extension().and_then(|ext| ext.to_str()) == Some("c")
-                    && !path
+                    && path
                         .components()
                         .next()
-                        .is_some_and(|component| component.as_os_str() == "usage")
+                        .is_none_or(|component| component.as_os_str() != "usage")
             })
             .map(|(path, _)| out_dir.join(path))
             .collect();
