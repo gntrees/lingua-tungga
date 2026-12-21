@@ -821,55 +821,11 @@ fn definition(
     text: &str,
     offset: usize,
 ) -> Option<(String, u32, u32)> {
-    if let Some(module_id) = module_at(&output.program, path, offset) {
-        if let Some((decl_module, decl)) = output.refs.at(module_id, offset) {
-            let module = &output.program.modules[decl_module];
-            let (line, character) = lsp_position(&module.source, decl.start);
-            return Some((module.path.display().to_string(), line, character));
-        }
-    }
-    let word = word_at(text, offset)?;
-    let _ = text;
-    for module in &output.program.modules {
-        let mut spans: Vec<(String, lt_syntax::Span)> = Vec::new();
-        spans.extend(
-            module
-                .structs
-                .iter()
-                .map(|decl| (decl.name.clone(), decl.span)),
-        );
-        spans.extend(
-            module
-                .enums
-                .iter()
-                .map(|decl| (decl.name.clone(), decl.span)),
-        );
-        spans.extend(
-            module
-                .handles
-                .iter()
-                .map(|decl| (decl.name.clone(), decl.span)),
-        );
-        spans.extend(
-            module
-                .functions
-                .iter()
-                .map(|decl| (decl.name.clone(), decl.span)),
-        );
-        spans.extend(
-            module
-                .bindings
-                .iter()
-                .map(|decl| (decl.name.clone(), decl.span)),
-        );
-        for (name, span) in spans {
-            if name == word {
-                let (line, character) = lsp_position(&module.source, span.start);
-                return Some((module.path.display().to_string(), line, character));
-            }
-        }
-    }
-    None
+    let (decl_module, decl) = declaration_at(output, path, text, offset)?;
+    let module = &output.program.modules[decl_module];
+    let name_span = declaration_name_span(output, decl_module, decl);
+    let (line, character) = lsp_position(&module.source, name_span.start);
+    Some((module.path.display().to_string(), line, character))
 }
 
 fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Vec<Value> {
@@ -879,7 +835,16 @@ fn highlights(output: &CheckOutput, path: &str, text: &str, offset: usize) -> Ve
         return Vec::new();
     };
     let module = &output.program.modules[module_id];
-    let mut spans = match output.refs.at(module_id, offset) {
+    let declaration = output.refs.at(module_id, offset).or_else(|| {
+        let (word, span) = word_span_at(&module.source, offset)?;
+        let found = fallback_declaration(&output.program, module_id, &module.source, span, &word)?;
+        if found.0 != module_id {
+            return None;
+        }
+        let name_span = declaration_name_span(output, found.0, found.1);
+        (name_span.start <= span.start && span.end <= name_span.end).then_some(found)
+    });
+    let mut spans = match declaration {
         Some((decl_module, decl)) => {
             let name_span = declaration_name_span(output, decl_module, decl);
             output
@@ -1013,20 +978,137 @@ fn declaration_at(
     if let Some(found) = output.refs.at(module_id, offset) {
         return Some(found);
     }
-    let word = word_at(text, offset)?;
-    for (index, module) in output.program.modules.iter().enumerate() {
-        for (name, span) in module
-            .structs
-            .iter()
-            .map(|d| (&d.name, d.span))
-            .chain(module.enums.iter().map(|d| (&d.name, d.span)))
-            .chain(module.handles.iter().map(|d| (&d.name, d.span)))
-            .chain(module.functions.iter().map(|d| (&d.name, d.span)))
-            .chain(module.bindings.iter().map(|d| (&d.name, d.span)))
-        {
-            if *name == word {
-                return Some((index, span));
+    let (word, span) = word_span_at(text, offset)?;
+    fallback_declaration(&output.program, module_id, text, span, &word)
+}
+
+fn local_declaration(module: &lt_hir::Module, word: &str) -> Option<Span> {
+    module
+        .structs
+        .iter()
+        .map(|d| (&d.name, d.span))
+        .chain(module.enums.iter().map(|d| (&d.name, d.span)))
+        .chain(module.handles.iter().map(|d| (&d.name, d.span)))
+        .chain(module.functions.iter().map(|d| (&d.name, d.span)))
+        .chain(module.bindings.iter().map(|d| (&d.name, d.span)))
+        .find(|(name, _)| *name == word)
+        .map(|(_, span)| span)
+}
+
+/// An exported declaration reachable from `module_id`, following re-exports.
+fn public_declaration(
+    program: &lt_hir::Program,
+    module_id: usize,
+    word: &str,
+    seen: &mut HashSet<usize>,
+) -> Option<(usize, Span)> {
+    if !seen.insert(module_id) {
+        return None;
+    }
+    let module = &program.modules[module_id];
+    let found = module
+        .structs
+        .iter()
+        .filter(|d| d.is_export)
+        .map(|d| (&d.name, d.span))
+        .chain(
+            module
+                .enums
+                .iter()
+                .filter(|d| d.is_export)
+                .map(|d| (&d.name, d.span)),
+        )
+        .chain(
+            module
+                .handles
+                .iter()
+                .filter(|d| d.is_export)
+                .map(|d| (&d.name, d.span)),
+        )
+        .chain(
+            module
+                .functions
+                .iter()
+                .filter(|d| d.is_export)
+                .map(|d| (&d.name, d.span)),
+        )
+        .chain(
+            module
+                .bindings
+                .iter()
+                .filter(|d| d.is_export)
+                .map(|d| (&d.name, d.span)),
+        )
+        .find(|(name, _)| *name == word)
+        .map(|(_, span)| span);
+    if let Some(span) = found {
+        return Some((module_id, span));
+    }
+    for import in &module.imports {
+        if !import.is_export {
+            continue;
+        }
+        for item in &import.items {
+            if item.binding == word {
+                if let Some(found) = public_declaration(program, import.module, &item.name, seen) {
+                    return Some(found);
+                }
             }
+        }
+    }
+    None
+}
+
+/// Cursor qualifier immediately before `.word`, if any.
+fn qualifier_before(text: &str, word_start: usize) -> Option<(usize, usize)> {
+    let before = text.get(..word_start)?.trim_end();
+    let without_dot = before.strip_suffix('.')?.trim_end();
+    let start = without_dot
+        .rfind(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+        .map(|index| index + 1)
+        .unwrap_or(0);
+    (start < without_dot.len()).then_some((start, without_dot.len()))
+}
+
+fn fallback_declaration(
+    program: &lt_hir::Program,
+    module_id: usize,
+    text: &str,
+    word_span: Span,
+    word: &str,
+) -> Option<(usize, Span)> {
+    let module = &program.modules[module_id];
+    if let Some(span) = local_declaration(module, word) {
+        return Some((module_id, span));
+    }
+    if let Some((start, end)) = qualifier_before(text, word_span.start) {
+        let qualifier = &text[start..end];
+        if let Some(import) = module
+            .imports
+            .iter()
+            .find(|import| import.binding == qualifier)
+        {
+            if let Some(found) =
+                public_declaration(program, import.module, word, &mut HashSet::new())
+            {
+                return Some(found);
+            }
+        }
+    }
+    for import in &module.imports {
+        for item in &import.items {
+            if item.binding == word {
+                if let Some(found) =
+                    public_declaration(program, import.module, &item.name, &mut HashSet::new())
+                {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    if let Some(prelude) = program.prelude() {
+        if let Some(found) = public_declaration(program, prelude, word, &mut HashSet::new()) {
+            return Some(found);
         }
     }
     None

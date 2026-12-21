@@ -237,7 +237,18 @@ pub fn load_with_dependencies(
                 // v4 resolves packages by name, so the index must cover the
                 // common root of every entry, not just the first entry's dir.
                 let entries_root = common_root(entries);
-                if entries_root.starts_with(&manifest_root) {
+                let absolute = |path: &Path| {
+                    if path.is_absolute() {
+                        normalize(path.to_path_buf())
+                    } else {
+                        normalize(
+                            std::env::current_dir()
+                                .unwrap_or_else(|_| PathBuf::from("."))
+                                .join(path),
+                        )
+                    }
+                };
+                if absolute(&entries_root).starts_with(&absolute(&manifest_root)) {
                     manifest_root
                 } else {
                     entries_root

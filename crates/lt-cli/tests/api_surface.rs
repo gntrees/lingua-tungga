@@ -1071,3 +1071,44 @@ fn api_manifest_maps_fixed_width_integer_types() {
         assert_eq!(conv["ret"], ret, "{target}: {value}");
     }
 }
+
+#[test]
+fn api_manifest_qualifies_cross_package_named_types() {
+    let dir = temp_dir("cross-package-manifest");
+    let dep = dir.join("alpha");
+    std::fs::create_dir_all(&dep).unwrap();
+    std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dep.join("alpha.lt"),
+        "alpha :: package {\n  export api Point :: struct {\n    x: I64\n  }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[dependencies]\nalpha = { path = \"alpha\" }\n",
+    )
+    .unwrap();
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        "app :: package {\n  alpha { Point } :: import from \"alpha\"\n\n  export api wrap :: (p: Point) -> Point { p }\n}\n",
+    )
+    .unwrap();
+
+    for (target, expected) in [("go", "m1.Point"), ("rs", "alpha::Point")] {
+        let output = Command::new(bin())
+            .args(["api", "--target", target])
+            .arg(&entry)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{target}: {output:?}");
+        let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        let items = value["packages"][0]["items"].as_array().unwrap();
+        let wrap = items
+            .iter()
+            .find(|item| item["name"].as_str().unwrap().ends_with("wrap") || item["name"] == "Wrap")
+            .unwrap();
+        assert_eq!(wrap["params"][0]["type"], expected, "{target}: {value}");
+        assert_eq!(wrap["ret"], expected, "{target}: {value}");
+    }
+}
