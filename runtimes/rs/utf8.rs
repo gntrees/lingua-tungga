@@ -476,3 +476,20 @@ impl LtBoundary for Utf16 {
 impl LtBoundary for Utf32 {
     fn lt_boundary(self) -> Self { self }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trim_indent_handles_unicode_whitespace_safely() {
+        assert_eq!(
+            utf8_trim_indent(&Utf8("  a\n\u{3000}\n  b".to_string())).0,
+            "a\n\nb"
+        );
+        assert_eq!(
+            utf8_trim_indent(&Utf8("\u{3000}a\n\u{3000}b".to_string())).0,
+            "a\nb"
+        );
+    }
+}

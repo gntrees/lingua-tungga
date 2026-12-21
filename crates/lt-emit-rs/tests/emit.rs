@@ -96,7 +96,7 @@ keywords :: package {
 }
 
 #[test]
-fn specialized_generic_display_override_is_rejected() {
+fn specialized_generic_display_override_dispatches_at_the_concrete_type() {
     let src = r#"
 p :: package {
   E<T> :: enum {
@@ -105,19 +105,16 @@ p :: package {
   }
 
   export to_string :: (e: E<I64>) -> Utf8 { "one" }
+
+  export label :: (e: E<I64>) -> Utf8 { `${e}` }
+  export generic<T> :: (e: E<T>) -> Utf8 { `${e}` }
 }
 "#;
-    let mut loader = MapLoader::new();
-    loader.add("p.lt", src);
-    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    let files = emit(&[("p.lt", src)], "p.lt");
+    let generated = find(&files, "src/lib.rs");
     assert!(
-        !checked.is_ok(),
-        "specialized display override must be rejected"
-    );
-    let text = format!("{:#?}", checked.diagnostics);
-    assert!(
-        text.contains("`to_string` override for generic type `E`"),
-        "{text}"
+        generated.contains("to_string((e.clone()).clone()).0"),
+        "{generated}"
     );
 }
 

@@ -2751,7 +2751,39 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn specialized_display_override(&self, ty: &Ty) -> Option<ModuleId> {
+        let Ty::Named(name, args) = ty else {
+            return None;
+        };
+        let module = self
+            .program
+            .modules
+            .iter()
+            .find(|module| module.id == name.module)?;
+        module
+            .functions
+            .iter()
+            .any(|function| {
+                if function.name != "to_string"
+                    || !function.is_receiver
+                    || function.params.len() != 1
+                    || !function.generics.is_empty()
+                {
+                    return false;
+                }
+                matches!(
+                    &function.params[0].ty,
+                    Ty::Named(owner, param_args) if owner == name && param_args == args
+                )
+            })
+            .then_some(module.id)
+    }
+
     fn display_code(&mut self, ty: &Ty, code: &str) -> String {
+        if let Some(module) = self.specialized_display_override(ty) {
+            let target = self.fn_target(module, "to_string");
+            return format!("{target}(({code}).clone()).0");
+        }
         self.require_ty_bound(ty, "crate::lt::LtDisp");
         match ty {
             Ty::Bytes
