@@ -1,5 +1,5 @@
 use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -1025,13 +1025,23 @@ impl StaticHttpServer {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // Accepted sockets can inherit the listener's non-blocking
+                        // mode on Windows; force blocking I/O and bound each
+                        // connection so a stalled client cannot hang a handler.
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                        let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
                         let root = root.clone();
                         std::thread::spawn(move || serve_static(stream, &root));
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(2));
                     }
-                    Err(_) => break,
+                    Err(_) => {
+                        // A pending connection can abort before accept, especially
+                        // on Windows. Keep the listener alive for later requests.
+                        std::thread::sleep(std::time::Duration::from_millis(2));
+                    }
                 }
             }
         });
@@ -1090,6 +1100,42 @@ fn serve_static(mut stream: TcpStream, root: &Path) {
             );
         }
     }
+    let _ = stream.flush();
+    // Graceful FIN avoids the Windows reset/abort race when closing right
+    // after the response bytes are written.
+    let _ = stream.shutdown(Shutdown::Write);
+}
+
+/// Resolve against the local HTTP server, retrying only transient connection
+/// aborts from the test server instead of failing the suite on the first one.
+fn update_all_against_http(root: &Path, cache: &Path) -> Manager {
+    const MAX_ATTEMPTS: usize = 5;
+    for attempt in 1..=MAX_ATTEMPTS {
+        let mut manager = open_manager(root, Mode::Update, cache);
+        match manager.update_all() {
+            Ok(()) => return manager,
+            Err(error) if attempt < MAX_ATTEMPTS && is_transient_http_clone_abort(&error) => {
+                let _ = std::fs::remove_dir_all(cache);
+                std::thread::sleep(std::time::Duration::from_millis(100 * attempt as u64));
+            }
+            Err(error) => panic!("bare `.git` repository rejected: {error}"),
+        }
+    }
+    unreachable!("retry loop returns or panics")
+}
+
+fn is_transient_http_clone_abort(error: &str) -> bool {
+    let error = error.to_ascii_lowercase();
+    [
+        "connection was aborted",
+        "connection reset",
+        "connection was forcibly closed",
+        "recv failure",
+        "send failure",
+        "empty reply from server",
+    ]
+    .iter()
+    .any(|marker| error.contains(marker))
 }
 
 /// A bare repository reachable only at `<base>/repo.git`.
@@ -1331,10 +1377,7 @@ fn http_sources_keep_git_suffix_and_drop_credentials() {
         &format!("[dependencies]\nutil = {{ git = \"{credential_url}\", version = \"*\" }}\n"),
     );
     let cache = root.join("cache");
-    let mut manager = open_manager(&root, Mode::Update, &cache);
-    manager
-        .update_all()
-        .unwrap_or_else(|error| panic!("bare `.git` repository rejected: {error}"));
+    let mut manager = update_all_against_http(&root, &cache);
     manager.save().unwrap();
 
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
