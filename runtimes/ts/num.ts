@@ -15,16 +15,16 @@ const EMPTY_VALUES: readonly [] = Object.freeze([] as []) as readonly [];
 const numErrorDisplay = (value: any): string => `NumError.${value.tag}`;
 const roundingDisplay = (value: any): string => `Rounding.${value.tag}`;
 
-const divisionByZeroMeta: VariantMeta = { order: 0, display: numErrorDisplay };
-const overflowMeta: VariantMeta = { order: 1, display: numErrorDisplay };
-const scaleOverflowMeta: VariantMeta = { order: 2, display: numErrorDisplay };
-const nonTerminatingMeta: VariantMeta = { order: 3, display: numErrorDisplay };
+const divisionByZeroMeta: VariantMeta = { order: 0, brand: "num::NumError", display: numErrorDisplay };
+const overflowMeta: VariantMeta = { order: 1, brand: "num::NumError", display: numErrorDisplay };
+const scaleOverflowMeta: VariantMeta = { order: 2, brand: "num::NumError", display: numErrorDisplay };
+const nonTerminatingMeta: VariantMeta = { order: 3, brand: "num::NumError", display: numErrorDisplay };
 
-const halfEvenMeta: VariantMeta = { order: 0, display: roundingDisplay };
-const halfUpMeta: VariantMeta = { order: 1, display: roundingDisplay };
-const truncMeta: VariantMeta = { order: 2, display: roundingDisplay };
-const floorMeta: VariantMeta = { order: 3, display: roundingDisplay };
-const ceilMeta: VariantMeta = { order: 4, display: roundingDisplay };
+const halfEvenMeta: VariantMeta = { order: 0, brand: "num::Rounding", display: roundingDisplay };
+const halfUpMeta: VariantMeta = { order: 1, brand: "num::Rounding", display: roundingDisplay };
+const truncMeta: VariantMeta = { order: 2, brand: "num::Rounding", display: roundingDisplay };
+const floorMeta: VariantMeta = { order: 3, brand: "num::Rounding", display: roundingDisplay };
+const ceilMeta: VariantMeta = { order: 4, brand: "num::Rounding", display: roundingDisplay };
 
 function nullaryVariant<Tag extends string>(tag: Tag, meta: VariantMeta): NullaryVariant<Tag> {
   const value = {

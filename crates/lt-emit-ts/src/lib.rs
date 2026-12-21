@@ -49,7 +49,7 @@ fn emit_package_with(program: &IrProgram, visibility: ts::Visibility) -> Vec<Emi
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("option");
-    if d.text {
+    if d.text || d.str_ {
         selected.insert("utf8");
         selected.insert("list");
     }

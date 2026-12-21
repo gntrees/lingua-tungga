@@ -2,8 +2,8 @@
 import * as lt from "../_lingua_rt/index";
 
 const _lt_user_Role_variant = {
-  Admin: { order: 0, display: () => "Role.Admin" },
-  Member: { order: 1, display: (value: any) => `Role.Member(${String(value.values[0])})` },
+  Admin: { order: 0, brand: "user::Role", display: () => "Role.Admin" },
+  Member: { order: 1, brand: "user::Role", display: (value: any) => `Role.Member(${String(value.values[0])})` },
 } as const;
 
 export type _lt_user_Role =

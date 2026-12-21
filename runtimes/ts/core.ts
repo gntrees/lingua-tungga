@@ -14,6 +14,7 @@ export interface Displayable {
 // the payload itself stays pure data.
 export type VariantMeta = {
   readonly order: number;
+  readonly brand: string;
   readonly display: (value: any) => string;
 };
 
@@ -206,7 +207,11 @@ export function eq(a: unknown, b: unknown): boolean {
     );
   }
   if ("tag" in left && "tag" in right) {
-    return left.tag === right.tag && eq(left.values, right.values);
+    return (
+      left.__lt_meta === right.__lt_meta &&
+      left.tag === right.tag &&
+      eq(left.values, right.values)
+    );
   }
   return false;
 }
@@ -225,6 +230,13 @@ export function cmp(a: unknown, b: unknown): number {
       rightValue.__lt_meta !== undefined &&
       typeof rightValue.__lt_meta.order === "number"
     ) {
+      if (leftValue.__lt_meta !== rightValue.__lt_meta) {
+        const leftBrand =
+          typeof leftValue.__lt_meta.brand === "string" ? leftValue.__lt_meta.brand : "";
+        const rightBrand =
+          typeof rightValue.__lt_meta.brand === "string" ? rightValue.__lt_meta.brand : "";
+        if (leftBrand !== rightBrand) return strCmp(leftBrand, rightBrand);
+      }
       if (leftValue.__lt_meta.order !== rightValue.__lt_meta.order) {
         return leftValue.__lt_meta.order < rightValue.__lt_meta.order ? -1 : 1;
       }
