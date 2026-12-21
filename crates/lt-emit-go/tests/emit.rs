@@ -1234,3 +1234,203 @@ suite :: package {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn utf16_and_utf32_comparisons_use_the_runtime_helpers() {
+    let src = r#"
+a :: package {
+
+export same16 :: (a: Utf16, b: Utf16) -> Bool {
+  a == b
+}
+
+export less32 :: (a: Utf32, b: Utf32) -> Bool {
+  a < b
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("return lt.Eq(lt.Copy(a), lt.Copy(b))"),
+        "{module}"
+    );
+    assert!(
+        module.contains("return (lt.Cmp(lt.Copy(a), lt.Copy(b)) < 0)"),
+        "{module}"
+    );
+    assert!(!module.contains("return (a == b)"), "{module}");
+    assert!(!module.contains("return (a < b)"), "{module}");
+}
+
+#[test]
+fn a_field_named_string_does_not_collide_with_the_generated_method() {
+    let src = r#"
+a :: package {
+
+S :: struct {
+  string: Utf8
+}
+
+export f :: (s: S) -> Utf8 {
+  s.string
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("String_ lt.Utf8"), "{module}");
+    assert!(!module.contains("String lt.Utf8"), "{module}");
+    assert!(module.contains("func (self S) String() string"), "{module}");
+}
+
+#[test]
+fn generated_import_names_are_escaped_against_user_bindings() {
+    let src = r#"
+a :: package {
+  FMT: I64 :: 1
+  M1: I64 :: 2
+
+export f :: (fmt: I64, m1: I64) -> Utf8 {
+  `x${fmt}${m1}`
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("var fmt_ int64 = int64(1)"), "{module}");
+    assert!(module.contains("var m1_ int64 = int64(2)"), "{module}");
+    assert!(
+        module.contains("func Lt_AF(fmt__ int64, m1__ int64) lt.Utf8"),
+        "{module}"
+    );
+}
+
+#[test]
+fn json_number_only_programs_select_the_option_runtime() {
+    let src = r#"
+a :: package {
+
+export parse :: (text: Utf8) -> Option<JsonNumber> {
+  json.number(text)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    assert!(files
+        .iter()
+        .any(|file| file.path == Path::new("lt/json_number.go")));
+    assert!(files
+        .iter()
+        .any(|file| file.path == Path::new("lt/option.go")));
+}
+
+#[test]
+fn callback_signatures_contribute_runtime_domains() {
+    let src = r#"
+a :: package {
+
+export apply :: (f: (Decimal<2>) -> Dict<I128>) -> I64 {
+  1
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    for path in [
+        "lt/decimal.go",
+        "lt/decimal_fixed.go",
+        "lt/dict.go",
+        "lt/fixed.go",
+        "lt/list.go",
+        "lt/option.go",
+    ] {
+        assert!(
+            files.iter().any(|file| file.path == Path::new(path)),
+            "missing {path}"
+        );
+    }
+}
+
+#[test]
+fn list_u8_display_is_distinct_from_bytes() {
+    let src = r#"
+a :: package {
+
+export S :: struct {
+  raw: Bytes
+  items: List<U8>
+}
+
+export show :: (xs: List<U8>) -> Utf8 {
+  display.to_string(xs)
+}
+
+export show_nested :: (xs: List<List<U8>>) -> Utf8 {
+  display.to_string(xs)
+}
+
+export show_option :: (xs: Option<List<U8>>) -> Utf8 {
+  display.to_string(xs)
+}
+
+export show_struct :: (s: S) -> Utf8 {
+  display.to_string(s)
+}
+
+export E :: enum {
+  Has(List<U8>)
+  Empty
+}
+
+export show_enum :: (e: E) -> Utf8 {
+  display.to_string(e)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(xs), \"lp\")"),
+        "{module}"
+    );
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(xs), \"llp\")"),
+        "{module}"
+    );
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(xs), \"olp\")"),
+        "{module}"
+    );
+    assert!(
+        module.contains("lt.DispDesc(self.Items, \"lp\")"),
+        "{module}"
+    );
+    assert!(module.contains("lt.Disp(self.Raw)"), "{module}");
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(e), \"e2:3:Has1:lp5:Empty0:\")"),
+        "{module}"
+    );
+}
+
+#[test]
+fn utf16_and_utf32_boundary_parameters_are_copied() {
+    let src = r#"
+a :: package {
+
+export api consume :: (u: Utf16, p: Utf32) -> I64 {
+  1
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(module.contains("u = lt.Copy(u)"), "{module}");
+    assert!(module.contains("p = lt.Copy(p)"), "{module}");
+}

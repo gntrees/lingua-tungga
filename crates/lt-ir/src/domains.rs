@@ -111,8 +111,8 @@ fn visit_ty(ty: &Ty, d: &mut Domains) {
             }
         }
         Ty::Generic(_) | Ty::Error | Ty::Var(_) | Ty::Int | Ty::Bool => {}
-        Ty::Unit | Ty::Handle(_) | Ty::FnPtr(_, _) => {}
-        Ty::Fn(params, ret) => {
+        Ty::Unit | Ty::Handle(_) => {}
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
             for param in params {
                 visit_ty(param, d);
             }

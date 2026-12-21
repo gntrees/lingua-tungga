@@ -129,6 +129,16 @@ fn pattern_depth(pattern: &IrPattern) -> usize {
 /// plain function into Go's special `init`.
 const GENERATED: &[&str] = &["init", "lt"];
 
+/// Generated import names: the runtime and `fmt` aliases plus cross-package
+/// module aliases `m<id>`. A user declaration with one of these names would
+/// shadow the import it uses.
+fn is_generated_import_name(name: &str) -> bool {
+    name == "fmt"
+        || name
+            .strip_prefix('m')
+            .is_some_and(|rest| !rest.is_empty() && rest.chars().all(|ch| ch.is_ascii_digit()))
+}
+
 pub fn local_name(name: &str) -> String {
     let mut out = String::new();
     let mut upper = false;
@@ -152,6 +162,7 @@ pub fn local_name(name: &str) -> String {
     if RESERVED.contains(&out.as_str())
         || PREDECLARED.contains(&out.as_str())
         || GENERATED.contains(&out.as_str())
+        || is_generated_import_name(&out)
         || out == "self"
     {
         out.push('_');
@@ -195,6 +206,7 @@ pub fn private_binding_name(name: &str) -> String {
     if RESERVED.contains(&out.as_str())
         || PREDECLARED.contains(&out.as_str())
         || GENERATED.contains(&out.as_str())
+        || is_generated_import_name(&out)
         || out == "self"
     {
         out.push('_');
@@ -207,7 +219,7 @@ pub fn private_binding_name(name: &str) -> String {
 pub fn field_name(name: &str) -> String {
     let out = export_name(name);
     match out.as_str() {
-        "LtEq" | "LtCmp" | "LtDisplay" => format!("{out}_"),
+        "LtEq" | "LtCmp" | "LtDisplay" | "String" => format!("{out}_"),
         _ => out,
     }
 }
@@ -1004,6 +1016,7 @@ impl<'a> Emitter<'a> {
                 seen.remove(name);
                 result
             }
+            Ty::Text(TextType::Utf16) | Ty::Text(TextType::Utf32) => true,
             Ty::Int
             | Ty::Fixed(_)
             | Ty::Decimal
@@ -1011,7 +1024,7 @@ impl<'a> Emitter<'a> {
             | Ty::JsonNumber
             | Ty::Bool
             | Ty::Str
-            | Ty::Text(_)
+            | Ty::Text(TextType::Ascii | TextType::Utf8)
             | Ty::Unit
             | Ty::Handle(_)
             | Ty::Fn(_, _)
@@ -1028,6 +1041,127 @@ impl<'a> Emitter<'a> {
         } else {
             code.to_string()
         }
+    }
+
+    /// Whether a type contains a `List<U8>` whose Go `[]byte` representation
+    /// would otherwise be mistaken for `Bytes` by dynamic display.
+    fn needs_typed_display(&self, ty: &Ty) -> bool {
+        self.needs_typed_display_in(ty, &mut HashSet::new())
+    }
+
+    fn needs_typed_display_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
+        match ty {
+            Ty::List(inner) => {
+                matches!(inner.as_ref(), Ty::Fixed(FixedInt::U8))
+                    || self.needs_typed_display_in(inner, seen)
+            }
+            Ty::Array(inner, _) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+                self.needs_typed_display_in(inner, seen)
+            }
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.needs_typed_display_in(key, seen) || self.needs_typed_display_in(value, seen)
+            }
+            Ty::Named(name, args) => {
+                if !seen.insert(name.clone()) {
+                    return false;
+                }
+                let mut result = false;
+                if let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) {
+                    if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.fields.iter().any(|field| {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.needs_typed_display_in(&field_ty, seen)
+                        });
+                    } else if let Some(decl) = module.enums.iter().find(|e| e.name == name.name) {
+                        let subst: HashMap<String, Ty> = decl
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        result = decl.variants.iter().any(|variant| {
+                            variant.payload.iter().any(|payload| {
+                                let payload_ty = substitute(payload, &subst);
+                                self.needs_typed_display_in(&payload_ty, seen)
+                            })
+                        });
+                    }
+                }
+                seen.remove(name);
+                result
+            }
+            _ => false,
+        }
+    }
+
+    fn disp_descriptor(&self, ty: &Ty) -> String {
+        self.disp_descriptor_in(ty, &mut HashSet::new())
+    }
+
+    fn disp_descriptor_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> String {
+        match ty {
+            Ty::Bytes => "b".to_string(),
+            Ty::List(inner) => format!("l{}", self.disp_descriptor_in(inner, seen)),
+            Ty::Array(inner, dims) => {
+                let mut out = self.disp_descriptor_in(inner, seen);
+                for _ in dims {
+                    out = format!("a{out}");
+                }
+                out
+            }
+            Ty::Set(inner) => format!("s{}", self.disp_descriptor_in(inner, seen)),
+            Ty::Map(key, value) => format!(
+                "m{}{}",
+                self.disp_descriptor_in(key, seen),
+                self.disp_descriptor_in(value, seen)
+            ),
+            Ty::Dict(value) => format!("d{}", self.disp_descriptor_in(value, seen)),
+            Ty::Option(inner) => format!("o{}", self.disp_descriptor_in(inner, seen)),
+            Ty::Result(ok, err) => format!(
+                "r{}{}",
+                self.disp_descriptor_in(ok, seen),
+                self.disp_descriptor_in(err, seen)
+            ),
+            Ty::Named(name, args) => {
+                let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) else {
+                    return "p".to_string();
+                };
+                let Some(decl) = module.enums.iter().find(|e| e.name == name.name) else {
+                    return "p".to_string();
+                };
+                if !seen.insert(name.clone()) {
+                    return "p".to_string();
+                }
+                let subst: HashMap<String, Ty> = decl
+                    .generics
+                    .iter()
+                    .cloned()
+                    .zip(args.iter().cloned())
+                    .collect();
+                let mut out = format!("e{}:", decl.variants.len());
+                for variant in &decl.variants {
+                    out.push_str(&format!("{}:{}", variant.name.len(), variant.name));
+                    out.push_str(&format!("{}:", variant.payload.len()));
+                    for payload in &variant.payload {
+                        let payload_ty = substitute(payload, &subst);
+                        out.push_str(&self.disp_descriptor_in(&payload_ty, seen));
+                    }
+                }
+                seen.remove(name);
+                out
+            }
+            _ => "p".to_string(),
+        }
+    }
+
+    fn typed_disp(&self, ty: &Ty, code: &str) -> String {
+        format!("lt.DispDesc({code}, {})", quote(&self.disp_descriptor(ty)))
     }
 
     fn is_enum(&self, module: ModuleId, name: &str) -> bool {
@@ -1580,10 +1714,15 @@ impl<'a> Emitter<'a> {
                 if index > 0 {
                     expression.push_str(" + \", \"");
                 }
+                let access = format!("self.{}", field_name(&field.name));
+                let shown = if self.needs_typed_display(&field.ty) {
+                    self.typed_disp(&field.ty, &access)
+                } else {
+                    format!("lt.Disp({access})")
+                };
                 expression.push_str(&format!(
-                    " + {} + lt.Disp(self.{})",
-                    quote(&format!("{}: ", field.name)),
-                    field_name(&field.name)
+                    " + {} + {shown}",
+                    quote(&format!("{}: ", field.name))
                 ));
             }
             expression.push_str(" + \")\"");
@@ -2901,6 +3040,9 @@ impl<'a> Emitter<'a> {
                 // Plain values implement `fmt.Stringer`, so the language's own
                 // printer renders them.
                 let code = match self.expr_ty(value) {
+                    Some(ty) if self.needs_typed_display(&ty) => {
+                        format!("fmt.Println({})", self.typed_disp(&ty, &frag.code))
+                    }
                     Some(ty) if self.has_stringer(&ty) => {
                         format!("fmt.Println({})", frag.code)
                     }
@@ -2914,6 +3056,7 @@ impl<'a> Emitter<'a> {
             IrExpr::ToStr { value, out, .. } => {
                 let frag = self.expr(value, level);
                 let code = match self.expr_ty(value) {
+                    Some(ty) if self.needs_typed_display(&ty) => self.typed_disp(&ty, &frag.code),
                     Some(ty) if self.has_stringer(&ty) => {
                         format!("fmt.Sprint({})", frag.code)
                     }
@@ -2935,8 +3078,10 @@ impl<'a> Emitter<'a> {
                 for (index, inner) in exprs.iter().enumerate() {
                     let frag = self.expr(inner, level);
                     prelude.extend(frag.prelude);
-                    let stringer = self.expr_ty(inner).is_some_and(|ty| self.has_stringer(&ty));
-                    if stringer {
+                    let inner_ty = self.expr_ty(inner);
+                    if let Some(ty) = inner_ty.as_ref().filter(|ty| self.needs_typed_display(ty)) {
+                        code.push_str(&format!(" + {}", self.typed_disp(ty, &frag.code)));
+                    } else if inner_ty.as_ref().is_some_and(|ty| self.has_stringer(ty)) {
                         code.push_str(&format!(" + fmt.Sprint({})", frag.code));
                     } else {
                         code.push_str(&format!(" + lt.Disp({})", frag.code));
@@ -4451,13 +4596,15 @@ fn go_fixed_try_to(recv: &str, from: FixedInt, to: FixedInt) -> String {
 fn go_scalar_eq(operand: &Option<Ty>) -> bool {
     matches!(
         operand,
-        Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Text(_)) | Some(Ty::Fixed(_))
+        Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Fixed(_))
+            | Some(Ty::Text(TextType::Ascii | TextType::Utf8))
     )
 }
 
 fn go_scalar_order(operand: &Option<Ty>) -> bool {
     match operand {
-        Some(Ty::Int | Ty::Bool | Ty::Str | Ty::Text(_)) => true,
+        Some(Ty::Int | Ty::Bool | Ty::Str) => true,
+        Some(Ty::Text(TextType::Ascii | TextType::Utf8)) => true,
         Some(Ty::Fixed(kind)) => kind.bits() <= 64,
         _ => false,
     }

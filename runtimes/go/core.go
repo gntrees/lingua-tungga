@@ -280,6 +280,206 @@ func Disp(value any) string {
 	return fmt.Sprint(value)
 }
 
+// DispDesc renders a value with its static type descriptor. Go represents
+// both Bytes and List<U8> as []byte, so the descriptor disambiguates them
+// through nested containers without changing their wire types.
+func DispDesc(value any, desc string) string {
+	pos := 0
+	return dispDescValue(value, parseDispDesc(desc, &pos))
+}
+
+type dispDesc struct {
+	kind     byte
+	children []dispDesc
+	variants map[string][]dispDesc
+}
+
+func parseDispDescNumber(text string, pos *int) int {
+	start := *pos
+	for *pos < len(text) && text[*pos] >= '0' && text[*pos] <= '9' {
+		*pos = *pos + 1
+	}
+	value, err := strconv.Atoi(text[start:*pos])
+	if err != nil || *pos >= len(text) || text[*pos] != ':' {
+		return 0
+	}
+	*pos = *pos + 1
+	return value
+}
+
+func parseDispDesc(text string, pos *int) dispDesc {
+	if *pos >= len(text) {
+		return dispDesc{kind: 'p'}
+	}
+	kind := text[*pos]
+	*pos = *pos + 1
+	parsed := dispDesc{kind: kind}
+	switch kind {
+	case 'l', 'a', 's', 'd', 'o':
+		parsed.children = []dispDesc{parseDispDesc(text, pos)}
+	case 'm', 'r':
+		first := parseDispDesc(text, pos)
+		second := parseDispDesc(text, pos)
+		parsed.children = []dispDesc{first, second}
+	case 'e':
+		count := parseDispDescNumber(text, pos)
+		parsed.variants = make(map[string][]dispDesc, count)
+		for index := 0; index < count; index++ {
+			nameLen := parseDispDescNumber(text, pos)
+			if *pos+nameLen > len(text) {
+				return dispDesc{kind: 'p'}
+			}
+			name := text[*pos : *pos+nameLen]
+			*pos += nameLen
+			arity := parseDispDescNumber(text, pos)
+			children := make([]dispDesc, arity)
+			for child := 0; child < arity; child++ {
+				children[child] = parseDispDesc(text, pos)
+			}
+			parsed.variants[name] = children
+		}
+	}
+	return parsed
+}
+
+func dispDescValue(value any, desc dispDesc) string {
+	if value == nil {
+		return "None"
+	}
+	switch desc.kind {
+	case 'b':
+		if bytes, ok := value.([]byte); ok {
+			return bytesDisplay(bytes)
+		}
+	case 'l':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Slice {
+			parts := make([]string, reflected.Len())
+			for index := 0; index < reflected.Len(); index++ {
+				parts[index] = dispDescValue(reflected.Index(index).Interface(), desc.children[0])
+			}
+			return "List(" + strings.Join(parts, ", ") + ")"
+		}
+	case 'a':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Array {
+			parts := make([]string, reflected.Len())
+			for index := 0; index < reflected.Len(); index++ {
+				parts[index] = dispDescValue(reflected.Index(index).Interface(), desc.children[0])
+			}
+			return "Array(" + strings.Join(parts, ", ") + ")"
+		}
+	case 's':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Map {
+			keys := sortedMapKeys(reflected)
+			parts := make([]string, len(keys))
+			for index, key := range keys {
+				parts[index] = dispDescValue(key, desc.children[0])
+			}
+			return "Set(" + strings.Join(parts, ", ") + ")"
+		}
+		if reflected.Kind() == reflect.Struct {
+			items := reflected.FieldByName("Items")
+			if items.IsValid() && items.Kind() == reflect.Slice {
+				parts := make([]string, items.Len())
+				for index := 0; index < items.Len(); index++ {
+					parts[index] = dispDescValue(items.Index(index).Interface(), desc.children[0])
+				}
+				return "Set(" + strings.Join(parts, ", ") + ")"
+			}
+		}
+	case 'm':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Map {
+			keys := sortedMapKeys(reflected)
+			parts := make([]string, len(keys))
+			for index, key := range keys {
+				item := reflected.MapIndex(reflect.ValueOf(key)).Interface()
+				parts[index] = dispDescValue(key, desc.children[0]) + ": " + dispDescValue(item, desc.children[1])
+			}
+			return "Map(" + strings.Join(parts, ", ") + ")"
+		}
+		if reflected.Kind() == reflect.Struct {
+			entries := reflected.FieldByName("Entries")
+			if entries.IsValid() && entries.Kind() == reflect.Slice {
+				parts := make([]string, entries.Len())
+				for index := 0; index < entries.Len(); index++ {
+					entry := entries.Index(index)
+					key := entry.FieldByName("Key").Interface()
+					item := entry.FieldByName("Value").Interface()
+					parts[index] = dispDescValue(key, desc.children[0]) + ": " + dispDescValue(item, desc.children[1])
+				}
+				return "Map(" + strings.Join(parts, ", ") + ")"
+			}
+		}
+	case 'd':
+		reflected := reflect.ValueOf(value)
+		if reflected.Kind() == reflect.Struct {
+			entries := reflected.FieldByName("Entries")
+			if entries.IsValid() && entries.Kind() == reflect.Slice {
+				parts := make([]string, entries.Len())
+				for index := 0; index < entries.Len(); index++ {
+					entry := entries.Index(index)
+					key := entry.FieldByName("Key").String()
+					item := entry.FieldByName("Value").Interface()
+					parts[index] = key + ": " + dispDescValue(item, desc.children[0])
+				}
+				return "Dict(" + strings.Join(parts, ", ") + ")"
+			}
+		}
+	case 'o':
+		if variant, ok := value.(Variant); ok {
+			if variant.Tag == "none" {
+				return "None"
+			}
+			if len(variant.Values) > 0 {
+				return "Some(" + dispDescValue(variant.Values[0], desc.children[0]) + ")"
+			}
+		}
+	case 'r':
+		if variant, ok := value.(Variant); ok {
+			if variant.Tag == "ok" && len(variant.Values) > 0 {
+				return "Ok(" + dispDescValue(variant.Values[0], desc.children[0]) + ")"
+			}
+			if variant.Tag == "err" && len(variant.Values) > 0 {
+				return "Err(" + dispDescValue(variant.Values[0], desc.children[1]) + ")"
+			}
+		}
+	case 'e':
+		if variant, ok := value.(Variant); ok {
+			if variant.Type != "" {
+				if fn, found := displayOverrides[variant.Package+"."+variant.Type]; found {
+					return fn(variant)
+				}
+			}
+			head := variant.Tag
+			switch {
+			case variant.Type != "":
+				head = variant.Type + "." + variant.Tag
+			default:
+				if name, found := builtinVariant[variant.Tag]; found {
+					head = name
+				}
+			}
+			if len(variant.Values) == 0 {
+				return head
+			}
+			children := desc.variants[variant.Tag]
+			parts := make([]string, len(variant.Values))
+			for index, item := range variant.Values {
+				if index < len(children) {
+					parts[index] = dispDescValue(item, children[index])
+				} else {
+					parts[index] = Disp(item)
+				}
+			}
+			return head + "(" + strings.Join(parts, ", ") + ")"
+		}
+	}
+	return Disp(value)
+}
+
 func sortedMapKeys(value reflect.Value) []any {
 	keys := make([]any, 0, value.Len())
 	for _, key := range value.MapKeys() {
@@ -587,6 +787,12 @@ func validateAnyValue(value reflect.Value, seen map[uintptr]bool) {
 		seen[ptr] = true
 		validateAnyValue(value.Elem(), seen)
 	case reflect.String:
+		if value.Type().Name() == "JsonNumber" {
+			if !boundaryJsonNumberValid(value.String()) {
+				panic("invalid JsonNumber")
+			}
+			return
+		}
 		ValidateUtf8(Utf8(value.String()))
 	case reflect.Slice:
 		if value.IsNil() || value.Type().Elem().Kind() == reflect.Uint8 {
