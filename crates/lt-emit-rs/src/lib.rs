@@ -51,6 +51,7 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
         fn_generics: HashSet::new(),
         fn_bounds: HashMap::new(),
         function_bounds: HashMap::new(),
+        bound_seen: Vec::new(),
     };
     emitter.run()
 }
@@ -76,6 +77,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             fn_generics: HashSet::new(),
             fn_bounds: HashMap::new(),
             function_bounds: HashMap::new(),
+            bound_seen: Vec::new(),
         };
         // The example is a separate crate, but the body was generated with
         // library paths (`crate::…`). Glob imports put those roots in scope, so
@@ -364,6 +366,8 @@ struct Emitter<'a> {
     fn_bounds: HashMap<String, BTreeSet<String>>,
     /// Per-module function bounds, indexed by `module.functions` order.
     function_bounds: HashMap<(ModuleId, usize), HashMap<String, BTreeSet<String>>>,
+    /// Active (module, type, args, trait kind) stack during structural bound walks.
+    bound_seen: Vec<(ModuleId, String, Vec<Ty>, u8)>,
 }
 
 impl<'a> Emitter<'a> {
@@ -395,6 +399,8 @@ impl<'a> Emitter<'a> {
             "std::cmp::Eq" => self.require_eq_ty(ty),
             "std::cmp::PartialOrd" => self.require_partial_ord_ty(ty),
             "std::cmp::Ord" => self.require_ord_ty(ty),
+            "crate::lt::LtValidate" => self.require_validate_ty(ty),
+            "crate::lt::LtBoundary" => self.require_boundary_ty(ty),
             other => {
                 let mut names = HashSet::new();
                 collect_generic_names(ty, &mut names);
@@ -402,6 +408,128 @@ impl<'a> Emitter<'a> {
                     self.add_generic_bound(&name, other);
                 }
             }
+        }
+    }
+
+    fn bound_seen_enter(&mut self, kind: u8, name: &TypeName, args: &[Ty]) -> bool {
+        let key = (name.module, name.name.clone(), args.to_vec(), kind);
+        if self.bound_seen.contains(&key) {
+            return false;
+        }
+        self.bound_seen.push(key);
+        true
+    }
+
+    fn bound_members(&self, name: &TypeName, args: &[Ty]) -> Option<Vec<Ty>> {
+        let module = self.program.modules.iter().find(|m| m.id == name.module)?;
+        if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+            let subst: HashMap<String, Ty> = strukt
+                .generics
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            Some(
+                strukt
+                    .fields
+                    .iter()
+                    .map(|field| substitute(&field.ty, &subst))
+                    .collect(),
+            )
+        } else {
+            let enumeration = module.enums.iter().find(|e| e.name == name.name)?;
+            let subst: HashMap<String, Ty> = enumeration
+                .generics
+                .iter()
+                .cloned()
+                .zip(args.iter().cloned())
+                .collect();
+            Some(
+                enumeration
+                    .variants
+                    .iter()
+                    .flat_map(|variant| {
+                        variant
+                            .payload
+                            .iter()
+                            .map(|payload| substitute(payload, &subst))
+                    })
+                    .collect(),
+            )
+        }
+    }
+
+    fn require_validate_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "crate::lt::LtValidate"),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_validate_ty(inner)
+            }
+            Ty::Result(ok, err) => {
+                self.require_validate_ty(ok);
+                self.require_validate_ty(err);
+            }
+            Ty::Map(key, value) => {
+                self.require_validate_ty(key);
+                self.require_ord_ty(key);
+                self.require_validate_ty(value);
+            }
+            Ty::Set(inner) => {
+                self.require_validate_ty(inner);
+                self.require_ord_ty(inner);
+            }
+            Ty::Named(name, args) => {
+                for arg in args {
+                    self.require_validate_ty(arg);
+                }
+                if !self.bound_seen_enter(5, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_validate_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
+            }
+            _ => {}
+        }
+    }
+
+    fn require_boundary_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "crate::lt::LtBoundary"),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_boundary_ty(inner)
+            }
+            Ty::Result(ok, err) => {
+                self.require_boundary_ty(ok);
+                self.require_boundary_ty(err);
+            }
+            Ty::Map(key, value) => {
+                self.require_boundary_ty(key);
+                self.require_ord_ty(key);
+                self.require_boundary_ty(value);
+            }
+            Ty::Set(inner) => {
+                self.require_boundary_ty(inner);
+                self.require_ord_ty(inner);
+            }
+            Ty::Named(name, args) => {
+                for arg in args {
+                    self.require_boundary_ty(arg);
+                }
+                if !self.bound_seen_enter(6, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_boundary_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
+            }
+            _ => {}
         }
     }
 
@@ -427,28 +555,128 @@ impl<'a> Emitter<'a> {
     }
 
     fn require_disp_ty(&mut self, ty: &Ty) {
+        self.require_disp_ty_seen(ty, &mut Vec::new())
+    }
+
+    fn require_disp_ty_seen(&mut self, ty: &Ty, seen: &mut Vec<(ModuleId, String, Vec<Ty>)>) {
         match ty {
             Ty::Generic(name) => self.add_generic_bound(name, "crate::lt::LtDisp"),
             Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
-                self.require_disp_ty(inner)
+                self.require_disp_ty_seen(inner, seen)
             }
             Ty::Result(ok, err) => {
-                self.require_disp_ty(ok);
-                self.require_disp_ty(err);
+                self.require_disp_ty_seen(ok, seen);
+                self.require_disp_ty_seen(err, seen);
             }
             Ty::Map(key, value) => {
-                self.require_disp_ty(key);
+                self.require_disp_ty_seen(key, seen);
                 self.require_ord_ty(key);
-                self.require_disp_ty(value);
+                self.require_disp_ty_seen(value, seen);
             }
             Ty::Set(inner) => {
-                self.require_disp_ty(inner);
+                self.require_disp_ty_seen(inner, seen);
                 self.require_ord_ty(inner);
             }
-            Ty::Named(_, args) => {
+            Ty::Named(name, args) => {
                 for arg in args {
-                    self.require_disp_ty(arg);
+                    self.require_disp_ty_seen(arg, seen);
                 }
+                let key = (name.module, name.name.clone(), args.clone());
+                if seen.contains(&key) {
+                    return;
+                }
+                seen.push(key.clone());
+                let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) else {
+                    seen.pop();
+                    return;
+                };
+                let mut pending: Vec<(Ty, String)> = Vec::new();
+                if let Some(strukt) = module.structs.iter().find(|s| s.name == name.name) {
+                    if let Some((index, mapping)) =
+                        self.display_override_info(module, &strukt.name, &strukt.generics)
+                    {
+                        for arg in args {
+                            pending.push((arg.clone(), "std::clone::Clone".to_string()));
+                        }
+                        if let Some(fn_bounds) =
+                            self.function_bounds.get(&(name.module, index)).cloned()
+                        {
+                            for (function_generic, traits) in fn_bounds {
+                                let Some(decl_generic) = mapping.get(&function_generic) else {
+                                    continue;
+                                };
+                                let Some(position) =
+                                    strukt.generics.iter().position(|g| g == decl_generic)
+                                else {
+                                    continue;
+                                };
+                                let Some(actual) = args.get(position) else {
+                                    continue;
+                                };
+                                for trait_bound in traits {
+                                    pending.push((actual.clone(), trait_bound));
+                                }
+                            }
+                        }
+                    } else {
+                        let subst: HashMap<String, Ty> = strukt
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        for field in &strukt.fields {
+                            let field_ty = substitute(&field.ty, &subst);
+                            self.require_disp_ty_seen(&field_ty, seen);
+                        }
+                    }
+                } else if let Some(enumeration) = module.enums.iter().find(|e| e.name == name.name)
+                {
+                    if let Some((index, mapping)) =
+                        self.display_override_info(module, &enumeration.name, &enumeration.generics)
+                    {
+                        for arg in args {
+                            pending.push((arg.clone(), "std::clone::Clone".to_string()));
+                        }
+                        if let Some(fn_bounds) =
+                            self.function_bounds.get(&(name.module, index)).cloned()
+                        {
+                            for (function_generic, traits) in fn_bounds {
+                                let Some(decl_generic) = mapping.get(&function_generic) else {
+                                    continue;
+                                };
+                                let Some(position) =
+                                    enumeration.generics.iter().position(|g| g == decl_generic)
+                                else {
+                                    continue;
+                                };
+                                let Some(actual) = args.get(position) else {
+                                    continue;
+                                };
+                                for trait_bound in traits {
+                                    pending.push((actual.clone(), trait_bound));
+                                }
+                            }
+                        }
+                    } else {
+                        let subst: HashMap<String, Ty> = enumeration
+                            .generics
+                            .iter()
+                            .cloned()
+                            .zip(args.iter().cloned())
+                            .collect();
+                        for variant in &enumeration.variants {
+                            for payload in &variant.payload {
+                                let payload_ty = substitute(payload, &subst);
+                                self.require_disp_ty_seen(&payload_ty, seen);
+                            }
+                        }
+                    }
+                }
+                for (actual, trait_bound) in pending {
+                    self.require_ty_bound(&actual, &trait_bound);
+                }
+                seen.pop();
             }
             _ => {}
         }
@@ -465,10 +693,19 @@ impl<'a> Emitter<'a> {
                 self.require_partial_eq_ty(key);
                 self.require_partial_eq_ty(value);
             }
-            Ty::Named(_, args) => {
+            Ty::Named(name, args) => {
                 for arg in args {
                     self.require_partial_eq_ty(arg);
                 }
+                if !self.bound_seen_enter(1, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_partial_eq_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
             }
             _ => {}
         }
@@ -485,10 +722,19 @@ impl<'a> Emitter<'a> {
                 self.require_eq_ty(key);
                 self.require_eq_ty(value);
             }
-            Ty::Named(_, args) => {
+            Ty::Named(name, args) => {
                 for arg in args {
                     self.require_eq_ty(arg);
                 }
+                if !self.bound_seen_enter(2, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_eq_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
             }
             _ => {}
         }
@@ -509,11 +755,21 @@ impl<'a> Emitter<'a> {
                 self.require_ord_ty(key);
                 self.require_partial_ord_ty(value);
             }
-            Ty::Named(_, args) => {
+            Ty::Named(name, args) => {
                 for arg in args {
                     self.require_partial_ord_ty(arg);
                     self.require_eq_ty(arg);
                 }
+                if !self.bound_seen_enter(3, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_partial_ord_ty(&member);
+                        self.require_eq_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
             }
             _ => {}
         }
@@ -535,11 +791,20 @@ impl<'a> Emitter<'a> {
                 self.require_ord_ty(key);
                 self.require_ord_ty(value);
             }
-            Ty::Named(_, args) => {
+            Ty::Named(name, args) => {
                 for arg in args {
                     self.require_partial_ord_ty(arg);
                     self.require_eq_ty(arg);
                 }
+                if !self.bound_seen_enter(4, name, args) {
+                    return;
+                }
+                if let Some(members) = self.bound_members(name, args) {
+                    for member in members {
+                        self.require_ord_ty(&member);
+                    }
+                }
+                self.bound_seen.pop();
             }
             _ => {}
         }
@@ -688,7 +953,13 @@ impl<'a> Emitter<'a> {
         self.vars.clear();
     }
 
-    fn apply_callee_bounds(&mut self, module: ModuleId, name: &str, type_args: &[Ty]) {
+    fn apply_callee_bounds(
+        &mut self,
+        module: ModuleId,
+        name: &str,
+        type_args: &[Ty],
+        result_ty: &Ty,
+    ) {
         if self.fn_generics.is_empty() {
             return;
         }
@@ -710,12 +981,24 @@ impl<'a> Emitter<'a> {
         let Some(bounds_map) = self.function_bounds.get(&(module, index)).cloned() else {
             return;
         };
+        let mut subst: HashMap<String, Ty> = HashMap::new();
+        for (generic, actual) in generics.iter().zip(type_args.iter()) {
+            if !matches!(actual, Ty::Error | Ty::Var(_)) {
+                subst.insert(generic.clone(), actual.clone());
+            }
+        }
+        let missing = generics.iter().any(|generic| !subst.contains_key(generic));
+        if missing {
+            let mut fallback = subst.clone();
+            if match_generic_pattern(&function.ret, result_ty, &generics, &mut fallback) {
+                for (generic, actual) in fallback {
+                    subst.entry(generic).or_insert(actual);
+                }
+            }
+        }
         let mut pending = Vec::new();
         for (generic, traits) in bounds_map {
-            let Some(position) = generics.iter().position(|item| *item == generic) else {
-                continue;
-            };
-            let Some(actual) = type_args.get(position).cloned() else {
+            let Some(actual) = subst.get(&generic).cloned() else {
                 continue;
             };
             for trait_bound in traits {
@@ -1073,19 +1356,56 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn bounds(&self, generics: &[String], trait_name: &str) -> String {
+    fn bounds_prefix(
+        &self,
+        generics: &[String],
+        bounds: &HashMap<String, BTreeSet<String>>,
+    ) -> String {
         if generics.is_empty() {
-            std::string::String::new()
-        } else {
-            format!(
-                "<{}>",
-                generics
-                    .iter()
-                    .map(|g| format!("{}: {}", ident(g), trait_name))
-                    .collect::<std::vec::Vec<_>>()
-                    .join(", ")
-            )
+            return String::new();
         }
+        format!(
+            "<{}>",
+            generics
+                .iter()
+                .map(|generic| {
+                    let traits = bounds
+                        .get(generic)
+                        .map(|set| set.iter().cloned().collect::<Vec<_>>().join(" + "))
+                        .unwrap_or_default();
+                    if traits.is_empty() {
+                        ident(generic)
+                    } else {
+                        format!("{}: {traits}", ident(generic))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    }
+
+    /// Compute structural trait bounds for `generics` over `types` without
+    /// disturbing the current function's bound collection.
+    fn structural_bounds(
+        &mut self,
+        generics: &[String],
+        types: &[Ty],
+        required: &[&str],
+    ) -> String {
+        if generics.is_empty() {
+            return String::new();
+        }
+        let saved_generics =
+            std::mem::replace(&mut self.fn_generics, generics.iter().cloned().collect());
+        let saved_bounds = std::mem::take(&mut self.fn_bounds);
+        for ty in types {
+            for bound in required {
+                self.require_ty_bound(ty, bound);
+            }
+        }
+        let bounds = std::mem::replace(&mut self.fn_bounds, saved_bounds);
+        self.fn_generics = saved_generics;
+        self.bounds_prefix(generics, &bounds)
     }
 
     /* --- idiomatic declarations --------------------------------------- */
@@ -1156,21 +1476,22 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn struct_impls(&self, module: &IrModule, strukt: &IrStruct) -> String {
+    fn struct_impls(&mut self, module: &IrModule, strukt: &IrStruct) -> String {
         if strukt.fields.iter().any(|f| self.ty_has_fnptr(&f.ty)) {
             return std::string::String::new();
         }
         let name = type_ident(&strukt.name);
         let generics = self.generics(&strukt.generics);
         let override_info = self.display_override_info(module, &strukt.name, &strukt.generics);
+        let field_types: Vec<Ty> = strukt.fields.iter().map(|f| f.ty.clone()).collect();
         let disp_bounds = match &override_info {
             Some((index, mapping)) => {
                 self.override_display_bounds(module.id, *index, mapping, &strukt.generics)
             }
-            None => self.bounds(&strukt.generics, "crate::lt::LtDisp"),
+            None => self.structural_bounds(&strukt.generics, &field_types, &["crate::lt::LtDisp"]),
         };
-        let cmp_bounds = self.bounds(&strukt.generics, "std::cmp::PartialOrd + std::cmp::Eq");
-        let eq_bounds = self.bounds(&strukt.generics, "std::cmp::Eq");
+        let eq_bounds = self.structural_bounds(&strukt.generics, &field_types, &["std::cmp::Eq"]);
+        let cmp_bounds = self.structural_bounds(&strukt.generics, &field_types, &["std::cmp::Ord"]);
         let mut out = std::string::String::new();
 
         if override_info.is_some() {
@@ -1286,7 +1607,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn validation_impl_struct(&self, strukt: &IrStruct) -> String {
+    fn validation_impl_struct(&mut self, strukt: &IrStruct) -> String {
         let needed: Vec<(String, bool)> = strukt
             .fields
             .iter()
@@ -1304,7 +1625,9 @@ impl<'a> Emitter<'a> {
                 "    impl{generics} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{}}\n    }}\n\n"
             );
         }
-        let bounds = self.bounds(&strukt.generics, "crate::lt::LtValidate");
+        let field_types: Vec<Ty> = strukt.fields.iter().map(|f| f.ty.clone()).collect();
+        let bounds =
+            self.structural_bounds(&strukt.generics, &field_types, &["crate::lt::LtValidate"]);
         let mut out = format!(
             "    impl{bounds} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{\n"
         );
@@ -1320,7 +1643,7 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn validation_impl_enum(&self, enumeration: &IrEnum) -> String {
+    fn validation_impl_enum(&mut self, enumeration: &IrEnum) -> String {
         let mut any_needed = false;
         for variant in &enumeration.variants {
             for payload in &variant.payload {
@@ -1340,7 +1663,16 @@ impl<'a> Emitter<'a> {
                 "    impl{generics} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{}}\n    }}\n\n"
             );
         }
-        let bounds = self.bounds(&enumeration.generics, "crate::lt::LtValidate");
+        let payload_types: Vec<Ty> = enumeration
+            .variants
+            .iter()
+            .flat_map(|variant| variant.payload.iter().cloned())
+            .collect();
+        let bounds = self.structural_bounds(
+            &enumeration.generics,
+            &payload_types,
+            &["crate::lt::LtValidate"],
+        );
         let mut out = format!(
             "    impl{bounds} crate::lt::LtValidate for {name}{generics} {{\n        fn lt_validate(&self) {{\n            match self {{\n"
         );
@@ -1385,10 +1717,12 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn boundary_impl_struct(&self, strukt: &IrStruct) -> String {
+    fn boundary_impl_struct(&mut self, strukt: &IrStruct) -> String {
         let name = type_ident(&strukt.name);
         let generics = self.generics(&strukt.generics);
-        let bounds = self.bounds(&strukt.generics, "crate::lt::LtBoundary");
+        let field_types: Vec<Ty> = strukt.fields.iter().map(|f| f.ty.clone()).collect();
+        let bounds =
+            self.structural_bounds(&strukt.generics, &field_types, &["crate::lt::LtBoundary"]);
         let mut out = format!(
             "    impl{bounds} crate::lt::LtBoundary for {name}{generics} {{\n        fn lt_boundary(self) -> Self {{\n"
         );
@@ -1408,10 +1742,19 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn boundary_impl_enum(&self, enumeration: &IrEnum) -> String {
+    fn boundary_impl_enum(&mut self, enumeration: &IrEnum) -> String {
         let name = type_ident(&enumeration.name);
         let generics = self.generics(&enumeration.generics);
-        let bounds = self.bounds(&enumeration.generics, "crate::lt::LtBoundary");
+        let payload_types: Vec<Ty> = enumeration
+            .variants
+            .iter()
+            .flat_map(|variant| variant.payload.iter().cloned())
+            .collect();
+        let bounds = self.structural_bounds(
+            &enumeration.generics,
+            &payload_types,
+            &["crate::lt::LtBoundary"],
+        );
         let mut out = format!(
             "    impl{bounds} crate::lt::LtBoundary for {name}{generics} {{\n        fn lt_boundary(self) -> Self {{\n            match self {{\n"
         );
@@ -1440,7 +1783,7 @@ impl<'a> Emitter<'a> {
         out
     }
 
-    fn enum_impls(&self, module: &IrModule, enumeration: &IrEnum) -> String {
+    fn enum_impls(&mut self, module: &IrModule, enumeration: &IrEnum) -> String {
         if enumeration
             .variants
             .iter()
@@ -1452,14 +1795,25 @@ impl<'a> Emitter<'a> {
         let generics = self.generics(&enumeration.generics);
         let override_info =
             self.display_override_info(module, &enumeration.name, &enumeration.generics);
+        let payload_types: Vec<Ty> = enumeration
+            .variants
+            .iter()
+            .flat_map(|variant| variant.payload.iter().cloned())
+            .collect();
         let disp_bounds = match &override_info {
             Some((index, mapping)) => {
                 self.override_display_bounds(module.id, *index, mapping, &enumeration.generics)
             }
-            None => self.bounds(&enumeration.generics, "crate::lt::LtDisp"),
+            None => self.structural_bounds(
+                &enumeration.generics,
+                &payload_types,
+                &["crate::lt::LtDisp"],
+            ),
         };
-        let cmp_bounds = self.bounds(&enumeration.generics, "std::cmp::PartialOrd + std::cmp::Eq");
-        let eq_bounds = self.bounds(&enumeration.generics, "std::cmp::Eq");
+        let eq_bounds =
+            self.structural_bounds(&enumeration.generics, &payload_types, &["std::cmp::Eq"]);
+        let cmp_bounds =
+            self.structural_bounds(&enumeration.generics, &payload_types, &["std::cmp::Ord"]);
         let mut out = std::string::String::new();
 
         if override_info.is_some() {
@@ -2036,10 +2390,11 @@ impl<'a> Emitter<'a> {
                 module,
                 name,
                 args,
-                ty: _,
+                ty,
                 type_args,
             } => {
-                self.apply_callee_bounds(*module, name, type_args);
+                let call_ty = ty.clone();
+                self.apply_callee_bounds(*module, name, type_args, &call_ty);
                 let target = self.fn_target(*module, name);
                 let rendered = args
                     .iter()

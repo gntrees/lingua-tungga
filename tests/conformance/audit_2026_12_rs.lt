@@ -217,3 +217,66 @@ host_names :: package {
     )
   }
 }
+
+override_display_bounds :: package {
+  Pair<T> :: struct {
+    a: T
+  }
+
+  to_string<T> :: (p: Pair<T>) -> Utf8 {
+    if p.a == p.a { "eq" } else { "no" }
+  }
+
+  export show_pair<T> :: (p: Pair<T>) -> Utf8 {
+    `${p}`
+  }
+
+  override_display_bounds_check :: test {
+    expect.eq(show_pair(Pair(a: 7)), "eq")
+  }
+}
+
+generic_container_impl_bounds :: package {
+  Holder<T> :: struct {
+    m: Map<T, I64>
+  }
+
+  export show_holder<T> :: (h: Holder<T>) -> Utf8 {
+    `${h}`
+  }
+
+  export compare_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  export equal_holder<T> :: (a: Holder<T>, b: Holder<T>) -> Bool {
+    a == b
+  }
+
+  generic_container_impl_check :: test {
+    h :: Holder(m: map.empty().insert("k", 1))
+    h2 :: Holder(m: map.empty().insert("z", 2))
+    expect.eq(show_holder(h), "Holder(m: Map(k: 1))")
+    expect.eq(compare_holder(h, h2), Ordering.Less)
+    expect.eq(equal_holder(h, h), true)
+  }
+}
+
+generic_callee_return_inference :: package {
+  sorted_from<T> :: (items: List<T>) -> List<T> {
+    items.sort()
+  }
+
+  export wrap_sorted<T> :: (items: List<T>) -> List<T> {
+    sorted_from(items)
+  }
+
+  export sort_literal :: () -> List<I64> {
+    sorted_from([3, 1, 2])
+  }
+
+  generic_callee_return_inference_check :: test {
+    expect.eq(wrap_sorted([2, 1]), [1, 2])
+    expect.eq(sort_literal(), [1, 2, 3])
+  }
+}
