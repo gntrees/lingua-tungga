@@ -7492,7 +7492,7 @@ impl<'a> Checker<'a> {
                 if self.type_contains_fnptr(element) {
                     self.diag(
                         span,
-                        "values containing a function or opaque handle cannot be ordered"
+                        "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle"
                             .to_string(),
                     );
                     return Ty::Error;
@@ -7506,6 +7506,15 @@ impl<'a> Checker<'a> {
                 for item in &items {
                     let ty = self.check_expr(item, Some(&expected));
                     self.expect(item.span(), &expected, &ty, &format!(" in `Set.{name}`"));
+                }
+                let resolved_element = self.resolve_deep(element);
+                if self.type_contains_fnptr(&resolved_element) {
+                    self.diag(
+                        span,
+                        "`Set` elements must support `Eq` and `Ord`; elements cannot contain a function or opaque handle"
+                            .to_string(),
+                    );
+                    return Ty::Error;
                 }
                 if name == "contains" {
                     Ty::Bool
@@ -7550,6 +7559,17 @@ impl<'a> Checker<'a> {
                 for (item, expected) in items.iter().zip(expected.iter()) {
                     let ty = self.check_expr(item, Some(expected));
                     self.expect(item.span(), expected, &ty, &format!(" in `Map.{name}`"));
+                }
+                if matches!(name, "get" | "remove" | "contains_key" | "insert") {
+                    let resolved_key = self.resolve_deep(key);
+                    if self.type_contains_fnptr(&resolved_key) {
+                        self.diag(
+                            span,
+                            "`Map` keys must support `Eq` and `Ord`; keys cannot contain a function or opaque handle"
+                                .to_string(),
+                        );
+                        return Ty::Error;
+                    }
                 }
                 match name {
                     "len" => Ty::Fixed(FixedInt::U64),

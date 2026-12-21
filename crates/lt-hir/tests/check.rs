@@ -2666,6 +2666,22 @@ fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
         "api Store :: handle\napi none :: () -> Option<Store> { None }\nshow :: test { expect.eq(none(), None) }",
     );
     assert_has(&[("h.lt", expect)], "h.lt", "cannot be compared");
+
+    let inferred_map = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> U64 {\n  m := map.empty()\n  x := m.insert(s, 1)\n  x.len()\n}",
+    );
+    assert_has(&[("h.lt", inferred_map)], "h.lt", "`Map` keys must support");
+
+    let inferred_set = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> U64 {\n  m := set.empty()\n  x := m.insert(s)\n  x.len()\n}",
+    );
+    assert_has(
+        &[("h.lt", inferred_set)],
+        "h.lt",
+        "`Set` elements must support",
+    );
 }
 
 #[test]
