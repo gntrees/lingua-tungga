@@ -1453,3 +1453,38 @@ export show_box :: (b: Box<List<U8>>) -> Utf8 {
         "{module}"
     );
 }
+
+#[test]
+fn cross_package_struct_display_override_uses_the_declaring_module() {
+    let files = emit(
+        &[
+            (
+                "lib.lt",
+                r#"
+lib :: package {
+
+export Price :: struct { items: List<U8> }
+
+to_string :: (p: Price) -> Utf8 { "price" }
+
+}
+"#,
+            ),
+            (
+                "main.lt",
+                r#"
+main :: package {
+  lib { Price } :: import
+
+  export show :: (p: Price) -> Utf8 { display.to_string(p) }
+}
+"#,
+            ),
+        ],
+        "main.lt",
+        false,
+    );
+    let module = find(&files, "gen/main/main.go");
+    assert!(module.contains("\"p\""), "{module}");
+    assert!(!module.contains("t5:Price"), "{module}");
+}

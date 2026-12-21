@@ -1133,12 +1133,13 @@ impl<'a> Emitter<'a> {
                     return "p".to_string();
                 };
                 if let Some(decl) = module.structs.iter().find(|s| s.name == name.name) {
-                    let has_override = self.module.functions.iter().any(|function| {
+                    let has_override = module.functions.iter().any(|function| {
                         function.name == "to_string"
                             && function.is_receiver
                             && matches!(
                                 function.params.first().map(|param| &param.ty),
-                                Some(Ty::Named(owner, _)) if owner.name == name.name
+                                Some(Ty::Named(owner, _))
+                                    if owner.module == name.module && owner.name == name.name
                             )
                     });
                     if has_override {
