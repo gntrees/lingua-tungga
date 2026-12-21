@@ -56,7 +56,7 @@ def _lt_user_label(u: _lt_user_User) -> str:
         __matched2 = True
     if not __matched2 and __match1.tag == "Member":
         level: int = __match1.values[0]
-        return "member-" + _lt.disp(level)
+        return "member-" + str(level)
         __matched2 = True
     if not __matched2:
         raise AssertionError("unreachable")

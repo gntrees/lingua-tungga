@@ -9,6 +9,10 @@
   private handles stay module-local, erased enum equality/ordering compares variant
   type brands, and fixed-decimal parsing emits the fixed-width runtime helper.
 - **Go recursive enum display descriptors.** Self-referencing enums now encode named descriptor back-references so nested payloads such as `List<U8>` render with their typed display instead of falling back to dynamic `Bytes` display.
+- **Python emitter and runtime audit fixes.** `JsonNumber`-only programs select `option`,
+  `Utf16` supports all ordering comparisons, generic `to_string` overrides match exact
+  receiver instantiations, shadowed match/lambda bindings restore their outer types, and
+  handle-bearing api records copy mutable container fields at boundaries.
 
 ## 0.17.0 — 2026-12-21
 

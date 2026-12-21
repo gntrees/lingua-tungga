@@ -26,6 +26,15 @@ class Utf16:
     def __lt__(self, other: object) -> bool:
         return isinstance(other, Utf16) and self.units < other.units
 
+    def __le__(self, other: object) -> bool:
+        return isinstance(other, Utf16) and self.units <= other.units
+
+    def __gt__(self, other: object) -> bool:
+        return isinstance(other, Utf16) and self.units > other.units
+
+    def __ge__(self, other: object) -> bool:
+        return isinstance(other, Utf16) and self.units >= other.units
+
     def lt_cmp(self, other: object) -> int:
         if not isinstance(other, Utf16):
             return 0

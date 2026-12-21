@@ -36,7 +36,16 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     let mut selected = std::collections::HashSet::new();
     selected.insert("core");
     selected.insert("display");
-    if d.option || d.list || d.set || d.map || d.dict || d.str_ || d.json || d.bytes {
+    if d.option
+        || d.list
+        || d.set
+        || d.map
+        || d.dict
+        || d.str_
+        || d.json
+        || d.json_number
+        || d.bytes
+    {
         selected.insert("option");
     }
     if d.result || d.json {

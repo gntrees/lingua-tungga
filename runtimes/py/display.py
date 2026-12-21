@@ -244,6 +244,8 @@ def _copy_any(value: Any) -> Any:
         )
         if hasattr(value, "_lt_descs"):
             object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+        if hasattr(value, "_lt_type"):
+            object.__setattr__(copied, "_lt_type", getattr(value, "_lt_type"))
         return copied
     return value
 
@@ -300,6 +302,8 @@ def _copy_desc(value: Any, desc: Any) -> Any:
         )
         if hasattr(value, "_lt_descs"):
             object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+        if hasattr(value, "_lt_type"):
+            object.__setattr__(copied, "_lt_type", getattr(value, "_lt_type"))
         return copied
     if kind == "named_enum":
         for tag, payload_descs in desc[1]:
@@ -314,6 +318,8 @@ def _copy_desc(value: Any, desc: Any) -> Any:
                 )
                 if hasattr(value, "_lt_descs"):
                     object.__setattr__(copied, "_lt_descs", getattr(value, "_lt_descs"))
+                if hasattr(value, "_lt_type"):
+                    object.__setattr__(copied, "_lt_type", getattr(value, "_lt_type"))
                 return copied
         return value
     return value
@@ -330,12 +336,52 @@ def with_desc(value: T, desc: Any) -> T:
         pass
     return value
 
+
+_UNSET = object()
+
+
+def match_type(actual: Any, pattern: Any, bindings: list[Any] | None = None) -> bool:
+    if bindings is None:
+        bindings = []
+    if (
+        isinstance(pattern, list)
+        and len(pattern) == 2
+        and pattern[0] == "$var"
+        and isinstance(pattern[1], int)
+    ):
+        index = pattern[1]
+        while len(bindings) <= index:
+            bindings.append(_UNSET)
+        if bindings[index] is _UNSET:
+            bindings[index] = actual
+            return True
+        return bool(bindings[index] == actual)
+    if isinstance(actual, list) and isinstance(pattern, list):
+        if len(actual) != len(pattern):
+            return False
+        return all(match_type(a, p, bindings) for a, p in zip(actual, pattern))
+    return bool(actual == pattern)
+
+
+def with_type(value: T, ty: Any, fresh: bool = False) -> T:
+    if fresh:
+        any_value: Any = value
+        constructor: Any = type(any_value)
+        value = cast(T, constructor(any_value.tag, any_value.values, any_value.order))
+    try:
+        object.__setattr__(value, "_lt_type", ty)
+    except (AttributeError, TypeError):
+        pass
+    return value
+
 __all__ = [
     'cmp',
     'copy_desc',
     'disp',
     'disp_desc',
     'eq',
+    'match_type',
     'print_value',
     'with_desc',
+    'with_type',
 ]
