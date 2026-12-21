@@ -276,6 +276,7 @@ pub(crate) struct Ctx<'a> {
     pub proto_set: HashSet<String>,
     pub instances: Vec<FnInstance>,
     pub done_instances: HashSet<String>,
+    pub drained_instances: usize,
     /// Current generic substitution while emitting an instance.
     pub subst: HashMap<String, Ty>,
     pub current_module: ModuleId,
@@ -318,6 +319,7 @@ impl<'a> Ctx<'a> {
             proto_set: HashSet::new(),
             instances: Vec::new(),
             done_instances: HashSet::new(),
+            drained_instances: 0,
             subst: HashMap::new(),
             current_module: 0,
             current_ret: Ty::Unit,

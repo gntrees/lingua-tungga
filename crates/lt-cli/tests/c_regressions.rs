@@ -154,6 +154,191 @@ fn c_generic_equality_runs() {
     assert!(Command::new(binary).status().unwrap().success());
 }
 
+#[test]
+fn c_container_order_and_map_key_lookup() {
+    let dir = temp_dir("containers");
+    let entry = dir.join("containers.lt");
+    std::fs::write(
+        &entry,
+        r#"audit_c_containers :: package {
+  containers_compare_and_sort :: test {
+    m1: Map<I64, Utf8> :: map.empty().insert(1, "a")
+    m2: Map<I64, Utf8> :: map.empty().insert(2, "a")
+    expect.eq(ord.cmp(m1, m2), Ordering.Less)
+    expect.eq(ord.cmp(m2, m1), Ordering.Greater)
+    expect.eq(ord.cmp(m1, map.empty().insert(1, "a")), Ordering.Equal)
+    expect.eq([m2, m1].sort(), [m1, m2])
+    s1: Set<I64> :: set.empty().insert(1)
+    s2: Set<I64> :: set.empty().insert(2)
+    expect.eq(ord.cmp(s1, s2), Ordering.Less)
+    expect.eq(ord.cmp(s2, s1), Ordering.Greater)
+    expect.eq([s2, s1].sort(), [s1, s2])
+    d1: Dict<I64> :: ["b": 2, "a": 1]
+    d2: Dict<I64> :: ["a": 1, "b": 2]
+    d3: Dict<I64> :: ["a": 1, "b": 3]
+    expect.eq(ord.cmp(d1, d2), Ordering.Equal)
+    expect.eq(ord.cmp(d1, d3), Ordering.Less)
+    expect.eq(ord.cmp(d3, d1), Ordering.Greater)
+  }
+
+  map_keys_use_container_order :: test {
+    a: Dict<I64> :: ["a": 1]
+    b: Dict<I64> :: ["a": 2]
+    base: Map<Dict<I64>, I64> :: map.empty()
+    m1 :: base.insert(a, 10)
+    m2 :: m1.insert(b, 20)
+    expect.eq(m2.len(), 2)
+    expect.eq(m2.get(a), Some(10))
+    expect.eq(m2.get(b), Some(20))
+    sa: Set<I64> :: set.empty().insert(1)
+    sb: Set<I64> :: set.empty().insert(2)
+    kbase: Map<Set<I64>, I64> :: map.empty()
+    keys :: kbase.insert(sa, 1).insert(sb, 2)
+    expect.eq(keys.len(), 2)
+    expect.eq(keys.get(sa), Some(1))
+    expect.eq(keys.get(sb), Some(2))
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let status = Command::new(bin())
+        .args(["test", "-t", "c"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success(), "C test emit failed");
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("tests.c"))
+        .collect();
+    let binary = dir.join("tests");
+    cc(
+        &out.join("c"),
+        &sources,
+        &out.join("c/tests.c"),
+        &binary,
+        true,
+    );
+    assert!(Command::new(binary).status().unwrap().success());
+}
+
+#[cfg(unix)]
+#[test]
+fn c_display_override_and_handle_reads_compile_and_run() {
+    let dir = temp_dir("display-handles");
+    let entry = dir.join("display_handles.lt");
+    std::fs::write(
+        &entry,
+        r#"audit_c_generic :: package {
+  export api Session :: handle
+
+  Boxed<T> :: struct {
+    value: T
+  }
+
+  to_string<T> :: (b: Boxed<T>) -> Utf8 {
+    "generic"
+  }
+
+  export wrap_display :: () -> Utf8 {
+    `${Boxed(value: 7)}`
+  }
+
+  export list_get_handle :: (xs: List<Session>) -> Option<Session> {
+    xs.get(0)
+  }
+
+  export dict_get_handle :: (d: Dict<Session>) -> Option<Session> {
+    d.get("a")
+  }
+
+  export dict_values_handle :: (d: Dict<Session>) -> List<Session> {
+    d.values()
+  }
+
+  export map_get_handle :: (m: Map<Utf8, Session>) -> Option<Session> {
+    m.get("a")
+  }
+
+  export map_entries_handle :: (m: Map<Utf8, Session>) -> List<Pair<Utf8, Session>> {
+    m.entries()
+  }
+
+  generic_override_display :: test {
+    expect.eq(wrap_display(), "generic")
+  }
+}
+
+audit_c_special :: package {
+  Wrap<T> :: struct {
+    value: T
+  }
+
+  to_string :: (w: Wrap<I64>) -> Utf8 {
+    "int-wrap"
+  }
+
+  export wrap_specialized :: () -> Utf8 {
+    `${Wrap(value: 7)}`
+  }
+
+  export wrap_plain :: () -> Utf8 {
+    `${Wrap(value: "s")}`
+  }
+
+  specialized_override_matches_receiver_args :: test {
+    expect.eq(wrap_specialized(), "int-wrap")
+    expect.eq(wrap_plain(), "Wrap(value: s)")
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let status = Command::new(bin())
+        .args(["test", "-t", "c"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .status()
+        .unwrap();
+    assert!(status.success(), "C test emit failed");
+    let generated = std::fs::read_to_string(out.join("c/lt_gen.c")).unwrap();
+    assert!(
+        generated.contains("Lt_audit_c_generic_to_string__i64"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("LtDisp_n_audit_c_generic_Boxed_i64(Lt_audit_c_generic_Boxed_i64 a) { return Lt_audit_c_generic_to_string__i64(a); }"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("lt_utf8 LtDisp_n_audit_c_special_Wrap_i64("),
+        "{generated}"
+    );
+    let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("tests.c"))
+        .collect();
+    let binary = dir.join("tests");
+    cc(
+        &out.join("c"),
+        &sources,
+        &out.join("c/tests.c"),
+        &binary,
+        true,
+    );
+    assert!(Command::new(binary).status().unwrap().success());
+}
+
 #[cfg(unix)]
 #[test]
 fn c_usage_uses_lt_str_and_lt_print_and_runs() {

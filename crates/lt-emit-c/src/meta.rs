@@ -101,14 +101,25 @@ impl<'a> Ctx<'a> {
                 }
             }
         }
-        self.generate_all_meta();
+        loop {
+            let before_nodes = self.nodes.len();
+            let before_meta = self.meta_done.len();
+            let before_instances = self.instances.len();
+            self.generate_all_meta();
+            self.drain_instances();
+            if self.nodes.len() == before_nodes
+                && self.meta_done.len() == before_meta
+                && self.instances.len() == before_instances
+            {
+                break;
+            }
+        }
     }
 
     fn drain_instances(&mut self) {
-        let mut cursor = 0;
-        while cursor < self.instances.len() {
-            let instance = self.instances[cursor].clone();
-            cursor += 1;
+        while self.drained_instances < self.instances.len() {
+            let instance = self.instances[self.drained_instances].clone();
+            self.drained_instances += 1;
             let saved_subst = std::mem::take(&mut self.subst);
             let saved_module = self.current_module;
             let saved_ret = self.current_ret.clone();
@@ -316,13 +327,13 @@ impl<'a> Ctx<'a> {
         let target = self.meta_name(&ty, kind);
         let body = match kind {
             MetaKind::Eq => format!(
-                "{cdecl} {{ return {target}(*(const {ctype} *)pa, *(const {ctype} *)pb); }}\n"
+                "{cdecl} {{ return {target}(*({ctype} const *)pa, *({ctype} const *)pb); }}\n"
             ),
             MetaKind::Cmp => format!(
-                "{cdecl} {{ return {target}(*(const {ctype} *)pa, *(const {ctype} *)pb); }}\n"
+                "{cdecl} {{ return {target}(*({ctype} const *)pa, *({ctype} const *)pb); }}\n"
             ),
             MetaKind::Disp => {
-                format!("{cdecl} {{ return {target}(*(const {ctype} *)pa); }}\n")
+                format!("{cdecl} {{ return {target}(*({ctype} const *)pa); }}\n")
             }
         };
         self.meta_defs.push_str(&body);
@@ -452,7 +463,11 @@ impl<'a> Ctx<'a> {
                 let vd = self.callback_name(value, MetaKind::Disp);
                 format!("{head} {{ return lt_map_disp(&a, {kd}, {vd}); }}\n")
             }
-            (Ty::Map(_, _), MetaKind::Cmp) => format!("{head} {{ (void)a; (void)b; return 0; }}\n"),
+            (Ty::Map(key, value), MetaKind::Cmp) => {
+                let kc = self.callback_name(key, MetaKind::Cmp);
+                let vc = self.callback_name(value, MetaKind::Cmp);
+                format!("{head} {{ return lt_map_cmp(&a, &b, {kc}, {vc}); }}\n")
+            }
             (Ty::Dict(value), MetaKind::Eq) => {
                 let eq = self.callback_name(value, MetaKind::Eq);
                 format!("{head} {{ return lt_dict_eq(&a, &b, {eq}); }}\n")
@@ -461,7 +476,10 @@ impl<'a> Ctx<'a> {
                 let vd = self.callback_name(value, MetaKind::Disp);
                 format!("{head} {{ return lt_dict_disp(&a, {vd}); }}\n")
             }
-            (Ty::Dict(_), MetaKind::Cmp) => format!("{head} {{ (void)a; (void)b; return 0; }}\n"),
+            (Ty::Dict(value), MetaKind::Cmp) => {
+                let vc = self.callback_name(value, MetaKind::Cmp);
+                format!("{head} {{ return lt_dict_cmp(&a, &b, {vc}); }}\n")
+            }
             (Ty::Set(_inner), MetaKind::Eq) => {
                 format!("{head} {{ (void)a; (void)b; return lt_set_eq(&a, &b); }}\n")
             }
@@ -469,7 +487,10 @@ impl<'a> Ctx<'a> {
                 let disp = self.callback_name(inner, MetaKind::Disp);
                 format!("{head} {{ return lt_set_disp(&a, {disp}); }}\n")
             }
-            (Ty::Set(_), MetaKind::Cmp) => format!("{head} {{ (void)a; (void)b; return 0; }}\n"),
+            (Ty::Set(inner), MetaKind::Cmp) => {
+                let cmp = self.callback_name(inner, MetaKind::Cmp);
+                format!("{head} {{ return lt_set_cmp(&a, &b, {cmp}); }}\n")
+            }
             _ => unsupported_meta(kind, ctype, name),
         }
     }
@@ -512,10 +533,10 @@ impl<'a> Ctx<'a> {
                 let disp = self.meta_name(elem, MetaKind::Disp);
                 match kind {
                     MetaKind::Eq => format!(
-                        "{head} {{\n    const {elem_ty} *pa = (const {elem_ty} *)&a.v;\n    const {elem_ty} *pb = (const {elem_ty} *)&b.v;\n    for (size_t i = 0; i < {total}; i++) {{ if (!{eq}(pa[i], pb[i])) return false; }}\n    return true;\n}}\n"
+                        "{head} {{\n    {elem_ty} const *pa = ({elem_ty} const *)&a.v;\n    {elem_ty} const *pb = ({elem_ty} const *)&b.v;\n    for (size_t i = 0; i < {total}; i++) {{ if (!{eq}(pa[i], pb[i])) return false; }}\n    return true;\n}}\n"
                     ),
                     MetaKind::Cmp => format!(
-                        "{head} {{\n    const {elem_ty} *pa = (const {elem_ty} *)&a.v;\n    const {elem_ty} *pb = (const {elem_ty} *)&b.v;\n    for (size_t i = 0; i < {total}; i++) {{ int c = {cmp}(pa[i], pb[i]); if (c != 0) return c; }}\n    return 0;\n}}\n"
+                        "{head} {{\n    {elem_ty} const *pa = ({elem_ty} const *)&a.v;\n    {elem_ty} const *pb = ({elem_ty} const *)&b.v;\n    for (size_t i = 0; i < {total}; i++) {{ int c = {cmp}(pa[i], pb[i]); if (c != 0) return c; }}\n    return 0;\n}}\n"
                     ),
                     MetaKind::Disp => {
                         if dims.len() > 1 {
@@ -527,7 +548,7 @@ impl<'a> Ctx<'a> {
                             )
                         } else {
                             format!(
-                                "{head} {{\n    const {elem_ty} *pa = (const {elem_ty} *)&a.v;\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {total}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_utf8(&buf, {disp}(pa[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish_utf8(&buf);\n}}\n"
+                                "{head} {{\n    {elem_ty} const *pa = ({elem_ty} const *)&a.v;\n    lt_buf buf = lt_buf_new();\n    lt_buf_cstr(&buf, \"Array(\");\n    for (size_t i = 0; i < {total}; i++) {{ if (i) lt_buf_cstr(&buf, \", \"); lt_buf_utf8(&buf, {disp}(pa[i])); }}\n    lt_buf_cstr(&buf, \")\");\n    return lt_buf_finish_utf8(&buf);\n}}\n"
                             )
                         }
                     }
@@ -575,22 +596,65 @@ impl<'a> Ctx<'a> {
     }
 
     /// The C symbol of a `to_string` receiver override on this struct, if any.
-    fn display_override(&self, ty: &Ty) -> Option<String> {
-        let Ty::Named(name, _) = ty else {
+    ///
+    /// The override must match the exact instantiated receiver type arguments.
+    /// Generic overrides are instantiated for the receiver's type arguments so
+    /// the generated display helper calls the same monomorphized symbol as a
+    /// direct `v.to_string()` call.
+    fn display_override(&mut self, ty: &Ty) -> Option<String> {
+        let actual = self.resolve(ty);
+        let Ty::Named(name, args) = &actual else {
             return None;
         };
-        let function = self.program.modules[name.module]
+        let candidates: Vec<_> = self
+            .program
+            .modules
+            .iter()
+            .find(|module| module.id == name.module)?
             .functions
             .iter()
-            .find(|function| {
+            .filter(|function| {
                 function.name == "to_string"
                     && function.is_receiver
+                    && function.params.len() == 1
                     && matches!(
-                        function.params.first().map(|param| &param.ty),
-                        Some(Ty::Named(owner, _)) if owner.name == name.name
+                        &function.params[0].ty,
+                        Ty::Named(owner, _)
+                            if owner.module == name.module && owner.name == name.name
                     )
-            })?;
-        Some(self.function_symbol(name.module, function))
+            })
+            .cloned()
+            .collect();
+        let actual = Ty::Named(name.clone(), args.clone());
+        for function in candidates {
+            let mut subst = HashMap::new();
+            if !match_override_type(
+                &function.params[0].ty,
+                &actual,
+                &function.generics,
+                &mut subst,
+            ) {
+                continue;
+            }
+            if function.generics.is_empty() {
+                return Some(self.function_symbol(name.module, &function));
+            }
+            let mut type_args = Vec::with_capacity(function.generics.len());
+            let mut complete = true;
+            for generic in &function.generics {
+                match subst.get(generic) {
+                    Some(arg) => type_args.push(arg.clone()),
+                    None => {
+                        complete = false;
+                        break;
+                    }
+                }
+            }
+            if complete {
+                return Some(self.instance_symbol(name.module, "to_string", &type_args, &function));
+            }
+        }
+        None
     }
 
     fn struct_meta(
@@ -1076,6 +1140,51 @@ impl<'a> Ctx<'a> {
             Ty::Generic(name) => c_ident(name),
             _ => "void *".to_string(),
         }
+    }
+}
+
+/// Match a declared receiver type against a concrete instantiated type,
+/// binding the function's generic parameters by exact structure.
+fn match_override_type(
+    declared: &Ty,
+    actual: &Ty,
+    generics: &[String],
+    subst: &mut HashMap<String, Ty>,
+) -> bool {
+    match (declared, actual) {
+        (Ty::Generic(generic), actual) if generics.iter().any(|name| name == generic) => {
+            match subst.get(generic) {
+                Some(bound) => bound == actual,
+                None => {
+                    subst.insert(generic.clone(), actual.clone());
+                    true
+                }
+            }
+        }
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::Dict(a), Ty::Dict(b)) => match_override_type(a, b, generics, subst),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+            match_override_type(ak, bk, generics, subst)
+                && match_override_type(av, bv, generics, subst)
+        }
+        (Ty::Array(a, da), Ty::Array(b, db)) if da == db => {
+            match_override_type(a, b, generics, subst)
+        }
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br))
+            if ap.len() == bp.len() =>
+        {
+            ap.iter()
+                .zip(bp.iter())
+                .all(|(a, b)| match_override_type(a, b, generics, subst))
+                && match_override_type(ar, br, generics, subst)
+        }
+        (Ty::Named(a, aa), Ty::Named(b, ba)) if a == b && aa.len() == ba.len() => aa
+            .iter()
+            .zip(ba.iter())
+            .all(|(a, b)| match_override_type(a, b, generics, subst)),
+        _ => declared == actual,
     }
 }
 

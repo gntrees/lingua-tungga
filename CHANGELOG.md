@@ -384,6 +384,11 @@ This release rolls up all changes since `0.15.0`, including the unpublished `0.1
   literal operands; `Set`/`Map` key comparability is checked after declarations
   resolve; qualified primitive types, reserved builtin names, text namespaces,
   and return-only generic parameters are validated correctly.
+- **C container ordering and display overrides are fixed.** `Map`, `Set`, and `Dict`
+  compare by their canonical orders instead of stubbing `return 0`; generic `to_string`
+  overrides instantiate per receiver type while specialized overrides only match their exact
+  receiver type arguments; and C reads through `T const *` so handle collections compile
+  cleanly under `-Werror`.
 - **Enum `to_string` overrides now win for Display.** A receiver `to_string`
   declared for an enum is honored by `display.to_string`, `${…}` interpolation,
   and derived display in all five targets.

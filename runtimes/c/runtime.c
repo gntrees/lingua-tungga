@@ -9,6 +9,7 @@
 /* Internal cross-section declarations so the runtime compiles even when a
  * domain header is gated out of the generated package. */
 bool lt_utf8_eq(lt_utf8 left, lt_utf8 right);
+int lt_utf8_cmp(lt_utf8 left, lt_utf8 right);
 
 /* --- arena ------------------------------------------------------------- */
 
@@ -531,6 +532,31 @@ bool lt_map_eq(lt_map *a, lt_map *b, bool (*value_eq)(const void *, const void *
     return true;
 }
 
+int lt_map_cmp(lt_map *a, lt_map *b, int (*key_cmp)(const void *, const void *),
+               int (*value_cmp)(const void *, const void *)) {
+    size_t n = a->len < b->len ? a->len : b->len;
+    for (size_t i = 0; i < n; i++) {
+        const void *left_key = a->keys + i * a->ksize;
+        const void *right_key = b->keys + i * b->ksize;
+        int step = 0;
+        if (key_cmp != NULL) {
+            step = key_cmp(left_key, right_key);
+        } else if (a->ksize != 0) {
+            step = memcmp(left_key, right_key, a->ksize);
+        }
+        if (step != 0) return step < 0 ? -1 : 1;
+        const void *left = a->vals + i * a->vsize;
+        const void *right = b->vals + i * b->vsize;
+        if (value_cmp != NULL) {
+            step = value_cmp(left, right);
+        } else if (a->vsize != 0) {
+            step = memcmp(left, right, a->vsize);
+        }
+        if (step != 0) return step < 0 ? -1 : 1;
+    }
+    return a->len < b->len ? -1 : (a->len > b->len ? 1 : 0);
+}
+
 lt_utf8 lt_map_disp(lt_map *map, lt_utf8 (*key_disp)(const void *),
                     lt_utf8 (*value_disp)(const void *)) {
     lt_buf buf = lt_buf_new();
@@ -659,6 +685,42 @@ bool lt_dict_eq(lt_dict *a, lt_dict *b,
         }
     }
     return true;
+}
+
+static void lt_dict_sorted_order(const lt_dict *dict, size_t *order) {
+    for (size_t i = 0; i < dict->len; i++) order[i] = i;
+    for (size_t i = 1; i < dict->len; i++) {
+        size_t current = order[i];
+        size_t j = i;
+        while (j > 0 && lt_utf8_cmp(dict->keys[order[j - 1]], dict->keys[current]) > 0) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = current;
+    }
+}
+
+int lt_dict_cmp(lt_dict *a, lt_dict *b, int (*value_cmp)(const void *, const void *)) {
+    size_t *left_order = (size_t *)lt_alloc(a->len * sizeof(size_t));
+    size_t *right_order = (size_t *)lt_alloc(b->len * sizeof(size_t));
+    lt_dict_sorted_order(a, left_order);
+    lt_dict_sorted_order(b, right_order);
+    size_t n = a->len < b->len ? a->len : b->len;
+    for (size_t i = 0; i < n; i++) {
+        size_t left_index = left_order[i];
+        size_t right_index = right_order[i];
+        int step = lt_utf8_cmp(a->keys[left_index], b->keys[right_index]);
+        if (step != 0) return step < 0 ? -1 : 1;
+        const void *left = a->vals + left_index * a->vsize;
+        const void *right = b->vals + right_index * b->vsize;
+        if (value_cmp != NULL) {
+            step = value_cmp(left, right);
+        } else if (a->vsize != 0) {
+            step = memcmp(left, right, a->vsize);
+        }
+        if (step != 0) return step < 0 ? -1 : 1;
+    }
+    return a->len < b->len ? -1 : (a->len > b->len ? 1 : 0);
 }
 
 lt_utf8 lt_dict_disp(lt_dict *dict, lt_utf8 (*value_disp)(const void *)) {
@@ -893,6 +955,22 @@ bool lt_set_eq(lt_set *a, lt_set *b) {
         if (!lt_set_contains(b, a->data + i * a->elem_size)) return false;
     }
     return true;
+}
+
+int lt_set_cmp(lt_set *a, lt_set *b, int (*elem_cmp)(const void *, const void *)) {
+    size_t n = a->len < b->len ? a->len : b->len;
+    for (size_t i = 0; i < n; i++) {
+        const void *left = a->data + i * a->elem_size;
+        const void *right = b->data + i * b->elem_size;
+        int step = 0;
+        if (elem_cmp != NULL) {
+            step = elem_cmp(left, right);
+        } else if (a->elem_size != 0) {
+            step = memcmp(left, right, a->elem_size);
+        }
+        if (step != 0) return step < 0 ? -1 : 1;
+    }
+    return a->len < b->len ? -1 : (a->len > b->len ? 1 : 0);
 }
 
 lt_utf8 lt_set_disp(lt_set *set, lt_utf8 (*elem_disp)(const void *)) {
