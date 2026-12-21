@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-### Breaking changes — low-level types (post-v4, implementation in phases)
+This release rolls up all changes since `0.15.0`, including the unpublished `0.16.0` work. Where earlier entries mention the intermediate `Int`/`Str`/`Float`/dynamic `Decimal` surface, the low-level types breaking-change entries below supersede them.
+
+### Breaking changes — low-level types
 
 - **C runtime output is gated by used domains.** `lt_fixed.h/c`, `lt_utf8.h`, `lt_decimal.h/c`,
   `lt_bytes.h/c`, and `lt_json_number.h/c` are emitted only when a package uses the
@@ -14,9 +16,9 @@
   mapping is removed, and C consumer scripts/tests compile every emitted `.c` file rather
   than hardcoding gated runtime sources.
 - **The specification, grammar, guides, and backend mapping documentation move to the
-  low-level types design in `docs/design/low-level-types.md`.** The implementation is
-  tracked in the design note's phases; this entry records the specified breaking target
-  surface rather than claiming every phase is complete.
+  low-level types design in `docs/design/low-level-types.md`.** The four implementation
+  phases landed for `0.17.0`; audit and hardening follow-ups remain in
+  `engineering/audit/README.md`.
 - **`Int` and `Str` are removed.** Fixed-width integers are `U8`/`U16`/`U32`/`U64`/`U128`
   and `I8`/`I16`/`I32`/`I64`/`I128` (two's complement, checked `Result<T, NumError>`
   arithmetic, bitwise `& | ^ ~` and shifts `<< >>` with `U64` counts and `n % width`,
@@ -133,26 +135,26 @@
   float helpers in the generated runtimes.
 - **`math` package removed** (`abs`, `min`, `max`, `floor`, `ceil`, `round`,
   `sqrt`, `pow`, `pi`).
-- **`str.parse_float()` removed**; use `parse_int()` and scale at the edge.
-- **`Value.Float` removed.** `json.parse` accepts integer numbers that fit in
-  i64 only; fractions, exponents, and out-of-range integers return `Err`.
-  `json.stringify` no longer prints `.0` for integral values.
+- **`str.parse_float()` removed**; use `utf8.parse_int()` or `utf8.parse_decimal()`.
+- **`Value.Float` removed.** Non-integer JSON numbers use
+  `Value.Number(JsonNumber)` and I64-fitting integers use `Value.Int(I64)`.
 - Constructor `Float` is not reserved as a name; old code using it gets the
   standard unknown-type/member error. Decimal literals produce a dedicated
   diagnostic.
 
 ### Migration
 
-- Represent money and exact decimals as `Int` in minor units (cents,
-  milliseconds, basis points) and format them at the edge.
-- Parse decimal text by splitting and scaling manually, then call `parse_int()`.
-- Replace `math.*` calls with the host or an explicit `Int` algorithm; there is
-  no built-in floating-point package.
-- JSON documents containing non-integer numbers must be normalized outside LT
-  or rejected. `Value` now has variants `Null`, `Bool`, `Int`, `Str`, `Array`,
-  `Object`.
+- Use fixed-width integers (`I64` by default) or fixed-scale `Decimal<S, W>` for
+  exact values; the intermediate `Int`/`Str` surface is gone in `0.17.0`.
+- Parse integer and decimal text with `utf8.parse_int()` and `utf8.parse_decimal()`;
+  there is no `Float` or floating-point package.
+- Replace `math.*` calls with explicit fixed-width or `Decimal` arithmetic, or
+  host logic.
+- JSON values use `Value.Int(I64)`, `Value.Number(JsonNumber)`, and `Value.Str(Utf8)`;
+  exact number lexemes are preserved by `JsonNumber`.
 - This is a breaking change with no compatibility shims or auto-migration. See
-  `docs/guide/types.md` (Numbers) and `docs/spec.md` §5.1.
+  `docs/guide/types.md` (Fixed-width integers, Text types, Fixed-scale Decimal,
+  JSON and `JsonNumber`) and `docs/spec.md` §5.1.
 
 ### Added
 
