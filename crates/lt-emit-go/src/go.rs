@@ -598,6 +598,11 @@ fn go_alias(segments: &[&str]) -> String {
     out
 }
 
+struct DispDescriptorState {
+    seen: HashMap<TypeName, usize>,
+    next_named: usize,
+}
+
 struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
@@ -1101,32 +1106,36 @@ impl<'a> Emitter<'a> {
     }
 
     fn disp_descriptor(&self, ty: &Ty) -> String {
-        self.disp_descriptor_in(ty, &mut HashSet::new())
+        let mut state = DispDescriptorState {
+            seen: HashMap::new(),
+            next_named: 0,
+        };
+        self.disp_descriptor_in(ty, &mut state)
     }
 
-    fn disp_descriptor_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> String {
+    fn disp_descriptor_in(&self, ty: &Ty, state: &mut DispDescriptorState) -> String {
         match ty {
             Ty::Bytes => "b".to_string(),
-            Ty::List(inner) => format!("l{}", self.disp_descriptor_in(inner, seen)),
+            Ty::List(inner) => format!("l{}", self.disp_descriptor_in(inner, state)),
             Ty::Array(inner, dims) => {
-                let mut out = self.disp_descriptor_in(inner, seen);
+                let mut out = self.disp_descriptor_in(inner, state);
                 for _ in dims {
                     out = format!("a{out}");
                 }
                 out
             }
-            Ty::Set(inner) => format!("s{}", self.disp_descriptor_in(inner, seen)),
+            Ty::Set(inner) => format!("s{}", self.disp_descriptor_in(inner, state)),
             Ty::Map(key, value) => format!(
                 "m{}{}",
-                self.disp_descriptor_in(key, seen),
-                self.disp_descriptor_in(value, seen)
+                self.disp_descriptor_in(key, state),
+                self.disp_descriptor_in(value, state)
             ),
-            Ty::Dict(value) => format!("d{}", self.disp_descriptor_in(value, seen)),
-            Ty::Option(inner) => format!("o{}", self.disp_descriptor_in(inner, seen)),
+            Ty::Dict(value) => format!("d{}", self.disp_descriptor_in(value, state)),
+            Ty::Option(inner) => format!("o{}", self.disp_descriptor_in(inner, state)),
             Ty::Result(ok, err) => format!(
                 "r{}{}",
-                self.disp_descriptor_in(ok, seen),
-                self.disp_descriptor_in(err, seen)
+                self.disp_descriptor_in(ok, state),
+                self.disp_descriptor_in(err, state)
             ),
             Ty::Named(name, args) => {
                 let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) else {
@@ -1145,9 +1154,12 @@ impl<'a> Emitter<'a> {
                     if has_override {
                         return "p".to_string();
                     }
-                    if !seen.insert(name.clone()) {
-                        return "p".to_string();
+                    if let Some(index) = state.seen.get(name) {
+                        return format!("#{index}:");
                     }
+                    let index = state.next_named;
+                    state.next_named += 1;
+                    state.seen.insert(name.clone(), index);
                     let subst: HashMap<String, Ty> = decl
                         .generics
                         .iter()
@@ -1159,17 +1171,20 @@ impl<'a> Emitter<'a> {
                     for field in &decl.fields {
                         out.push_str(&format!("{}:{}", field.name.len(), field.name));
                         let field_ty = substitute(&field.ty, &subst);
-                        out.push_str(&self.disp_descriptor_in(&field_ty, seen));
+                        out.push_str(&self.disp_descriptor_in(&field_ty, state));
                     }
-                    seen.remove(name);
+                    state.seen.remove(name);
                     return out;
                 }
                 let Some(decl) = module.enums.iter().find(|e| e.name == name.name) else {
                     return "p".to_string();
                 };
-                if !seen.insert(name.clone()) {
-                    return "p".to_string();
+                if let Some(index) = state.seen.get(name) {
+                    return format!("#{index}:");
                 }
+                let index = state.next_named;
+                state.next_named += 1;
+                state.seen.insert(name.clone(), index);
                 let subst: HashMap<String, Ty> = decl
                     .generics
                     .iter()
@@ -1182,10 +1197,10 @@ impl<'a> Emitter<'a> {
                     out.push_str(&format!("{}:", variant.payload.len()));
                     for payload in &variant.payload {
                         let payload_ty = substitute(payload, &subst);
-                        out.push_str(&self.disp_descriptor_in(&payload_ty, seen));
+                        out.push_str(&self.disp_descriptor_in(&payload_ty, state));
                     }
                 }
-                seen.remove(name);
+                state.seen.remove(name);
                 out
             }
             _ => "p".to_string(),

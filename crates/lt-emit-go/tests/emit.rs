@@ -1417,6 +1417,30 @@ export show_enum :: (e: E) -> Utf8 {
 }
 
 #[test]
+fn recursive_enum_display_descriptor_uses_backreference() {
+    let src = r#"
+a :: package {
+
+export E :: enum {
+  Raw(List<U8>)
+  Next(E)
+}
+
+export show :: (e: E) -> Utf8 {
+  display.to_string(e)
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a/a.go");
+    assert!(
+        module.contains("lt.DispDesc(lt.Copy(e), \"e2:3:Raw1:lp4:Next1:#0:\")"),
+        "{module}"
+    );
+}
+
+#[test]
 fn utf16_and_utf32_boundary_parameters_are_copied() {
     let src = r#"
 a :: package {

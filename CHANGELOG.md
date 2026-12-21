@@ -8,6 +8,7 @@
   code-point runtime helpers, match bindings honor collision-renamed declarations,
   private handles stay module-local, erased enum equality/ordering compares variant
   type brands, and fixed-decimal parsing emits the fixed-width runtime helper.
+- **Go recursive enum display descriptors.** Self-referencing enums now encode named descriptor back-references so nested payloads such as `List<U8>` render with their typed display instead of falling back to dynamic `Bytes` display.
 
 ## 0.17.0 — 2026-12-21
 

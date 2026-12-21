@@ -60,6 +60,12 @@ fn write_source(dir: &Path) -> PathBuf {
     empty: Empty
   }
   export show_wrap :: (w: Wrap) -> Utf8 { display.to_string(w) }
+
+  export E :: enum {
+    Raw(List<U8>)
+    Next(E)
+  }
+  export show_recursive :: (e: E) -> Utf8 { display.to_string(e) }
 }
 "#,
     )
@@ -272,6 +278,11 @@ func main() {
 	)
 	if got := string(api.Lt_GoLowShowWrap(wrap)); got != "Wrap(price: price, raw: List(1, 2), empty: Empty)" {
 		panic("override/empty struct display: " + got)
+	}
+	raw := api.Lt_GoLowERaw([]byte{1, 2})
+	next := api.Lt_GoLowENext(raw)
+	if got := string(api.Lt_GoLowShowRecursive(next)); got != "E.Next(E.Raw(List(1, 2)))" {
+		panic("recursive enum display: " + got)
 	}
 }
 "#,
