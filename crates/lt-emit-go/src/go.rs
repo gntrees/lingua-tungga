@@ -357,14 +357,15 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     }
 
     let mut body = String::new();
+    for handle in &module.handles {
+        body.push_str(&emitter.handle_decl(handle));
+        body.push('\n');
+    }
     for decl in &module.enums {
         body.push_str(&emitter.enum_decl(decl));
         body.push('\n');
     }
     for strukt in &module.structs {
-        if strukt.is_handle {
-            continue;
-        }
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
@@ -1377,6 +1378,12 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    /// An opaque handle is any host value, exposed under its contract name as
+    /// an alias so consumers can spell the type.
+    fn handle_decl(&mut self, handle: &IrHandle) -> String {
+        format!("type {} = any\n", export_name(&handle.name))
+    }
+
     /// Render a struct declaration; its `LtEq`/`LtCmp`/`LtDisplay`/`String`
     /// methods are skipped for structs whose fields hold function pointers.
     fn struct_decl(&mut self, class: &IrStruct) -> String {
@@ -1396,7 +1403,7 @@ impl<'a> Emitter<'a> {
 
     fn ty_has_fnptr_in(&self, ty: &Ty, seen: &mut HashSet<TypeName>) -> bool {
         match ty {
-            Ty::FnPtr(_, _) => true,
+            Ty::FnPtr(_, _) | Ty::Handle(_) => true,
             Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
                 self.ty_has_fnptr_in(inner, seen)
             }

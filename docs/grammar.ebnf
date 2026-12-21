@@ -73,7 +73,11 @@ FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
                  "::" , "enum" , "{" , { Variant } , "}" ;
 
-(* Opaque handles are contract types: `Name :: handle` with `api`.
+(* Opaque handles are contract types: `[export] api Name :: handle`.
+   `api` is required; `Name :: handle` without `api` is an ordinary binding.
+   `handle` is contextual after `::`, not a reserved keyword, and remains
+   usable as an ordinary identifier; only `api ... :: handle` declares a
+   handle. Handles take no generics, fields, or constructor.
    Example: `export api Store :: handle`. *)
 HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
 
@@ -114,6 +118,9 @@ Type           = BaseType , { "[" , IntLit , "]" } , [ "?" ]
 BaseType       = DecimalType
                | TypePath , [ Generics ]
                | PrimitiveType ;
+
+(* Handle names are ordinary nominal types in Type/TypePath positions; `handle`
+   itself is not a BaseType keyword. Only `api ... :: handle` declares one. *)
 
 DecimalType    = "Decimal" , "<" , IntLit , [ "," , DecimalWidth ] , ">" ;
 
@@ -321,8 +328,9 @@ Comment        = "//" , { any - newline } , newline
    are type names, not reserved value keywords.
 *)
 
-(* `from` and `in` remain soft-name capable in name positions. `test` and
-   `handle` are contextual after `::`; `handle` is not in the active keyword
+(* `from` and `in` remain soft-name capable in name positions. `test` is
+   contextual after `::`; `handle` is contextual after `::` only with `api`
+   (`Name :: handle` without `api` is a binding) and is not in the active keyword
    set. Freed identifiers (no longer keywords): let fn mut as class pub static
    self. They are ordinary identifiers and can be used as source names. *)
 

@@ -59,15 +59,80 @@ export User :: struct {
 
 ## Handles
 
-An opaque host-owned value is declared with `api`:
+A handle is an opaque host-owned value, not a pointer and not an integer ID.
+It is declared with `api`:
 
 ```lt
 export api Store :: handle
 ```
 
-It has no fields and no constructor; LT never allocates or frees it.
-`Option<Store>` is the nullable form, and `Store` cannot be compared, ordered,
-or displayed.
+- Syntax is `[export] api Name :: handle`. `api` is required: `Name :: handle`
+  without `api` is an ordinary binding, not a handle declaration. `handle` is
+  contextual, not a reserved keyword, and remains usable as an ordinary
+  identifier; only `api ... :: handle` declares a handle.
+- A handle has no fields, no constructor, and no generics. The host creates,
+  owns, and frees it; LT never allocates or frees it.
+- LT can store a handle in fields, payloads, arrays, `Option`, and `Result`,
+  select, pass, and return it, and hand it to host callbacks (function
+  pointers). LT cannot inspect, compare, order, or display it, and types
+  containing a handle lose `Eq`/`Ord`/`Display`.
+- `Option<Store>` is the nullable form (`None` means no handle).
+
+| Target | `Handle` | `Option<Handle>` |
+|---|---|---|
+| C | `void *` | `void *` (`NULL` = `None`) |
+| Rust | `*mut core::ffi::c_void` | `Option<*mut core::ffi::c_void>` |
+| TypeScript | `unknown` | `lt.Opt<unknown>` |
+| Python | `object` | `_lt.Opt[object]` |
+| Go | `any` | `lt.Variant` |
+
+The nullable-pointer optimization applies only to C and Rust; TypeScript,
+Python, and Go use their tagged `Option` runtime. The manifest lists the
+declaration as `kind: "handle"` and references the type as `handle(Name)`.
+
+A short C host example:
+
+```lt
+shop :: package {
+  export api Store :: handle
+
+  export api describe :: (s: Option<Store>, label: (Store) -> Utf8) -> Utf8 {
+    match s {
+      None => "no store"
+      Some(store) => label(store)
+    }
+  }
+}
+```
+
+In generated C, both `Store` and `Option<Store>` are `void *` (`NULL` is
+`None`), `(Store) -> Utf8` is a thin `lt_utf8 (*)(void *)` function-pointer
+typedef, and `shop_describe` returns `lt_utf8`. The host defines and owns the
+backing object:
+
+```c
+#include "lt_api.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+struct Store { const char *name; };
+
+static lt_utf8 label_store(void *handle) {
+  const struct Store *store = handle;
+  return (lt_utf8){
+    .data = (const uint8_t *)store->name,
+    .len = strlen(store->name),
+  };
+}
+
+int main(void) {
+  struct Store store = { .name = "Main St" };
+  lt_utf8 some = shop_describe(&store, label_store); /* Some(Store) */
+  lt_utf8 none = shop_describe(NULL, label_store);   /* None */
+  return (int)(some.len + none.len);
+}
+```
 
 ## Enums
 

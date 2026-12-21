@@ -1052,6 +1052,7 @@ fn api_is_api_type(program: &lt_hir::Program, name: &lt_hir::TypeName) -> bool {
         .map(|m| {
             m.structs.iter().any(|s| s.name == name.name && s.is_api)
                 || m.enums.iter().any(|e| e.name == name.name && e.is_api)
+                || m.handles.iter().any(|h| h.name == name.name)
         })
         .unwrap_or(false)
 }
@@ -1739,6 +1740,17 @@ fn cmd_api(args: &[String]) -> i32 {
             .next()
             .unwrap_or(&module.name)
             .to_string();
+        let mut decl_items: Vec<(usize, serde_json::Value)> = Vec::new();
+        for handle in &module.handles {
+            let name = match target.as_deref() {
+                Some(t) => api_item_name(&handle.name, t, &pkg, false),
+                None => handle.name.clone(),
+            };
+            decl_items.push((
+                handle.ast_index,
+                serde_json::json!({ "kind": "handle", "name": name }),
+            ));
+        }
         for strukt in &module.structs {
             if !strukt.is_api {
                 continue;
@@ -1758,20 +1770,17 @@ fn cmd_api(args: &[String]) -> i32 {
                     serde_json::json!({ "name": name, "type": ty })
                 })
                 .collect();
-            if strukt.is_handle {
-                let name = match target.as_deref() {
-                    Some(t) => api_item_name(&strukt.name, t, &pkg, false),
-                    None => strukt.name.clone(),
-                };
-                items.push(serde_json::json!({ "kind": "handle", "name": name }));
-                continue;
-            }
             let name = match target.as_deref() {
                 Some(t) => api_item_name(&strukt.name, t, &pkg, false),
                 None => strukt.name.clone(),
             };
-            items.push(serde_json::json!({ "kind": "struct", "name": name, "fields": fields }));
+            decl_items.push((
+                strukt.ast_index,
+                serde_json::json!({ "kind": "struct", "name": name, "fields": fields }),
+            ));
         }
+        decl_items.sort_by_key(|(index, _)| *index);
+        items.extend(decl_items.into_iter().map(|(_, item)| item));
         for enumeration in &module.enums {
             if !enumeration.is_api {
                 continue;

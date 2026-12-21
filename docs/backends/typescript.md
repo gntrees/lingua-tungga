@@ -30,6 +30,8 @@ target**; `tsc --strict` is the static gate and the full conformance suite runs 
 | `Set<T>` | native `Set<T>` with sorted helpers for primitive elements; `lt.LSet<T>` ordered-entry fallback for composite/object elements |
 | `Option<T>` | `lt.Opt<T>` = union `{tag:"some"\|"none", values, __lt_meta}` |
 | `Result<T,E>` | `lt.Res<T,E>` = union `{tag:"ok"\|"err", …}` |
+| `Handle` (`Name :: handle`) | `unknown` |
+| `Option<Handle>` | `lt.Opt<unknown>` |
 | `enum` | a single identifier: `export type Enum` + `export const Enum`, variants called as `Enum.Variant(...)`; variant order & display live in the shared `Enum_variant` |
 | `struct` | `class` with `readonly` fields, object constructor `{ field: … }`, `__lt_eq`, `__lt_cmp`, `__lt_to_string`; `embed` fields remain regular fields and widens to `users.tableInfo` |
 | package-level functions | `export function name(...)` for `api`; `export function _lt_<pkg>_name(...)` for `export` without `api` |
@@ -48,6 +50,11 @@ target**; `tsc --strict` is the static gate and the full conformance suite runs 
 | JSX | `new Struct({ field: …, children: lt.list([...]) })` |
 | `expect.eq` etc. | `lt.expectEqual` / `expectNotEqual` / `expectTrue` / `expectFalse` |
 | `name :: test` | `it("humanized name", …)` in `tests/<package>.test.ts`; the display label humanises underscores to spaces (`formats_with_currency` → `formats with currency`) and identifiers/functions keep the source identifier |
+
+`Handle` is an opaque host-owned value, not a pointer or an integer ID; the host creates,
+owns, and frees it. TypeScript uses the tagged `Option` runtime (`lt.Opt<unknown>`) for
+`Option<Handle>`, not the nullable-pointer optimization; types containing a handle lose
+`Eq`/`Ord`/`Display`.
 
 `number` is used only for widths up to 32 bits and `bigint` for 64/128-bit widths; there is
 no automatic `number` ↔ `bigint` conversion at the `api` boundary. `Decimal<S,W>` uses a

@@ -355,6 +355,62 @@ fn imports_resolve_against_the_filesystem() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn hovers_imported_and_qualified_handles() {
+    let dir = temp_dir("handle-hover");
+    let lib = dir.join("lib.lt");
+    let app = dir.join("app.lt");
+    let lib_text = "lib :: package {\n  export api Store :: handle\n}\n";
+    let app_text = "app :: package {\n  lib { Store } :: import\n  l :: import lib\n\n  export a :: (s: Store) -> Bool { true }\n  export b :: (s: l.Store) -> Bool { true }\n}\n";
+    std::fs::write(&lib, lib_text).unwrap();
+    std::fs::write(&app, app_text).unwrap();
+    let app_lines: Vec<&str> = app_text.lines().collect();
+    let a_line = app_lines
+        .iter()
+        .position(|line| line.contains("(s: Store)"))
+        .unwrap();
+    let a_col = app_lines[a_line].find("Store").unwrap();
+    let b_line = app_lines
+        .iter()
+        .position(|line| line.contains("l.Store"))
+        .unwrap();
+    let b_col = app_lines[b_line].find("Store").unwrap();
+    let app_uri = file_uri(&app);
+    let messages = vec![
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "processId": null, "rootUri": null, "capabilities": {}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": file_uri(&lib), "languageId": "lingua-tungga", "version": 1, "text": lib_text}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "textDocument/didOpen", "params": {
+            "textDocument": {"uri": app_uri, "languageId": "lingua-tungga", "version": 1, "text": app_text}
+        }}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover", "params": {
+            "textDocument": {"uri": app_uri},
+            "position": {"line": a_line, "character": a_col}
+        }}),
+        json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/hover", "params": {
+            "textDocument": {"uri": app_uri},
+            "position": {"line": b_line, "character": b_col}
+        }}),
+        json!({"jsonrpc": "2.0", "method": "exit"}),
+    ];
+    let responses = lsp(&messages);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        response(&responses, 2)["contents"]["value"],
+        json!("handle(Store)"),
+        "destructured handle hover: {responses:?}"
+    );
+    assert_eq!(
+        response(&responses, 3)["contents"]["value"],
+        json!("handle(Store)"),
+        "qualified handle hover: {responses:?}"
+    );
+}
+
 // Windows reports buffer paths differently from the loader, and this session
 // still ends with zero highlights there while hover/definition pass. Keep the
 // test on the platforms where the mapping is understood instead of hiding a

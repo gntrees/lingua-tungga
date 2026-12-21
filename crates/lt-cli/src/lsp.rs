@@ -725,7 +725,77 @@ fn hover(output: &CheckOutput, path: &str, offset: usize) -> Option<String> {
             best = Some((length, ty.to_string()));
         }
     }
-    best.map(|(_, ty)| ty)
+    if let Some((_, ty)) = best {
+        return Some(ty);
+    }
+    let module = &output.program.modules[module];
+    let (word, span) = word_span_at(&module.source, offset)?;
+    if module.handles.iter().any(|handle| handle.name == word) {
+        return Some(format!("handle({word})"));
+    }
+    let before = module.source[..span.start].trim_end();
+    let resolved = if let Some(stripped) = before.strip_suffix('.') {
+        let qualifier_start = stripped
+            .rfind(|ch: char| !(ch.is_alphanumeric() || ch == '_'))
+            .map(|index| index + 1)
+            .unwrap_or(0);
+        let qualifier = &stripped[qualifier_start..];
+        module
+            .imports
+            .iter()
+            .find(|import| import.binding == qualifier)
+            .and_then(|import| {
+                visible_handle_name(
+                    &output.program,
+                    import.module,
+                    &word,
+                    &mut std::collections::HashSet::new(),
+                )
+            })
+    } else {
+        module.imports.iter().find_map(|import| {
+            import.items.iter().find_map(|item| {
+                if item.binding != word {
+                    return None;
+                }
+                visible_handle_name(
+                    &output.program,
+                    import.module,
+                    &item.name,
+                    &mut std::collections::HashSet::new(),
+                )
+            })
+        })
+    };
+    resolved.map(|name| format!("handle({name})"))
+}
+
+fn visible_handle_name(
+    program: &lt_hir::Program,
+    module: usize,
+    name: &str,
+    seen: &mut std::collections::HashSet<usize>,
+) -> Option<String> {
+    if !seen.insert(module) {
+        return None;
+    }
+    let module_info = &program.modules[module];
+    if module_info.handles.iter().any(|handle| handle.name == name) {
+        return Some(name.to_string());
+    }
+    for import in &module_info.imports {
+        if !import.is_export {
+            continue;
+        }
+        for item in &import.items {
+            if item.binding == name {
+                if let Some(found) = visible_handle_name(program, import.module, &item.name, seen) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+    None
 }
 
 fn word_at(text: &str, offset: usize) -> Option<String> {
@@ -771,6 +841,12 @@ fn definition(
         spans.extend(
             module
                 .enums
+                .iter()
+                .map(|decl| (decl.name.clone(), decl.span)),
+        );
+        spans.extend(
+            module
+                .handles
                 .iter()
                 .map(|decl| (decl.name.clone(), decl.span)),
         );
@@ -894,6 +970,9 @@ fn symbols(output: &CheckOutput, path: &str) -> Vec<Value> {
         for strukt in &module.structs {
             entries.push((module_id, strukt.name.clone(), 23, strukt.span));
         }
+        for handle in &module.handles {
+            entries.push((module_id, handle.name.clone(), 5, handle.span));
+        }
         for enumeration in &module.enums {
             entries.push((module_id, enumeration.name.clone(), 10, enumeration.span));
         }
@@ -941,6 +1020,7 @@ fn declaration_at(
             .iter()
             .map(|d| (&d.name, d.span))
             .chain(module.enums.iter().map(|d| (&d.name, d.span)))
+            .chain(module.handles.iter().map(|d| (&d.name, d.span)))
             .chain(module.functions.iter().map(|d| (&d.name, d.span)))
             .chain(module.bindings.iter().map(|d| (&d.name, d.span)))
         {
@@ -1082,6 +1162,9 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
     }
     for strukt in &module.structs {
         items.push(item(&strukt.name, 22, None));
+    }
+    for handle in &module.handles {
+        items.push(item(&handle.name, 7, None));
     }
     for enumeration in &module.enums {
         items.push(item(&enumeration.name, 13, None));
@@ -1239,6 +1322,9 @@ fn workspace_symbols(output: &CheckOutput, query: &str) -> Vec<Value> {
         for strukt in &module.structs {
             push(&strukt.name, 22, strukt.span);
         }
+        for handle in &module.handles {
+            push(&handle.name, 5, handle.span);
+        }
         for enumeration in &module.enums {
             push(&enumeration.name, 13, enumeration.span);
         }
@@ -1374,6 +1460,8 @@ fn decl_name(
         found = Some((declaration.name.clone(), NameRule::PascalCase));
     } else if let Some(declaration) = module.enums.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), NameRule::PascalCase));
+    } else if let Some(declaration) = module.handles.iter().find(|item| item.span == decl) {
+        found = Some((declaration.name.clone(), NameRule::PascalCase));
     } else if let Some(declaration) = module.functions.iter().find(|item| item.span == decl) {
         found = Some((declaration.name.clone(), NameRule::SnakeCase));
     } else if let Some(declaration) = module.bindings.iter().find(|item| item.span == decl) {
@@ -1462,6 +1550,12 @@ fn rename_target(
         .chain(
             module
                 .enums
+                .iter()
+                .map(|item| (&item.name, item.span, NameRule::PascalCase)),
+        )
+        .chain(
+            module
+                .handles
                 .iter()
                 .map(|item| (&item.name, item.span, NameRule::PascalCase)),
         )
@@ -1857,6 +1951,10 @@ fn find_export(
             .any(|item| item.is_export && item.name == name)
             || module
                 .enums
+                .iter()
+                .any(|item| item.is_export && item.name == name)
+            || module
+                .handles
                 .iter()
                 .any(|item| item.is_export && item.name == name)
         {

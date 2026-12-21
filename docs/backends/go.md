@@ -28,6 +28,8 @@ full conformance suite passes in `go test`.
 | `Value` | prelude enum `value` as `lt.Variant` with `Int(I64)`, `Number(JsonNumber)`, `Str(Utf8)`; `lt.JSONParse/JSONStringify` + `lt.ValueFactory` |
 | `Set<T>` | `map[T]struct{}` with sorted helpers for comparable primitive elements; `lt.Set[T]` ordered-entry fallback for non-comparable/composite elements |
 | `Option<T>` / `Result<T,E>` | `lt.Variant` (or `lt.Opt[T]`/`lt.Res[T,E]` aliases) in both `api` and non-`api` positions |
+| `Handle` (`Name :: handle`) | `any` |
+| `Option<Handle>` | `lt.Variant` |
 | `enum` | `lt.Variant` with `Type` = enum name, `Package` = declaring package, and constructor `EnumVariant(...)` |
 | `struct` | `struct` with exported fields + `NewUser(...)`; `api` and non-`api` use the same type (no `*Impl`/conversion layer) |
 | package-level functions | `func Name(...)` for `api`, `func Lt_PkgName(...)` for `export` without `api`, `func name(...)` (camelCase) for private; `api` functions are emitted directly with boundary mode wrappers |
@@ -43,6 +45,10 @@ full conformance suite passes in `go test`.
 | JSX | call to `New<Struct>(...)` |
 | `expect.eq` etc. | `lt.ExpectEqual` / `ExpectNotEqual` / `ExpectTrue` / `ExpectFalse` |
 | `name :: test` | `func Test<Name>(t *testing.T)` derived from the `snake_case` test identifier, in `<package>_test.go`, **in the same package** |
+
+`Handle` is an opaque host-owned value, not a pointer or an integer ID; the host creates,
+owns, and frees it. Go uses the tagged `lt.Variant` Option runtime for `Option<Handle>`,
+not the nullable-pointer optimization; types containing a handle lose `Eq`/`Ord`/`Display`.
 
 `api(convert)`/`api(trap)` are per-procedure boundary modes, defaulting to `lt.toml`
 `[api] boundary = "convert"`. Convert mode truncates fractions toward zero and wraps low
@@ -84,7 +90,7 @@ fallbacks. `Option`/`Result`, enums with payloads, and insertion-ordered `Dict` 
 minimal `lt.Variant` and `lt.Dict` runtime types; `api` no longer emits the old
 `*Impl`/`LtTo*`/`LtFrom*` dual shape. All generated types and functions carry `LtEq`,
 `LtCmp`, `LtDisplay`, and `String` as appropriate. API parameters and results are deep-copied
-at the boundary with `lt.Copy` (preserving opaque pointer handles) and package-binding/field
+at the boundary with `lt.Copy` (preserving opaque handles) and package-binding/field
 reads copy mutable values. `api` parameters are validated/converted according to the
 procedure's `convert`/`trap` mode; return values are valid by construction.
 

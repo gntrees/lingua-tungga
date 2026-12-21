@@ -26,6 +26,7 @@ pub struct IrModule {
     pub is_root: bool,
     pub structs: Vec<IrStruct>,
     pub enums: Vec<IrEnum>,
+    pub handles: Vec<IrHandle>,
     pub functions: Vec<IrFn>,
     pub bindings: Vec<IrBinding>,
     pub tests: Vec<IrTest>,
@@ -37,8 +38,13 @@ pub struct IrStruct {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
-    pub is_handle: bool,
     pub fields: Vec<IrField>,
+}
+
+#[derive(Debug, Clone)]
+pub struct IrHandle {
+    pub name: String,
+    pub is_export: bool,
 }
 
 #[derive(Debug, Clone)]

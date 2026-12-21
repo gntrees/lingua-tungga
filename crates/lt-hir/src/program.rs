@@ -50,6 +50,7 @@ pub struct Module {
     pub imports: Vec<ImportInfo>,
     pub structs: Vec<StructInfo>,
     pub enums: Vec<EnumInfo>,
+    pub handles: Vec<HandleInfo>,
     pub functions: Vec<FnInfo>,
     pub bindings: Vec<BindingInfo>,
     pub tests: Vec<TestInfo>,
@@ -113,7 +114,6 @@ pub struct StructInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
-    pub is_handle: bool,
     pub generics: Vec<String>,
     pub fields: Vec<FieldInfo>,
     pub span: Span,
@@ -126,6 +126,17 @@ impl StructInfo {
     pub fn embed_field(&self) -> Option<&FieldInfo> {
         self.fields.iter().find(|field| field.is_embed)
     }
+}
+
+/// `[export] api Name :: handle`: an opaque host-owned value with no fields,
+/// generics, or methods.
+#[derive(Debug, Clone)]
+pub struct HandleInfo {
+    pub name: String,
+    pub is_export: bool,
+    pub span: Span,
+    /// Index into `Module::ast.items`.
+    pub ast_index: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -218,6 +229,14 @@ impl Program {
             .find(|decl| decl.name == name.name)
     }
 
+    pub fn handle_of(&self, name: &TypeName) -> Option<&HandleInfo> {
+        self.modules
+            .get(name.module)?
+            .handles
+            .iter()
+            .find(|decl| decl.name == name.name)
+    }
+
     pub fn enum_of(&self, name: &TypeName) -> Option<&EnumInfo> {
         self.modules
             .get(name.module)?
@@ -237,6 +256,13 @@ impl Program {
     pub fn find_struct(&self, module: ModuleId, name: &str) -> Option<&StructInfo> {
         self.modules[module]
             .structs
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn find_handle(&self, module: ModuleId, name: &str) -> Option<&HandleInfo> {
+        self.modules[module]
+            .handles
             .iter()
             .find(|decl| decl.name == name)
     }

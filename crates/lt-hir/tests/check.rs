@@ -2445,6 +2445,276 @@ fn handle_cannot_be_compared() {
 }
 
 #[test]
+fn handle_declarations_are_separate_from_structs_and_keep_names() {
+    let source = pkg("h", "export api Store :: handle\napi Internal :: handle");
+    let mut loader = MapLoader::new();
+    loader.add("h.lt", &source);
+    let out = check_entries(&[PathBuf::from("h.lt")], &mut loader);
+    assert!(
+        out.diagnostics.is_empty(),
+        "unexpected diagnostics: {:#?}",
+        out.diagnostics
+    );
+    let module = &out.program.modules[0];
+    assert!(module.structs.is_empty());
+    let names: Vec<(&str, bool)> = module
+        .handles
+        .iter()
+        .map(|handle| (handle.name.as_str(), handle.is_export))
+        .collect();
+    assert_eq!(names, [("Store", true), ("Internal", false)]);
+    let store = lt_hir::TypeName {
+        module: module.id,
+        name: "Store".to_string(),
+    };
+    assert!(out.program.handle_of(&store).is_some());
+    assert!(out.program.struct_of(&store).is_none());
+}
+
+#[test]
+fn handle_identifier_stays_usable_in_bindings_fields_and_procedures() {
+    assert_ok(
+        &one(
+            "h",
+            r#"
+HANDLE :: 1
+
+export read_handle :: () -> I64 {
+  HANDLE
+}
+"#,
+        ),
+        "h.lt",
+    );
+    assert_ok(
+        &one(
+            "h",
+            r#"
+export handle :: () -> I64 {
+  1
+}
+
+export Box :: struct {
+  handle: I64
+}
+
+export make :: () -> Box {
+  Box(handle: handle())
+}
+"#,
+        ),
+        "h.lt",
+    );
+}
+
+#[test]
+fn handle_is_allowed_in_fields_payloads_arrays_options_and_results() {
+    let body = r#"
+export api Store :: handle
+
+export api Holder :: struct {
+  store: Store
+  maybe: Option<Store>
+  result: Result<Store, Utf8>
+  arr: Store[2]
+  list: List<Store>
+}
+
+export api Kind :: enum {
+  One(Store)
+  Two(Option<Store>, Result<Store, Utf8>)
+}
+
+export api echo :: (s: Store) -> Store { s }
+
+export api pick :: (o: Option<Store>) -> Option<Store> {
+  match o {
+    Some(s) => Some(s)
+    None => None
+  }
+}
+"#;
+    assert_ok(&one("h", body), "h.lt");
+}
+
+#[test]
+fn handle_type_arguments_are_rejected() {
+    let source = pkg(
+        "h",
+        "api Store :: handle\n\napi bad :: (s: Store<I64>) -> I64 { 1 }",
+    );
+    assert_has(
+        &[("h.lt", source)],
+        "h.lt",
+        "an `api handle` takes no type arguments",
+    );
+}
+
+#[test]
+fn handle_containing_types_reject_equality_ordering_and_display() {
+    let eq = pkg(
+        "h",
+        "api Store :: handle\napi Holder :: struct { s: Store }\napi same :: (a: Holder, b: Holder) -> Bool { a == b }",
+    );
+    assert_has(&[("h.lt", eq)], "h.lt", "cannot be compared");
+
+    let ord = pkg(
+        "h",
+        "api Store :: handle\napi Holder :: struct { s: Store }\napi less :: (a: Holder, b: Holder) -> Bool { a < b }",
+    );
+    assert_has(&[("h.lt", ord)], "h.lt", "cannot be ordered");
+
+    let disp = pkg(
+        "h",
+        "api Store :: handle\napi Holder :: struct { s: Store }\napi show :: (a: Holder) -> Utf8 { display.to_string(a) }",
+    );
+    assert_has(&[("h.lt", disp)], "h.lt", "cannot be converted to `Utf8`");
+
+    for ty in ["Option<Store>", "Store[2]"] {
+        let source = pkg(
+            "h",
+            &format!("api Store :: handle\napi same :: (a: {ty}, b: {ty}) -> Bool {{ a == b }}"),
+        );
+        assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
+    }
+
+    let result = pkg(
+        "h",
+        "api Store :: handle\napi same :: (a: Result<Store, Utf8>, b: Result<Store, Utf8>) -> Bool { a == b }",
+    );
+    assert_has(
+        &[("h.lt", result)],
+        "h.lt",
+        "Result operand must be handled",
+    );
+
+    let messages = run(&one("h", "api read :: () -> I64 { handle }"), "h.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("unknown variable `handle`")),
+        "expected unknown-variable diagnostic, got {messages:#?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("opaque handle")),
+        "non-binding unresolved `handle` should not get the binding hint: {messages:#?}"
+    );
+}
+
+#[test]
+fn handle_cannot_use_reserved_builtin_type_names() {
+    let source = pkg("h", "export api Utf8 :: handle");
+    assert_has(
+        &[("h.lt", source)],
+        "h.lt",
+        "`Utf8` is a reserved built-in type name",
+    );
+}
+
+#[test]
+fn handle_containing_types_are_rejected_where_eq_ord_or_display_is_needed() {
+    let sort = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort() }",
+    );
+    assert_has(&[("h.lt", sort)], "h.lt", "cannot be ordered");
+
+    let contains = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Bool { xs.contains(s) }",
+    );
+    assert_has(&[("h.lt", contains)], "h.lt", "cannot be compared");
+
+    let index_of = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>, s: Store) -> Option<U64> { xs.index_of(s) }",
+    );
+    assert_has(&[("h.lt", index_of)], "h.lt", "cannot be compared");
+
+    let sort_by = pkg(
+        "h",
+        "api Store :: handle\napi f :: (xs: List<Store>) -> List<Store> { xs.sort_by((s) => s) }",
+    );
+    assert_has(
+        &[("h.lt", sort_by)],
+        "h.lt",
+        "orderable key, not a function or opaque handle",
+    );
+
+    let set = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Set<Store> { set.empty() }",
+    );
+    assert_has(&[("h.lt", set)], "h.lt", "`Set` elements must support");
+
+    let map = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Map<Store, I64> { map.empty() }",
+    );
+    assert_has(&[("h.lt", map)], "h.lt", "`Map` keys must support");
+
+    let interpolation = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> Utf8 { `${s}` }",
+    );
+    assert_has(&[("h.lt", interpolation)], "h.lt", "cannot be interpolated");
+
+    let expect = pkg(
+        "h",
+        "api Store :: handle\napi none :: () -> Option<Store> { None }\nshow :: test { expect.eq(none(), None) }",
+    );
+    assert_has(&[("h.lt", expect)], "h.lt", "cannot be compared");
+
+    let inferred_map = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> U64 {\n  m := map.empty()\n  x := m.insert(s, 1)\n  x.len()\n}",
+    );
+    assert_has(&[("h.lt", inferred_map)], "h.lt", "`Map` keys must support");
+
+    let inferred_set = pkg(
+        "h",
+        "api Store :: handle\napi f :: (s: Store) -> U64 {\n  m := set.empty()\n  x := m.insert(s)\n  x.len()\n}",
+    );
+    assert_has(
+        &[("h.lt", inferred_set)],
+        "h.lt",
+        "`Set` elements must support",
+    );
+}
+
+#[test]
+fn handle_containing_values_still_work_without_traits() {
+    let body = r#"
+export api Store :: handle
+
+export api xs :: (s: Store) -> List<Store> { [s] }
+export api m :: () -> Map<Utf8, Store> { map.empty() }
+"#;
+    assert_ok(&one("h", body), "h.lt");
+}
+
+#[test]
+fn receiver_method_on_handle_is_rejected() {
+    let source = pkg(
+        "h",
+        "api Catalog :: handle\n\napi use_it :: (c: Catalog) -> I64 { c.len() }",
+    );
+    assert_has(&[("h.lt", source)], "h.lt", "has no methods");
+}
+
+#[test]
+fn unresolved_handle_binding_gets_an_opaque_handle_hint() {
+    let source = pkg("h", "Store :: handle");
+    assert_has(
+        &[("h.lt", source)],
+        "h.lt",
+        "if you meant an opaque handle, write `api Name :: handle`",
+    );
+}
+
+#[test]
 fn unused_imports_are_checked_per_package() {
     let source = "a :: package {\n  b { helper } :: import\n\n  export one :: () -> I64 { 1 }\n}\n\nb :: package {\n  export helper :: () -> I64 { 2 }\n}\n";
     assert_has(&[("two.lt", source.to_string())], "two.lt", "is never used");

@@ -192,11 +192,19 @@ C/Go/Rust use nominal types. Composite types keep nominal wrappers/brands.
 | `JsonNumber` | branded `string` | `NewType(str)` | `type JsonNumber string` | `lt_json_number {ptr,len}` | newtype |
 | `struct` | readonly class | frozen dataclass | struct + constructor | struct | struct |
 | `enum` | tagged class/union | frozen dataclass/union | `lt.Variant`/tagged struct | tag + union | native enum |
-| `handle` | opaque object | opaque wrapper | opaque pointer/wrapper | `void *` | opaque newtype/pointer |
+| `Handle` (`Name :: handle`) | `unknown` | `object` | `any` | `void *` | `*mut core::ffi::c_void` |
+| `Option<Handle>` | `lt.Opt<unknown>` | `_lt.Opt[object]` | `lt.Variant` | `void *` (`NULL` = `None`) | `Option<*mut core::ffi::c_void>` |
 | `(A,B)->R` | `(a,b)=>R` | `Callable[[A,B],R]` | `func(A,B) R` | closure struct `{env,fn}` | `Box<dyn Fn(A,B)->R>` |
 | generic decl | generic | `Generic`/`TypeVar` | type parameter | closed monomorphization | generic |
-| `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Opt[T]`/`lt.Variant` | tagged struct; handle nullable | `Option<T>` |
+| `Option<T>` | `lt.Opt<T>` | `lt.Opt[T]` | `lt.Opt[T]`/`lt.Variant` | tagged struct; `Option<handle>` and `Option<(..) -> ..>` are nullable pointers | `Option<T>` |
 | `Result<T,E>` | `lt.Res<T,E>` | `lt.Res[T,E]` | `lt.Res[T,E]`/`lt.Variant` | tagged struct | `Result<T,E>` |
+
+`Handle` is an opaque host-owned value, not a pointer or an integer ID; the host
+creates, owns, and frees it, while LT only stores, passes, returns, and hands it
+to host callbacks. Types containing a handle lose `Eq`/`Ord`/`Display`, and C
+emits no `LtEq_*`/`LtCmp_*`/`LtDisp_*` helpers for handles or handle-containing
+types. Only C and Rust use the nullable-pointer optimization for `Option<Handle>`;
+TypeScript, Python, and Go use their tagged `Option` runtime.
 
 ### 6.2 Collections
 

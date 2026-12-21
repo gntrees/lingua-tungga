@@ -1119,10 +1119,11 @@ fn package_bindings_starting_with_handle_expression_are_not_handles() {
     let package = first_package(&file);
     assert!(matches!(&package.items[0], PackageItem::Binding(binding) if binding.name == "H"));
     assert!(matches!(&package.items[1], PackageItem::Binding(binding) if binding.name == "J"));
-    let PackageItem::Struct(handle) = &package.items[2] else {
+    let PackageItem::Handle(handle) = &package.items[2] else {
         panic!("expected handle");
     };
-    assert!(handle.is_handle);
+    assert_eq!(handle.name, "Store");
+    assert!(handle.is_export);
 }
 
 #[test]
@@ -1150,11 +1151,10 @@ fn package_items_export_api_handle_and_bindings() {
     );
     let package = first_package(&file);
     assert_eq!(package.items.len(), 5);
-    let PackageItem::Struct(handle) = &package.items[0] else {
+    let PackageItem::Handle(handle) = &package.items[0] else {
         panic!("expected handle");
     };
-    assert!(handle.is_handle);
-    assert!(handle.is_api && handle.is_export);
+    assert!(handle.is_export);
     assert_eq!(handle.name, "Store");
     let PackageItem::Enum(role) = &package.items[1] else {
         panic!("expected enum");
@@ -1178,6 +1178,107 @@ fn package_items_export_api_handle_and_bindings() {
     };
     assert!(run.ret.is_none());
     assert!(run.body.stmts.is_empty());
+}
+
+#[test]
+fn handle_declarations_with_and_without_export_require_api() {
+    let file = parse_ok(
+        r#"h :: package {
+  export api Store :: handle
+  api Internal :: handle
+}"#,
+    );
+    let package = first_package(&file);
+    let PackageItem::Handle(store) = &package.items[0] else {
+        panic!("expected exported handle");
+    };
+    assert!(store.is_export);
+    assert_eq!(store.name, "Store");
+    let PackageItem::Handle(internal) = &package.items[1] else {
+        panic!("expected private handle");
+    };
+    assert!(!internal.is_export);
+    assert_eq!(internal.name, "Internal");
+}
+
+#[test]
+fn bindings_named_like_handles_are_ordinary_bindings() {
+    let file = parse_ok(
+        r#"h :: package {
+  handle :: 1
+  x :: handle
+  export y :: handle
+  H :: handle()
+  J :: handle + 1
+}"#,
+    );
+    let package = first_package(&file);
+    assert!(matches!(&package.items[0], PackageItem::Binding(b) if b.name == "handle"));
+    assert!(matches!(&package.items[1], PackageItem::Binding(b) if b.name == "x"));
+    let PackageItem::Binding(x) = &package.items[1] else {
+        panic!("expected binding");
+    };
+    assert!(matches!(&x.value, Expr::Ident { name, .. } if name == "handle"));
+    let PackageItem::Binding(exported) = &package.items[2] else {
+        panic!("expected exported binding");
+    };
+    assert!(exported.is_export);
+    assert!(matches!(&exported.value, Expr::Ident { name, .. } if name == "handle"));
+    assert!(matches!(&package.items[3], PackageItem::Binding(b) if b.name == "H"));
+    assert!(matches!(&package.items[4], PackageItem::Binding(b) if b.name == "J"));
+}
+
+#[test]
+fn handle_stays_usable_as_binding_type_field_and_proc_identifier() {
+    let file = parse_ok(
+        r#"a :: package {
+  handle :: 1
+}
+
+b :: package {
+  handle :: struct {
+    handle: I64
+  }
+}
+
+c :: package {
+  handle :: (x: handle) -> handle {
+    x
+  }
+}"#,
+    );
+    assert_eq!(file.packages.len(), 3);
+    assert!(
+        matches!(&first_package(&file).items[0], PackageItem::Binding(b) if b.name == "handle")
+    );
+    let PackageItem::Struct(decl) = &file.packages[1].items[0] else {
+        panic!("expected struct named handle");
+    };
+    assert_eq!(decl.name, "handle");
+    assert_eq!(decl.fields[0].name, "handle");
+    let PackageItem::Fn(decl) = &file.packages[2].items[0] else {
+        panic!("expected proc named handle");
+    };
+    assert_eq!(decl.name, "handle");
+    assert_eq!(decl.params[0].ty.name(), "handle");
+    assert_eq!(decl.ret.as_ref().map(|ty| ty.name()), Some("handle".into()));
+}
+
+#[test]
+fn handle_declaration_rejects_fields_generics_and_boundary_modes() {
+    let fields = parse("h :: package {\n  api Store :: handle {\n    a: I64\n  }\n}\n");
+    assert!(fields.diagnostics.iter().any(|d| d
+        .message
+        .contains("a handle has no fields; write `api Name :: handle`")));
+    let generics = parse("h :: package {\n  api Store<T> :: handle\n}\n");
+    assert!(generics
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("handles cannot take generic parameters")));
+    let boundary = parse("h :: package {\n  api(convert) Store :: handle\n}\n");
+    assert!(boundary.diagnostics.iter().any(|d| d
+        .message
+        .contains("`api(convert)`/`api(trap)` applies only to procedures")));
 }
 
 #[test]
