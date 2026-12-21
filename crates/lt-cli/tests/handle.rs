@@ -201,7 +201,11 @@ fn handle_api_manifest_matches_settled_target_types() {
             .unwrap_or_else(|| panic!("missing handle item for {:?}: {value}", case.target));
         let handle_name = handle["name"].as_str().unwrap();
         assert!(!handle_name.is_empty(), "{value}");
-        assert_eq!(handle["name"], case.handle_item, "{:?}: {value}", case.target);
+        assert_eq!(
+            handle["name"], case.handle_item,
+            "{:?}: {value}",
+            case.target
+        );
 
         let holder = items
             .iter()
@@ -209,10 +213,26 @@ fn handle_api_manifest_matches_settled_target_types() {
             .unwrap_or_else(|| panic!("missing Holder for {:?}: {value}", case.target));
         let fields = holder["fields"].as_array().unwrap();
         assert_eq!(fields.len(), 2, "{:?}: {value}", case.target);
-        assert_eq!(fields[0]["name"], case.store_field, "{:?}: {value}", case.target);
-        assert_eq!(fields[0]["type"], case.handle_ty, "{:?}: {value}", case.target);
-        assert_eq!(fields[1]["name"], case.maybe_field, "{:?}: {value}", case.target);
-        assert_eq!(fields[1]["type"], case.option_ty, "{:?}: {value}", case.target);
+        assert_eq!(
+            fields[0]["name"], case.store_field,
+            "{:?}: {value}",
+            case.target
+        );
+        assert_eq!(
+            fields[0]["type"], case.handle_ty,
+            "{:?}: {value}",
+            case.target
+        );
+        assert_eq!(
+            fields[1]["name"], case.maybe_field,
+            "{:?}: {value}",
+            case.target
+        );
+        assert_eq!(
+            fields[1]["type"], case.option_ty,
+            "{:?}: {value}",
+            case.target
+        );
 
         let describe = items
             .iter()
@@ -220,8 +240,16 @@ fn handle_api_manifest_matches_settled_target_types() {
             .unwrap_or_else(|| panic!("missing describe for {:?}: {value}", case.target));
         let params = describe["params"].as_array().unwrap();
         assert_eq!(params.len(), 2, "{:?}: {value}", case.target);
-        assert_eq!(params[0]["type"], case.option_ty, "{:?}: {value}", case.target);
-        assert_eq!(params[1]["type"], case.label_ty, "{:?}: {value}", case.target);
+        assert_eq!(
+            params[0]["type"], case.option_ty,
+            "{:?}: {value}",
+            case.target
+        );
+        assert_eq!(
+            params[1]["type"], case.label_ty,
+            "{:?}: {value}",
+            case.target
+        );
         assert_eq!(describe["ret"], case.utf8_ty, "{:?}: {value}", case.target);
 
         let choose = items
@@ -230,8 +258,16 @@ fn handle_api_manifest_matches_settled_target_types() {
             .unwrap_or_else(|| panic!("missing choose for {:?}: {value}", case.target));
         let params = choose["params"].as_array().unwrap();
         assert_eq!(params.len(), 2, "{:?}: {value}", case.target);
-        assert_eq!(params[0]["type"], case.option_ty, "{:?}: {value}", case.target);
-        assert_eq!(params[1]["type"], case.option_ty, "{:?}: {value}", case.target);
+        assert_eq!(
+            params[0]["type"], case.option_ty,
+            "{:?}: {value}",
+            case.target
+        );
+        assert_eq!(
+            params[1]["type"], case.option_ty,
+            "{:?}: {value}",
+            case.target
+        );
         assert_eq!(choose["ret"], case.option_ty, "{:?}: {value}", case.target);
 
         let get = items
@@ -240,7 +276,11 @@ fn handle_api_manifest_matches_settled_target_types() {
             .unwrap_or_else(|| panic!("missing get for {:?}: {value}", case.target));
         let params = get["params"].as_array().unwrap();
         assert_eq!(params.len(), 1, "{:?}: {value}", case.target);
-        assert_eq!(params[0]["type"], case.holder_ty, "{:?}: {value}", case.target);
+        assert_eq!(
+            params[0]["type"], case.holder_ty,
+            "{:?}: {value}",
+            case.target
+        );
         assert_eq!(get["ret"], case.option_ty, "{:?}: {value}", case.target);
     }
 }
@@ -276,11 +316,15 @@ fn c_handle_header_omits_meta_and_consumer_runs() {
     let end = start + header[start..].find("};").unwrap();
     let holder_block = &header[start..end];
     assert!(
-        holder_block.lines().any(|line| line.trim() == "void * store;"),
+        holder_block
+            .lines()
+            .any(|line| line.trim() == "void * store;"),
         "session_Holder store is not a bare handle pointer:\n{header}"
     );
     assert!(
-        holder_block.lines().any(|line| line.trim() == "void * maybe;"),
+        holder_block
+            .lines()
+            .any(|line| line.trim() == "void * maybe;"),
         "session_Holder maybe is not a nullable handle pointer:\n{header}"
     );
     assert!(
@@ -350,7 +394,9 @@ int main(void) {
     for source in &sources {
         cc.arg(source);
     }
-    cc.arg(&consumer).args(["-lm", "-o"]).arg(dir.join("consumer"));
+    cc.arg(&consumer)
+        .args(["-lm", "-o"])
+        .arg(dir.join("consumer"));
     let status = cc.status().unwrap();
     assert!(status.success(), "C handle consumer did not compile");
 
