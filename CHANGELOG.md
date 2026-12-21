@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 — 2026-12-21
 
 This release rolls up all changes since `0.15.0`, including the unpublished `0.16.0` work. Where earlier entries mention the intermediate `Int`/`Str`/`Float`/dynamic `Decimal` surface, the low-level types breaking-change entries below supersede them.
 
