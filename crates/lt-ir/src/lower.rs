@@ -2819,6 +2819,35 @@ impl<'a> Lowerer<'a> {
                     };
                 }
 
+                // A local variable shadows a package function of the same name.
+                let local_ty = self
+                    .scopes
+                    .iter()
+                    .rev()
+                    .find_map(|scope| scope.get(name).cloned());
+                if let Some(callee_ty) = local_ty {
+                    if matches!(callee_ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)) {
+                        let Some(items) = self.positional(args, span) else {
+                            return IrExpr::Var("undefined".to_string());
+                        };
+                        let params: Vec<(String, Ty, Span)> = match &callee_ty {
+                            Ty::Fn(params, _) | Ty::FnPtr(params, _) => params
+                                .iter()
+                                .enumerate()
+                                .map(|(index, ty)| (format!("_{index}"), ty.clone(), span))
+                                .collect(),
+                            _ => Vec::new(),
+                        };
+                        let args = self.lower_args(&items, &params);
+                        return IrExpr::CallValue {
+                            callee: Box::new(self.expr(callee)),
+                            args,
+                            ty,
+                        };
+                    }
+                    return self.unsupported(span, format!("`{name}` is not callable"));
+                }
+
                 if let Some((module, decl)) = self.fn_ref(name) {
                     let fn_name = decl.name.clone();
                     return self.positional_call(args, span, module, &fn_name, ty);
@@ -2826,12 +2855,7 @@ impl<'a> Lowerer<'a> {
 
                 // A local or package binding of function type. The callee's own
                 // span may not be in the type table, so consult the scope first.
-                let callee_ty = self
-                    .scopes
-                    .iter()
-                    .rev()
-                    .find_map(|scope| scope.get(name).cloned())
-                    .unwrap_or_else(|| self.ty_of(callee));
+                let callee_ty = self.ty_of(callee);
                 if matches!(callee_ty, Ty::Fn(_, _) | Ty::FnPtr(_, _)) {
                     let Some(items) = self.positional(args, span) else {
                         return IrExpr::Var("undefined".to_string());
@@ -3212,7 +3236,7 @@ impl<'a> Lowerer<'a> {
                             let receiver = self.coerce(receiver, &receiver_ty, &params[0].1);
                             let mut lowered = vec![receiver];
                             lowered.extend(self.lower_args(&items, &params[1..]));
-                            let mut actual = vec![params[0].1.clone()];
+                            let mut actual = vec![receiver_ty.clone()];
                             actual.extend(items.iter().map(|item| self.ty_of(item)));
                             let type_args = self.fn_type_args(&params, &generics, &actual);
                             return IrExpr::FnCall {

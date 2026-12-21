@@ -331,8 +331,17 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
             args,
             ..
         } => *target == module || args.iter().any(|arg| expr_mentions(arg, module)),
-        IrExpr::Builtin { receiver, args, .. } => {
-            expr_mentions(receiver, module) || args.iter().any(|arg| expr_mentions(arg, module))
+        IrExpr::Builtin {
+            receiver,
+            args,
+            recv_ty,
+            ty,
+            ..
+        } => {
+            expr_mentions(receiver, module)
+                || args.iter().any(|arg| expr_mentions(arg, module))
+                || type_mentions(recv_ty, module)
+                || type_mentions(ty, module)
         }
         IrExpr::Expect { args, .. } => args.iter().any(|arg| expr_mentions(arg, module)),
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } | IrExpr::Try { value, .. } => {
@@ -357,7 +366,12 @@ fn expr_mentions(expr: &IrExpr, module: ModuleId) -> bool {
         } => {
             expr_mentions(scrutinee, module)
                 || arms.iter().any(|arm| {
-                    pattern_mentions(&arm.pattern, module) || block_mentions(&arm.body, module)
+                    pattern_mentions(&arm.pattern, module)
+                        || arm
+                            .guard
+                            .as_ref()
+                            .is_some_and(|guard| expr_mentions(guard, module))
+                        || block_mentions(&arm.body, module)
                 })
         }
         IrExpr::Bin { lhs, rhs, .. } => expr_mentions(lhs, module) || expr_mentions(rhs, module),
