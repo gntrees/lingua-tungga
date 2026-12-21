@@ -41,7 +41,7 @@ Experimental. There is no compatibility promise before 1.0; the language specifi
 
 | | |
 |---|---|
-| Phase | 0.18.x — low-level types, fixed-scale Decimal, and boundary modes |
+| Phase | 0.17.x — low-level types, fixed-scale Decimal, and boundary modes |
 | Language | `.lt` |
 | Compiler | Rust, binary `lt` |
 | Targets | TypeScript, Python, Go, C, Rust |
