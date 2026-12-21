@@ -69,7 +69,7 @@ jobs:
     # Windows runs on every PR: path and line-ending bugs pass Linux and only
     # surface on main otherwise.
     runs-on: windows-latest
-    steps: &rust-platform-steps
+    steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -89,7 +89,26 @@ jobs:
     name: rust (macos-latest)
     if: github.event_name == 'push'
     runs-on: macos-latest
-    steps: *rust-platform-steps
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.96.0"
+      # The Go boundary consumer test spawns `go` on unix targets. The ubuntu
+      # and windows images already provide it, but the macOS image does not.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - uses: Swatinem/rust-cache@v2
+      - name: test
+        run: set -o pipefail; cargo test --workspace 2>&1 | tee test.log
+      - name: annotate failure
+        if: failure()
+        run: |
+          lines="$(grep -ahE 'error(\[E[0-9]+\])?:|panicked at|FAILED|test result: FAILED' test.log 2>/dev/null | tail -10)"
+          if [ -z "$lines" ]; then lines="$(tail -10 test.log 2>/dev/null)"; fi
+          printf '%s\n' "$lines" | sed 's/^/::error::/' || true
+          exit 0
 
   conformance-ts:
     name: conformance (ts)
