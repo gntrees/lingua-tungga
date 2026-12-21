@@ -2,6 +2,38 @@
 
 ## 0.17.1 — 2026-12-22
 
+### Dependency management v2
+
+- **Manifest and workspace support.** `lt.toml` now accepts `[package]`
+  (`name`, `version`, `license`), optional `[workspace] members`, and
+  `registry` dependencies alongside `git` and `path`. Workspaces share one
+  root `lt.lock`; member dependency tables merge and conflicting specs are
+  errors naming both manifests.
+- **Lock v2 with stable node IDs (breaking).** `lt.lock` is now
+  `version = 2` with stable node IDs (`git+<source>#<commit>`,
+  `registry+<index>#<package>@<version>`, `path+<path>`), per-file SHA-256
+  entries, dependency edges by node ID, and optional registry attestation
+  digests. Version 1 locks are rejected; run `lt update --all` to rewrite the
+  lock and continue. Build, check, test, and vendor remain read-only.
+- **Backtracking resolver and richer semver ranges.** Resolution now
+  backtracks with PubGrub-style conflict traces, supports `^`, `~`, `=`, `*`,
+  `>=`, `<=`, `>`, `<`, `!=`, and comma-separated AND ranges, opts into
+  pre-release versions only when the requirement names one, and keeps one
+  version per source per build.
+- **Optional sparse registry, publishing, and yanking.** User config
+  (`~/.config/lt/config.toml`, `LT_CONFIG`) defines named registries and a
+  default; `lt add --registry`, `lt publish [--registry] [--attestation]
+  [--oidc]`, and `lt yank <pkg>@<version>` use immutable checksum-verified
+  archives, content-addressed cache entries, and `vendor/`/`--offline`
+  support. Yanked versions are skipped by fresh resolution/update and warn
+  when already locked. Attestation digests, OIDC trusted publishing, and
+  optional transparency-log checks are opt-in; tokens stay out of `lt.toml`
+  and `lt.lock`. Published packages may depend only on registry packages;
+  path and git dependencies are rejected at publish time.
+- **Multi-version per source remains deferred (Phase 5).** Lock v2 node IDs
+  reserve room for semver-incompatible majors, but one version per source is
+  still enforced.
+
 ### Fixed
 
 - **CLI and LSP audit fixes.** LSP now records type-name uses for rename,
