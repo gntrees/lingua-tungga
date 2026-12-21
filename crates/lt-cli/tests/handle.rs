@@ -293,6 +293,12 @@ fn c_handle_header_omits_meta_and_consumer_runs() {
     build(&entry, "c", &out);
 
     let header = emitted(&out, "c/lt_api.h");
+    assert!(
+        header
+            .lines()
+            .any(|line| line.trim() == "typedef void * session_Session;"),
+        "C header should expose the package-mangled handle alias:\n{header}"
+    );
     for prefix in ["LtEq_", "LtCmp_", "LtDisp_"] {
         assert!(
             !header.contains(&format!("{prefix}h_")),

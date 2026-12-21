@@ -2285,6 +2285,7 @@ fn check_bindings(
 
         let (ty, local_diags, local_types, local_refs) = {
             let mut checker = Checker::new(program, module_id);
+            checker.in_package_binding = true;
             let expected = if matches!(annotated, Ty::Error) {
                 None
             } else {
@@ -2407,6 +2408,7 @@ struct Checker<'a> {
     ret: Ty,
     in_test: bool,
     in_lambda: bool,
+    in_package_binding: bool,
     /// Index of the innermost lambda's parameter scope, when inside one.
     lambda_floor: Option<usize>,
     loop_depth: u32,
@@ -2537,6 +2539,7 @@ impl<'a> Checker<'a> {
             ret: Ty::Unit,
             in_test: false,
             in_lambda: false,
+            in_package_binding: false,
             lambda_floor: None,
             loop_depth: 0,
             types: HashMap::new(),
@@ -3648,7 +3651,7 @@ impl<'a> Checker<'a> {
                             }
                         }
                     } else {
-                        let message = if name == "handle" {
+                        let message = if name == "handle" && self.in_package_binding {
                             "unknown variable `handle`; if you meant an opaque handle, write `api Name :: handle`".to_string()
                         } else {
                             format!("unknown variable `{name}`")
@@ -4038,6 +4041,14 @@ impl<'a> Checker<'a> {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
                 let left = self.resolve_deep(&left_raw);
                 let right = self.resolve_deep(&right_raw);
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -4046,14 +4057,6 @@ impl<'a> Checker<'a> {
                     self.diag(
                         span,
                         "values containing a function or opaque handle cannot be compared"
-                            .to_string(),
-                    );
-                    return Ty::Bool;
-                }
-                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
-                    self.diag(
-                        span,
-                        "Result operand must be handled with ? or match before comparison"
                             .to_string(),
                     );
                     return Ty::Bool;
@@ -4078,6 +4081,14 @@ impl<'a> Checker<'a> {
                 let (left_raw, right_raw) = self.check_pair_expr(lhs, rhs, None);
                 let left = self.resolve_deep(&left_raw);
                 let right = self.resolve_deep(&right_raw);
+                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
+                    self.diag(
+                        span,
+                        "Result operand must be handled with ? or match before comparison"
+                            .to_string(),
+                    );
+                    return Ty::Bool;
+                }
                 if contains_function(&left)
                     || contains_function(&right)
                     || self.type_contains_fnptr(&left)
@@ -4086,14 +4097,6 @@ impl<'a> Checker<'a> {
                     self.diag(
                         span,
                         "values containing a function or opaque handle cannot be ordered"
-                            .to_string(),
-                    );
-                    return Ty::Bool;
-                }
-                if matches!(left, Ty::Result(_, _)) || matches!(right, Ty::Result(_, _)) {
-                    self.diag(
-                        span,
-                        "Result operand must be handled with ? or match before comparison"
                             .to_string(),
                     );
                     return Ty::Bool;
@@ -5379,18 +5382,6 @@ impl<'a> Checker<'a> {
                             let (left, right) = self.check_pair_expr(items[0], items[1], None);
                             let left_res = self.resolve_deep(&left);
                             let right_res = self.resolve_deep(&right);
-                            if contains_function(&left_res)
-                                || contains_function(&right_res)
-                                || self.type_contains_fnptr(&left_res)
-                                || self.type_contains_fnptr(&right_res)
-                            {
-                                self.diag(
-                                    span,
-                                    "values containing a function or opaque handle cannot be ordered"
-                                        .to_string(),
-                                );
-                                return Ty::Error;
-                            }
                             if matches!(&left_res, Ty::Result(_, _))
                                 || matches!(&right_res, Ty::Result(_, _))
                             {
@@ -5410,6 +5401,18 @@ impl<'a> Checker<'a> {
                                 } else {
                                     Ty::Bool
                                 };
+                            }
+                            if contains_function(&left_res)
+                                || contains_function(&right_res)
+                                || self.type_contains_fnptr(&left_res)
+                                || self.type_contains_fnptr(&right_res)
+                            {
+                                self.diag(
+                                    span,
+                                    "values containing a function or opaque handle cannot be ordered"
+                                        .to_string(),
+                                );
+                                return Ty::Error;
                             }
                             let numeric_mix = matches!(
                                 (&left_res, &right_res),
@@ -6534,6 +6537,13 @@ impl<'a> Checker<'a> {
         let (left, right) = self.check_pair_expr(items[0], items[1], None);
         let left_res = self.resolve_deep(&left);
         let right_res = self.resolve_deep(&right);
+        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
+            self.diag(
+                span,
+                "Result operand must be handled with ? or match before comparison".to_string(),
+            );
+            return Ty::Bool;
+        }
         if contains_function(&left_res)
             || contains_function(&right_res)
             || self.type_contains_fnptr(&left_res)
@@ -6542,13 +6552,6 @@ impl<'a> Checker<'a> {
             self.diag(
                 span,
                 "values containing a function or opaque handle cannot be compared".to_string(),
-            );
-            return Ty::Bool;
-        }
-        if matches!(&left_res, Ty::Result(_, _)) || matches!(&right_res, Ty::Result(_, _)) {
-            self.diag(
-                span,
-                "Result operand must be handled with ? or match before comparison".to_string(),
             );
             return Ty::Bool;
         }

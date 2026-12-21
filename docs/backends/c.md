@@ -81,8 +81,9 @@ mistaken for the contract. Package-level bindings keep `UPPER_SNAKE_CASE` (`MAX_
 prefixed `Lt_money_MAX_AMOUNT` as applicable). Host-reserved identifiers, including source
 names matching freed keywords such as `static`, are escaped. Structural types keep
 generated names such as `Lt_o_n_shop_Book` for `Option<Book>`; the mangle is deterministic
-per type. An `api handle` is emitted as `void *` with no named C type, and `Option<handle>`
-uses the same nullable `void *` representation (`NULL` = `None`).
+per type. An `api handle` is emitted as `void *` with a convenience `typedef void * <pkg>_<Handle>;`
+in the header; contract signatures still spell `void *`, and `Option<handle>` uses the same
+nullable `void *` representation (`NULL` = `None`).
 
 `api(convert)`/`api(trap)` per-procedure boundary modes default to `lt.toml` `[api]
 boundary = "convert"`. Convert mode truncates fractions toward zero and wraps low bits for

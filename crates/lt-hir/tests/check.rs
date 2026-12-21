@@ -2570,13 +2570,37 @@ fn handle_containing_types_reject_equality_ordering_and_display() {
     );
     assert_has(&[("h.lt", disp)], "h.lt", "cannot be converted to `Utf8`");
 
-    for ty in ["Option<Store>", "Store[2]", "Result<Store, Utf8>"] {
+    for ty in ["Option<Store>", "Store[2]"] {
         let source = pkg(
             "h",
             &format!("api Store :: handle\napi same :: (a: {ty}, b: {ty}) -> Bool {{ a == b }}"),
         );
         assert_has(&[("h.lt", source)], "h.lt", "cannot be compared");
     }
+
+    let result = pkg(
+        "h",
+        "api Store :: handle\napi same :: (a: Result<Store, Utf8>, b: Result<Store, Utf8>) -> Bool { a == b }",
+    );
+    assert_has(
+        &[("h.lt", result)],
+        "h.lt",
+        "Result operand must be handled",
+    );
+
+    let messages = run(&one("h", "api read :: () -> I64 { handle }"), "h.lt");
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.contains("unknown variable `handle`")),
+        "expected unknown-variable diagnostic, got {messages:#?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message.contains("opaque handle")),
+        "non-binding unresolved `handle` should not get the binding hint: {messages:#?}"
+    );
 }
 
 #[test]
