@@ -976,10 +976,10 @@ impl<'a> Ctx<'a> {
         ));
         let (first, second) = entry_fields(&entry_ty);
         prelude.push(format!(
-            "    {entry} e = *(const {entry} *)lt_list_at(&{src}, {index});"
+            "    {entry} e = *({entry} const *)lt_list_at(&{src}, {index});"
         ));
         prelude.push(format!(
-            "    {temp} = lt_map_insert({temp}, (const {k} *)&e.{}, (const {v} *)&e.{});",
+            "    {temp} = lt_map_insert({temp}, ({k} const *)&e.{}, ({v} const *)&e.{});",
             field(&first),
             field(&second)
         ));
@@ -2518,13 +2518,13 @@ impl<'a> Ctx<'a> {
                 let src = self.container_temp(&mut prelude, &recv.code, &recv_ty, "src");
                 if nullable_fnptr(&result_ty) {
                     prelude.push(format!(
-                        "{} {value} = lt_list_len(&{src}) > 0 ? *(const {elem} *)lt_list_at(&{src}, lt_list_len(&{src}) - 1) : NULL;",
+                        "{} {value} = lt_list_len(&{src}) > 0 ? *({elem} const *)lt_list_at(&{src}, lt_list_len(&{src}) - 1) : NULL;",
                         option
                     ));
                 } else {
                     prelude.push(format!("{} {value} = ({} ){{ .tag = 0 }};", option, option));
                     prelude.push(format!(
-                        "if (lt_list_len(&{src}) > 0) {{ {value}.tag = 1; {value}.value = *(const {elem} *)lt_list_at(&{src}, lt_list_len(&{src}) - 1); }}"
+                        "if (lt_list_len(&{src}) > 0) {{ {value}.tag = 1; {value}.value = *({elem} const *)lt_list_at(&{src}, lt_list_len(&{src}) - 1); }}"
                     ));
                 }
                 Frag {
@@ -2566,7 +2566,7 @@ impl<'a> Ctx<'a> {
                     "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
                 ));
                 prelude.push(format!(
-                    "    {elem} e = *(const {elem} *)lt_list_at(&{src}, {index});"
+                    "    {elem} e = *({elem} const *)lt_list_at(&{src}, {index});"
                 ));
                 prelude.push(format!("    {acc} = {f}.fn({f}.env, {acc}, e);"));
                 prelude.push("}".to_string());
@@ -2601,7 +2601,7 @@ impl<'a> Ctx<'a> {
                     "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
                 ));
                 prelude.push(format!(
-                    "    {elem} e = *(const {elem} *)lt_list_at(&{src}, {index});"
+                    "    {elem} e = *({elem} const *)lt_list_at(&{src}, {index});"
                 ));
                 prelude.push(format!(
                     "    if ({f}.fn({f}.env, e) == {}) {{ {out} = {}; break; }}",
@@ -2675,7 +2675,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_list {src} = {};", recv.code));
                 prelude.push(format!("bool {value} = false;"));
                 prelude.push(format!(
-                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {value} = true; break; }} }}",
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {value} = true; break; }} }}",
                     rendered[0]
                 ));
                 Frag {
@@ -2697,7 +2697,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_list {src} = {};", recv.code));
                 prelude.push(format!("{} {value} = ({} ){{ .tag = 0 }};", option, option));
                 prelude.push(format!(
-                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {value}.tag = 1; {value}.value = (int64_t){index}; break; }} }}",
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ {elem} const *e = ({elem} const *)lt_list_at(&{src}, {index}); if ({eq}(*e, {})) {{ {value}.tag = 1; {value}.value = (int64_t){index}; break; }} }}",
                     rendered[0]
                 ));
                 Frag {
@@ -2730,7 +2730,7 @@ impl<'a> Ctx<'a> {
                 prelude.push(format!("lt_list {src} = {};", recv.code));
                 prelude.push(format!("lt_buf {buffer} = lt_buf_new();"));
                 prelude.push(format!(
-                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_utf8(&{buffer}, {}); const {elem} *e = (const {elem} *)lt_list_at(&{src}, {index}); lt_buf_utf8(&{buffer}, {disp}(*e)); }}",
+                    "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{ if ({index} > 0) lt_buf_utf8(&{buffer}, {}); {elem} const *e = ({elem} const *)lt_list_at(&{src}, {index}); lt_buf_utf8(&{buffer}, {disp}(*e)); }}",
                     rendered[0]
                 ));
                 prelude.push(format!("lt_utf8 {value} = lt_buf_finish_utf8(&{buffer});"));
@@ -2992,7 +2992,7 @@ impl<'a> Ctx<'a> {
         let key_temp = self.temp("key");
         prelude.push(format!("{key_c} {key_temp} = {key};"));
         prelude.push(format!(
-            "const {value_c} *{out}p = (const {value_c} *)lt_map_get(&{}, &{key_temp});",
+            "{value_c} const *{out}p = ({value_c} const *)lt_map_get(&{}, &{key_temp});",
             recv
         ));
         if nullable_fnptr(result_ty) {
@@ -3028,12 +3028,12 @@ impl<'a> Ctx<'a> {
         let inner_c = self.type_ref(&inner);
         if nullable_fnptr(result_ty) {
             prelude.push(format!(
-                "{} {out} = {out}p ? *(const {inner_c} *){out}p : NULL;",
+                "{} {out} = {out}p ? *({inner_c} const *){out}p : NULL;",
                 option
             ));
         } else {
             prelude.push(format!(
-                "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *(const {inner_c} *){out}p }} : ({} ){{ .tag = 0 }};",
+                "{} {out} = {out}p ? ({} ){{ .tag = 1, .value = *({inner_c} const *){out}p }} : ({} ){{ .tag = 0 }};",
                 option, option, option
             ));
         }
@@ -3105,7 +3105,7 @@ impl<'a> Ctx<'a> {
                     let src = self.temp("src");
                     prelude.push(format!("lt_list {src} = {recv};"));
                     prelude.push(format!(
-                        "{} {out} = ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) ? *(const {elem} *)lt_list_at(&{src}, (size_t){idx}) : NULL;",
+                        "{} {out} = ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) ? *({elem} const *)lt_list_at(&{src}, (size_t){idx}) : NULL;",
                         option
                     ));
                 }
@@ -3129,7 +3129,7 @@ impl<'a> Ctx<'a> {
                     let src = self.temp("src");
                     prelude.push(format!("lt_list {src} = {recv};"));
                     prelude.push(format!(
-                        "if ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *(const {elem} *)lt_list_at(&{src}, (size_t){idx}); }}"
+                        "if ({idx} >= 0 && (size_t){idx} < lt_list_len(&{src})) {{ {out}.tag = 1; {out}.value = *({elem} const *)lt_list_at(&{src}, (size_t){idx}); }}"
                     ));
                 }
                 _ => {
@@ -3184,7 +3184,7 @@ impl<'a> Ctx<'a> {
             "for (size_t {index} = 0; {index} < lt_list_len(&{src}); {index}++) {{"
         ));
         prelude.push(format!(
-            "    {in_c} e = *(const {in_c} *)lt_list_at(&{src}, {index});"
+            "    {in_c} e = *({in_c} const *)lt_list_at(&{src}, {index});"
         ));
         if filter {
             prelude.push(format!(
@@ -3233,12 +3233,12 @@ impl<'a> Ctx<'a> {
             "for (size_t {i} = 1; {i} < lt_list_len(&{src}); {i}++) {{"
         ));
         prelude.push(format!(
-            "    {elem} item = *(const {elem} *)lt_list_at(&{src}, {i});"
+            "    {elem} item = *({elem} const *)lt_list_at(&{src}, {i});"
         ));
         prelude.push(format!("    {key} {k} = {f}.fn({f}.env, item);"));
         prelude.push(format!("    size_t {j} = {i};"));
         prelude.push(format!(
-            "    while ({j} > 0) {{ {elem} prev = *(const {elem} *)lt_list_at(&{src}, {j} - 1); {key} {k2} = {f}.fn({f}.env, prev); int c = {key_cmp}({k}, {k2}); if (c >= 0) break; *( {elem} *)lt_list_at(&{src}, {j}) = prev; {j}--; }}"
+            "    while ({j} > 0) {{ {elem} prev = *({elem} const *)lt_list_at(&{src}, {j} - 1); {key} {k2} = {f}.fn({f}.env, prev); int c = {key_cmp}({k}, {k2}); if (c >= 0) break; *( {elem} *)lt_list_at(&{src}, {j}) = prev; {j}--; }}"
         ));
         prelude.push(format!("    *( {elem} *)lt_list_at(&{src}, {j}) = item;"));
         prelude.push("}".to_string());
@@ -3267,7 +3267,7 @@ impl<'a> Ctx<'a> {
             "for (size_t {i} = 0; {i} < lt_list_len(&{src}); {i}++) {{"
         ));
         prelude.push(format!(
-            "    {elem_c} e = *(const {elem_c} *)lt_list_at(&{src}, {i});"
+            "    {elem_c} e = *({elem_c} const *)lt_list_at(&{src}, {i});"
         ));
         prelude.push(format!(
             "    {entry_c} p = {{ .{} = (int64_t){i}, .{} = e }}; {out} = lt_list_push({out}, &p);",
@@ -3309,10 +3309,10 @@ impl<'a> Ctx<'a> {
             "for (size_t {i} = 0; {i} < lt_list_len(&{src}) && {i} < lt_list_len(&{other}); {i}++) {{"
         ));
         prelude.push(format!(
-            "    {left_c} a = *(const {left_c} *)lt_list_at(&{src}, {i});"
+            "    {left_c} a = *({left_c} const *)lt_list_at(&{src}, {i});"
         ));
         prelude.push(format!(
-            "    {right_c} b = *(const {right_c} *)lt_list_at(&{other}, {i});"
+            "    {right_c} b = *({right_c} const *)lt_list_at(&{other}, {i});"
         ));
         prelude.push(format!(
             "    {entry_c} p = {{ .{} = a, .{} = b }}; {out} = lt_list_push({out}, &p);",
@@ -3352,7 +3352,7 @@ impl<'a> Ctx<'a> {
             ));
             prelude.push(format!("    {key_c} k = {src}.keys[{i}];"));
             prelude.push(format!(
-                "    {value_c} v = *(const {value_c} *)({src}.vals + {i} * sizeof({value_c}));"
+                "    {value_c} v = *({value_c} const *)({src}.vals + {i} * sizeof({value_c}));"
             ));
         } else {
             prelude.push(format!("lt_map {src} = {recv};"));
@@ -3361,10 +3361,10 @@ impl<'a> Ctx<'a> {
                 "for (size_t {i} = 0; {i} < lt_map_len(&{src}); {i}++) {{"
             ));
             prelude.push(format!(
-                "    {key_c} k = *(const {key_c} *)({src}.keys + {i} * sizeof({key_c}));"
+                "    {key_c} k = *({key_c} const *)({src}.keys + {i} * sizeof({key_c}));"
             ));
             prelude.push(format!(
-                "    {value_c} v = *(const {value_c} *)({src}.vals + {i} * sizeof({value_c}));"
+                "    {value_c} v = *({value_c} const *)({src}.vals + {i} * sizeof({value_c}));"
             ));
         }
         prelude.push(format!(
@@ -4134,7 +4134,7 @@ impl<'a> Ctx<'a> {
                     "{pad}for (size_t {idx} = 0; {idx} < lt_list_len(&{tmp}); {idx}++) {{"
                 ));
                 lines.push(format!(
-                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)lt_list_at(&{tmp}, {idx});"
+                    "{pad}    {elem_c} {elem} = *({elem_c} const *)lt_list_at(&{tmp}, {idx});"
                 ));
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &elem, mode, level + 1, stack);
@@ -4187,8 +4187,8 @@ impl<'a> Ctx<'a> {
                     lines.push(format!(
                         "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
                     ));
-                    lines.push(format!("{pad}    {key_c} {k} = *(const {key_c} *)({src}.keys + {idx} * {src}.ksize);"));
-                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.push(format!("{pad}    {key_c} {k} = *({key_c} const *)({src}.keys + {idx} * {src}.ksize);"));
+                    lines.push(format!("{pad}    {val_c} {v} = *({val_c} const *)({src}.vals + {idx} * {src}.vsize);"));
                     lines.extend(body);
                     lines.push(format!(
                         "{pad}    {tmp} = lt_map_insert({tmp}, &{k}, &{v});"
@@ -4213,7 +4213,7 @@ impl<'a> Ctx<'a> {
                     lines.push(format!(
                         "{pad}for (size_t {idx} = 0; {idx} < {src}.len; {idx}++) {{"
                     ));
-                    lines.push(format!("{pad}    {elem_c} {e} = *(const {elem_c} *)({src}.data + {idx} * {src}.elem_size);"));
+                    lines.push(format!("{pad}    {elem_c} {e} = *({elem_c} const *)({src}.data + {idx} * {src}.elem_size);"));
                     lines.extend(body);
                     lines.push(format!("{pad}    {tmp} = lt_set_insert({tmp}, &{e});"));
                     lines.push(format!("{pad}}}"));
@@ -4246,7 +4246,7 @@ impl<'a> Ctx<'a> {
                     ));
                     lines.push(format!("{pad}    lt_utf8 {k} = {src}.keys[{idx}];"));
                     lines.extend(key_body);
-                    lines.push(format!("{pad}    {val_c} {v} = *(const {val_c} *)({src}.vals + {idx} * {src}.vsize);"));
+                    lines.push(format!("{pad}    {val_c} {v} = *({val_c} const *)({src}.vals + {idx} * {src}.vsize);"));
                     lines.extend(body);
                     lines.push(format!(
                         "{pad}    {tmp} = lt_dict_insert({tmp}, {k}, &{v});"
@@ -4386,7 +4386,7 @@ impl<'a> Ctx<'a> {
                     "{pad}for (size_t {idx} = 0; {idx} < lt_list_len(&{tmp}); {idx}++) {{"
                 ));
                 lines.push(format!(
-                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)lt_list_at(&{tmp}, {idx});"
+                    "{pad}    {elem_c} {elem} = *({elem_c} const *)lt_list_at(&{tmp}, {idx});"
                 ));
                 lines.push(format!("{pad}    (void){elem};"));
                 self.emit_validation(lines, inner, &elem, level + 1);
@@ -4426,10 +4426,10 @@ impl<'a> Ctx<'a> {
                     "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
                 ));
                 lines.push(format!(
-                    "{pad}    {key_c} {key_t} = *(const {key_c} *)({tmp}.keys + {idx} * {tmp}.ksize);"
+                    "{pad}    {key_c} {key_t} = *({key_c} const *)({tmp}.keys + {idx} * {tmp}.ksize);"
                 ));
                 lines.push(format!(
-                    "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
+                    "{pad}    {val_c} {val_t} = *({val_c} const *)({tmp}.vals + {idx} * {tmp}.vsize);"
                 ));
                 lines.push(format!("{pad}    (void){key_t}; (void){val_t};"));
                 self.emit_validation(lines, key, &key_t, level + 1);
@@ -4446,7 +4446,7 @@ impl<'a> Ctx<'a> {
                     "{pad}for (size_t {idx} = 0; {idx} < {tmp}.len; {idx}++) {{"
                 ));
                 lines.push(format!(
-                    "{pad}    {elem_c} {elem} = *(const {elem_c} *)({tmp}.data + {idx} * {tmp}.elem_size);"
+                    "{pad}    {elem_c} {elem} = *({elem_c} const *)({tmp}.data + {idx} * {tmp}.elem_size);"
                 ));
                 lines.push(format!("{pad}    (void){elem};"));
                 self.emit_validation(lines, inner, &elem, level + 1);
@@ -4463,7 +4463,7 @@ impl<'a> Ctx<'a> {
                 ));
                 lines.push(format!("{pad}    lt_validate_utf8({tmp}.keys[{idx}]);"));
                 lines.push(format!(
-                    "{pad}    {val_c} {val_t} = *(const {val_c} *)({tmp}.vals + {idx} * {tmp}.vsize);"
+                    "{pad}    {val_c} {val_t} = *({val_c} const *)({tmp}.vals + {idx} * {tmp}.vsize);"
                 ));
                 lines.push(format!("{pad}    (void){val_t};"));
                 self.emit_validation(lines, value, &val_t, level + 1);

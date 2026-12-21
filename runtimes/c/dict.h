@@ -12,6 +12,7 @@ size_t lt_dict_len(const lt_dict *dict);
 lt_list lt_dict_keys(lt_dict *dict);
 lt_list lt_dict_values(lt_dict *dict);
 bool lt_dict_eq(lt_dict *a, lt_dict *b, bool (*value_eq)(const void *, const void *));
+int lt_dict_cmp(lt_dict *a, lt_dict *b, int (*value_cmp)(const void *, const void *));
 lt_utf8 lt_dict_disp(lt_dict *dict, lt_utf8 (*value_disp)(const void *));
 
 #endif
