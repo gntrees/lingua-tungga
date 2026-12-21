@@ -787,36 +787,133 @@ fn normalize_archive_path(path: &Path) -> Result<Option<PathBuf>, String> {
     }
 }
 
+fn lexical_normalize_path(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => out.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            Component::Normal(part) => out.push(part),
+        }
+    }
+    Some(out)
+}
+
+fn resolve_attestation_url(entry: &RegistryEntry, raw: &str) -> Result<String, String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return Err("attestation verification: empty attestation URL".to_string());
+    }
+    if Path::new(raw)
+        .components()
+        .any(|component| matches!(component, Component::ParentDir))
+        && !raw.starts_with("http://")
+        && !raw.starts_with("https://")
+    {
+        return Err(format!(
+            "attestation URL `{raw}` must stay inside the registry index"
+        ));
+    }
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        return canonical_http_url(raw, "attestation URL");
+    }
+    if raw.contains("://") && !raw.starts_with("file://") {
+        return Err(format!(
+            "attestation URL `{raw}` uses an unsupported scheme"
+        ));
+    }
+    if raw.starts_with("//") {
+        return Err(format!(
+            "attestation URL `{raw}` must not be protocol-relative"
+        ));
+    }
+    if let Some(index_root) = parse_file_url(&entry.index) {
+        let index_root = lexical_normalize_path(&index_root)
+            .ok_or_else(|| format!("invalid registry index path `{}`", entry.index))?;
+        let target = if let Some(local) = raw.strip_prefix("file://") {
+            PathBuf::from(local)
+        } else if raw.starts_with('/') {
+            PathBuf::from(raw)
+        } else {
+            index_root.join(raw)
+        };
+        let target = lexical_normalize_path(&target)
+            .ok_or_else(|| format!("invalid attestation path `{raw}`"))?;
+        if !target.starts_with(&index_root) {
+            return Err(format!(
+                "attestation URL `{raw}` escapes the registry index root"
+            ));
+        }
+        return Ok(format!("file://{}", target.display()));
+    }
+    if raw.starts_with("file://") {
+        return Err(
+            "attestation URL uses `file://` but the registry index is not a local file registry"
+                .to_string(),
+        );
+    }
+    let base = canonical_http_url(&entry.index, "registry index")?;
+    let resolved = if raw.starts_with('/') {
+        let scheme_end = base
+            .find("://")
+            .map(|index| index + 3)
+            .ok_or_else(|| format!("invalid registry index URL `{base}`"))?;
+        let after_scheme = &base[scheme_end..];
+        let authority_end = after_scheme
+            .find('/')
+            .map(|index| scheme_end + index)
+            .unwrap_or(base.len());
+        format!("{}{}", &base[..authority_end], raw)
+    } else {
+        format!("{}/{}", base.trim_end_matches('/'), raw)
+    };
+    canonical_http_url(&resolved, "attestation URL")
+}
+
 /// Fetch an attestation bundle and verify its SHA-256 against the index digest.
-/// Relative URLs resolve against the registry index base.
+/// Relative URLs resolve against the registry index base; local file bundles
+/// are allowed only for a local file registry and must stay inside its root.
 pub fn verify_attestation(
     entry: &RegistryEntry,
     url: &str,
     expected_sha256: &str,
+    cache_dir: &Path,
+    offline: bool,
 ) -> Result<(), String> {
     validate_checksum(expected_sha256, "attestation verification")?;
-    let url = url.trim();
-    if url.is_empty() {
-        return Err("attestation verification: empty attestation URL".to_string());
-    }
-    let resolved = if url.starts_with("http://")
-        || url.starts_with("https://")
-        || url.starts_with("file://")
-    {
-        url.to_string()
-    } else {
-        format!(
-            "{}/{}",
-            entry.index.trim_end_matches('/'),
-            url.trim_start_matches('/')
-        )
-    };
-    let context = "fetch attestation";
-    let bytes = fetch_bytes(&resolved, None, context)?;
-    let actual = sha256_hex(&bytes);
-    if !actual.eq_ignore_ascii_case(expected_sha256) {
+    let expected = expected_sha256.to_ascii_lowercase();
+    let resolved = resolve_attestation_url(entry, url)?;
+    let cache_path = cache_dir
+        .join("registry")
+        .join("attestations")
+        .join(&expected);
+    let bytes = if cache_path.is_file() {
+        std::fs::read(&cache_path)
+            .map_err(|error| format!("read cached attestation {}: {error}", cache_path.display()))?
+    } else if offline {
         return Err(format!(
-            "{context} from `{resolved}`: checksum mismatch (index says {expected_sha256}, found {actual})"
+            "offline: attestation `{url}` is not cached; run `lt update` online first"
+        ));
+    } else {
+        let bytes = fetch_bytes(&resolved, None, "fetch attestation")?;
+        let actual = sha256_hex(&bytes);
+        if !actual.eq_ignore_ascii_case(&expected) {
+            return Err(format!(
+                "fetch attestation from `{resolved}`: checksum mismatch (index says {expected}, found {actual})"
+            ));
+        }
+        write_atomic(&cache_path, &bytes)?;
+        bytes
+    };
+    let actual = sha256_hex(&bytes);
+    if !actual.eq_ignore_ascii_case(&expected) {
+        return Err(format!(
+            "attestation checksum mismatch for `{url}`: index says {expected}, found {actual}"
         ));
     }
     Ok(())

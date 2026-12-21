@@ -952,6 +952,8 @@ impl Manager {
     pub fn update_all(&mut self) -> Result<(), String> {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         self.resolve_update(&keys, true, None)?;
+        self.lock_load_error = None;
+        self.load_error = None;
         self.dirty = true;
         Ok(())
     }
@@ -1626,7 +1628,13 @@ impl Manager {
                     index,
                 } => {
                     if let (Some(url), Some(digest)) = (attestation_url, attestation) {
-                        registry::verify_attestation(entry, url, digest)?;
+                        registry::verify_attestation(
+                            entry,
+                            url,
+                            digest,
+                            &self.cache_dir,
+                            self.offline,
+                        )?;
                     }
                     let root = self.ensure_registry_tree(entry, package, version, checksum)?;
                     let files = hash_files(&root)?;
@@ -3536,13 +3544,14 @@ fn constraint_matches_git(
     for requirement in parsed {
         match requirement {
             VersionReq::Any => {
-                if let Some(version) = version {
-                    let Some(parsed_version) = Version::parse_tag(version) else {
-                        return Ok(false);
-                    };
-                    if !requirement.matches(&parsed_version) {
-                        return Ok(false);
-                    }
+                let Some(version) = version else {
+                    return Ok(false);
+                };
+                let Some(parsed_version) = Version::parse_tag(version) else {
+                    return Ok(false);
+                };
+                if !requirement.matches(&parsed_version) {
+                    return Ok(false);
                 }
             }
             VersionReq::ExactTag(tag) => {
@@ -3866,6 +3875,14 @@ mod unit {
         assert_eq!(normalize_subdir("."), ".");
         assert_eq!(normalize_subdir("./ui/"), "ui");
         assert_eq!(normalize_subdir("ui"), "ui");
+    }
+
+    #[test]
+    fn wildcard_git_requirement_rejects_a_versionless_commit_pin() {
+        let parsed = vec![VersionReq::parse("*").unwrap()];
+        let commit = "0123456789abcdef0123456789abcdef01234567";
+        assert!(!constraint_matches_git(&parsed, Some(commit), None).unwrap());
+        assert!(!git_requirement_matches("*", commit, None).unwrap());
     }
 
     #[test]

@@ -2029,6 +2029,19 @@ fn remove_and_update_key_reject_a_v1_lock_instead_of_pruning_it() {
         std::fs::read_to_string(root.join("lt.lock")).unwrap(),
         "version = 1\n"
     );
+
+    // A successful `update --all` clears the stale lock error for later
+    // commands on the same manager.
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+    assert!(std::fs::read_to_string(root.join("lt.lock"))
+        .unwrap()
+        .contains("version = 2"));
+    manager.remove("b").unwrap();
+    manager.save().unwrap();
+    assert!(!std::fs::read_to_string(root.join("lt.toml"))
+        .unwrap()
+        .contains("b ="));
 }
 
 #[test]

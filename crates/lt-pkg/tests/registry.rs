@@ -973,3 +973,67 @@ fn registry_index_cache_is_scoped_by_index_url_and_validates_attestation_digest(
     .unwrap_err();
     assert!(error.contains("invalid sha256 checksum"), "{error}");
 }
+
+#[test]
+fn attestation_urls_are_policy_checked_and_cached_offline() {
+    let base = temp_dir("att-policy");
+    let registry_root = base.join("registry");
+    std::fs::create_dir_all(&registry_root).unwrap();
+    let bundle = b"{\"ok\":true}";
+    let digest = sha256_hex(bundle);
+    write(
+        &registry_root.join("att.json"),
+        std::str::from_utf8(bundle).unwrap(),
+    );
+    let entry = registry::RegistryEntry {
+        index: file_url(&registry_root),
+        transparency_log: None,
+        transparency_checkpoint: None,
+    };
+    let cache = base.join("cache");
+
+    registry::verify_attestation(&entry, "att.json", &digest, &cache, false).unwrap();
+    std::fs::remove_file(registry_root.join("att.json")).unwrap();
+    registry::verify_attestation(&entry, "att.json", &digest, &cache, true).unwrap();
+    let fresh_cache = base.join("fresh-cache");
+    let error =
+        registry::verify_attestation(&entry, "att.json", &digest, &fresh_cache, true).unwrap_err();
+    assert!(error.contains("offline"), "{error}");
+
+    // Relative traversal and absolute file URLs outside the index root fail
+    // before reading any local file.
+    let outside = base.join("outside.json");
+    write(&outside, std::str::from_utf8(bundle).unwrap());
+    let error = registry::verify_attestation(&entry, "../outside.json", &digest, &cache, false)
+        .unwrap_err();
+    assert!(error.contains("inside"), "{error}");
+    let absolute_outside = format!("file://{}", outside.display());
+    let error = registry::verify_attestation(&entry, &absolute_outside, &digest, &cache, false)
+        .unwrap_err();
+    assert!(error.contains("escapes"), "{error}");
+
+    // A remote index may not direct the client to local files or plain HTTP.
+    let remote = registry::RegistryEntry {
+        index: "https://registry.example/index".to_string(),
+        transparency_log: None,
+        transparency_checkpoint: None,
+    };
+    let error = registry::verify_attestation(
+        &remote,
+        "file:///tmp/attestation.json",
+        &digest,
+        &cache,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("not a local file registry"), "{error}");
+    let error = registry::verify_attestation(
+        &remote,
+        "http://registry.example/attestation.json",
+        &digest,
+        &cache,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("plain http"), "{error}");
+}
