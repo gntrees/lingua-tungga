@@ -389,6 +389,12 @@ This release rolls up all changes since `0.15.0`, including the unpublished `0.1
   overrides instantiate per receiver type while specialized overrides only match their exact
   receiver type arguments; and C reads through `T const *` so handle collections compile
   cleanly under `-Werror`.
+- **Go emitter and runtime audit fixes.** `Utf16`/`Utf32` comparisons route through
+  runtime helpers and boundary values are deep-copied, struct fields named `string` and
+  user names matching `fmt`/`m<id>` imports are escaped, `JsonNumber`-only programs
+  select `option`, callback signatures contribute runtime domains, `List<U8>` displays
+  distinctly from `Bytes` via typed descriptors, and generic `api(trap)` validation
+  rejects invalid `JsonNumber` values.
 - **Enum `to_string` overrides now win for Display.** A receiver `to_string`
   declared for an enum is honored by `display.to_string`, `${…}` interpolation,
   and derived display in all five targets.

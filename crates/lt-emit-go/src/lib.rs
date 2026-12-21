@@ -85,6 +85,7 @@ pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     }
     if d.json_number || d.json {
         selected.insert("json_number");
+        selected.insert("option");
     }
     if d.json {
         selected.insert("json");
