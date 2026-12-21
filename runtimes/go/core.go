@@ -284,86 +284,100 @@ func Disp(value any) string {
 // both Bytes and List<U8> as []byte, so the descriptor disambiguates them
 // through nested containers without changing their wire types.
 func DispDesc(value any, desc string) string {
-	pos := 0
-	return dispDescValue(value, parseDispDesc(desc, &pos))
+	parser := dispDescParser{text: desc}
+	return dispDescValue(value, parser.parse())
 }
 
 type dispDesc struct {
 	kind       byte
-	children   []dispDesc
-	variants   map[string][]dispDesc
+	children   []*dispDesc
+	variants   map[string][]*dispDesc
 	structName string
 	fieldNames []string
 }
 
-func parseDispDescNumber(text string, pos *int) int {
-	start := *pos
-	for *pos < len(text) && text[*pos] >= '0' && text[*pos] <= '9' {
-		*pos = *pos + 1
+type dispDescParser struct {
+	text  string
+	pos   int
+	named []*dispDesc
+}
+
+func (p *dispDescParser) number() int {
+	start := p.pos
+	for p.pos < len(p.text) && p.text[p.pos] >= '0' && p.text[p.pos] <= '9' {
+		p.pos = p.pos + 1
 	}
-	value, err := strconv.Atoi(text[start:*pos])
-	if err != nil || *pos >= len(text) || text[*pos] != ':' {
+	value, err := strconv.Atoi(p.text[start:p.pos])
+	if err != nil || p.pos >= len(p.text) || p.text[p.pos] != ':' {
 		return 0
 	}
-	*pos = *pos + 1
+	p.pos = p.pos + 1
 	return value
 }
 
-func parseDispDesc(text string, pos *int) dispDesc {
-	if *pos >= len(text) {
-		return dispDesc{kind: 'p'}
+func (p *dispDescParser) parse() *dispDesc {
+	if p.pos >= len(p.text) {
+		return &dispDesc{kind: 'p'}
 	}
-	kind := text[*pos]
-	*pos = *pos + 1
-	parsed := dispDesc{kind: kind}
+	kind := p.text[p.pos]
+	p.pos = p.pos + 1
+	parsed := &dispDesc{kind: kind}
 	switch kind {
 	case 'l', 'a', 's', 'd', 'o':
-		parsed.children = []dispDesc{parseDispDesc(text, pos)}
+		parsed.children = []*dispDesc{p.parse()}
 	case 'm', 'r':
-		first := parseDispDesc(text, pos)
-		second := parseDispDesc(text, pos)
-		parsed.children = []dispDesc{first, second}
+		first := p.parse()
+		second := p.parse()
+		parsed.children = []*dispDesc{first, second}
 	case 'e':
-		count := parseDispDescNumber(text, pos)
-		parsed.variants = make(map[string][]dispDesc, count)
+		p.named = append(p.named, parsed)
+		count := p.number()
+		parsed.variants = make(map[string][]*dispDesc, count)
 		for index := 0; index < count; index++ {
-			nameLen := parseDispDescNumber(text, pos)
-			if *pos+nameLen > len(text) {
-				return dispDesc{kind: 'p'}
+			nameLen := p.number()
+			if p.pos+nameLen > len(p.text) {
+				return &dispDesc{kind: 'p'}
 			}
-			name := text[*pos : *pos+nameLen]
-			*pos += nameLen
-			arity := parseDispDescNumber(text, pos)
-			children := make([]dispDesc, arity)
+			name := p.text[p.pos : p.pos+nameLen]
+			p.pos += nameLen
+			arity := p.number()
+			children := make([]*dispDesc, arity)
 			for child := 0; child < arity; child++ {
-				children[child] = parseDispDesc(text, pos)
+				children[child] = p.parse()
 			}
 			parsed.variants[name] = children
 		}
 	case 't':
-		nameLen := parseDispDescNumber(text, pos)
-		if *pos+nameLen > len(text) {
-			return dispDesc{kind: 'p'}
+		p.named = append(p.named, parsed)
+		nameLen := p.number()
+		if p.pos+nameLen > len(p.text) {
+			return &dispDesc{kind: 'p'}
 		}
-		parsed.structName = text[*pos : *pos+nameLen]
-		*pos += nameLen
-		count := parseDispDescNumber(text, pos)
-		parsed.children = make([]dispDesc, count)
+		parsed.structName = p.text[p.pos : p.pos+nameLen]
+		p.pos += nameLen
+		count := p.number()
+		parsed.children = make([]*dispDesc, count)
 		parsed.fieldNames = make([]string, count)
 		for index := 0; index < count; index++ {
-			fieldLen := parseDispDescNumber(text, pos)
-			if *pos+fieldLen > len(text) {
-				return dispDesc{kind: 'p'}
+			fieldLen := p.number()
+			if p.pos+fieldLen > len(p.text) {
+				return &dispDesc{kind: 'p'}
 			}
-			parsed.fieldNames[index] = text[*pos : *pos+fieldLen]
-			*pos += fieldLen
-			parsed.children[index] = parseDispDesc(text, pos)
+			parsed.fieldNames[index] = p.text[p.pos : p.pos+fieldLen]
+			p.pos += fieldLen
+			parsed.children[index] = p.parse()
 		}
+	case '#':
+		index := p.number()
+		if index >= len(p.named) {
+			return &dispDesc{kind: 'p'}
+		}
+		return p.named[index]
 	}
 	return parsed
 }
 
-func dispDescValue(value any, desc dispDesc) string {
+func dispDescValue(value any, desc *dispDesc) string {
 	if value == nil {
 		return "None"
 	}

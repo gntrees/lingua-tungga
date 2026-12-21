@@ -60,6 +60,19 @@ fn write_source(dir: &Path) -> PathBuf {
     empty: Empty
   }
   export show_wrap :: (w: Wrap) -> Utf8 { display.to_string(w) }
+
+  export E :: enum {
+    Raw(List<U8>)
+    Next(E)
+  }
+  export show_recursive :: (e: E) -> Utf8 { display.to_string(e) }
+
+  export K<T> :: enum {
+    Marker(List<U8>)
+    Raw(T)
+    Next(K<List<T>>)
+  }
+  export show_recursive_generic :: (k: K<U8>) -> Utf8 { display.to_string(k) }
 }
 "#,
     )
@@ -272,6 +285,16 @@ func main() {
 	)
 	if got := string(api.Lt_GoLowShowWrap(wrap)); got != "Wrap(price: price, raw: List(1, 2), empty: Empty)" {
 		panic("override/empty struct display: " + got)
+	}
+	raw := api.Lt_GoLowERaw([]byte{1, 2})
+	next := api.Lt_GoLowENext(raw)
+	if got := string(api.Lt_GoLowShowRecursive(next)); got != "E.Next(E.Raw(List(1, 2)))" {
+		panic("recursive enum display: " + got)
+	}
+	marked := api.Lt_GoLowKRaw[[]uint8]([]byte{1, 2})
+	genericNext := api.Lt_GoLowKNext[uint8](marked)
+	if got := string(api.Lt_GoLowShowRecursiveGeneric(genericNext)); got != "K.Next(K.Raw(List(1, 2)))" {
+		panic("arg-changing recursive enum display: " + got)
 	}
 }
 "#,
