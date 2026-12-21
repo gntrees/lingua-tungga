@@ -468,6 +468,9 @@ func dispDescValue(value any, desc dispDesc) string {
 			}
 		}
 	case 't':
+		if len(desc.children) == 0 {
+			return desc.structName
+		}
 		reflected := reflect.ValueOf(value)
 		if reflected.Kind() == reflect.Ptr && !reflected.IsNil() {
 			reflected = reflected.Elem()

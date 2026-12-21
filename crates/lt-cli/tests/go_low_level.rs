@@ -50,6 +50,16 @@ fn write_source(dir: &Path) -> PathBuf {
 
   export Box<T> :: struct { value: T }
   export show_box :: (b: Box<List<U8>>) -> Utf8 { display.to_string(b) }
+
+  export Price :: struct { items: List<U8> }
+  to_string :: (p: Price) -> Utf8 { "price" }
+  export Empty :: struct { }
+  export Wrap :: struct {
+    price: Price
+    raw: List<U8>
+    empty: Empty
+  }
+  export show_wrap :: (w: Wrap) -> Utf8 { display.to_string(w) }
 }
 "#,
     )
@@ -254,6 +264,14 @@ func main() {
 	box := api.NewLt_GoLowBox[[]uint8]([]byte{1, 2})
 	if got := string(api.Lt_GoLowShowBox(box)); got != "Box(value: List(1, 2))" {
 		panic("generic struct display: " + got)
+	}
+	wrap := api.NewLt_GoLowWrap(
+		api.NewLt_GoLowPrice([]byte{9}),
+		[]byte{1, 2},
+		api.NewLt_GoLowEmpty(),
+	)
+	if got := string(api.Lt_GoLowShowWrap(wrap)); got != "Wrap(price: price, raw: List(1, 2), empty: Empty)" {
+		panic("override/empty struct display: " + got)
 	}
 }
 "#,
