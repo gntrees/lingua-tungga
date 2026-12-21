@@ -72,7 +72,7 @@ modes, and `handle` work, units 1, 2, 3, and 11 were audited again:
 |---|---|---|---|
 | 1 `lt-hir` | 2026-12-21 | 9 | all fixed (#180) |
 | 2 `lt-ir` | 2026-12-21 | 4 | all fixed (#181, checker in #180) |
-| 3 `lt-emit-go` | 2026-12-21 | 11 | 10 fixed (#183), 1 declined nit (recursive enum descriptors) |
+| 3 `lt-emit-go` | 2026-12-21 | 11 | 10 fixed (#183, S8 in #180), 1 declined nit (recursive enum descriptors) |
 | 11 `lt-emit-c` | 2026-12-21 | 4 | 3 fixed (#182), 1 declined nit (coarse prelude gating) |
 
 The remaining backlog is units 4 (`lt-emit-py`), 5 (`lt-emit-ts`), 6 (`lt-cli`),
