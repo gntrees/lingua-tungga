@@ -997,11 +997,7 @@ impl<'a> Emitter<'a> {
         self.ty_needs_copy_in(ty, &mut std::collections::HashSet::new())
     }
 
-    fn ty_needs_copy_in(
-        &self,
-        ty: &Ty,
-        seen: &mut std::collections::HashSet<lt_hir::TypeName>,
-    ) -> bool {
+    fn ty_needs_copy_in(&self, ty: &Ty, seen: &mut std::collections::HashSet<String>) -> bool {
         match ty {
             Ty::List(_) | Ty::Dict(_) | Ty::Map(_, _) | Ty::Set(_) => true,
             Ty::Array(inner, _) => self.ty_needs_copy_in(inner, seen),
@@ -1010,7 +1006,8 @@ impl<'a> Emitter<'a> {
                 self.ty_needs_copy_in(ok, seen) || self.ty_needs_copy_in(err, seen)
             }
             Ty::Named(name, args) => {
-                if !seen.insert(name.clone()) {
+                let key = py_type_key(ty);
+                if !seen.insert(key.clone()) {
                     return false;
                 }
                 let mut result = false;
@@ -1041,7 +1038,7 @@ impl<'a> Emitter<'a> {
                         });
                     }
                 }
-                seen.remove(name);
+                seen.remove(&key);
                 result
             }
             Ty::Int
@@ -1345,6 +1342,19 @@ impl<'a> Emitter<'a> {
     }
 
     // --------------------------------------------------------------- decls
+
+    /// Attach concrete type-argument metadata to a named value crossing a
+    /// generic call/field boundary.
+    fn with_named_type_metadata(&self, ty: &Ty, code: String) -> String {
+        let Ty::Named(_, args) = ty else {
+            return code;
+        };
+        if args.is_empty() || args.iter().any(has_unresolved_generic) {
+            return code;
+        }
+        let keys: Vec<String> = args.iter().map(py_type_key).collect();
+        format!("_lt.with_type({code}, [{}])", keys.join(", "))
+    }
 
     /// The receiver `to_string` override for a declaration, plus a condition
     /// when a specialized receiver only applies to exact type arguments.
@@ -2623,7 +2633,7 @@ impl<'a> Emitter<'a> {
                     ),
                 }
             }
-            IrExpr::CallValue { callee, args, .. } => {
+            IrExpr::CallValue { callee, args, ty } => {
                 let callee_frag = self.expr(callee, level);
                 let mut prelude = callee_frag.prelude;
                 let rendered: Vec<String> = args
@@ -2634,10 +2644,11 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                Frag {
-                    prelude,
-                    code: format!("{}({})", callee_frag.code, rendered.join(", ")),
-                }
+                let code = self.with_named_type_metadata(
+                    ty,
+                    format!("{}({})", callee_frag.code, rendered.join(", ")),
+                );
+                Frag { prelude, code }
             }
             IrExpr::MapFrom {
                 entries,
@@ -2740,6 +2751,7 @@ impl<'a> Emitter<'a> {
             } => {
                 let frag = self.expr(base, level);
                 let code = self.copy_expr(ty, &format!("{}.{}", frag.code, field_member(name)));
+                let code = self.with_named_type_metadata(ty, code);
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -2772,7 +2784,7 @@ impl<'a> Emitter<'a> {
                         };
                         code = format!("{helper}({code}, ({},))", descs.join(", "));
                     }
-                    if !type_args.is_empty() {
+                    if !type_args.is_empty() && !type_args.iter().any(has_unresolved_generic) {
                         let keys: Vec<String> = type_args.iter().map(py_type_key).collect();
                         code = format!("_lt.with_type({code}, [{}])", keys.join(", "));
                     }
@@ -2835,7 +2847,10 @@ impl<'a> Emitter<'a> {
                             } else {
                                 base
                             };
-                            if !type_args.is_empty() {
+                            if !type_args.is_empty()
+                                && (rendered.is_empty()
+                                    || !type_args.iter().any(has_unresolved_generic))
+                            {
                                 let keys: Vec<String> = type_args.iter().map(py_type_key).collect();
                                 code = if rendered.is_empty() {
                                     format!("_lt.with_type({code}, [{}], True)", keys.join(", "))
@@ -2853,7 +2868,11 @@ impl<'a> Emitter<'a> {
                 Frag { prelude, code }
             }
             IrExpr::FnCall {
-                module, name, args, ..
+                module,
+                name,
+                args,
+                ty,
+                ..
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -2872,10 +2891,9 @@ impl<'a> Emitter<'a> {
                     self.use_module(*module);
                     self.qualify(*module, &callee)
                 };
-                Frag {
-                    prelude,
-                    code: format!("{target}({})", rendered.join(", ")),
-                }
+                let code =
+                    self.with_named_type_metadata(ty, format!("{target}({})", rendered.join(", ")));
+                Frag { prelude, code }
             }
             IrExpr::Builtin {
                 kind,
@@ -3806,6 +3824,24 @@ fn bare_generic(ty: &Ty) -> bool {
         Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
             params.iter().any(bare_generic) || bare_generic(ret)
         }
+        _ => false,
+    }
+}
+
+fn has_unresolved_generic(ty: &Ty) -> bool {
+    match ty {
+        Ty::Generic(_) | Ty::Var(_) => true,
+        Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
+            has_unresolved_generic(inner)
+        }
+        Ty::Array(inner, _) => has_unresolved_generic(inner),
+        Ty::Map(key, value) | Ty::Result(key, value) => {
+            has_unresolved_generic(key) || has_unresolved_generic(value)
+        }
+        Ty::Fn(params, ret) | Ty::FnPtr(params, ret) => {
+            params.iter().any(has_unresolved_generic) || has_unresolved_generic(ret)
+        }
+        Ty::Named(_, args) => args.iter().any(has_unresolved_generic),
         _ => false,
     }
 }

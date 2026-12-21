@@ -250,3 +250,53 @@ assert session.flags == [True], session.flags
 "#,
     );
 }
+
+#[test]
+fn specialized_override_matches_after_generic_constructor_return() {
+    let source = r#"generic_ctor_override :: package {
+  Wrap<T> :: struct {
+    value: T
+  }
+
+  to_string :: (w: Wrap<I64>) -> Utf8 { "int-wrap" }
+
+  mk<T> :: (x: T) -> Wrap<T> { Wrap(value: x) }
+
+  export api via_mk_int :: () -> Utf8 { `${mk(7)}` }
+  export api via_mk_str :: () -> Utf8 { `${mk("s")}` }
+}
+"#;
+    let (dir, _files) = emit_source(source, "generic_ctor_override");
+    run_python(
+        &dir,
+        r#"import gen.generic_ctor_override as m
+assert m.via_mk_int() == "int-wrap", m.via_mk_int()
+assert m.via_mk_str() == "Wrap(value: s)", m.via_mk_str()
+"#,
+    );
+}
+
+#[test]
+fn nested_generic_instantiations_copy_mutable_fields_at_the_boundary() {
+    let source = r#"nested_copy :: package {
+  export api Wrap<T> :: struct {
+    inner: T
+  }
+
+  export api echo :: (w: Wrap<Wrap<List<Bool>>>) -> Wrap<Wrap<List<Bool>>> { w }
+}
+"#;
+    let (dir, _files) = emit_source(source, "nested_copy");
+    run_python(
+        &dir,
+        r#"import gen.nested_copy as m
+value = m.Wrap(inner=m.Wrap(inner=[True]))
+copied = m.echo(value)
+assert copied is not value
+assert copied.inner is not value.inner
+assert copied.inner.inner == [True]
+copied.inner.inner.append(False)
+assert value.inner.inner == [True], value.inner.inner
+"#,
+    );
+}
