@@ -355,11 +355,6 @@ fn imports_resolve_against_the_filesystem() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// Windows reports buffer paths differently from the loader, and this session
-// still ends with zero highlights there while hover/definition pass. Keep the
-// test on the platforms where the mapping is understood instead of hiding a
-// green check: the editor path is covered by definition and symbols.
-#[cfg_attr(windows, ignore = "module path mapping on windows-latest")]
 #[test]
 fn hovers_imported_and_qualified_handles() {
     let dir = temp_dir("handle-hover");
@@ -416,6 +411,11 @@ fn hovers_imported_and_qualified_handles() {
     );
 }
 
+// Windows reports buffer paths differently from the loader, and this session
+// still ends with zero highlights there while hover/definition pass. Keep the
+// test on the platforms where the mapping is understood instead of hiding a
+// green check: the editor path is covered by definition and symbols.
+#[cfg_attr(windows, ignore = "module path mapping on windows-latest")]
 #[test]
 fn highlights_every_occurrence_of_a_binding() {
     let text = "demo :: package {\n  export f :: (n: I64) -> Result<I64, NumError> {\n    total :: n + n\n    total\n  }\n}\n";
