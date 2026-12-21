@@ -952,8 +952,9 @@ impl Manager {
     pub fn update_all(&mut self) -> Result<(), String> {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         self.resolve_update(&keys, true, None)?;
+        // Only the lock-derived error is repaired by `update --all`; a
+        // malformed manifest error must stay visible.
         self.lock_load_error = None;
-        self.load_error = None;
         self.dirty = true;
         Ok(())
     }

@@ -1012,6 +1012,17 @@ fn attestation_urls_are_policy_checked_and_cached_offline() {
         .unwrap_err();
     assert!(error.contains("escapes"), "{error}");
 
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let link = registry_root.join("link.json");
+        symlink(&outside, &link).unwrap();
+        let error =
+            registry::verify_attestation(&entry, "link.json", &digest, &cache, false).unwrap_err();
+        assert!(error.contains("symlink"), "{error}");
+        std::fs::remove_file(&link).unwrap();
+    }
+
     // A remote index may not direct the client to local files or plain HTTP.
     let remote = registry::RegistryEntry {
         index: "https://registry.example/index".to_string(),

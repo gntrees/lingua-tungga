@@ -2137,6 +2137,22 @@ fn workspace_remove_deletes_shared_key_from_every_manifest() {
 }
 
 #[test]
+fn update_all_keeps_a_malformed_manifest_error_visible() {
+    let root = temp_project("malformed-manifest-update");
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\nBad-Key = { path = \"x\" }\n",
+    );
+    let mut manager = Manager::new(&root, Mode::Update);
+    assert!(manager.load_error.is_some());
+    manager.update_all().unwrap();
+    assert!(
+        manager.load_error.is_some(),
+        "manifest error must not be cleared by a lock-only repair"
+    );
+}
+
+#[test]
 fn wildcard_requirement_does_not_accept_a_locked_prerelease() {
     let repo = temp_project("prerelease-wildcard");
     write(&repo.join("lt.toml"), "[dependencies]\n");

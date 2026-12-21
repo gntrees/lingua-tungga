@@ -849,6 +849,25 @@ fn resolve_attestation_url(entry: &RegistryEntry, raw: &str) -> Result<String, S
                 "attestation URL `{raw}` escapes the registry index root"
             ));
         }
+        if target.exists() {
+            let canonical_root = std::fs::canonicalize(&index_root).map_err(|error| {
+                format!(
+                    "cannot resolve registry index root {}: {error}",
+                    index_root.display()
+                )
+            })?;
+            let canonical_target = std::fs::canonicalize(&target).map_err(|error| {
+                format!(
+                    "cannot resolve attestation path {}: {error}",
+                    target.display()
+                )
+            })?;
+            if !canonical_target.starts_with(&canonical_root) {
+                return Err(format!(
+                    "attestation URL `{raw}` escapes the registry index root through a symlink"
+                ));
+            }
+        }
         return Ok(format!("file://{}", target.display()));
     }
     if raw.starts_with("file://") {
