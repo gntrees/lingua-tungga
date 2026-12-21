@@ -7,6 +7,8 @@
 //! - `build`/`check` are read-only; only `add`/`update` write the lock;
 //! - path dependencies are live; git dependencies are pinned to a commit.
 
+pub mod registry;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
