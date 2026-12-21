@@ -146,3 +146,26 @@ generic_override :: package {
         "{generated}"
     );
 }
+
+#[test]
+fn generic_display_override_on_non_generic_type_is_rejected() {
+    let src = r#"
+p :: package {
+  Point :: struct { x: I64 }
+
+  export to_string<T> :: (p: Point) -> Utf8 { "point" }
+}
+"#;
+    let mut loader = MapLoader::new();
+    loader.add("p.lt", src);
+    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    assert!(
+        !checked.is_ok(),
+        "generic display override on a non-generic type must be rejected"
+    );
+    let text = format!("{:#?}", checked.diagnostics);
+    assert!(
+        text.contains("non-generic type `Point` must not declare type parameters"),
+        "{text}"
+    );
+}

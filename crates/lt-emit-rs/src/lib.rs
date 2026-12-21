@@ -388,10 +388,160 @@ impl<'a> Emitter<'a> {
         if self.fn_generics.is_empty() {
             return;
         }
-        let mut names = HashSet::new();
-        collect_generic_names(ty, &mut names);
-        for name in names {
-            self.add_generic_bound(&name, bound);
+        match bound {
+            "std::clone::Clone" => self.require_clone_ty(ty),
+            "crate::lt::LtDisp" => self.require_disp_ty(ty),
+            "std::cmp::PartialEq" => self.require_partial_eq_ty(ty),
+            "std::cmp::Eq" => self.require_eq_ty(ty),
+            "std::cmp::PartialOrd" => self.require_partial_ord_ty(ty),
+            "std::cmp::Ord" => self.require_ord_ty(ty),
+            other => {
+                let mut names = HashSet::new();
+                collect_generic_names(ty, &mut names);
+                for name in names {
+                    self.add_generic_bound(&name, other);
+                }
+            }
+        }
+    }
+
+    fn require_clone_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "std::clone::Clone"),
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Option(inner)
+            | Ty::Dict(inner)
+            | Ty::Array(inner, _) => self.require_clone_ty(inner),
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.require_clone_ty(key);
+                self.require_clone_ty(value);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_clone_ty(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn require_disp_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "crate::lt::LtDisp"),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_disp_ty(inner)
+            }
+            Ty::Result(ok, err) => {
+                self.require_disp_ty(ok);
+                self.require_disp_ty(err);
+            }
+            Ty::Map(key, value) => {
+                self.require_disp_ty(key);
+                self.require_ord_ty(key);
+                self.require_disp_ty(value);
+            }
+            Ty::Set(inner) => {
+                self.require_disp_ty(inner);
+                self.require_ord_ty(inner);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_disp_ty(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn require_partial_eq_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::PartialEq"),
+            Ty::Set(inner) => self.require_ord_ty(inner),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_partial_eq_ty(inner)
+            }
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.require_partial_eq_ty(key);
+                self.require_partial_eq_ty(value);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_partial_eq_ty(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn require_eq_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::Eq"),
+            Ty::Set(inner) => self.require_ord_ty(inner),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_eq_ty(inner)
+            }
+            Ty::Map(key, value) | Ty::Result(key, value) => {
+                self.require_eq_ty(key);
+                self.require_eq_ty(value);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_eq_ty(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn require_partial_ord_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::PartialOrd"),
+            Ty::Set(inner) => self.require_ord_ty(inner),
+            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+                self.require_partial_ord_ty(inner)
+            }
+            Ty::Result(key, value) => {
+                self.require_partial_ord_ty(key);
+                self.require_partial_ord_ty(value);
+            }
+            Ty::Map(key, value) => {
+                self.require_ord_ty(key);
+                self.require_partial_ord_ty(value);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_partial_ord_ty(arg);
+                    self.require_eq_ty(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn require_ord_ty(&mut self, ty: &Ty) {
+        match ty {
+            Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::Ord"),
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Option(inner)
+            | Ty::Dict(inner)
+            | Ty::Array(inner, _) => self.require_ord_ty(inner),
+            Ty::Result(key, value) => {
+                self.require_ord_ty(key);
+                self.require_ord_ty(value);
+            }
+            Ty::Map(key, value) => {
+                self.require_ord_ty(key);
+                self.require_ord_ty(value);
+            }
+            Ty::Named(_, args) => {
+                for arg in args {
+                    self.require_partial_ord_ty(arg);
+                    self.require_eq_ty(arg);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -520,6 +670,113 @@ impl<'a> Emitter<'a> {
         )
     }
 
+    fn collect_function_bounds(&mut self) {
+        let program = self.program;
+        for _ in 0..64 {
+            let before = self.function_bounds.clone();
+            for module in &program.modules {
+                for (index, function) in module.functions.iter().enumerate() {
+                    let _ = self.function(module, function, index);
+                }
+            }
+            if self.function_bounds == before {
+                break;
+            }
+        }
+        self.fn_generics.clear();
+        self.fn_bounds.clear();
+        self.vars.clear();
+    }
+
+    fn apply_callee_bounds(&mut self, module: ModuleId, name: &str, type_args: &[Ty]) {
+        if self.fn_generics.is_empty() {
+            return;
+        }
+        let Some(module_ref) = self.program.modules.iter().find(|m| m.id == module) else {
+            return;
+        };
+        let Some((index, function)) = module_ref
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, function)| function.name == name)
+        else {
+            return;
+        };
+        let generics = function.generics.clone();
+        if generics.is_empty() || type_args.len() != generics.len() {
+            return;
+        }
+        let Some(bounds_map) = self.function_bounds.get(&(module, index)).cloned() else {
+            return;
+        };
+        let mut pending = Vec::new();
+        for (generic, traits) in bounds_map {
+            let Some(position) = generics.iter().position(|item| *item == generic) else {
+                continue;
+            };
+            let Some(actual) = type_args.get(position).cloned() else {
+                continue;
+            };
+            for trait_bound in traits {
+                pending.push((actual.clone(), trait_bound));
+            }
+        }
+        for (actual, trait_bound) in pending {
+            self.require_ty_bound(&actual, &trait_bound);
+        }
+    }
+
+    fn apply_fnref_bounds(&mut self, module: ModuleId, name: &str, ty: &Ty) {
+        if self.fn_generics.is_empty() {
+            return;
+        }
+        let Ty::Fn(actual_params, actual_ret) = ty else {
+            return;
+        };
+        let Some(module_ref) = self.program.modules.iter().find(|m| m.id == module) else {
+            return;
+        };
+        let Some((index, function)) = module_ref
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, function)| function.name == name)
+        else {
+            return;
+        };
+        let generics = function.generics.clone();
+        if generics.is_empty() || actual_params.len() != function.params.len() {
+            return;
+        }
+        let declared_params: Vec<Ty> = function.params.iter().map(|p| p.ty.clone()).collect();
+        let declared_ret = function.ret.clone();
+        let Some(bounds_map) = self.function_bounds.get(&(module, index)).cloned() else {
+            return;
+        };
+        let mut subst = HashMap::new();
+        for (declared, actual) in declared_params.iter().zip(actual_params.iter()) {
+            if !match_generic_pattern(declared, actual, &generics, &mut subst) {
+                return;
+            }
+        }
+        if !match_generic_pattern(&declared_ret, actual_ret, &generics, &mut subst) {
+            return;
+        }
+        let mut pending = Vec::new();
+        for (generic, traits) in bounds_map {
+            let Some(actual) = subst.get(&generic).cloned() else {
+                continue;
+            };
+            for trait_bound in traits {
+                pending.push((actual.clone(), trait_bound));
+            }
+        }
+        for (actual, trait_bound) in pending {
+            self.require_ty_bound(&actual, &trait_bound);
+        }
+    }
+
     fn run(&mut self) -> Vec<EmittedFile> {
         let mut out = std::string::String::new();
         out.push_str("// Generated by Lingua Tungga. Do not edit by hand.\n");
@@ -552,6 +809,7 @@ impl<'a> Emitter<'a> {
         );
         out.push_str("pub use utf8::*;\n");
         out.push_str("}\n\n");
+        self.collect_function_bounds();
         for module in &self.program.modules {
             self.current = module.id;
             out.push_str(&self.module(module));
@@ -759,7 +1017,10 @@ impl<'a> Emitter<'a> {
                     .map(|p| self.ty(p))
                     .collect::<std::vec::Vec<_>>()
                     .join(", ");
-                format!("std::boxed::Box<dyn Fn({args}) -> {}>", self.ty(ret))
+                format!(
+                    "std::boxed::Box<dyn std::ops::Fn({args}) -> {}>",
+                    self.ty(ret)
+                )
             }
             Ty::FnPtr(params, ret) => {
                 let args = params
@@ -1684,6 +1945,9 @@ impl<'a> Emitter<'a> {
             IrExpr::Var(name) => {
                 let code = ident(name);
                 if self.is_wrapped(name) {
+                    if let Some(ty) = self.vars.get(name).cloned() {
+                        self.require_ty_bound(&ty, "std::clone::Clone");
+                    }
                     return format!("{code}.borrow().clone()");
                 }
                 match self.vars.get(name).cloned() {
@@ -1720,7 +1984,10 @@ impl<'a> Emitter<'a> {
                 Ty::List(_) => "std::vec::Vec::new()".to_string(),
                 _ => "std::vec::Vec::new()".to_string(),
             },
-            IrExpr::MapFrom { entries, .. } => {
+            IrExpr::MapFrom {
+                entries, key_ty, ..
+            } => {
+                self.require_ty_bound(key_ty, "std::cmp::Ord");
                 let source = self.expr(entries);
                 let entry_ty = match self.expr_ty(entries) {
                     Ty::List(inner) => inner.as_ref().clone(),
@@ -1770,8 +2037,9 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 ty: _,
-                type_args: _,
+                type_args,
             } => {
+                self.apply_callee_bounds(*module, name, type_args);
                 let target = self.fn_target(*module, name);
                 let rendered = args
                     .iter()
@@ -1784,6 +2052,7 @@ impl<'a> Emitter<'a> {
                 format!("{target}({rendered})")
             }
             IrExpr::FnRef { module, name, ty } => {
+                self.apply_fnref_bounds(*module, name, ty);
                 let target = self.fn_target(*module, name);
                 if matches!(ty, Ty::FnPtr(_, _)) {
                     target
@@ -3311,6 +3580,49 @@ fn walk_expr(
         | IrExpr::EmptyCollection { .. }
         | IrExpr::BindingRef { .. }
         | IrExpr::FnRef { .. } => {}
+    }
+}
+
+fn match_generic_pattern(
+    declared: &Ty,
+    actual: &Ty,
+    generics: &[String],
+    subst: &mut HashMap<String, Ty>,
+) -> bool {
+    match (declared, actual) {
+        (Ty::Generic(generic), actual) if generics.iter().any(|name| name == generic) => {
+            match subst.get(generic) {
+                Some(bound) => bound == actual,
+                None => {
+                    subst.insert(generic.clone(), actual.clone());
+                    true
+                }
+            }
+        }
+        (Ty::List(a), Ty::List(b))
+        | (Ty::Set(a), Ty::Set(b))
+        | (Ty::Option(a), Ty::Option(b))
+        | (Ty::Dict(a), Ty::Dict(b)) => match_generic_pattern(a, b, generics, subst),
+        (Ty::Map(ak, av), Ty::Map(bk, bv)) | (Ty::Result(ak, av), Ty::Result(bk, bv)) => {
+            match_generic_pattern(ak, bk, generics, subst)
+                && match_generic_pattern(av, bv, generics, subst)
+        }
+        (Ty::Array(a, da), Ty::Array(b, db)) if da == db => {
+            match_generic_pattern(a, b, generics, subst)
+        }
+        (Ty::Fn(ap, ar), Ty::Fn(bp, br)) | (Ty::FnPtr(ap, ar), Ty::FnPtr(bp, br)) => {
+            ap.len() == bp.len()
+                && ap
+                    .iter()
+                    .zip(bp.iter())
+                    .all(|(a, b)| match_generic_pattern(a, b, generics, subst))
+                && match_generic_pattern(ar, br, generics, subst)
+        }
+        (Ty::Named(a, aa), Ty::Named(b, ba)) if a == b && aa.len() == ba.len() => aa
+            .iter()
+            .zip(ba.iter())
+            .all(|(a, b)| match_generic_pattern(a, b, generics, subst)),
+        _ => declared == actual,
     }
 }
 

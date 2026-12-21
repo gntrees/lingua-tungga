@@ -901,6 +901,21 @@ fn check_display_overrides(program: &Program, diagnostics: &mut Vec<(ModuleId, D
                 continue;
             };
             if generics.is_empty() {
+                if !args.is_empty() || !function.generics.is_empty() {
+                    let loc = line_col_at(source, span.start);
+                    diagnostics.push((
+                        module.id,
+                        Diagnostic::error(
+                            format!(
+                                "`to_string` override for non-generic type `{}` must not declare type parameters",
+                                owner.name
+                            ),
+                            *span,
+                            loc.line,
+                            loc.col,
+                        ),
+                    ));
+                }
                 continue;
             }
             let mut seen = HashSet::new();
