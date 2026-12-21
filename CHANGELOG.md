@@ -126,6 +126,34 @@
   Docs, examples, tests, playground, and conformance sources move to the new
   syntax.
 
+### Removed
+
+- **`Float` is gone from the language and all five targets.** No `Float` type,
+  decimal literals, floating-point operators, `Float` in `api`/`ApiTy`, or
+  float helpers in the generated runtimes.
+- **`math` package removed** (`abs`, `min`, `max`, `floor`, `ceil`, `round`,
+  `sqrt`, `pow`, `pi`).
+- **`str.parse_float()` removed**; use `parse_int()` and scale at the edge.
+- **`Value.Float` removed.** `json.parse` accepts integer numbers that fit in
+  i64 only; fractions, exponents, and out-of-range integers return `Err`.
+  `json.stringify` no longer prints `.0` for integral values.
+- Constructor `Float` is not reserved as a name; old code using it gets the
+  standard unknown-type/member error. Decimal literals produce a dedicated
+  diagnostic.
+
+### Migration
+
+- Represent money and exact decimals as `Int` in minor units (cents,
+  milliseconds, basis points) and format them at the edge.
+- Parse decimal text by splitting and scaling manually, then call `parse_int()`.
+- Replace `math.*` calls with the host or an explicit `Int` algorithm; there is
+  no built-in floating-point package.
+- JSON documents containing non-integer numbers must be normalized outside LT
+  or rejected. `Value` now has variants `Null`, `Bool`, `Int`, `Str`, `Array`,
+  `Object`.
+- This is a breaking change with no compatibility shims or auto-migration. See
+  `docs/guide/types.md` (Numbers) and `docs/spec.md` §5.1.
+
 ### Added
 
 - **Exact `Decimal` primitive and checked numeric arithmetic (spec v4.0).**
@@ -188,6 +216,22 @@
   `Str` values carrying U+0000 or invalid UTF-8/lone surrogates; C
   `Option<Str>` uses the null niche (`NULL` = `None`).
 
+- **The playground is an ordered tutorial.** `playground/curriculum.toml` sequences every
+  case into eleven chapters from hello world through tests and diagnostics; `lt playground`
+  emits the curriculum and rejects unknown, duplicate, or missing case ids. Case metadata
+  accepts optional `try` and `docs` prompts, and new starter cases cover `basics/hello`,
+  `basics/arithmetic`, and `control/if_else`.
+
+- **The playground catalog covers the remaining language surface.** New cases exercise
+  import aliases and facades, opaque handles, destructuring, lambda captures, guards,
+  alternative patterns, the list/map/set APIs, `ord`, option predicates,
+  `Result.and_then`, JSON formatting, `while`, and test blocks.
+
+- **C and Rust emit runnable usage examples.** `lt test --usage` writes
+  `usage/<package>.c` for C and `examples/<package>.rs` for Rust, replaying every
+  `test` block in order. The playground runs all five examples, records their stdout,
+  and fails when any target's output differs.
+
 ### Changed
 
 - **`api handle` declarations are first-class instead of empty structs.** Handle
@@ -208,72 +252,6 @@
   default remains the canonical semantic manifest.
 - **Dead C-ABI helper code removed** from the Rust and Go emitters; the blanket
   `#![allow(dead_code)]` suppressions are gone.
-
-### Fixed
-
-- **Enum `to_string` overrides now win for Display.** A receiver `to_string`
-  declared for an enum is honored by `display.to_string`, `${…}` interpolation,
-  and derived display in all five targets.
-- **Nested `api` strings are validated recursively** across `Option`, `Result`,
-  collections, arrays, structs, and enums; opaque `handle` leaves are skipped.
-- **`json.parse` rejects unpaired surrogate escapes** consistently in all five
-  runtimes instead of emitting invalid `Str` values or diverging.
-- **Stale playground hints point at `./scripts/playground.sh --refresh`.**
-  `lt playground` and the stale-evidence error no longer tell the reader to run
-  the script bare, which now verifies read-only and exits non-zero.
-
-## 0.16.0 — 2026-12-16
-
-Spec v3.0. This release removes the `Float` primitive and everything that
-depended on it.
-
-### Removed
-
-- **`Float` is gone from the language and all five targets.** No `Float` type,
-  decimal literals, floating-point operators, `Float` in `api`/`ApiTy`, or
-  float helpers in the generated runtimes.
-- **`math` package removed** (`abs`, `min`, `max`, `floor`, `ceil`, `round`,
-  `sqrt`, `pow`, `pi`).
-- **`str.parse_float()` removed**; use `parse_int()` and scale at the edge.
-- **`Value.Float` removed.** `json.parse` accepts integer numbers that fit in
-  i64 only; fractions, exponents, and out-of-range integers return `Err`.
-  `json.stringify` no longer prints `.0` for integral values.
-- Constructor `Float` is not reserved as a name; old code using it gets the
-  standard unknown-type/member error. Decimal literals produce a dedicated
-  diagnostic.
-
-### Migration
-
-- Represent money and exact decimals as `Int` in minor units (cents,
-  milliseconds, basis points) and format them at the edge.
-- Parse decimal text by splitting and scaling manually, then call `parse_int()`.
-- Replace `math.*` calls with the host or an explicit `Int` algorithm; there is
-  no built-in floating-point package.
-- JSON documents containing non-integer numbers must be normalized outside LT
-  or rejected. `Value` now has variants `Null`, `Bool`, `Int`, `Str`, `Array`,
-  `Object`.
-- This is a breaking change with no compatibility shims or auto-migration. See
-  `docs/guide/types.md` (Numbers) and `docs/spec.md` §5.1.
-
-### Added
-
-- **The playground is an ordered tutorial.** `playground/curriculum.toml` sequences every
-  case into eleven chapters from hello world through tests and diagnostics; `lt playground`
-  emits the curriculum and rejects unknown, duplicate, or missing case ids. Case metadata
-  accepts optional `try` and `docs` prompts, and new starter cases cover `basics/hello`,
-  `basics/arithmetic`, and `control/if_else`.
-
-- **The playground catalog covers the remaining language surface.** New cases exercise
-  import aliases and facades, opaque handles, destructuring, lambda captures, guards,
-  alternative patterns, the list/map/set APIs, `ord`, option predicates,
-  `Result.and_then`, JSON formatting, `while`, and test blocks.
-
-- **C and Rust emit runnable usage examples.** `lt test --usage` writes
-  `usage/<package>.c` for C and `examples/<package>.rs` for Rust, replaying every
-  `test` block in order. The playground runs all five examples, records their stdout,
-  and fails when any target's output differs.
-
-### Changed
 
 - **The playground sidebar teaches in order.** The tree lists numbered lessons under
   chapter headings, tracks visited lessons, opens lesson 1 by default, and shows a lesson
@@ -393,6 +371,17 @@ depended on it.
   A local binding that would shadow an import name gets a numeric suffix.
 
 ### Fixed
+
+- **Enum `to_string` overrides now win for Display.** A receiver `to_string`
+  declared for an enum is honored by `display.to_string`, `${…}` interpolation,
+  and derived display in all five targets.
+- **Nested `api` strings are validated recursively** across `Option`, `Result`,
+  collections, arrays, structs, and enums; opaque `handle` leaves are skipped.
+- **`json.parse` rejects unpaired surrogate escapes** consistently in all five
+  runtimes instead of emitting invalid `Str` values or diverging.
+- **Stale playground hints point at `./scripts/playground.sh --refresh`.**
+  `lt playground` and the stale-evidence error no longer tell the reader to run
+  the script bare, which now verifies read-only and exits non-zero.
 
 - **Native paths exposed by the playground now match the other targets.** Rust
   `List.get`/`Map.get` no longer require `T: Clone`; `api` declarations are constructed
@@ -603,7 +592,6 @@ depended on it.
   later fails to load. `update_key` re-resolves every root that shares the
   touched dependency and reports a conflict instead of silently overwriting a
   sibling's pin.
-
 
 ## 0.13.0 — 2026-12-06
 
@@ -956,7 +944,6 @@ depended on it.
 - **`Pair` + collections**: `Pair<A, B>`, plus `List.enumerate()`, `List.zip()`,
   `Map.entries()`, `Dict.entries()` returning `Pair`/`Entry`.
 - **`let` destructuring**: `let Point { x, y as vertical } = p`.
-
 
 ## 0.5.0 — 2026-11-29
 

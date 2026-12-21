@@ -1,7 +1,6 @@
 # Design note: low-level types, fixed-scale Decimal, and boundary conversion
 
-Status: **proposal / implementation in progress**. Target: post-v4, breaking
-before 1.0.
+Status: **implemented for 0.17.0; audit and hardening follow-ups tracked**. Target: post-v4, breaking before 1.0.
 
 This plan builds on spec v4 (`Decimal` + checked numeric `Result<T, NumError>`,
 `unwrap` removal, nested match exhaustiveness) and keeps `api` as the host
