@@ -58,10 +58,26 @@ at once, whereas lower layers have the densest tests.
 | 11 `lt-emit-c` | 2026-12-06 | 17 | 16 fixed, 1 declined (no repro) |
 | 12 `lt-emit-rs` | 2026-12-06 | 8 | all fixed |
 
-Every unit is audited and every finding is fixed, except the one `lt-emit-c`
-finding declined as not reproducible (S8, 2026-12-06).
-Rerun an emitter audit after a change to its runtime, ABI, or
-plain `api` lowering: the 2026-12-06 findings were not caught by the gate.
+The original 2026-12 pass audited every unit and fixed every finding, except
+the one `lt-emit-c` finding declined as not reproducible (S8, 2026-12-06).
+Rerun an emitter audit after a change to its runtime, ABI, or plain `api`
+lowering: the 2026-12-06 findings were not caught by the gate.
+
+### Post-low-level-types rerun (2026-12-21)
+
+After the v5 low-level types, fixed-scale `Decimal`, `JsonNumber`, boundary
+modes, and `handle` work, units 1, 2, 3, and 11 were audited again:
+
+| Unit | Date | Findings | Status |
+|---|---|---|---|
+| 1 `lt-hir` | 2026-12-21 | 9 | all fixed (#180) |
+| 2 `lt-ir` | 2026-12-21 | 4 | all fixed (#181, checker in #180) |
+| 3 `lt-emit-go` | 2026-12-21 | 11 | 10 fixed (#183), 1 declined nit (recursive enum descriptors) |
+| 11 `lt-emit-c` | 2026-12-21 | 4 | 3 fixed (#182), 1 declined nit (coarse prelude gating) |
+
+The remaining backlog is units 4 (`lt-emit-py`), 5 (`lt-emit-ts`), 6 (`lt-cli`),
+7 (`lt-syntax`), 8 (`lt-pkg`), 9 (`lt-playground`), 10 (`lt-wasm`), and
+12 (`lt-emit-rs`).
 
 ## Severity
 
