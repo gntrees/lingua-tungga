@@ -2339,6 +2339,7 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
         error.contains("userinfo") || error.contains("credentials"),
         "{error}"
     );
+    assert!(!error.contains("secret"), "credential leaked: {error}");
     let error = check_git("https://other.test/a").unwrap_err();
     assert!(error.contains("resolves to"), "{error}");
     let error = check_git("ssh://alice:secret@example.test/a").unwrap_err();
@@ -2346,6 +2347,23 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
         error.contains("userinfo") || error.contains("credentials"),
         "{error}"
     );
+    assert!(!error.contains("secret"), "credential leaked: {error}");
+    let error = check_git("ssh://alice%3Asecret@example.test/a").unwrap_err();
+    assert!(
+        error.contains("userinfo") || error.contains("credentials"),
+        "{error}"
+    );
+    assert!(!error.contains("secret"), "credential leaked: {error}");
+
+    let raw_source = format!("git+https://user:secret@example.test/a#{commit}");
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{raw_source}\"\nsource = \"git+https://user:secret@example.test/a\"\nkind = \"git\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(!error.contains("secret"), "credential leaked: {error}");
 
     let registry_source = "registry+http://example.test/index#money";
     let registry_id = format!("{registry_source}@1.0.0");
@@ -2358,6 +2376,8 @@ fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
     );
     let error = Lockfile::load(&path).unwrap_err();
     assert!(error.contains("plain http"), "{error}");
+    assert!(error.contains("lt.lock"), "{error}");
+    assert!(error.contains("run `lt update --all`"), "{error}");
 
     let registry_source = "registry+https://example.test/index#money";
     let registry_id = format!("{registry_source}@1.0.0");
@@ -2582,4 +2602,169 @@ fn remove_restores_state_when_manifest_write_fails() {
     assert!(!std::fs::read_to_string(&member_manifest_path)
         .unwrap()
         .contains("shared"));
+}
+
+#[test]
+fn nested_path_dependencies_inside_a_git_package_use_the_fetched_root() {
+    let repo = temp_project("git-path-nested");
+    write(
+        &repo.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\n",
+    );
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    write(
+        &repo.join("a").join("lt.toml"),
+        "[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    write(&repo.join("a").join("a.lt"), "a :: package {}\n");
+    write(&repo.join("b").join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("b").join("b.lt"), "b :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("git-path-nested-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let git_package = lock
+        .packages
+        .values()
+        .find(|package| package.kind == "git")
+        .unwrap();
+    let path_sources: Vec<&str> = lock
+        .packages
+        .values()
+        .filter(|package| package.kind == "path")
+        .map(|package| package.source.as_str())
+        .collect();
+    let a_source = format!("path+{}/a", git_package.source);
+    let b_source = format!("path+{}/b", git_package.source);
+    assert!(
+        path_sources.contains(&a_source.as_str()),
+        "{path_sources:?}"
+    );
+    assert!(
+        path_sources.contains(&b_source.as_str()),
+        "{path_sources:?}"
+    );
+    assert!(
+        path_sources
+            .iter()
+            .all(|source| !source.contains("path+path+")),
+        "nested path sources must not stack: {path_sources:?}"
+    );
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let resolved = locked.resolve(&root, "util").unwrap();
+    let a = locked.resolve(&resolved.root, "a").unwrap();
+    assert_eq!(a.source, a_source);
+    let b = locked.resolve(&a.root, "b").unwrap();
+    assert_eq!(b.source, b_source);
+}
+
+#[test]
+fn cyclic_path_dependencies_inside_a_git_package_are_rejected() {
+    let repo = temp_project("git-path-cycle");
+    write(
+        &repo.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\n",
+    );
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    write(
+        &repo.join("a").join("lt.toml"),
+        "[dependencies]\nb = { path = \"../b\" }\n",
+    );
+    write(&repo.join("a").join("a.lt"), "a :: package {}\n");
+    write(
+        &repo.join("b").join("lt.toml"),
+        "[dependencies]\na = { path = \"../a\" }\n",
+    );
+    write(&repo.join("b").join("b.lt"), "b :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("git-path-cycle-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    let error = update.update_all().unwrap_err();
+    assert!(error.contains("cycle"), "{error}");
+
+    let self_repo = temp_project("git-path-self");
+    write(
+        &self_repo.join("lt.toml"),
+        "[dependencies]\nselfdep = { path = \".\" }\n",
+    );
+    write(&self_repo.join("util.lt"), "util :: package {}\n");
+    git_init(&self_repo);
+    git_commit(&self_repo, "initial");
+    git_tag(&self_repo, "v1.0.0");
+    let url = file_url(&self_repo);
+    let self_root = temp_project("git-path-self-app");
+    write(
+        &self_root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = self_root.join("cache");
+    let mut update = open_manager(&self_root, Mode::Update, &cache);
+    let error = update.update_all().unwrap_err();
+    assert!(error.contains("cycle"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinks_under_skipped_directories_do_not_fail_verification() {
+    use std::os::unix::fs::symlink;
+
+    let repo = temp_project("symlink-skipped");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("symlink-skipped-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let package = lock
+        .packages
+        .values()
+        .find(|package| package.kind == "git")
+        .unwrap();
+    let checkout = cache
+        .join("checkouts")
+        .join(&lt_pkg::sha256_hex(package.source.as_bytes())[..16])
+        .join(package.commit.as_deref().unwrap());
+    let outside = temp_project("symlink-skipped-outside");
+    write(&outside.join("x.lt"), "x :: package {}\n");
+    for dir in ["target", "out", "node_modules"] {
+        std::fs::create_dir_all(checkout.join(dir)).unwrap();
+        symlink(outside.join("x.lt"), checkout.join(dir).join("link.lt")).unwrap();
+    }
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "util").unwrap();
 }

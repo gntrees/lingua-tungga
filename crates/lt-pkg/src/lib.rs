@@ -603,8 +603,9 @@ fn safe_relative_lock_path(path: &str, allow_dot: bool) -> bool {
 fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
     let fail = |message: String| {
         Err(format!(
-            "{}: {message}; run `lt update --all`",
-            path.display()
+            "{}: {}; run `lt update --all`",
+            path.display(),
+            redact_urls(&message)
         ))
     };
     let mut ids: HashSet<String> = HashSet::new();
@@ -691,13 +692,15 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                         package.id
                     ));
                 }
-                let canonical_source_index =
-                    registry::canonical_index_url(source_index).map_err(|error| {
-                        format!(
+                let canonical_source_index = match registry::canonical_index_url(source_index) {
+                    Ok(index) => index,
+                    Err(error) => {
+                        return fail(format!(
                             "registry package `{}` has invalid registry index: {error}",
                             package.id
-                        )
-                    })?;
+                        ));
+                    }
+                };
                 if rest.rsplit_once('#').map(|(index, _)| index)
                     != Some(canonical_source_index.as_str())
                 {
@@ -733,13 +736,15 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                         package.id
                     ));
                 };
-                let canonical_registry =
-                    registry::canonical_index_url(registry).map_err(|error| {
-                        format!(
-                        "registry package `{}` has invalid registry index `{registry}`: {error}",
-                        package.id
-                    )
-                    })?;
+                let canonical_registry = match registry::canonical_index_url(registry) {
+                    Ok(index) => index,
+                    Err(error) => {
+                        return fail(format!(
+                            "registry package `{}` has invalid registry index `{registry}`: {error}",
+                            package.id
+                        ));
+                    }
+                };
                 if canonical_registry != registry || registry != source_index {
                     return fail(format!(
                         "registry package `{}` registry `{registry}` does not match its source index `{source_index}`",
@@ -809,12 +814,15 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                 ));
             }
             if let Some(registry) = &edge.registry {
-                let canonical = registry::canonical_index_url(registry).map_err(|error| {
-                    format!(
-                        "package `{}` edge `{}` has invalid registry `{registry}`: {error}",
-                        package.id, edge.key
-                    )
-                })?;
+                let canonical = match registry::canonical_index_url(registry) {
+                    Ok(index) => index,
+                    Err(error) => {
+                        return fail(format!(
+                            "package `{}` edge `{}` has invalid registry `{registry}`: {error}",
+                            package.id, edge.key
+                        ));
+                    }
+                };
                 if canonical != *registry {
                     return fail(format!(
                         "package `{}` edge `{}` has non-canonical registry `{registry}`",
@@ -875,6 +883,9 @@ pub struct Manager {
     root_sources: HashMap<PathBuf, String>,
     root_ids: HashMap<PathBuf, String>,
     package_keys: HashMap<PathBuf, String>,
+    /// Package root -> (fetched git/registry source, fetched package root)
+    /// for path dependencies that live inside fetched packages.
+    fetched_anchors: HashMap<PathBuf, (String, PathBuf)>,
     tags: HashMap<String, Vec<(Version, String, String)>>,
     tag_commits: HashMap<String, HashMap<String, String>>,
     dirty: bool,
@@ -1005,6 +1016,7 @@ impl Manager {
             root_sources: HashMap::new(),
             root_ids: HashMap::new(),
             package_keys: HashMap::new(),
+            fetched_anchors: HashMap::new(),
             tags: HashMap::new(),
             tag_commits: HashMap::new(),
             dirty: false,
@@ -1062,6 +1074,7 @@ impl Manager {
         target_key: Option<&str>,
     ) -> Result<(), String> {
         self.warnings.clear();
+        self.fetched_anchors.clear();
         let mut solver = Solver::new(self, all_movable, target_key.map(str::to_string));
         let solution = solver.solve(keys)?;
         let new_lock = self.materialize_solution(&solution)?;
@@ -1070,6 +1083,7 @@ impl Manager {
         self.root_sources.clear();
         self.root_ids.clear();
         self.package_keys.clear();
+        self.fetched_anchors.clear();
         Ok(())
     }
 
@@ -1155,6 +1169,7 @@ impl Manager {
             self.root_sources.clear();
             self.root_ids.clear();
             self.package_keys.clear();
+            self.fetched_anchors.clear();
             return Err(error);
         }
         self.dirty = true;
@@ -1233,6 +1248,7 @@ impl Manager {
         self.root_sources.clear();
         self.root_ids.clear();
         self.package_keys.clear();
+        self.fetched_anchors.clear();
         self.dirty = true;
         Ok(())
     }
@@ -2030,13 +2046,20 @@ impl DependencyResolver for Manager {
                 format!("{parent_key}/{key}")
             };
             self.package_keys.insert(root.clone(), own_key);
-            let parent_source = if workspace_root {
-                None
-            } else {
-                self.root_sources.get(&from).cloned()
-            };
-            let source =
-                path_dependency_source(&self.root, parent_source.as_deref(), &from, &root, key)?;
+            let from_norm = normalize_path(from.clone());
+            let root_norm = normalize_path(root.clone());
+            let anchor = self.fetched_anchors.get(&from_norm).cloned();
+            let source = path_dependency_source(
+                &self.root,
+                anchor
+                    .as_ref()
+                    .map(|(source, anchor_root)| (source.as_str(), anchor_root.as_path())),
+                &root,
+                key,
+            )?;
+            if let Some(anchor) = anchor {
+                self.fetched_anchors.insert(root_norm, anchor);
+            }
             self.root_sources.insert(root.clone(), source.clone());
             self.root_ids.insert(root.clone(), source.clone());
             ResolvedDependency {
@@ -2096,6 +2119,9 @@ impl DependencyResolver for Manager {
             let root = self.checkout(&source, &clone_url, &commit, &subdir)?;
             self.verify_files(&root, &source, &package.files)?;
             self.manifest_at(&root, true)?;
+            let root_norm = normalize_path(root.clone());
+            self.fetched_anchors
+                .insert(root_norm.clone(), (source.clone(), root_norm));
             let own_key = if workspace_root {
                 key.to_string()
             } else {
@@ -2171,6 +2197,9 @@ impl DependencyResolver for Manager {
                 self.push_warning(format!("registry package `{name}@{version}` is yanked"));
             }
             self.manifest_at(&root, true)?;
+            let root_norm = normalize_path(root.clone());
+            self.fetched_anchors
+                .insert(root_norm.clone(), (source.clone(), root_norm));
             let own_key = if workspace_root {
                 key.to_string()
             } else {
@@ -2316,27 +2345,19 @@ fn safe_subdir(value: &str) -> bool {
         })
 }
 
-fn is_fetched_source(source: &str) -> bool {
-    if source.starts_with("git+") || source.starts_with("registry+") {
-        return true;
-    }
-    source.strip_prefix("path+").is_some_and(is_fetched_source)
-}
-
 fn path_dependency_source(
     manager_root: &Path,
-    parent_source: Option<&str>,
-    origin_dir: &Path,
+    anchor: Option<(&str, &Path)>,
     target_root: &Path,
     key: &str,
 ) -> Result<String, String> {
-    if let Some(parent_source) = parent_source.filter(|source| is_fetched_source(source)) {
-        let origin_dir = normalize_path(origin_dir.to_path_buf());
+    if let Some((anchor_source, anchor_root)) = anchor {
+        let anchor_root = normalize_path(anchor_root.to_path_buf());
         let target_root = normalize_path(target_root.to_path_buf());
-        let relative = target_root.strip_prefix(&origin_dir).map_err(|_| {
+        let relative = target_root.strip_prefix(&anchor_root).map_err(|_| {
             format!(
-                "dependency `{key}` path escapes its owning package `{}`; path dependencies of fetched packages must stay inside the package root",
-                origin_dir.display()
+                "dependency `{key}` path escapes its owning package `{}`; path dependencies of fetched packages must stay inside the fetched package root",
+                anchor_root.display()
             )
         })?;
         let relative = lock_path(relative);
@@ -2345,7 +2366,7 @@ fn path_dependency_source(
         } else {
             relative
         };
-        return Ok(format!("path+{parent_source}/{relative}"));
+        return Ok(format!("path+{anchor_source}/{relative}"));
     }
     Ok(format!(
         "path+{}",
@@ -2401,6 +2422,10 @@ fn cache_dir() -> PathBuf {
     PathBuf::from(home).join(".cache").join("lt")
 }
 
+fn is_skipped_package_dir(name: &str) -> bool {
+    matches!(name, ".git" | "target" | "out" | "node_modules")
+}
+
 fn hash_files(root: &Path) -> Result<Vec<LockFileHash>, String> {
     let mut files = Vec::new();
     let manifest = root.join("lt.toml");
@@ -2435,7 +2460,7 @@ fn walk(base: &Path, directory: &Path, files: &mut Vec<LockFileHash>) -> Result<
             ));
         }
         if file_type.is_dir() {
-            if matches!(name.as_ref(), ".git" | "target" | "out" | "node_modules") {
+            if is_skipped_package_dir(name.as_ref()) {
                 continue;
             }
             walk(base, &path, files)?;
@@ -2570,7 +2595,8 @@ fn sanitize_symlinks(root: &Path) -> Result<(), String> {
             if file_type.is_symlink() {
                 remove_symlink(&path)?;
             } else if file_type.is_dir() {
-                if entry.file_name() == std::ffi::OsStr::new(".git") {
+                let name = entry.file_name();
+                if is_skipped_package_dir(name.to_string_lossy().as_ref()) {
                     continue;
                 }
                 visit(&path)?;
@@ -2598,7 +2624,8 @@ fn reject_symlinks(root: &Path, source: &str) -> Result<(), String> {
                 ));
             }
             if file_type.is_dir() {
-                if entry.file_name() == std::ffi::OsStr::new(".git") {
+                let name = entry.file_name();
+                if is_skipped_package_dir(name.to_string_lossy().as_ref()) {
                     continue;
                 }
                 visit(base, &path, source)?;
@@ -2781,41 +2808,49 @@ fn url_has_forbidden_userinfo(url: &str) -> bool {
         return true;
     }
     if scheme == "ssh" {
-        userinfo.contains(':')
+        !userinfo
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-'))
     } else {
         true
     }
 }
 
 fn validate_lock_git_source(source: &str) -> Result<(), String> {
-    let candidate = git_source_candidate_url(source)?;
+    let shown = redact_urls(source);
+    let candidate = git_source_candidate_url(source).map_err(|error| redact_urls(&error))?;
     if url_has_forbidden_userinfo(&candidate) {
-        return Err(format!(
-            "source `{source}` contains credentials or userinfo"
-        ));
+        return Err(format!("source `{shown}` contains credentials or userinfo"));
     }
-    let (canonical, _) = canonical_git_source(&candidate)?;
+    let (canonical, _) = canonical_git_source(&candidate).map_err(|error| redact_urls(&error))?;
     if canonical != source {
         return Err(format!(
-            "source `{source}` is not canonical (expected `{canonical}`)"
+            "source `{shown}` is not canonical (expected `{}`)",
+            redact_urls(&canonical)
         ));
     }
     Ok(())
 }
 
 fn validate_lock_git_url(source: &str, url: &str) -> Result<String, String> {
+    let shown_url = redact_urls(url);
+    let shown_source = redact_urls(source);
     if url_has_forbidden_userinfo(url) {
-        return Err(format!("url `{url}` contains credentials or userinfo"));
+        return Err(format!(
+            "url `{shown_url}` contains credentials or userinfo"
+        ));
     }
-    let (canonical_source, clone_url) = canonical_git_source(url)?;
+    let (canonical_source, clone_url) =
+        canonical_git_source(url).map_err(|error| redact_urls(&error))?;
     if canonical_source != source {
         return Err(format!(
-            "url `{url}` resolves to `{canonical_source}`, expected `{source}`"
+            "url `{shown_url}` resolves to `{}`, expected `{shown_source}`",
+            redact_urls(&canonical_source)
         ));
     }
     if url.trim().trim_end_matches('/') != clone_url {
         return Err(format!(
-            "url `{url}` is not canonical (credentials or userinfo are not allowed)"
+            "url `{shown_url}` is not canonical (credentials or userinfo are not allowed)"
         ));
     }
     Ok(clone_url)
@@ -2825,10 +2860,13 @@ fn package_clone_url(package: &LockPackage) -> Result<String, String> {
     if let Some(url) = &package.url {
         return validate_lock_git_url(&package.source, url);
     }
-    let candidate = git_source_candidate_url(&package.source)?;
-    let (source, clone_url) = canonical_git_source(&candidate)?;
+    let shown = redact_urls(&package.source);
+    let candidate =
+        git_source_candidate_url(&package.source).map_err(|error| redact_urls(&error))?;
+    let (source, clone_url) =
+        canonical_git_source(&candidate).map_err(|error| redact_urls(&error))?;
     if source != package.source {
-        return Err(format!("git source `{}` is not canonical", package.source));
+        return Err(format!("git source `{shown}` is not canonical"));
     }
     Ok(clone_url)
 }
@@ -2902,6 +2940,7 @@ struct SourceMeta {
     registry_index: Option<String>,
     subdir: String,
     key_path: Option<String>,
+    path_chain: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -2918,6 +2957,7 @@ struct EdgeReq {
     registry_entry: Option<registry::RegistryEntry>,
     registry_package: Option<String>,
     registry_index: Option<String>,
+    path_chain: Vec<PathBuf>,
 }
 
 #[derive(Debug, Clone)]
@@ -2995,6 +3035,7 @@ impl SolveState {
                     registry_index: edge.registry_index.clone(),
                     subdir: edge.subdir.clone(),
                     key_path: Some(edge.key_path.clone()),
+                    path_chain: edge.path_chain.clone(),
                 },
             );
         }
@@ -3091,7 +3132,7 @@ impl<'a> Solver<'a> {
         parent_key: &str,
         key_path: &str,
         origin_dir: &Path,
-        parent_source: Option<&str>,
+        path_chain: &[PathBuf],
     ) -> Result<EdgeReq, String> {
         validate_spec(key, spec)?;
         if let Some(path) = &spec.path {
@@ -3113,8 +3154,33 @@ impl<'a> Solver<'a> {
             } else {
                 normalize_path(base.join(&subdir))
             };
-            let source =
-                path_dependency_source(&self.manager.root, parent_source, origin_dir, &root, key)?;
+            let target_root = normalize_path(root.clone());
+            if path_chain
+                .iter()
+                .any(|ancestor| normalize_path(ancestor.clone()) == target_root)
+            {
+                return Err(format!(
+                    "path dependency cycle: `{key}` resolves to `{}`",
+                    target_root.display()
+                ));
+            }
+            let origin_norm = normalize_path(origin_dir.to_path_buf());
+            let anchor = self.manager.fetched_anchors.get(&origin_norm).cloned();
+            let source = path_dependency_source(
+                &self.manager.root,
+                anchor
+                    .as_ref()
+                    .map(|(source, anchor_root)| (source.as_str(), anchor_root.as_path())),
+                &root,
+                key,
+            )?;
+            if let Some((anchor_source, anchor_root)) = anchor {
+                self.manager
+                    .fetched_anchors
+                    .insert(target_root.clone(), (anchor_source, anchor_root));
+            }
+            let mut child_chain = path_chain.to_vec();
+            child_chain.push(target_root);
             return Ok(EdgeReq {
                 key: key.to_string(),
                 key_path: key_path.to_string(),
@@ -3128,6 +3194,7 @@ impl<'a> Solver<'a> {
                 registry_entry: None,
                 registry_package: None,
                 registry_index: None,
+                path_chain: child_chain,
             });
         }
         if let Some(git) = &spec.git {
@@ -3152,6 +3219,7 @@ impl<'a> Solver<'a> {
                 registry_entry: None,
                 registry_package: None,
                 registry_index: None,
+                path_chain: Vec::new(),
             });
         }
         if let Some(alias) = &spec.registry {
@@ -3178,6 +3246,7 @@ impl<'a> Solver<'a> {
                 registry_entry: Some(entry),
                 registry_package: Some(key.to_string()),
                 registry_index: Some(index),
+                path_chain: Vec::new(),
             });
         }
         Err(format!(
@@ -3241,6 +3310,7 @@ impl<'a> Solver<'a> {
             registry_entry: Some(entry),
             registry_package: Some(key.to_string()),
             registry_index: Some(dep_index),
+            path_chain: Vec::new(),
         })
     }
 
@@ -3260,7 +3330,14 @@ impl<'a> Solver<'a> {
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| self.default_origin());
-            let edge = self.build_edge(key, spec, "root", key, &origin, None)?;
+            let edge = self.build_edge(
+                key,
+                spec,
+                "root",
+                key,
+                &origin,
+                &[normalize_path(origin.clone())],
+            )?;
             let movable = self.all_movable || self.target_key.as_deref() == Some(key);
             state.add_edge(edge.clone(), movable)?;
             state.root_edges.push(edge);
@@ -3818,16 +3895,16 @@ impl<'a> Solver<'a> {
                     .manager
                     .manifest_at(root, true)
                     .map_err(SolveError::Hard)?;
+                let path_chain = state
+                    .meta
+                    .get(source)
+                    .map(|meta| meta.path_chain.clone())
+                    .unwrap_or_default();
                 let mut children = Vec::new();
-                let parent_source = if is_fetched_source(source) {
-                    Some(source)
-                } else {
-                    None
-                };
                 for (key, spec) in &manifest.dependencies {
                     let child_path = format!("{key_path}/{key}");
                     let child = self
-                        .build_edge(key, spec, &key_path, &child_path, root, parent_source)
+                        .build_edge(key, spec, &key_path, &child_path, root, &path_chain)
                         .map_err(SolveError::Hard)?;
                     children.push(child);
                 }
@@ -3855,11 +3932,16 @@ impl<'a> Solver<'a> {
                     .manager
                     .manifest_at(&root, true)
                     .map_err(SolveError::Hard)?;
+                let root_norm = normalize_path(root.clone());
+                self.manager
+                    .fetched_anchors
+                    .insert(root_norm.clone(), (source.to_string(), root_norm.clone()));
+                let path_chain = vec![root_norm];
                 let mut children = Vec::new();
                 for (key, spec) in &manifest.dependencies {
                     let child_path = format!("{key_path}/{key}");
                     let child = self
-                        .build_edge(key, spec, &key_path, &child_path, &root, Some(source))
+                        .build_edge(key, spec, &key_path, &child_path, &root, &path_chain)
                         .map_err(SolveError::Hard)?;
                     children.push(child);
                 }
@@ -4352,7 +4434,16 @@ out = "dist\u000b\r/x"
             files: Vec::new(),
             dependencies: Vec::new(),
         };
-        assert!(package_clone_url(&package).is_err());
+        let error = package_clone_url(&package).unwrap_err();
+        assert!(!error.contains("secret"), "{error}");
+        assert!(!error.contains("user:"), "{error}");
+        let encoded = LockPackage {
+            url: Some("ssh://alice%3Asecret@example.test/a".to_string()),
+            ..package.clone()
+        };
+        let error = package_clone_url(&encoded).unwrap_err();
+        assert!(!error.contains("secret"), "{error}");
+        assert!(!error.contains("alice"), "{error}");
         assert!(registry_entry_for_index("http://example.test/index").is_err());
 
         let directory = std::env::temp_dir().join(format!("lt-git-redact-{}", temporary_name()));

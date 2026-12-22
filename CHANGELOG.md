@@ -13,7 +13,9 @@
   locked builds, derives stable path dependency sources inside fetched
   packages, detects workspaces with invalid root manifests, clears and
   restores resolution caches on remove, keeps exact prerelease comparators,
-  and escapes control characters when saving manifests.
+  and escapes control characters when saving manifests. Lock files written
+  before this change must be regenerated with `lt update --all` because
+  verification now includes `lt.toml` and the full loader-visible file set.
 
 ### Dependency management v2
 
