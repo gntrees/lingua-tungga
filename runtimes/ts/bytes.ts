@@ -1,5 +1,5 @@
 // Lingua Tungga runtime (bytes domain).
-import { Opt } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 
 export function bytesEmpty(): Uint8Array {

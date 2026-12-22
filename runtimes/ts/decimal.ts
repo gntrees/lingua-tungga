@@ -1,5 +1,5 @@
 // Lingua Tungga runtime (decimal domain).
-import { Opt, Res } from "./core";
+import type { Opt, Res } from "./core";
 import { Err, Ok } from "./result";
 import { None, Some } from "./option";
 import { NumError, Rounding } from "./num";

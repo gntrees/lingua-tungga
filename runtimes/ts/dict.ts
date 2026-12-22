@@ -1,7 +1,8 @@
 // Lingua Tungga runtime (dict domain).
 // `Dict<V>` is a native `Map<string, V>` in insertion order. A WeakSet brand
 // lets `disp` distinguish it from a sorted `Map` after type erasure.
-import { brandDict, disp, eq, strCmp, Opt } from "./core";
+import { brandDict, disp, eq, strCmp } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 import { list } from "./list";
 

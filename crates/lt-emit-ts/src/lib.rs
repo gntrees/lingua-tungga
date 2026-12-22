@@ -199,5 +199,5 @@ fn package_json() -> String {
 }
 
 fn tsconfig_json() -> String {
-    "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"_lingua_rt/**/*.ts\", \"src/**/*.ts\", \"tests/**/*.ts\"]\n}\n".to_string()
+    "{\n  \"compilerOptions\": {\n    \"target\": \"ES2022\",\n    \"module\": \"ESNext\",\n    \"moduleResolution\": \"bundler\",\n    \"strict\": true,\n    \"verbatimModuleSyntax\": true,\n    \"skipLibCheck\": true,\n    \"noEmit\": true\n  },\n  \"include\": [\"_lingua_rt/**/*.ts\", \"src/**/*.ts\", \"tests/**/*.ts\"]\n}\n".to_string()
 }

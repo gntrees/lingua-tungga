@@ -13,6 +13,13 @@
   `value1`, ..., and C/Rust inline helpers use readable snake_case names, while
   still avoiding collisions with source identifiers.
 
+### Fixed
+
+- **TypeScript type-only imports.** Generated TypeScript runtime files now import
+  type-only symbols with `import type`, and generated packages enable
+  `verbatimModuleSyntax`, so emitted packages typecheck under strict module-syntax
+  checking.
+
 ## 0.17.2 — 2026-12-22
 
 ### Fixed
