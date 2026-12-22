@@ -201,6 +201,9 @@ pub struct Variant {
 pub struct Type {
     pub path: Vec<String>,
     pub args: Vec<Type>,
+    /// `(A, B) -> R`: an explicit discriminator so a user type named `fn`
+    /// cannot be confused with a function type.
+    pub is_fn: bool,
     /// Raw `Decimal<scale[, width]>` arguments, when this is the built-in
     /// fixed-scale Decimal special form.
     pub decimal_args: Vec<String>,

@@ -651,7 +651,7 @@ fn error_unclosed_class_body() {
 
 #[test]
 fn error_missing_key_after_from() {
-    let out = parse("a :: package {\n  User :: import from\n}\n");
+    let out = parse("a :: package {\n  User :: import money from\n}\n");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
@@ -1503,12 +1503,209 @@ fn imports_reject_mutable_items_and_missing_dependency_key() {
             out.diagnostics
         );
     }
-    let out = parse("a :: package {\n  User :: import from\n}\n");
+    let out = parse("a :: package {\n  User :: import money from\n}\n");
     assert!(
         out.diagnostics.iter().any(|d| d
             .message
             .contains("expected a dependency key string after `from`")),
         "{:#?}",
         out.diagnostics
+    );
+}
+
+#[test]
+fn line_wrapped_comparison_inside_brackets_is_not_jsx() {
+    let src = "a :: package {\n  f :: (a: I64, b: I64) -> Bool {\n    (a\n    <b)\n  }\n}\n";
+    let file = parse_ok(src);
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(expr) = &stmts[0] else {
+        panic!("expected expression, got {stmts:#?}");
+    };
+    assert!(
+        matches!(expr, Expr::Binary { op: BinOp::Lt, .. }),
+        "{expr:#?}"
+    );
+}
+
+#[test]
+fn line_wrapped_generic_type_is_not_jsx() {
+    let src = "a :: package {\n  S :: struct {\n    xs: List\n    <I64>\n  }\n}\n";
+    let file = parse_ok(src);
+    let field_ty = &first_struct(&file).fields[0].ty;
+    assert_eq!(field_ty.path, vec!["List".to_string()]);
+    assert_eq!(field_ty.args.len(), 1);
+    assert_eq!(field_ty.args[0].path, vec!["I64".to_string()]);
+    assert!(!field_ty.is_fn);
+}
+
+#[test]
+fn keyword_segments_after_dot_are_member_names_in_paths_and_jsx() {
+    let src = r#"a :: package {
+  S :: struct {
+    x: p.from
+  }
+
+  f :: (v: p.from) -> p.from {
+    p.from { x } :: v2
+    <pkg.match />
+  }
+
+  g :: () -> Element {
+    <from.Widget></from.Widget>
+  }
+}"#;
+    let file = parse_ok(src);
+    let package = first_package(&file);
+    assert_eq!(
+        first_struct(&file).fields[0].ty.path,
+        vec!["p".to_string(), "from".to_string()]
+    );
+    let stmts = body_stmts(package, "f");
+    let Stmt::LetDestructure { path, .. } = &stmts[0] else {
+        panic!("expected destructuring, got {stmts:#?}");
+    };
+    assert_eq!(path, &vec!["p".to_string(), "from".to_string()]);
+    let Stmt::Expr(Expr::Jsx(element)) = &stmts[1] else {
+        panic!("expected jsx, got {stmts:#?}");
+    };
+    assert_eq!(element.path, vec!["pkg".to_string(), "match".to_string()]);
+    let g_stmts = body_stmts(package, "g");
+    let Stmt::Expr(Expr::Jsx(element)) = &g_stmts[0] else {
+        panic!("expected jsx, got {g_stmts:#?}");
+    };
+    assert_eq!(element.path, vec!["from".to_string(), "Widget".to_string()]);
+}
+
+#[test]
+fn fn_is_a_legal_user_type_distinct_from_function_types() {
+    let file = parse_ok(
+        "a :: package {\n  fn :: struct { x: I64 }\n  f :: (v: fn) -> fn {\n    v\n  }\n  g :: (xs: fn[3]) -> fn[3] {\n    xs\n  }\n}\n",
+    );
+    let package = first_package(&file);
+    let f = package_fn(package, "f");
+    let param_ty = &f.params[0].ty;
+    assert!(!param_ty.is_fn);
+    assert_eq!(param_ty.path, vec!["fn".to_string()]);
+    assert_eq!(
+        f.ret.as_ref().map(|ty| (ty.is_fn, ty.path.clone())),
+        Some((false, vec!["fn".to_string()]))
+    );
+    let g = package_fn(package, "g");
+    assert!(!g.params[0].ty.is_fn);
+    assert_eq!(g.params[0].ty.array_dims, vec![3]);
+
+    let h = parse_ok("a :: package {\n  h :: (f: (I64) -> I64) -> I64 {\n    f(1)\n  }\n}\n");
+    let h = package_fn(first_package(&h), "h");
+    assert!(h.params[0].ty.is_fn);
+    assert_eq!(h.params[0].ty.args.len(), 1);
+}
+
+#[test]
+fn api_boundary_diagnostics_have_accurate_positions_and_no_bogus_mode() {
+    let src = "h :: package {\n  api(bogus) f :: () -> I64 { 1 }\n}\n";
+    let out = parse(src);
+    let unknown: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|d| d.message.contains("unknown api boundary mode"))
+        .collect();
+    assert_eq!(unknown.len(), 1, "{:#?}", out.diagnostics);
+    assert_eq!((unknown[0].line, unknown[0].col), (2, 7));
+    assert_eq!(unknown[0].span.text(src), "bogus");
+
+    let out = parse("h :: package {\n  api(123) f :: () -> I64 { 1 }\n}\n");
+    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+    assert!(
+        out.diagnostics
+            .iter()
+            .all(|d| !d.message.contains("unknown api boundary mode")),
+        "{:#?}",
+        out.diagnostics
+    );
+    assert!(
+        out.diagnostics[0]
+            .message
+            .contains("expected an identifier"),
+        "{:#?}",
+        out.diagnostics
+    );
+
+    let out = parse("h :: package {\n  api() f :: () -> I64 { 1 }\n}\n");
+    assert_eq!(out.diagnostics.len(), 1, "{:#?}", out.diagnostics);
+
+    for (src, span_text) in [
+        (
+            "h :: package {\n  api(convert) Store :: handle\n}\n",
+            "api(convert)",
+        ),
+        (
+            "h :: package {\n  api(trap) Role :: struct { x: I64 }\n}\n",
+            "api(trap)",
+        ),
+        (
+            "h :: package {\n  api(convert) Role :: enum { A }\n}\n",
+            "api(convert)",
+        ),
+    ] {
+        let out = parse(src);
+        let diagnostic = out
+            .diagnostics
+            .iter()
+            .find(|d| d.message.contains("applies only to procedures"))
+            .unwrap_or_else(|| panic!("expected boundary diagnostic, got {:#?}", out.diagnostics));
+        assert_eq!((diagnostic.line, diagnostic.col), (2, 3), "{diagnostic:?}");
+        assert_eq!(diagnostic.span.text(src), span_text);
+    }
+}
+
+#[test]
+fn shorthand_struct_pattern_field_span_points_at_the_field() {
+    let src = "a :: package {\n  f :: (p: P) -> I64 {\n    match p {\n      P { x } => x\n    }\n  }\n}\n";
+    let file = parse_ok(src);
+    let stmts = body_stmts(first_package(&file), "f");
+    let Stmt::Expr(Expr::Match { arms, .. }) = &stmts[0] else {
+        panic!("expected match, got {stmts:#?}");
+    };
+    let Pattern::Struct { fields, .. } = &arms[0].pattern else {
+        panic!("expected struct pattern, got {:#?}", arms[0].pattern);
+    };
+    let (name, pattern) = &fields[0];
+    assert_eq!(name, "x");
+    assert_eq!(pattern.span().text(src), "x");
+    assert_eq!(
+        pattern.span().start,
+        src.find("P { x }").expect("pattern") + 4
+    );
+}
+
+#[test]
+fn from_can_name_an_import_source_package() {
+    let file = parse_ok("a :: package {\n  y :: import from\n}\n");
+    let import = &file.packages[0].imports[0];
+    assert_eq!(import.package, "from");
+    assert_eq!(import.binding(), "y");
+    assert_eq!(import.alias.as_deref(), Some("y"));
+    assert!(import.from.is_none());
+
+    let file = parse_ok("a :: package {\n  y :: import from from \"key\"\n}\n");
+    let import = &file.packages[0].imports[0];
+    assert_eq!(import.package, "from");
+    assert_eq!(import.binding(), "y");
+    assert_eq!(import.from.as_deref(), Some("key"));
+}
+
+#[test]
+fn deeply_nested_parentheses_report_a_diagnostic_instead_of_overflowing() {
+    let mut src = String::from("a :: package {\n  f :: () {\n    ");
+    src.push_str(&"(".repeat(100_000));
+    src.push('1');
+    src.push_str(&")".repeat(100_000));
+    src.push_str("\n  }\n}\n");
+    let out = parse(&src);
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("nested too deeply")),
+        "expected a depth diagnostic"
     );
 }

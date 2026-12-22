@@ -3447,3 +3447,25 @@ export keys :: (b: Box<Store>) -> U64 { b.m.len() }
         "`Map` keys must support",
     );
 }
+
+#[test]
+fn user_type_named_fn_is_not_a_function_type() {
+    let body = r#"
+fn :: struct {
+  x: I64
+}
+
+export id_fn :: (v: fn) -> fn {
+  v
+}
+
+export make :: () -> fn {
+  fn(x: 1)
+}
+"#;
+    let messages = run(&one("fntype", body), "fntype.lt");
+    // `fn` is a freed keyword, so the name-case rule is the only diagnostic;
+    // resolution must treat it as the local struct, not as a function type.
+    assert_eq!(messages.len(), 1, "{messages:#?}");
+    assert!(messages[0].contains("PascalCase"), "{messages:#?}");
+}

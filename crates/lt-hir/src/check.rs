@@ -1474,7 +1474,7 @@ fn resolve_type(
         return Ty::Error;
     }
     // `(A, B) -> R`
-    if ty.path == ["fn"] {
+    if ty.is_fn {
         let params: Vec<Ty> = ty
             .args
             .iter()

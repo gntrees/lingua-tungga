@@ -510,3 +510,67 @@ fn nul_is_allowed_in_string_and_template_literals() {
     let (_, template_errors) = tokenize("`\\u{0}`");
     assert!(template_errors.is_empty(), "{template_errors:#?}");
 }
+
+#[test]
+fn line_wrapped_comparisons_stay_lt_tokens() {
+    for src in [
+        "(\n a\n <b\n)",
+        "[\n a\n <b\n]",
+        "`x ${a\n<b}`",
+        "a /*\n*/ <b",
+    ] {
+        let ks = kinds(src);
+        assert!(
+            !ks.contains(&TokenKind::JsxTagOpen),
+            "expected no JSX in {src:?}, got {ks:?}"
+        );
+        assert!(
+            ks.contains(&TokenKind::Lt),
+            "expected Lt in {src:?}, got {ks:?}"
+        );
+    }
+}
+
+#[test]
+fn line_wrapped_generic_type_is_not_jsx() {
+    let ks = kinds("x: List\n<I64>");
+    assert!(!ks.contains(&TokenKind::JsxTagOpen), "{ks:?}");
+    assert!(ks.contains(&TokenKind::Lt), "{ks:?}");
+}
+
+#[test]
+fn real_jsx_after_newline_still_lexes_as_jsx() {
+    for src in ["a\n<A/>", "a\n<A></A>", "a\n<A tag=\"x\"></A>"] {
+        let ks = kinds(src);
+        assert!(
+            ks.contains(&TokenKind::JsxTagOpen),
+            "expected JSX in {src:?}, got {ks:?}"
+        );
+    }
+}
+
+#[test]
+fn integer_exponent_notation_is_rejected() {
+    for src in ["1e3", "2E+9", "3e-2", "1e"] {
+        let (tokens, errors) = tokenize(src);
+        assert_eq!(errors.len(), 1, "{src}: {errors:#?}");
+        assert!(
+            errors[0]
+                .message
+                .contains("exponent notation is not allowed for integer literals"),
+            "{src}: {:?}",
+            errors[0]
+        );
+        assert_eq!(tokens[0].kind, TokenKind::Int, "{src}");
+        assert_eq!(tokens[0].span.text(src), src, "{src}");
+    }
+}
+
+#[test]
+fn a_long_run_of_unexpected_characters_does_not_overflow_the_stack() {
+    let src = "@".repeat(100_000);
+    let (tokens, errors) = tokenize(&src);
+    assert_eq!(errors.len(), src.len());
+    assert_eq!(tokens.len(), 1);
+    assert_eq!(tokens[0].kind, TokenKind::Eof);
+}

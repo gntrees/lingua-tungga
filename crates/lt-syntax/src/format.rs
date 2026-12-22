@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::span::Span;
+use crate::token::TokenKind;
 
 pub const WIDTH: usize = 100;
 
@@ -59,14 +60,26 @@ struct Attachment {
     /// opener from one written above the first entry.
     before: HashMap<usize, Vec<(usize, String)>>,
     trailing: HashMap<usize, Vec<String>>,
+    /// Source offset just after the closing `)` of each function or lambda
+    /// parameter list, keyed by the declaration/lambda start.
+    param_close: HashMap<usize, usize>,
 }
 
 impl Attachment {
     fn build(file: &File, src: &str, comments: &[Span]) -> Result<Self, CommentError> {
-        let mut containers = Vec::new();
-        collect_file(file, &mut containers);
+        let lexed = crate::tokenize_full(src);
+        let mut collector = Collector::new(&lexed.tokens);
+        collector.file(file);
+        let Collector {
+            containers,
+            param_close,
+            ..
+        } = collector;
 
-        let mut attachment = Attachment::default();
+        let mut attachment = Attachment {
+            param_close,
+            ..Attachment::default()
+        };
         for span in comments {
             let text = normalize_comment(src, *span)?;
             let offset = span.start;
@@ -100,231 +113,333 @@ impl Attachment {
     }
 }
 
-fn collect_file(file: &File, out: &mut Vec<Container>) {
-    let mut children: Vec<usize> = file
-        .imports
-        .iter()
-        .map(|import| import.span.start)
-        .collect();
-    children.extend(file.packages.iter().map(|package| package.span.start));
-    children.sort_unstable();
-    out.push(Container {
-        start: file.span.start,
-        end: file.span.end,
-        children,
-    });
+struct Collector<'a> {
+    tokens: &'a [crate::Token],
+    paren_close: Vec<Option<usize>>,
+    containers: Vec<Container>,
+    param_close: HashMap<usize, usize>,
+}
 
-    for package in &file.packages {
-        let mut children: Vec<usize> = package
+impl<'a> Collector<'a> {
+    fn new(tokens: &'a [crate::Token]) -> Self {
+        let mut paren_close = vec![None; tokens.len()];
+        let mut stack = Vec::new();
+        for (index, token) in tokens.iter().enumerate() {
+            match token.kind {
+                TokenKind::LParen => stack.push(index),
+                TokenKind::RParen => {
+                    if let Some(open) = stack.pop() {
+                        paren_close[open] = Some(index);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Self {
+            tokens,
+            paren_close,
+            containers: Vec::new(),
+            param_close: HashMap::new(),
+        }
+    }
+
+    fn fn_param_paren(&self, decl: &FnDecl) -> Option<(usize, usize)> {
+        let start = self
+            .tokens
+            .partition_point(|token| token.span.start < decl.span.start);
+        let mut seen_def = false;
+        let mut open = None;
+        for (index, token) in self.tokens.iter().enumerate().skip(start) {
+            if token.span.start >= decl.span.end {
+                break;
+            }
+            if !seen_def {
+                if matches!(token.kind, TokenKind::ColonColon) {
+                    seen_def = true;
+                }
+            } else if matches!(token.kind, TokenKind::LParen) {
+                open = Some(index);
+                break;
+            }
+        }
+        let open_index = open?;
+        let close_index = self.paren_close[open_index]?;
+        Some((
+            self.tokens[open_index].span.start,
+            self.tokens[close_index].span.end,
+        ))
+    }
+
+    fn lambda_param_paren(&self, span: Span) -> Option<(usize, usize)> {
+        let open_index = self
+            .tokens
+            .binary_search_by_key(&span.start, |token| token.span.start)
+            .ok()?;
+        if !matches!(self.tokens[open_index].kind, TokenKind::LParen) {
+            return None;
+        }
+        let close_index = self.paren_close[open_index]?;
+        Some((
+            self.tokens[open_index].span.start,
+            self.tokens[close_index].span.end,
+        ))
+    }
+
+    fn file(&mut self, file: &File) {
+        let mut children: Vec<usize> = file
             .imports
             .iter()
             .map(|import| import.span.start)
             .collect();
-        children.extend(package.items.iter().map(|item| item.span().start));
+        children.extend(file.packages.iter().map(|package| package.span.start));
         children.sort_unstable();
-        out.push(Container {
-            start: package.span.start,
-            end: package.span.end,
+        self.containers.push(Container {
+            start: file.span.start,
+            end: file.span.end,
             children,
         });
-        for item in &package.items {
-            match item {
-                PackageItem::Struct(decl) => out.push(Container {
-                    start: decl.span.start,
-                    end: decl.span.end,
-                    children: decl.fields.iter().map(|field| field.span.start).collect(),
-                }),
-                PackageItem::Enum(decl) => out.push(Container {
-                    start: decl.span.start,
-                    end: decl.span.end,
-                    children: decl
-                        .variants
-                        .iter()
-                        .map(|variant| variant.span.start)
-                        .collect(),
-                }),
-                PackageItem::Handle(decl) => out.push(Container {
-                    start: decl.span.start,
-                    end: decl.span.end,
-                    children: Vec::new(),
-                }),
-                PackageItem::Fn(decl) => {
-                    out.push(Container {
-                        start: decl.span.start,
-                        end: decl.span.end,
-                        children: decl.params.iter().map(|param| param.span.start).collect(),
-                    });
-                    collect_block(&decl.body, out);
-                }
-                PackageItem::Binding(decl) => collect_expr(&decl.value, out),
-                PackageItem::Test(decl) => collect_block(&decl.body, out),
-            }
-        }
-    }
-}
 
-fn collect_block(block: &Block, out: &mut Vec<Container>) {
-    out.push(Container {
-        start: block.span.start,
-        end: block.span.end,
-        children: block.stmts.iter().map(|stmt| stmt.span().start).collect(),
-    });
-    for stmt in &block.stmts {
-        collect_stmt(stmt, out);
-    }
-}
-
-fn collect_stmt(stmt: &Stmt, out: &mut Vec<Container>) {
-    match stmt {
-        Stmt::Let { value, .. } => collect_expr(value, out),
-        Stmt::Assign { value, .. } => collect_expr(value, out),
-        Stmt::Return { value, .. } => {
-            if let Some(value) = value {
-                collect_expr(value, out);
-            }
-        }
-        Stmt::Break { .. } | Stmt::Continue { .. } => {}
-        Stmt::LetDestructure { value, .. } => collect_expr(value, out),
-        Stmt::For { iter, body, .. } => {
-            collect_expr(iter, out);
-            collect_block(body, out);
-        }
-        Stmt::While { cond, body, .. } => {
-            collect_expr(cond, out);
-            collect_block(body, out);
-        }
-        Stmt::Expr(expr) => collect_expr(expr, out),
-    }
-}
-
-fn collect_expr(expr: &Expr, out: &mut Vec<Container>) {
-    match expr {
-        Expr::List { items, .. } => {
-            for item in items {
-                collect_expr(item, out);
-            }
-        }
-        Expr::Dict { entries, .. } => {
-            for (key, value) in entries {
-                collect_expr(key, out);
-                collect_expr(value, out);
-            }
-        }
-        Expr::Index { base, index, .. } => {
-            collect_expr(base, out);
-            collect_expr(index, out);
-        }
-        Expr::Call { callee, args, span } => {
-            let children: Vec<usize> = match args {
-                Args::Positional(items) => items.iter().map(|item| item.span().start).collect(),
-                Args::Named(items) => items.iter().map(|item| item.span.start).collect(),
-                Args::Empty => Vec::new(),
-            };
-            out.push(Container {
-                start: span.start,
-                end: span.end,
+        for package in &file.packages {
+            let mut children: Vec<usize> = package
+                .imports
+                .iter()
+                .map(|import| import.span.start)
+                .collect();
+            children.extend(package.items.iter().map(|item| item.span().start));
+            children.sort_unstable();
+            self.containers.push(Container {
+                start: package.span.start,
+                end: package.span.end,
                 children,
             });
-            collect_expr(callee, out);
-            match args {
-                Args::Positional(items) => {
-                    for item in items {
-                        collect_expr(item, out);
+            for item in &package.items {
+                match item {
+                    PackageItem::Struct(decl) => self.containers.push(Container {
+                        start: decl.span.start,
+                        end: decl.span.end,
+                        children: decl.fields.iter().map(|field| field.span.start).collect(),
+                    }),
+                    PackageItem::Enum(decl) => self.containers.push(Container {
+                        start: decl.span.start,
+                        end: decl.span.end,
+                        children: decl
+                            .variants
+                            .iter()
+                            .map(|variant| variant.span.start)
+                            .collect(),
+                    }),
+                    PackageItem::Handle(decl) => self.containers.push(Container {
+                        start: decl.span.start,
+                        end: decl.span.end,
+                        children: Vec::new(),
+                    }),
+                    PackageItem::Fn(decl) => {
+                        let children: Vec<usize> =
+                            decl.params.iter().map(|param| param.span.start).collect();
+                        self.containers.push(Container {
+                            start: decl.span.start,
+                            end: decl.span.end,
+                            children: children.clone(),
+                        });
+                        if let Some((open, close)) = self.fn_param_paren(decl) {
+                            self.containers.push(Container {
+                                start: open,
+                                end: close,
+                                children,
+                            });
+                            self.param_close.insert(decl.span.start, close);
+                        }
+                        self.block(&decl.body);
                     }
-                }
-                Args::Named(items) => {
-                    for item in items {
-                        collect_expr(&item.value, out);
-                    }
-                }
-                Args::Empty => {}
-            }
-        }
-        Expr::Field { base, .. } => collect_expr(base, out),
-        Expr::Try { value, .. } => collect_expr(value, out),
-        Expr::Template { exprs, .. } => {
-            for inner in exprs {
-                collect_expr(inner, out);
-            }
-        }
-        Expr::TaggedTemplate { tag, exprs, .. } => {
-            collect_expr(tag, out);
-            for inner in exprs {
-                collect_expr(inner, out);
-            }
-        }
-        Expr::Jsx(element) => collect_jsx(element, out),
-        Expr::Lambda { params, body, span } => {
-            out.push(Container {
-                start: span.start,
-                end: span.end,
-                children: params.iter().map(|param| param.span.start).collect(),
-            });
-            match body {
-                LambdaBody::Expr(inner) => collect_expr(inner, out),
-                LambdaBody::Block(block) => collect_block(block, out),
-            }
-        }
-        Expr::If {
-            cond,
-            then_block,
-            else_branch,
-            ..
-        } => {
-            collect_expr(cond, out);
-            collect_block(then_block, out);
-            match else_branch {
-                Some(ElseBranch::Block(block)) => collect_block(block, out),
-                Some(ElseBranch::If(nested)) => collect_expr(nested, out),
-                None => {}
-            }
-        }
-        Expr::Match {
-            scrutinee,
-            arms,
-            span,
-        } => {
-            collect_expr(scrutinee, out);
-            out.push(Container {
-                start: span.start,
-                end: span.end,
-                children: arms.iter().map(|arm| arm.pattern.span().start).collect(),
-            });
-            for arm in arms {
-                if let Some(guard) = &arm.guard {
-                    collect_expr(guard, out);
-                }
-                match &arm.body {
-                    MatchBody::Expr(inner) => collect_expr(inner, out),
-                    MatchBody::Block(block) => collect_block(block, out),
+                    PackageItem::Binding(decl) => self.expr(&decl.value),
+                    PackageItem::Test(decl) => self.block(&decl.body),
                 }
             }
         }
-        Expr::Binary { lhs, rhs, .. } => {
-            collect_expr(lhs, out);
-            collect_expr(rhs, out);
-        }
-        Expr::Unary { value, .. } => collect_expr(value, out),
-        Expr::Int { .. }
-        | Expr::Decimal { .. }
-        | Expr::Str { .. }
-        | Expr::Bool { .. }
-        | Expr::NoneLit { .. }
-        | Expr::Ident { .. } => {}
     }
-}
 
-fn collect_jsx(element: &JsxElement, out: &mut Vec<Container>) {
-    for attr in &element.attrs {
-        if let JsxAttrValue::Expr(expr) = &attr.value {
-            collect_expr(expr, out);
+    fn block(&mut self, block: &Block) {
+        self.containers.push(Container {
+            start: block.span.start,
+            end: block.span.end,
+            children: block.stmts.iter().map(|stmt| stmt.span().start).collect(),
+        });
+        for stmt in &block.stmts {
+            self.stmt(stmt);
         }
     }
-    for child in &element.children {
-        match child {
-            JsxChild::Element(nested) => collect_jsx(nested, out),
-            JsxChild::Expr(expr) => collect_expr(expr, out),
-            JsxChild::Text(_) => {}
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let { value, .. } => self.expr(value),
+            Stmt::Assign { value, .. } => self.expr(value),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.expr(value);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::LetDestructure { value, .. } => self.expr(value),
+            Stmt::For { iter, body, .. } => {
+                self.expr(iter);
+                self.block(body);
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.block(body);
+            }
+            Stmt::Expr(expr) => self.expr(expr),
+        }
+    }
+
+    fn expr(&mut self, expr: &Expr) {
+        match expr {
+            Expr::List { items, span } => {
+                self.containers.push(Container {
+                    start: span.start,
+                    end: span.end,
+                    children: items.iter().map(|item| item.span().start).collect(),
+                });
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            Expr::Dict { entries, span } => {
+                self.containers.push(Container {
+                    start: span.start,
+                    end: span.end,
+                    children: entries.iter().map(|(key, _)| key.span().start).collect(),
+                });
+                for (key, value) in entries {
+                    self.expr(key);
+                    self.expr(value);
+                }
+            }
+            Expr::Index { base, index, .. } => {
+                self.expr(base);
+                self.expr(index);
+            }
+            Expr::Call { callee, args, span } => {
+                let children: Vec<usize> = match args {
+                    Args::Positional(items) => items.iter().map(|item| item.span().start).collect(),
+                    Args::Named(items) => items.iter().map(|item| item.span.start).collect(),
+                    Args::Empty => Vec::new(),
+                };
+                self.containers.push(Container {
+                    start: span.start,
+                    end: span.end,
+                    children,
+                });
+                self.expr(callee);
+                match args {
+                    Args::Positional(items) => {
+                        for item in items {
+                            self.expr(item);
+                        }
+                    }
+                    Args::Named(items) => {
+                        for item in items {
+                            self.expr(&item.value);
+                        }
+                    }
+                    Args::Empty => {}
+                }
+            }
+            Expr::Field { base, .. } => self.expr(base),
+            Expr::Try { value, .. } => self.expr(value),
+            Expr::Template { exprs, .. } => {
+                for inner in exprs {
+                    self.expr(inner);
+                }
+            }
+            Expr::TaggedTemplate { tag, exprs, .. } => {
+                self.expr(tag);
+                for inner in exprs {
+                    self.expr(inner);
+                }
+            }
+            Expr::Jsx(element) => self.jsx(element),
+            Expr::Lambda { params, body, span } => {
+                let children: Vec<usize> = params.iter().map(|param| param.span.start).collect();
+                self.containers.push(Container {
+                    start: span.start,
+                    end: span.end,
+                    children: children.clone(),
+                });
+                if let Some((open, close)) = self.lambda_param_paren(*span) {
+                    self.containers.push(Container {
+                        start: open,
+                        end: close,
+                        children,
+                    });
+                    self.param_close.insert(span.start, close);
+                }
+                match body {
+                    LambdaBody::Expr(inner) => self.expr(inner),
+                    LambdaBody::Block(block) => self.block(block),
+                }
+            }
+            Expr::If {
+                cond,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.expr(cond);
+                self.block(then_block);
+                match else_branch {
+                    Some(ElseBranch::Block(block)) => self.block(block),
+                    Some(ElseBranch::If(nested)) => self.expr(nested),
+                    None => {}
+                }
+            }
+            Expr::Match {
+                scrutinee,
+                arms,
+                span,
+            } => {
+                self.expr(scrutinee);
+                self.containers.push(Container {
+                    start: span.start,
+                    end: span.end,
+                    children: arms.iter().map(|arm| arm.pattern.span().start).collect(),
+                });
+                for arm in arms {
+                    if let Some(guard) = &arm.guard {
+                        self.expr(guard);
+                    }
+                    match &arm.body {
+                        MatchBody::Expr(inner) => self.expr(inner),
+                        MatchBody::Block(block) => self.block(block),
+                    }
+                }
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                self.expr(lhs);
+                self.expr(rhs);
+            }
+            Expr::Unary { value, .. } => self.expr(value),
+            Expr::Int { .. }
+            | Expr::Decimal { .. }
+            | Expr::Str { .. }
+            | Expr::Bool { .. }
+            | Expr::NoneLit { .. }
+            | Expr::Ident { .. } => {}
+        }
+    }
+
+    fn jsx(&mut self, element: &JsxElement) {
+        for attr in &element.attrs {
+            if let JsxAttrValue::Expr(expr) = &attr.value {
+                self.expr(expr);
+            }
+        }
+        for child in &element.children {
+            match child {
+                JsxChild::Element(nested) => self.jsx(nested),
+                JsxChild::Expr(expr) => self.expr(expr),
+                JsxChild::Text(_) => {}
+            }
         }
     }
 }
@@ -503,6 +618,13 @@ impl Formatter<'_> {
             .is_some_and(|comments| !comments.is_empty())
     }
 
+    fn has_trailing(&self, end: usize) -> bool {
+        self.attachment
+            .trailing
+            .get(&end)
+            .is_some_and(|comments| !comments.is_empty())
+    }
+
     fn trailing(&self, out: &mut String, start: usize, level: usize) {
         if let Some(comments) = self.attachment.trailing.get(&start) {
             for comment in comments {
@@ -633,7 +755,7 @@ impl Formatter<'_> {
         match item {
             PackageItem::Struct(decl) => self.struct_text(decl, indent),
             PackageItem::Enum(decl) => self.enum_text(decl, indent),
-            PackageItem::Handle(decl) => self.handle_text(decl),
+            PackageItem::Handle(decl) => self.handle_text(decl, indent),
             PackageItem::Fn(decl) => self.fn_text(decl, indent),
             PackageItem::Binding(decl) => self.binding_text(decl, indent),
             PackageItem::Test(decl) => self.test_text(decl, indent),
@@ -671,15 +793,23 @@ impl Formatter<'_> {
         format!("{head} {{\n{body}{}}}", pad(indent))
     }
 
-    fn handle_text(&self, decl: &HandleDecl) -> String {
-        let mut out = String::new();
+    fn handle_text(&self, decl: &HandleDecl, indent: usize) -> String {
+        let mut head = String::new();
         if decl.is_export {
-            out.push_str("export ");
+            head.push_str("export ");
         }
-        out.push_str("api ");
-        out.push_str(&decl.name);
-        out.push_str(" :: handle");
-        out
+        head.push_str("api ");
+        head.push_str(&decl.name);
+        head.push_str(" ::");
+        if self.has_trailing(decl.span.end) {
+            let mut out = format!("{head}\n");
+            self.trailing(&mut out, decl.span.end, indent + 1);
+            out.push_str(&pad(indent + 1));
+            out.push_str("handle");
+            out
+        } else {
+            format!("{head} handle")
+        }
     }
 
     fn fn_text(&self, decl: &FnDecl, indent: usize) -> String {
@@ -705,10 +835,12 @@ impl Formatter<'_> {
             .iter()
             .map(|param| format!("{}: {}", param.name, type_text(&param.ty)))
             .collect();
+        let param_close = self.attachment.param_close.get(&decl.span.start).copied();
         let commented = decl
             .params
             .iter()
-            .any(|param| self.has_comments(param.span.start));
+            .any(|param| self.has_comments(param.span.start))
+            || param_close.is_some_and(|end| self.has_trailing(end));
         if commented {
             out.push('\n');
             for (param, rendered) in decl.params.iter().zip(&params) {
@@ -716,6 +848,9 @@ impl Formatter<'_> {
                 out.push_str(&pad(indent + 1));
                 out.push_str(rendered);
                 out.push_str(",\n");
+            }
+            if let Some(end) = param_close {
+                self.trailing(&mut out, end, indent + 1);
             }
             out.push_str(&pad(indent));
             out.push(')');
@@ -919,14 +1054,14 @@ impl Formatter<'_> {
             Expr::Bool { value, .. } => value.to_string(),
             Expr::NoneLit { .. } => "None".to_string(),
             Expr::Ident { name, .. } => name.clone(),
-            Expr::List { items, .. } => self.list_text(items, indent),
-            Expr::Dict { entries, .. } => self.dict_text(entries, indent),
+            Expr::List { items, span } => self.list_text(items, *span, indent),
+            Expr::Dict { entries, span } => self.dict_text(entries, *span, indent),
             Expr::Index { base, index, .. } => format!(
                 "{}[{}]",
                 self.expr_with_min(base, indent, 13),
                 self.expr(index, indent)
             ),
-            Expr::Call { callee, args, .. } => self.call_text(callee, args, indent),
+            Expr::Call { callee, args, span } => self.call_text(callee, args, *span, indent),
             Expr::Field { base, name, .. } => {
                 format!("{}.{}", self.expr_with_min(base, indent, 13), name)
             }
@@ -940,7 +1075,7 @@ impl Formatter<'_> {
                 self.template_text(parts, exprs, indent)
             ),
             Expr::Jsx(element) => self.jsx_text(element, indent),
-            Expr::Lambda { params, body, .. } => {
+            Expr::Lambda { params, body, span } => {
                 let body_text = match body {
                     LambdaBody::Expr(body) => self.expr_with_min(body, indent, 1),
                     LambdaBody::Block(body) => self.block(body, indent),
@@ -952,9 +1087,11 @@ impl Formatter<'_> {
                         None => param.name.clone(),
                     })
                     .collect();
+                let param_close = self.attachment.param_close.get(&span.start).copied();
                 let commented = params
                     .iter()
-                    .any(|param| self.has_comments(param.span.start));
+                    .any(|param| self.has_comments(param.span.start))
+                    || param_close.is_some_and(|end| self.has_trailing(end));
                 if commented {
                     let mut out = String::from("(\n");
                     for (param, rendered) in params.iter().zip(&rendered) {
@@ -962,6 +1099,9 @@ impl Formatter<'_> {
                         out.push_str(&pad(indent + 1));
                         out.push_str(rendered);
                         out.push_str(",\n");
+                    }
+                    if let Some(end) = param_close {
+                        self.trailing(&mut out, end, indent + 1);
                     }
                     out.push_str(&pad(indent));
                     out.push_str(&format!(") => {body_text}"));
@@ -1048,31 +1188,51 @@ impl Formatter<'_> {
         }
     }
 
-    fn list_text(&self, items: &[Expr], indent: usize) -> String {
+    fn list_text(&self, items: &[Expr], span: Span, indent: usize) -> String {
         if items.is_empty() {
+            if self.has_trailing(span.end) {
+                let mut out = String::from("[\n");
+                self.trailing(&mut out, span.end, indent + 1);
+                out.push_str(&pad(indent));
+                out.push(']');
+                return out;
+            }
             return "[]".to_string();
         }
         let rendered: Vec<String> = items
             .iter()
             .map(|item| self.expr(item, indent + 1))
             .collect();
+        let commented = items
+            .iter()
+            .any(|item| self.has_comments(item.span().start))
+            || self.has_trailing(span.end);
         let single = format!("[{}]", rendered.join(", "));
-        if fits_at(indent, &single) {
+        if !commented && fits_at(indent, &single) {
             return single;
         }
         let mut out = String::from("[\n");
-        for item in &rendered {
+        for (item, rendered) in items.iter().zip(&rendered) {
+            self.comments(&mut out, item.span().start, indent + 1);
             out.push_str(&pad(indent + 1));
-            out.push_str(item);
+            out.push_str(rendered);
             out.push_str(",\n");
         }
+        self.trailing(&mut out, span.end, indent + 1);
         out.push_str(&pad(indent));
         out.push(']');
         out
     }
 
-    fn dict_text(&self, entries: &[(Expr, Expr)], indent: usize) -> String {
+    fn dict_text(&self, entries: &[(Expr, Expr)], span: Span, indent: usize) -> String {
         if entries.is_empty() {
+            if self.has_trailing(span.end) {
+                let mut out = String::from("[\n");
+                self.trailing(&mut out, span.end, indent + 1);
+                out.push_str(&pad(indent));
+                out.push_str(":]");
+                return out;
+            }
             return "[:]".to_string();
         }
         let rendered: Vec<String> = entries
@@ -1085,22 +1245,28 @@ impl Formatter<'_> {
                 )
             })
             .collect();
+        let commented = entries
+            .iter()
+            .any(|(key, _)| self.has_comments(key.span().start))
+            || self.has_trailing(span.end);
         let single = format!("[{}]", rendered.join(", "));
-        if fits_at(indent, &single) {
+        if !commented && fits_at(indent, &single) {
             return single;
         }
         let mut out = String::from("[\n");
-        for entry in &rendered {
+        for ((key, _), rendered) in entries.iter().zip(&rendered) {
+            self.comments(&mut out, key.span().start, indent + 1);
             out.push_str(&pad(indent + 1));
-            out.push_str(entry);
+            out.push_str(rendered);
             out.push_str(",\n");
         }
+        self.trailing(&mut out, span.end, indent + 1);
         out.push_str(&pad(indent));
         out.push(']');
         out
     }
 
-    fn call_text(&self, callee: &Expr, args: &Args, indent: usize) -> String {
+    fn call_text(&self, callee: &Expr, args: &Args, span: Span, indent: usize) -> String {
         let head = self.expr_with_min(callee, indent, 13);
         let (rendered, starts): (Vec<String>, Vec<usize>) = match args {
             Args::Empty => (Vec::new(), Vec::new()),
@@ -1120,10 +1286,18 @@ impl Formatter<'_> {
             ),
         };
 
+        let trailing = self.has_trailing(span.end);
         if rendered.is_empty() {
+            if trailing {
+                let mut out = format!("{head}(\n");
+                self.trailing(&mut out, span.end, indent + 1);
+                out.push_str(&pad(indent));
+                out.push(')');
+                return out;
+            }
             return format!("{head}()");
         }
-        let commented = starts.iter().any(|start| self.has_comments(*start));
+        let commented = starts.iter().any(|start| self.has_comments(*start)) || trailing;
         let single = format!("{head}({})", rendered.join(", "));
         if !commented && fits_at(indent, &single) {
             return single;
@@ -1136,6 +1310,7 @@ impl Formatter<'_> {
             out.push_str(item);
             out.push_str(",\n");
         }
+        self.trailing(&mut out, span.end, indent + 1);
         out.push_str(&pad(indent));
         out.push(')');
         out
@@ -1230,7 +1405,7 @@ fn generics_text(generics: &[String]) -> String {
 }
 
 fn type_text(ty: &Type) -> String {
-    let mut out = if ty.path == ["fn"] {
+    let mut out = if ty.is_fn {
         let args: Vec<String> = ty.args.iter().map(type_text).collect();
         format!("({})", args.join(", "))
     } else {
