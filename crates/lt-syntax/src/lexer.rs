@@ -214,28 +214,33 @@ impl<'a> Lexer<'a> {
     // ------------------------------------------------------------- normal
 
     fn lex_normal(&mut self) -> Token {
-        if !self.skip_trivia() {
-            return self.emit_eof();
-        }
-
-        let mark = self.mark();
-        let c = self.peek().expect("checked above");
-
-        match c {
-            '"' => self.lex_string(mark),
-            '`' => {
-                self.bump();
-                self.modes.push(Mode::Template);
-                self.emit(TokenKind::TemplateStart, mark)
+        loop {
+            if !self.skip_trivia() {
+                return self.emit_eof();
             }
-            c if c.is_ascii_digit() => self.lex_number(mark),
-            c if is_ident_start(c) => self.lex_ident(mark),
-            '<' if self.jsx_allowed_here() && self.peek_at(1).is_some_and(is_ident_start) => {
-                self.bump();
-                self.modes.push(Mode::JsxTag { closing: false });
-                self.emit(TokenKind::JsxTagOpen, mark)
+
+            let mark = self.mark();
+            let c = self.peek().expect("checked above");
+
+            match c {
+                '"' => return self.lex_string(mark),
+                '`' => {
+                    self.bump();
+                    self.modes.push(Mode::Template);
+                    return self.emit(TokenKind::TemplateStart, mark);
+                }
+                c if c.is_ascii_digit() => return self.lex_number(mark),
+                c if is_ident_start(c) => return self.lex_ident(mark),
+                '<' if self.jsx_allowed_here() && self.peek_at(1).is_some_and(is_ident_start) => {
+                    self.bump();
+                    self.modes.push(Mode::JsxTag { closing: false });
+                    return self.emit(TokenKind::JsxTagOpen, mark);
+                }
+                _ => match self.lex_punct(mark) {
+                    Some(token) => return token,
+                    None => continue,
+                },
             }
-            _ => self.lex_punct(mark),
         }
     }
 
@@ -251,14 +256,167 @@ impl<'a> Lexer<'a> {
             return true;
         };
         if self.line > self.prev_end_line {
+            // A newline starts a fresh statement at the top level, but inside
+            // brackets an expression can continue across the line. Require a
+            // real tag before switching modes when the previous token closed an
+            // expression, so `List\n<I64>` and line-wrapped comparisons stay
+            // ordinary `<` tokens.
+            if ends_expression(previous) {
+                return self.looks_like_jsx_tag();
+            }
             return true;
         }
         !ends_expression(previous)
     }
 
-    fn lex_punct(&mut self, mark: Mark) -> Token {
+    /// Look ahead from the current `<` for enough tag syntax to distinguish a
+    /// real JSX element from a line-wrapped comparison or generic type argument.
+    fn looks_like_jsx_tag(&self) -> bool {
+        let rest = &self.src[self.pos..];
+        let mut chars = rest.char_indices().peekable();
+        if !matches!(chars.next(), Some((_, '<'))) {
+            return false;
+        }
+        let Some((_, first)) = chars.next() else {
+            return false;
+        };
+        if !is_ident_start(first) {
+            return false;
+        }
+        let mut path = String::new();
+        path.push(first);
+        while let Some(&(_, c)) = chars.peek() {
+            if is_ident_continue(c) {
+                path.push(c);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        while matches!(chars.peek(), Some(&(_, '.'))) {
+            chars.next();
+            path.push('.');
+            let Some((_, c)) = chars.next() else {
+                return false;
+            };
+            if !is_ident_start(c) {
+                return false;
+            }
+            path.push(c);
+            while let Some(&(_, c)) = chars.peek() {
+                if is_ident_continue(c) {
+                    path.push(c);
+                    chars.next();
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let mut saw_attr = false;
+        loop {
+            while matches!(chars.peek(), Some(&(_, c)) if c.is_whitespace()) {
+                chars.next();
+            }
+            match chars.peek().copied() {
+                None => return false,
+                Some((_, '>')) => {
+                    chars.next();
+                    if saw_attr {
+                        return true;
+                    }
+                    let after = chars.peek().map_or(rest.len(), |(index, _)| *index);
+                    return has_closing_tag(&rest[after..], &path);
+                }
+                Some((_, '/')) => {
+                    let mut clone = chars.clone();
+                    clone.next();
+                    return matches!(clone.peek(), Some(&(_, '>')));
+                }
+                Some((_, c)) if is_ident_start(c) => {
+                    saw_attr = true;
+                    chars.next();
+                    while let Some(&(_, c)) = chars.peek() {
+                        if is_ident_continue(c) || c == '-' {
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    while matches!(chars.peek(), Some(&(_, c)) if c.is_whitespace()) {
+                        chars.next();
+                    }
+                    if !matches!(chars.peek(), Some(&(_, '='))) {
+                        continue;
+                    }
+                    chars.next();
+                    while matches!(chars.peek(), Some(&(_, c)) if c.is_whitespace()) {
+                        chars.next();
+                    }
+                    match chars.peek().copied() {
+                        Some((_, '"')) => {
+                            chars.next();
+                            let mut closed = false;
+                            for (_, ch) in chars.by_ref() {
+                                if ch == '"' {
+                                    closed = true;
+                                    break;
+                                }
+                                if ch == '\n' {
+                                    break;
+                                }
+                            }
+                            if !closed {
+                                return false;
+                            }
+                        }
+                        Some((_, '{')) => {
+                            let mut depth = 0u32;
+                            let mut closed = false;
+                            while let Some((_, ch)) = chars.next() {
+                                match ch {
+                                    '{' => depth += 1,
+                                    '}' => {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            closed = true;
+                                            break;
+                                        }
+                                    }
+                                    '"' => {
+                                        let mut string_closed = false;
+                                        while let Some((_, inner)) = chars.next() {
+                                            if inner == '\\' {
+                                                chars.next();
+                                            } else if inner == '"' {
+                                                string_closed = true;
+                                                break;
+                                            } else if inner == '\n' {
+                                                return false;
+                                            }
+                                        }
+                                        if !string_closed {
+                                            return false;
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            if !closed {
+                                return false;
+                            }
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    fn lex_punct(&mut self, mark: Mark) -> Option<Token> {
         let c = self.peek().expect("checked by caller");
-        match c {
+        let token = match c {
             '{' => {
                 self.bump();
                 if let Some(Mode::Interp { depth, .. }) = self.modes.last_mut() {
@@ -276,13 +434,13 @@ impl<'a> Lexer<'a> {
                             Closer::InterpEnd => TokenKind::InterpEnd,
                             Closer::RBrace => TokenKind::RBrace,
                         };
-                        return self.emit(kind, mark);
+                        return Some(self.emit(kind, mark));
                     }
                     if let Some(Mode::Interp { depth, .. }) = self.modes.last_mut() {
                         *depth -= 1;
                     }
                     self.bump();
-                    return self.emit(TokenKind::RBrace, mark);
+                    return Some(self.emit(TokenKind::RBrace, mark));
                 }
                 self.bump();
                 self.emit(TokenKind::RBrace, mark)
@@ -430,9 +588,10 @@ impl<'a> Lexer<'a> {
             other => {
                 self.bump();
                 self.error_at(mark, format!("unexpected character `{other}`"));
-                self.lex_normal()
+                return None;
             }
-        }
+        };
+        Some(token)
     }
 
     fn lex_number(&mut self, mark: Mark) -> Token {
@@ -476,6 +635,24 @@ impl<'a> Lexer<'a> {
                     "exponent notation is not allowed for Decimal literals",
                 );
             }
+        }
+
+        if !is_decimal && matches!(self.peek(), Some('e') | Some('E')) {
+            self.bump();
+            if matches!(self.peek(), Some('+') | Some('-')) {
+                self.bump();
+            }
+            while let Some(c) = self.peek() {
+                if c.is_ascii_digit() || c == '_' {
+                    self.bump();
+                } else {
+                    break;
+                }
+            }
+            self.error_at(
+                mark,
+                "exponent notation is not allowed for integer literals",
+            );
         }
 
         if trailing_underscore {
@@ -679,62 +856,62 @@ impl<'a> Lexer<'a> {
 
     fn lex_jsx_tag(&mut self, closing: bool) -> Token {
         loop {
-            match self.peek() {
-                Some(c) if c.is_whitespace() => {
+            while let Some(c) = self.peek() {
+                if c.is_whitespace() {
                     self.bump();
-                }
-                _ => break,
-            }
-        }
-
-        let mark = self.mark();
-        match self.peek() {
-            None => {
-                self.error_at(mark, "unterminated JSX tag");
-                self.modes.clear();
-                self.emit_eof()
-            }
-            Some('/') if self.peek_at(1) == Some('>') => {
-                self.bump_n(2);
-                self.modes.pop();
-                self.emit(TokenKind::JsxTagSelfClose, mark)
-            }
-            Some('>') => {
-                self.bump();
-                self.modes.pop();
-                if !closing {
-                    self.modes.push(Mode::JsxChildren);
                 } else {
-                    // The element's children mode sits directly below.
-                    if matches!(self.modes.last(), Some(Mode::JsxChildren)) {
-                        self.modes.pop();
-                    }
+                    break;
                 }
-                self.emit(TokenKind::JsxTagEnd, mark)
             }
-            Some('{') => {
-                self.bump();
-                self.modes.push(Mode::Interp {
-                    depth: 0,
-                    closer: Closer::RBrace,
-                });
-                self.emit(TokenKind::LBrace, mark)
-            }
-            Some('"') => self.lex_string(mark),
-            Some(c) if is_ident_start(c) => self.lex_ident(mark),
-            Some('=') => {
-                self.bump();
-                self.emit(TokenKind::Eq, mark)
-            }
-            // Qualified tag: `pkg.Component`.
-            Some('.') => {
-                self.bump();
-                self.emit(TokenKind::Dot, mark)
-            }
-            Some(c) => {
-                self.bump();
-                self.error_at(mark, format!("unexpected character `{c}` in JSX tag"));
-                self.lex_jsx_tag(closing)
+
+            let mark = self.mark();
+            match self.peek() {
+                None => {
+                    self.error_at(mark, "unterminated JSX tag");
+                    self.modes.clear();
+                    return self.emit_eof();
+                }
+                Some('/') if self.peek_at(1) == Some('>') => {
+                    self.bump_n(2);
+                    self.modes.pop();
+                    return self.emit(TokenKind::JsxTagSelfClose, mark);
+                }
+                Some('>') => {
+                    self.bump();
+                    self.modes.pop();
+                    if !closing {
+                        self.modes.push(Mode::JsxChildren);
+                    } else {
+                        // The element's children mode sits directly below.
+                        if matches!(self.modes.last(), Some(Mode::JsxChildren)) {
+                            self.modes.pop();
+                        }
+                    }
+                    return self.emit(TokenKind::JsxTagEnd, mark);
+                }
+                Some('{') => {
+                    self.bump();
+                    self.modes.push(Mode::Interp {
+                        depth: 0,
+                        closer: Closer::RBrace,
+                    });
+                    return self.emit(TokenKind::LBrace, mark);
+                }
+                Some('"') => return self.lex_string(mark),
+                Some(c) if is_ident_start(c) => return self.lex_ident(mark),
+                Some('=') => {
+                    self.bump();
+                    return self.emit(TokenKind::Eq, mark);
+                }
+                // Qualified tag: `pkg.Component`.
+                Some('.') => {
+                    self.bump();
+                    return self.emit(TokenKind::Dot, mark);
+                }
+                Some(c) => {
+                    self.bump();
+                    self.error_at(mark, format!("unexpected character `{c}` in JSX tag"));
+                }
             }
         }
     }
@@ -801,6 +978,35 @@ fn ends_expression(kind: &TokenKind) -> bool {
             | TokenKind::JsxTagEnd
             | TokenKind::JsxTagSelfClose
     )
+}
+
+/// Does the source after an opening `<Name>` contain a matching `</Name>`?
+fn has_closing_tag(source: &str, path: &str) -> bool {
+    let mut search = source;
+    while let Some(index) = search.find("</") {
+        let rest = &search[index + 2..];
+        let mut chars = rest.char_indices().peekable();
+        while matches!(chars.peek(), Some(&(_, c)) if c.is_whitespace()) {
+            chars.next();
+        }
+        let mut name = String::new();
+        while let Some(&(_, c)) = chars.peek() {
+            if is_ident_continue(c) || c == '.' {
+                name.push(c);
+                chars.next();
+            } else {
+                break;
+            }
+        }
+        while matches!(chars.peek(), Some(&(_, c)) if c.is_whitespace()) {
+            chars.next();
+        }
+        if name == path && matches!(chars.peek(), Some(&(_, '>'))) {
+            return true;
+        }
+        search = &search[index + 2..];
+    }
+    false
 }
 
 fn is_ident_start(c: char) -> bool {

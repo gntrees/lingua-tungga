@@ -39,6 +39,12 @@
 
 ### Fixed
 
+- **Syntax frontend audit fixes.** The formatter preserves trailing comments in
+  calls, lambdas, handles, list/dict literals, and parameter lists; line-wrapped
+  `<` comparisons and generic types no longer lex as JSX; keyword path segments
+  and JSX closing tags parse correctly; function types no longer collide with a
+  user type named `fn`; and `api(...)`, import-source, integer-exponent, and
+  deep-nesting diagnostics are accurate and non-recursive.
 - **CLI and LSP audit fixes.** LSP now records type-name uses for rename,
   references, highlights and definition with import-aware fallbacks and
   declaration-name targets; Go and Rust API manifests qualify cross-package

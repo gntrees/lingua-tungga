@@ -741,3 +741,141 @@ app :: package {
     assert_eq!(fmt(src), expected);
     assert_eq!(fmt(expected), expected);
 }
+
+#[test]
+fn trailing_comments_in_calls_and_empty_calls_are_preserved() {
+    let src = "\
+a :: package {
+  f :: () {
+    g(
+      1,
+      // tail
+    )
+    g(
+      // no args
+    )
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn comments_inside_list_and_dict_literals_stay_inside_them() {
+    let src = "\
+a :: package {
+  f :: () {
+    xs :: [
+      // first
+      1,
+      // tail
+    ]
+    d :: [
+      // key comment
+      \"a\": 1,
+      // dict tail
+    ]
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn trailing_parameter_comments_stay_before_the_closing_paren() {
+    let src = "\
+a :: package {
+  f :: (
+    x: I64,
+    // trailing parameter
+  ) -> I64 {
+    x
+  }
+
+  g :: () -> I64 {
+    h((x: I64,
+      // trailing lambda parameter
+    ) => x)
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert!(once.contains("// trailing parameter"), "{once}");
+    let fn_part = once.split("  g ::").next().unwrap_or("");
+    assert!(
+        fn_part.contains("// trailing parameter\n  ) -> I64"),
+        "{once}"
+    );
+    assert!(once.contains("// trailing lambda parameter"), "{once}");
+    let body_start = once.find("{\n    x\n  }").expect("function body");
+    assert!(
+        fn_part.find("// trailing parameter").unwrap() < body_start,
+        "{once}"
+    );
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn comments_in_handle_declarations_are_preserved() {
+    let src = "\
+shop :: package {
+  export api Store ::
+    // why
+    handle
+}
+";
+    let once = fmt_comments(src);
+    assert_eq!(once, src);
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn keyword_paths_and_fn_named_types_format_cleanly() {
+    let src = "\
+a :: package {
+  fn :: struct {
+    x: p.from
+  }
+
+  f :: (v: fn) -> fn {
+    p.from { x } :: v2
+    <pkg.from />
+  }
+}
+";
+    let once = fmt(src);
+    assert_eq!(once, src);
+    assert_stable(src);
+}
+
+#[test]
+fn comment_inside_a_list_argument_is_not_deleted() {
+    let src = "a :: package {\n  f :: () {\n    g([\n      // item\n      1,\n    ])\n  }\n}\n";
+    let once = fmt_comments(src);
+    let open = once.find('[').expect("list opener");
+    let item = once.find("// item").expect("list comment");
+    let one = once.find("1,").expect("list item");
+    let close = once.find(']').expect("list closer");
+    assert!(open < item && item < one && one < close, "{once}");
+    assert_eq!(once, fmt_comments(&once));
+}
+
+#[test]
+fn comments_after_lambda_arrow_stay_before_the_body() {
+    let src = "\
+a :: package {
+  f :: () -> (I64) -> I64 {
+    (x: I64) =>
+      // why
+      x
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert!(once.contains("=>\n      // why\n      x"), "{once}");
+    assert_eq!(once, fmt_comments(&once));
+}

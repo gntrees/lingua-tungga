@@ -34,6 +34,10 @@ fn same_kind(a: &TokenKind, b: &TokenKind) -> bool {
 /// (`from` in particular is no longer part of the import grammar).
 const SOFT_KEYWORDS: &[&str] = &["from", "in"];
 
+/// Cap on parser recursion so deeply nested input reports a diagnostic instead
+/// of overflowing the stack.
+const MAX_PARSE_DEPTH: u32 = 64;
+
 /// Where a name is being read, which decides how much a keyword may step in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NameScope {
@@ -140,6 +144,7 @@ struct Parser<'a> {
     pos: usize,
     errors: Vec<Diagnostic>,
     bracket_depth: u32,
+    depth: u32,
     last_end: usize,
     last_end_line: u32,
 }
@@ -154,9 +159,24 @@ impl<'a> Parser<'a> {
             pos: 0,
             errors: Vec::new(),
             bracket_depth: 0,
+            depth: 0,
             last_end: 0,
             last_end_line: 1,
         }
+    }
+
+    fn enter_depth(&mut self, what: &str) -> bool {
+        if self.depth >= MAX_PARSE_DEPTH {
+            self.error_here(format!("{what} is nested too deeply"));
+            false
+        } else {
+            self.depth += 1;
+            true
+        }
+    }
+
+    fn leave_depth(&mut self) {
+        self.depth = self.depth.saturating_sub(1);
     }
 
     // ------------------------------------------------------------ tokens
@@ -522,8 +542,12 @@ impl<'a> Parser<'a> {
         self.expect(TokenKind::Import, "in an import declaration")?;
 
         let mut source: Option<String> = None;
+        // `from` is a legal package name in the source slot; it is the
+        // dependency keyword only when a string literal follows it.
+        let from_is_keyword =
+            self.at(&TokenKind::From) && matches!(self.peek_at(1).kind, TokenKind::Str(_));
         if self.peek().line == self.last_end_line
-            && !self.at(&TokenKind::From)
+            && !from_is_keyword
             && is_soft_name_token(&self.peek().kind)
         {
             source = Some(self.expect_soft_name("as import source package")?.0);
@@ -690,30 +714,40 @@ impl<'a> Parser<'a> {
         let start = self.peek().span.start;
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
+        let api_start = self.peek().span.start;
         let is_api = self.eat(&TokenKind::Api).is_some();
         let mut boundary = None;
+        let mut boundary_span = None;
         if is_api && self.at(&TokenKind::LParen) {
             self.bump();
-            let (mode, span) = match self.expect_ident("as boundary mode") {
-                Some(value) => value,
-                None => (String::new(), self.peek().span),
-            };
-            boundary = Some(match mode.as_str() {
-                "convert" => ApiBoundary::Convert,
-                "trap" => ApiBoundary::Trap,
-                other => {
-                    self.error(
-                        format!(
-                            "unknown api boundary mode `{other}`; expected `convert` or `trap`"
-                        ),
-                        span,
-                        self.peek().line,
-                        self.peek().col,
-                    );
-                    ApiBoundary::Convert
+            if let Some((mode, span)) = self.expect_ident("as boundary mode") {
+                boundary = Some(match mode.as_str() {
+                    "convert" => ApiBoundary::Convert,
+                    "trap" => ApiBoundary::Trap,
+                    other => {
+                        let (line, col) = self.position(span.start);
+                        self.error(
+                            format!(
+                                "unknown api boundary mode `{other}`; expected `convert` or `trap`"
+                            ),
+                            span,
+                            line,
+                            col,
+                        );
+                        ApiBoundary::Convert
+                    }
+                });
+            } else {
+                // Recover to the closing paren so the malformed mode reports
+                // once instead of cascading into a second `)` diagnostic.
+                while !self.at(&TokenKind::RParen) && !self.at_eof() {
+                    self.bump();
                 }
-            });
+            }
             self.expect(TokenKind::RParen, "to close api boundary mode")?;
+            if boundary.is_some() {
+                boundary_span = Some(Span::new(api_start, self.last_end));
+            }
         } else if !is_api && self.at(&TokenKind::LParen) {
             // Diagnose `Name(convert) :: ...` only when it is not a procedure
             // header (`Name :: (...) -> ...` already consumed the `::`).
@@ -762,28 +796,53 @@ impl<'a> Parser<'a> {
         self.expect_package_def_op();
 
         if self.at(&TokenKind::Struct) {
-            if boundary.is_some() {
-                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
             }
             return self
                 .parse_struct(start, is_export, is_api, name, generics)
                 .map(PackageItem::Struct);
         }
         if self.at(&TokenKind::Enum) {
-            if boundary.is_some() {
-                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
             }
             return self
                 .parse_enum(start, is_export, is_api, name, generics)
                 .map(PackageItem::Enum);
         }
         if is_api && matches!(self.peek().kind, TokenKind::Ident(ref word) if word == "handle") {
-            self.bump();
-            if boundary.is_some() {
-                self.error_here("`api(convert)`/`api(trap)` applies only to procedures");
+            let handle_token = self.peek().clone();
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
             }
+            self.bump();
             if !generics.is_empty() {
-                self.error_here("handles cannot take generic parameters");
+                let (line, col) = self.position(handle_token.span.start);
+                self.error(
+                    "handles cannot take generic parameters",
+                    handle_token.span,
+                    line,
+                    col,
+                );
             }
             if self.at(&TokenKind::LBrace) {
                 self.error_here("a handle has no fields; write `api Name :: handle`");
@@ -1071,6 +1130,15 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------------- types
 
     fn parse_type(&mut self) -> Option<Type> {
+        if !self.enter_depth("type") {
+            return None;
+        }
+        let result = self.parse_type_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_type_inner(&mut self) -> Option<Type> {
         // `(Int, Str) -> Bool` — function type, no `fn` keyword.
         if self.at(&TokenKind::LParen) {
             let open = self.bump();
@@ -1094,6 +1162,7 @@ impl<'a> Parser<'a> {
             return Some(Type {
                 path: vec!["fn".to_string()],
                 args: params,
+                is_fn: true,
                 decimal_args: Vec::new(),
                 array_dims: Vec::new(),
                 optional: false,
@@ -1104,7 +1173,7 @@ impl<'a> Parser<'a> {
         let (first, fspan) = self.expect_soft_name("as a type name")?;
         let mut path = vec![first];
         while self.eat(&TokenKind::Dot).is_some() {
-            let (segment, _) = self.expect_ident("after `.` in a type path")?;
+            let (segment, _) = self.expect_member_name("after `.` in a type path")?;
             path.push(segment);
         }
 
@@ -1180,6 +1249,7 @@ impl<'a> Parser<'a> {
         Some(Type {
             path,
             args,
+            is_fn: false,
             decimal_args,
             array_dims,
             optional,
@@ -1347,7 +1417,10 @@ impl<'a> Parser<'a> {
         let (first, _) = self.expect_soft_name("as destructuring type")?;
         let mut path = vec![first];
         while self.eat(&TokenKind::Dot).is_some() {
-            path.push(self.expect_ident("after `.` in a destructuring path")?.0);
+            path.push(
+                self.expect_member_name("after `.` in a destructuring path")?
+                    .0,
+            );
         }
         self.expect(TokenKind::LBrace, "to start the destructuring list")?;
         let mut fields = Vec::new();
@@ -1421,6 +1494,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_for(&mut self) -> Option<Stmt> {
+        if !self.enter_depth("loop statement") {
+            return None;
+        }
+        let result = self.parse_for_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_for_inner(&mut self) -> Option<Stmt> {
         let start = self.bump().span.start;
         let (var, _) = self.expect_soft_name("after `for`")?;
         self.expect(TokenKind::In, "in a `for` loop")?;
@@ -1435,6 +1517,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_while(&mut self) -> Option<Stmt> {
+        if !self.enter_depth("loop statement") {
+            return None;
+        }
+        let result = self.parse_while_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_while_inner(&mut self) -> Option<Stmt> {
         let start = self.bump().span.start;
         let cond = self.parse_expr()?;
         let body = self.parse_block()?;
@@ -1448,7 +1539,12 @@ impl<'a> Parser<'a> {
     // ------------------------------------------------------- expressions
 
     fn parse_expr(&mut self) -> Option<Expr> {
-        self.parse_binary(1)
+        if !self.enter_depth("expression") {
+            return None;
+        }
+        let result = self.parse_binary(1);
+        self.leave_depth();
+        result
     }
 
     fn parse_lambda(&mut self) -> Option<Expr> {
@@ -1511,7 +1607,9 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Option<Expr> {
-        if self.at(&TokenKind::Bang) || self.at(&TokenKind::Minus) || self.at(&TokenKind::Tilde) {
+        let mut ops = Vec::new();
+        while self.at(&TokenKind::Bang) || self.at(&TokenKind::Minus) || self.at(&TokenKind::Tilde)
+        {
             let op = if self.at(&TokenKind::Bang) {
                 UnOp::Not
             } else if self.at(&TokenKind::Tilde) {
@@ -1520,14 +1618,17 @@ impl<'a> Parser<'a> {
                 UnOp::Neg
             };
             let start = self.bump().span.start;
-            let value = self.parse_unary()?;
-            return Some(Expr::Unary {
-                op,
-                span: Span::new(start, value.span().end),
-                value: Box::new(value),
-            });
+            ops.push((op, start));
         }
-        self.parse_postfix()
+        let mut expr = self.parse_postfix()?;
+        for (op, start) in ops.into_iter().rev() {
+            expr = Expr::Unary {
+                op,
+                span: Span::new(start, expr.span().end),
+                value: Box::new(expr),
+            };
+        }
+        Some(expr)
     }
 
     fn parse_postfix(&mut self) -> Option<Expr> {
@@ -1851,6 +1952,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_if(&mut self) -> Option<Expr> {
+        if !self.enter_depth("if expression") {
+            return None;
+        }
+        let result = self.parse_if_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_if_inner(&mut self) -> Option<Expr> {
         let start = self.expect(TokenKind::If, "to start `if`")?;
         let cond = self.parse_expr()?;
         let then_block = self.parse_block()?;
@@ -1944,6 +2054,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_pattern(&mut self) -> Option<Pattern> {
+        if !self.enter_depth("pattern") {
+            return None;
+        }
+        let result = self.parse_pattern_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_pattern_inner(&mut self) -> Option<Pattern> {
         let token = self.peek().clone();
         match token.kind {
             TokenKind::Underscore => {
@@ -1965,14 +2084,14 @@ impl<'a> Parser<'a> {
                     self.bump();
                     let mut fields = Vec::new();
                     while !self.at(&TokenKind::RBrace) {
-                        let (field, _) = self.expect_any_name("as a field pattern")?;
+                        let (field, field_span) = self.expect_any_name("as a field pattern")?;
                         let pattern = if self.eat(&TokenKind::Colon).is_some() {
                             self.parse_pattern()?
                         } else {
                             Pattern::Variant {
                                 path: vec![field.clone()],
                                 args: Vec::new(),
-                                span: token.span,
+                                span: field_span,
                             }
                         };
                         fields.push((field, pattern));
@@ -2033,10 +2152,19 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_jsx(&mut self) -> Option<JsxElement> {
+        if !self.enter_depth("JSX element") {
+            return None;
+        }
+        let result = self.parse_jsx_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_jsx_inner(&mut self) -> Option<JsxElement> {
         let open = self.expect(TokenKind::JsxTagOpen, "to start a JSX element")?;
         let mut path = vec![self.expect_soft_name("as JSX tag name")?.0];
         while self.eat(&TokenKind::Dot).is_some() {
-            path.push(self.expect_ident("after `.` in a JSX tag")?.0);
+            path.push(self.expect_member_name("after `.` in a JSX tag")?.0);
         }
 
         let mut attrs = Vec::new();
@@ -2110,10 +2238,11 @@ impl<'a> Parser<'a> {
                 }
                 TokenKind::JsxTagCloseOpen => {
                     self.bump();
-                    let (close_name, cspan) = self.expect_ident("in a JSX closing tag")?;
+                    let (close_name, cspan) = self.expect_soft_name("in a JSX closing tag")?;
                     let mut close_path = vec![close_name];
                     while self.eat(&TokenKind::Dot).is_some() {
-                        close_path.push(self.expect_ident("after `.` in a JSX closing tag")?.0);
+                        close_path
+                            .push(self.expect_member_name("after `.` in a JSX closing tag")?.0);
                     }
                     if close_path != path {
                         let (line, col) = self.position(cspan.start);
