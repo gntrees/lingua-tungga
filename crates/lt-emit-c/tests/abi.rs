@@ -205,12 +205,12 @@ demo :: package {
 
     // Procedure lowering.
     assert!(
-        header.contains("int64_t demo_pick(int64_t l_a);"),
+        header.contains("lt_status demo_pick(int64_t l_a, int64_t *out);"),
         "{header}"
     );
-    assert!(header.contains("void demo_ping(void);"), "{header}");
+    assert!(header.contains("lt_status demo_ping(void);"), "{header}");
     assert!(
-        header.contains("lt_utf8 demo_echo(lt_utf8 l_s, lt_ctx *ctx);"),
+        header.contains("lt_status demo_echo(lt_utf8 l_s, lt_utf8 *out, lt_ctx *ctx);"),
         "{header}"
     );
     assert!(
@@ -242,15 +242,17 @@ demo :: package {
         "{header}"
     );
     assert!(
-        header.contains("int64_t demo_apply_cb(demo_Callback l_c, int64_t l_x);"),
+        header.contains("lt_status demo_apply_cb(demo_Callback l_c, int64_t l_x, int64_t *out);"),
         "{header}"
     );
     assert!(
-        header.contains("int64_t demo_call_opt(lt_abi_o_fp_i64_i64 l_f, int64_t l_x);"),
+        header.contains(
+            "lt_status demo_call_opt(lt_abi_o_fp_i64_i64 l_f, int64_t l_x, int64_t *out);"
+        ),
         "{header}"
     );
     assert!(
-        header.contains("demo_Price demo_price_echo(demo_Price l_p, lt_ctx *ctx);"),
+        header.contains("lt_status demo_price_echo(demo_Price l_p, demo_Price *out, lt_ctx *ctx);"),
         "{header}"
     );
 
@@ -278,6 +280,10 @@ demo :: package {
     assert!(makefile.contains("all: liblt.a"), "{makefile}");
     assert!(makefile.contains("liblt_abi.a:"), "{makefile}");
     assert!(makefile.contains("liblt_abi.so:"), "{makefile}");
+    assert!(
+        makefile.contains("-Wl,-soname,liblt_abi.so.1"),
+        "{makefile}"
+    );
     assert!(makefile.contains("-lm"), "{makefile}");
     assert!(makefile.contains("lt_abi.o"), "{makefile}");
     assert!(makefile.contains("liblt_abi.a liblt_abi.so"), "{makefile}");

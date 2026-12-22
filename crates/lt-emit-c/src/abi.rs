@@ -468,11 +468,11 @@ fn lower_fn(ctx: &Ctx, module: usize, function: &IrFn) -> LoweredFn {
         RetKind::Result(ok, err) => ty_is_dynamic(ctx, ok) || ty_is_dynamic(ctx, err),
     };
     let has_ctx = dynamic;
-    let public_ret = match &ret_kind {
-        RetKind::Unit => "void".to_string(),
-        RetKind::Direct(ty) => ctx.type_name_no_register(ty),
-        RetKind::Option(_) | RetKind::Result(_, _) => "lt_status".to_string(),
-    };
+    let public_ret = "lt_status".to_string();
+    if let RetKind::Direct(ty) = &ret_kind {
+        let c = ctx.type_name_no_register(ty);
+        public_params.push(format!("{c} *out"));
+    }
     match &ret_kind {
         RetKind::Option(inner) => {
             if !matches!(inner, Ty::Unit) {
@@ -787,11 +787,15 @@ impl<'c, 'p> Validators<'c, 'p> {
             }
             Ty::Named(name, args) => {
                 if let Some(ctype) = ctx.abi_prelude_enum_ctype(&ty) {
-                    let _ = ctype;
-                    let count = ctx
-                        .find_enum(name.module, &name.name)
-                        .map(|decl| decl.variants.len())
-                        .unwrap_or(0);
+                    let count = match ctype {
+                        "lt_num_error" => 4,
+                        "lt_rounding" => 5,
+                        "lt_ordering" => 3,
+                        _ => ctx
+                            .find_enum(name.module, &name.name)
+                            .map(|decl| decl.variants.len())
+                            .unwrap_or(0),
+                    };
                     return format!("    {{ int raw = (int)(*value); if (raw < 0 || raw >= {count}) return LT_ABI_ERR_INVALID_TAG; }}\n    return LT_ABI_OK;\n");
                 }
                 let key = ctx.mangle(&ty);
@@ -1000,44 +1004,13 @@ fn wrapper_source(
     out.push_str(" {\n");
     let sig = lowered;
 
-    let zero_return = |ctx: &Ctx| -> String {
-        match &sig.ret_kind {
-            RetKind::Unit => "    return;\n".to_string(),
-            RetKind::Option(_) | RetKind::Result(_, _) => {
-                "    return LT_ABI_ERR_INVALID_POINTER;\n".to_string()
-            }
-            RetKind::Direct(ty) => {
-                let c = ctx.type_name_no_register(ty);
-                format!("    return ({c}){{0}};\n")
-            }
-        }
-    };
-    let error_return = |ctx: &Ctx| -> String {
-        match &sig.ret_kind {
-            RetKind::Unit => "        return;\n".to_string(),
-            RetKind::Option(_) | RetKind::Result(_, _) => "        return check;\n".to_string(),
-            RetKind::Direct(ty) => {
-                let c = ctx.type_name_no_register(ty);
-                format!("        return ({c}){{0}};\n")
-            }
-        }
-    };
-
     if sig.has_ctx {
-        out.push_str("    if (ctx == NULL) {\n");
-        match &sig.ret_kind {
-            RetKind::Option(_) | RetKind::Result(_, _) => {
-                out.push_str("        return LT_ABI_ERR_INVALID_POINTER;\n");
-            }
-            RetKind::Unit => out.push_str("        return;\n"),
-            RetKind::Direct(ty) => {
-                let c = ctx.type_name_no_register(ty);
-                out.push_str(&format!("        return ({c}){{0}};\n"));
-            }
-        }
-        out.push_str("    }\n");
+        out.push_str("    if (ctx == NULL) return LT_ABI_ERR_INVALID_POINTER;\n");
     }
     match &sig.ret_kind {
+        RetKind::Direct(_) => {
+            out.push_str("    if (out == NULL) return LT_ABI_ERR_INVALID_POINTER;\n");
+        }
         RetKind::Option(inner) if !matches!(inner, Ty::Unit) => {
             out.push_str("    if (out == NULL) return LT_ABI_ERR_INVALID_POINTER;\n");
         }
@@ -1051,15 +1024,13 @@ fn wrapper_source(
         }
         _ => {}
     }
-    let _ = zero_return;
     if !sig.params.is_empty() {
         out.push_str("    lt_status check;\n");
         for param in &sig.params {
             let check = validators.fn_name(&param.ty);
             out.push_str(&format!(
-                "    check = {check}(&{});\n    if (check != LT_ABI_OK) {{\n{}    }}\n",
-                param.local,
-                error_return(ctx)
+                "    check = {check}(&{});\n    if (check != LT_ABI_OK) return check;\n",
+                param.local
             ));
         }
     }
@@ -1091,8 +1062,8 @@ fn wrapper_source(
         out.push_str("    lt_arena_reset();\n    (void)lt_arena_exchange(saved);\n");
     }
     match &sig.ret_kind {
-        RetKind::Unit => {}
-        RetKind::Direct(_) => out.push_str("    return result;\n"),
+        RetKind::Unit => out.push_str("    return LT_ABI_OK;\n"),
+        RetKind::Direct(_) => out.push_str("    *out = result;\n    return LT_ABI_OK;\n"),
         RetKind::Option(inner) => {
             out.push_str("    if (result.tag == 0) return LT_ABI_NONE;\n");
             if !matches!(inner, Ty::Unit) {
@@ -1128,7 +1099,7 @@ fn align_up(value: u64, align: u64) -> u64 {
     if align <= 1 {
         return value;
     }
-    (value + align - 1) / align * align
+    value.div_ceil(align) * align
 }
 
 struct LayoutCtx<'c, 'p> {
@@ -1305,6 +1276,7 @@ impl<'c, 'p> LayoutCtx<'c, 'p> {
         (layout, fields)
     }
 
+    #[allow(clippy::type_complexity)]
     fn layout_enum(
         &mut self,
         variants: &[(String, Vec<Ty>)],

@@ -2,10 +2,10 @@
 
 Rust is the second native target. Both `api` and non-`api` code are idiomatic Rust
 (`Option`, `Result`, `Vec`, `BTreeMap`, `BTreeSet`) with nominal low-level types.
-`api abi` is accepted and emitted as ordinary native `api` on Rust, with the manifest
-marked with ABI/layout metadata; the self-contained C ABI artifacts (`lt_abi.h`,
-`liblt_abi.*`, `lt_abi_layout.json`) are C-only (`api abi` still enforces the ABI-safe
-type rules during checking).
+`api abi` is accepted and emitted as ordinary native `api` on Rust; the manifest marks
+it with `"abi": true` and `"abi_version": 1` while the self-contained C ABI artifacts
+(`lt_abi.h`, `liblt_abi.*`, `lt_abi_layout.json`) are C-only (`api abi` still enforces
+the ABI-safe type rules during checking).
 
 ## Layout
 

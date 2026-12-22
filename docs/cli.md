@@ -79,7 +79,7 @@ lt api --offline src/money.lt
 lt api --target ts src/money.lt
 ```
 
-Prints the `api` contract manifest as deterministic JSON. Only `api` declarations are listed; see [the API surface design](design/api-surface.md) for the manifest shape. `api abi` declarations additionally carry the ABI marker and ABI v1 layout metadata on every target, including non-C targets that emit them as ordinary native `api` ([C ABI design](design/c-abi.md)).
+Prints the `api` contract manifest as deterministic JSON. Only `api` declarations are listed; see [the API surface design](design/api-surface.md) for the manifest shape. `api abi` declarations additionally carry `"abi": true` and the program carries top-level `"abi_version": 1` when any ABI declaration is present, on every target including non-C targets that emit them as ordinary native `api` ([C ABI design](design/c-abi.md)).
 
 | Flag | Default | Meaning |
 |---|---|---|

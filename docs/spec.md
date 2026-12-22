@@ -49,11 +49,12 @@ and split generated runtime helpers into per-domain modules. See
 [`design/native-types.md`](./design/native-types.md).
 
 The `api abi` refinement adds an opt-in self-contained C ABI v1: ABI-safe nominal types,
-explicit tag-plus-payload layout, caller-owned `lt_ctx` instead of the TLS arena, strict
-negative error statuses, and one global ABI version starting at 1. C emits `lt_abi.h`,
-`liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json` alongside the native `lt_api.h`
-output; other targets emit ordinary native `api` and record ABI/layout metadata in the
-manifest. See §6.7 and [`design/c-abi.md`](./design/c-abi.md).
+explicit tag-plus-payload layout, caller-owned `lt_ctx` for dynamic results instead of the
+caller managing a TLS arena, strict negative error statuses, and one global ABI version
+starting at 1. C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json`
+alongside the native `lt_api.h` output; other targets emit ordinary native `api` and mark
+the manifest with `abi`/`abi_version`. See §6.7 and
+[`design/c-abi.md`](./design/c-abi.md).
 
 Biggest change from v0.1: **`class` is removed**. The single container is `package`; a package
 contains `struct`s, `enum`s, functions, and immutable bindings. Methods become functions with an
@@ -877,31 +878,33 @@ bodies remain unrestricted.
 **Layout v1.** The C emitter owns layout. Enums, `Option`, `Result`, handles, and thin
 function pointers use explicit tag-plus-payload representations in fields, array elements,
 and payloads; there is no NULL/pointer niche optimization, including for `Option<handle>`
-and `Option<(A, ...) -> R>`. Top-level `Option<T>`/`Result<T, E>` procedure returns lower
-to an `lt_status` return plus out-parameter(s); nested `Option`/`Result` stay tagged
-structs. Sizes, alignments, offsets, and tags are recorded in `lt_abi_layout.json` and
-the manifest.
+and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a non-`Unit` result
+is written through out-parameter(s), and top-level `Option`/`Result` use the status to
+carry `Some`/`None` and `Ok`/`Err`. Nested `Option`/`Result` stay tagged structs. Sizes,
+alignments, offsets, and tags are recorded in `lt_abi_layout.json`.
 
-**Ownership.** The ABI path does not use the TLS arena. ABI procedures that return or
+**Ownership.** The caller never manages a native TLS arena. ABI procedures that return or
 emit dynamically allocated data take a trailing `lt_ctx *ctx` parameter; scalar and
-plain-old-data procedures do not. The caller creates, resets, and frees the context:
-`lt_ctx *lt_ctx_new(void)`, `void lt_ctx_reset(lt_ctx *)`, `void lt_ctx_free(lt_ctx *)`
-(draft runtime API). Returned data remains valid until reset/free.
+plain-old-data procedures do not. The ABI implementation isolates the runtime allocation
+state per call and restores the caller's state on return. The caller creates, resets, and
+frees the context: `lt_ctx *lt_ctx_new(void)`, `void lt_ctx_reset(lt_ctx *)`,
+`void lt_ctx_free(lt_ctx *)`. Returned data remains valid until reset/free.
 
 **Strict boundary.** There is no convert/trap mode and no panic/abort across FFI. Invalid
 UTF-8/ASCII/UTF-32, invalid enum/`Option`/`Result` tags, `Bool` values other than `0`/`1`,
 invalid pointers/lengths, invalid `Decimal` values, invalid handles/function pointers,
-and allocation failures return stable status codes. Status `0` means success
-(`OK`/`Some`/`Ok`), status `1` means absence/domain result (`None`/`Err`), and negative
-values are stable boundary error codes (draft contract; exact negative constants are
-frozen in `lt_abi.h`). No value out-parameter is valid on negative status.
+and allocation failures return stable status codes. `LT_ABI_OK` (`0`) means success
+(`Some`/`Ok`), `LT_ABI_NONE`/`LT_ABI_ERR` (`1`) mean absence/domain result, and negative
+`LT_ABI_ERR_*` values are stable boundary error codes (defined in `lt_abi.h`). No value
+out-parameter is valid on negative status.
 
 **Targets and emission.** `api abi` compiles on all five targets without error. Only C
 emits separate self-contained ABI artifacts alongside existing native output:
 `out/c/lt_abi.h`, `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and
 `out/c/lt_abi_layout.json`; the native `lt_api.h`/`liblt.a` output is unchanged.
 TypeScript, Python, Go, and Rust emit `api abi` as ordinary native `api` declarations and
-mark the manifest with ABI/layout metadata.
+mark the manifest with `"abi": true` per item plus top-level `"abi_version": 1` when any
+ABI declaration is present.
 
 **Versioning.** One global integer ABI version starts at `1`, independent of compiler
 and package semver. Headers define `LT_ABI_VERSION 1u` and declare
@@ -1383,8 +1386,9 @@ normal flow.
   all targets; only C additionally emits the self-contained `out/c/lt_abi.h`,
   `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and `out/c/lt_abi_layout.json` ABI artifacts,
   while the other targets emit ordinary native `api` output and mark the manifest with
-  ABI/layout metadata. ABI v1 procedures use `lt_status` and trailing `lt_ctx *ctx` for
-  dynamic outputs instead of the native runtime arena (§6.7).
+  `abi` markers and `abi_version`. ABI v1 procedures return `lt_status`, use out-parameters
+  for results, and take trailing `lt_ctx *ctx` for dynamic outputs instead of the native
+  runtime arena (§6.7).
 - Every output tree has a self-contained runtime split into per-domain modules (only the used domains plus core are emitted, including `utf8`, `bytes`, fixed-width/128-bit helpers when used, `decimal` when `Decimal<S,W>` is used, and `json_number` when `JsonNumber` is used): TypeScript `_lingua_rt/`, Python `lt_runtime/`, Go `lt/*.go`, C `lt_runtime.{h,c}` with per-domain headers and `lt_bytes.{h,c}` / `lt_decimal.{h,c}` / `lt_json_number.{h,c}`, and inline `lt::*` modules in the Rust crate.
 - Type & construction mapping table: see [design/low-level-types.md](design/low-level-types.md) and the per-backend pages.
 - User code must pass `tsc --strict`, `mypy --strict`, as well as `go vet` and an empty `gofmt -l`.

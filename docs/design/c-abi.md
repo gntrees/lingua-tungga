@@ -110,7 +110,9 @@ strict.
 ## Layout and ABI v1
 
 The C emitter owns the ABI layout. Other targets do not invent a parallel C
-layout; they consume the emitted header, manifest, and layout metadata.
+layout; they emit their own native `api` shape and mark the manifest with
+`abi`/`abi_version`, while bindings consume the emitted C header and layout
+metadata.
 
 - Structs lay out their fields in declaration order with deterministic C
   alignment. Sizes, alignments, field offsets, enum tag values, and payload
@@ -124,10 +126,12 @@ layout; they consume the emitted header, manifest, and layout metadata.
 - **No NULL/pointer niche optimization.** `Option<handle>` and
   `Option<(A, ...) -> R>` are tagged values like every other `Option`; their
   tag, not a null pointer, carries `None`.
-- **Top-level procedure returns.** Returning `Option<T>` or `Result<T, E>`
-  directly from an ABI procedure lowers to an `lt_status` return plus
-  out-parameter(s). `Option`/`Result` nested inside another ABI type stay
-  tagged structs.
+- **Procedure returns.** Every ABI procedure returns `lt_status`. A non-`Unit`
+  result is written through a trailing out-parameter (`T *out`; for `Option<T>`
+  `T *out`; for `Result<T, E>` `T *out_ok` and `E *out_err`). Top-level
+  `Option<T>`/`Result<T, E>` use the status to carry `Some`/`None` and
+  `Ok`/`Err`; negative status is always a boundary error. `Option`/`Result`
+  nested inside another ABI type stay tagged structs.
 - Primitive representations are fixed-width two's-complement integers,
   `Bool`, decimal coefficients with compile-time `(S, W)`, length-prefixed
   text/byte descriptors, and JSON number lexeme descriptors. Exact generated
@@ -136,8 +140,11 @@ layout; they consume the emitted header, manifest, and layout metadata.
 
 ## Ownership and `lt_ctx`
 
-The ABI path has **no TLS arena dependency**. The native C target keeps its
-thread-local arena for ordinary `api`; `api abi` never uses it.
+The caller never depends on a TLS arena. The native C target keeps its
+thread-local arena for ordinary `api`; the ABI path owns results through an
+explicit `lt_ctx` and isolates/restores the runtime's internal allocation state
+for the duration of each call, so `lt_arena_reset` is never part of the ABI
+contract.
 
 - Procedures that return or emit dynamically allocated data take a trailing
   `lt_ctx *ctx` parameter.
@@ -168,14 +175,25 @@ Draft status model for ABI v1 (the implementation contract):
 ```c
 typedef int32_t lt_status;
 
-#define LT_OK   0   /* success; Option::Some and Result::Ok payload present */
-#define LT_NONE 1   /* Option::None */
-#define LT_ERR  1   /* Result::Err; error payload in the out-parameter */
+#define LT_ABI_OK   ((lt_status)0) /* success; Option::Some / Result::Ok payload present */
+#define LT_ABI_NONE ((lt_status)1) /* Option::None */
+#define LT_ABI_ERR  ((lt_status)1) /* Result::Err; error payload in out_err */
 /* Negative values are boundary errors; 0 and 1 above are fixed. */
+#define LT_ABI_ERR_INVALID_UTF8        ((lt_status)-1)
+#define LT_ABI_ERR_INVALID_ASCII       ((lt_status)-2)
+#define LT_ABI_ERR_INVALID_UTF16       ((lt_status)-3)
+#define LT_ABI_ERR_INVALID_UTF32       ((lt_status)-4)
+#define LT_ABI_ERR_INVALID_JSON_NUMBER ((lt_status)-5)
+#define LT_ABI_ERR_INVALID_BOOL        ((lt_status)-6)
+#define LT_ABI_ERR_INVALID_TAG         ((lt_status)-7)
+#define LT_ABI_ERR_INVALID_POINTER     ((lt_status)-8)
+#define LT_ABI_ERR_INVALID_DECIMAL     ((lt_status)-9)
+#define LT_ABI_ERR_INVALID_HANDLE      ((lt_status)-10)
+#define LT_ABI_ERR_INVALID_FNPTR       ((lt_status)-11)
+#define LT_ABI_ERR_OUT_OF_MEMORY       ((lt_status)-12)
 ```
 
-The negative namespace is reserved for stable boundary error codes. Draft
-categories the implementation must distinguish:
+The negative namespace is frozen by `lt_abi.h` for stable boundary error codes.
 
 | Condition | Draft status family |
 |---|---|
@@ -201,19 +219,20 @@ restrictions are language rules, so they are checked regardless of target.
 | Target | Output for `api abi` |
 |---|---|
 | C | Normal native `lt_api.h`/`lt_gen.c`/`liblt.a` output stays, plus self-contained `out/c/lt_abi.h`, `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and `out/c/lt_abi_layout.json` |
-| TypeScript, Python, Go, Rust | Emitted as an ordinary target-native `api` contract, with the declaration marked `abi` and carrying ABI layout metadata in the manifest; no C header or C library files |
+| TypeScript, Python, Go, Rust | Emitted as an ordinary target-native `api` contract; the manifest marks the declaration with `"abi": true` and the program with top-level `"abi_version": 1` when any ABI declaration is present; no C header or C library files |
 
 The self-contained C ABI artifacts are independent of the native C runtime:
 
 - `lt_abi.h` declares the ABI version, status constants, `lt_ctx`, ABI types,
   and unmangled package-prefixed procedure symbols. It does not include the
   native runtime headers.
-- `liblt_abi.a` and `liblt_abi.so` contain the ABI procedures and ABI runtime,
-  with no TLS arena dependency.
+- `liblt_abi.a` and `liblt_abi.so` (soname `liblt_abi.so.1`) contain the ABI
+  procedures and ABI runtime; the caller-facing lifetime is owned by `lt_ctx`,
+  never by `lt_arena_reset`.
 - `lt_abi_layout.json` is deterministic layout metadata emitted by the C
   emitter: ABI version, declarations, type sizes/alignments, field and payload
-  offsets, and tag values. Other targets record the ABI marker and layout
-  metadata in their manifest so tooling sees the same contract.
+  offsets, and tag values. Non-C targets keep the `api` emission native and
+  record only the `abi` marker and `abi_version` in the manifest.
 
 The native `lt_api.h` surface and `liblt.a` remain the default C output and
 keep their existing target-native representations, including nullable
@@ -257,12 +276,12 @@ Illustrative C consumer shape (final names and structs are frozen in
 #include "lt_abi.h"
 
 lt_ctx *ctx = lt_ctx_new();
-shop_book book;
-lt_status st = shop_lookup(42, &book, ctx); /* Option out-param + trailing ctx for dynamic result */
-if (st == LT_OK) {
+shop_Book book;
+lt_status st = shop_lookup(42, &book, ctx); /* status + Option out-param + trailing ctx */
+if (st == LT_ABI_OK) {
   lt_utf8 text;
   lt_status ls = shop_label(&book, &text, ctx); /* trailing ctx: dynamic Utf8 result */
-  if (ls == LT_OK) {
+  if (ls == LT_ABI_OK) {
     /* consume text.data[0..text.len] before reset/free */
   }
 }

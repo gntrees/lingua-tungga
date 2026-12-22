@@ -946,9 +946,9 @@ impl<'a> Ctx<'a> {
                 abi_sources.push_str(source);
             }
             out.push_str(&format!(
-                "\nliblt_abi.a: {abi_objs}\n\t$(AR) rcs $@ $^\n\nliblt_abi.so: {abi_sources} lt_abi.h\n\t$(CC) $(CFLAGS) -fPIC -shared -o $@ {abi_sources} -lm\n"
+                "\nliblt_abi.a: {abi_objs}\n\t$(AR) rcs $@ $^\n\nliblt_abi.so.1: {abi_sources} lt_abi.h\n\t$(CC) $(CFLAGS) -fPIC -shared -Wl,-soname,liblt_abi.so.1 -o $@ {abi_sources} -lm\n\nliblt_abi.so: liblt_abi.so.1\n\tln -sf liblt_abi.so.1 liblt_abi.so\n"
             ));
-            clean_objs.push_str(" lt_abi.o liblt_abi.a liblt_abi.so");
+            clean_objs.push_str(" lt_abi.o liblt_abi.a liblt_abi.so liblt_abi.so.1");
         }
         out.push_str(&format!(
             "\nclean:\n\trm -f liblt.a{clean}\n.PHONY: all clean\n",

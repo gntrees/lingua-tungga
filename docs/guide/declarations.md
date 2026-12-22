@@ -82,26 +82,29 @@ ABI-safe types are nominal and opt-in:
 Layout v1 uses explicit tag plus payload for `Option`, `Result`, handles, and
 thin function pointers in fields and array elements; there is no NULL/pointer
 niche optimization, including for `Option<handle>` and
-`Option<(A, ...) -> R>`. A top-level `Option<T>`/`Result<T, E>` return lowers to
-`lt_status` plus out-parameter(s); nested values stay tagged structs.
+`Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`; a non-`Unit`
+result is written through out-parameter(s), and top-level `Option`/`Result` use
+the status for `Some`/`None` and `Ok`/`Err`. Nested values stay tagged structs.
 
 Procedures returning or emitting dynamically allocated data take a trailing
-`lt_ctx *ctx` parameter; scalar/POD procedures do not. The ABI path does not
-use the native TLS arena. The caller creates, resets, and frees the context via
-`lt_ctx_new`, `lt_ctx_reset`, and `lt_ctx_free` (draft runtime API). The
-boundary is always strict: no convert/trap, no panic/abort across FFI, and
-invalid inputs return negative status codes. Status `0` is
-`OK`/`Some`/`Ok`, status `1` is `None`/`Err`, and negative values are boundary
-errors.
+`lt_ctx *ctx` parameter; scalar/POD procedures do not. The caller never manages
+a native TLS arena; the ABI implementation isolates runtime allocation per call
+and restores the caller's state. The caller creates, resets, and frees the
+context via `lt_ctx_new`, `lt_ctx_reset`, and `lt_ctx_free`. The boundary is
+always strict: no convert/trap, no panic/abort across FFI, and invalid inputs
+return negative `LT_ABI_ERR_*` status codes. Status `0` (`LT_ABI_OK`) is
+`Some`/`Ok`, status `1` (`LT_ABI_NONE`/`LT_ABI_ERR`) is `None`/`Err`, and
+negative values are boundary errors.
 
 `api abi` compiles on all five targets. Only C emits separate
 `out/c/lt_abi.h`, `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and
 `out/c/lt_abi_layout.json` alongside the existing native `lt_api.h` output; the
 other targets emit it as ordinary native `api` and mark the manifest with
-ABI/layout metadata. ABI version 1 is exposed as `LT_ABI_VERSION 1u`,
-`uint32_t lt_abi_version(void)`, and shared soname major `1`; symbol names stay
-package-prefixed and unmangled (for example `shop_lookup`). See the
-[C ABI design note](../design/c-abi.md) and the [C backend](../backends/c.md).
+`"abi": true` and top-level `"abi_version": 1`. ABI version 1 is exposed as
+`LT_ABI_VERSION 1u`, `uint32_t lt_abi_version(void)`, and shared soname major
+`1`; symbol names stay package-prefixed and unmangled (for example
+`shop_lookup`). See the [C ABI design note](../design/c-abi.md) and the
+[C backend](../backends/c.md).
 
 ## Structs
 

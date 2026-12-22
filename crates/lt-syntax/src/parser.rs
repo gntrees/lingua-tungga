@@ -1085,6 +1085,7 @@ impl<'a> Parser<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn parse_fn(
         &mut self,
         start: usize,

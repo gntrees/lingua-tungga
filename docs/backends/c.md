@@ -21,7 +21,7 @@ C has two surfaces:
 | `out/c/lt_gen.c` | metadata functions (equality, ordering, display), user code, tests |
 | `out/c/lt_abi.h` | self-contained C ABI v1 header for `api abi`, when declared: version/status/ctx, ABI types, unmangled package-prefixed symbols |
 | `out/c/lt_abi_layout.json` | deterministic ABI v1 layout metadata (version, declarations, sizes, alignments, offsets, tags), when `api abi` is declared |
-| `out/c/liblt_abi.a` / `out/c/liblt_abi.so` | self-contained ABI runtime and procedures, no TLS arena, shared soname major `1` (`liblt_abi.so.1`), when `api abi` is declared |
+| `out/c/liblt_abi.a` / `out/c/liblt_abi.so` | self-contained ABI runtime and procedures with explicit caller-owned `lt_ctx` lifetime, shared soname major `1` (`liblt_abi.so.1`), when `api abi` is declared |
 | `out/c/lt_json.c` | JSON parse/stringify over the `value` prelude, when used |
 | `out/c/lt_runtime.h` / `.c` | umbrella header + arena/core, with per-domain headers `lt_{core,int,list,utf8,display,map,dict,set,expect}.h`; `lt_runtime.c` holds the shared implementation |
 | `out/c/lt_bytes.h` / `.c` | `lt_bytes` struct and arena-backed byte helpers, emitted only when `Bytes` is used (and included by `lt_runtime.h` then) |
@@ -142,17 +142,19 @@ unrestricted.
 The C emitter owns layout. Enums, `Option`, `Result`, handles, and thin function
 pointers use explicit tag-plus-payload representations in fields, array elements,
 and payloads. There is no NULL/pointer niche optimization, including for
-`Option<handle>` and `Option<(A, ...) -> R>`. A top-level `Option<T>`/`Result<T,E>`
-procedure return lowers to an `lt_status` return plus out-parameter(s); nested
+`Option<handle>` and `Option<(A, ...) -> R>`. Every ABI procedure returns `lt_status`;
+a non-`Unit` result is written through out-parameter(s), and top-level
+`Option<T>`/`Result<T,E>` use the status for `Some`/`None` and `Ok`/`Err`. Nested
 `Option`/`Result` stay tagged structs. The header and `lt_abi_layout.json` freeze
-sizes, alignments, offsets, and tag values; other targets record ABI/layout
-metadata in their manifests.
+sizes, alignments, offsets, and tag values; non-C targets only mark the manifest
+with `"abi": true` and top-level `"abi_version": 1`.
 
 ### Ownership and `lt_ctx`
 
-The `api abi` path has no TLS arena dependency. Procedures that return or emit
+The caller never manages a native TLS arena. Procedures that return or emit
 dynamically allocated data take a trailing `lt_ctx *ctx` parameter; scalar/POD
-procedures do not. The caller owns the context (draft runtime API):
+procedures do not. The ABI implementation isolates the runtime allocation state
+per call and restores the caller's state on return. The caller owns the context:
 
 ```c
 lt_ctx *lt_ctx_new(void);
@@ -167,12 +169,11 @@ Returned dynamic values live until the caller resets or frees that context.
 There is no `api(convert)` or `api(trap)` on ABI procedures, and no panic, host
 exception, or abort may cross an ABI procedure boundary. Invalid inputs return
 stable negative status codes; validation is strict rather than wrapping/truncating.
-`lt_status` uses `0` for success (`OK`/`Some`/`Ok`), `1` for absence/domain result
-(`None`/`Err`), and negative values for boundary errors (invalid UTF-8/ASCII/
-UTF-32, invalid enum/`Option`/`Result` tags, `Bool` outside `0`/`1`, invalid
-pointer/length, invalid `Decimal`, invalid handle/function pointer, allocation
-failure). The exact negative constants are frozen in `lt_abi.h` by the
-implementation slice.
+`lt_status` uses `LT_ABI_OK` (`0`) for success (`Some`/`Ok`), `LT_ABI_NONE`/`LT_ABI_ERR`
+(`1`) for absence/domain result (`None`/`Err`), and negative `LT_ABI_ERR_*` values for
+boundary errors (invalid UTF-8/ASCII/UTF-32, invalid enum/`Option`/`Result` tags, `Bool`
+outside `0`/`1`, invalid pointer/length, invalid `Decimal`, invalid handle/function
+pointer, allocation failure). The constants are frozen in `lt_abi.h`.
 
 ### Versioning and symbols
 
@@ -186,11 +187,11 @@ v1 has no per-symbol ELF versioning.
 ### Native output alongside ABI
 
 `api abi` does not change or replace the native `lt_api.h`/`lt_gen.c`/`liblt.a`
-output. The C build emits `lt_abi.h`, `liblt_abi.a`, `liblt_abi.so`, and
-`lt_abi_layout.json` in addition when the package contains `api abi` declarations.
-Non-C targets compile `api abi` as ordinary native `api` and mark the manifest with
-ABI/layout metadata; they do not emit these C artifacts. See the
-[C ABI design note](../design/c-abi.md).
+output. The C build emits `lt_abi.h`, `liblt_abi.a`, `liblt_abi.so` (soname
+`liblt_abi.so.1`), and `lt_abi_layout.json` in addition when the package contains
+`api abi` declarations. Non-C targets compile `api abi` as ordinary native `api` and
+mark the manifest with `"abi": true` and top-level `"abi_version": 1`; they do not
+emit these C artifacts. See the [C ABI design note](../design/c-abi.md).
 
 ## Running conformance
 

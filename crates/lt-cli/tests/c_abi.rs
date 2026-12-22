@@ -103,6 +103,15 @@ const SOURCE: &str = r#"c_abi :: package {
     a + b
   }
 
+  export api abi is_overflow :: (e: NumError) -> Bool {
+    match e {
+      NumError.Overflow => true
+      NumError.DivisionByZero => false
+      NumError.ScaleOverflow => false
+      NumError.NonTerminating => false
+    }
+  }
+
   export api abi price_echo :: (p: Price) -> Price { p }
 }
 "#;
@@ -163,8 +172,10 @@ int main(void) {
     assert(lt_abi_version() == LT_ABI_VERSION);
     assert(LT_ABI_VERSION == 1u);
 
-    assert(c_abi_pick(42) == 42);
-    c_abi_ping();
+    int64_t picked = 0;
+    assert(c_abi_pick(42, &picked) == LT_ABI_OK && picked == 42);
+    assert(c_abi_pick(42, NULL) == LT_ABI_ERR_INVALID_POINTER);
+    assert(c_abi_ping() == LT_ABI_OK);
 
     int64_t ok = 0;
     lt_num_error err = LT_NUM_OVERFLOW;
@@ -213,6 +224,11 @@ int main(void) {
     assert(c_abi_text_or_num(false, good, &ok_text, &num_err, ctx) == LT_ABI_ERR);
     assert(num_err == LT_NUM_OVERFLOW);
 
+    bool overflow = false;
+    assert(c_abi_is_overflow(LT_NUM_OVERFLOW, &overflow) == LT_ABI_OK && overflow);
+    assert(c_abi_is_overflow(LT_NUM_DIVISION_BY_ZERO, &overflow) == LT_ABI_OK && !overflow);
+    assert(c_abi_is_overflow((lt_num_error)99, &overflow) == LT_ABI_ERR_INVALID_TAG);
+
     lt_ctx_reset(ctx);
     assert(c_abi_some_text(good, &out, ctx) == LT_ABI_OK);
     assert(out.len == 5 && memcmp(out.data, "[ada]", 5) == 0);
@@ -248,18 +264,20 @@ int main(void) {
     assert(c_abi_none_handle(NULL) == LT_ABI_ERR_INVALID_POINTER);
 
     c_abi_Callback cb = { .f = twice, .maybe = { .tag = 0 } };
-    assert(c_abi_apply_cb(cb, 21) == 42);
+    int64_t cb_out = 0;
+    assert(c_abi_apply_cb(cb, 21, &cb_out) == LT_ABI_OK && cb_out == 42);
     cb.f = NULL;
-    assert(c_abi_apply_cb(cb, 21) == 0);
+    assert(c_abi_apply_cb(cb, 21, &cb_out) == LT_ABI_ERR_INVALID_FNPTR);
     lt_abi_o_fp_i64_i64 optf = { .tag = 1, .value = twice };
-    assert(c_abi_call_opt(optf, 4) == 8);
+    int64_t opt_out = 0;
+    assert(c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 8);
     optf.tag = 0;
-    assert(c_abi_call_opt(optf, 4) == 0);
+    assert(c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_OK && opt_out == 0);
     optf.tag = 1;
     optf.value = NULL;
-    assert(c_abi_call_opt(optf, 4) == 0);
+    assert(c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_FNPTR);
     optf.tag = 5;
-    assert(c_abi_call_opt(optf, 4) == 0);
+    assert(c_abi_call_opt(optf, 4, &opt_out) == LT_ABI_ERR_INVALID_TAG);
 
     c_abi_Grid grid = { .cells = { .v = { 3, 4 } } };
     assert(c_abi_grid_sum(grid, &ok, &err) == LT_ABI_OK && ok == 7);
@@ -268,14 +286,17 @@ int main(void) {
         .amount = { .coef = 150 },
         .label = { (const uint8_t *)"p", 1 },
     };
-    c_abi_Price echoed = c_abi_price_echo(price, ctx);
+    c_abi_Price echoed = {0};
+    assert(c_abi_price_echo(price, &echoed, ctx) == LT_ABI_OK);
     assert(echoed.amount.coef == 150 && echoed.label.len == 1);
-    c_abi_Price no_ctx = c_abi_price_echo(price, NULL);
-    assert(no_ctx.amount.coef == 0 && no_ctx.label.data == NULL);
+    c_abi_Price no_ctx = {0};
+    assert(c_abi_price_echo(price, &no_ctx, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
-    assert(c_abi_pick(0) == 0);
-    lt_utf8 echoed_text = c_abi_echo(good, ctx);
+    assert(c_abi_pick(0, &picked) == LT_ABI_OK && picked == 0);
+    lt_utf8 echoed_text = {0};
+    assert(c_abi_echo(good, &echoed_text, ctx) == LT_ABI_OK);
     assert(echoed_text.len == 3 && memcmp(echoed_text.data, "ada", 3) == 0);
+    assert(c_abi_echo(good, &echoed_text, NULL) == LT_ABI_ERR_INVALID_POINTER);
 
     lt_ctx_reset(ctx);
     lt_ctx_free(ctx);
@@ -304,7 +325,7 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
         "{header}"
     );
     assert!(
-        header.contains("lt_status c_abi_some_counter") == false,
+        !header.contains("lt_status c_abi_some_counter"),
         "unexpected symbol in {header}"
     );
     let makefile = emitted(&c_dir, "Makefile");

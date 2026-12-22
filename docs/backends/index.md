@@ -56,7 +56,7 @@ C/Go use a portable multi-limb runtime (no `__int128` dependency) for 128-bit ar
 
 Fixed-width arithmetic and `Decimal<S,W>` arithmetic call checked runtime helpers and return `Result<_, NumError>`; `NumError` and `Rounding` are built-in prelude enums, and `NumError.InvalidScale` is removed. `Decimal<S,W>` stores only the coefficient; `S` and `W` are compile-time. `JsonNumber` stores an exact JSON number lexeme, and `Value` uses `Int(I64)`, `Number(JsonNumber)`, and `Str(Utf8)`.
 
-Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation. `api abi` is the opt-in self-contained C ABI v1 refinement: it compiles on all five targets, while only C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json`; the other targets emit ordinary native `api` and mark the manifest with ABI/layout metadata. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
+Names follow the host convention: `camelCase` in TypeScript, `snake_case` in Python, `PascalCase` for exported and `camelCase` for private Go names, package-prefixed `snake_case` symbols in C, and ordinary Rust item names inside package modules for both `api` and non-`api`. Package-level bindings declared `UPPER_SNAKE_CASE` stay `MAX_AMOUNT` in TypeScript, Python, C, and Rust; Go emits exported `MaxAmount` and private `maxAmount` (never `MAXAMOUNT`). Host-reserved identifiers, including source names matching freed keywords (`let`, `fn`, `mut`, `as`, `class`, `pub`, `static`, `self`), are escaped per target. `api` keeps the stable contract name; `export` without `api` is visible to LT imports and generated tests but renamed (`_lt_<pkg>_<name>` in TS/Python, `Lt_<Package><Name>` in Go, `Lt_<package>_<name>` in C) so it is not mistaken for the contract. `api` and non-`api` share the target-native representation. `api abi` is the opt-in self-contained C ABI v1 refinement: it compiles on all five targets, while only C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and `lt_abi_layout.json`; the other targets emit ordinary native `api` and mark the manifest with `"abi": true` and top-level `"abi_version": 1`. Private declarations remain callable from the same package's tests; in the TypeScript test tree they are exported for that reason, while `lt build` leaves them module-local.
 
 ## C ABI (`api abi`)
 
@@ -69,12 +69,12 @@ handles. `List`/`Map`/`Dict`/`Set`, closures, generic declarations, recursive by
 types, and non-`api abi` named user types are rejected in ABI positions.
 
 ABI v1 uses explicit tag-plus-payload layout with no NULL/pointer niche optimization
-(including `Option<handle>` and `Option<(A, ...) -> R>`), lowers top-level
-`Option`/`Result` returns to `lt_status` plus out-parameters, has no TLS arena dependency
-(dynamic procedures take trailing `lt_ctx *ctx` created/reset/freed by the caller), and
-has a strict boundary with no convert/trap mode and no panic/abort across FFI. Status `0`
-is success (`OK`/`Some`/`Ok`), `1` is `None`/`Err`, and negative values are boundary
-errors. One global integer ABI version starts at `1` (`LT_ABI_VERSION 1u`,
+(including `Option<handle>` and `Option<(A, ...) -> R>`), returns `lt_status` from every
+procedure with out-parameter(s) for results (top-level `Option`/`Result` use the status
+for `Some`/`None` and `Ok`/`Err`), and keeps the caller's native TLS arena out of the
+ABI contract: dynamic procedures take trailing `lt_ctx *ctx` created/reset/freed by the
+caller. The boundary is strict with no convert/trap mode and no panic/abort across FFI. status `0` is success (`LT_ABI_OK`/`Some`/`Ok`), `1` is `LT_ABI_NONE`/`LT_ABI_ERR`, and
+negative `LT_ABI_ERR_*` values are boundary errors. One global integer ABI version starts at `1` (`LT_ABI_VERSION 1u`,
 `uint32_t lt_abi_version(void)`, soname major `1`).
 
 See [C backend](c.md) and [design/c-abi.md](../design/c-abi.md).
