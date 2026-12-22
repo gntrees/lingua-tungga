@@ -56,6 +56,13 @@ void lt_validate_utf8(lt_utf8 value);
 void lt_validate_utf16(lt_utf16 value);
 void lt_validate_utf32(lt_utf32 value);
 
+/* Non-aborting boundary checks (pointer/len consistency is checked by the
+ * caller; these verify the encoded contents only). */
+bool lt_ascii_valid(lt_ascii value);
+bool lt_utf8_valid(lt_utf8 value);
+bool lt_utf16_valid(lt_utf16 value);
+bool lt_utf32_valid(lt_utf32 value);
+
 /* Boundary conversion (convert mode). */
 lt_ascii lt_ascii_boundary(lt_ascii value);
 lt_utf8 lt_utf8_boundary(lt_utf8 value);

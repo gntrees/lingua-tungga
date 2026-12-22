@@ -341,6 +341,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn generate_meta_body(&mut self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
+        if let Some(abi_ctype) = self.abi_prelude_enum_ctype(ty) {
+            return self.abi_prelude_enum_meta(ty, kind, abi_ctype, name);
+        }
         match ty {
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type {ty} is not produced by the language surface")
@@ -372,6 +375,33 @@ impl<'a> Ctx<'a> {
                 }
             }
             _ => unsupported_meta(kind, ctype, name),
+        }
+    }
+
+    fn abi_prelude_enum_meta(&self, ty: &Ty, kind: MetaKind, ctype: &str, name: &str) -> String {
+        let head = meta_signature(kind, ctype, name);
+        match kind {
+            MetaKind::Eq => format!("{head} {{ return a == b; }}\n"),
+            MetaKind::Cmp => {
+                format!("{head} {{ return a < b ? -1 : (a > b ? 1 : 0); }}\n")
+            }
+            MetaKind::Disp => {
+                let mut out = format!("{head} {{\n    switch ((int)a) {{\n");
+                if let Ty::Named(named, _) = ty {
+                    if let Some(decl) = self.find_enum(named.module, &named.name) {
+                        for (index, variant) in decl.variants.iter().enumerate() {
+                            let label = format!("{}.{}", named.name, variant.name);
+                            out.push_str(&format!(
+                                "        case {index}: return (lt_utf8){{ .data = (const uint8_t *)({}), .len = {} }};\n",
+                                c_string(&label),
+                                label.len()
+                            ));
+                        }
+                    }
+                }
+                out.push_str("        default: return (lt_utf8){ .data = (const uint8_t *)\"?\", .len = 1 };\n    }\n}\n");
+                out
+            }
         }
     }
 
@@ -862,42 +892,72 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    pub(crate) fn makefile(&self) -> String {
+    pub(crate) fn makefile_with_abi(&self, with_abi: bool) -> String {
         let plan = self.runtime_plan();
-        let mut sources = String::from(" lt_runtime.c lt_gen.c");
-        let mut compile = String::new();
-        let mut objects = String::new();
-        let mut clean_extra = String::new();
-        let mut add = |source: &str, object: &str| {
-            sources.push(' ');
-            sources.push_str(source);
-            compile.push_str(&format!("	$(CC) $(CFLAGS) -c {source} -o {object}\n"));
-            objects.push(' ');
-            objects.push_str(object);
-            clean_extra.push(' ');
-            clean_extra.push_str(object);
-        };
+        let mut extras: Vec<(&str, &str)> = Vec::new();
         if plan.fixed {
-            add("lt_fixed.c", "lt_fixed.o");
+            extras.push(("lt_fixed.c", "lt_fixed.o"));
         }
         if plan.json {
-            add("lt_json.c", "lt_json.o");
+            extras.push(("lt_json.c", "lt_json.o"));
         }
         if plan.bytes {
-            add("lt_bytes.c", "lt_bytes.o");
+            extras.push(("lt_bytes.c", "lt_bytes.o"));
         }
         if plan.decimal {
-            add("lt_decimal.c", "lt_decimal.o");
+            extras.push(("lt_decimal.c", "lt_decimal.o"));
         }
         if plan.json_number {
-            add("lt_json_number.c", "lt_json_number.o");
+            extras.push(("lt_json_number.c", "lt_json_number.o"));
         }
-        format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a:{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
-        )
+        let mut rules = String::new();
+        rules.push_str(
+            "lt_runtime.o: lt_runtime.c\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\n",
+        );
+        rules
+            .push_str("lt_gen.o: lt_gen.c lt_api.h\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n\n");
+        for (source, object) in &extras {
+            rules.push_str(&format!(
+                "{object}: {source}\n\t$(CC) $(CFLAGS) -c {source} -o {object}\n\n"
+            ));
+        }
+        if with_abi {
+            rules.push_str(
+                "lt_abi.o: lt_abi.c lt_abi.h\n\t$(CC) $(CFLAGS) -c lt_abi.c -o lt_abi.o\n\n",
+            );
+        }
+        let mut native_objs = String::from("lt_runtime.o lt_gen.o");
+        for (_, object) in &extras {
+            native_objs.push(' ');
+            native_objs.push_str(object);
+        }
+        let mut out = format!(
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\n{rules}liblt.a: {native_objs}\n\t$(AR) rcs $@ $^\n"
+        );
+        let mut clean_objs = plain_objs(&extras);
+        clean_objs.push_str(" lt_runtime.o lt_gen.o");
+        if with_abi {
+            let mut abi_objs = String::from("lt_runtime.o lt_abi.o");
+            let mut abi_sources = String::from("lt_abi.c lt_runtime.c");
+            for (source, object) in &extras {
+                abi_objs.push(' ');
+                abi_objs.push_str(object);
+                abi_sources.push(' ');
+                abi_sources.push_str(source);
+            }
+            out.push_str(&format!(
+                "\nliblt_abi.a: {abi_objs}\n\t$(AR) rcs $@ $^\n\nliblt_abi.so: {abi_sources} lt_abi.h\n\t$(CC) $(CFLAGS) -fPIC -shared -o $@ {abi_sources} -lm\n"
+            ));
+            clean_objs.push_str(" lt_abi.o liblt_abi.a liblt_abi.so");
+        }
+        out.push_str(&format!(
+            "\nclean:\n\trm -f liblt.a{clean}\n.PHONY: all clean\n",
+            clean = clean_objs
+        ));
+        out
     }
 
-    fn ordered_nodes(&self) -> Vec<NodeDef> {
+    pub(crate) fn ordered_nodes(&self) -> Vec<NodeDef> {
         let mut order = Vec::new();
         let mut state: HashMap<String, u8> = HashMap::new();
         for node in &self.nodes {
@@ -975,7 +1035,9 @@ impl<'a> Ctx<'a> {
     fn dep_node_name(&self, ty: &Ty) -> Option<String> {
         let resolved = self.resolve(ty);
         match &resolved {
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(inner)
+                if !self.abi_mode && matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) =>
+            {
                 self.dep_node_name(inner)
             }
             Ty::Array(..)
@@ -991,7 +1053,7 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    fn node_definition(&self, node: &NodeDef) -> String {
+    pub(crate) fn node_definition(&self, node: &NodeDef) -> String {
         let name = &node.name;
         match &node.kind {
             NodeKind::Struct { fields } => {
@@ -1057,15 +1119,36 @@ impl<'a> Ctx<'a> {
                 };
                 format!("struct {name} {{ {inner_ty} v[{}]; }};\n", dims[0])
             }
-            NodeKind::Option(inner) => format!(
-                "struct {name} {{ uint8_t tag; uint8_t _pad[7]; {} value; }};\n",
-                self.type_name_no_register(inner)
-            ),
-            NodeKind::Result(ok, err) => format!(
-                "struct {name} {{ uint8_t tag; {} ok; {} err; }};\n",
-                self.type_name_no_register(ok),
-                self.type_name_no_register(err)
-            ),
+            NodeKind::Option(inner) => {
+                if self.abi_mode && matches!(self.resolve(inner), Ty::Unit) {
+                    format!("struct {name} {{ uint8_t tag; }};\n")
+                } else {
+                    format!(
+                        "struct {name} {{ uint8_t tag; uint8_t _pad[7]; {} value; }};\n",
+                        self.type_name_no_register(inner)
+                    )
+                }
+            }
+            NodeKind::Result(ok, err) => {
+                let ok_unit = matches!(self.resolve(ok), Ty::Unit);
+                let err_unit = matches!(self.resolve(err), Ty::Unit);
+                if self.abi_mode && (ok_unit || err_unit) {
+                    let mut fields = String::from("uint8_t tag;");
+                    if !ok_unit {
+                        fields.push_str(&format!(" {} ok;", self.type_name_no_register(ok)));
+                    }
+                    if !err_unit {
+                        fields.push_str(&format!(" {} err;", self.type_name_no_register(err)));
+                    }
+                    format!("struct {name} {{ {fields} }};\n")
+                } else {
+                    format!(
+                        "struct {name} {{ uint8_t tag; {} ok; {} err; }};\n",
+                        self.type_name_no_register(ok),
+                        self.type_name_no_register(err)
+                    )
+                }
+            }
             NodeKind::Closure { params, ret } => {
                 let ret_ty = self.type_name_no_register(ret);
                 let mut args = String::from("void *");
@@ -1093,7 +1176,18 @@ impl<'a> Ctx<'a> {
 
     pub(crate) fn type_name_no_register(&self, ty: &Ty) -> String {
         let ty = self.resolve(ty);
+        if let Some(ctype) = self.abi_prelude_enum_ctype(&ty) {
+            return ctype.to_string();
+        }
         match &ty {
+            Ty::Handle(name) => {
+                if self.abi_mode {
+                    let package = package_of(self.program, name.module);
+                    crate::named_base(&package, &name.name, true)
+                } else {
+                    "void *".to_string()
+                }
+            }
             Ty::Int | Ty::Decimal | Ty::Str => {
                 unreachable!("legacy C type {ty} is not produced by the language surface")
             }
@@ -1110,7 +1204,9 @@ impl<'a> Ctx<'a> {
             Ty::Map(_, _) => "lt_map".to_string(),
             Ty::Set(_) => "lt_set".to_string(),
             Ty::Dict(_) => "lt_dict".to_string(),
-            Ty::Option(inner) if matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) => {
+            Ty::Option(inner)
+                if !self.abi_mode && matches!(**inner, Ty::FnPtr(..) | Ty::Handle(..)) =>
+            {
                 self.type_name_no_register(inner)
             }
             Ty::Array(..) | Ty::Option(_) | Ty::Result(_, _) | Ty::Fn(_, _) | Ty::FnPtr(_, _) => {
@@ -1254,4 +1350,13 @@ fn collect_containers(ty: &Ty, out: &mut Vec<Ty>) {
         Ty::Array(inner, _) | Ty::Option(inner) => collect_containers(inner, out),
         _ => {}
     }
+}
+
+fn plain_objs(extras: &[(&str, &str)]) -> String {
+    let mut out = String::new();
+    for (_, object) in extras {
+        out.push(' ');
+        out.push_str(object);
+    }
+    out
 }

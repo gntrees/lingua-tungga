@@ -58,6 +58,8 @@ int lt_decimal_cmp(lt_decimal a, lt_decimal b);
 bool lt_decimal_eq(lt_decimal a, lt_decimal b);
 
 /* --- fixed-scale Decimal<S, W> named monomorphic types ----------------- */
+#ifndef LT_DECIMAL_TYPEDEFS_DEFINED
+#define LT_DECIMAL_TYPEDEFS_DEFINED
 typedef struct { int64_t coef; } lt_decimal_0_i64;
 typedef struct { lt_i128 coef; } lt_decimal_0_i128;
 typedef struct { int64_t coef; } lt_decimal_1_i64;
@@ -116,6 +118,7 @@ typedef struct { int64_t coef; } lt_decimal_27_i64;
 typedef struct { lt_i128 coef; } lt_decimal_27_i128;
 typedef struct { int64_t coef; } lt_decimal_28_i64;
 typedef struct { lt_i128 coef; } lt_decimal_28_i128;
+#endif
 bool lt_decimal_fx_from_int(lt_i128 value, bool source_signed, int scale, int bits,
                             lt_i128 *out, lt_num_error *err);
 bool lt_decimal_fx_add(lt_i128 a, lt_i128 b, int scale, int bits,

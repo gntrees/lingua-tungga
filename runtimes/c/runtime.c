@@ -75,6 +75,12 @@ void lt_arena_reset(void) {
     lt_thread_blocks = NULL;
 }
 
+void *lt_arena_exchange(void *blocks) {
+    void *previous = (void *)lt_thread_blocks;
+    lt_thread_blocks = (LtBlock *)blocks;
+    return previous;
+}
+
 /* --- UTF-8 ------------------------------------------------------------- */
 
 static size_t lt_utf8_width(unsigned char lead) {
@@ -1475,24 +1481,42 @@ void lt_print_utf32(lt_utf32 value) {
 
 /* --- validation -------------------------------------------------------- */
 
+bool lt_ascii_valid(lt_ascii value) {
+    return lt_text_ascii_valid(value.data, value.len);
+}
+
+bool lt_utf8_valid(lt_utf8 value) {
+    return lt_text_utf8_valid(value.data, value.len);
+}
+
+bool lt_utf16_valid(lt_utf16 value) {
+    return lt_text_utf16_valid(value.data, value.len);
+}
+
+bool lt_utf32_valid(lt_utf32 value) {
+    return lt_text_utf32_valid(value.data, value.len);
+}
+
 void lt_validate_ascii(lt_ascii value) {
-    if (!lt_text_ascii_valid(value.data, value.len)) {
+    if (!lt_ascii_valid(value)) {
         lt_panic("Ascii contains a byte above 0x7F");
     }
 }
 
 void lt_validate_utf8(lt_utf8 value) {
-    if (!lt_text_utf8_valid(value.data, value.len)) {
+    if (!lt_utf8_valid(value)) {
         lt_panic("Utf8 contains invalid UTF-8");
     }
 }
 
 void lt_validate_utf16(lt_utf16 value) {
-    (void)value;
+    if (!lt_utf16_valid(value)) {
+        lt_panic("Utf16 contains an unpaired surrogate");
+    }
 }
 
 void lt_validate_utf32(lt_utf32 value) {
-    if (!lt_text_utf32_valid(value.data, value.len)) {
+    if (!lt_utf32_valid(value)) {
         lt_panic("Utf32 contains a lone surrogate or out-of-range scalar");
     }
 }

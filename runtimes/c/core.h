@@ -13,64 +13,97 @@
 void *lt_alloc(size_t bytes);
 void *lt_alloc_zeroed(size_t bytes);
 void lt_arena_reset(void);
+/* Internal: swap the current thread arena block list, returning the old
+ * head pointer. Used by the generated ABI context to own per-call
+ * allocations without exposing the arena representation. */
+void *lt_arena_exchange(void *blocks);
 
 /* --- portable multi-limb 128-bit integers ------------------------------ */
+#ifndef LT_SHARED_I128
+#define LT_SHARED_I128
 typedef struct {
     uint64_t lo;
     uint64_t hi;
 } lt_i128;
+#endif
 
+#ifndef LT_SHARED_U128
+#define LT_SHARED_U128
 typedef struct {
     uint64_t lo;
     uint64_t hi;
 } lt_u128;
+#endif
 
 /* --- encoded text types ------------------------------------------------ */
 /* Encoded text types are length-prefixed aggregates: U+0000 is data, not a
  * terminator. */
+#ifndef LT_SHARED_ASCII
+#define LT_SHARED_ASCII
 typedef struct {
     const uint8_t *data;
     size_t len;
 } lt_ascii;
+#endif
 
+#ifndef LT_SHARED_UTF8
+#define LT_SHARED_UTF8
 typedef struct {
     const uint8_t *data;
     size_t len;
 } lt_utf8;
+#endif
 
+#ifndef LT_SHARED_UTF16
+#define LT_SHARED_UTF16
 typedef struct {
     const uint16_t *data;
     size_t len;
 } lt_utf16;
+#endif
 
+#ifndef LT_SHARED_UTF32
+#define LT_SHARED_UTF32
 typedef struct {
     const uint32_t *data;
     size_t len;
 } lt_utf32;
+#endif
 
 /* --- immutable byte sequences ------------------------------------------ */
+#ifndef LT_SHARED_BYTES
+#define LT_SHARED_BYTES
 typedef struct {
     const uint8_t *data;
     size_t len;
 } lt_bytes;
+#endif
 
 /* --- decimal and JSON number values ------------------------------------ */
 /* Value = coefficient x 10^-scale, where the coefficient is a full signed
  * 128-bit two's-complement integer. `lt_decimal_valid` checks the scale; the
  * coefficient field pair can represent every i128 value including MIN. */
+#ifndef LT_SHARED_DECIMAL
+#define LT_SHARED_DECIMAL
 typedef struct {
     uint64_t lo;
     int64_t hi;
     uint8_t scale;
 } lt_decimal;
+#endif
 
+#ifndef LT_SHARED_NUM_ERROR
+#define LT_SHARED_NUM_ERROR
 typedef enum {
     LT_NUM_DIVISION_BY_ZERO,
     LT_NUM_OVERFLOW,
     LT_NUM_SCALE_OVERFLOW,
     LT_NUM_NON_TERMINATING
 } lt_num_error;
+#endif
 
+#ifndef LT_SHARED_ROUNDING
+#define LT_SHARED_ROUNDING
 typedef enum {
     LT_ROUND_HALF_EVEN,
     LT_ROUND_HALF_UP,
@@ -78,20 +111,38 @@ typedef enum {
     LT_ROUND_FLOOR,
     LT_ROUND_CEIL
 } lt_rounding;
+#endif
 
+#ifndef LT_SHARED_ORDERING
+#define LT_SHARED_ORDERING
+typedef enum {
+    LT_ORDERING_LESS,
+    LT_ORDERING_EQUAL,
+    LT_ORDERING_GREATER
+} lt_ordering;
+#endif
+
+#ifndef LT_SHARED_JSON_NUMBER
+#define LT_SHARED_JSON_NUMBER
 typedef struct {
     const uint8_t *data;
     size_t len;
 } lt_json_number;
+#endif
 
 /* --- containers -------------------------------------------------------- */
+#ifndef LT_SHARED_LIST
+#define LT_SHARED_LIST
 typedef struct {
     unsigned char *data;
     size_t len;
     size_t cap;
     size_t elem_size;
 } lt_list;
+#endif
 
+#ifndef LT_SHARED_MAP
+#define LT_SHARED_MAP
 typedef struct {
     unsigned char *keys;
     unsigned char *vals;
@@ -101,20 +152,27 @@ typedef struct {
     bool (*eq)(const void *, const void *);
     int (*cmp)(const void *, const void *);
 } lt_map;
+#endif
 
+#ifndef LT_SHARED_DICT
+#define LT_SHARED_DICT
 typedef struct {
     lt_utf8 *keys;
     unsigned char *vals;
     size_t len;
     size_t vsize;
 } lt_dict;
+#endif
 
+#ifndef LT_SHARED_SET
+#define LT_SHARED_SET
 typedef struct {
     unsigned char *data;
     size_t len;
     size_t elem_size;
     int (*cmp)(const void *, const void *);
 } lt_set;
+#endif
 
 /* --- string builder ---------------------------------------------------- */
 typedef struct {
