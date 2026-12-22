@@ -1208,7 +1208,6 @@ impl<'a> Ctx<'a> {
         ));
         let unit = matches!(ty, Ty::Unit);
         let result = self.temp("res");
-        let matched = self.temp("matched");
         if !unit {
             prelude.push(format!(
                 "{} {result} = ({} ){{0}};",
@@ -1216,6 +1215,59 @@ impl<'a> Ctx<'a> {
                 self.type_ref(&ty)
             ));
         }
+        if !arms.is_empty()
+            && arms
+                .iter()
+                .all(|arm| arm.guard.is_none() && arm.pattern.is_simple_arm())
+        {
+            let body_tail = if unit {
+                Tail::Plain
+            } else {
+                Tail::Assign(result.clone())
+            };
+            let mut opened_if = false;
+            for (index, arm) in arms.iter().enumerate() {
+                let last = index + 1 == arms.len();
+                let save_exprs = self.var_exprs.clone();
+                let save_types = self.var_types.clone();
+                let mut binds = Vec::new();
+                let mut conds = Vec::new();
+                self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
+                let irrefutable = conds.is_empty();
+                let final_branch = irrefutable || last;
+                if final_branch {
+                    if opened_if {
+                        prelude.push("} else {".to_string());
+                    }
+                } else {
+                    let cond = conds.join(" && ");
+                    if opened_if {
+                        prelude.push(format!("}} else if ({cond}) {{"));
+                    } else {
+                        prelude.push(format!("if ({cond}) {{"));
+                        opened_if = true;
+                    }
+                }
+                for bind in &binds {
+                    prelude.push(format!("    {bind}"));
+                }
+                let body_lines = self.block_lines(&arm.body, 1, body_tail.clone());
+                prelude.extend(body_lines);
+                self.var_exprs = save_exprs;
+                self.var_types = save_types;
+                if final_branch {
+                    if opened_if {
+                        prelude.push("}".to_string());
+                    }
+                    break;
+                }
+            }
+            return Frag {
+                prelude,
+                code: if unit { String::new() } else { result },
+            };
+        }
+        let matched = self.temp("matched");
         prelude.push(format!("bool {matched} = false;"));
         let mut out = 0usize;
         for arm in arms {
