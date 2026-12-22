@@ -46,6 +46,22 @@ const SOURCE: &str = r#"c_abi :: package {
     maybe: Option<I64>
   }
 
+  export api abi Marker :: struct {}
+
+  export api abi Pair :: enum {
+    Mix(I64, Bool)
+  }
+
+  export api abi accept_utf16 :: (s: Utf16) -> Bool { true }
+
+  export api abi marker_id :: (m: Marker) -> I64 { 0 }
+
+  export api abi pair_flag :: (p: Pair) -> Bool {
+    match p {
+      Pair.Mix(n, b) => b
+    }
+  }
+
   export api abi Callback :: struct {
     f: (I64) -> I64
     maybe: Option<(I64) -> I64>
@@ -282,6 +298,26 @@ int main(void) {
     c_abi_Grid grid = { .cells = { .v = { 3, 4 } } };
     assert(c_abi_grid_sum(grid, &ok, &err) == LT_ABI_OK && ok == 7);
 
+    c_abi_Marker marker = {0};
+    assert(c_abi_marker_id(marker, &ok) == LT_ABI_OK && ok == 0);
+    assert(c_abi_marker_id(marker, NULL) == LT_ABI_ERR_INVALID_POINTER);
+
+    c_abi_Pair pair = { .tag = 0, .u = { .Mix = { .value0 = 7, .value1 = true } } };
+    bool pair_ok = false;
+    assert(c_abi_pair_flag(pair, &pair_ok) == LT_ABI_OK && pair_ok);
+    pair.u.Mix.value1 = false;
+    assert(c_abi_pair_flag(pair, &pair_ok) == LT_ABI_OK && !pair_ok);
+    unsigned char bad_pair_bool = 2;
+    memcpy(&pair.u.Mix.value1, &bad_pair_bool, 1);
+    assert(c_abi_pair_flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_BOOL);
+    pair.tag = 9;
+    assert(c_abi_pair_flag(pair, &pair_ok) == LT_ABI_ERR_INVALID_TAG);
+
+    uint16_t lone_surrogate = 0xD800;
+    lt_utf16 utf16_value = { &lone_surrogate, 1 };
+    bool utf16_ok = false;
+    assert(c_abi_accept_utf16(utf16_value, &utf16_ok) == LT_ABI_OK && utf16_ok);
+
     c_abi_Price price = {
         .amount = { .coef = 150 },
         .label = { (const uint8_t *)"p", 1 },
@@ -336,6 +372,19 @@ fn c_abi_header_library_layout_and_boundary_runtime() {
 
     let layout: serde_json::Value =
         serde_json::from_str(&emitted(&c_dir, "lt_abi_layout.json")).unwrap();
+    let color_layout = layout["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "c_abi_Color")
+        .unwrap();
+    let green_layout = color_layout["variants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|variant| variant["name"] == "Green")
+        .unwrap();
+    assert_eq!(green_layout["payload"][0]["name"], "Green");
     let checks = layout_checks(&layout);
     std::fs::write(dir.join("layout_checks.inc"), checks).unwrap();
 

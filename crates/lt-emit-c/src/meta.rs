@@ -708,6 +708,9 @@ impl<'a> Ctx<'a> {
                 format!("{head} {{ return {}; }}\n", checks.join(" && "))
             }
             MetaKind::Cmp => {
+                if fields.is_empty() {
+                    return format!("{head} {{ (void)a; (void)b; return 0; }}\n");
+                }
                 let mut out = format!("{head} {{\n    int c;\n");
                 for (name, ty) in fields {
                     let cmp = self.meta_name(ty, MetaKind::Cmp);
@@ -722,6 +725,9 @@ impl<'a> Ctx<'a> {
             }
             MetaKind::Disp => {
                 let mut out = format!("{head} {{\n    lt_buf buf = lt_buf_new();\n");
+                if fields.is_empty() {
+                    out.push_str("    (void)a;\n");
+                }
                 out.push_str(&format!(
                     "    lt_buf_cstr(&buf, {});\n",
                     c_string(&format!("{}(", display_name))

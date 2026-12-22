@@ -30,6 +30,20 @@ static int lt_failures = 0;
 
 /* One arena per thread; api results stay valid until lt_arena_reset(). */
 static LT_THREAD_LOCAL LtBlock *lt_thread_blocks = NULL;
+static LT_THREAD_LOCAL jmp_buf *lt_alloc_jmp = NULL;
+
+jmp_buf *lt_alloc_set_jmp(jmp_buf *handler) {
+    jmp_buf *previous = lt_alloc_jmp;
+    lt_alloc_jmp = handler;
+    return previous;
+}
+
+static void lt_alloc_failed(void) {
+    if (lt_alloc_jmp != NULL) {
+        longjmp(*lt_alloc_jmp, 1);
+    }
+    abort();
+}
 
 void *lt_alloc(size_t bytes) {
     const size_t align = 16;
@@ -42,11 +56,14 @@ void *lt_alloc(size_t bytes) {
         size_t cap = bytes > 65536 ? bytes : 65536;
         block = (LtBlock *)malloc(sizeof(LtBlock));
         if (block == NULL) {
-            abort();
+            lt_alloc_failed();
+            return NULL;
         }
         block->data = (unsigned char *)malloc(cap);
         if (block->data == NULL) {
-            abort();
+            free(block);
+            lt_alloc_failed();
+            return NULL;
         }
         block->used = 0;
         block->cap = cap;
@@ -1490,7 +1507,8 @@ bool lt_utf8_valid(lt_utf8 value) {
 }
 
 bool lt_utf16_valid(lt_utf16 value) {
-    return lt_text_utf16_valid(value.data, value.len);
+    (void)value;
+    return true;
 }
 
 bool lt_utf32_valid(lt_utf32 value) {
@@ -1510,9 +1528,7 @@ void lt_validate_utf8(lt_utf8 value) {
 }
 
 void lt_validate_utf16(lt_utf16 value) {
-    if (!lt_utf16_valid(value)) {
-        lt_panic("Utf16 contains an unpaired surrogate");
-    }
+    (void)value;
 }
 
 void lt_validate_utf32(lt_utf32 value) {

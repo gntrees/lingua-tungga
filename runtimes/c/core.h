@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <setjmp.h>
 
 /* --- arena ------------------------------------------------------------- */
 /* One arena per thread. Values returned by generated `api` functions stay
@@ -17,6 +18,9 @@ void lt_arena_reset(void);
  * head pointer. Used by the generated ABI context to own per-call
  * allocations without exposing the arena representation. */
 void *lt_arena_exchange(void *blocks);
+/* Internal: install a non-local exit target for allocation failure during an
+ * ABI call; returns the previous handler. NULL restores abort-on-failure. */
+jmp_buf *lt_alloc_set_jmp(jmp_buf *handler);
 
 /* --- portable multi-limb 128-bit integers ------------------------------ */
 #ifndef LT_SHARED_I128

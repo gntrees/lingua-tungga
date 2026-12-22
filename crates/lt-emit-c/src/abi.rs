@@ -807,6 +807,9 @@ impl<'c, 'p> Validators<'c, 'p> {
                     match &node.kind {
                         NodeKind::Struct { fields } => {
                             let mut out = String::new();
+                            if fields.is_empty() {
+                                out.push_str("    (void)value;\n");
+                            }
                             for (fname, fty) in fields {
                                 let dep = self.fn_name(fty);
                                 out.push_str(&format!("    {{\n        lt_status status = {dep}(&value->{});\n        if (status != LT_ABI_OK) return status;\n    }}\n", field(fname)));
@@ -828,7 +831,7 @@ impl<'c, 'p> Validators<'c, 'p> {
                                     } else {
                                         format!("value->u.{}.value{pos}", field(variant))
                                     };
-                                    out.push_str(&format!("        lt_status status = {dep}(&{access});\n        if (status != LT_ABI_OK) return status;\n"));
+                                    out.push_str(&format!("        {{\n            lt_status status = {dep}(&{access});\n            if (status != LT_ABI_OK) return status;\n        }}\n"));
                                 }
                                 out.push_str("        break;\n    }\n");
                             }
@@ -1046,20 +1049,36 @@ fn wrapper_source(
     let needs_value = !matches!(sig.ret_kind, RetKind::Unit);
     if sig.has_ctx {
         out.push_str("    void *saved = lt_arena_exchange(ctx->arena);\n");
+        out.push_str("    jmp_buf oom_env;\n");
+        out.push_str("    jmp_buf *saved_oom = lt_alloc_set_jmp(&oom_env);\n");
+        out.push_str("    if (setjmp(oom_env) != 0) {\n");
+        out.push_str("        ctx->arena = lt_arena_exchange(saved);\n");
+        out.push_str("        (void)lt_alloc_set_jmp(saved_oom);\n");
+        out.push_str("        return LT_ABI_ERR_OUT_OF_MEMORY;\n");
+        out.push_str("    }\n");
         if needs_value {
             out.push_str(&format!("    {internal_ret} result = {call};\n"));
         } else {
             out.push_str(&format!("    {call};\n"));
         }
         out.push_str("    ctx->arena = lt_arena_exchange(saved);\n");
+        out.push_str("    (void)lt_alloc_set_jmp(saved_oom);\n");
     } else {
         out.push_str("    void *saved = lt_arena_exchange(NULL);\n");
+        out.push_str("    jmp_buf oom_env;\n");
+        out.push_str("    jmp_buf *saved_oom = lt_alloc_set_jmp(&oom_env);\n");
+        out.push_str("    if (setjmp(oom_env) != 0) {\n");
+        out.push_str("        lt_arena_reset();\n");
+        out.push_str("        (void)lt_arena_exchange(saved);\n");
+        out.push_str("        (void)lt_alloc_set_jmp(saved_oom);\n");
+        out.push_str("        return LT_ABI_ERR_OUT_OF_MEMORY;\n");
+        out.push_str("    }\n");
         if needs_value {
             out.push_str(&format!("    {internal_ret} result = {call};\n"));
         } else {
             out.push_str(&format!("    {call};\n"));
         }
-        out.push_str("    lt_arena_reset();\n    (void)lt_arena_exchange(saved);\n");
+        out.push_str("    lt_arena_reset();\n    (void)lt_arena_exchange(saved);\n    (void)lt_alloc_set_jmp(saved_oom);\n");
     }
     match &sig.ret_kind {
         RetKind::Unit => out.push_str("    return LT_ABI_OK;\n"),
@@ -1257,7 +1276,11 @@ impl<'c, 'p> LayoutCtx<'c, 'p> {
         )
     }
 
-    fn layout_payload_types(&mut self, payload: &[Ty]) -> (Layout, Vec<(String, String, u64)>) {
+    fn layout_payload_types(
+        &mut self,
+        variant: &str,
+        payload: &[Ty],
+    ) -> (Layout, Vec<(String, String, u64)>) {
         if payload.is_empty() {
             return (Layout { size: 0, align: 1 }, Vec::new());
         }
@@ -1268,10 +1291,10 @@ impl<'c, 'p> LayoutCtx<'c, 'p> {
             .collect();
         let (layout, fields) = self.layout_fields(&fields);
         if payload.len() == 1 {
-            // A one-field payload is accessed through its type directly, not
-            // through a nested `value0` field, but the layout is identical.
+            // A one-field payload is accessed through its type directly, named
+            // after the variant, not through a nested `value0` field.
             let ctype = self.ctx.type_name_no_register(&payload[0]);
-            return (layout, vec![("value".to_string(), ctype, 0)]);
+            return (layout, vec![(field(variant), ctype, 0)]);
         }
         (layout, fields)
     }
@@ -1297,7 +1320,7 @@ impl<'c, 'p> LayoutCtx<'c, 'p> {
                 payload_layouts.push((name.clone(), Layout { size: 0, align: 1 }));
                 continue;
             }
-            let (layout, fields) = self.layout_payload_types(payload);
+            let (layout, fields) = self.layout_payload_types(name, payload);
             union_align = union_align.max(layout.align);
             union_size = union_size.max(layout.size);
             payload_layouts.push((name.clone(), layout));
@@ -1348,9 +1371,9 @@ fn build_layout(ctx: &Ctx, reach: &Reach) -> String {
                 } else {
                     // Recompute union offset from tag + alignment.
                     let mut union_align = 1u64;
-                    for (_, payload) in variants {
+                    for (variant_name, payload) in variants {
                         if !payload.is_empty() {
-                            let l = lc.layout_payload_types(payload).0;
+                            let l = lc.layout_payload_types(variant_name, payload).0;
                             union_align = union_align.max(l.align);
                         }
                     }

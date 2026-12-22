@@ -267,6 +267,12 @@ demo :: package {
     assert!(source.contains("lt_ctx *lt_ctx_new(void) {"), "{source}");
     assert!(source.contains("lt_abi_impl_demo_pick("), "{source}");
     assert!(source.contains("lt_abi_check_utf8("), "{source}");
+    assert!(source.contains("setjmp(oom_env) != 0"), "{source}");
+    assert!(
+        source.contains("return LT_ABI_ERR_OUT_OF_MEMORY;"),
+        "{source}"
+    );
+    assert!(source.contains("lt_alloc_set_jmp("), "{source}");
     assert!(
         source.contains("if (!lt_utf8_valid(*value)) return LT_ABI_ERR_INVALID_UTF8;"),
         "{source}"
