@@ -45,7 +45,7 @@
 
      :language 'lingua-tungga
      :feature 'keyword
-     '(["package" "import" "from" "export" "api" "struct" "enum"
+     '(["package" "import" "from" "export" "api" "abi" "struct" "enum"
         "return" "if" "else" "for" "in" "while" "match"]
        @font-lock-keyword-face
        ;; `test` and `handle` are contextual after `::`, and `embed` is a

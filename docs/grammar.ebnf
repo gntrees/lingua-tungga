@@ -1,14 +1,16 @@
 (* =====================================================================
    Lingua Tungga — Grammar v5.0 (low-level types; breaking post-v4)
    Scope: `name :: package { ... }` packages,
-   `[export] [api] Name [<Generics>] :: <declaration>` package items,
+   `[export] [api] Name [<Generics>] :: <declaration>` package items
+   (and the `[export] api abi` C ABI refinement),
    `::` immutable bindings/definitions, `:=` mutable locals, `=`
    assignment only, and no `let`/`fn` keywords.
    v5 adds fixed-width integer types U8..U128, text types Ascii/Utf8/
    Utf16/Utf32, fixed-scale Decimal<S[,W]> built-in syntax, bitwise/shift
    operators, receiver conversions (ordinary method calls such as
-   `to_U8`/`try_to_I32`), and `api(convert)`/`api(trap)` procedure
-   modifiers. `Int`, `Str`, and dynamic `Decimal` are removed.
+   `to_U8`/`try_to_I32`), `api(convert)`/`api(trap)` procedure modifiers,
+   and the `api abi` C ABI v1 contract refinement. `Int`, `Str`, and dynamic
+   `Decimal` are removed.
    See docs/spec.md §5.1a-§5.1c, §6.7, and docs/design/low-level-types.md.
    Import v4 amendment (0.9.0): several packages per file, imports scoped to
    a package block, package-addressed imports, and `from "key"` for
@@ -49,37 +51,45 @@ ImportList     = ImportItem , { "," , ImportItem } ;
 ImportItem     = Identifier , [ "::" , Identifier ] ;
 
 (* Every value-bearing package item is name-first with `::`. `export` and `api`
-   are prefix modifiers in canonical order `export api`. `struct`, `enum`,
-   `handle`, `binding`, `procedure`, `test`, and `import` are the allowed RHS
-   declaration forms. `api` applies to struct, enum, handle, and procedure only;
-   it does not apply to bindings, tests, or imports. Procedures may write
-   `api(convert)` or `api(trap)` to override the boundary mode (§6.7). *)
+   are prefix modifiers in canonical order `export api`; the ABI contract
+   refinement is written `export api abi` (the only accepted spelling of `abi`).
+   `struct`, `enum`, `handle`, `binding`, `procedure`, `test`, and `import` are
+   the allowed RHS declaration forms. `api` applies to struct, enum, handle, and
+   procedure only; it does not apply to bindings, tests, or imports. Procedures
+   may write `api(convert)` or `api(trap)` to override the boundary mode (§6.7).
+   `abi` is an active keyword, applies only to struct, enum, handle, and
+   procedures, and is rejected after `api(convert)`/`api(trap)` and on bindings,
+   tests, and imports. Bare `export abi` and `export api ffi_safe` are rejected. *)
 PackageItem    = StructDecl | EnumDecl | HandleDecl | ProcDecl | BindingDecl | TestDecl ;
 
 (* Boundary mode on an api procedure parameter surface. Bare `api` uses the
-   `[api] boundary` default in lt.toml ("convert" when absent). Struct, enum,
-   and handle declarations use bare `api` only. *)
-ApiModifier    = "api" , [ "(" , ( "convert" | "trap" ) , ")" ] ;
+   `[api] boundary` default in lt.toml ("convert" when absent). `api abi` is the
+   strict self-contained C ABI v1 refinement; it takes no convert/trap mode.
+   Struct, enum, and handle declarations allow bare `api` or `api abi` only. *)
+ContractModifier = "api" , [ "abi" ] ;
+
+ApiModifier    = "api" , [ ( "(" , ( "convert" | "trap" ) , ")" ) | "abi" ] ;
 
 (* ---------- Declarations ---------- *)
 
-StructDecl     = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+StructDecl     = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
                  "::" , "struct" , "{" , { FieldDecl } , "}" ;
 
 (* `embed` is a contextual marker before the field name. A field actually named
    `embed` is written `embed: Type` and is not treated as a marker. *)
 FieldDecl      = [ "embed" ] , Identifier , ":" , Type ;
 
-EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
+EnumDecl       = [ "export" ] , [ ContractModifier ] , Identifier , [ Generics ] ,
                  "::" , "enum" , "{" , { Variant } , "}" ;
 
-(* Opaque handles are contract types: `[export] api Name :: handle`.
+(* Opaque handles are contract types: `[export] api [abi] Name :: handle`.
    `api` is required; `Name :: handle` without `api` is an ordinary binding.
-   `handle` is contextual after `::`, not a reserved keyword, and remains
-   usable as an ordinary identifier; only `api ... :: handle` declares a
-   handle. Handles take no generics, fields, or constructor.
-   Example: `export api Store :: handle`. *)
-HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
+   `api abi` makes the handle ABI-safe and ABI-exported. `handle` is
+   contextual after `::`, not a reserved keyword, and remains usable as an
+   ordinary identifier; only `api ... :: handle` declares a handle. Handles
+   take no generics, fields, or constructor.
+   Example: `export api Store :: handle`; `export api abi Store :: handle`. *)
+HandleDecl     = [ "export" ] , ContractModifier , Identifier , "::" , "handle" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
 
@@ -321,11 +331,13 @@ Comment        = "//" , { any - newline } , newline
 
 (* ---------- Keywords (reserved) ---------- *)
 (* Active keyword set:
-   package import from export api struct enum test break continue return
+   package import from export api abi struct enum test break continue return
    if else for in while match true false None _
-   `convert` and `trap` are contextual only inside `api(...)`. Built-in type
-   names (U8..U128, Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, JsonNumber, ...)
-   are type names, not reserved value keywords.
+   `convert` and `trap` are contextual only inside `api(...)`. `abi` is active
+   only as the `api abi` refinement and never replaces bare `api`; bare `abi`
+   is not a declaration modifier. Built-in type names (U8..U128,
+   Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, JsonNumber, ...) are type names, not
+   reserved value keywords.
 *)
 
 (* `from` and `in` remain soft-name capable in name positions. `test` is

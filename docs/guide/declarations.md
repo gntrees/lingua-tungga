@@ -4,9 +4,12 @@ Every package item is name-first with `::`:
 
 ```lt
 [export] [api] Name [<Generics>] :: <struct|enum|handle|binding|procedure|test|import>
+[export] api abi Name :: <struct|enum|handle|procedure>   // C ABI v1 refinement
 ```
 
-`export` and `api` are prefix modifiers in that canonical order. Types (`struct`,
+`export` and `api` are prefix modifiers in that canonical order, and `api abi` is the
+only spelling of the ABI refinement (`abi` is an active keyword; it is never accepted
+without `api`). Types (`struct`,
 `enum`, `handle`, enum variants), type parameters, and import type aliases use
 `PascalCase`; functions, fields, parameters, locals, and import value aliases
 use `snake_case`; package-level bindings use `UPPER_SNAKE_CASE`.
@@ -40,6 +43,66 @@ scratch :: () {}                               // private to the package
   renames it out of the contract namespace. Run `lt api <entry>` to print the
   canonical manifest of `api` declarations.
 
+### C ABI contract (`api abi`)
+
+`api abi` is an opt-in refinement of `api` for a self-contained C ABI v1. The only
+accepted syntax is `[export] api abi Name :: ...`; `abi` must follow bare `api`.
+Bare `export abi`, `export api ffi_safe`, `api(convert) abi`, `api(trap) abi`,
+`api abi(convert)`, and `abi` on bindings, tests, or imports are compile errors.
+`export` remains LT import visibility; `api abi` is contract membership plus ABI
+export. It has no convert/trap mode.
+
+```lt
+shop :: package {
+  export api abi Book :: struct {
+    title: Utf8
+    price: Decimal<2>
+  }
+
+  export api abi lookup :: (id: U64) -> Option<Book> { ... }
+
+  export api abi Store :: handle
+
+  export api abi label :: (b: Book) -> Utf8 { ... }
+}
+```
+
+ABI-safe types are nominal and opt-in:
+
+- Allowed: fixed-width integers (`I8`..`I128`, `U8`..`U128`), `Bool`,
+  `Decimal<S, W>`, `Ascii`/`Utf8`/`Utf16`/`Utf32`/`Bytes`, `JsonNumber`,
+  fixed arrays `T[N]`, thin function pointers `(A, ...) -> R`, `NumError`,
+  `Unit`/empty result, and handles declared `api abi`. `Option`, `Result`,
+  `struct`, and `enum` built from ABI-safe types are allowed.
+- Rejected in ABI positions: `List`/`Map`/`Dict`/`Set`, closures, generic
+  declarations, recursive by-value types, and any named user type not itself
+  declared `api abi` (explicit nominal closure). Procedure bodies stay
+  unrestricted.
+
+Layout v1 uses explicit tag plus payload for `Option`, `Result`, handles, and
+thin function pointers in fields and array elements; there is no NULL/pointer
+niche optimization, including for `Option<handle>` and
+`Option<(A, ...) -> R>`. A top-level `Option<T>`/`Result<T, E>` return lowers to
+`lt_status` plus out-parameter(s); nested values stay tagged structs.
+
+Procedures returning or emitting dynamically allocated data take a trailing
+`lt_ctx *ctx` parameter; scalar/POD procedures do not. The ABI path does not
+use the native TLS arena. The caller creates, resets, and frees the context via
+`lt_ctx_new`, `lt_ctx_reset`, and `lt_ctx_free` (draft runtime API). The
+boundary is always strict: no convert/trap, no panic/abort across FFI, and
+invalid inputs return negative status codes. Status `0` is
+`OK`/`Some`/`Ok`, status `1` is `None`/`Err`, and negative values are boundary
+errors.
+
+`api abi` compiles on all five targets. Only C emits separate
+`out/c/lt_abi.h`, `out/c/liblt_abi.a`, `out/c/liblt_abi.so`, and
+`out/c/lt_abi_layout.json` alongside the existing native `lt_api.h` output; the
+other targets emit it as ordinary native `api` and mark the manifest with
+ABI/layout metadata. ABI version 1 is exposed as `LT_ABI_VERSION 1u`,
+`uint32_t lt_abi_version(void)`, and shared soname major `1`; symbol names stay
+package-prefixed and unmangled (for example `shop_lookup`). See the
+[C ABI design note](../design/c-abi.md) and the [C backend](../backends/c.md).
+
 ## Structs
 
 ```lt
@@ -66,17 +129,20 @@ It is declared with `api`:
 export api Store :: handle
 ```
 
-- Syntax is `[export] api Name :: handle`. `api` is required: `Name :: handle`
-  without `api` is an ordinary binding, not a handle declaration. `handle` is
-  contextual, not a reserved keyword, and remains usable as an ordinary
-  identifier; only `api ... :: handle` declares a handle.
+- Syntax is `[export] api Name :: handle` (or `[export] api abi Name :: handle`
+  for an ABI-safe handle). `api` is required: `Name :: handle` without `api` is
+  an ordinary binding, not a handle declaration. `handle` is contextual, not a
+  reserved keyword, and remains usable as an ordinary identifier; only
+  `api ... :: handle` declares a handle.
 - A handle has no fields, no constructor, and no generics. The host creates,
   owns, and frees it; LT never allocates or frees it.
 - LT can store a handle in fields, payloads, arrays, `Option`, and `Result`,
   select, pass, and return it, and hand it to host callbacks (function
   pointers). LT cannot inspect, compare, order, or display it, and types
   containing a handle lose `Eq`/`Ord`/`Display`.
-- `Option<Store>` is the nullable form (`None` means no handle).
+- In the target-native `api` surface, `Option<Store>` is the nullable form
+  (`None` means no handle). The `api abi` layout v1 uses explicit tag plus
+  payload with no null-pointer niche.
 
 | Target | `Handle` | `Option<Handle>` |
 |---|---|---|

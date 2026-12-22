@@ -3,8 +3,9 @@
 The formal grammar is [`grammar.ebnf`](grammar.ebnf). It covers the lexical layer and the
 surface syntax of the current specification (v5.0 low-level types on the Jai-style
 declaration syntax): fixed-width integer and text type names, built-in `Decimal<S[,W]>`
-syntax, bitwise/shift operators and precedence, and `api(convert)`/`api(trap)` procedure
-modifiers.
+syntax, bitwise/shift operators and precedence, `api(convert)`/`api(trap)` procedure
+modifiers, and the `api abi` self-contained C ABI v1 refinement (`abi` is an active
+keyword; only `api abi` is accepted, never bare `export abi`).
 
 ```ebnf
 {{#include grammar.ebnf}}

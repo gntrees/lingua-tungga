@@ -55,6 +55,7 @@
   "from"
   "export"
   "api"
+  "abi"
   "struct"
   "enum"
   "return"

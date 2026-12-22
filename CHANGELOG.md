@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **Self-contained C ABI v1 (`api abi`).** New opt-in refinement
+  `[export] api abi Name :: ...` marks ABI-safe `struct`, `enum`, `handle`, and
+  procedures (`abi` is an active keyword; bare `export abi`,
+  `export api ffi_safe`, `api(convert) abi`, `api(trap) abi`, and `abi` on
+  bindings, tests, or imports are rejected). It adds nominal ABI-safe types,
+  explicit tag-plus-payload layout with no NULL/pointer niche optimization,
+  strict `lt_status` validation with trailing `lt_ctx *ctx` for dynamic
+  results, and global ABI version `1` (`LT_ABI_VERSION 1u`,
+  `uint32_t lt_abi_version(void)`, shared soname major `1`). All five targets
+  accept it; C emits `lt_abi.h`, `liblt_abi.a`/`liblt_abi.so`, and
+  `lt_abi_layout.json` alongside native `lt_api.h`, while other targets emit
+  ordinary native `api` and record ABI/layout metadata in the manifest. See
+  `docs/design/c-abi.md`, spec §6.7, and `docs/backends/c.md`.
+
 ### Changed
 
 - **Unguarded simple matches emit compact dispatch.** Generated code for matches

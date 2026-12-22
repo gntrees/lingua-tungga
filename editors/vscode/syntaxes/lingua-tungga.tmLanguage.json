@@ -184,7 +184,7 @@
     "keywords": {
       "patterns": [
         {
-          "match": "\\b(package|import|from|export|api|struct|enum|if|else|for|in|while|match|return|break|continue)\\b",
+          "match": "\\b(package|import|from|export|api|abi|struct|enum|if|else|for|in|while|match|return|break|continue)\\b",
           "name": "keyword.control.lingua-tungga"
         },
         {
