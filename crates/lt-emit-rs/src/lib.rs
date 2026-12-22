@@ -840,6 +840,36 @@ impl<'a> Emitter<'a> {
         )
     }
 
+    fn has_specialized_display_override(&self, module: &IrModule) -> bool {
+        module.functions.iter().any(|function| {
+            if function.name != "to_string" || !function.is_receiver || function.params.len() != 1 {
+                return false;
+            }
+            let Ty::Named(owner, _) = &function.params[0].ty else {
+                return false;
+            };
+            if owner.module != module.id {
+                return false;
+            }
+            let generics = module
+                .structs
+                .iter()
+                .find(|decl| decl.name == owner.name)
+                .map(|decl| decl.generics.as_slice())
+                .or_else(|| {
+                    module
+                        .enums
+                        .iter()
+                        .find(|decl| decl.name == owner.name)
+                        .map(|decl| decl.generics.as_slice())
+                });
+            matches!(generics, Some(generics) if !generics.is_empty())
+                && self
+                    .display_override_info(module, &owner.name, generics.unwrap_or(&[]))
+                    .is_none()
+        })
+    }
+
     /// A receiver `to_string` override that applies uniformly to the whole
     /// declaration, with a map from the override's generic parameters to the
     /// declaration's generic parameters.
@@ -1123,6 +1153,9 @@ impl<'a> Emitter<'a> {
         let name = ident(&package_name(module));
         out.push_str(&format!("pub mod {name} {{\n"));
         out.push_str("    use crate::lt::LtDisp as _;\n\n");
+        if self.has_specialized_display_override(module) {
+            out.push_str("    compile_error!(\"specialized generic to_string overrides are not supported for the Rust target\");\n\n");
+        }
         // Functions are emitted first so display overrides know the bounds
         // their generic signatures need; output order is unchanged below.
         let mut functions_out = String::new();

@@ -96,7 +96,7 @@ keywords :: package {
 }
 
 #[test]
-fn specialized_generic_display_override_is_rejected() {
+fn specialized_generic_display_override_is_rejected_by_rust_emission() {
     let src = r#"
 p :: package {
   E<T> :: enum {
@@ -105,12 +105,16 @@ p :: package {
   }
 
   export to_string :: (e: E<I64>) -> Utf8 { "one" }
+
+  export label :: (e: E<I64>) -> Utf8 { `${e}` }
 }
 "#;
-    let mut loader = MapLoader::new();
-    loader.add("p.lt", src);
-    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
-    assert!(!checked.is_ok(), "specialized override must be rejected");
+    let files = emit(&[("p.lt", src)], "p.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("compile_error!(\"specialized generic to_string overrides are not supported for the Rust target\")"),
+        "{generated}"
+    );
 }
 
 #[test]
