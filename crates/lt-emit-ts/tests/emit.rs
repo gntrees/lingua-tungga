@@ -1389,3 +1389,49 @@ shadow_match :: package {
         "{module}"
     );
 }
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let source = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", source)], "nested.lt");
+    let module = find(&files, "src/nested.ts");
+    assert!(module.contains("let matched = false;"), "{module}");
+    assert!(module.contains("if (!matched"), "{module}");
+    assert!(!module.contains("} else {"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let source = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", source)], "catch_all.lt");
+    let module = find(&files, "src/catch_all.ts");
+    assert_eq!(module.matches("matchValue.tag ===").count(), 1, "{module}");
+    assert!(!module.contains("else if"), "{module}");
+    assert!(!module.contains("return 3n;"), "{module}");
+}

@@ -383,6 +383,8 @@ fn generic_enum_constructors_declare_type_parameters() {
 
 #[test]
 fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
+    // The catch-all body reads `other` itself (not a payload), which keeps the
+    // assertion check meaningful now that compact arms skip unused bindings.
     let body = r#"
 a :: package {
 
@@ -1650,4 +1652,77 @@ shadow_match :: package {
         module.contains("{\n\t\tother := matchValue\n\t\treturn other\n\t}"),
         "{module}"
     );
+}
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let src = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", src)], "nested.lt", false);
+    let module = find(&files, "gen/nested/nested.go");
+    assert!(module.contains("matched := false"), "{module}");
+    assert!(module.contains("if !matched"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let src = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", src)], "catch_all.lt", false);
+    let module = find(&files, "gen/catch_all/catch_all.go");
+    assert_eq!(module.matches("matchValue.Tag ==").count(), 1, "{module}");
+    assert!(!module.contains("else if"), "{module}");
+    assert!(!module.contains("return int64(3)"), "{module}");
+}
+
+#[test]
+fn an_unused_match_binding_is_not_declared() {
+    // A compact arm only declares the payload bindings its body reads, so a
+    // catch-all arm that ignores the value emits no dead local.
+    let src = r#"
+unused_binding :: package {
+  export Color :: enum {
+    Red
+    Green
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+    }
+  }
+}
+"#;
+    let files = emit(&[("unused_binding.lt", src)], "unused_binding.lt", false);
+    let module = find(&files, "gen/unused_binding/unused_binding.go");
+    assert!(
+        module.contains("if matchValue.Tag == \"Red\" {"),
+        "{module}"
+    );
+    assert!(!module.contains("other := matchValue"), "{module}");
 }

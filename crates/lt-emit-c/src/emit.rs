@@ -1233,7 +1233,8 @@ impl<'a> Ctx<'a> {
                 let mut binds = Vec::new();
                 let mut conds = Vec::new();
                 self.pattern_bind(&arm.pattern, &scrut, &scrut_ty, &mut binds, &mut conds);
-                let irrefutable = conds.is_empty();
+                let irrefutable =
+                    matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
                 let final_branch = irrefutable || last;
                 if final_branch {
                     if opened_if {

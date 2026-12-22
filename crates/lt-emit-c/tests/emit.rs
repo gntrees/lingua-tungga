@@ -210,3 +210,51 @@ shadow_match :: package {
         "{generated}"
     );
 }
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let src = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", src)], "nested.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("bool matched = false;"), "{generated}");
+    assert!(generated.contains("if (!matched &&"), "{generated}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let src = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", src)], "catch_all.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert_eq!(
+        generated.matches("match_value.tag ==").count(),
+        1,
+        "{generated}"
+    );
+    assert!(!generated.contains("result = ((int64_t)3)"), "{generated}");
+}

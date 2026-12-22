@@ -788,3 +788,48 @@ compact :: package {
         "{usage}"
     );
 }
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let source = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", source)], "nested.lt", false);
+    let module = find(&files, "gen/nested.py");
+    assert!(module.contains("matched = False"), "{module}");
+    assert!(module.contains("if not matched"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let source = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", source)], "catch_all.lt", false);
+    let module = find(&files, "gen/catch_all.py");
+    assert_eq!(module.matches("match_value.tag ==").count(), 1, "{module}");
+    assert!(!module.contains("elif"), "{module}");
+    assert!(!module.contains("return 3\n"), "{module}");
+}
