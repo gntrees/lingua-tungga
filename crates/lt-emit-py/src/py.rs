@@ -2276,6 +2276,89 @@ impl<'a> Emitter<'a> {
             unreachable!("match_stmt expects a `match`")
         };
         let pad = indent(level);
+        if !arms.is_empty()
+            && arms
+                .iter()
+                .all(|arm| arm.guard.is_none() && arm.pattern.is_simple_arm())
+        {
+            let scrutinee_frag = self.expr(scrutinee, level);
+            let binding = self.temp("match");
+            let mut lines = scrutinee_frag.prelude;
+            lines.push(format!("{pad}{binding} = {}", scrutinee_frag.code));
+
+            let mut opened = false;
+            for (arm_index, arm) in arms.iter().enumerate() {
+                let last = arm_index + 1 == arms.len();
+                let irrefutable = matches!(
+                    &arm.pattern,
+                    IrPattern::Binding { .. } | IrPattern::Wildcard
+                );
+                let saved_vars = self.vars.clone();
+                for (name, ty) in pattern_bindings(&arm.pattern) {
+                    self.vars.insert(name, ty);
+                }
+                let mut scope = std::collections::HashMap::new();
+                for (name, _) in pattern_bindings(&arm.pattern) {
+                    scope.insert(name.clone(), self.declare(&name));
+                }
+
+                let use_else = irrefutable || last;
+                let body_level = if use_else && !opened {
+                    level
+                } else {
+                    level + 1
+                };
+
+                self.aliases.push(scope.clone());
+                let mut core = self.block_lines(&arm.body, body_level, tail);
+                self.aliases.pop();
+                if core.is_empty() {
+                    core.push(format!("{}pass", indent(body_level)));
+                }
+
+                let inner = match &arm.pattern {
+                    IrPattern::Variant { args, .. } => {
+                        let mut inner = core;
+                        for index in (0..args.len()).rev() {
+                            inner = self.pattern_block(
+                                &args[index],
+                                &format!("{binding}.values[{index}]"),
+                                body_level,
+                                &scope,
+                                inner,
+                            );
+                        }
+                        inner
+                    }
+                    other => self.pattern_block(other, &binding, body_level, &scope, core),
+                };
+
+                if use_else {
+                    if opened {
+                        lines.push(format!("{pad}else:"));
+                    }
+                    lines.extend(inner);
+                } else {
+                    let IrPattern::Variant { variant, .. } = &arm.pattern else {
+                        unreachable!("non-irrefutable simple arm must be a variant")
+                    };
+                    let keyword = if opened { "elif" } else { "if" };
+                    lines.push(format!(
+                        "{pad}{keyword} {binding}.tag == {}:",
+                        quote(variant)
+                    ));
+                    lines.extend(inner);
+                    opened = true;
+                }
+
+                self.vars = saved_vars;
+                if irrefutable {
+                    break;
+                }
+            }
+            return lines;
+        }
+
         let scrutinee_frag = self.expr(scrutinee, level);
         let binding = self.temp("match");
         let done = self.temp("matched");

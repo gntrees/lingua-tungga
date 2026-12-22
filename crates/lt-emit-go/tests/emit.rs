@@ -128,9 +128,12 @@ fn emits_a_go_package() {
         "{module}"
     );
     assert!(
-        module.contains("if !matched") && module.contains(".Tag == \"Admin\" {"),
+        module.contains("if matchValue.Tag == \"Admin\" {")
+            && module.contains("} else if matchValue.Tag == \"Member\" {")
+            && module.contains("} else {"),
         "{module}"
     );
+    assert!(!module.contains("matched"), "{module}");
 }
 
 #[test]
@@ -204,6 +207,51 @@ run :: () -> Result<I64, Utf8> {
     let main = find(&files, "gen/main/main.go");
     assert!(main.contains("if tryValue.Tag == \"none\" {"), "{main}");
     assert!(main.contains(".Tag == \"err\" {"), "{main}");
+}
+
+#[test]
+fn unguarded_simple_match_emits_an_if_else_chain() {
+    let src = r#"
+main :: package {
+
+pick :: (value: Option<I64>) -> I64 {
+  match value {
+    Some(n) => n
+    None => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt", false);
+    let main = find(&files, "gen/main/main.go");
+    assert!(main.contains("if matchValue.Tag == \"some\" {"), "{main}");
+    assert!(main.contains("} else {"), "{main}");
+    assert!(main.contains("n := matchValue.Values[0].(int64)"), "{main}");
+    assert!(main.contains("return n"), "{main}");
+    assert!(!main.contains("matched"), "{main}");
+    assert!(!main.contains("unreachable"), "{main}");
+}
+
+#[test]
+fn a_guarded_simple_match_keeps_the_matched_flag() {
+    let src = r#"
+main :: package {
+
+clamp :: (value: Option<I64>) -> I64 {
+  match value {
+    Some(n) if n > 0 => n
+    Some(_) => 0
+    None => -1
+  }
+}
+
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt", false);
+    let main = find(&files, "gen/main/main.go");
+    assert!(main.contains("matched := false"), "{main}");
+    assert!(main.contains("if !matched"), "{main}");
 }
 
 #[test]
@@ -335,6 +383,8 @@ fn generic_enum_constructors_declare_type_parameters() {
 
 #[test]
 fn a_named_catch_all_arm_does_not_assert_the_scrutinee_type() {
+    // The catch-all body reads `other` itself (not a payload), which keeps the
+    // assertion check meaningful now that compact arms skip unused bindings.
     let body = r#"
 a :: package {
 
@@ -343,10 +393,10 @@ export Color :: enum {
   Green
 }
 
-export pick :: (c: Color) -> I64 {
+export pick :: (c: Color) -> Color {
   match c {
-    Red => 1
-    other => 2
+    Red => c
+    other => other
   }
 }
 
@@ -1580,4 +1630,172 @@ api_names :: package {
     );
     assert!(module.contains("matchValue_2 := o"), "{module}");
     assert!(module.contains("matchValue(n)"), "{module}");
+}
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let src = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt", false);
+    let module = find(&files, "gen/shadow_match/shadow_match.go");
+    assert!(module.contains("other := lt.Some("), "{module}");
+    assert!(module.contains("matchValue := c"), "{module}");
+    assert!(
+        module.contains("{\n\t\tother := matchValue\n\t\treturn other\n\t}"),
+        "{module}"
+    );
+}
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let src = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", src)], "nested.lt", false);
+    let module = find(&files, "gen/nested/nested.go");
+    assert!(module.contains("matched := false"), "{module}");
+    assert!(module.contains("if !matched"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let src = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", src)], "catch_all.lt", false);
+    let module = find(&files, "gen/catch_all/catch_all.go");
+    assert_eq!(module.matches("matchValue.Tag ==").count(), 1, "{module}");
+    assert!(!module.contains("else if"), "{module}");
+    assert!(!module.contains("return int64(3)"), "{module}");
+}
+
+#[test]
+fn an_unused_match_binding_is_not_declared() {
+    // A compact arm only declares the payload bindings its body reads, so a
+    // catch-all arm that ignores the value emits no dead local.
+    let src = r#"
+unused_binding :: package {
+  export Color :: enum {
+    Red
+    Green
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+    }
+  }
+}
+"#;
+    let files = emit(&[("unused_binding.lt", src)], "unused_binding.lt", false);
+    let module = find(&files, "gen/unused_binding/unused_binding.go");
+    assert!(
+        module.contains("if matchValue.Tag == \"Red\" {"),
+        "{module}"
+    );
+    assert!(!module.contains("other := matchValue"), "{module}");
+}
+
+#[test]
+fn a_compact_arm_renders_payloads_like_the_fallback_path() {
+    // Both paths must hand the same value to the display runtime: the compact
+    // arm knows the payload type, but the fallback path renders the body first,
+    // so registering the type only in the compact path would turn `Bytes(...)`
+    // into `List(...)` for a `List<U8>` payload.
+    let src = r#"
+payload_display :: package {
+  export Data :: enum {
+    Raw(List<U8>)
+    Empty
+  }
+
+  export compact_text :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(bytes) => `raw ${bytes}`
+      Data.Empty => "empty"
+    }
+  }
+
+  export fallback_text :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(bytes) if true => `raw ${bytes}`
+      Data.Raw(_) => "other"
+      Data.Empty => "empty"
+    }
+  }
+
+  export compact_catch_all :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(_) => "raw"
+      other => `other ${other}`
+    }
+  }
+
+  export fallback_catch_all :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(_) if true => "raw"
+      other => `other ${other}`
+    }
+  }
+}
+"#;
+    let files = emit(&[("payload_display.lt", src)], "payload_display.lt", false);
+    let module = find(&files, "gen/payload_display/payload_display.go");
+    assert_eq!(module.matches("lt.Disp(bytes)").count(), 2, "{module}");
+    assert!(!module.contains("DispDesc(lt.Copy(bytes)"), "{module}");
+    assert!(
+        module.contains("func Lt_PayloadDisplayCompactText"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_PayloadDisplayFallbackText"),
+        "{module}"
+    );
+    // A catch-all arm binds the whole enum. The fallback path remembers that
+    // type before rendering its body, so the compact arm must match it.
+    assert_eq!(
+        module.matches("lt.DispDesc(lt.Copy(other)").count(),
+        2,
+        "{module}"
+    );
+    assert!(!module.contains("lt.Disp(other)"), "{module}");
+    assert!(
+        module.contains("func Lt_PayloadDisplayCompactCatchAll"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_PayloadDisplayFallbackCatchAll"),
+        "{module}"
+    );
 }

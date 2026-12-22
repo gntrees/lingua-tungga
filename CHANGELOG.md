@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- **Unguarded simple matches emit compact dispatch.** Generated code for matches
+  without guards whose arms only bind/wildcard or match top-level variant tags
+  now uses one `if`/`else` chain (and a native `match` with inline arms for Rust)
+  instead of a `matched` flag, per-arm assignments, and an unreachable fallback.
+  Guarded and nested-pattern matches keep the existing fallback behavior.
+
 ### Fixed
 
 - **Release script bumps install doc version.** `scripts/release.sh` phase one now

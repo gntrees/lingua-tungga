@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use lt_emit_rs::{emit_package, EmittedFile};
+use lt_emit_rs::{emit_package, emit_usage, EmittedFile};
 use lt_hir::{check_entries, MapLoader};
 use lt_ir::lower_program;
 
@@ -20,6 +20,24 @@ fn emit(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
     let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
     assert!(diagnostics.is_empty(), "{diagnostics:#?}");
     emit_package(&ir)
+}
+
+fn usage_files(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    emit_usage(&ir)
 }
 
 fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
@@ -225,4 +243,33 @@ captured_local :: package {
         "{generated}"
     );
     assert!(!generated.contains("Rc<RefCell<i64>>"), "{generated}");
+}
+
+#[test]
+fn usage_matches_are_compact() {
+    let src = r#"
+compact :: package {
+  export api pick :: (o: Option<I64>) -> Result<I64, NumError> {
+    Ok(match o {
+      Some(value) => value
+      None => 0
+    })
+  }
+
+  checks :: test {
+    expect.eq(pick(Some(3)), 3)
+  }
+}
+"#;
+    let files = usage_files(&[("compact.lt", src)], "compact.lt");
+    let usage = find(&files, "examples/compact.rs");
+    assert!(!usage.contains("let _ = match"), "{usage}");
+    assert!(
+        usage.contains("Ok(ok_value) => println!(\"{}\", ok_value.to_string()),"),
+        "{usage}"
+    );
+    assert!(
+        usage.contains("Err(err_value) => println!(\"{}\", false.to_string()),"),
+        "{usage}"
+    );
 }

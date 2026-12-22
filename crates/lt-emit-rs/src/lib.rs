@@ -2236,7 +2236,7 @@ impl<'a> Emitter<'a> {
                 let code = self.expr(expr);
                 if last && !matches!(self.expr_ty(expr), Ty::Unit) && !is_void_expr(expr) {
                     format!("        return {code};\n")
-                } else if is_void_expr(expr) {
+                } else if is_void_expr(expr) || matches!(self.expr_ty(expr), Ty::Unit) {
                     format!("        {code};\n")
                 } else {
                     format!("        let _ = {code};\n")
@@ -2655,8 +2655,20 @@ impl<'a> Emitter<'a> {
                         .as_ref()
                         .map(|guard| format!(" if {}", self.expr(guard)))
                         .unwrap_or_default();
-                    let body = self.block_expr(&arm.body);
-                    out.push_str(&format!("            {pattern}{guard} => {body},\n"));
+                    let inline = match arm.body.stmts.as_slice() {
+                        [IrStmt::Expr(expr)]
+                            if is_void_expr(expr) || matches!(self.expr_ty(expr), Ty::Unit) =>
+                        {
+                            Some(self.expr(expr))
+                        }
+                        _ => None,
+                    };
+                    if let Some(body) = inline {
+                        out.push_str(&format!("            {pattern}{guard} => {body},\n"));
+                    } else {
+                        let body = self.block_expr(&arm.body);
+                        out.push_str(&format!("            {pattern}{guard} => {body},\n"));
+                    }
                 }
                 out.push_str("        }");
                 out

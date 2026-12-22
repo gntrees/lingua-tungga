@@ -50,17 +50,11 @@ export class _lt_user_User {
 
 export function _lt_user_label(u: _lt_user_User): string {
   const matchValue = u.role;
-  let matched = false;
-  if (!matched && matchValue.tag === "Admin") {
-      return "admin";
-  }
-  if (!matched && matchValue.tag === "Member") {
+  if (matchValue.tag === "Admin") {
+    return "admin";
+  } else {
     const level: bigint = matchValue.values[0];
-      return "member-" + String(level);
+    return "member-" + String(level);
   }
-  if (!matched) {
-    lt.unreachable();
-  }
-  lt.unreachable();
 }
 

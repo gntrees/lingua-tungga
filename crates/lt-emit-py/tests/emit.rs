@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use lt_emit_py::{emit_package, emit_package_with_tests, EmittedFile};
+use lt_emit_py::{emit_package, emit_package_with_tests, emit_usage, EmittedFile};
 use lt_hir::{check_entries, MapLoader};
 use lt_ir::lower_program;
 
@@ -40,6 +40,24 @@ fn emit(files: &[(&str, &str)], entry: &str, with_tests: bool) -> Vec<EmittedFil
     } else {
         emit_package(&ir)
     }
+}
+
+fn emit_usage_files(files: &[(&str, &str)], entry: &str) -> Vec<EmittedFile> {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    emit_usage(&ir)
 }
 
 fn find<'a>(files: &'a [EmittedFile], path: &str) -> &'a str {
@@ -117,7 +135,18 @@ fn emits_a_python_package() {
         "{module}"
     );
     assert!(module.contains("def to_display(self) -> str:"));
-    assert!(module.contains("if not matched and match_value.tag == \"Member\":"));
+    assert!(module.contains("if match_value.tag == \"Admin\":"));
+    assert!(module.contains("elif match_value.tag == \"Member\":"));
+    assert!(module.contains("    else:\n        return \"guest\""));
+    assert!(!module.contains("matched"));
+    let label = module
+        .split("def _lt_user_label")
+        .nth(1)
+        .expect("label function");
+    assert!(
+        !label.contains("AssertionError(\"unreachable\")"),
+        "{label}"
+    );
 }
 
 #[test]
@@ -337,7 +366,7 @@ export run :: (x: I64, e: E) -> List<I64> {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a.py");
     assert!(
-        module.contains("def closure(x: int) -> int:\n            return x\n"),
+        module.contains("def closure(x: int) -> int:\n        return x\n"),
         "the lambda body must read its own parameter: {module}"
     );
     assert!(
@@ -541,9 +570,66 @@ export run :: (e: E) -> I64 {
         "the source local keeps the bare name: {module}"
     );
     assert!(
-        module.contains("match_value_2 = e")
-            && module.contains("if not matched and match_value_2.tag"),
+        module.contains("match_value_2 = e") && module.contains("if match_value_2.tag == \"A\":"),
         "the generated match temp must step past the source local: {module}"
+    );
+}
+
+#[test]
+fn simple_result_match_compacts_to_if_else() {
+    let src = r#"
+a :: package {
+
+export value :: () -> Result<I64, Utf8> { Ok(4) }
+
+export use_it :: () -> I64 {
+  match value() {
+    Ok(ok) => ok
+    Err(err) => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    let body = module
+        .split("def _lt_a_use_it()")
+        .nth(1)
+        .expect("use_it function");
+    assert!(
+        body.contains("    match_value = _lt_a_value()\n    if match_value.tag == \"ok\":\n        ok: int = match_value.values[0]\n        return ok\n    else:\n        err: str = match_value.values[0]\n        return 0\n"),
+        "{body}"
+    );
+    assert!(!body.contains("matched"), "{body}");
+    assert!(!body.contains("unreachable"), "{body}");
+}
+
+#[test]
+fn guarded_match_keeps_the_matched_flag() {
+    let src = r#"
+a :: package {
+
+export pick :: (o: Option<I64>) -> I64 {
+  match o {
+    Some(n) if n > 0 => n
+    _ => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(module.contains("    matched = False\n"), "{module}");
+    assert!(
+        module.contains("if not matched and match_value.tag == \"some\":"),
+        "{module}"
+    );
+    assert!(module.contains("matched = True"), "{module}");
+    assert!(
+        !module.contains("if match_value.tag == \"some\":"),
+        "{module}"
     );
 }
 
@@ -669,4 +755,81 @@ lambda_param :: package {
         "{module}"
     );
     assert!(module.contains("match_value_2 = match_value"), "{module}");
+}
+
+#[test]
+fn usage_result_match_is_compact() {
+    let src = r#"
+compact :: package {
+  export api pick :: (o: Option<I64>) -> Result<I64, NumError> {
+    Ok(match o {
+      Some(value) => value
+      None => 0
+    })
+  }
+
+  checks :: test {
+    expect.eq(pick(Some(3)), 3)
+  }
+}
+"#;
+    let files = emit_usage_files(&[("compact.lt", src)], "compact.lt");
+    let usage = find(&files, "usage/compact.py");
+    assert!(!usage.contains("matched"), "{usage}");
+    assert!(!usage.contains("unreachable"), "{usage}");
+    assert!(usage.contains("if match_value.tag == \"ok\":"), "{usage}");
+    assert!(
+        usage.contains("ok_value: int = match_value.values[0]"),
+        "{usage}"
+    );
+    assert!(usage.contains("else:"), "{usage}");
+    assert!(
+        usage.contains("err_value: _lt.NumError = match_value.values[0]"),
+        "{usage}"
+    );
+}
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let source = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", source)], "nested.lt", false);
+    let module = find(&files, "gen/nested.py");
+    assert!(module.contains("matched = False"), "{module}");
+    assert!(module.contains("if not matched"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let source = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", source)], "catch_all.lt", false);
+    let module = find(&files, "gen/catch_all.py");
+    assert_eq!(module.matches("match_value.tag ==").count(), 1, "{module}");
+    assert!(!module.contains("elif"), "{module}");
+    assert!(!module.contains("return 3\n"), "{module}");
 }

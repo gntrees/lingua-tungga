@@ -2241,6 +2241,89 @@ impl<'a> Emitter<'a> {
         let pad = indent(level);
         let scrutinee_frag = self.expr(scrutinee, level);
         let binding = self.temp("match");
+        let simple = !arms.is_empty()
+            && arms
+                .iter()
+                .all(|arm| arm.guard.is_none() && arm.pattern.is_simple_arm());
+        if simple {
+            let mut lines = scrutinee_frag.prelude;
+            lines.push(format!("{pad}const {binding} = {};", scrutinee_frag.code));
+            let mut opened = false;
+            for (index, arm) in arms.iter().enumerate() {
+                let last = index + 1 == arms.len();
+                let irrefutable =
+                    matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
+                let with_test = matches!(arm.pattern, IrPattern::Variant { .. }) && !last;
+                let direct = !with_test && !opened;
+                let body_level;
+                if with_test {
+                    let IrPattern::Variant { variant, .. } = &arm.pattern else {
+                        unreachable!("only a variant arm carries a tag test")
+                    };
+                    let test = format!("{binding}.tag === {}", quote(variant));
+                    if opened {
+                        lines.push(format!("{pad}}} else if ({test}) {{"));
+                    } else {
+                        lines.push(format!("{pad}if ({test}) {{"));
+                        opened = true;
+                    }
+                    body_level = level + 1;
+                } else if opened {
+                    lines.push(format!("{pad}}} else {{"));
+                    body_level = level + 1;
+                } else {
+                    lines.push(format!("{pad}{{"));
+                    body_level = level + 1;
+                }
+                self.push_scope();
+                let saved_vars = self.vars.clone();
+                self.declare_pattern(&arm.pattern);
+                let pattern_names = self
+                    .scopes
+                    .last()
+                    .expect("a pattern needs an enclosing scope")
+                    .clone();
+                let mut inner = self.block_lines(&arm.body, body_level, tail);
+                match &arm.pattern {
+                    IrPattern::Variant { args, .. } => {
+                        for arg_index in (0..args.len()).rev() {
+                            inner = self.pattern_block(
+                                &args[arg_index],
+                                &format!("{binding}.values[{arg_index}]"),
+                                body_level,
+                                &pattern_names,
+                                inner,
+                            );
+                        }
+                    }
+                    IrPattern::Binding { .. } | IrPattern::Wildcard => {
+                        inner = self.pattern_block(
+                            &arm.pattern,
+                            &binding,
+                            body_level,
+                            &pattern_names,
+                            inner,
+                        );
+                    }
+                    IrPattern::Struct { .. } => {
+                        unreachable!("a simple match arm cannot be a struct")
+                    }
+                }
+                lines.extend(inner);
+                if direct {
+                    lines.push(format!("{pad}}}"));
+                }
+                self.vars = saved_vars;
+                self.pop_scope();
+                if irrefutable && !last {
+                    break;
+                }
+            }
+            if opened {
+                lines.push(format!("{pad}}}"));
+            }
+            return lines;
+        }
         let done = self.temp("matched");
         let mut lines = scrutinee_frag.prelude;
         lines.push(format!("{pad}const {binding} = {};", scrutinee_frag.code));

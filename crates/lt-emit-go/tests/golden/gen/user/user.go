@@ -56,16 +56,10 @@ func (self Lt_UserUser) String() string {
 
 func Lt_UserLabel(u Lt_UserUser) lt.Utf8 {
 	matchValue := u.Role
-	matched := false
-	if !matched && matchValue.Tag == "Admin" {
+	if matchValue.Tag == "Admin" {
 		return lt.Utf8("admin")
-	}
-	if !matched && matchValue.Tag == "Member" {
+	} else {
 		level := matchValue.Values[0].(int64)
 		return lt.Utf8("member-" + lt.Disp(level))
 	}
-	if !matched {
-		panic("unreachable")
-	}
-	panic("unreachable")
 }

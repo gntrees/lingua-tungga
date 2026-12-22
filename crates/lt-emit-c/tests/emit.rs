@@ -106,3 +106,155 @@ keywords :: package {
     assert!(generated.contains(".static_ ="), "{generated}");
     assert!(generated.contains(".self ="), "{generated}");
 }
+
+#[test]
+fn unguarded_simple_option_match_uses_compact_branch_chain() {
+    let src = r#"
+compact_option :: package {
+  export unwrap_or_zero :: (v: Option<I64>) -> I64 {
+    match v {
+      Some(n) => n
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("compact_option.lt", src)], "compact_option.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(
+        generated.contains("if (match_value.tag == 1) {"),
+        "{generated}"
+    );
+    assert!(generated.contains("} else {"), "{generated}");
+    assert!(
+        generated.contains("int64_t l_n = match_value.value;"),
+        "{generated}"
+    );
+    assert!(generated.contains("result = l_n;"), "{generated}");
+    assert!(!generated.contains("bool matched"), "{generated}");
+    assert!(!generated.contains("matched = true"), "{generated}");
+}
+
+#[test]
+fn unguarded_simple_result_match_uses_compact_branch_chain() {
+    let src = r#"
+compact_result :: package {
+  export ok_or_zero :: (v: Result<I64, Utf8>) -> I64 {
+    match v {
+      Ok(n) => n
+      Err(_) => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("compact_result.lt", src)], "compact_result.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(
+        generated.contains("if (match_value.tag == 0) {"),
+        "{generated}"
+    );
+    assert!(generated.contains("} else {"), "{generated}");
+    assert!(
+        generated.contains("int64_t l_n = match_value.ok;"),
+        "{generated}"
+    );
+    assert!(generated.contains("result = l_n;"), "{generated}");
+    assert!(!generated.contains("bool matched"), "{generated}");
+    assert!(!generated.contains("matched = true"), "{generated}");
+}
+
+#[test]
+fn guarded_match_keeps_matched_flag_path() {
+    let src = r#"
+guarded_match :: package {
+  export positive_or_zero :: (v: Option<I64>) -> I64 {
+    match v {
+      Some(n) if n > 0 => n
+      Some(_) => 0
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("guarded_match.lt", src)], "guarded_match.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("bool matched = false;"), "{generated}");
+    assert!(
+        generated.contains("if (!matched && (match_value.tag == 1))"),
+        "{generated}"
+    );
+    assert!(generated.contains("matched = true;"), "{generated}");
+}
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let src = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("l_other ="), "{generated}");
+    assert!(
+        generated.contains("Lt_o_i64 match_value = l_c;"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("{\n    Lt_o_i64 l_other = match_value;"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let src = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", src)], "nested.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("bool matched = false;"), "{generated}");
+    assert!(generated.contains("if (!matched &&"), "{generated}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let src = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", src)], "catch_all.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert_eq!(
+        generated.matches("match_value.tag ==").count(),
+        1,
+        "{generated}"
+    );
+    assert!(!generated.contains("result = ((int64_t)3)"), "{generated}");
+}

@@ -150,7 +150,11 @@ fn emits_a_typed_package() {
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
-    assert!(user.contains("if (!matched"));
+    assert!(
+        user.contains("if (matchValue.tag === \"Admin\") {"),
+        "{user}"
+    );
+    assert!(!user.contains("let matched"), "{user}");
     assert!(user.contains(".tag === \"Admin\""));
     assert!(user.contains("import * as lt from \"../_lingua_rt/index\";"));
 }
@@ -205,15 +209,77 @@ fn option_and_result_use_runtime_tags() {
         validator.contains("return lt.Err(\"age must be >= 0\");"),
         "{validator}"
     );
-    assert!(validator.contains(".tag === \"ok\""), "{validator}");
-    assert!(validator.contains(".tag === \"err\""), "{validator}");
+    assert!(
+        validator.contains("if (matchValue.tag === \"ok\") {"),
+        "{validator}"
+    );
+    assert!(validator.contains("} else {"), "{validator}");
+    assert!(!validator.contains(".tag === \"err\""), "{validator}");
+    assert!(
+        validator.contains("const valid: m1._lt_user_User = matchValue.values[0];"),
+        "{validator}"
+    );
     assert!(
         validator.contains("return m1._lt_user_greet(valid);"),
         "{validator}"
     );
     assert!(validator.contains("lt.listMap(lt.listCopy(users"));
     assert!(validator.contains("=> _lt_validator_check(u))"));
-    assert!(validator.contains("lt.unreachable()"), "{validator}");
+    assert!(!validator.contains("let matched"), "{validator}");
+    assert!(!validator.contains("lt.unreachable()"), "{validator}");
+}
+
+#[test]
+fn unguarded_simple_result_match_emits_compact_if_else() {
+    let source = r#"
+compact :: package {
+  export unwrap_or :: (r: Result<I64, NumError>) -> I64 {
+    match r {
+      Ok(value) => value
+      Err(_) => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("compact.lt", source)], "compact.lt");
+    let module = find(&files, "src/compact.ts");
+    assert!(module.contains("const matchValue = r;"), "{module}");
+    assert!(
+        module.contains("if (matchValue.tag === \"ok\") {"),
+        "{module}"
+    );
+    assert!(
+        module.contains("const value: bigint = matchValue.values[0];"),
+        "{module}"
+    );
+    assert!(module.contains("} else {"), "{module}");
+    assert!(!module.contains("let matched"), "{module}");
+    assert!(!module.contains("matched = true"), "{module}");
+    assert!(!module.contains("lt.unreachable()"), "{module}");
+}
+
+#[test]
+fn guarded_match_keeps_the_matched_flag_path() {
+    let source = r#"
+guarded :: package {
+  export classify :: (o: Option<I64>) -> I64 {
+    match o {
+      Some(n) if n > 0 => n
+      Some(_) => 0
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("guarded.lt", source)], "guarded.lt");
+    let module = find(&files, "src/guarded.ts");
+    assert!(module.contains("let matched = false;"), "{module}");
+    assert!(
+        module.contains("if (!matched && matchValue.tag === \"some\") {"),
+        "{module}"
+    );
+    assert!(module.contains("if (!matched) {"), "{module}");
+    assert!(module.contains("lt.unreachable();"), "{module}");
 }
 
 #[test]
@@ -591,7 +657,12 @@ globals :: package {
     let files = emit(&[("globals.lt", source)], "globals.lt");
     let module = find(&files, "src/globals.ts");
     assert!(module.contains("lt.intOf("), "{module}");
-    assert!(module.contains("lt.unreachable()"), "{module}");
+    assert!(
+        module.contains("if (matchValue.tag === \"some\") {"),
+        "{module}"
+    );
+    assert!(!module.contains("let matched"), "{module}");
+    assert!(!module.contains("lt.unreachable()"), "{module}");
     assert!(!module.contains("BigInt(xs.length)"), "{module}");
     assert!(!module.contains("new Error("), "{module}");
 }
@@ -1296,4 +1367,71 @@ preludes :: package {
         "{module}"
     );
     assert!(module.contains("let ifValue_2!: bigint;"), "{module}");
+}
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let source = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", source)], "shadow_match.lt");
+    let module = find(&files, "src/shadow_match.ts");
+    assert!(module.contains("let other: lt.Opt<bigint>"), "{module}");
+    assert!(
+        module.contains("{\n    const other: lt.Opt<bigint> = matchValue;"),
+        "{module}"
+    );
+}
+
+#[test]
+fn nested_patterns_keep_the_matched_flag() {
+    let source = r#"
+nested :: package {
+  export unwrap :: (x: Option<Option<I64>>) -> I64 {
+    match x {
+      Some(Some(n)) => n
+      Some(None) => 1
+      None => -1
+    }
+  }
+}
+"#;
+    let files = emit(&[("nested.lt", source)], "nested.lt");
+    let module = find(&files, "src/nested.ts");
+    assert!(module.contains("let matched = false;"), "{module}");
+    assert!(module.contains("if (!matched"), "{module}");
+    assert!(!module.contains("} else {"), "{module}");
+}
+
+#[test]
+fn an_irrefutable_arm_drops_later_arms() {
+    let source = r#"
+catch_all :: package {
+  export Color :: enum {
+    Red
+    Green
+    Blue
+  }
+
+  export pick :: (c: Color) -> I64 {
+    match c {
+      Color.Red => 1
+      other => 2
+      Color.Blue => 3
+    }
+  }
+}
+"#;
+    let files = emit(&[("catch_all.lt", source)], "catch_all.lt");
+    let module = find(&files, "src/catch_all.ts");
+    assert_eq!(module.matches("matchValue.tag ===").count(), 1, "{module}");
+    assert!(!module.contains("else if"), "{module}");
+    assert!(!module.contains("return 3n;"), "{module}");
 }

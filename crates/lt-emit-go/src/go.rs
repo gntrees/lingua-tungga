@@ -2489,6 +2489,92 @@ impl<'a> Emitter<'a> {
         else {
             unreachable!("match_stmt expects `match`")
         };
+        if !arms.is_empty()
+            && arms
+                .iter()
+                .all(|arm| arm.guard.is_none() && arm.pattern.is_simple_arm())
+        {
+            let pad = indent(level);
+            let scrutinee_frag = self.expr(scrutinee, level);
+            let binding = self.temp("match");
+            let mut lines = scrutinee_frag.prelude;
+            lines.push(format!("{pad}{binding} := {}", scrutinee_frag.code));
+            let mut opened = false;
+            for (index, arm) in arms.iter().enumerate() {
+                let last = index + 1 == arms.len();
+                let irrefutable =
+                    matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
+                let bare = irrefutable || last;
+                self.push_scope();
+                let scope = ArmScope {
+                    body: &arm.body,
+                    guard: arm.guard.as_ref(),
+                };
+                let body_level;
+                if bare {
+                    if opened {
+                        lines.push(format!("{pad}}} else {{"));
+                    } else {
+                        lines.push(format!("{pad}{{"));
+                    }
+                    body_level = level + 1;
+                } else {
+                    let IrPattern::Variant { variant, .. } = &arm.pattern else {
+                        unreachable!("simple match arm must be a variant")
+                    };
+                    let condition = format!("{binding}.Tag == {}", quote(variant));
+                    if opened {
+                        lines.push(format!("{pad}}} else if {condition} {{"));
+                    } else {
+                        lines.push(format!("{pad}if {condition} {{"));
+                    }
+                    opened = true;
+                    body_level = level + 1;
+                }
+                let body_pad = indent(body_level);
+                match &arm.pattern {
+                    IrPattern::Variant { args, .. } => {
+                        for (arg_index, arg) in args.iter().enumerate() {
+                            if let IrPattern::Binding { name, ty } = arg {
+                                if scope.uses(name) {
+                                    // The payload type is deliberately not
+                                    // remembered here: the fallback path renders
+                                    // the body before it knows payload types, and
+                                    // both paths must produce identical values.
+                                    let local = self.declare(name);
+                                    let value = format!("{binding}.Values[{arg_index}]");
+                                    let cast = self.cast(ty, &value);
+                                    lines.push(format!("{body_pad}{local} := {cast}"));
+                                }
+                            }
+                        }
+                    }
+                    IrPattern::Binding { name, ty } => {
+                        if scope.uses(name) {
+                            // The fallback path remembers this binding's type
+                            // before it renders the body, so the compact path
+                            // must do the same: a catch-all over an enum with a
+                            // `List<U8>` payload renders through the typed
+                            // display in both paths.
+                            let local = self.declare(name);
+                            self.remember_ty(name, ty);
+                            lines.push(format!("{body_pad}{local} := {binding}"));
+                        }
+                    }
+                    IrPattern::Wildcard => {}
+                    IrPattern::Struct { .. } => {
+                        unreachable!("simple match arm cannot be a struct")
+                    }
+                }
+                lines.extend(self.block_lines(&arm.body, body_level, tail));
+                self.pop_scope();
+                if bare {
+                    lines.push(format!("{pad}}}"));
+                    break;
+                }
+            }
+            return lines;
+        }
         let pad = indent(level);
         let scrutinee_frag = self.expr(scrutinee, level);
         let binding = self.temp("match");
