@@ -183,10 +183,7 @@ function caseTreeData(chapters: TutorialChapter[]): TreeItemData[] {
   }));
 }
 
-function CaseItems(props: {
-  chapters: TutorialChapter[];
-  visited: Set<string>;
-}) {
+function CaseItems(props: { chapters: TutorialChapter[] }) {
   return (
     <For each={props.chapters}>
       {(chapter) => (
@@ -213,26 +210,7 @@ function CaseItems(props: {
                     <span class="w-5 shrink-0 font-mono text-[10px] text-muted-foreground">
                       {String(lesson.number).padStart(2, "0")}
                     </span>
-                    <span
-                      class={cn(
-                        "truncate",
-                        props.visited.has(lesson.item.id) && "text-muted-foreground",
-                      )}
-                    >
-                      {lesson.item.title}
-                    </span>
-                    <Show when={props.visited.has(lesson.item.id)}>
-                      <svg
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="2.5"
-                        aria-label="visited"
-                        class="ms-auto size-3 shrink-0 text-emerald-500"
-                      >
-                        <path d="m5 13 4 4L19 7" />
-                      </svg>
-                    </Show>
+                    <span class="truncate">{lesson.item.title}</span>
                   </TreeItemLabel>
                 </TreeItem>
               )}
@@ -247,7 +225,6 @@ function CaseItems(props: {
 function CaseTree(props: {
   chapters: TutorialChapter[];
   active: string;
-  visited: Set<string>;
   onPick: (id: string) => void;
 }) {
   const data = createMemo(() => caseTreeData(props.chapters));
@@ -268,7 +245,7 @@ function CaseTree(props: {
       onExpandedChange={(next) => setExpanded(next)}
       class="w-full min-w-0 px-1 py-1"
     >
-      <CaseItems chapters={props.chapters} visited={props.visited} />
+      <CaseItems chapters={props.chapters} />
     </Tree>
   );
 }
@@ -323,21 +300,6 @@ function readInitial(): { files: Record<string, string>; entry: string; target: 
   return null;
 }
 
-function readVisited(): string[] {
-  try {
-    const raw = localStorage.getItem("lt-playground-visited-v1");
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        return parsed.filter((value): value is string => typeof value === "string");
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  return [];
-}
-
 function statusOf(item: CorpusCase | undefined, which: string) {
   if (!item) return "";
   if (item.kind === "diagnostic") return item.status.diag ?? "diagnostic";
@@ -365,7 +327,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
   const [lastGood, setLastGood] = createSignal<CompileResponse | null>(null);
   const [status, setStatus] = createSignal("loading compiler…");
   const [outputPath, setOutputPath] = createSignal<Record<string, string>>({});
-  const [visited, setVisited] = createSignal<Set<string>>(new Set(readVisited()));
   let host: HTMLDivElement | undefined;
   let outputHost: HTMLDivElement | undefined;
   let searchHost: HTMLInputElement | undefined;
@@ -416,14 +377,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
     chapters().reduce((sum, chapter) => sum + chapter.lessons.length, 0),
   );
 
-  const visitedCount = createMemo(() =>
-    chapters().reduce(
-      (sum, chapter) =>
-        sum + chapter.lessons.filter((lesson) => visited().has(lesson.item.id)).length,
-      0,
-    ),
-  );
-
   function flatLessons() {
     return chapters().flatMap((chapter) => chapter.lessons);
   }
@@ -461,20 +414,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
     const index = lessons.findIndex((lesson) => lesson.item.id === caseId());
     if (index < 0) return undefined;
     return lessons[index + offset];
-  }
-
-  function markVisited(id: string) {
-    setVisited((current) => {
-      if (current.has(id)) return current;
-      const next = new Set(current);
-      next.add(id);
-      try {
-        localStorage.setItem("lt-playground-visited-v1", JSON.stringify([...next]));
-      } catch {
-        /* ignore */
-      }
-      return next;
-    });
   }
 
   function resetCase() {
@@ -628,9 +567,16 @@ export default function Playground(props: { embedded?: boolean } = {}) {
   }
 
   function compileNow() {
+    // A manual compile supersedes the pending debounce and reads the latest
+    // content straight from every open editor model, so edits are never
+    // compiled from a stale `files` snapshot.
+    window.clearTimeout(compileTimer);
+    compileTimer = 0;
     if (!worker) return;
     const next = { ...files() };
-    if (editor && active() in next) next[active()] = editor.getValue();
+    for (const [path, model] of models) {
+      if (path in next) next[path] = model.getValue();
+    }
     setFiles(next);
     setStatus("compiling…");
     worker.postMessage({ id: ++requestId, files: next, entry: entry() });
@@ -649,7 +595,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
     const item = source?.cases.find((entry) => entry.id === id);
     if (!item) return;
     setCaseId(id);
-    markVisited(id);
     disposeModels();
     const caseFiles = withManifest(item.files);
     setFiles(caseFiles);
@@ -860,13 +805,8 @@ export default function Playground(props: { embedded?: boolean } = {}) {
             </p>
           </div>
         </Show>
-        <Show when={props.embedded}>
-          <p class="text-xs text-muted-foreground">
-            Edits compile automatically. Press <Kbd>⌘↵</Kbd> to run now.
-          </p>
-        </Show>
         <div class="flex shrink-0 items-center gap-2">
-          <Button onClick={compileNow}>
+          <Button onClick={() => compileNow()}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path d="m6 4 14 8-14 8Z" />
             </svg>
@@ -875,50 +815,11 @@ export default function Playground(props: { embedded?: boolean } = {}) {
         </div>
       </div>
 
-      <Show when={corpus()}>
-        <div class="mb-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <Badge variant="secondary">
-            {corpus()!.cases.filter((item) => item.kind === "run").length} cases
-          </Badge>
-          <Badge variant="secondary">
-            {corpus()!.cases.filter((item) => item.kind === "diagnostic").length} diagnostics
-          </Badge>
-          <Badge variant="secondary">{corpus()!.features.length} features</Badge>
-          <Show when={corpus()!.git?.commit}>
-            <Badge variant="outline" class="font-mono">
-              commit {corpus()!.git!.commit}
-              {corpus()!.git!.dirty ? " (dirty)" : ""}
-            </Badge>
-          </Show>
-          <Show when={corpus()!.generated_at}>
-            <Badge variant="outline" class="font-mono">
-              recorded {corpus()!.generated_at}
-            </Badge>
-          </Show>
-          <For each={Object.entries(corpus()!.targets ?? {})}>
-            {([name, evidence]) => (
-              <Badge variant="outline" class="font-mono">
-                {name.toUpperCase()} {evidence.passed ?? 0}/{evidence.cases ?? 0}
-                <Show when={evidence.conformance}>
-                  {" "}· {evidence.conformance_passed ?? 0}/{evidence.conformance} conformance
-                </Show>
-              </Badge>
-            )}
-          </For>
-          <Show when={corpus()!.stale}>
-            <Badge variant="destructive">evidence stale — run ./scripts/playground.sh --refresh</Badge>
-          </Show>
-        </div>
-      </Show>
-
       <div class="grid items-start gap-4 lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[310px_minmax(0,1fr)]">
         <Card class="gap-0 overflow-hidden p-0! max-h-[420px] lg:sticky lg:top-20 lg:max-h-none lg:h-[calc(100svh-7rem)]">
           <div class="border-b p-3">
             <div class="mb-2 flex items-center justify-between gap-2">
               <CardTitle class="text-sm">Tutorial</CardTitle>
-              <Badge variant="secondary" class="font-mono text-[10px]">
-                {visitedCount()}/{totalLessons()} visited
-              </Badge>
             </div>
             <InputGroup>
               <InputGroupAddon>
@@ -955,7 +856,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
               <CaseTree
                 chapters={visibleChapters()}
                 active={caseId()}
-                visited={visited()}
                 onPick={selectCase}
               />
               <Show when={!visibleChapters().length}>
@@ -1231,17 +1131,6 @@ export default function Playground(props: { embedded?: boolean } = {}) {
         </div>
       </div>
 
-      <p class="mt-4 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
-        <Kbd>/</Kbd> search
-        <span>·</span>
-        <Kbd>⌘↵</Kbd> compile
-        <span>·</span>
-        <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">lt.toml</code>
-        sets <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">[build] out</code>;
-        <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">[dependencies]</code>
-        resolves <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">path</code>
-        entries from these files, not <code class="rounded border bg-muted px-1 py-0.5 font-mono text-[11px]">git</code>.
-      </p>
     </div>
   );
 }
