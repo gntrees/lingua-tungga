@@ -10,7 +10,7 @@
 #   LT_TARGET=x86_64-pc-windows-msvc ./scripts/release.sh v0.7.0 --finish --local-upload
 #
 # `main` is protected, so the bump cannot land as a direct push. Phase one edits
-# Cargo.toml, CHANGELOG.md, README.md and engineering/release.md, moves `## Unreleased`
+# Cargo.toml, CHANGELOG.md, README.md, docs/install.md and engineering/release.md, moves `## Unreleased`
 # to `## X.Y.Z — <date>`, runs the local gate, commits on `chore/release-vX.Y.Z`
 # and opens the PR. Phase two runs on `main` after that PR merges: it creates the
 # annotated tag and pushes it, starting `.github/workflows/release.yml`, which
@@ -90,7 +90,7 @@ if [ "$dry_run" -eq 0 ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/
   exit 1
 fi
 
-# Rewrite the version in the four files the release owns. Cargo.lock follows
+# Rewrite the version in the five files the release owns. Cargo.lock follows
 # from the gate or the build, so it is not edited here.
 edit_version() {
   python3 - "$version" "$dry_run" <<'PY'
@@ -133,6 +133,14 @@ for name in ("README.md", "engineering/release.md"):
         path.write_text(updated)
     if count:
         print(f"{name:<16} {count} example command(s) -> v{version}")
+
+install = pathlib.Path("docs/install.md")
+text = install.read_text()
+updated, count = re.subn(r"(LT_VERSION=)v\d+\.\d+\.\d+", rf"\g<1>v{version}", text)
+if count and not dry:
+    install.write_text(updated)
+if count:
+    print(f"docs/install.md  {count} example command(s) -> v{version}")
 PY
 }
 
@@ -333,7 +341,7 @@ if [ "$dry_run" -eq 1 ]; then
 fi
 
 git switch -q -c "$branch"
-git add Cargo.toml Cargo.lock CHANGELOG.md README.md engineering/release.md
+git add Cargo.toml Cargo.lock CHANGELOG.md README.md docs/install.md engineering/release.md
 for generated in playground/evidence.json playground/usage.json; do
   [ -f "$generated" ] && git add "$generated"
 done

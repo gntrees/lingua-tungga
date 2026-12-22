@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Release script bumps install doc version.** `scripts/release.sh` phase one now
+  updates the `LT_VERSION` example in `docs/install.md` along with README and
+  release docs, and stages the file in the release PR.
+
 ## 0.17.3 — 2026-12-22
 
 ### Changed
