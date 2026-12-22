@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use lt_hir::DependencyResolver;
+use lt_hir::{DependencyResolver, FsLoader, SourceLoader};
 use lt_pkg::{sha256_hex, DepSpec, Lockfile, Manager, Manifest, Mode};
 
 fn temp_project(tag: &str) -> PathBuf {
@@ -103,14 +103,14 @@ fn lockfile_round_trips() {
     let dir = temp_project("lock");
     let path = dir.join("lt.lock");
     let commit = "0123456789abcdef0123456789abcdef01234567";
-    let id = format!("git+https://example.test/a#{commit}");
+    let id = format!("git+example.test/a#{commit}");
     let mut lock = Lockfile::default();
     lock.roots.insert("a".to_string(), id.clone());
     lock.packages.insert(
         id.clone(),
         lt_pkg::LockPackage {
             id: id.clone(),
-            source: "git+https://example.test/a".to_string(),
+            source: "git+example.test/a".to_string(),
             kind: "git".to_string(),
             url: Some("https://example.test/a".to_string()),
             registry: None,
@@ -1306,22 +1306,45 @@ fn symlinks_do_not_pull_outside_content_into_the_lock() {
         .iter()
         .map(|file| file.path.as_str())
         .collect();
-    assert_eq!(paths, ["util.lt"], "only real files are hashed");
+    assert_eq!(
+        paths,
+        ["lt.toml", "util.lt"],
+        "manifest and real files are hashed"
+    );
 
     // Content behind the link may disappear without invalidating the lock.
     std::fs::remove_file(outside.join("x.lt")).unwrap();
     let mut locked = open_manager(&root, Mode::Locked, &cache);
-    locked.resolve(&root, "util").unwrap();
+    let resolved = locked.resolve(&root, "util").unwrap();
+    assert!(!resolved.root.join("extra").exists());
+    assert!(!resolved.root.join("linked.lt").exists());
+    let listed = FsLoader.list(&resolved.root);
+    assert!(
+        listed
+            .iter()
+            .all(|path| !path.to_string_lossy().contains("x.lt")),
+        "loader must not see outside files through symlinks: {listed:?}"
+    );
 
-    // Vendoring preserves the link instead of copying outside content.
+    // Vendoring strips links instead of copying or preserving them.
     manager.vendor().unwrap();
-    let vendored = manager
+    let vendored_root = manager
         .vendor_dir
         .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
-        .join(package.commit.as_deref().unwrap())
-        .join("extra");
-    let metadata = std::fs::symlink_metadata(&vendored).unwrap();
-    assert!(metadata.file_type().is_symlink(), "{}", vendored.display());
+        .join(package.commit.as_deref().unwrap());
+    let vendored = vendored_root.join("extra");
+    assert!(
+        std::fs::symlink_metadata(&vendored).is_err(),
+        "escaping symlink must be stripped from vendor: {}",
+        vendored.display()
+    );
+    let listed = FsLoader.list(&vendored_root);
+    assert!(
+        listed
+            .iter()
+            .all(|path| !path.to_string_lossy().contains("x.lt")),
+        "loader must not see outside files through vendored symlinks: {listed:?}"
+    );
 }
 
 #[test]
@@ -2195,4 +2218,368 @@ fn wildcard_requirement_does_not_accept_a_locked_prerelease() {
     reupdate.save().unwrap();
     let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
     assert_eq!(package_for(&lock, &url).version.as_deref(), Some("v1.0.0"));
+}
+
+#[test]
+fn lock_hashes_manifest_and_all_loader_visible_files() {
+    let repo = temp_project("hash-all");
+    write(&repo.join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    write(
+        &repo.join(".hidden").join("hidden.lt"),
+        "hidden :: package {}\n",
+    );
+    write(
+        &repo.join("vendor").join("extra.lt"),
+        "vendor_extra :: package {}\n",
+    );
+    write(
+        &repo.join("target").join("skip.lt"),
+        "target_skip :: package {}\n",
+    );
+    write(
+        &repo.join("out").join("skip.lt"),
+        "out_skip :: package {}\n",
+    );
+    write(
+        &repo.join("node_modules").join("skip.lt"),
+        "modules_skip :: package {}\n",
+    );
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("hash-all-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let package = package_for(&lock, &url);
+    let source = package.source.clone();
+    let commit = package.commit.clone().unwrap();
+    let paths: Vec<&str> = package
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+    assert_eq!(
+        paths,
+        [".hidden/hidden.lt", "lt.toml", "util.lt", "vendor/extra.lt"],
+        "lock must cover everything the loader can see and the manifest"
+    );
+
+    let checkout = cache
+        .join("checkouts")
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(&commit);
+    let hidden_bytes = std::fs::read(checkout.join(".hidden").join("hidden.lt")).unwrap();
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "util").unwrap();
+
+    // An extra .lt file in the checkout must be rejected even though it is not
+    // in the lock's file list.
+    write(&checkout.join("extra.lt"), "extra :: package {}\n");
+    let mut added = open_manager(&root, Mode::Locked, &cache);
+    let error = added.resolve(&root, "util").unwrap_err();
+    assert!(
+        error.contains("not listed") || error.contains("unexpected"),
+        "{error}"
+    );
+    std::fs::remove_file(checkout.join("extra.lt")).unwrap();
+
+    // A locked file that disappears must be rejected too.
+    std::fs::remove_file(checkout.join(".hidden").join("hidden.lt")).unwrap();
+    let mut missing = open_manager(&root, Mode::Locked, &cache);
+    let error = missing.resolve(&root, "util").unwrap_err();
+    assert!(error.contains("missing"), "{error}");
+    write(
+        &checkout.join(".hidden").join("hidden.lt"),
+        std::str::from_utf8(&hidden_bytes).unwrap(),
+    );
+
+    // Vendor verification compares the complete set as well.
+    manager.vendor().unwrap();
+    let vendored_root = manager
+        .vendor_dir
+        .join(&lt_pkg::sha256_hex(source.as_bytes())[..16])
+        .join(&commit);
+    write(&vendored_root.join("extra.lt"), "extra :: package {}\n");
+    let mut vendored_locked = open_manager(&root, Mode::Locked, &cache);
+    let error = vendored_locked.resolve(&root, "util").unwrap_err();
+    assert!(
+        error.contains("not listed") || error.contains("unexpected"),
+        "{error}"
+    );
+}
+
+#[test]
+fn lock_validation_rejects_bad_urls_digests_and_checkpoints() {
+    let dir = temp_project("lock-hardening");
+    let path = dir.join("lt.lock");
+    let commit = "0123456789abcdef0123456789abcdef01234567";
+    let git_id = format!("git+example.test/a#{commit}");
+    let check_git = |url: &str| -> Result<(), String> {
+        write(
+            &path,
+            &format!(
+                "version = 2\n\n[[package]]\nid = \"{git_id}\"\nsource = \"git+example.test/a\"\nkind = \"git\"\nurl = \"{url}\"\ncommit = \"{commit}\"\nroot = \".\"\n"
+            ),
+        );
+        Lockfile::load(&path).map(|_| ())
+    };
+    let error = check_git("https://user:secret@example.test/a").unwrap_err();
+    assert!(
+        error.contains("userinfo") || error.contains("credentials"),
+        "{error}"
+    );
+    let error = check_git("https://other.test/a").unwrap_err();
+    assert!(error.contains("resolves to"), "{error}");
+    let error = check_git("ssh://alice:secret@example.test/a").unwrap_err();
+    assert!(
+        error.contains("userinfo") || error.contains("credentials"),
+        "{error}"
+    );
+
+    let registry_source = "registry+http://example.test/index#money";
+    let registry_id = format!("{registry_source}@1.0.0");
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"http://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "a".repeat(64)
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("plain http"), "{error}");
+
+    let registry_source = "registry+https://example.test/index#money";
+    let registry_id = format!("{registry_source}@1.0.0");
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://other.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nroot = \".\"\n",
+            "a".repeat(64)
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("does not match"), "{error}");
+
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"not-a-digest\"\nroot = \".\"\n",
+            "a".repeat(64)
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("invalid attestation digest"), "{error}");
+
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nlog_checkpoint = \"1:xyz\"\nroot = \".\"\n",
+            "a".repeat(64)
+        ),
+    );
+    let error = Lockfile::load(&path).unwrap_err();
+    assert!(error.contains("log_checkpoint"), "{error}");
+
+    write(
+        &path,
+        &format!(
+            "version = 2\n\n[[package]]\nid = \"{registry_id}\"\nsource = \"{registry_source}\"\nkind = \"registry\"\nregistry = \"https://example.test/index\"\nversion = \"1.0.0\"\nchecksum = \"{}\"\nattestation = \"{}\"\nlog_checkpoint = \"1:{}\"\nroot = \".\"\n",
+            "a".repeat(64),
+            "b".repeat(64),
+            "c".repeat(64)
+        ),
+    );
+    Lockfile::load(&path).unwrap();
+}
+
+#[test]
+fn path_dependency_inside_git_package_has_stable_source() {
+    let repo = temp_project("git-path-inside");
+    write(
+        &repo.join("lt.toml"),
+        "[dependencies]\nsub = { path = \"sub\" }\n",
+    );
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    write(&repo.join("sub").join("lt.toml"), "[dependencies]\n");
+    write(&repo.join("sub").join("sub.lt"), "sub :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("git-path-inside-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let lock = Lockfile::load(&root.join("lt.lock")).unwrap();
+    let git_package = lock
+        .packages
+        .values()
+        .find(|package| package.kind == "git")
+        .unwrap();
+    let path_package = lock
+        .packages
+        .values()
+        .find(|package| package.kind == "path")
+        .unwrap();
+    let expected_source = format!("path+{}/sub", git_package.source);
+    assert_eq!(path_package.source, expected_source);
+    assert!(
+        !path_package.source.contains("checkouts"),
+        "lock must not leak the machine-specific checkout path: {}",
+        path_package.source
+    );
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    let resolved = locked.resolve(&root, "util").unwrap();
+    let sub = locked.resolve(&resolved.root, "sub").unwrap();
+    assert_eq!(sub.source, expected_source);
+}
+
+#[test]
+fn path_dependency_escaping_git_package_is_rejected() {
+    let repo = temp_project("git-path-escape");
+    write(
+        &repo.join("lt.toml"),
+        "[dependencies]\nleak = { path = \"../outside\" }\n",
+    );
+    write(&repo.join("util.lt"), "util :: package {}\n");
+    git_init(&repo);
+    git_commit(&repo, "initial");
+    git_tag(&repo, "v1.0.0");
+
+    let url = file_url(&repo);
+    let root = temp_project("git-path-escape-app");
+    write(
+        &root.join("lt.toml"),
+        &format!("[dependencies]\nutil = {{ git = \"{url}\", version = \"*\" }}\n"),
+    );
+    let cache = root.join("cache");
+    let mut manager = open_manager(&root, Mode::Update, &cache);
+    let error = manager.update_all().unwrap_err();
+    assert!(error.contains("escapes its owning package"), "{error}");
+}
+
+#[test]
+fn workspace_root_is_detected_even_with_invalid_root_manifest() {
+    let root = temp_project("workspace-invalid-root");
+    let app = root.join("app");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\nBad-Key = { path = \"x\" }\n",
+    );
+    write(&app.join("lt.toml"), "[dependencies]\n");
+    write(&app.join("app.lt"), "app :: package {}\n");
+
+    let mut manager = Manager::new(&app, Mode::Update);
+    manager.cache_dir = root.join("cache");
+    assert_eq!(manager.root, root);
+    assert_eq!(manager.lock_path, root.join("lt.lock"));
+    let error = manager
+        .load_error
+        .as_ref()
+        .expect("invalid root manifest error");
+    assert!(
+        error.contains("Bad-Key") || error.contains("dependency key"),
+        "{error}"
+    );
+    manager.update_all().unwrap();
+    manager.save().unwrap();
+    assert!(root.join("lt.lock").is_file());
+    assert!(
+        !app.join("lt.lock").exists(),
+        "member must not get a separate lock when the workspace root manifest is invalid"
+    );
+}
+
+#[test]
+fn remove_clears_resolution_caches() {
+    let root = temp_project("remove-cache");
+    for name in ["a", "b"] {
+        write(&root.join(name).join("lt.toml"), "[dependencies]\n");
+        write(
+            &root.join(name).join(format!("{name}.lt")),
+            &format!("{name} :: package {{}}\n"),
+        );
+    }
+    write(
+        &root.join("lt.toml"),
+        "[dependencies]\na = { path = \"a\" }\nb = { path = \"b\" }\n",
+    );
+    let cache = root.join("cache");
+    let mut update = open_manager(&root, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+
+    let mut locked = open_manager(&root, Mode::Locked, &cache);
+    locked.resolve(&root, "a").unwrap();
+    locked.resolve(&root, "b").unwrap();
+    locked.remove("a").unwrap();
+    let error = locked.resolve(&root, "a").unwrap_err();
+    assert!(error.contains("not declared"), "{error}");
+    locked.resolve(&root, "b").unwrap();
+}
+
+#[test]
+fn remove_restores_state_when_manifest_write_fails() {
+    let root = temp_project("remove-write-fail");
+    let app = root.join("app");
+    write(
+        &root.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\nshared = { path = \"shared\" }\n",
+    );
+    write(
+        &app.join("lt.toml"),
+        "[dependencies]\nshared = { path = \"shared\" }\n",
+    );
+    write(&app.join("app.lt"), "app :: package {}\n");
+
+    let mut manager = Manager::new(&root, Mode::Update);
+    manager.cache_dir = root.join("cache");
+    assert!(manager.load_error.is_none(), "{:?}", manager.load_error);
+    let root_manifest_path = root.join("lt.toml");
+    let original = std::fs::read_to_string(&root_manifest_path).unwrap();
+    let member_manifest_path = app.join("lt.toml");
+    let member_original = std::fs::read_to_string(&member_manifest_path).unwrap();
+    std::fs::remove_file(&member_manifest_path).unwrap();
+    std::fs::create_dir(&member_manifest_path).unwrap();
+    let error = manager.remove("shared").unwrap_err();
+    assert!(error.contains("cannot write lt.toml"), "{error}");
+    assert!(manager.manifest.dependencies.contains_key("shared"));
+    assert!(std::fs::read_to_string(&root_manifest_path)
+        .unwrap()
+        .contains("shared"));
+    std::fs::remove_dir(&member_manifest_path).unwrap();
+    write(&member_manifest_path, &member_original);
+    // The original root manifest content is restored after the rollback.
+    assert_eq!(
+        std::fs::read_to_string(&root_manifest_path).unwrap(),
+        original
+    );
+    // The restored in-memory workspace state can still remove the dependency.
+    manager.remove("shared").unwrap();
+    assert!(!manager.manifest.dependencies.contains_key("shared"));
+    assert!(!std::fs::read_to_string(&root_manifest_path)
+        .unwrap()
+        .contains("shared"));
+    assert!(!std::fs::read_to_string(&member_manifest_path)
+        .unwrap()
+        .contains("shared"));
 }

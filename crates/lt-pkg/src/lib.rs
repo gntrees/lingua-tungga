@@ -292,10 +292,23 @@ fn validate_workspace(raw: RawWorkspace) -> Result<WorkspaceConfig, String> {
 }
 
 fn escape(value: &str) -> String {
-    value
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            ch if (ch as u32) < 0x20 || ch as u32 == 0x7f => {
+                out.push_str(&format!("\\u{:04X}", ch as u32));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 fn is_dependency_key(key: &str) -> bool {
@@ -626,6 +639,14 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                         package.id, package.source
                     ));
                 }
+                if let Err(error) = validate_lock_git_source(&package.source) {
+                    return fail(format!("git package `{}`: {error}", package.id));
+                }
+                if let Some(url) = &package.url {
+                    if let Err(error) = validate_lock_git_url(&package.source, url) {
+                        return fail(format!("git package `{}`: {error}", package.id));
+                    }
+                }
                 let Some(commit) = &package.commit else {
                     return fail(format!("git package `{}` has no commit", package.id));
                 };
@@ -652,12 +673,40 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                 }
             }
             "registry" => {
-                if !package.source.starts_with("registry+") {
+                let Some(rest) = package.source.strip_prefix("registry+") else {
                     return fail(format!(
                         "registry package `{}` has invalid source `{}`",
                         package.id, package.source
                     ));
+                };
+                let Some((source_index, name)) = rest.rsplit_once('#') else {
+                    return fail(format!(
+                        "registry package `{}` has invalid source `{}`",
+                        package.id, package.source
+                    ));
+                };
+                if !is_dependency_key(name) {
+                    return fail(format!(
+                        "registry package `{}` has invalid package name `{name}`",
+                        package.id
+                    ));
                 }
+                let canonical_source_index =
+                    registry::canonical_index_url(source_index).map_err(|error| {
+                        format!(
+                            "registry package `{}` has invalid registry index: {error}",
+                            package.id
+                        )
+                    })?;
+                if rest.rsplit_once('#').map(|(index, _)| index)
+                    != Some(canonical_source_index.as_str())
+                {
+                    return fail(format!(
+                        "registry package `{}` has non-canonical registry index",
+                        package.id
+                    ));
+                }
+                let source_index = canonical_source_index;
                 let Some(version) = &package.version else {
                     return fail(format!("registry package `{}` has no version", package.id));
                 };
@@ -674,9 +723,26 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                         package.id
                     ));
                 }
-                if package.registry.as_deref().is_none_or(str::is_empty) {
+                let Some(registry) = package
+                    .registry
+                    .as_deref()
+                    .filter(|value| !value.is_empty())
+                else {
                     return fail(format!(
                         "registry package `{}` has no registry index",
+                        package.id
+                    ));
+                };
+                let canonical_registry =
+                    registry::canonical_index_url(registry).map_err(|error| {
+                        format!(
+                        "registry package `{}` has invalid registry index `{registry}`: {error}",
+                        package.id
+                    )
+                    })?;
+                if canonical_registry != registry || registry != source_index {
+                    return fail(format!(
+                        "registry package `{}` registry `{registry}` does not match its source index `{source_index}`",
                         package.id
                     ));
                 }
@@ -693,6 +759,22 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
             other => {
                 return fail(format!(
                     "package `{}` has unknown kind `{other}`",
+                    package.id
+                ));
+            }
+        }
+        if let Some(attestation) = &package.attestation {
+            if !is_sha256_hex(attestation) {
+                return fail(format!(
+                    "package `{}` has invalid attestation digest `{attestation}`",
+                    package.id
+                ));
+            }
+        }
+        if let Some(checkpoint) = &package.log_checkpoint {
+            if let Err(error) = registry::parse_checkpoint(checkpoint) {
+                return fail(format!(
+                    "package `{}` has invalid log_checkpoint: {error}",
                     package.id
                 ));
             }
@@ -725,6 +807,20 @@ fn validate_lock(file: &LockFile, path: &Path) -> Result<(), String> {
                     "package `{}` has invalid dependency key `{}`",
                     package.id, edge.key
                 ));
+            }
+            if let Some(registry) = &edge.registry {
+                let canonical = registry::canonical_index_url(registry).map_err(|error| {
+                    format!(
+                        "package `{}` edge `{}` has invalid registry `{registry}`: {error}",
+                        package.id, edge.key
+                    )
+                })?;
+                if canonical != *registry {
+                    return fail(format!(
+                        "package `{}` edge `{}` has non-canonical registry `{registry}`",
+                        package.id, edge.key
+                    ));
+                }
             }
             if !ids.contains(&edge.id) {
                 return fail(format!(
@@ -1072,24 +1168,57 @@ impl Manager {
         if !self.manifest.dependencies.contains_key(key) {
             return Err(format!("`{key}` is not a dependency"));
         }
-        let mut removed_any = false;
-        if self.root_manifest.dependencies.remove(key).is_some() {
-            self.root_manifest
-                .save(&self.root.join("lt.toml"))
-                .map_err(|error| format!("cannot write lt.toml: {error}"))?;
-            removed_any = true;
-        }
-        for (member_dir, member_manifest) in &mut self.members {
+        let mut root_updated = self.root_manifest.clone();
+        let mut members_updated = self.members.clone();
+        let root_changed = root_updated.dependencies.remove(key).is_some();
+        let mut member_changed = false;
+        for (_, member_manifest) in &mut members_updated {
             if member_manifest.dependencies.remove(key).is_some() {
-                member_manifest
-                    .save(&member_dir.join("lt.toml"))
-                    .map_err(|error| format!("cannot write lt.toml: {error}"))?;
-                removed_any = true;
+                member_changed = true;
             }
         }
-        if !removed_any {
+        if !root_changed && !member_changed {
             return Err(format!("`{key}` is not declared in a workspace manifest"));
         }
+        let mut writes: Vec<(PathBuf, Manifest, Option<Vec<u8>>)> = Vec::new();
+        if root_changed {
+            let path = self.root.join("lt.toml");
+            let backup = std::fs::read(&path).ok();
+            writes.push((path, root_updated.clone(), backup));
+        }
+        for (member_dir, member_manifest) in &members_updated {
+            if member_manifest.dependencies.contains_key(key) {
+                continue;
+            }
+            let original = self
+                .members
+                .iter()
+                .find(|(directory, _)| directory == member_dir)
+                .map(|(_, manifest)| manifest);
+            let changed = original.is_some_and(|manifest| manifest.dependencies.contains_key(key));
+            if changed {
+                let path = member_dir.join("lt.toml");
+                let backup = std::fs::read(&path).ok();
+                writes.push((path, member_manifest.clone(), backup));
+            }
+        }
+        for index in 0..writes.len() {
+            if let Err(error) = writes[index].1.save(&writes[index].0) {
+                for (path, _, backup) in &writes {
+                    match backup {
+                        Some(bytes) => {
+                            let _ = std::fs::write(path, bytes);
+                        }
+                        None => {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    }
+                }
+                return Err(format!("cannot write lt.toml: {error}"));
+            }
+        }
+        self.root_manifest = root_updated;
+        self.members = members_updated;
         self.manifest.dependencies.remove(key);
         self.dep_origin.remove(key);
         self.manifests
@@ -1100,6 +1229,10 @@ impl Manager {
         }
         self.lock.roots.remove(key);
         self.prune_lock();
+        self.resolved_keys.clear();
+        self.root_sources.clear();
+        self.root_ids.clear();
+        self.package_keys.clear();
         self.dirty = true;
         Ok(())
     }
@@ -1132,7 +1265,7 @@ impl Manager {
                     };
                     let target = self.vendor_path(&package.source, &commit);
                     if !target.is_dir() {
-                        let url = package_clone_url(&package);
+                        let url = package_clone_url(&package)?;
                         let checkout = self.ensure_checkout(&package.source, &url, &commit)?;
                         copy_dir_atomic(&checkout, &target)?;
                     }
@@ -1405,6 +1538,7 @@ impl Manager {
             .join(source_hash(source))
             .join(commit);
         if target.is_dir() {
+            sanitize_symlinks(&target)?;
             return Ok(target);
         }
         if self.offline {
@@ -1447,6 +1581,7 @@ impl Manager {
                     commit,
                 ],
             )?;
+            sanitize_symlinks(&temporary)?;
             Ok::<(), String>(())
         })();
         if let Err(error) = prepared {
@@ -1507,7 +1642,7 @@ impl Manager {
             .version
             .clone()
             .ok_or_else(|| format!("lock package `{}` has no version", package.id))?;
-        let entry = registry_entry_for_index(&index);
+        let entry = registry_entry_for_index(&index)?;
         Ok((entry, name, version))
     }
 
@@ -1517,14 +1652,16 @@ impl Manager {
         source: &str,
         files: &[LockFileHash],
     ) -> Result<(), String> {
+        reject_symlinks(root, source)?;
+        let mut expected: BTreeMap<String, String> = BTreeMap::new();
         for file in files {
             // Lock paths are `/`-separated on every platform. A lock written on
             // Windows historically stored `\`; read both forms so it verifies
             // on Unix and vice versa.
             let relative = file.path.replace('\\', "/");
-            let relative = Path::new(&relative);
-            if relative.is_absolute()
-                || relative
+            let path = Path::new(&relative);
+            if path.is_absolute()
+                || path
                     .components()
                     .any(|component| matches!(component, std::path::Component::ParentDir))
             {
@@ -1533,16 +1670,29 @@ impl Manager {
                     file.path
                 ));
             }
-            let path = root.join(relative);
-            let bytes = std::fs::read(&path)
-                .map_err(|error| format!("{}: {error} (source {source})", path.display()))?;
-            let sum = sha256_hex(&bytes);
-            if sum != file.sha256 {
+            expected.insert(relative, file.sha256.clone());
+        }
+        let actual = hash_files(root)?;
+        for file in &actual {
+            let Some(lock_sum) = expected.get(&file.path) else {
+                return Err(format!(
+                    "unexpected file `{}` in `{source}` is not listed in the lock; run `lt update`",
+                    file.path
+                ));
+            };
+            if lock_sum != &file.sha256 {
                 return Err(format!(
                     "checksum mismatch for `{}`: lock says {}, found {}; run `lt update`",
-                    path.display(),
-                    file.sha256,
-                    sum
+                    root.join(&file.path).display(),
+                    lock_sum,
+                    file.sha256
+                ));
+            }
+        }
+        for path in expected.keys() {
+            if !actual.iter().any(|file| &file.path == path) {
+                return Err(format!(
+                    "locked file `{path}` is missing from `{source}`; run `lt update`"
                 ));
             }
         }
@@ -1628,14 +1778,20 @@ impl Manager {
                     package,
                     index,
                 } => {
-                    if let (Some(url), Some(digest)) = (attestation_url, attestation) {
-                        registry::verify_attestation(
-                            entry,
-                            url,
-                            digest,
-                            &self.cache_dir,
-                            self.offline,
-                        )?;
+                    match (attestation_url, attestation) {
+                        (Some(url), Some(digest)) => {
+                            registry::verify_attestation(
+                                entry,
+                                url,
+                                digest,
+                                &self.cache_dir,
+                                self.offline,
+                            )?;
+                        }
+                        (None, Some(digest)) => {
+                            registry::verify_cached_attestation(digest, &self.cache_dir)?;
+                        }
+                        _ => {}
                     }
                     let root = self.ensure_registry_tree(entry, package, version, checksum)?;
                     let files = hash_files(&root)?;
@@ -1647,9 +1803,13 @@ impl Manager {
                             .packages
                             .get(&id)
                             .and_then(|package| package.log_checkpoint.clone());
-                        let checkpoint = previous
+                        // The configured checkpoint is the trust anchor; a
+                        // checkpoint recorded in the previous lock must not
+                        // override it.
+                        let checkpoint = entry
+                            .transparency_checkpoint
                             .as_deref()
-                            .or(entry.transparency_checkpoint.as_deref());
+                            .or(previous.as_deref());
                         let returned = registry::verify_transparency(
                             entry, package, version, checksum, checkpoint,
                         )?;
@@ -1752,17 +1912,19 @@ fn normalized_root(value: &str) -> String {
     normalize_subdir(value)
 }
 
-fn registry_entry_for_index(index: &str) -> registry::RegistryEntry {
+fn registry_entry_for_index(index: &str) -> Result<registry::RegistryEntry, String> {
+    let canonical = registry::canonical_index_url(index)
+        .map_err(|error| format!("lock registry index `{index}`: {error}"))?;
     if let Ok(config) = registry::RegistryConfig::load() {
-        if let Some((_, entry)) = config.find_by_index(index) {
-            return entry;
+        if let Some((_, entry)) = config.find_by_index(&canonical) {
+            return Ok(entry);
         }
     }
-    registry::RegistryEntry {
-        index: index.trim_end_matches('/').to_string(),
+    Ok(registry::RegistryEntry {
+        index: canonical,
         transparency_log: None,
         transparency_checkpoint: None,
-    }
+    })
 }
 
 impl DependencyResolver for Manager {
@@ -1868,7 +2030,13 @@ impl DependencyResolver for Manager {
                 format!("{parent_key}/{key}")
             };
             self.package_keys.insert(root.clone(), own_key);
-            let source = format!("path+{}", relative_source(&self.root, &root));
+            let parent_source = if workspace_root {
+                None
+            } else {
+                self.root_sources.get(&from).cloned()
+            };
+            let source =
+                path_dependency_source(&self.root, parent_source.as_deref(), &from, &root, key)?;
             self.root_sources.insert(root.clone(), source.clone());
             self.root_ids.insert(root.clone(), source.clone());
             ResolvedDependency {
@@ -1990,6 +2158,9 @@ impl DependencyResolver for Manager {
                     package.id, entry.index
                 ));
             }
+            if let Some(digest) = &package.attestation {
+                registry::verify_cached_attestation(digest, &self.cache_dir)?;
+            }
             let name = source
                 .rsplit_once('#')
                 .map(|(_, name)| name.to_string())
@@ -2033,6 +2204,36 @@ impl Manager {
     }
 }
 
+fn structural_workspace_members(text: &str) -> Option<Option<Vec<String>>> {
+    if let Ok(value) = toml::from_str::<toml::Value>(text) {
+        let table = value.as_table()?;
+        if !table.contains_key("workspace") {
+            return None;
+        }
+        if let Ok(file) = toml::from_str::<ManifestFile>(text) {
+            if let Some(workspace) = file.workspace {
+                return Some(Some(workspace.members));
+            }
+        }
+        let members = table
+            .get("workspace")
+            .and_then(|workspace| workspace.get("members"))
+            .and_then(|members| members.as_array())
+            .map(|members| {
+                members
+                    .iter()
+                    .filter_map(|member| member.as_str().map(str::to_string))
+                    .collect()
+            });
+        return Some(members);
+    }
+    let has_workspace = text.lines().any(|line| {
+        let line = line.split('#').next().unwrap_or("").trim();
+        line == "[workspace]" || line.starts_with("[workspace.") || line.starts_with("workspace.")
+    });
+    has_workspace.then_some(None)
+}
+
 fn discover_workspace_root(start: &Path) -> Option<PathBuf> {
     let start = normalize_path(start.to_path_buf());
     let mut directory = start.clone();
@@ -2044,21 +2245,24 @@ fn discover_workspace_root(start: &Path) -> Option<PathBuf> {
         };
         if manifest_path.is_file() {
             if let Ok(text) = std::fs::read_to_string(&manifest_path) {
-                if let Ok(manifest) = Manifest::parse(&text) {
-                    if let Some(workspace) = &manifest.workspace {
-                        if directory == start {
-                            return Some(directory);
-                        }
-                        for member in &workspace.members {
-                            let member_dir = normalize_path(if directory == Path::new(".") {
-                                PathBuf::from(member)
-                            } else {
-                                directory.join(member)
-                            });
-                            if start == member_dir || start.starts_with(&member_dir) {
-                                return Some(directory);
+                if let Some(members) = structural_workspace_members(&text) {
+                    if directory == start {
+                        return Some(directory);
+                    }
+                    match members {
+                        Some(members) => {
+                            for member in members {
+                                let member_dir = normalize_path(if directory == Path::new(".") {
+                                    PathBuf::from(&member)
+                                } else {
+                                    directory.join(&member)
+                                });
+                                if start == member_dir || start.starts_with(&member_dir) {
+                                    return Some(directory);
+                                }
                             }
                         }
+                        None => return Some(directory),
                     }
                 }
             }
@@ -2112,6 +2316,43 @@ fn safe_subdir(value: &str) -> bool {
         })
 }
 
+fn is_fetched_source(source: &str) -> bool {
+    if source.starts_with("git+") || source.starts_with("registry+") {
+        return true;
+    }
+    source.strip_prefix("path+").is_some_and(is_fetched_source)
+}
+
+fn path_dependency_source(
+    manager_root: &Path,
+    parent_source: Option<&str>,
+    origin_dir: &Path,
+    target_root: &Path,
+    key: &str,
+) -> Result<String, String> {
+    if let Some(parent_source) = parent_source.filter(|source| is_fetched_source(source)) {
+        let origin_dir = normalize_path(origin_dir.to_path_buf());
+        let target_root = normalize_path(target_root.to_path_buf());
+        let relative = target_root.strip_prefix(&origin_dir).map_err(|_| {
+            format!(
+                "dependency `{key}` path escapes its owning package `{}`; path dependencies of fetched packages must stay inside the package root",
+                origin_dir.display()
+            )
+        })?;
+        let relative = lock_path(relative);
+        let relative = if relative.is_empty() {
+            ".".to_string()
+        } else {
+            relative
+        };
+        return Ok(format!("path+{parent_source}/{relative}"));
+    }
+    Ok(format!(
+        "path+{}",
+        relative_source(manager_root, target_root)
+    ))
+}
+
 fn relative_source(root: &Path, target: &Path) -> String {
     let root = normalize_path(root.to_path_buf());
     let target = normalize_path(target.to_path_buf());
@@ -2162,6 +2403,15 @@ fn cache_dir() -> PathBuf {
 
 fn hash_files(root: &Path) -> Result<Vec<LockFileHash>, String> {
     let mut files = Vec::new();
+    let manifest = root.join("lt.toml");
+    if manifest.is_file() {
+        let bytes =
+            std::fs::read(&manifest).map_err(|error| format!("{}: {error}", manifest.display()))?;
+        files.push(LockFileHash {
+            path: "lt.toml".to_string(),
+            sha256: sha256_hex(&bytes),
+        });
+    }
     walk(root, root, &mut files)?;
     files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(files)
@@ -2175,19 +2425,19 @@ fn walk(base: &Path, directory: &Path, files: &mut Vec<LockFileHash>) -> Result<
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with('.') || name == "target" || name == "vendor" {
-            continue;
-        }
         let file_type = entry
             .file_type()
             .map_err(|error| format!("{}: {error}", path.display()))?;
         if file_type.is_symlink() {
-            // A link is not part of the package's content: hashing through it
-            // pulls outside files into the lock and makes the lock depend on
-            // state the dependency commit does not contain.
-            continue;
+            return Err(format!(
+                "package contains symlink `{}`; remove it or run `lt update`",
+                path.strip_prefix(base).unwrap_or(&path).display()
+            ));
         }
         if file_type.is_dir() {
+            if matches!(name.as_ref(), ".git" | "target" | "out" | "node_modules") {
+                continue;
+            }
             walk(base, &path, files)?;
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
             let bytes =
@@ -2253,7 +2503,9 @@ fn copy_dir_atomic(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let temporary = parent.join(format!(".{}", temporary_name()));
     let _ = std::fs::remove_dir_all(&temporary);
-    let result = copy_dir(from, &temporary).and_then(|()| finish_move(&temporary, to));
+    let result = copy_dir(from, &temporary)
+        .and_then(|()| sanitize_symlinks(&temporary))
+        .and_then(|()| finish_move(&temporary, to));
     if result.is_err() {
         let _ = std::fs::remove_dir_all(&temporary);
     }
@@ -2272,10 +2524,13 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
         let file_type = entry
             .file_type()
             .map_err(|error| format!("{}: {error}", path.display()))?;
+        if file_type.is_symlink() {
+            // Symlinks are never copied into vendored trees: a link could
+            // escape the package root and be followed by the source loader.
+            continue;
+        }
         if file_type.is_dir() {
             copy_dir(&path, &target)?;
-        } else if file_type.is_symlink() {
-            copy_symlink(&path, &target)?;
         } else {
             std::fs::copy(&path, &target)
                 .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -2284,30 +2539,108 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Preserve a link instead of following it, so vendoring never copies content
-/// from outside the dependency checkout.
-fn copy_symlink(from: &Path, to: &Path) -> Result<(), String> {
-    let destination =
-        std::fs::read_link(from).map_err(|error| format!("{}: {error}", from.display()))?;
-    #[cfg(unix)]
-    let result = std::os::unix::fs::symlink(&destination, to);
-    #[cfg(windows)]
-    let result = {
-        let is_dir = std::fs::metadata(from)
-            .map(|metadata| metadata.is_dir())
-            .unwrap_or(false);
-        if is_dir {
-            std::os::windows::fs::symlink_dir(&destination, to)
-        } else {
-            std::os::windows::fs::symlink_file(&destination, to)
-        }
+#[cfg(windows)]
+fn remove_symlink(path: &Path) -> Result<(), String> {
+    let is_dir = std::fs::metadata(path)
+        .map(|metadata| metadata.is_dir())
+        .unwrap_or(false);
+    let result = if is_dir {
+        std::fs::remove_dir(path)
+    } else {
+        std::fs::remove_file(path)
     };
-    #[cfg(not(any(unix, windows)))]
-    let result = Err(std::io::Error::new(
-        std::io::ErrorKind::Unsupported,
-        "symlinks are not supported on this platform",
-    ));
-    result.map_err(|error| format!("{}: {error}", to.display()))
+    result.map_err(|error| format!("{}: {error}", path.display()))
+}
+
+#[cfg(not(windows))]
+fn remove_symlink(path: &Path) -> Result<(), String> {
+    std::fs::remove_file(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+fn sanitize_symlinks(root: &Path) -> Result<(), String> {
+    fn visit(directory: &Path) -> Result<(), String> {
+        let entries = std::fs::read_dir(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if file_type.is_symlink() {
+                remove_symlink(&path)?;
+            } else if file_type.is_dir() {
+                if entry.file_name() == std::ffi::OsStr::new(".git") {
+                    continue;
+                }
+                visit(&path)?;
+            }
+        }
+        Ok(())
+    }
+    visit(root)
+}
+
+fn reject_symlinks(root: &Path, source: &str) -> Result<(), String> {
+    fn visit(base: &Path, directory: &Path, source: &str) -> Result<(), String> {
+        let entries = std::fs::read_dir(directory)
+            .map_err(|error| format!("{}: {error}", directory.display()))?;
+        for entry in entries {
+            let entry = entry.map_err(|error| format!("{}: {error}", directory.display()))?;
+            let path = entry.path();
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("{}: {error}", path.display()))?;
+            if file_type.is_symlink() {
+                return Err(format!(
+                    "package `{source}` contains symlink `{}`; symlinks are not allowed inside packages",
+                    path.strip_prefix(base).unwrap_or(&path).display()
+                ));
+            }
+            if file_type.is_dir() {
+                if entry.file_name() == std::ffi::OsStr::new(".git") {
+                    continue;
+                }
+                visit(base, &path, source)?;
+            }
+        }
+        Ok(())
+    }
+    visit(root, root, source)
+}
+
+fn redact_urls(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if let Some(relative) = text[index..].find("://") {
+            let marker = index + relative;
+            out.push_str(&text[index..marker + 3]);
+            let mut authority_end = marker + 3;
+            while authority_end < bytes.len()
+                && !matches!(
+                    bytes[authority_end],
+                    b'/' | b' ' | b'\t' | b'\n' | b'\r' | b'\'' | b'"' | b')' | b',' | b';'
+                )
+            {
+                authority_end += 1;
+            }
+            let authority = &text[marker + 3..authority_end];
+            if let Some((userinfo, host)) = authority.rsplit_once('@') {
+                let _ = userinfo;
+                out.push_str("***@");
+                out.push_str(host);
+            } else {
+                out.push_str(authority);
+            }
+            index = authority_end;
+        } else {
+            out.push_str(&text[index..]);
+            break;
+        }
+    }
+    out
 }
 
 fn run_git(directory: &Path, args: &[&str]) -> Result<String, String> {
@@ -2320,8 +2653,8 @@ fn run_git(directory: &Path, args: &[&str]) -> Result<String, String> {
     if !output.status.success() {
         return Err(format!(
             "git {} failed: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
+            redact_urls(&args.join(" ")),
+            redact_urls(String::from_utf8_lossy(&output.stderr).trim())
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).to_string())
@@ -2422,20 +2755,82 @@ fn is_loopback_http(url: &str) -> bool {
     matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]")
 }
 
-fn package_clone_url(package: &LockPackage) -> String {
-    package.url.clone().unwrap_or_else(|| {
-        package
-            .source
-            .strip_prefix("git+")
-            .map(|source| {
-                if source.contains("://") {
-                    source.to_string()
-                } else {
-                    format!("https://{source}")
-                }
-            })
-            .unwrap_or_else(|| package.source.clone())
+fn git_source_candidate_url(source: &str) -> Result<String, String> {
+    let identity = source
+        .strip_prefix("git+")
+        .ok_or_else(|| format!("invalid git source `{source}`"))?;
+    if identity.is_empty() {
+        return Err(format!("invalid git source `{source}`"));
+    }
+    Ok(if identity.contains("://") {
+        identity.to_string()
+    } else {
+        format!("https://{identity}")
     })
+}
+
+fn url_has_forbidden_userinfo(url: &str) -> bool {
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split('/').next().unwrap_or("");
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return false;
+    };
+    if host.is_empty() || userinfo.is_empty() {
+        return true;
+    }
+    if scheme == "ssh" {
+        userinfo.contains(':')
+    } else {
+        true
+    }
+}
+
+fn validate_lock_git_source(source: &str) -> Result<(), String> {
+    let candidate = git_source_candidate_url(source)?;
+    if url_has_forbidden_userinfo(&candidate) {
+        return Err(format!(
+            "source `{source}` contains credentials or userinfo"
+        ));
+    }
+    let (canonical, _) = canonical_git_source(&candidate)?;
+    if canonical != source {
+        return Err(format!(
+            "source `{source}` is not canonical (expected `{canonical}`)"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_lock_git_url(source: &str, url: &str) -> Result<String, String> {
+    if url_has_forbidden_userinfo(url) {
+        return Err(format!("url `{url}` contains credentials or userinfo"));
+    }
+    let (canonical_source, clone_url) = canonical_git_source(url)?;
+    if canonical_source != source {
+        return Err(format!(
+            "url `{url}` resolves to `{canonical_source}`, expected `{source}`"
+        ));
+    }
+    if url.trim().trim_end_matches('/') != clone_url {
+        return Err(format!(
+            "url `{url}` is not canonical (credentials or userinfo are not allowed)"
+        ));
+    }
+    Ok(clone_url)
+}
+
+fn package_clone_url(package: &LockPackage) -> Result<String, String> {
+    if let Some(url) = &package.url {
+        return validate_lock_git_url(&package.source, url);
+    }
+    let candidate = git_source_candidate_url(&package.source)?;
+    let (source, clone_url) = canonical_git_source(&candidate)?;
+    if source != package.source {
+        return Err(format!("git source `{}` is not canonical", package.source));
+    }
+    Ok(clone_url)
 }
 
 fn source_hash(source: &str) -> String {
@@ -2696,6 +3091,7 @@ impl<'a> Solver<'a> {
         parent_key: &str,
         key_path: &str,
         origin_dir: &Path,
+        parent_source: Option<&str>,
     ) -> Result<EdgeReq, String> {
         validate_spec(key, spec)?;
         if let Some(path) = &spec.path {
@@ -2717,7 +3113,8 @@ impl<'a> Solver<'a> {
             } else {
                 normalize_path(base.join(&subdir))
             };
-            let source = format!("path+{}", relative_source(&self.manager.root, &root));
+            let source =
+                path_dependency_source(&self.manager.root, parent_source, origin_dir, &root, key)?;
             return Ok(EdgeReq {
                 key: key.to_string(),
                 key_path: key_path.to_string(),
@@ -2863,7 +3260,7 @@ impl<'a> Solver<'a> {
                 .get(key)
                 .cloned()
                 .unwrap_or_else(|| self.default_origin());
-            let edge = self.build_edge(key, spec, "root", key, &origin)?;
+            let edge = self.build_edge(key, spec, "root", key, &origin, None)?;
             let movable = self.all_movable || self.target_key.as_deref() == Some(key);
             state.add_edge(edge.clone(), movable)?;
             state.root_edges.push(edge);
@@ -3422,10 +3819,15 @@ impl<'a> Solver<'a> {
                     .manifest_at(root, true)
                     .map_err(SolveError::Hard)?;
                 let mut children = Vec::new();
+                let parent_source = if is_fetched_source(source) {
+                    Some(source)
+                } else {
+                    None
+                };
                 for (key, spec) in &manifest.dependencies {
                     let child_path = format!("{key_path}/{key}");
                     let child = self
-                        .build_edge(key, spec, &key_path, &child_path, root)
+                        .build_edge(key, spec, &key_path, &child_path, root, parent_source)
                         .map_err(SolveError::Hard)?;
                     children.push(child);
                 }
@@ -3457,7 +3859,7 @@ impl<'a> Solver<'a> {
                 for (key, spec) in &manifest.dependencies {
                     let child_path = format!("{key_path}/{key}");
                     let child = self
-                        .build_edge(key, spec, &key_path, &child_path, &root)
+                        .build_edge(key, spec, &key_path, &child_path, &root, Some(source))
                         .map_err(SolveError::Hard)?;
                     children.push(child);
                 }
@@ -3890,6 +4292,79 @@ mod unit {
         let commit = "0123456789abcdef0123456789abcdef01234567";
         assert!(!constraint_matches_git(&parsed, Some(commit), None).unwrap());
         assert!(!git_requirement_matches("*", commit, None).unwrap());
+    }
+
+    #[test]
+    fn manifest_save_escapes_control_characters() {
+        let manifest = Manifest::parse(
+            r#"[package]
+name = "demo"
+version = "1.0.0"
+license = "MIT \u0007\r\n x"
+
+[build]
+out = "dist\u000b\r/x"
+"#,
+        )
+        .unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("lt-manifest-escape-{}", temporary_name()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lt.toml");
+        manifest.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        for ch in ['\r', '\u{0007}', '\u{000b}'] {
+            assert!(!saved.contains(ch), "raw control char {ch:?} in {saved:?}");
+        }
+        let reloaded = Manifest::load(&path).unwrap();
+        assert_eq!(
+            reloaded.package.as_ref().unwrap().license,
+            manifest.package.as_ref().unwrap().license
+        );
+        assert_eq!(reloaded.build.out, manifest.build.out);
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn git_errors_and_lock_clone_urls_redact_or_reject_credentials() {
+        let redacted =
+            redact_urls("fatal: unable to access 'https://user:secret@example.test/a.git/'");
+        assert!(!redacted.contains("secret"), "{redacted}");
+        assert!(!redacted.contains("user:"), "{redacted}");
+        assert!(
+            redacted.contains("https://***@example.test/a.git/"),
+            "{redacted}"
+        );
+
+        let package = LockPackage {
+            id: "git+example.test/a#0123456789abcdef0123456789abcdef01234567".to_string(),
+            source: "git+example.test/a".to_string(),
+            kind: "git".to_string(),
+            url: Some("https://user:secret@example.test/a".to_string()),
+            registry: None,
+            version: None,
+            commit: Some("0123456789abcdef0123456789abcdef01234567".to_string()),
+            checksum: None,
+            root: ".".to_string(),
+            yanked: false,
+            attestation: None,
+            log_checkpoint: None,
+            files: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        assert!(package_clone_url(&package).is_err());
+        assert!(registry_entry_for_index("http://example.test/index").is_err());
+
+        let directory = std::env::temp_dir().join(format!("lt-git-redact-{}", temporary_name()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let error = run_git(
+            &directory,
+            &["ls-remote", "https://user:secret@127.0.0.1:1/repo"],
+        )
+        .unwrap_err();
+        assert!(!error.contains("secret"), "{error}");
+        assert!(!error.contains("user:"), "{error}");
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
