@@ -41,6 +41,7 @@ pub struct IrStruct {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub fields: Vec<IrField>,
 }
 
@@ -48,6 +49,7 @@ pub struct IrStruct {
 pub struct IrHandle {
     pub name: String,
     pub is_export: bool,
+    pub is_abi: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,6 +65,7 @@ pub struct IrFn {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub boundary: BoundaryMode,
     pub generics: Vec<String>,
     pub params: Vec<IrParam>,
@@ -84,6 +87,7 @@ pub struct IrEnum {
     pub generics: Vec<String>,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub variants: Vec<IrVariant>,
 }
 

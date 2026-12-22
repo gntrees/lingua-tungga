@@ -989,6 +989,7 @@ fn ir_fn(name: &str, params: Vec<(&str, Ty)>, ret: Ty, expr: IrExpr) -> IrFn {
         name: name.to_string(),
         is_export: true,
         is_api: false,
+        is_abi: false,
         boundary: BoundaryMode::Convert,
         generics: Vec::new(),
         params: params

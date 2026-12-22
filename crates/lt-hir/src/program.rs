@@ -100,6 +100,7 @@ pub struct FnInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub boundary: Option<crate::types::BoundaryMode>,
     pub generics: Vec<String>,
     pub params: Vec<(String, Ty, Span)>,
@@ -114,6 +115,7 @@ pub struct StructInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub generics: Vec<String>,
     pub fields: Vec<FieldInfo>,
     pub span: Span,
@@ -134,6 +136,7 @@ impl StructInfo {
 pub struct HandleInfo {
     pub name: String,
     pub is_export: bool,
+    pub is_abi: bool,
     pub span: Span,
     /// Index into `Module::ast.items`.
     pub ast_index: usize,
@@ -151,6 +154,7 @@ pub struct EnumInfo {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub generics: Vec<String>,
     pub variants: Vec<VariantInfo>,
     pub span: Span,
