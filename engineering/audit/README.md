@@ -64,10 +64,14 @@ the one `lt-emit-c` finding declined as not reproducible (S8, 2026-12-06).
 Rerun an emitter audit after a change to its runtime, ABI, or plain `api`
 lowering: the 2026-12-06 findings were not caught by the gate.
 
-### Post-low-level-types rerun (2026-12-21)
+### Post-low-level-types rerun (2026-12-21 … 2026-12-22)
 
 After the v5 low-level types, fixed-scale `Decimal`, `JsonNumber`, boundary
-modes, and `handle` work, units 1, 2, 3, and 11 were audited again:
+modes, and `handle` work, every unit was audited again. Wave 1 covered the
+units whose bugs escape into all targets first; wave 2 covered the frontend,
+packaging, and browser surfaces, and also re-audited `lt-pkg` after
+dependency management v2 (#195) rewrote its lock, registry, and workspace
+code.
 
 | Unit | Date | Findings | Status |
 |---|---|---|---|
@@ -75,10 +79,20 @@ modes, and `handle` work, units 1, 2, 3, and 11 were audited again:
 | 2 `lt-ir` | 2026-12-21 | 4 | all fixed (#181, checker in #180) |
 | 3 `lt-emit-go` | 2026-12-21 | 11 | 10 fixed (#183, S8 in #180), 1 declined nit (recursive enum descriptors) |
 | 11 `lt-emit-c` | 2026-12-21 | 4 | 3 fixed (#182), 1 declined nit (coarse prelude gating) |
+| 12 `lt-emit-rs` | 2026-12-21 | 21 | all fixed (#190) |
+| 5 `lt-emit-ts` | 2026-12-21 | 6 | all fixed (#188) |
+| 4 `lt-emit-py` | 2026-12-21 | 7 | all fixed (#189) |
+| 6 `lt-cli` | 2026-12-21 | 7 | all fixed (#192) |
+| 7 `lt-syntax` | 2026-12-22 | 10 | all fixed (#198) |
+| 9 `lt-playground` | 2026-12-22 | 7 | all fixed (#199) |
+| 10 `lt-wasm` | 2026-12-22 | 5 | all fixed (#200) |
+| 8 `lt-pkg` | 2026-12-22 | 11 | all fixed (#201) |
 
-The remaining backlog is units 4 (`lt-emit-py`), 5 (`lt-emit-ts`), 6 (`lt-cli`),
-7 (`lt-syntax`), 8 (`lt-pkg`), 9 (`lt-playground`), 10 (`lt-wasm`), and
-12 (`lt-emit-rs`).
+All twelve units are rerun and every finding is fixed or declined with
+evidence, so the audit backlog is empty. Findings and their fixes are recorded
+per unit in `engineering/audit/2026-12.md`. Rerun the relevant unit after a
+change to its runtime, ABI, plain `api` lowering, or lock/registry format:
+those areas are where the 2026-12 passes found bugs the gate did not catch.
 
 ## Severity
 
