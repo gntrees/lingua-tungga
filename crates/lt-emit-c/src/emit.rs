@@ -86,7 +86,7 @@ fn temp_name(prefix: &str) -> &str {
         "keys" => "keys",
         "list" => "list_value",
         "map" => "map_value",
-        "mapped" => "mapped",
+        "mapped" => "mapped_result",
         "mapsrc" => "map_source",
         "match" => "match_value",
         "matched" => "matched",
