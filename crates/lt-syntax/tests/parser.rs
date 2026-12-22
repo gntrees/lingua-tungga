@@ -1742,3 +1742,149 @@ fn deeply_nested_control_flow_reports_a_diagnostic_instead_of_overflowing() {
         "expected a depth diagnostic"
     );
 }
+
+#[test]
+fn abi_refines_api_on_struct_enum_handle_and_fn() {
+    let file = parse_ok(
+        r#"a :: package {
+  export api abi ExportStruct :: struct { x: I64 }
+  api abi PrivateStruct :: struct { y: I64 }
+  export api abi ExportEnum :: enum { A B(I64) }
+  api abi PrivateEnum :: enum { C }
+  export api abi ExportHandle :: handle
+  api abi PrivateHandle :: handle
+  export api abi export_fn :: (x: I64) -> I64 { x }
+  api abi private_fn :: () {}
+}"#,
+    );
+    let package = first_package(&file);
+    let find_struct = |name: &str| {
+        package.items.iter().find_map(|item| match item {
+            PackageItem::Struct(decl) if decl.name == name => Some(decl),
+            _ => None,
+        })
+    };
+    let s = find_struct("ExportStruct").expect("export struct");
+    assert!(s.is_export && s.is_api && s.is_abi);
+    let s = find_struct("PrivateStruct").expect("private struct");
+    assert!(!s.is_export && s.is_api && s.is_abi);
+
+    let enumeration = |name: &str| {
+        package.items.iter().find_map(|item| match item {
+            PackageItem::Enum(decl) if decl.name == name => Some(decl),
+            _ => None,
+        })
+    };
+    let e = enumeration("ExportEnum").expect("export enum");
+    assert!(e.is_export && e.is_api && e.is_abi);
+    let e = enumeration("PrivateEnum").expect("private enum");
+    assert!(!e.is_export && e.is_api && e.is_abi);
+
+    let handle = |name: &str| {
+        package.items.iter().find_map(|item| match item {
+            PackageItem::Handle(decl) if decl.name == name => Some(decl),
+            _ => None,
+        })
+    };
+    let h = handle("ExportHandle").expect("export handle");
+    assert!(h.is_export && h.is_abi);
+    let h = handle("PrivateHandle").expect("private handle");
+    assert!(!h.is_export && h.is_abi);
+
+    let export_fn = package_fn(package, "export_fn");
+    assert!(export_fn.is_export && export_fn.is_api && export_fn.is_abi);
+    assert_eq!(export_fn.boundary, None);
+    let private_fn = package_fn(package, "private_fn");
+    assert!(!private_fn.is_export && private_fn.is_api && private_fn.is_abi);
+    assert_eq!(private_fn.boundary, None);
+}
+
+#[test]
+fn abi_modifier_errors_and_recovery() {
+    let missing = parse("a :: package {\n  export abi S :: struct { x: I64 }\n}\n");
+    assert!(missing
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("`abi` requires `api`")));
+    let PackageItem::Struct(decl) = &missing.file.packages[0].items[0] else {
+        panic!("expected recovered struct");
+    };
+    assert!(decl.is_export && decl.is_api && decl.is_abi);
+
+    for (src, needle) in [
+        (
+            "a :: package {\n  abi f :: () -> I64 { 1 }\n}\n",
+            "`abi` requires `api`",
+        ),
+        (
+            "a :: package {\n  abi api S :: struct { x: I64 }\n}\n",
+            "`abi` comes after `api`",
+        ),
+        (
+            "a :: package {\n  api abi abi S :: struct { x: I64 }\n}\n",
+            "`abi` must be written once",
+        ),
+        (
+            "a :: package {\n  abi x :: import\n}\n",
+            "`abi` does not apply to imports",
+        ),
+        (
+            "a :: package {\n  abi x :: 1\n}\n",
+            "`abi` does not apply to bindings",
+        ),
+        (
+            "a :: package {\n  abi t :: test {}\n}\n",
+            "`abi` does not apply to tests",
+        ),
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics.iter().any(|d| d.message.contains(needle)),
+            "expected {needle:?} for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn abi_rejects_boundary_modes_and_keeps_procedures_strict() {
+    for (src, span_text) in [
+        (
+            "a :: package {\n  api(convert) abi f :: (x: I64) -> I64 { x }\n}\n",
+            "api(convert)",
+        ),
+        (
+            "a :: package {\n  api(trap) abi f :: (x: I64) -> I64 { x }\n}\n",
+            "api(trap)",
+        ),
+    ] {
+        let out = parse(src);
+        let diagnostic = out
+            .diagnostics
+            .iter()
+            .find(|d| d.message.contains("cannot be combined with `abi`"))
+            .unwrap_or_else(|| {
+                panic!("expected strict abi diagnostic, got {:#?}", out.diagnostics)
+            });
+        assert_eq!(diagnostic.span.text(src), span_text);
+        let PackageItem::Fn(decl) = &out.file.packages[0].items[0] else {
+            panic!("expected procedure");
+        };
+        assert!(decl.is_api && decl.is_abi);
+        assert_eq!(decl.boundary, None);
+    }
+}
+
+#[test]
+fn export_api_ffi_safe_is_not_a_marker() {
+    for src in [
+        "a :: package {\n  export api ffi_safe S :: struct { x: I64 }\n}\n",
+        "a :: package {\n  export api ffi_safe f :: () -> I64 { 1 }\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            !out.diagnostics.is_empty(),
+            "expected `ffi_safe` marker to be rejected for {src:?}"
+        );
+    }
+}

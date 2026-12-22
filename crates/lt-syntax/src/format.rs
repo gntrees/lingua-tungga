@@ -774,8 +774,11 @@ impl Formatter<'_> {
         if decl.is_export {
             head.push_str("export ");
         }
-        if decl.is_api {
+        if decl.is_api || decl.is_abi {
             head.push_str("api ");
+        }
+        if decl.is_abi {
+            head.push_str("abi ");
         }
         head.push_str(&decl.name);
         head.push_str(&generics_text(&decl.generics));
@@ -806,6 +809,9 @@ impl Formatter<'_> {
             head.push_str("export ");
         }
         head.push_str("api ");
+        if decl.is_abi {
+            head.push_str("abi ");
+        }
         head.push_str(&decl.name);
         head.push_str(" ::");
         if self.has_trailing(decl.span.end) {
@@ -824,9 +830,11 @@ impl Formatter<'_> {
         if decl.is_export {
             out.push_str("export ");
         }
-        if decl.is_api {
+        if decl.is_api || decl.is_abi {
             out.push_str("api");
-            if let Some(mode) = decl.boundary {
+            if decl.is_abi {
+                out.push_str(" abi");
+            } else if let Some(mode) = decl.boundary {
                 out.push('(');
                 out.push_str(mode.name());
                 out.push(')');
@@ -899,8 +907,11 @@ impl Formatter<'_> {
         if decl.is_export {
             head.push_str("export ");
         }
-        if decl.is_api {
+        if decl.is_api || decl.is_abi {
             head.push_str("api ");
+        }
+        if decl.is_abi {
+            head.push_str("abi ");
         }
         head.push_str(&decl.name);
         head.push_str(&generics_text(&decl.generics));

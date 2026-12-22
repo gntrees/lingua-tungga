@@ -879,3 +879,41 @@ a :: package {
     assert!(once.contains("=>\n      // why\n      x"), "{once}");
     assert_eq!(once, fmt_comments(&once));
 }
+
+#[test]
+fn formats_abi_marker_canonically_and_idempotently() {
+    let src = "\
+a :: package {
+  export api abi S :: struct {
+    n: I64
+  }
+
+  api abi E :: enum {
+    A
+  }
+
+  export api abi H :: handle
+
+  api abi f :: (x: I64) -> I64 {
+    x
+  }
+}
+";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}
+
+#[test]
+fn abi_formatting_never_prints_a_boundary_mode() {
+    let out = parse("a :: package {\n  export api(convert) abi f :: () -> I64 { 1 }\n}\n");
+    assert!(out
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("cannot be combined with `abi`")));
+    let formatted = lt_syntax::format_file(&out.file);
+    assert!(
+        formatted.contains("export api abi f ::"),
+        "expected canonical abi header, got:\n{formatted}"
+    );
+    assert!(!formatted.contains("convert"), "{formatted}");
+}
