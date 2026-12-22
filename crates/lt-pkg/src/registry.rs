@@ -1562,7 +1562,9 @@ mod tests {
         let _ = stream.write_all(output.as_bytes());
         let _ = stream.write_all(&response.body);
         let _ = stream.flush();
-        let _ = stream.shutdown(Shutdown::Both);
+        // Graceful FIN avoids a Windows reset/abort race when closing right
+        // after the response bytes are written.
+        let _ = stream.shutdown(Shutdown::Write);
     }
 
     fn write_octal(field: &mut [u8], value: u64) {
