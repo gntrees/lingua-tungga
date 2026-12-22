@@ -1031,7 +1031,7 @@ impl<'a> Ctx<'a> {
                                 .iter()
                                 .enumerate()
                                 .map(|(index, ty)| format!(
-                                    "{} _v{};",
+                                    "{} value{};",
                                     self.type_name_no_register(ty),
                                     index
                                 ))
@@ -1212,8 +1212,8 @@ fn payload_access(member: &str, payload_len: usize, pos: usize) -> (String, Stri
         (format!("a.u.{member}"), format!("b.u.{member}"))
     } else {
         (
-            format!("a.u.{member}._v{pos}"),
-            format!("b.u.{member}._v{pos}"),
+            format!("a.u.{member}.value{pos}"),
+            format!("b.u.{member}.value{pos}"),
         )
     }
 }

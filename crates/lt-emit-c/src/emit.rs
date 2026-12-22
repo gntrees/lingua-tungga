@@ -32,6 +32,107 @@ impl Frag {
     }
 }
 
+/// Readable base word for a generated local. The short codes at call sites
+/// remain internal, while emitted C reads like hand-written code.
+fn temp_name(prefix: &str) -> &str {
+    match prefix {
+        "acc" => "accumulator",
+        "arg" => "argument",
+        "arr" => "array",
+        "bool" => "flag",
+        "buf" => "buffer",
+        "byte" => "byte_value",
+        "bytes" => "bytes_value",
+        "cat" => "joined",
+        "chars" => "characters",
+        "cmp" => "comparison",
+        "dict" => "dict_value",
+        "dictsrc" => "dict_source",
+        "e" => "error",
+        "entries" => "entries",
+        "enum" => "enum_value",
+        "env" => "environment",
+        "f" => "callback",
+        "fixed_bytes" => "fixed_bytes",
+        "fixed_off" => "fixed_offset",
+        "fixed_opt" => "fixed_option",
+        "fixed_opt_out" => "fixed_option_value",
+        "fixed_out" => "fixed_output",
+        "fixed_raw" => "fixed_raw",
+        "fixed_src" => "fixed_source",
+        "fixed_sv" => "fixed_signed_value",
+        "fixed_uv" => "fixed_unsigned_value",
+        "fixed_value" => "fixed_value",
+        "fp" => "function_pointer",
+        "fxerr" => "fixed_error",
+        "fxok" => "fixed_ok",
+        "fxopt_ok" => "fixed_option_ok",
+        "fxopt_out" => "fixed_option_output",
+        "fxopt_res" => "fixed_option_result",
+        "fxopt_val" => "fixed_option_value",
+        "fxout" => "fixed_output",
+        "fxres" => "fixed_result",
+        "fxval" => "fixed_value",
+        "get" => "found",
+        "has" => "present",
+        "i" => "index",
+        "idx" => "index_value",
+        "if" => "if_value",
+        "items" => "items",
+        "j" => "inner_index",
+        "join" => "joined",
+        "k" | "key" => "key",
+        "key2" => "next_key",
+        "keys" => "keys",
+        "list" => "list_value",
+        "map" => "map_value",
+        "mapped" => "mapped",
+        "mapsrc" => "map_source",
+        "match" => "match_value",
+        "matched" => "matched",
+        "num_err" => "number_error",
+        "num_ok" => "number_ok",
+        "num_out" => "number_output",
+        "num_res" => "number_result",
+        "opt" => "option",
+        "opt_out" => "option_value",
+        "opt_res" => "option_result",
+        "other" => "other",
+        "out" => "output",
+        "parsed" => "parsed",
+        "pop" => "popped",
+        "pushed" => "pushed",
+        "res" => "result",
+        "rev" => "reversed",
+        "set" => "set_value",
+        "setsrc" => "set_source",
+        "sorted" => "sorted",
+        "src" => "source",
+        "str" | "text" => "text",
+        "strct" => "struct_value",
+        "try" => "try_value",
+        "u16" => "value16",
+        "u32" => "value32",
+        "unit" => "unit_value",
+        "v" | "vv" => "value",
+        "values" => "values",
+        "varr" => "array_value",
+        "vdict" => "dict_value",
+        "ve" => "error_value",
+        "venum" => "enum_value",
+        "vi" => "item_index",
+        "vk" => "key_value",
+        "vlist" => "list_value",
+        "vmap" => "map_value",
+        "vopt" => "option_value",
+        "vres" => "result_value",
+        "vset" => "set_value",
+        "vstruct" => "struct_value",
+        "wrap" => "wrapped",
+        other => other,
+    }
+}
+
 impl<'a> Ctx<'a> {
     /* --- top-level ----------------------------------------------------- */
 
@@ -51,7 +152,7 @@ impl<'a> Ctx<'a> {
         let saved_vars = std::mem::take(&mut self.var_types);
         let saved_exprs = std::mem::take(&mut self.var_exprs);
         self.current_ret = binding.ty.clone();
-        self.temps = 0;
+        self.used_temps.clear();
         let mut out = format!("{ret} {name}(void) {{\n");
         let frag = self.expr(&binding.value, 1);
         for line in frag.prelude {
@@ -88,7 +189,7 @@ impl<'a> Ctx<'a> {
         self.current_ret = self.resolve(&function.ret);
         self.var_types.clear();
         self.var_exprs.clear();
-        self.temps = 0;
+        self.used_temps.clear();
         let signature = self.fn_signature(&function, &symbol);
         let proto = format!("{signature};");
         self.add_proto(&proto);
@@ -139,7 +240,7 @@ impl<'a> Ctx<'a> {
         self.current_ret = self.resolve(&function.ret);
         self.var_types.clear();
         self.var_exprs.clear();
-        self.temps = 0;
+        self.used_temps.clear();
         let signature = self.fn_signature(function, &instance.name);
         let proto = format!("{signature};");
         self.add_proto(&proto);
@@ -196,7 +297,7 @@ impl<'a> Ctx<'a> {
         self.current_ret = Ty::Unit;
         self.var_types.clear();
         self.var_exprs.clear();
-        self.temps = 0;
+        self.used_temps.clear();
         let package = package_name(self.find_module(module).unwrap());
         let name = format!(
             "{}_{}",
@@ -1080,7 +1181,7 @@ impl<'a> Ctx<'a> {
                     let fields: Vec<String> = rendered
                         .iter()
                         .enumerate()
-                        .map(|(index, code)| format!("._v{index} = {code}"))
+                        .map(|(index, code)| format!(".value{index} = {code}"))
                         .collect();
                     format!(" .u.{} = {{ {} }}", c_ident(variant), fields.join(", "))
                 } else {
@@ -1237,7 +1338,7 @@ impl<'a> Ctx<'a> {
                     } else if payload.len() <= 1 {
                         format!("{value}.u.{member}")
                     } else {
-                        format!("{value}.u.{member}._v{index}")
+                        format!("{value}.u.{member}.value{index}")
                     };
                     let payload_ty = payload
                         .get(index)
@@ -1490,8 +1591,8 @@ impl<'a> Ctx<'a> {
         let mut args = Vec::new();
         for (index, param) in params.iter().enumerate() {
             let param_ty = self.type_ref(param);
-            signature.push_str(&format!(", {param_ty} __a{index}"));
-            args.push(format!("__a{index}"));
+            signature.push_str(&format!(", {param_ty} arg{index}"));
+            args.push(format!("arg{index}"));
         }
         let ret_ty = self.type_ref(ret);
         let adaptor = format!("LtWrap_{}", self.lambdas);
@@ -4022,8 +4123,18 @@ impl<'a> Ctx<'a> {
     }
 
     fn temp(&mut self, prefix: &str) -> String {
-        self.temps += 1;
-        format!("__{prefix}{}", self.temps)
+        let base = temp_name(prefix);
+        if self.used_temps.insert(base.to_string()) {
+            return base.to_string();
+        }
+        let mut suffix = 2usize;
+        loop {
+            let candidate = format!("{base}_{suffix}");
+            if self.used_temps.insert(candidate.clone()) {
+                return candidate;
+            }
+            suffix += 1;
+        }
     }
 
     fn emit_boundary(
@@ -4300,7 +4411,7 @@ impl<'a> Ctx<'a> {
                             let access = if variant.payload.len() <= 1 {
                                 format!("{tmp}.u.{}", field(&variant.name))
                             } else {
-                                format!("{tmp}.u.{}._v{pos}", field(&variant.name))
+                                format!("{tmp}.u.{}.value{pos}", field(&variant.name))
                             };
                             self.emit_boundary(
                                 &mut body,
@@ -4510,7 +4621,7 @@ impl<'a> Ctx<'a> {
                             let access = if variant.payload.len() <= 1 {
                                 format!("{tmp}.u.{}", field(&variant.name))
                             } else {
-                                format!("{tmp}.u.{}._v{pos}", field(&variant.name))
+                                format!("{tmp}.u.{}.value{pos}", field(&variant.name))
                             };
                             self.emit_validation(lines, &payload_ty, &access, level + 1);
                         }
