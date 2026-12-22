@@ -2514,10 +2514,10 @@ impl<'a> Emitter<'a> {
                 if bare {
                     if opened {
                         lines.push(format!("{pad}}} else {{"));
-                        body_level = level + 1;
                     } else {
-                        body_level = level;
+                        lines.push(format!("{pad}{{"));
                     }
+                    body_level = level + 1;
                 } else {
                     let IrPattern::Variant { variant, .. } = &arm.pattern else {
                         unreachable!("simple match arm must be a variant")
@@ -2561,9 +2561,7 @@ impl<'a> Emitter<'a> {
                 lines.extend(self.block_lines(&arm.body, body_level, tail));
                 self.pop_scope();
                 if bare {
-                    if opened {
-                        lines.push(format!("{pad}}}"));
-                    }
+                    lines.push(format!("{pad}}}"));
                     break;
                 }
             }

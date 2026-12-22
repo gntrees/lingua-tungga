@@ -185,3 +185,28 @@ guarded_match :: package {
     );
     assert!(generated.contains("matched = true;"), "{generated}");
 }
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let src = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt");
+    let generated = find(&files, "lt_gen.c");
+    assert!(generated.contains("l_other ="), "{generated}");
+    assert!(
+        generated.contains("Lt_o_i64 match_value = l_c;"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("{\n    Lt_o_i64 l_other = match_value;"),
+        "{generated}"
+    );
+}

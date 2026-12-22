@@ -1629,3 +1629,25 @@ api_names :: package {
     assert!(module.contains("matchValue_2 := o"), "{module}");
     assert!(module.contains("matchValue(n)"), "{module}");
 }
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let src = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", src)], "shadow_match.lt", false);
+    let module = find(&files, "gen/shadow_match/shadow_match.go");
+    assert!(module.contains("other := lt.Some("), "{module}");
+    assert!(module.contains("matchValue := c"), "{module}");
+    assert!(
+        module.contains("{\n\t\tother := matchValue\n\t\treturn other\n\t}"),
+        "{module}"
+    );
+}

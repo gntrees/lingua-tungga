@@ -1368,3 +1368,24 @@ preludes :: package {
     );
     assert!(module.contains("let ifValue_2!: bigint;"), "{module}");
 }
+
+#[test]
+fn a_direct_match_arm_is_block_scoped_for_shadowing() {
+    let source = r#"
+shadow_match :: package {
+  export shadow :: (c: Option<I64>) -> Option<I64> {
+    other: Option<I64> := Some(1)
+    match c {
+      other => other
+    }
+  }
+}
+"#;
+    let files = emit(&[("shadow_match.lt", source)], "shadow_match.lt");
+    let module = find(&files, "src/shadow_match.ts");
+    assert!(module.contains("let other: lt.Opt<bigint>"), "{module}");
+    assert!(
+        module.contains("{\n    const other: lt.Opt<bigint> = matchValue;"),
+        "{module}"
+    );
+}

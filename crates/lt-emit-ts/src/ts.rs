@@ -2254,6 +2254,7 @@ impl<'a> Emitter<'a> {
                 let irrefutable =
                     matches!(arm.pattern, IrPattern::Binding { .. } | IrPattern::Wildcard);
                 let with_test = matches!(arm.pattern, IrPattern::Variant { .. }) && !last;
+                let direct = !with_test && !opened;
                 let body_level;
                 if with_test {
                     let IrPattern::Variant { variant, .. } = &arm.pattern else {
@@ -2271,7 +2272,8 @@ impl<'a> Emitter<'a> {
                     lines.push(format!("{pad}}} else {{"));
                     body_level = level + 1;
                 } else {
-                    body_level = level;
+                    lines.push(format!("{pad}{{"));
+                    body_level = level + 1;
                 }
                 self.push_scope();
                 let saved_vars = self.vars.clone();
@@ -2308,6 +2310,9 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 lines.extend(inner);
+                if direct {
+                    lines.push(format!("{pad}}}"));
+                }
                 self.vars = saved_vars;
                 self.pop_scope();
                 if irrefutable && !last {

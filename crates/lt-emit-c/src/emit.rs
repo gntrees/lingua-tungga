@@ -1238,6 +1238,8 @@ impl<'a> Ctx<'a> {
                 if final_branch {
                     if opened_if {
                         prelude.push("} else {".to_string());
+                    } else {
+                        prelude.push("{".to_string());
                     }
                 } else {
                     let cond = conds.join(" && ");
@@ -1258,9 +1260,7 @@ impl<'a> Ctx<'a> {
                 self.var_exprs = save_exprs;
                 self.var_types = save_types;
                 if final_branch {
-                    if opened_if {
-                        prelude.push("}".to_string());
-                    }
+                    prelude.push("}".to_string());
                     break;
                 }
             }
