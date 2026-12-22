@@ -200,7 +200,7 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     outputs.insert("go".to_string(), emitted(lt_emit_go::emit_package(&ir)));
     let mut c_outputs = Vec::new();
     let mut c_usage = Vec::new();
-    for file in emitted(lt_emit_c::emit_usage(&ir)) {
+    for file in emitted(lt_emit_c::emit_usage_without_tests(&ir)) {
         if file.path.starts_with("usage/") {
             c_usage.push(file);
         } else {
@@ -341,6 +341,7 @@ impl DependencyResolver for MapDependencies {
         } else {
             normalize(base.join(subdir))
         };
+        self.manifest_at(&root)?;
         Ok(ResolvedDependency {
             key: key.to_string(),
             source: format!("path:{}", root.display()),
@@ -652,6 +653,7 @@ mod tests {
                     "main.lt",
                     "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
+                ("deps/util/lt.toml", "[dependencies]\n"),
                 ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
                 (
                     "lt.toml",
@@ -673,6 +675,7 @@ mod tests {
                     "src/main.lt",
                     "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
+                ("deps/util/lt.toml", "[dependencies]\n"),
                 ("deps/util/util.lt", "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n"),
                 (
                     "lt.toml",
@@ -970,6 +973,48 @@ mod tests {
             paths.len(),
             "duplicate output paths: {paths:?}"
         );
+        let rs = response
+            .outputs
+            .get("rs")
+            .and_then(|files| files.iter().find(|file| file.path == "src/lib.rs"))
+            .expect("rs src/lib.rs");
+        assert!(
+            rs.contents.contains("pub mod a_shared {"),
+            "{}",
+            rs.contents
+        );
+        assert!(
+            rs.contents.contains("pub mod b_shared {"),
+            "{}",
+            rs.contents
+        );
+        assert_eq!(
+            rs.contents.matches("pub mod shared {").count(),
+            1,
+            "duplicate Rust modules: {}",
+            rs.contents
+        );
+        let c_api = response
+            .outputs
+            .get("c")
+            .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
+            .expect("c lt_api.h");
+        assert!(
+            c_api.contents.contains("Lt_a_shared_make"),
+            "{}",
+            c_api.contents
+        );
+        assert!(
+            c_api.contents.contains("Lt_b_shared_make"),
+            "{}",
+            c_api.contents
+        );
+        let c_outputs = response.outputs.get("c").expect("c");
+        assert!(
+            !c_outputs.iter().any(|file| file.path == "tests.c"),
+            "C package must not include tests.c: {:?}",
+            c_outputs.iter().map(|file| &file.path).collect::<Vec<_>>()
+        );
     }
 
     #[test]
@@ -988,6 +1033,7 @@ mod tests {
                     "deps/util/util.lt",
                     "util :: package {\n  leaf :: import from \"leaf\"\n  export answer :: () -> I64 { leaf.value() }\n}\n",
                 ),
+                ("deps/leaf/lt.toml", "[dependencies]\n"),
                 (
                     "deps/leaf/leaf.lt",
                     "leaf :: package {\n  export value :: () -> I64 { 42 }\n}\n",
@@ -1020,6 +1066,7 @@ mod tests {
                     "main.lt",
                     "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
                 ),
+                ("deps/util/pkg/lt.toml", "[dependencies]\n"),
                 (
                     "deps/util/pkg/util.lt",
                     "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
@@ -1032,6 +1079,12 @@ mod tests {
             "main.lt",
         ));
         assert!(response.ok, "{:?}", response.diagnostics);
+        let ts = response.outputs.get("ts").expect("ts");
+        assert!(
+            ts.iter().any(|file| file.path == "src/_deps/util/util.ts"),
+            "dependency root was not applied to the output path: {:?}",
+            ts.iter().map(|file| &file.path).collect::<Vec<_>>()
+        );
 
         let absolute = compile_graph(request(
             &[
@@ -1075,5 +1128,35 @@ mod tests {
         ));
         assert!(response.ok, "{:?}", response.diagnostics);
         assert_eq!(response.out, "sub/dist");
+    }
+
+    #[test]
+    fn rejects_a_path_dependency_without_its_own_manifest() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                ),
+                (
+                    "deps/util/util.lt",
+                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\nutil = { path = \"deps/util\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(!response.ok);
+        assert!(
+            response
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("has no `lt.toml`")),
+            "{:?}",
+            response.diagnostics
+        );
     }
 }

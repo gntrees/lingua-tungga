@@ -242,6 +242,9 @@ fn module_has_referenced_item(module: &IrModule, body: &str) -> bool {
 }
 
 fn package_name(module: &IrModule) -> String {
+    if let Some(rest) = module.name.strip_prefix("_deps/") {
+        return rest.replace('/', "_");
+    }
     module
         .name
         .rsplit('/')
