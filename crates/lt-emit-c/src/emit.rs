@@ -1251,8 +1251,10 @@ impl<'a> Ctx<'a> {
                 for bind in &binds {
                     prelude.push(format!("    {bind}"));
                 }
-                let body_lines = self.block_lines(&arm.body, 1, body_tail.clone());
-                prelude.extend(body_lines);
+                let body_lines = self.block_lines(&arm.body, 0, body_tail.clone());
+                for line in body_lines {
+                    prelude.push(format!("    {line}"));
+                }
                 self.var_exprs = save_exprs;
                 self.var_types = save_types;
                 if final_branch {
