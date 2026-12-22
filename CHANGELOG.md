@@ -9,10 +9,6 @@
   now uses one `if`/`else` chain (and a native `match` with inline arms for Rust)
   instead of a `matched` flag, per-arm assignments, and an unreachable fallback.
   Guarded and nested-pattern matches keep the existing fallback behavior.
-- **Go match payloads format through the target.** A compact arm records the
-  payload type before rendering its body, so a bound value interpolated in Go now
-  renders with `fmt.Sprint` instead of the runtime `lt.Disp` helper. The output
-  is identical; only the wrapper changes.
 
 ### Fixed
 

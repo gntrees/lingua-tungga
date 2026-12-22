@@ -2,7 +2,6 @@
 package user
 
 import (
-	"fmt"
 	lt "linguatungga/lt"
 )
 
@@ -61,6 +60,6 @@ func Lt_UserLabel(u Lt_UserUser) lt.Utf8 {
 		return lt.Utf8("admin")
 	} else {
 		level := matchValue.Values[0].(int64)
-		return lt.Utf8("member-" + fmt.Sprint(level))
+		return lt.Utf8("member-" + lt.Disp(level))
 	}
 }

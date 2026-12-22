@@ -1726,3 +1726,46 @@ unused_binding :: package {
     );
     assert!(!module.contains("other := matchValue"), "{module}");
 }
+
+#[test]
+fn a_compact_arm_renders_payloads_like_the_fallback_path() {
+    // Both paths must hand the same value to the display runtime: the compact
+    // arm knows the payload type, but the fallback path renders the body first,
+    // so registering the type only in the compact path would turn `Bytes(...)`
+    // into `List(...)` for a `List<U8>` payload.
+    let src = r#"
+payload_display :: package {
+  export Data :: enum {
+    Raw(List<U8>)
+    Empty
+  }
+
+  export compact_text :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(bytes) => `raw ${bytes}`
+      Data.Empty => "empty"
+    }
+  }
+
+  export fallback_text :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(bytes) if true => `raw ${bytes}`
+      Data.Raw(_) => "other"
+      Data.Empty => "empty"
+    }
+  }
+}
+"#;
+    let files = emit(&[("payload_display.lt", src)], "payload_display.lt", false);
+    let module = find(&files, "gen/payload_display/payload_display.go");
+    assert_eq!(module.matches("lt.Disp(bytes)").count(), 2, "{module}");
+    assert!(!module.contains("DispDesc(lt.Copy(bytes)"), "{module}");
+    assert!(
+        module.contains("func Lt_PayloadDisplayCompactText"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_PayloadDisplayFallbackText"),
+        "{module}"
+    );
+}

@@ -2537,8 +2537,11 @@ impl<'a> Emitter<'a> {
                         for (arg_index, arg) in args.iter().enumerate() {
                             if let IrPattern::Binding { name, ty } = arg {
                                 if scope.uses(name) {
+                                    // The payload type is deliberately not
+                                    // remembered here: the fallback path renders
+                                    // the body before it knows payload types, and
+                                    // both paths must produce identical values.
                                     let local = self.declare(name);
-                                    self.remember_ty(name, ty);
                                     let value = format!("{binding}.Values[{arg_index}]");
                                     let cast = self.cast(ty, &value);
                                     lines.push(format!("{body_pad}{local} := {cast}"));
@@ -2547,9 +2550,9 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     IrPattern::Binding { name, ty } => {
+                        let _ = ty;
                         if scope.uses(name) {
                             let local = self.declare(name);
-                            self.remember_ty(name, ty);
                             lines.push(format!("{body_pad}{local} := {binding}"));
                         }
                     }
