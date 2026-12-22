@@ -442,13 +442,13 @@ Milestones M1–M9 below are the **v1 plan** and now have only historical value:
 built, then replaced by the v2 design (`package` + `struct` + receiver functions) which
 changed the declaration layer in all crates. What applies now is the following status table.
 
-**Current snapshot (2026-12-22).** `0.17.2` is the latest release. All five
+**Current snapshot (2026-12-22).** `0.17.3` is the latest release. All five
 targets pass conformance, and every audit unit has been rerun after the
 low-level-types work with no open findings (see
 [`engineering/audit/README.md`](engineering/audit/README.md)). Dependency
 management v2 (lock v2, backtracking resolver, sparse registry with trust
 hooks, workspaces) shipped in `#195`; multi-version per source remains deferred
-to Phase 5. The `gntrees/sql-builder` pilot is pinned to `0.17.2` (`#54`) and is
+to Phase 5. The `gntrees/sql-builder` pilot is pinned to `0.17.3` (`#55`) and is
 the active work item; feature work is frozen until real pilot evidence shows a
 gap.
 
@@ -470,7 +470,7 @@ gap.
    `class` gone, `pub` → `export`, lowercase stdlib, `Ordering` rejected as a type).
 2. **Pilot (in progress).** The SQL builder port in the pilot repo is the proof
    that the `package`/`struct` model is enough for a real library. It is pinned
-   to `0.17.2` (`#54`). Real pilot evidence, including DB-backed validation,
+   to `0.17.3` (`#55`). Real pilot evidence, including DB-backed validation,
    determines whether a feature gap exists; until then the policy is feature
    freeze / pilot-driven work order.
 3. ~~**Audit (in progress).**~~ **Complete (2026-12-22).** All 12 units were
@@ -501,7 +501,7 @@ and only replaces the declaration layer and the emitters.
 The policy is **feature freeze / pilot-driven work order** until real pilot
 evidence (including DB-backed validation) shows a gap. Three things are locked:
 
-1. **The first user is the author himself.** Pilot project: SQL builder in the `gntrees-sql-builder` repo, rewritten in `.lt` on a new branch, for the TS/Python/Go targets only. `main` in that repo keeps the 15 languages generated the old way; the two are not synchronized. The pilot is pinned to `0.17.2` (`#54`).
+1. **The first user is the author himself.** Pilot project: SQL builder in the `gntrees-sql-builder` repo, rewritten in `.lt` on a new branch, for the TS/Python/Go targets only. `main` in that repo keeps the 15 languages generated the old way; the two are not synchronized. The pilot is pinned to `0.17.3` (`#55`).
 2. **The work order is determined by pilot findings**, not by spec completeness. The backlog is written below, and every entry needs a rationale that can be pointed to.
 3. **Compatibility: no promise until 1.0.** After 1.0, the meaning of released features is locked; additions go into minor versions. Before 1.0, semantic changes are allowed, but must be recorded in `CHANGELOG.md` and reflected in the playground evidence.
 
