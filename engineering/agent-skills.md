@@ -26,22 +26,24 @@ available, which models are used, and what is deliberately not installed.
 
 ## Model policy
 
-Reviewer work — `sol-loop` and `code-audit` — uses the
-**`opencode-go`** subscription with cheap models: not free models, not flagship models.
+Reviewer work — `sol-loop` and `code-audit` — is **provider-agnostic**: it uses
+the configured reviewer provider with a cheap model. No provider subscription
+is hardcoded in the repo rules.
 
-| Order | Model | USD per 1M tokens (in/out) |
-|---|---|---|
-| Primary | `opencode-go/deepseek-v4.1-flash` | 0.15 / 0.60 |
-| Fallback 1 | `opencode-go/mimo-v2.6-flash` | 0.14 / 0.28 |
-| Fallback 2 | `opencode-go/qwen3.8-flash` | 0.15 / 0.47 |
+Current default (2026-12-22): provider **`openkodo`**, model
+**`openkodo/deepseek-v4.1-flash-1214`**. To switch providers, update the
+configured reviewer model in the harness/PR record; do not edit this rule unless
+the policy itself changes. Record the actual provider and model in each PR.
 
 The rules:
 
 - The reviewer runs as a **read-only** subagent; it may not edit,
   commit, push, or start another subagent.
-- Do not use `-free` models, contributor/alpha variants, or flagship models
-  (Kimi K3, Grok, Gemini Argon, Claude Opus). If all three models above cannot
-  run, report the blockage — do not move up to an expensive model without permission.
+- Use the cheapest flash/fast model on the configured provider that can do the
+  review. Do not use `-free` models, contributor/alpha variants, or flagship
+  models (Kimi K3, Grok, Gemini Argon, Claude Opus) unless the user explicitly
+  approves a different provider/model. If the configured model cannot run,
+  report the blockage — do not move up to an expensive model without permission.
 - Skills never change the main session's model.
 - These models are cheap but **not free**, so the round cap (3, at most 5)
   limits cost as well as time and noise.
@@ -86,12 +88,9 @@ Every PR that is not docs/site-only must be reviewed before it is merged—there
 is no CI-only merge:
 
 1. Run the `sol-loop` skill (trigger: `sol loop`) on the PR diff
-   (`git diff <base>...<head>`) with the cheap `opencode-go` reviewer from the
-   Model policy table above, in order: primary
-   `opencode-go/deepseek-v4.1-flash`, fallback 1
-   `opencode-go/mimo-v2.6-flash`, fallback 2
-   `opencode-go/qwen3.8-flash`. The reviewer is read-only and gets the base,
-   intent, and check results.
+   (`git diff <base>...<head>`) with a cheap reviewer from the configured
+   provider (Model policy above; currently `openkodo/deepseek-v4.1-flash-1214`).
+   The reviewer is read-only and gets the base, intent, and check results.
 2. A `blocker` or `should` finding is resolved only when it is fixed in the
    diff or the reviewer explicitly accepts the disagreement backed by concrete
    evidence. An unresolved dispute after two replies, or the end of the round
@@ -165,7 +164,7 @@ The names match the job names in `.github/workflows/ci.yml`, `docs.yml`, and
 
 | Skill | Reason |
 |---|---|
-| `council` | Needs three different providers (Claude, GPT, Gemini); conflicts with the decision to use "a single `opencode-go` subscription only". |
+| `council` | Needs multiple providers; conflicts with the single-reviewer, provider-agnostic policy above. |
 | `full-send`, `full-stop` | Give blanket permission to merge without the mandatory review rule for non-docs/site changes (the docs/site fast path is already exempt). |
 
 ## Parallel threads
@@ -188,8 +187,9 @@ This repo has at times been worked on by several sessions/threads at once. The r
 - Original source: <https://github.com/t3dotgg/tstack/tree/main/skills>
 - The files are in `~/.agents/skills/<name>/SKILL.md`. New sessions load them automatically;
   nothing needs a restart other than starting a session.
-- Adaptations made during installation: `sol-loop` and `code-audit` use the three
-  cheap `opencode-go` models above (not GPT Sol); `code-audit` is not in
+- Adaptations made during installation: `sol-loop` and `code-audit` use the
+  configured provider's cheap reviewer model (currently
+  `openkodo/deepseek-v4.1-flash-1214`; not GPT Sol); `code-audit` is not in
   tstack and was written for this repo; `file-pr`/`babysit-pr` are adjusted to
   the required checks and squash workflow here.
 - Installation date: 2026-12-02. `file-pr`, `babysit-pr`,
