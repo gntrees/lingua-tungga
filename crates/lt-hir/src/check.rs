@@ -27,6 +27,7 @@ pub fn check_program(
     check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
     check_api_surface(&program, &mut diagnostics);
+    check_abi_surface(&program, &mut diagnostics);
     check_imports(&program, &mut diagnostics, &mut refs);
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
@@ -121,10 +122,11 @@ fn contains_error(ty: &Ty) -> bool {
 
 // ----------------------------------------------------------------- api types
 
-/// Every `api` declaration must be expressible without the LT runtime: scalars,
-/// `Option`/`Result` of api types, fixed-size arrays of them, and non-generic
-/// api records/enums. Recursion is rejected because a by-value layout would be
-/// infinite.
+/// Every plain `api` declaration must be expressible without the LT runtime:
+/// scalars, `Option`/`Result` of api types, fixed-size arrays of them, and
+/// non-generic api records/enums. Recursion is rejected because a by-value
+/// layout would be infinite. `api abi` declarations are checked separately by
+/// `check_abi_surface`, which has the stricter ABI-safe closure rules.
 fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
     let mut api_types: HashSet<TypeName> = HashSet::new();
     for module in &program.modules {
@@ -156,7 +158,7 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             diagnostics,
         };
         for strukt in &module.structs {
-            if !strukt.is_api {
+            if !strukt.is_api || strukt.is_abi {
                 continue;
             }
             for field in &strukt.fields {
@@ -168,7 +170,7 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             }
         }
         for enumeration in &module.enums {
-            if !enumeration.is_api {
+            if !enumeration.is_api || enumeration.is_abi {
                 continue;
             }
             for variant in &enumeration.variants {
@@ -185,7 +187,7 @@ fn check_api_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             }
         }
         for function in &module.functions {
-            if !function.is_api {
+            if !function.is_api || function.is_abi {
                 continue;
             }
             for (name, ty, span) in &function.params {
@@ -410,6 +412,284 @@ fn api_type_span(program: &Program, name: &TypeName) -> Option<(ModuleId, Span)>
         .iter()
         .find(|decl| decl.name == name.name)
         .map(|decl| (module.id, decl.span))
+}
+
+// ----------------------------------------------------------------- abi types
+
+/// `api abi` is the nominal, opt-in ABI-safe surface. Every declaration marked
+/// `api abi` must be non-generic, and every type reachable from its fields,
+/// enum payloads, and procedure signature must itself be ABI-safe: fixed-width
+/// scalars, text/bytes/JSON/decimal values, fixed arrays, `Option`/`Result`,
+/// thin function pointers, builtin enums, and `api abi` named types/handles.
+/// Collections and closures are outside C ABI v1.
+fn check_abi_surface(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        let mut abi = AbiCheck {
+            program,
+            module_id: module.id,
+            source: &module.source,
+            diagnostics,
+        };
+        for strukt in &module.structs {
+            if !strukt.is_abi {
+                continue;
+            }
+            if !strukt.generics.is_empty() {
+                abi.reject(
+                    strukt.span,
+                    format!(
+                        "`api abi` struct `{}` cannot be generic; declare `{}` without type parameters (generic declarations are not ABI-safe)",
+                        strukt.name, strukt.name
+                    ),
+                );
+                continue;
+            }
+            for field in &strukt.fields {
+                abi.check(
+                    &field.ty,
+                    field.span,
+                    &format!("field `{}` of `api abi struct {}`", field.name, strukt.name),
+                );
+            }
+        }
+        for enumeration in &module.enums {
+            if !enumeration.is_abi {
+                continue;
+            }
+            if !enumeration.generics.is_empty() {
+                abi.reject(
+                    enumeration.span,
+                    format!(
+                        "`api abi` enum `{}` cannot be generic; declare `{}` without type parameters (generic declarations are not ABI-safe)",
+                        enumeration.name, enumeration.name
+                    ),
+                );
+                continue;
+            }
+            for variant in &enumeration.variants {
+                for payload in &variant.payload {
+                    abi.check(
+                        payload,
+                        variant.span,
+                        &format!(
+                            "variant `{}` of `api abi enum {}`",
+                            variant.name, enumeration.name
+                        ),
+                    );
+                }
+            }
+        }
+        for function in &module.functions {
+            if !function.is_abi {
+                continue;
+            }
+            if !function.generics.is_empty() {
+                abi.reject(
+                    function.span,
+                    format!(
+                        "`api abi` procedure `{}` cannot be generic; declare `{}` without type parameters (generic declarations are not ABI-safe)",
+                        function.name, function.name
+                    ),
+                );
+                continue;
+            }
+            for (name, ty, span) in &function.params {
+                abi.check(
+                    ty,
+                    *span,
+                    &format!("parameter `{name}` of `api abi {} :: ...`", function.name),
+                );
+            }
+            if !matches!(function.ret, Ty::Unit) {
+                abi.check(
+                    &function.ret,
+                    function.span,
+                    &format!("return type of `api abi {} :: ...`", function.name),
+                );
+            }
+        }
+    }
+}
+
+struct AbiCheck<'a, 'b> {
+    program: &'a Program,
+    module_id: ModuleId,
+    source: &'a str,
+    diagnostics: &'b mut Vec<(ModuleId, Diagnostic)>,
+}
+
+impl AbiCheck<'_, '_> {
+    fn reject(&mut self, span: Span, message: String) {
+        let loc = line_col_at(self.source, span.start);
+        self.diagnostics.push((
+            self.module_id,
+            Diagnostic::error(message, span, loc.line, loc.col),
+        ));
+    }
+
+    fn check(&mut self, ty: &Ty, span: Span, where_: &str) {
+        match ty {
+            Ty::Fixed(_)
+            | Ty::Bool
+            | Ty::DecimalFixed { .. }
+            | Ty::JsonNumber
+            | Ty::Text(_)
+            | Ty::Bytes
+            | Ty::Unit
+            | Ty::Error => {}
+            Ty::Int => self.reject(
+                span,
+                format!(
+                    "{where_}: `Int` is native-only and not ABI-safe; use a fixed-width integer (`I8`..`U128`)"
+                ),
+            ),
+            Ty::Decimal => self.reject(
+                span,
+                format!(
+                    "{where_}: `Decimal` is native-only and not ABI-safe; use `Decimal<S, W>`"
+                ),
+            ),
+            Ty::Str => self.reject(
+                span,
+                format!(
+                    "{where_}: `Str` is native-only and not ABI-safe; use `Utf8` or `Ascii`"
+                ),
+            ),
+            Ty::List(_) | Ty::Map(_, _) | Ty::Dict(_) | Ty::Set(_) => {
+                let described = ty.to_string();
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is native-only and not ABI-safe (collections are outside C ABI v1)"
+                    ),
+                );
+            }
+            Ty::Fn(_, _) => {
+                let described = ty.to_string();
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is native-only and not ABI-safe (closures capture a runtime environment; only thin `(A, ...) -> R` function pointers cross C ABI v1)"
+                    ),
+                );
+            }
+            Ty::Option(inner) | Ty::Array(inner, _) => self.check(inner, span, where_),
+            Ty::Result(ok, err) => {
+                self.check(ok, span, where_);
+                self.check(err, span, where_);
+            }
+            Ty::FnPtr(params, ret) => {
+                for param in params {
+                    self.check(param, span, where_);
+                }
+                self.check(ret, span, where_);
+            }
+            Ty::Named(name, args) => self.check_named(ty, name, args, span, where_),
+            Ty::Handle(name) => {
+                if self
+                    .program
+                    .handle_of(name)
+                    .is_some_and(|handle| handle.is_abi)
+                {
+                    return;
+                }
+                if self.program.handle_of(name).is_some() {
+                    self.reject(
+                        span,
+                        format!(
+                            "{where_}: `{}` is an `api` handle but not ABI-safe; declare it `api abi {} :: handle`",
+                            name.name, name.name
+                        ),
+                    );
+                } else {
+                    self.reject(
+                        span,
+                        format!(
+                            "{where_}: `{}` is not an `api abi` handle",
+                            name.name
+                        ),
+                    );
+                }
+            }
+            Ty::Generic(name) => self.reject(
+                span,
+                format!(
+                    "{where_}: `{name}` is a generic type parameter, which is not ABI-safe (generic declarations cannot be `api abi`)"
+                ),
+            ),
+            Ty::Var(_) => self.reject(
+                span,
+                format!(
+                    "{where_}: `{ty}` is an unresolved type, which is not ABI-safe"
+                ),
+            ),
+        }
+    }
+
+    fn check_named(&mut self, ty: &Ty, name: &TypeName, args: &[Ty], span: Span, where_: &str) {
+        if TypeName::is_builtin_enum(name)
+            || (self.program.prelude() == Some(name.module) && builtin_enum(&name.name).is_some())
+        {
+            return;
+        }
+        let described = ty.to_string();
+        if let Some(strukt) = self.program.struct_of(name) {
+            if !strukt.is_api {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is not an `api abi` type; declare `api abi {} :: struct` if it belongs in the ABI",
+                        name.name
+                    ),
+                );
+            } else if !strukt.is_abi {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is an `api` type but not ABI-safe; declare it `api abi`"
+                    ),
+                );
+            } else if !args.is_empty() {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` uses generic arguments, which are not ABI-safe (generic declarations cannot be `api abi`)"
+                    ),
+                );
+            }
+            return;
+        }
+        if let Some(enumer) = self.program.enum_of(name) {
+            if !enumer.is_api {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is not an `api abi` type; declare `api abi {} :: enum` if it belongs in the ABI",
+                        name.name
+                    ),
+                );
+            } else if !enumer.is_abi {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` is an `api` type but not ABI-safe; declare it `api abi`"
+                    ),
+                );
+            } else if !args.is_empty() {
+                self.reject(
+                    span,
+                    format!(
+                        "{where_}: `{described}` uses generic arguments, which are not ABI-safe (generic declarations cannot be `api abi`)"
+                    ),
+                );
+            }
+            return;
+        }
+        self.reject(
+            span,
+            format!("{where_}: `{described}` is not an `api abi` type"),
+        );
+    }
 }
 
 /// Function types are values, not data: they cannot be stored in a struct, an
