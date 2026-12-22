@@ -14,7 +14,6 @@ use lt_hir::{
     check_entries, check_entries_with_dependencies, normalize, DependencyResolver, FileDiagnostic,
     MapLoader, ModuleId, Program, ResolvedDependency,
 };
-use lt_ir::lower_program;
 use serde::{Deserialize, Serialize};
 
 /// One diagnostic, with a 1-based range suitable for editor gutters.
@@ -99,10 +98,18 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
             };
         }
     };
-    let out = manifest
+    let out = match manifest
         .as_ref()
         .and_then(|manifest| manifest.build.out.clone())
-        .unwrap_or_else(|| "out".to_string());
+    {
+        Some(out) if manifest_root == Path::new(".") => out,
+        Some(out) => manifest_root.join(out).to_string_lossy().into_owned(),
+        None => "out".to_string(),
+    };
+    let boundary = manifest
+        .as_ref()
+        .map(|manifest| manifest.api.boundary)
+        .unwrap_or(lt_hir::BoundaryMode::Convert);
 
     // Diagnostics carry loader-normalized paths, but the editor keys files by
     // the request key, and files that fail to parse never become modules, so
@@ -120,9 +127,15 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
 
     let entry = PathBuf::from(&request.entry);
     let checked = match manifest {
-        Some(manifest) => {
+        Some(_) => {
+            let files = request
+                .files
+                .iter()
+                .map(|(key, source)| (normalize(PathBuf::from(key)), source.clone()))
+                .collect();
             let mut dependencies = MapDependencies {
-                manifest,
+                files,
+                manifests: BTreeMap::new(),
                 root: manifest_root,
             };
             check_entries_with_dependencies(&[entry], &mut loader, &mut dependencies)
@@ -139,15 +152,33 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
         };
     }
 
-    // Emitted module names are package names. The checker rejects duplicate
-    // package names, so they are unique within one request.
+    // Package names are unique per dependency, not per build. Mirror the CLI
+    // output layout: external packages live under `_deps/<key>/` so two
+    // dependencies (or a dependency and the root project) may share a package
+    // name without their emitted files colliding.
     let names: Vec<String> = checked
         .program
         .modules
         .iter()
-        .map(|module| module.name.clone())
+        .map(|module| {
+            let dependency = &checked.program.dependencies[module.dependency];
+            if dependency.is_root {
+                return module.name.clone();
+            }
+            let relative = module
+                .path
+                .strip_prefix(&dependency.root)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| PathBuf::from(&module.name));
+            format!(
+                "_deps/{}/{}",
+                dependency.key,
+                output_name(&relative, &module.name)
+            )
+        })
         .collect();
-    let (ir, lower_diagnostics) = lower_program(&checked.program, &checked.types, names);
+    let (ir, lower_diagnostics) =
+        lt_ir::lower_program_with_boundary(&checked.program, &checked.types, names, boundary);
     if !lower_diagnostics.is_empty() {
         return CompileResponse {
             ok: false,
@@ -167,22 +198,27 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
     outputs.insert("ts".to_string(), emitted(lt_emit_ts::emit_package(&ir)));
     outputs.insert("py".to_string(), emitted(lt_emit_py::emit_package(&ir)));
     outputs.insert("go".to_string(), emitted(lt_emit_go::emit_package(&ir)));
-    outputs.insert("c".to_string(), emitted(lt_emit_c::emit_package(&ir)));
+    let mut c_outputs = Vec::new();
+    let mut c_usage = Vec::new();
+    for file in emitted(lt_emit_c::emit_usage(&ir)) {
+        if file.path.starts_with("usage/") {
+            c_usage.push(file);
+        } else {
+            c_outputs.push(file);
+        }
+    }
+    outputs.insert("c".to_string(), c_outputs);
     outputs.insert("rs".to_string(), emitted(lt_emit_rs::emit_package(&ir)));
 
     let mut usage = BTreeMap::new();
     usage.insert("ts".to_string(), emitted(lt_emit_ts::emit_usage(&ir)));
     usage.insert("py".to_string(), emitted(lt_emit_py::emit_usage(&ir)));
     usage.insert("go".to_string(), emitted(lt_emit_go::emit_usage(&ir)));
-    // The C emitter returns the library files together with the example; the
-    // playground lists the example itself under `usage/`.
-    usage.insert(
-        "c".to_string(),
-        emitted(lt_emit_c::emit_usage(&ir))
-            .into_iter()
-            .filter(|file| file.path.starts_with("usage/"))
-            .collect(),
-    );
+    // The C emitter returns the library files together with the example in
+    // one pass; the library half must be the package emitted above so the
+    // example compiles against it (helpers registered while rendering tests
+    // and usage live in that same package).
+    usage.insert("c".to_string(), c_usage);
     usage.insert("rs".to_string(), emitted(lt_emit_rs::emit_usage(&ir)));
 
     CompileResponse {
@@ -237,9 +273,33 @@ fn manifest_for(
 /// `[dependencies]` resolved against the same in-memory file map as the
 /// sources. Git dependencies have no checkout in the browser.
 struct MapDependencies {
-    manifest: lt_pkg::Manifest,
-    /// Directory that owns `lt.toml`; `[dependencies]` paths resolve from it.
+    /// Normalized virtual files, so the manifest at each package root can be
+    /// read without touching the filesystem.
+    files: BTreeMap<PathBuf, String>,
+    manifests: BTreeMap<PathBuf, lt_pkg::Manifest>,
+    /// Directory that owns the root `lt.toml`; project root discovery reports
+    /// it to the loader.
     root: PathBuf,
+}
+
+impl MapDependencies {
+    fn manifest_at(&mut self, from: &Path) -> Result<lt_pkg::Manifest, String> {
+        let from = normalize(from.to_path_buf());
+        if let Some(manifest) = self.manifests.get(&from) {
+            return Ok(manifest.clone());
+        }
+        let path = normalize(from.join("lt.toml"));
+        let Some(text) = self.files.get(&path) else {
+            return Err(format!(
+                "`{}` has no `lt.toml`; a dependency must declare its own manifest",
+                from.display()
+            ));
+        };
+        let manifest = lt_pkg::Manifest::parse(text)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        self.manifests.insert(from, manifest.clone());
+        Ok(manifest)
+    }
 }
 
 impl DependencyResolver for MapDependencies {
@@ -248,11 +308,13 @@ impl DependencyResolver for MapDependencies {
     }
 
     fn resolve(&mut self, from: &Path, key: &str) -> Result<ResolvedDependency, String> {
-        let spec = self
-            .manifest
-            .dependencies
-            .get(key)
-            .ok_or_else(|| format!("dependency `{key}` is not declared in lt.toml"))?;
+        let manifest = self.manifest_at(from)?;
+        let spec = manifest.dependencies.get(key).ok_or_else(|| {
+            format!(
+                "dependency `{key}` is not declared in `{}/lt.toml`",
+                normalize(from.to_path_buf()).display()
+            )
+        })?;
         if spec.git.is_some() {
             return Err(format!(
                 "dependency `{key}` uses `git`; the playground only resolves `path` dependencies"
@@ -261,13 +323,74 @@ impl DependencyResolver for MapDependencies {
         let Some(path) = &spec.path else {
             return Err(format!("dependency `{key}` needs `path`"));
         };
-        let root = normalize(from.join(path));
+        if Path::new(path).is_absolute() {
+            return Err(format!(
+                "dependency `{key}` uses an absolute path `{path}`; path dependencies must be relative"
+            ));
+        }
+        let raw_root = spec.root.as_deref().unwrap_or(".");
+        if !safe_subdir(raw_root) {
+            return Err(format!(
+                "dependency `{key}` has root `{raw_root}`; root must stay inside the dependency"
+            ));
+        }
+        let subdir = normalize_subdir(raw_root);
+        let base = normalize(from.join(path));
+        let root = if subdir == "." {
+            base
+        } else {
+            normalize(base.join(subdir))
+        };
         Ok(ResolvedDependency {
             key: key.to_string(),
             source: format!("path:{}", root.display()),
             root,
         })
     }
+}
+
+/// Output module name from a path relative to its dependency root. The file
+/// stem is free; the package name is the module name.
+fn output_name(relative: &Path, package: &str) -> String {
+    let directory = relative
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    match directory {
+        Some(directory) => format!(
+            "{}/{}",
+            directory
+                .components()
+                .map(|component| component.as_os_str().to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join("/"),
+            package
+        ),
+        None => package.to_string(),
+    }
+}
+
+fn normalize_subdir(value: &str) -> String {
+    let mut value = value.trim();
+    while let Some(rest) = value.strip_prefix("./") {
+        value = rest;
+    }
+    let value = value.trim_end_matches('/');
+    if value.is_empty() {
+        ".".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+fn safe_subdir(value: &str) -> bool {
+    let path = Path::new(value);
+    !path.is_absolute()
+        && path.components().all(|component| {
+            !matches!(
+                component,
+                std::path::Component::ParentDir | std::path::Component::RootDir
+            )
+        })
 }
 
 fn plain_diagnostic(file: String, message: String) -> Diagnostic {
@@ -741,5 +864,216 @@ mod tests {
             ),
             (3, 10, 3, 11)
         );
+    }
+
+    #[test]
+    fn c_package_and_usage_come_from_one_emission() {
+        let response = compile_graph(request(
+            &[(
+                "main.lt",
+                "main :: package {\n  uses_json :: test {\n    expect.eq(json.stringify(Value.Int(1)), \"1\")\n  }\n}\n",
+            )],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let c = response.outputs.get("c").expect("c outputs");
+        assert!(
+            c.iter().any(|file| file.path == "lt_json.c"),
+            "C package is missing the JSON runtime required by the usage example: {:?}",
+            c.iter().map(|file| &file.path).collect::<Vec<_>>()
+        );
+        let api = c
+            .iter()
+            .find(|file| file.path == "lt_api.h")
+            .expect("lt_api.h");
+        assert!(
+            api.contents.contains("LtJson_stringify"),
+            "C package does not declare the helper used by the example"
+        );
+        let usage = response.usage.get("c").expect("c usage");
+        assert!(usage
+            .iter()
+            .any(|file| file.path.starts_with("usage/") && file.contents.contains("LtJson_")));
+    }
+
+    #[test]
+    fn applies_the_manifest_boundary_mode() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "p :: package {\n  export api echo :: (a: Ascii) -> Ascii { a }\n}\n",
+                ),
+                ("lt.toml", "[api]\nboundary = \"trap\"\n"),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let gen = response
+            .outputs
+            .get("c")
+            .expect("c outputs")
+            .iter()
+            .find(|file| file.path == "lt_gen.c")
+            .expect("lt_gen.c");
+        assert!(
+            gen.contents.contains("lt_validate_ascii("),
+            "trap boundary was not applied:\n{}",
+            gen.contents
+        );
+        assert!(
+            !gen.contents.contains("lt_ascii_boundary("),
+            "convert boundary was emitted despite [api] boundary = \"trap\""
+        );
+    }
+
+    #[test]
+    fn prefixes_dependency_modules_even_when_package_names_repeat() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "shared :: package {\n  da :: import shared from \"a\"\n  db :: import shared from \"b\"\n  export root_make :: () -> I64 { 1 }\n  export a_make :: () -> I64 { da.make() }\n  export b_make :: () -> I64 { db.make() }\n}\n",
+                ),
+                ("lda/lt.toml", "[dependencies]\n"),
+                (
+                    "lda/shared.lt",
+                    "shared :: package {\n  export make :: () -> I64 { 2 }\n}\n",
+                ),
+                ("ldb/lt.toml", "[dependencies]\n"),
+                (
+                    "ldb/shared.lt",
+                    "shared :: package {\n  export make :: () -> I64 { 3 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\na = { path = \"lda\" }\nb = { path = \"ldb\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let ts = response.outputs.get("ts").expect("ts");
+        let paths: Vec<&str> = ts
+            .iter()
+            .map(|file| file.path.as_str())
+            .filter(|path| path.ends_with("shared.ts"))
+            .collect();
+        assert!(paths.contains(&"src/shared.ts"), "{paths:?}");
+        assert!(paths.contains(&"src/_deps/a/shared.ts"), "{paths:?}");
+        assert!(paths.contains(&"src/_deps/b/shared.ts"), "{paths:?}");
+        let mut unique = paths.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(
+            unique.len(),
+            paths.len(),
+            "duplicate output paths: {paths:?}"
+        );
+    }
+
+    #[test]
+    fn resolves_transitive_dependencies_from_their_own_manifest() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                ),
+                (
+                    "deps/util/lt.toml",
+                    "[dependencies]\nleaf = { path = \"../leaf\" }\n",
+                ),
+                (
+                    "deps/util/util.lt",
+                    "util :: package {\n  leaf :: import from \"leaf\"\n  export answer :: () -> I64 { leaf.value() }\n}\n",
+                ),
+                (
+                    "deps/leaf/leaf.lt",
+                    "leaf :: package {\n  export value :: () -> I64 { 42 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\nutil = { path = \"deps/util\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let ts = response.outputs.get("ts").expect("ts");
+        assert!(
+            ts.iter().any(|file| file.contents.contains("answer")),
+            "missing transitive package output"
+        );
+        assert!(
+            ts.iter().any(|file| file.path.contains("_deps/util/leaf")),
+            "transitive dependency was not scoped under its key: {:?}",
+            ts.iter().map(|file| &file.path).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn applies_dependency_root_and_rejects_absolute_paths() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                ),
+                (
+                    "deps/util/pkg/util.lt",
+                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\nutil = { path = \"deps/util\", root = \"pkg\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+
+        let absolute = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "main :: package {\n  util :: import from \"util\"\n  export run :: () -> I64 { util.answer() }\n}\n",
+                ),
+                (
+                    "deps/util/util.lt",
+                    "util :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\nutil = { path = \"/abs/util\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(!absolute.ok);
+        assert!(
+            absolute
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.message.contains("absolute path")),
+            "{:?}",
+            absolute.diagnostics
+        );
+    }
+
+    #[test]
+    fn joins_build_out_with_the_manifest_root() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "sub/main.lt",
+                    "main :: package {\n  export answer :: () -> I64 { 42 }\n}\n",
+                ),
+                ("sub/lt.toml", "[build]\nout = \"dist\"\n"),
+            ],
+            "sub/main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        assert_eq!(response.out, "sub/dist");
     }
 }

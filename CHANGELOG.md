@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- **Playground/WebAssembly compiler audit fixes.** C packages and usage examples now come from one emission so generated examples compile against the returned package; virtual `lt.toml` `[api] boundary` and nested `[build] out` roots are honored; dependency packages are emitted under `_deps/<key>/`; and path dependencies resolve transitive manifests from their own roots, apply `root`, and reject absolute paths.
+
 ### Dependency management v2
 
 - **Manifest and workspace support.** `lt.toml` now accepts `[package]`
