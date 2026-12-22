@@ -611,7 +611,11 @@ fn renames_a_function_in_every_file_that_uses_it() {
     let lib_edits = changes[&file_uri(&lib)].as_array().unwrap();
     let main_edits = changes[&file_uri(&main)].as_array().unwrap();
     assert_eq!(lib_edits.len(), 1, "the declaration: {changes}");
-    assert_eq!(main_edits.len(), 2, "both calls: {changes}");
+    assert_eq!(
+        main_edits.len(),
+        3,
+        "import specifier and both calls: {changes}"
+    );
     assert!(lib_edits
         .iter()
         .chain(main_edits)
@@ -1533,8 +1537,8 @@ fn imported_type_collisions_resolve_in_the_importing_scope() {
     let references = response(&responses, 3).as_array().unwrap();
     assert_eq!(
         references.len(),
-        4,
-        "alpha declaration plus three unqualified uses: {references:?}"
+        5,
+        "alpha declaration, import specifier, and three unqualified uses: {references:?}"
     );
     assert!(references
         .iter()
@@ -1553,8 +1557,14 @@ fn imported_type_collisions_resolve_in_the_importing_scope() {
     let alpha_edits = changes[&alpha_uri].as_array().unwrap();
     let app_edits = changes[&app_uri].as_array().unwrap();
     assert_eq!(alpha_edits.len(), 1, "{changes}");
-    assert_eq!(app_edits.len(), 3, "{changes}");
+    assert_eq!(app_edits.len(), 4, "{changes}");
     assert!(changes.get(&beta_uri).is_none(), "{changes}");
+    assert!(
+        app_edits
+            .iter()
+            .any(|edit| edit["newText"] == json!("Spot")),
+        "{changes}"
+    );
 }
 
 #[test]

@@ -27,7 +27,7 @@ pub fn check_program(
     check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
     check_api_surface(&program, &mut diagnostics);
-    check_imports(&program, &mut diagnostics);
+    check_imports(&program, &mut diagnostics, &mut refs);
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
@@ -2092,7 +2092,11 @@ fn lookup_type(
 /// Every destructured import must name a declaration that exists **and** is
 /// exported. Reported once per import item so the message is precise instead of
 /// surfacing later as "unknown type".
-fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+fn check_imports(
+    program: &Program,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    refs: &mut Refs,
+) {
     for module_id in 0..program.modules.len() {
         let module = &program.modules[module_id];
 
@@ -2210,6 +2214,32 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
                         || find_public_binding(program, import.module, &item.name).is_some());
 
                 if is_type || is_value {
+                    let declaration = find_public_struct(program, import.module, &item.name)
+                        .map(|(module, decl)| (module, decl.span))
+                        .or_else(|| {
+                            find_public_enum(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_handle(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_fn(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_binding(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        });
+                    if let Some((decl_module, declaration_span)) = declaration {
+                        let name_span = if item.alias.is_some() {
+                            Span::new(item.span.end - item.name.len(), item.span.end)
+                        } else {
+                            item.span
+                        };
+                        refs.insert(module_id, name_span, (decl_module, declaration_span));
+                    }
                     // Only explicit aliases are validated against the bound
                     // declaration kind; source names keep their own package's
                     // naming style (e.g. `MAX_AMOUNT`).
