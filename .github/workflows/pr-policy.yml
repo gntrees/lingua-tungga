@@ -4,13 +4,6 @@ name: pr-policy
 #   - changes under crates/ or runtimes/ carry a sol-loop marker in the PR body
 #     (or the no-sol-loop label)
 #   - changes under crates/ or runtimes/ touch CHANGELOG.md (or the no-changelog label)
-#
-# Policy violations are published as the required `pr policy` check run, not as a
-# failed workflow job: GitHub emails the actor whenever a workflow run fails, so
-# ordinary missing-marker iterations during development would flood the actor's
-# inbox. The workflow job itself stays green; the required check still blocks
-# merge until the PR passes. Fork PRs have a read-only token, so their job keeps
-# the old fail-the-job behavior under the required `pr policy` name instead.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
@@ -19,18 +12,16 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: write
 
 jobs:
   policy:
-    name: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'policy report' || 'pr policy' }}
+    name: pr policy
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7
         with:
           script: |
             const pull = context.payload.pull_request;
-            const isFork = pull.head.repo.full_name !== `${context.repo.owner}/${context.repo.repo}`;
             const labels = new Set(pull.labels.map((label) => label.name));
             const files = await github.paginate(github.rest.pulls.listFiles, {
               owner: context.repo.owner,
@@ -58,37 +49,10 @@ jobs:
                 );
               }
             }
-            const summary = problems.length
-              ? problems.map((problem) => `- ${problem}`).join('\n')
-              : 'All checks passed.';
             await core.summary
               .addHeading('PR policy')
-              .addRaw(summary)
+              .addRaw(problems.length ? problems.map((problem) => `- ${problem}`).join('\n') : 'All checks passed.')
               .write();
-            if (isFork) {
-              // Fork pull_request tokens are read-only; the job's own check run
-              // is the required gate, so failing it still blocks merge.
-              if (problems.length) {
-                core.setFailed(problems.join(' '));
-              }
-            } else {
-              try {
-                await github.rest.checks.create({
-                  owner: context.repo.owner,
-                  repo: context.repo.repo,
-                  name: 'pr policy',
-                  head_sha: pull.head.sha,
-                  status: 'completed',
-                  conclusion: problems.length ? 'failure' : 'success',
-                  output: {
-                    title: 'PR policy',
-                    summary,
-                  },
-                });
-              } catch (error) {
-                // If the required check cannot be published, fail the job so the
-                // infrastructure problem is visible instead of silently leaving
-                // the required check missing.
-                core.setFailed(`Could not publish the pr policy check: ${error.message}`);
-              }
+            if (problems.length) {
+              core.setFailed(problems.join(' '));
             }
