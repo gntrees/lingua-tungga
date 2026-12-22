@@ -1557,3 +1557,27 @@ temps :: package {
     assert!(module.contains("matchValue := int64(9)"), "{module}");
     assert!(module.contains("matchValue_3 := o"), "{module}");
 }
+
+#[test]
+fn generated_temps_do_not_shadow_module_functions() {
+    let source = r#"
+api_names :: package {
+  match_value :: (v: I64) -> I64 { v }
+
+  export pick :: (o: Option<I64>) -> I64 {
+    match o {
+      Some(n) => match_value(n)
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("api_names.lt", source)], "api_names.lt", false);
+    let module = find(&files, "gen/api_names/api_names.go");
+    assert!(
+        module.contains("func matchValue(v int64) int64"),
+        "{module}"
+    );
+    assert!(module.contains("matchValue_2 := o"), "{module}");
+    assert!(module.contains("matchValue(n)"), "{module}");
+}

@@ -830,6 +830,7 @@ fn ir_module(name: &str, functions: Vec<IrFn>) -> IrProgram {
             functions,
             bindings: Vec::new(),
             tests: Vec::new(),
+            capture_snapshots: Vec::new(),
         }],
         names: vec![name.to_string()],
     }
@@ -1124,4 +1125,28 @@ brands :: package {
             && runtime.contains("leftBrand !== rightBrand"),
         "{runtime}"
     );
+}
+
+#[test]
+fn generated_temps_do_not_shadow_module_api_functions() {
+    let source = r#"
+api_names :: package {
+  export api match_value :: (v: I64) -> I64 { v }
+
+  export pick :: (o: Option<I64>) -> I64 {
+    match o {
+      Some(n) => match_value(n)
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("api_names.lt", source)], "api_names.lt");
+    let module = find(&files, "src/api_names.ts");
+    assert!(
+        module.contains("export function matchValue(v: bigint): bigint"),
+        "{module}"
+    );
+    assert!(module.contains("const matchValue_2 = o;"), "{module}");
+    assert!(module.contains("matchValue(n)"), "{module}");
 }

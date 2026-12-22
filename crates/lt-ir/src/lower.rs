@@ -43,6 +43,7 @@ pub fn lower_with_boundary(
             ret_ty: Ty::Unit,
             lambda_floors: Vec::new(),
             captures: Vec::new(),
+            capture_snapshots: Vec::new(),
             capture_stmts: Vec::new(),
             pending: Vec::new(),
             names: source_identifiers(&module.source),
@@ -99,6 +100,7 @@ pub fn lower_with_boundary(
             }
         }
 
+        let capture_snapshots = std::mem::take(&mut lowerer.capture_snapshots);
         diagnostics.extend(lowerer.diags.into_iter().map(|d| (module_id, d)));
         // Bindings are eager and order-independent in the language, but target
         // runtimes evaluate in file order: emit a binding after the bindings it
@@ -115,6 +117,7 @@ pub fn lower_with_boundary(
             functions,
             bindings,
             tests,
+            capture_snapshots,
         });
     }
 
@@ -388,6 +391,8 @@ struct Lowerer<'a> {
     lambda_floors: Vec<usize>,
     /// Captured name -> snapshot name, innermost lambda last.
     captures: Vec<HashMap<String, String>>,
+    /// Names of capture snapshots created in this module.
+    capture_snapshots: Vec<String>,
     /// Snapshot declarations for a lambda lowered here. They run at the
     /// lambda's creation point, so they become the enclosing statement's
     /// prelude rather than part of the lambda body.
@@ -1801,6 +1806,7 @@ impl<'a> Lowerer<'a> {
             .find_map(|captures| captures.get(name).cloned())
             .unwrap_or_else(|| name.to_string());
         let snapshot = self.temp("captured_value");
+        self.capture_snapshots.push(snapshot.clone());
         // The snapshot is written inside the lambda when the captured binding
         // is reassigned there; the write must not leak to the outer binding.
         self.capture_stmts.push(IrStmt::Let {

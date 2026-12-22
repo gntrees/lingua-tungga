@@ -246,6 +246,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibilit
         visibility,
         vars: std::collections::HashMap::new(),
     };
+    emitter.reserve_module_names();
 
     let mut body = String::new();
     for handle in &module.handles {
@@ -306,6 +307,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         visibility: Visibility::Test,
         vars: std::collections::HashMap::new(),
     };
+    emitter.reserve_module_names();
 
     let mut body = String::new();
     for (index, test) in module.tests.iter().enumerate() {
@@ -619,6 +621,30 @@ impl<'a> Emitter<'a> {
             Some(decl) => self.value_name(module, name, decl.is_export, decl.is_api),
             None => self.value_name(module, name, false, false),
         }
+    }
+
+    /// Reserve every module-level emitted value and type name so a generated
+    /// temporary inside any function cannot shadow a package declaration.
+    fn reserve_module_names(&mut self) {
+        let module = self.module;
+        let id = module.id;
+        let mut names = Vec::new();
+        for function in &module.functions {
+            names.push(self.value_name(id, &function.name, function.is_export, function.is_api));
+        }
+        for binding in &module.bindings {
+            names.push(self.value_name(id, &binding.name, binding.is_export, false));
+        }
+        for strukt in &module.structs {
+            names.push(self.type_target(id, &strukt.name));
+        }
+        for enumeration in &module.enums {
+            names.push(self.type_target(id, &enumeration.name));
+        }
+        for handle in &module.handles {
+            names.push(self.type_target(id, &handle.name));
+        }
+        self.reserved.extend(names);
     }
 
     fn type_target(&self, module: ModuleId, name: &str) -> String {

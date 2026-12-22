@@ -617,3 +617,56 @@ keywords :: package {
         "{module}"
     );
 }
+
+#[test]
+fn generated_temps_do_not_shadow_module_functions() {
+    let source = r#"
+api_names :: package {
+  export api match_value :: (v: I64) -> I64 { v }
+
+  export pick :: (o: Option<I64>) -> I64 {
+    match o {
+      Some(n) => match_value(n)
+      None => 0
+    }
+  }
+}
+"#;
+    let files = emit(&[("api_names.lt", source)], "api_names.lt", false);
+    let module = find(&files, "gen/api_names.py");
+    assert!(
+        module.contains("def match_value(v: int) -> int:"),
+        "{module}"
+    );
+    assert!(module.contains("match_value_2 = o"), "{module}");
+    assert!(module.contains("match_value(n)"), "{module}");
+}
+
+#[test]
+fn a_lambda_parameter_is_visible_to_match_temps() {
+    let source = r#"
+lambda_param :: package {
+  export f :: (o: Option<I64>) -> I64 {
+    g :: (match_value: I64) => {
+      y :: match o {
+        Some(n) => n
+        None => match_value
+      }
+      if y == 0 { match_value } else { match_value }
+    }
+    g(1)
+  }
+}
+"#;
+    let files = emit(&[("lambda_param.lt", source)], "lambda_param.lt", false);
+    let module = find(&files, "gen/lambda_param.py");
+    assert!(
+        module.contains("def closure(match_value: int) -> int:"),
+        "{module}"
+    );
+    assert!(
+        module.contains("match_value_3 = captured_value"),
+        "{module}"
+    );
+    assert!(module.contains("match_value_2 = match_value"), "{module}");
+}

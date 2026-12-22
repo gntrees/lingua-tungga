@@ -3718,12 +3718,39 @@ impl<'a> Emitter<'a> {
     fn helper_local(&mut self, base: &str) -> String {
         let mut candidate = base.to_string();
         let mut suffix = 2usize;
-        while self.vars.contains_key(&candidate) || self.helper_names.contains(&candidate) {
+        while self.vars.contains_key(&candidate)
+            || self.helper_names.contains(&candidate)
+            || self.module_name_taken(&candidate)
+        {
             candidate = format!("{base}_{suffix}");
             suffix += 1;
         }
         self.helper_names.insert(candidate.clone());
         candidate
+    }
+
+    /// Whether a module-level declaration already uses `name`, so an inline
+    /// helper must not shadow it.
+    fn module_name_taken(&self, name: &str) -> bool {
+        let Some(module) = self.program.modules.get(self.current) else {
+            return false;
+        };
+        module
+            .functions
+            .iter()
+            .any(|function| ident(&function.name) == name)
+            || module
+                .bindings
+                .iter()
+                .any(|binding| format!("bind_{}", ident(&binding.name)) == name)
+            || module
+                .structs
+                .iter()
+                .any(|strukt| type_ident(&strukt.name) == name)
+            || module
+                .enums
+                .iter()
+                .any(|enumeration| type_ident(&enumeration.name) == name)
     }
 
     /// True when `name` is a capture snapshot that some lambda assigns.
@@ -3945,15 +3972,6 @@ fn option_inner(ty: &Ty) -> Ty {
     }
 }
 
-/// A lowering-generated capture snapshot, `captured_value` or
-/// `captured_value_N`.
-fn is_capture_snapshot(name: &str) -> bool {
-    name == "captured_value"
-        || name.strip_prefix("captured_value_").is_some_and(|suffix| {
-            !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit())
-        })
-}
-
 /// Function values (`Box<dyn Fn>`) are not `Clone`, so a snapshot of one
 /// cannot be read back out of a `RefCell` by value.
 fn contains_fn_trait(ty: &Ty) -> bool {
@@ -3978,16 +3996,17 @@ fn contains_fn_trait(ty: &Ty) -> bool {
 fn collect_wrapped(program: &IrProgram) -> HashMap<ModuleId, HashSet<String>> {
     let mut out = HashMap::new();
     for module in &program.modules {
+        let snapshots: HashSet<String> = module.capture_snapshots.iter().cloned().collect();
         let mut captures = HashSet::new();
         let mut refs = HashSet::new();
         for function in &module.functions {
-            walk_block(&function.body, 0, &mut captures, &mut refs);
+            walk_block(&function.body, 0, &snapshots, &mut captures, &mut refs);
         }
         for test in &module.tests {
-            walk_block(&test.body, 0, &mut captures, &mut refs);
+            walk_block(&test.body, 0, &snapshots, &mut captures, &mut refs);
         }
         for binding in &module.bindings {
-            walk_expr(&binding.value, 0, &mut captures, &mut refs);
+            walk_expr(&binding.value, 0, &snapshots, &mut captures, &mut refs);
         }
         out.insert(module.id, captures);
     }
@@ -3997,30 +4016,31 @@ fn collect_wrapped(program: &IrProgram) -> HashMap<ModuleId, HashSet<String>> {
 fn walk_block(
     block: &IrBlock,
     depth: usize,
+    snapshots: &HashSet<String>,
     captures: &mut HashSet<String>,
     refs: &mut HashSet<String>,
 ) {
     for stmt in &block.stmts {
         match stmt {
-            IrStmt::Let { value, .. } => walk_expr(value, depth, captures, refs),
+            IrStmt::Let { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
             IrStmt::Assign { name, value } => {
                 refs.insert(name.clone());
-                if depth > 0 && is_capture_snapshot(name) {
+                if depth > 0 && snapshots.contains(name) {
                     captures.insert(name.clone());
                 }
-                walk_expr(value, depth, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
-            IrStmt::Return(Some(value)) => walk_expr(value, depth, captures, refs),
+            IrStmt::Return(Some(value)) => walk_expr(value, depth, snapshots, captures, refs),
             IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
             IrStmt::For { iter, body, .. } => {
-                walk_expr(iter, depth, captures, refs);
-                walk_block(body, depth, captures, refs);
+                walk_expr(iter, depth, snapshots, captures, refs);
+                walk_block(body, depth, snapshots, captures, refs);
             }
             IrStmt::While { cond, body } => {
-                walk_expr(cond, depth, captures, refs);
-                walk_block(body, depth, captures, refs);
+                walk_expr(cond, depth, snapshots, captures, refs);
+                walk_block(body, depth, snapshots, captures, refs);
             }
-            IrStmt::Expr(expr) => walk_expr(expr, depth, captures, refs),
+            IrStmt::Expr(expr) => walk_expr(expr, depth, snapshots, captures, refs),
         }
     }
 }
@@ -4028,6 +4048,7 @@ fn walk_block(
 fn walk_expr(
     expr: &IrExpr,
     depth: usize,
+    snapshots: &HashSet<String>,
     captures: &mut HashSet<String>,
     refs: &mut HashSet<String>,
 ) {
@@ -4037,103 +4058,103 @@ fn walk_expr(
         }
         IrExpr::List { items, .. } => {
             for item in items {
-                walk_expr(item, depth, captures, refs);
+                walk_expr(item, depth, snapshots, captures, refs);
             }
         }
         IrExpr::DictLit { entries, .. } => {
             for (key, value) in entries {
-                walk_expr(key, depth, captures, refs);
-                walk_expr(value, depth, captures, refs);
+                walk_expr(key, depth, snapshots, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
         }
         IrExpr::OrdCmp { left, right, .. } => {
-            walk_expr(left, depth, captures, refs);
-            walk_expr(right, depth, captures, refs);
+            walk_expr(left, depth, snapshots, captures, refs);
+            walk_expr(right, depth, snapshots, captures, refs);
         }
         IrExpr::CallValue { callee, args, .. } => {
-            walk_expr(callee, depth, captures, refs);
+            walk_expr(callee, depth, snapshots, captures, refs);
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::MapFrom { entries, .. } => walk_expr(entries, depth, captures, refs),
+        IrExpr::MapFrom { entries, .. } => walk_expr(entries, depth, snapshots, captures, refs),
         IrExpr::Json { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::Field { base, .. } => walk_expr(base, depth, captures, refs),
+        IrExpr::Field { base, .. } => walk_expr(base, depth, snapshots, captures, refs),
         IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => {
-            walk_expr(value, depth, captures, refs)
+            walk_expr(value, depth, snapshots, captures, refs)
         }
         IrExpr::StructNew { args, .. } => {
             for (_, value) in args {
-                walk_expr(value, depth, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
         }
         IrExpr::NewVariant { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::FnCall { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Builtin { receiver, args, .. } => {
-            walk_expr(receiver, depth, captures, refs);
+            walk_expr(receiver, depth, snapshots, captures, refs);
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Expect { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } => {
-            walk_expr(value, depth, captures, refs)
+            walk_expr(value, depth, snapshots, captures, refs)
         }
         IrExpr::Template { exprs, .. } => {
             for expr in exprs {
-                walk_expr(expr, depth, captures, refs);
+                walk_expr(expr, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::Try { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::Try { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
         IrExpr::If {
             cond,
             then_block,
             else_branch,
             ..
         } => {
-            walk_expr(cond, depth, captures, refs);
-            walk_block(then_block, depth, captures, refs);
+            walk_expr(cond, depth, snapshots, captures, refs);
+            walk_block(then_block, depth, snapshots, captures, refs);
             match else_branch {
-                Some(IrElse::Block(block)) => walk_block(block, depth, captures, refs),
-                Some(IrElse::If(expr)) => walk_expr(expr, depth, captures, refs),
+                Some(IrElse::Block(block)) => walk_block(block, depth, snapshots, captures, refs),
+                Some(IrElse::If(expr)) => walk_expr(expr, depth, snapshots, captures, refs),
                 None => {}
             }
         }
         IrExpr::Match {
             scrutinee, arms, ..
         } => {
-            walk_expr(scrutinee, depth, captures, refs);
+            walk_expr(scrutinee, depth, snapshots, captures, refs);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    walk_expr(guard, depth, captures, refs);
+                    walk_expr(guard, depth, snapshots, captures, refs);
                 }
-                walk_block(&arm.body, depth, captures, refs);
+                walk_block(&arm.body, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Bin { lhs, rhs, .. } => {
-            walk_expr(lhs, depth, captures, refs);
-            walk_expr(rhs, depth, captures, refs);
+            walk_expr(lhs, depth, snapshots, captures, refs);
+            walk_expr(rhs, depth, snapshots, captures, refs);
         }
-        IrExpr::Un { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::Un { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
         IrExpr::Lambda { body, .. } => match body {
-            IrLambdaBody::Expr(expr) => walk_expr(expr, depth + 1, captures, refs),
-            IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
+            IrLambdaBody::Expr(expr) => walk_expr(expr, depth + 1, snapshots, captures, refs),
+            IrLambdaBody::Block(block) => walk_block(block, depth + 1, snapshots, captures, refs),
         },
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
@@ -4194,9 +4215,10 @@ fn match_generic_pattern(
 fn body_refs(body: &IrLambdaBody) -> HashSet<String> {
     let mut refs = HashSet::new();
     let mut ignored = HashSet::new();
+    let snapshots = HashSet::new();
     match body {
-        IrLambdaBody::Expr(expr) => walk_expr(expr, 0, &mut ignored, &mut refs),
-        IrLambdaBody::Block(block) => walk_block(block, 0, &mut ignored, &mut refs),
+        IrLambdaBody::Expr(expr) => walk_expr(expr, 0, &snapshots, &mut ignored, &mut refs),
+        IrLambdaBody::Block(block) => walk_block(block, 0, &snapshots, &mut ignored, &mut refs),
     }
     refs
 }

@@ -363,6 +363,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         shadowed: module_shadowed(module),
         vars: std::collections::HashMap::new(),
     };
+    emitter.reserve_module_names();
 
     let mut body = String::new();
     for handle in &module.handles {
@@ -409,6 +410,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         shadowed: module_shadowed(module),
         vars: std::collections::HashMap::new(),
     };
+    emitter.reserve_module_names();
 
     let mut body = String::new();
     for test in &module.tests {
@@ -1350,6 +1352,30 @@ impl<'a> Emitter<'a> {
             Some((true, false)) => format!("_lt_{}_{}", self.package_slug(module), name),
             Some((false, false)) => name.to_string(),
         }
+    }
+
+    /// Reserve every module-level emitted value and type name so generated
+    /// temporaries inside functions cannot shadow package declarations.
+    fn reserve_module_names(&mut self) {
+        let module = self.module;
+        let id = module.id;
+        let mut names = Vec::new();
+        for function in &module.functions {
+            names.push(self.value_name(id, &function.name, function.is_export, function.is_api));
+        }
+        for binding in &module.bindings {
+            names.push(self.binding_name(id, &binding.name));
+        }
+        for strukt in &module.structs {
+            names.push(self.type_target(id, &strukt.name));
+        }
+        for enumeration in &module.enums {
+            names.push(self.type_target(id, &enumeration.name));
+        }
+        for handle in &module.handles {
+            names.push(self.type_target(id, &handle.name));
+        }
+        self.reserved.extend(names);
     }
 
     fn struct_ref(&mut self, module: ModuleId, name: &str) -> String {
@@ -2576,11 +2602,12 @@ impl<'a> Emitter<'a> {
             IrExpr::Lambda { params, ret, body } => {
                 let saved_vars = self.vars.clone();
                 let name = self.temp("lambda");
+                let saved_declared = std::mem::take(&mut self.declared);
+                let mut param_names = Vec::with_capacity(params.len());
                 for param in params {
                     self.vars.insert(param.name.clone(), param.ty.clone());
+                    param_names.push(self.declare(&param.name));
                 }
-                let param_names: Vec<String> =
-                    params.iter().map(|param| member(&param.name)).collect();
                 let rendered: Vec<String> = params
                     .iter()
                     .zip(&param_names)
@@ -2601,15 +2628,16 @@ impl<'a> Emitter<'a> {
                     // A snapshot of an outer binding lives in the enclosing
                     // function; writing it here needs `nonlocal` (Python
                     // otherwise rebinds it as a local of this lambda).
-                    let params: Vec<String> = param_names.clone();
+                    let param_sources: Vec<String> =
+                        params.iter().map(|param| param.name.clone()).collect();
                     let mut assigned = Vec::new();
                     assigned_names(block, &mut assigned);
                     let mut local = Vec::new();
                     declared_names(block, &mut local);
                     let renames: Vec<String> = assigned
                         .into_iter()
-                        .map(|name| member(&name))
-                        .filter(|name| !params.contains(name) && !local.contains(name))
+                        .filter(|name| !param_sources.contains(name) && !local.contains(name))
+                        .map(|name| self.alias(&name))
                         .collect();
                     if !renames.is_empty() {
                         prelude.push(format!(
@@ -2635,6 +2663,7 @@ impl<'a> Emitter<'a> {
                     IrLambdaBody::Block(block) => self.block_lines(block, level + 1, &Tail::Return),
                 };
                 self.aliases.pop();
+                self.declared = saved_declared;
                 self.vars = saved_vars;
                 if inner.is_empty() {
                     prelude.push(format!("{}pass", indent(level + 1)));

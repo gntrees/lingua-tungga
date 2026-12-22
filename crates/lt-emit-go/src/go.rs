@@ -367,6 +367,10 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         let target = emitter.binding_target(module.id, &binding.name);
         emitter.reserved.insert(target);
     }
+    for function in &module.functions {
+        let target = emitter.fn_target(module.id, &function.name);
+        emitter.reserved.insert(target);
+    }
 
     let mut body = String::new();
     for handle in &module.handles {
@@ -412,6 +416,10 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
 
     for binding in &module.bindings {
         let target = emitter.binding_target(module.id, &binding.name);
+        emitter.reserved.insert(target);
+    }
+    for function in &module.functions {
+        let target = emitter.fn_target(module.id, &function.name);
         emitter.reserved.insert(target);
     }
 
