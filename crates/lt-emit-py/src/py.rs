@@ -354,7 +354,6 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
         used: BTreeSet::new(),
         tests_mode: false,
         usage_mode: false,
@@ -384,6 +383,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
     }
+    emitter.declared.clear();
     for binding in &module.bindings {
         body.push_str(&emitter.binding_decl(binding));
         body.push('\n');
@@ -400,7 +400,6 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
         used: BTreeSet::new(),
         tests_mode: true,
         usage_mode: false,
@@ -463,7 +462,6 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
         used: BTreeSet::new(),
         tests_mode: true,
         usage_mode: true,
@@ -579,7 +577,6 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
 struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
-    temps: usize,
     used: BTreeSet<ModuleId>,
     tests_mode: bool,
     /// Rendering the runnable usage example (not package or test output).
@@ -631,9 +628,42 @@ impl<'a> Emitter<'a> {
         out
     }
 
+    /// Reserve a readable local name for a generated temporary. The base word
+    /// is used as-is when no local or reserved name owns it; otherwise a
+    /// numeric suffix keeps every temporary distinct.
     fn temp(&mut self, prefix: &str) -> String {
-        self.temps += 1;
-        format!("__{prefix}{}", self.temps)
+        let base = match prefix {
+            "i" => "index",
+            "v" => "value",
+            "arr" => "array_value",
+            "set" => "set_value",
+            "map" => "map_value",
+            "dict" => "dict_value",
+            "k" => "key",
+            "vals" => "values",
+            "f" => "field_value",
+            "lambda" => "closure",
+            "if" => "if_value",
+            "match" => "match_value",
+            "matched" => "matched",
+            "try" => "try_value",
+            "and" => "and_value",
+            "or" => "or_value",
+            other => other,
+        };
+        debug_assert!(!base.starts_with('_'));
+        let mut suffix = 1usize;
+        loop {
+            let candidate = if suffix == 1 {
+                base.to_string()
+            } else {
+                format!("{base}_{suffix}")
+            };
+            if !self.reserved.contains(&candidate) && self.declared.insert(candidate.clone()) {
+                return candidate;
+            }
+            suffix += 1;
+        }
     }
 
     /// Resolve a source name through the active `match` arm maps, innermost
@@ -1451,7 +1481,7 @@ impl<'a> Emitter<'a> {
             .is_none_or(|(_, condition)| condition.is_some())
         {
             if !decl.generics.is_empty() {
-                out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+                out.push_str("        descs = getattr(self, \"_lt_descs\", None)\n");
             }
             for variant in &decl.variants {
                 out.push_str(&format!(
@@ -1473,7 +1503,7 @@ impl<'a> Emitter<'a> {
                         let desc = if decl.generics.is_empty() {
                             desc
                         } else {
-                            format!("(_descs[{index}] if _descs is not None else {desc})")
+                            format!("(descs[{index}] if descs is not None else {desc})")
                         };
                         expression
                             .push_str(&format!(" + _lt.disp_desc(self.values[{index}], {desc})"));
@@ -1499,10 +1529,10 @@ impl<'a> Emitter<'a> {
                 .payload
                 .iter()
                 .enumerate()
-                .map(|(index, ty)| format!("_{index}: {}", self.type_ref(ty)))
+                .map(|(index, ty)| format!("value{index}: {}", self.type_ref(ty)))
                 .collect();
             let values: Vec<String> = (0..variant.payload.len())
-                .map(|index| format!("_{index}"))
+                .map(|index| format!("value{index}"))
                 .collect();
             out.push_str("\n    @staticmethod\n");
             out.push_str(&format!(
@@ -1643,7 +1673,7 @@ impl<'a> Emitter<'a> {
                 out.push_str(&format!("        return {}\n", quote(&class.name)));
             } else {
                 if !class.generics.is_empty() {
-                    out.push_str("        _descs = getattr(self, \"_lt_descs\", None)\n");
+                    out.push_str("        descs = getattr(self, \"_lt_descs\", None)\n");
                 }
                 let mut expression = quote(&format!("{}(", class.name));
                 for (index, field) in class.fields.iter().enumerate() {
@@ -1654,7 +1684,7 @@ impl<'a> Emitter<'a> {
                     let desc = if class.generics.is_empty() {
                         desc
                     } else {
-                        format!("(_descs[{index}] if _descs is not None else {desc})")
+                        format!("(descs[{index}] if descs is not None else {desc})")
                     };
                     expression.push_str(&format!(
                         " + {} + _lt.disp_desc(self.{}, {desc})",
@@ -1948,6 +1978,11 @@ impl<'a> Emitter<'a> {
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
+        self.declared.clear();
+        for param in &function.params {
+            self.declared.insert(member(&param.name));
+            self.vars.insert(param.name.clone(), param.ty.clone());
+        }
         let params: Vec<String> = function
             .params
             .iter()
@@ -2008,11 +2043,6 @@ impl<'a> Emitter<'a> {
         } else {
             Tail::Return
         };
-        self.declared.clear();
-        for param in &function.params {
-            self.declared.insert(member(&param.name));
-            self.vars.insert(param.name.clone(), param.ty.clone());
-        }
         let lines = self.block_lines(&function.body, 1, &tail);
         if lines.is_empty() {
             out.push_str("    pass\n");
@@ -2672,7 +2702,7 @@ impl<'a> Emitter<'a> {
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "{call}({}, lambda __entry: __entry.key, lambda __entry: __entry.value)",
+                        "{call}({}, lambda entry: entry.key, lambda entry: entry.value)",
                         frag.code
                     ),
                 }
@@ -3654,7 +3684,7 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "_lt.list_enumerate({recv}, lambda __i, __v: m{prelude}.{pair}(first=__i, second=__v))"
+                    "_lt.list_enumerate({recv}, lambda index, value: m{prelude}.{pair}(first=index, second=value))"
                 )
             }
             Builtin::ListZip => {
@@ -3662,7 +3692,7 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "_lt.list_zip({recv}, {}, lambda __a, __b: m{prelude}.{pair}(first=__a, second=__b))",
+                    "_lt.list_zip({recv}, {}, lambda first, second: m{prelude}.{pair}(first=first, second=second))",
                     args.join(", ")
                 )
             }
@@ -3672,15 +3702,15 @@ impl<'a> Emitter<'a> {
                 let pair = self.type_target(prelude, "Pair");
                 if matches!(kind, Builtin::DictEntries) {
                     format!(
-                        "_lt.dict_entries({recv}, lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                        "_lt.dict_entries({recv}, lambda key, value: m{prelude}.{pair}(first=key, second=value))"
                     )
                 } else if map_native {
                     format!(
-                        "_lt.map_entries({recv}, lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                        "_lt.map_entries({recv}, lambda key, value: m{prelude}.{pair}(first=key, second=value))"
                     )
                 } else {
                     format!(
-                        "{recv}.entries_pairs(lambda __k, __v: m{prelude}.{pair}(first=__k, second=__v))"
+                        "{recv}.entries_pairs(lambda key, value: m{prelude}.{pair}(first=key, second=value))"
                     )
                 }
             }

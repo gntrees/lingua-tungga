@@ -23,8 +23,8 @@ class _lt_user_Role:
         return self.to_display()
 
     @staticmethod
-    def member(_0: int) -> _lt_user_Role:
-        return _lt_user_Role("Member", (_0,), 1)
+    def member(value0: int) -> _lt_user_Role:
+        return _lt_user_Role("Member", (value0,), 1)
 
 _lt_user_Role.admin = _lt_user_Role("Admin", (), 0)
 
@@ -49,16 +49,16 @@ class _lt_user_User:
         return self.to_display()
 
 def _lt_user_label(u: _lt_user_User) -> str:
-    __match1 = u.role
-    __matched2 = False
-    if not __matched2 and __match1.tag == "Admin":
+    match_value = u.role
+    matched = False
+    if not matched and match_value.tag == "Admin":
         return "admin"
-        __matched2 = True
-    if not __matched2 and __match1.tag == "Member":
-        level: int = __match1.values[0]
+        matched = True
+    if not matched and match_value.tag == "Member":
+        level: int = match_value.values[0]
         return "member-" + str(level)
-        __matched2 = True
-    if not __matched2:
+        matched = True
+    if not matched:
         raise AssertionError("unreachable")
     raise AssertionError("unreachable")
 

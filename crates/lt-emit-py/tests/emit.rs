@@ -107,7 +107,7 @@ fn emits_a_python_package() {
     assert!(module.contains("import lt_runtime as _lt"));
     assert!(module.contains("from dataclasses import dataclass"));
     assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_Role:"));
-    assert!(module.contains("    def member(_0: int) -> _lt_user_Role:"));
+    assert!(module.contains("    def member(value0: int) -> _lt_user_Role:"));
     assert!(module.contains("_lt_user_Role.admin = _lt_user_Role(\"Admin\", (), 0)"));
     assert!(module.contains("@dataclass(frozen=True)\nclass _lt_user_User:"));
     assert!(module.contains("    name: str\n"));
@@ -117,7 +117,7 @@ fn emits_a_python_package() {
         "{module}"
     );
     assert!(module.contains("def to_display(self) -> str:"));
-    assert!(module.contains("if not __matched") && module.contains("== \"Member\":"));
+    assert!(module.contains("if not matched and match_value.tag == \"Member\":"));
 }
 
 #[test]
@@ -186,14 +186,14 @@ run :: () -> Result<I64, Utf8> {
 "#;
     let files = emit(&[("main.lt", src)], "main.lt", false);
     let main = find(&files, "gen/main.py");
-    assert!(main.contains("if __try1.tag == \"none\":"), "{main}");
+    assert!(main.contains("if try_value.tag == \"none\":"), "{main}");
     // `Option` carries no error payload, so the early return is the shared
     // empty value; a `Result` reconstructs `Err` so mypy sees the enclosing
     // result's Ok type.
     assert!(main.contains("return _lt.None_()"), "{main}");
-    assert!(!main.contains("return __try"), "{main}");
+    assert!(!main.contains("return try_value"), "{main}");
     assert_eq!(
-        main.matches("return _lt.Err(__try").count(),
+        main.matches("return _lt.Err(try_value").count(),
         1,
         "only a Result early-return carries its payload: {main}"
     );
@@ -220,10 +220,10 @@ adds :: test {
     assert!(tests.contains("import gen.suite as m0"), "{tests}");
     assert!(tests.contains("def test_adds() -> None:"), "{tests}");
     assert!(
-        tests.contains("__match1 = m0._lt_suite_add(1, 2)"),
+        tests.contains("match_value = m0._lt_suite_add(1, 2)"),
         "{tests}"
     );
-    assert!(tests.contains("_lt.expect_equal(__exp_ok1, 3)"), "{tests}");
+    assert!(tests.contains("_lt.expect_equal(ok_value, 3)"), "{tests}");
 
     // `emit_package` alone never emits tests.
     let library = emit(&[("suite.lt", src)], "suite.lt", false);
@@ -337,7 +337,7 @@ export run :: (x: I64, e: E) -> List<I64> {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a.py");
     assert!(
-        module.contains("def __lambda3(x: int) -> int:\n            return x\n"),
+        module.contains("def closure(x: int) -> int:\n            return x\n"),
         "the lambda body must read its own parameter: {module}"
     );
     assert!(
@@ -511,8 +511,39 @@ export match_value :: (e: E) -> Bool {
         "a Unit match must bind its target: {module}"
     );
     assert!(
-        !module.contains("__if"),
+        !module.contains("if_value:") && !module.contains("if_value ="),
         "a Unit if must not use a value temp: {module}"
+    );
+}
+
+#[test]
+fn generated_match_temp_avoids_a_source_local() {
+    let src = r#"
+a :: package {
+
+E :: enum { A B }
+
+export run :: (e: E) -> I64 {
+  match_value :: 7
+  match e {
+    E.A => { }
+    E.B => { }
+  }
+  match_value
+}
+
+}
+"#;
+    let files = emit(&[("a.lt", src)], "a.lt", false);
+    let module = find(&files, "gen/a.py");
+    assert!(
+        module.contains("match_value: int = 7"),
+        "the source local keeps the bare name: {module}"
+    );
+    assert!(
+        module.contains("match_value_2 = e")
+            && module.contains("if not matched and match_value_2.tag"),
+        "the generated match temp must step past the source local: {module}"
     );
 }
 
@@ -578,7 +609,7 @@ keywords :: package {
         "{module}"
     );
     assert!(
-        module.contains("if (self_ == as_):") && module.contains("class__2: int = __if1"),
+        module.contains("if (self_ == as_):") && module.contains("class__2: int = if_value"),
         "{module}"
     );
     assert!(
