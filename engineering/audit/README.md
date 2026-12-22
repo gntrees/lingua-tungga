@@ -12,7 +12,8 @@ not runs tests. A clean audit is not proof that the code is correct.
 - One unit per session. Do not combine two crates in one reviewer round.
 - Run that unit's checks first (`cargo test -p <crate>`). If it is already red,
   report that — a red unit is not audit material.
-- The reviewer is read-only, a single cheap `opencode-go` model, capped at 3 rounds per unit
+- The reviewer is read-only, a single cheap reviewer model on the configured provider
+  (see the Model policy in `engineering/agent-skills.md`), capped at 3 rounds per unit
   (5 only for security, data loss, or concurrency).
 - `blocker` findings are proven first (a small test or an `.lt` file), then recorded.
 - A fix is an ordinary change: its own branch, its own PR, and `sol loop`
