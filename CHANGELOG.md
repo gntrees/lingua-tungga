@@ -5,6 +5,17 @@
 ### Fixed
 
 - **Playground/WebAssembly compiler audit fixes.** C packages and usage examples now come from one emission so generated examples compile against the returned package; virtual `lt.toml` `[api] boundary` and nested `[build] out` roots are honored; dependency packages are emitted under `_deps/<key>/`; and path dependencies resolve transitive manifests from their own roots, apply `root`, and reject absolute paths.
+- **lt-pkg audit hardening.** Lock verification now hashes `lt.toml` and
+  compares the complete loader-visible file set, strips or rejects symlinks
+  that could escape package roots, validates locked git and registry URLs,
+  attestation digests, and transparency checkpoints, enforces configured
+  transparency checkpoints as trust anchors, verifies cached attestations on
+  locked builds, derives stable path dependency sources inside fetched
+  packages, detects workspaces with invalid root manifests, clears and
+  restores resolution caches on remove, keeps exact prerelease comparators,
+  and escapes control characters when saving manifests. Lock files written
+  before this change must be regenerated with `lt update --all` because
+  verification now includes `lt.toml` and the full loader-visible file set.
 
 ### Dependency management v2
 

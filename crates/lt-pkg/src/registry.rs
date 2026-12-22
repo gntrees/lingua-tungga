@@ -847,6 +847,13 @@ fn resolve_attestation_url(entry: &RegistryEntry, raw: &str) -> Result<String, S
         ));
     }
     if raw.starts_with("http://") || raw.starts_with("https://") {
+        if raw.starts_with("http://")
+            && !(is_loopback_http(raw) && index_is_local_or_loopback(&entry.index))
+        {
+            return Err(format!(
+                "attestation URL `{raw}` uses plain http; plain http attestations require a loopback or local file registry"
+            ));
+        }
         return canonical_http_url(raw, "attestation URL");
     }
     if raw.contains("://") && !raw.starts_with("file://") {
@@ -918,7 +925,18 @@ fn resolve_attestation_url(entry: &RegistryEntry, raw: &str) -> Result<String, S
     } else {
         format!("{}/{}", base.trim_end_matches('/'), raw)
     };
+    if resolved.starts_with("http://")
+        && !(is_loopback_http(&resolved) && index_is_local_or_loopback(&entry.index))
+    {
+        return Err(format!(
+            "attestation URL `{raw}` uses plain http; plain http attestations require a loopback or local file registry"
+        ));
+    }
     canonical_http_url(&resolved, "attestation URL")
+}
+
+fn index_is_local_or_loopback(index: &str) -> bool {
+    index.starts_with("file://") || is_loopback_http(index)
 }
 
 /// Fetch an attestation bundle and verify its SHA-256 against the index digest.
@@ -960,6 +978,29 @@ pub fn verify_attestation(
     if !actual.eq_ignore_ascii_case(&expected) {
         return Err(format!(
             "attestation checksum mismatch for `{url}`: index says {expected}, found {actual}"
+        ));
+    }
+    Ok(())
+}
+
+/// Verify an already-cached attestation bundle against its locked digest.
+pub fn verify_cached_attestation(expected_sha256: &str, cache_dir: &Path) -> Result<(), String> {
+    validate_checksum(expected_sha256, "attestation verification")?;
+    let expected = expected_sha256.to_ascii_lowercase();
+    let cache_path = cache_dir
+        .join("registry")
+        .join("attestations")
+        .join(&expected);
+    let bytes = std::fs::read(&cache_path).map_err(|error| {
+        format!(
+            "locked attestation `{expected_sha256}` is not cached at {}: {error}; run `lt update` online first",
+            cache_path.display()
+        )
+    })?;
+    let actual = sha256_hex(&bytes);
+    if !actual.eq_ignore_ascii_case(&expected) {
+        return Err(format!(
+            "attestation checksum mismatch for locked digest `{expected_sha256}`: found {actual}"
         ));
     }
     Ok(())
@@ -1169,7 +1210,7 @@ fn transparency_hash(prev: &str, package: &str, version: &str, checksum: &str) -
     sha256_hex(input.as_bytes())
 }
 
-fn parse_checkpoint(raw: &str) -> Result<(u64, String), String> {
+pub(crate) fn parse_checkpoint(raw: &str) -> Result<(u64, String), String> {
     let raw = raw.trim();
     let (seq_text, hash) = raw.split_once(':').ok_or_else(|| {
         format!("malformed transparency checkpoint `{raw}`: expected `<seq>:<hash>`")
@@ -2113,6 +2154,28 @@ index = "http://127.0.0.1:8080/index/"
         );
         let error = upload_attestation(&entry, "money", "3.0.0", bytes, Some("token")).unwrap_err();
         assert!(error.contains("authentication"), "{error}");
+    }
+
+    #[test]
+    fn attestation_loopback_http_requires_local_or_loopback_index() {
+        let remote = registry_entry("https://registry.example/index");
+        let error =
+            resolve_attestation_url(&remote, "http://127.0.0.1:8080/attestation.json").unwrap_err();
+        assert!(error.contains("plain http"), "{error}");
+        let resolved = resolve_attestation_url(&remote, "attestation.json").unwrap();
+        assert_eq!(resolved, "https://registry.example/index/attestation.json");
+
+        let loopback = registry_entry("http://127.0.0.1:8080/index");
+        assert_eq!(
+            resolve_attestation_url(&loopback, "http://127.0.0.1:8080/attestation.json").unwrap(),
+            "http://127.0.0.1:8080/attestation.json"
+        );
+
+        let file = registry_entry("file:///tmp/lt-registry");
+        assert_eq!(
+            resolve_attestation_url(&file, "http://127.0.0.1:8080/attestation.json").unwrap(),
+            "http://127.0.0.1:8080/attestation.json"
+        );
     }
 
     #[test]

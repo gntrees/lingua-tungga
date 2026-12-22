@@ -1050,4 +1050,197 @@ fn attestation_urls_are_policy_checked_and_cached_offline() {
     )
     .unwrap_err();
     assert!(error.contains("plain http"), "{error}");
+    let error = registry::verify_attestation(
+        &remote,
+        "http://127.0.0.1:9/attestation.json",
+        &digest,
+        &cache,
+        false,
+    )
+    .unwrap_err();
+    assert!(error.contains("plain http"), "{error}");
+}
+
+#[test]
+fn configured_transparency_checkpoint_is_the_trust_anchor() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let base = temp_dir("checkpoint-anchor");
+    let registry_root = base.join("registry");
+    std::fs::create_dir_all(&registry_root).unwrap();
+    let (archive, checksum) =
+        make_archive("[dependencies]\n", &[("solo.lt", "solo :: package {}\n")]);
+    write_binary(&registry_root.join("solo/1.0.0.tar.gz"), &archive);
+    let index = IndexFile {
+        format: 1,
+        name: "solo".to_string(),
+        versions: vec![IndexVersion {
+            version: "1.0.0".to_string(),
+            checksum: checksum.clone(),
+            yanked: false,
+            dependencies: Vec::new(),
+            attestation: None,
+            attestation_sha256: None,
+        }],
+    };
+    write(
+        &registry_root.join("solo.json"),
+        &serde_json::to_string_pretty(&index).unwrap(),
+    );
+
+    let log_root = base.join("log");
+    let prev = String::new();
+    let hash = sha256_hex(format!("{prev}\nsolo@1.0.0\n{checksum}").as_bytes());
+    let entry = serde_json::json!({
+        "seq": 1,
+        "prev": prev,
+        "hash": hash,
+        "package": "solo",
+        "version": "1.0.0",
+        "checksum": checksum,
+    });
+    write(
+        &log_root.join("api/entry/solo/1.0.0"),
+        &serde_json::to_string(&entry).unwrap(),
+    );
+
+    let config_path = base.join("config.toml");
+    let write_config = |checkpoint: Option<&str>| {
+        let mut text = format!(
+            "[registries.main]\nindex = \"{}\"\ntransparency_log = \"{}\"\n",
+            file_url(&registry_root),
+            file_url(&log_root)
+        );
+        if let Some(checkpoint) = checkpoint {
+            text.push_str(&format!("transparency_checkpoint = \"{checkpoint}\"\n"));
+        }
+        write(&config_path, &text);
+    };
+    write_config(None);
+    std::env::set_var("LT_CONFIG", &config_path);
+
+    let project = base.join("app");
+    write(
+        &project.join("lt.toml"),
+        "[dependencies]\nsolo = { registry = \"main\", version = \"^1.0\" }\n",
+    );
+    let cache = base.join("cache");
+    let mut first = open_manager(&project, Mode::Update, &cache);
+    first.update_all().unwrap();
+    first.save().unwrap();
+    let lock = Lockfile::load(&project.join("lt.lock")).unwrap();
+    let locked_source = format!("registry+{}#solo", file_url(&registry_root));
+    let node = lock
+        .packages
+        .values()
+        .find(|package| package.source == locked_source)
+        .unwrap();
+    assert_eq!(
+        node.log_checkpoint.as_deref(),
+        Some(format!("1:{hash}").as_str())
+    );
+
+    // The previous lock checkpoint matches the log, but the configured
+    // trusted checkpoint does not and must win as the trust anchor.
+    write_config(Some(&format!("1:{}", "0".repeat(64))));
+    let mut second = open_manager(&project, Mode::Update, &cache);
+    let error = second.update_all().unwrap_err();
+    assert!(error.contains("hash mismatch"), "{error}");
+
+    // A compatible configured checkpoint verifies normally.
+    write_config(Some(&format!("1:{hash}")));
+    let mut third = open_manager(&project, Mode::Update, &cache);
+    third.update_all().unwrap();
+    std::env::remove_var("LT_CONFIG");
+}
+
+#[test]
+fn locked_registry_attestation_is_verified_against_cache() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let base = temp_dir("locked-attestation");
+    let registry_root = base.join("registry");
+    std::fs::create_dir_all(&registry_root).unwrap();
+    let (archive, checksum) =
+        make_archive("[dependencies]\n", &[("solo.lt", "solo :: package {}\n")]);
+    write_binary(&registry_root.join("solo/1.0.0.tar.gz"), &archive);
+    let bundle = b"{\"builder\":\"test\"}";
+    write(
+        &registry_root.join("att.json"),
+        std::str::from_utf8(bundle).unwrap(),
+    );
+    let digest = sha256_hex(bundle);
+    let index = IndexFile {
+        format: 1,
+        name: "solo".to_string(),
+        versions: vec![IndexVersion {
+            version: "1.0.0".to_string(),
+            checksum,
+            yanked: false,
+            dependencies: Vec::new(),
+            attestation: Some("att.json".to_string()),
+            attestation_sha256: Some(digest.clone()),
+        }],
+    };
+    write(
+        &registry_root.join("solo.json"),
+        &serde_json::to_string_pretty(&index).unwrap(),
+    );
+    let config_path = base.join("config.toml");
+    write(
+        &config_path,
+        &format!(
+            "[registries.main]\nindex = \"{}\"\n",
+            file_url(&registry_root)
+        ),
+    );
+    std::env::set_var("LT_CONFIG", &config_path);
+
+    let project = base.join("app");
+    write(
+        &project.join("lt.toml"),
+        "[dependencies]\nsolo = { registry = \"main\", version = \"^1.0\" }\nlocal = { path = \"local\" }\n",
+    );
+    write(&project.join("local").join("lt.toml"), "[dependencies]\n");
+    write(
+        &project.join("local").join("local.lt"),
+        "local :: package {}\n",
+    );
+    let cache = base.join("cache");
+    let mut update = open_manager(&project, Mode::Update, &cache);
+    update.update_all().unwrap();
+    update.save().unwrap();
+    let lock = Lockfile::load(&project.join("lt.lock")).unwrap();
+    let node = lock
+        .packages
+        .values()
+        .find(|package| package.kind == "registry")
+        .unwrap();
+    assert_eq!(node.attestation.as_deref(), Some(digest.as_str()));
+    let cached = cache.join("registry").join("attestations").join(&digest);
+    assert_eq!(std::fs::read(&cached).unwrap(), bundle);
+
+    let mut locked = open_manager(&project, Mode::Locked, &cache);
+    locked.resolve(&project, "solo").unwrap();
+
+    // Tampering with the cached bytes must fail locked resolution.
+    write_binary(&cached, b"tampered attestation");
+    let mut tampered = open_manager(&project, Mode::Locked, &cache);
+    let error = tampered.resolve(&project, "solo").unwrap_err();
+    assert!(error.contains("attestation checksum mismatch"), "{error}");
+
+    // The pinned locked metadata path in update_key must verify cached bytes
+    // too instead of treating the attestation as absent.
+    let mut pinned = open_manager(&project, Mode::Update, &cache);
+    let error = pinned.update_key("local").unwrap_err();
+    assert!(error.contains("attestation checksum mismatch"), "{error}");
+
+    // Missing cached bytes are an error rather than a skipped check.
+    std::fs::remove_file(&cached).unwrap();
+    let mut missing = open_manager(&project, Mode::Locked, &cache);
+    let error = missing.resolve(&project, "solo").unwrap_err();
+    assert!(error.contains("not cached"), "{error}");
+
+    write_binary(&cached, bundle);
+    let mut restored = open_manager(&project, Mode::Locked, &cache);
+    restored.resolve(&project, "solo").unwrap();
+    std::env::remove_var("LT_CONFIG");
 }

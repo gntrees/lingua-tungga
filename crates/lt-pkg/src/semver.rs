@@ -126,7 +126,9 @@ impl VersionReq {
             if let Some((op, rest)) = split_operator(part) {
                 match op {
                     "=" => {
-                        exact.push(parse_operand_version(rest)?);
+                        let version = parse_operand_version(rest)?;
+                        pieces.push(format!("={version}"));
+                        exact.push(version);
                     }
                     "^" | "~" | ">=" | "<=" | ">" | "<" => {
                         let operand = strip_v_prefix(rest);
@@ -145,7 +147,10 @@ impl VersionReq {
             }
             if let Some((version, _)) = parse_version_tag(part) {
                 // Preserve the historical meaning of a bare version: an exact
-                // version, not a caret range.
+                // version, not a caret range. Keep the comparator in the
+                // semver requirement so pre-release opt-in and ordering
+                // against other comparators use the same rules.
+                pieces.push(format!("={}", version.0));
                 exact.push(version.0);
                 continue;
             }
@@ -225,9 +230,22 @@ impl VersionReq {
     /// already-locked yanked exception).
     pub fn is_exact_pin(&self, version: &Version) -> bool {
         match self {
-            Self::Semver { req, exact, .. } => {
-                if req.is_some() {
+            Self::Semver {
+                req,
+                exact,
+                not_equal,
+            } => {
+                if !not_equal.is_empty() || exact.is_empty() {
                     return false;
+                }
+                if let Some(req) = req {
+                    if !req
+                        .comparators
+                        .iter()
+                        .all(|comparator| comparator.op == semver::Op::Exact)
+                    {
+                        return false;
+                    }
                 }
                 exact.iter().any(|expected| expected == &version.0)
             }
@@ -324,6 +342,9 @@ mod tests {
         assert!(matches("=1.2.3-rc.1", "1.2.3-rc.1"));
         assert!(!matches("=1.2.3", "1.2.3-rc.1"));
         assert!(matches("!=1.2.3-rc.1, >=1.2.3-alpha", "1.2.3-rc.2"));
+        assert!(matches("=1.2.3-rc.1, >=1.0.0", "1.2.3-rc.1"));
+        assert!(!matches("=1.2.3-rc.1, >=1.0.0", "1.2.3"));
+        assert!(!matches("=1.2.3-rc.2, >=1.0.0", "1.2.3-rc.1"));
     }
 
     #[test]
