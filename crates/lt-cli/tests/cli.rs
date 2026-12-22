@@ -20,6 +20,18 @@ fn walk_paths(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+fn snapshot_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut files: Vec<(PathBuf, Vec<u8>)> = walk_paths(root)
+        .into_iter()
+        .map(|path| {
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            (relative, std::fs::read(&path).unwrap())
+        })
+        .collect();
+    files.sort_by(|left, right| left.0.cmp(&right.0));
+    files
+}
+
 fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_lt")
 }
@@ -1449,6 +1461,168 @@ fn build_from_a_subdirectory_uses_the_parent_manifest() {
     let source = std::fs::read_to_string(emitted).unwrap();
     assert!(source.contains("_lt_app_run"), "{source}");
     assert!(source.contains("_deps/util"), "{source}");
+}
+
+#[test]
+fn entry_commands_resolve_relative_and_absolute_paths_identically() {
+    let dir = temp_dir("relative-entry");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        src.join("helper.lt"),
+        "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("index.lt"),
+        "app :: package {\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n\n  ok :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+    )
+    .unwrap();
+
+    let relative = "src/index.lt";
+    let absolute = dir.join("src/index.lt");
+    let absolute = absolute.to_str().unwrap();
+
+    for (entry, out_name) in [(relative, "out-rel"), (absolute, "out-abs")] {
+        let out = dir.join(out_name);
+        let output = Command::new(bin())
+            .current_dir(&dir)
+            .args(["build", "-t", "ts", entry, "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "build {entry}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        snapshot_files(&dir.join("out-rel/ts")),
+        snapshot_files(&dir.join("out-abs/ts"))
+    );
+    assert!(dir.join("out-rel/ts/src/app.ts").is_file());
+    assert!(dir.join("out-rel/ts/src/helper.ts").is_file());
+
+    for command in ["api", "ir"] {
+        let relative_output = Command::new(bin())
+            .current_dir(&dir)
+            .args([command, relative])
+            .output()
+            .unwrap();
+        let absolute_output = Command::new(bin())
+            .current_dir(&dir)
+            .args([command, absolute])
+            .output()
+            .unwrap();
+        assert!(
+            relative_output.status.success(),
+            "{command} relative:\n{}",
+            String::from_utf8_lossy(&relative_output.stderr)
+        );
+        assert!(
+            absolute_output.status.success(),
+            "{command} absolute:\n{}",
+            String::from_utf8_lossy(&absolute_output.stderr)
+        );
+        assert_eq!(relative_output.stdout, absolute_output.stdout, "{command}");
+    }
+
+    for (entry, out_name) in [(relative, "test-rel"), (absolute, "test-abs")] {
+        let out = dir.join(out_name);
+        let output = Command::new(bin())
+            .current_dir(&dir)
+            .args(["test", "-t", "ts", entry, "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "test {entry}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        snapshot_files(&dir.join("test-rel/ts")),
+        snapshot_files(&dir.join("test-abs/ts"))
+    );
+
+    let relative_check = Command::new(bin())
+        .current_dir(&dir)
+        .args(["check", "src/index.lt", "src/helper.lt"])
+        .output()
+        .unwrap();
+    let absolute_check = Command::new(bin())
+        .current_dir(&dir)
+        .arg("check")
+        .arg(dir.join("src/index.lt"))
+        .arg(dir.join("src/helper.lt"))
+        .output()
+        .unwrap();
+    assert!(
+        relative_check.status.success(),
+        "check relative:\n{}",
+        String::from_utf8_lossy(&relative_check.stderr)
+    );
+    assert!(
+        absolute_check.status.success(),
+        "check absolute:\n{}",
+        String::from_utf8_lossy(&absolute_check.stderr)
+    );
+    assert_eq!(relative_check.stdout, absolute_check.stdout);
+    let checked_stdout = String::from_utf8_lossy(&relative_check.stdout);
+    let index_ok = format!("ok  {}", Path::new("src").join("index.lt").display());
+    let helper_ok = format!("ok  {}", Path::new("src").join("helper.lt").display());
+    assert!(checked_stdout.contains(&index_ok), "{checked_stdout}");
+    assert!(checked_stdout.contains(&helper_ok), "{checked_stdout}");
+}
+
+#[test]
+fn build_from_subdirectory_resolves_relative_and_absolute_entries() {
+    let dir = temp_dir("subdir-relative-entry");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[build]\nout = \"dist\"\n\n[dependencies]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("helper.lt"),
+        "helper :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        src.join("index.lt"),
+        "app :: package {\n  helper { twice } :: import\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let absolute = dir.join("src/index.lt");
+    for (entry, out_name) in [
+        ("index.lt".to_string(), "out-rel"),
+        (absolute.to_string_lossy().into_owned(), "out-abs"),
+    ] {
+        let out = dir.join(out_name);
+        let output = Command::new(bin())
+            .current_dir(&src)
+            .args(["build", "-t", "ts", &entry, "--out"])
+            .arg(&out)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "build {entry}:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert_eq!(
+        snapshot_files(&dir.join("out-rel/ts")),
+        snapshot_files(&dir.join("out-abs/ts"))
+    );
+    assert!(dir.join("out-rel/ts/src/app.ts").is_file());
+    assert!(dir.join("out-rel/ts/src/helper.ts").is_file());
 }
 
 #[test]
