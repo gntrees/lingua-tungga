@@ -1607,8 +1607,9 @@ fn workspace_member_conflict_names_both_manifests_and_same_spec_merges() {
     );
     let manager = Manager::new(&root, Mode::Locked);
     let error = manager.load_error.expect("conflict");
-    assert!(error.contains("app/lt.toml"), "{error}");
-    assert!(error.contains("lib/lt.toml"), "{error}");
+    let normalized = error.replace('\\', "/");
+    assert!(normalized.contains("app/lt.toml"), "{error}");
+    assert!(normalized.contains("lib/lt.toml"), "{error}");
     assert!(error.contains("shared"), "{error}");
 }
 

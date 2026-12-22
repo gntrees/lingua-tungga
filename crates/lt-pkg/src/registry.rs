@@ -462,7 +462,14 @@ fn http_send(
 }
 
 fn parse_file_url(url: &str) -> Option<PathBuf> {
-    url.strip_prefix("file://").map(PathBuf::from)
+    let rest = url.strip_prefix("file://")?;
+    // `file:///C:/...` carries a leading `/` before the Windows drive letter.
+    #[cfg(windows)]
+    let rest = rest
+        .strip_prefix('/')
+        .filter(|candidate| candidate.as_bytes().get(1) == Some(&b':'))
+        .unwrap_or(rest);
+    Some(PathBuf::from(rest))
 }
 
 fn short_body(body: &[u8]) -> String {
