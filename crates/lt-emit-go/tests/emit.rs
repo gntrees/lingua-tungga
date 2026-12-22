@@ -124,11 +124,11 @@ fn emits_a_go_package() {
         "{module}"
     );
     assert!(
-        module.contains("func Lt_UserRoleMember(_0 int64) lt.Variant"),
+        module.contains("func Lt_UserRoleMember(value0 int64) lt.Variant"),
         "{module}"
     );
     assert!(
-        module.contains("if !__matched") && module.contains(".Tag == \"Admin\" {"),
+        module.contains("if !matched") && module.contains(".Tag == \"Admin\" {"),
         "{module}"
     );
 }
@@ -202,7 +202,7 @@ run :: () -> Result<I64, Utf8> {
 "#;
     let files = emit(&[("main.lt", src)], "main.lt", false);
     let main = find(&files, "gen/main/main.go");
-    assert!(main.contains("if __try1.Tag == \"none\" {"), "{main}");
+    assert!(main.contains("if tryValue.Tag == \"none\" {"), "{main}");
     assert!(main.contains(".Tag == \"err\" {"), "{main}");
 }
 
@@ -247,11 +247,11 @@ adds :: test {
     assert!(tests.contains("package suite"), "{tests}");
     assert!(tests.contains("func TestAdds(t *testing.T)"), "{tests}");
     assert!(
-        tests.contains("__match1 := Lt_SuiteAdd(int64(1), int64(2))"),
+        tests.contains("matchValue := Lt_SuiteAdd(int64(1), int64(2))"),
         "{tests}"
     );
     assert!(
-        tests.contains("lt.ExpectEqual(ExpOk1_, int64(3))"),
+        tests.contains("lt.ExpectEqual(okValue, int64(3))"),
         "{tests}"
     );
 
@@ -320,7 +320,7 @@ fn generic_enum_constructors_declare_type_parameters() {
     let files = emit(&[("a.lt", GENERIC_ENUM)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("func Lt_AMaybeBoxValue[T any](_0 T) lt.Variant"),
+        module.contains("func Lt_AMaybeBoxValue[T any](value0 T) lt.Variant"),
         "{module}"
     );
     assert!(
@@ -358,7 +358,7 @@ export pick :: (c: Color) -> I64 {
         !module.contains(".(lt.Variant)"),
         "a catch-all arm must not assert a non-interface value: {module}"
     );
-    assert!(module.contains("other := __match"), "{module}");
+    assert!(module.contains("other := matchValue"), "{module}");
 }
 
 #[test]
@@ -381,9 +381,9 @@ export pick :: (p: Point) -> I64 {
 "#;
     let files = emit(&[("a.lt", body)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(module.contains("other := __match"), "{module}");
+    assert!(module.contains("other := matchValue"), "{module}");
     assert!(
-        !module.contains("__match1.(Point)"),
+        !module.contains("matchValue.(Point)"),
         "a struct scrutinee is already typed: {module}"
     );
 }
@@ -507,7 +507,7 @@ export compare :: (a: I64, b: I64) -> I64 {
         module.contains("var Lt_AOrderingHigh = lt.Variant{Tag: \"High\""),
         "{module}"
     );
-    assert!(module.contains("__match1.Tag == \"Low\""), "{module}");
+    assert!(module.contains("matchValue.Tag == \"Low\""), "{module}");
     assert!(module.contains("m1.Lt_ValueOrderingLess"), "{module}");
 }
 
@@ -919,7 +919,7 @@ matches_a_returned_option :: test {
         usage.contents
     );
     assert!(
-        usage.contents.contains("__match1.Tag == \"none\""),
+        usage.contents.contains("matchValue.Tag == \"none\""),
         "{}",
         usage.contents
     );
@@ -1040,13 +1040,13 @@ money :: package {
         "{module}"
     );
     assert!(module.contains("if maxAmount == maxAmount_ {"), "{module}");
-    assert!(module.contains("before := __if1"), "{module}");
+    assert!(module.contains("before := ifValue"), "{module}");
     assert!(module.contains("maxAmount__2 := int64(42)"), "{module}");
     assert!(
         module.contains("if maxAmount == maxAmount__2 {"),
         "{module}"
     );
-    assert!(module.contains("after := __if2"), "{module}");
+    assert!(module.contains("after := ifValue_2"), "{module}");
     assert!(
         module.contains("func(acc int64, maxAmount_ int64) int64"),
         "{module}"
@@ -1055,7 +1055,7 @@ money :: package {
         module.contains("for _, maxAmount_ := range lt.Copy(xs)"),
         "{module}"
     );
-    assert!(module.contains("maxAmount_ := __match"), "{module}");
+    assert!(module.contains("maxAmount_ := matchValue"), "{module}");
 }
 
 #[test]
@@ -1119,7 +1119,7 @@ self_pkg :: package {
         module.contains("func(acc int64, self__ int64) int64"),
         "{module}"
     );
-    assert!(module.contains("self__ := __match"), "{module}");
+    assert!(module.contains("self__ := matchValue"), "{module}");
 }
 
 #[test]
@@ -1536,4 +1536,24 @@ main :: package {
     let module = find(&files, "gen/main/main.go");
     assert!(module.contains("\"p\""), "{module}");
     assert!(!module.contains("t5:Price"), "{module}");
+}
+
+#[test]
+fn generated_temps_avoid_source_names() {
+    let src = r#"
+temps :: package {
+  export f :: (o: Option<I64>) -> I64 {
+    match_value: I64 :: 9
+    y :: match o {
+      Some(n) => n
+      None => 0
+    }
+    if y == 0 { match_value } else { match_value }
+  }
+}
+"#;
+    let files = emit(&[("temps.lt", src)], "temps.lt", false);
+    let module = find(&files, "gen/temps/temps.go");
+    assert!(module.contains("matchValue := int64(9)"), "{module}");
+    assert!(module.contains("matchValue_3 := o"), "{module}");
 }

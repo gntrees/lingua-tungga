@@ -7,8 +7,8 @@ import (
 
 var Lt_UserRoleAdmin = lt.Variant{Tag: "Admin", Order: 0, Type: "Role", Package: "user"}
 
-func Lt_UserRoleMember(_0 int64) lt.Variant {
-	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Package: "user", Values: []any{_0}}
+func Lt_UserRoleMember(value0 int64) lt.Variant {
+	return lt.Variant{Tag: "Member", Order: 1, Type: "Role", Package: "user", Values: []any{value0}}
 }
 
 type Lt_UserUser struct {
@@ -55,16 +55,16 @@ func (self Lt_UserUser) String() string {
 }
 
 func Lt_UserLabel(u Lt_UserUser) lt.Utf8 {
-	__match1 := u.Role
-	__matched2 := false
-	if !__matched2 && __match1.Tag == "Admin" {
+	matchValue := u.Role
+	matched := false
+	if !matched && matchValue.Tag == "Admin" {
 		return lt.Utf8("admin")
 	}
-	if !__matched2 && __match1.Tag == "Member" {
-		level := __match1.Values[0].(int64)
+	if !matched && matchValue.Tag == "Member" {
+		level := matchValue.Values[0].(int64)
 		return lt.Utf8("member-" + lt.Disp(level))
 	}
-	if !__matched2 {
+	if !matched {
 		panic("unreachable")
 	}
 	panic("unreachable")
