@@ -476,3 +476,134 @@ fn diagnostic_cases_under_cases_count_as_recorded() {
     assert_eq!(summary.cases, 1);
     assert_eq!(summary.diagnostics, 2);
 }
+
+#[test]
+fn rejects_duplicate_case_ids_across_cases_and_diagnostics() {
+    let root = temp_root("duplicate-id");
+    fixture(&root);
+    write(
+        &root,
+        "cases/diag/bad.lt",
+        "bad :: package {\n\n  export A :: struct {\n    field: Missing\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/diag/bad.toml",
+        "title = \"A failing case\"\nfeature = \"demo/run\"\nkind = \"diagnostic\"\nexpect = \"unknown type\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("duplicate case id `diag/bad`"), "{error}");
+    assert!(error.contains("cases/diag/bad.lt"), "{error}");
+    assert!(error.contains("diagnostics/bad.lt"), "{error}");
+}
+
+#[test]
+fn rejects_a_usage_test_that_matches_a_private_enum() {
+    let root = temp_root("private-enum-match");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  Hidden :: enum {\n    A\n  }\n\n  export make :: () -> Hidden {\n    Hidden.A\n  }\n\n  passes :: test {\n    match make() {\n      Hidden.A => expect.true(true)\n    }\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `Hidden`"), "{error}");
+}
+
+#[test]
+fn rejects_a_usage_test_with_a_private_binding_pattern_type() {
+    let root = temp_root("private-binding-match");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  Hidden :: struct {\n    x: I64\n  }\n\n  export make :: () -> Hidden {\n    Hidden(x: 1)\n  }\n\n  passes :: test {\n    match make() {\n      hidden => expect.eq(hidden.x, 1)\n    }\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `Hidden`"), "{error}");
+}
+
+#[test]
+fn imported_calls_do_not_cover_same_named_local_exports() {
+    let root = temp_root("cross-module-coverage");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/_helper.lt",
+        "helper :: package {\n\n  export foo :: (n: I64) -> I64 {\n    n\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  helper :: import\n\n  export foo :: (n: I64) -> I64 {\n    n\n  }\n\n  export bar :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(helper.foo(1), 1)\n    expect.eq(bar(1), 1)\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(
+        error.contains("exported function `foo` is never called"),
+        "{error}"
+    );
+}
+
+#[test]
+fn api_usage_allows_names_that_merely_contain_impl() {
+    let root = temp_root("api-impl-names");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  export api imply :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implement :: (n: I64) -> I64 {\n    n\n  }\n\n  export api implode :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(imply(1), 1)\n    expect.eq(implement(1), 1)\n    expect.eq(implode(1), 1)\n  }\n\n}\n",
+    );
+    generate(&options(&root, true)).unwrap();
+}
+
+#[test]
+fn rejects_an_unknown_case_kind() {
+    let root = temp_root("bad-kind");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/typo.lt",
+        "typo :: package {\n\n  export identity :: (n: I64) -> I64 {\n    n\n  }\n\n  passes :: test {\n    expect.eq(identity(1), 1)\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/typo.toml",
+        "title = \"typo\"\nfeature = \"demo/run\"\nkind = \"diagnsotic\"\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("invalid kind `diagnsotic`"), "{error}");
+    assert!(error.contains("demo/typo"), "{error}");
+}
+
+#[test]
+fn corpus_omits_unimported_import_helpers() {
+    let root = temp_root("unused-helper");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/_used.lt",
+        "used :: package {\n\n  export twice :: (n: I64) -> I64 {\n    n\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/_unused.lt",
+        "unused :: package {\n\n  export nope :: () -> I64 {\n    0\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  used { twice } :: import\n\n  export identity :: (n: I64) -> I64 {\n    twice(n)\n  }\n\n  passes :: test {\n    expect.eq(identity(2), 2)\n  }\n\n}\n",
+    );
+    generate(&options(&root, true)).unwrap();
+
+    let data = corpus(&root);
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    let files = case["files"].as_object().unwrap();
+    assert!(files.contains_key("_used.lt"));
+    assert!(!files.contains_key("_unused.lt"), "{files:?}");
+}

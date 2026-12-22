@@ -34,6 +34,15 @@
 - **Multi-version per source remains deferred (Phase 5).** Lock v2 node IDs
   reserve room for semver-incompatible majors, but one version per source is
   still enforced.
+### Fixed
+
+- **Playground audit fixes.** Duplicate case ids across `cases/` and
+  `diagnostics/` are rejected with both file paths; private-usage checks cover
+  match patterns and binding-pattern types; exported declarations are marked
+  covered only by same-module calls; `api` Go usage checks for `*Impl`
+  identifier tokens rather than any `Impl` substring; invalid case kinds and
+  lowering failures report explicit errors; and only imported `_*.lt` helpers
+  are included in generated case files.
 
 ## 0.17.1 — 2026-12-22
 
