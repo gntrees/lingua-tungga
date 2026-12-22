@@ -40,6 +40,8 @@ fn run(args: &[String]) -> i32 {
         Some("vendor") => cmd_vendor(&args[1..]),
         Some("add") => cmd_add(&args[1..]),
         Some("remove") => cmd_remove(&args[1..]),
+        Some("publish") => cmd_publish(&args[1..]),
+        Some("yank") => cmd_yank(&args[1..]),
         Some("migrate") => cmd_migrate(&args[1..]),
         Some("playground") => cmd_playground(&args[1..]),
         Some("lsp") => lsp::run(),
@@ -67,7 +69,12 @@ usage:
   lt ir <entry>             lower to IR and dump it (debugging)
   lt add <key> --git <url> --version <req> [--root <dir>]
   lt add <key> --path <dir> [--root <dir>]
+  lt add <key> --registry <name> --version <req>
   lt remove <key>           remove a dependency from lt.toml + lt.lock
+  lt publish [--registry <name>] [--attestation <file>] [--oidc]
+                            package and publish the current project
+  lt yank <pkg>@<version> [--registry <name>]
+                            yank a published version from its registry
   lt update <key>|--all     re-resolve dependencies and rewrite lt.lock
   lt vendor [--offline]     copy locked sources into vendor/
   lt migrate [--write] [--split]  migrate v3 imports to v4
@@ -157,6 +164,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
     }
     let mut loader = FsLoader;
     let out = check_entries_with_dependencies(&paths, &mut loader, &mut manager);
+    print_manager_warnings(&manager);
 
     if out.diagnostics.is_empty() {
         for path in &paths {
@@ -491,6 +499,7 @@ fn prepare(
         eprintln!("lt: {error}");
         return Err(1);
     }
+    print_manager_warnings(&manager);
     if !checked.is_ok() {
         print_file_diagnostics(&checked);
         return Err(1);
@@ -1954,12 +1963,19 @@ fn cmd_update(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    print_manager_warnings(&manager);
     println!(
         "updated lt.lock ({} package(s), {} fetched)",
         manager.lock.packages.len(),
         manager.fetched.len()
     );
     0
+}
+
+fn print_manager_warnings(manager: &Manager) {
+    for warning in &manager.warnings {
+        eprintln!("lt: warning: {warning}");
+    }
 }
 
 fn cmd_vendor(args: &[String]) -> i32 {
@@ -2017,6 +2033,7 @@ fn cmd_add(args: &[String]) -> i32 {
     let mut key: Option<String> = None;
     let mut git: Option<String> = None;
     let mut path: Option<String> = None;
+    let mut registry: Option<String> = None;
     let mut version: Option<String> = None;
     let mut root: Option<String> = None;
 
@@ -2039,6 +2056,16 @@ fn cmd_add(args: &[String]) -> i32 {
                     Some(value) => path = Some(value.clone()),
                     None => {
                         eprintln!("lt: `--path` needs a directory");
+                        return 2;
+                    }
+                }
+            }
+            "--registry" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => registry = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--registry` needs a configured registry name");
                         return 2;
                     }
                 }
@@ -2080,17 +2107,33 @@ fn cmd_add(args: &[String]) -> i32 {
         eprintln!("lt: `add` needs a dependency key");
         return 2;
     };
-    if git.is_some() == path.is_some() {
-        eprintln!("lt: `add` needs exactly one of `--git` or `--path`");
+    if git.is_none() && path.is_none() && registry.is_none() && version.is_some() {
+        match lt_pkg::registry::RegistryConfig::load().and_then(|config| config.default_entry()) {
+            Ok((name, _)) => registry = Some(name),
+            Err(error) => {
+                eprintln!("lt: {error}");
+                return 1;
+            }
+        }
+    }
+    let sources =
+        usize::from(git.is_some()) + usize::from(path.is_some()) + usize::from(registry.is_some());
+    if sources != 1 {
+        eprintln!("lt: `add` needs exactly one of `--git`, `--path`, or `--registry`");
         return 2;
     }
-    if git.is_some() && version.is_none() {
-        eprintln!("lt: `add --git` needs `--version`");
+    if (git.is_some() || registry.is_some()) && version.is_none() {
+        eprintln!("lt: `add --git` and `add --registry` need `--version`");
+        return 2;
+    }
+    if registry.is_some() && root.is_some() {
+        eprintln!("lt: `--root` is only supported with `--git` or `--path`");
         return 2;
     }
     let spec = lt_pkg::DepSpec {
         git,
         path,
+        registry,
         version,
         root,
     };
@@ -2137,6 +2180,121 @@ fn cmd_remove(args: &[String]) -> i32 {
     }
     println!("removed `{key}`");
     0
+}
+
+fn cmd_publish(args: &[String]) -> i32 {
+    let mut registry: Option<String> = None;
+    let mut attestation: Option<PathBuf> = None;
+    let mut oidc = false;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--registry" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => registry = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--registry` needs a configured registry name");
+                        return 2;
+                    }
+                }
+            }
+            "--attestation" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => attestation = Some(PathBuf::from(value)),
+                    None => {
+                        eprintln!("lt: `--attestation` needs a file");
+                        return 2;
+                    }
+                }
+            }
+            "--oidc" => oidc = true,
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value => {
+                eprintln!("lt: unexpected argument `{value}`");
+                return 2;
+            }
+        }
+        index += 1;
+    }
+    let root = cwd_project_root();
+    let mut manager = Manager::new(&root, Mode::Update);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    match manager.publish(registry.as_deref(), attestation.as_deref(), oidc) {
+        Ok(()) => {
+            println!("published package to registry");
+            0
+        }
+        Err(error) => {
+            eprintln!("lt: {error}");
+            1
+        }
+    }
+}
+
+fn cmd_yank(args: &[String]) -> i32 {
+    let mut registry: Option<String> = None;
+    let mut spec: Option<String> = None;
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--registry" => {
+                index += 1;
+                match args.get(index) {
+                    Some(value) => registry = Some(value.clone()),
+                    None => {
+                        eprintln!("lt: `--registry` needs a configured registry name");
+                        return 2;
+                    }
+                }
+            }
+            flag if flag.starts_with('-') => {
+                eprintln!("lt: unknown flag `{flag}`");
+                return 2;
+            }
+            value if spec.is_none() => spec = Some(value.to_string()),
+            value => {
+                eprintln!("lt: unexpected argument `{value}`");
+                return 2;
+            }
+        }
+        index += 1;
+    }
+    let Some(spec) = spec else {
+        eprintln!("lt: `yank` needs `<package>@<version>`");
+        return 2;
+    };
+    let Some((package, version)) = spec.split_once('@') else {
+        eprintln!("lt: `yank` needs `<package>@<version>`");
+        return 2;
+    };
+    if package.is_empty() || version.is_empty() || version.contains('@') {
+        eprintln!("lt: `yank` needs `<package>@<version>`");
+        return 2;
+    }
+    let root = cwd_project_root();
+    let mut manager = Manager::new(&root, Mode::Update);
+    if let Some(error) = &manager.load_error {
+        eprintln!("lt: {error}");
+        return 1;
+    }
+    match manager.yank(package, version, registry.as_deref(), true) {
+        Ok(()) => {
+            println!("yanked {package}@{version}");
+            0
+        }
+        Err(error) => {
+            eprintln!("lt: {error}");
+            1
+        }
+    }
 }
 
 fn cwd_project_root() -> PathBuf {
@@ -2792,6 +2950,7 @@ fn migrate_specifier(specifier: &str, manifest: &mut lt_pkg::Manifest) -> Result
                 lt_pkg::DepSpec {
                     git: Some(git),
                     path: None,
+                    registry: None,
                     version: Some(reference.to_string()),
                     root: None,
                 },

@@ -1,15 +1,10 @@
 # LT import v3 — Decision Ledger
 
-> **Status: superseded for import addressing** by
-> [`import-v4.md`](./import-v4.md) (0.9.0). The dependency/manifest and lock
-> design from this document remains in effect; files may no longer be used as
-> package addresses and a file may declare several packages.
->
-> This document is the source of truth for the dependency design. Related amendments
-> have landed in [`spec.md`](./spec.md) (§1, §6.1, §13, §15, §16) and
-> [`grammar.ebnf`](./grammar.ebnf). [`package-manager.md`](./package-manager.md)
-> is the operational summary. Implementation of phases 0–5 has landed; see
-> [`CHANGELOG.md`](../CHANGELOG.md).
+> **Status: superseded for import addressing and for the dependency/lock design.**
+> Import addressing moved to [`import-v4.md`](./import-v4.md) (0.9.0); the
+> dependency, manifest, and lock design is superseded by
+> [`design/dependency-v2.md`](./design/dependency-v2.md). This file is kept as
+> the historical v3 decision record only.
 >
 > **Historical syntax note:** this ledger is preserved as the v3 design record.
 > Its code examples use the pre-cut file-level `package name { ... }`,

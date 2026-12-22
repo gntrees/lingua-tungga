@@ -79,6 +79,7 @@ External dependencies are declared in `lt.toml` at the project root:
 [dependencies]
 acme  = { git = "https://github.com/acme/lt-lib", version = "^1.2" }
 utils = { path = "../utils" }
+money = { registry = "main", version = "^1.2" }
 ```
 
 An external import selects the dependency with `from "<key>"`:
@@ -89,7 +90,7 @@ blog_client :: package {
 }
 ```
 
-`<key>` must be a key in `[dependencies]` of the importing project's manifest. See [Packages and dependencies](../package-manager.md) and the [import v4 design note](../import-v4.md).
+`<key>` must be a key in `[dependencies]` of the importing project's manifest. Sources are `git`, `path`, and optional `registry` (a named registry from user config). See [Packages and dependencies](../package-manager.md), the [dependency management v2 design](../design/dependency-v2.md), and the [import v4 design note](../import-v4.md).
 
 ## Re-export
 
@@ -112,13 +113,16 @@ facade :: package {
 ```sh
 lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt add utils --path ../utils
+lt add money --registry main --version "^1.2"
 lt remove foo
 lt update foo
 lt update --all
 lt vendor
+lt publish --registry main
+lt yank money@1.2.0 --registry main
 ```
 
-`lt add` writes `lt.toml`; `lt update` resolves and writes `lt.lock`; `lt build` and `lt check` never write the lock. An incomplete lock is an error. `lt migrate --write` rewrites v3 imports to v4 (keeps multi-package files; `--split` opts into one file per package). The one-off `scripts/migrate_syntax.py` rewrites pre-cut declaration/binding/test/import syntax to the current Jai-style forms.
+`lt add` writes `lt.toml`; `lt update` resolves and writes `lt.lock`; `lt build` and `lt check` never write the lock. An incomplete lock or a v1 lock is an error; run `lt update --all` to rewrite lock v2. `lt vendor` copies locked git and registry sources into `vendor/` for `--offline` builds. Workspaces share one root `lt.lock` across `[workspace] members`. `lt publish` and `lt yank` manage immutable registry packages; see [Command line](../cli.md) and [Packages and dependencies](../package-manager.md). `lt migrate --write` rewrites v3 imports to v4 (keeps multi-package files; `--split` opts into one file per package). The one-off `scripts/migrate_syntax.py` rewrites pre-cut declaration/binding/test/import syntax to the current Jai-style forms.
 
 ## Complete example
 

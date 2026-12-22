@@ -14,9 +14,12 @@ lt test -t ts|py|go|c|rs [--offline] <entry>...          emit and optionally run
 lt ir <entry>                                            dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]
+lt add <key> --registry <name> --version <req>
 lt remove <key>                                          remove a dependency
 lt update <key>|--all                                    re-resolve dependencies, rewrite lt.lock
 lt vendor [--offline] [path]...                          copy locked sources into vendor/
+lt publish [--registry <name>] [--attestation <file>] [--oidc]  publish the current package
+lt yank <pkg>@<version> [--registry <name>]              yank a published version
 lt migrate [--write] [--split] [path]...                 migrate v3 imports to v4
 lt lsp                                                   LSP server over stdio
 lt playground                                            write the playground corpus JSON
@@ -40,7 +43,7 @@ lt check src/
 lt check --offline src/
 ```
 
-Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; an incomplete `lt.lock` is an error.
+Resolves the import graph and type-checks every entry. Diagnostics are printed with a source snippet. Exit code is `0` on success, `1` when any file fails, and `2` when the command line is invalid, a path does not exist, or no `.lt` file is found. `--offline` forbids network access; registry sources must already be in the cache or `vendor/`. An incomplete `lt.lock` or a v1 lock is an error; run `lt update --all` to rewrite it.
 
 ## `lt fmt`
 
@@ -66,7 +69,7 @@ lt build -t rs src/money.lt --offline
 | `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--offline` | off | forbid network access |
 
-`build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`.
+`build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`. With `--offline`, git and registry sources resolve only from `vendor/` or the cache.
 
 ## `lt api`
 
@@ -109,6 +112,7 @@ Without `--run`, the generated files are written and the command prints the nati
 lt add foo --git https://github.com/foo/bar --version "^1.2"
 lt add foo --git https://github.com/foo/bar --version "^1.2" --root packages/foo
 lt add utils --path ../utils
+lt add money --registry main --version "^1.2"
 lt remove foo
 lt update foo
 lt update --all
@@ -117,12 +121,71 @@ lt vendor --offline
 lt vendor packages/app
 ```
 
-- `add` writes the dependency to `lt.toml`. `--root` selects a subdirectory inside the checkout.
+- `add` writes the dependency to `lt.toml`. `--root` selects a subdirectory inside the checkout. `--version` is required for `git` and `registry` sources, and `--registry <name>` selects a named registry from user config.
 - `remove` deletes it from `lt.toml` and `lt.lock`.
-- `update` resolves versions and rewrites `lt.lock`; `--all` walks the whole graph.
-- `vendor` copies locked sources into `vendor/` for offline builds. Positional paths select the project root; without them the current project is used.
+- `update` resolves versions and rewrites `lt.lock`; `--all` walks the whole graph. `lt update --all` is also the repair command when a v1 `lt.lock` is rejected.
+- `vendor` copies locked git and registry sources into `vendor/` for offline builds. Positional paths select the project root; without them the current project is used. `--offline` allows only `vendor/` and the cache.
+- `build`, `check`, `test`, and `vendor` never write `lt.lock`; only `add`, `remove`, and `update` do.
 
-See [Packages and dependencies](package-manager.md), [import v4](import-v4.md), and the [import v3 dependency design](import-v3.md).
+### Registries and configuration
+
+Named registries live in `~/.config/lt/config.toml` (`XDG_CONFIG_HOME` is respected and `LT_CONFIG` overrides the path):
+
+```toml
+default = "main"
+
+[registries.main]
+index = "https://registry.example/index"
+transparency_log = "https://registry.example/log" # optional
+transparency_checkpoint = "<seq:hash>" # optional
+```
+
+`lt add --registry`, `lt publish`, and `lt yank` use `--registry <name>`; when omitted they use the configured `default` registry. Registry names and canonical index URLs are stored in `lt.toml`/`lt.lock`; tokens never are. Authentication resolves from `LT_TOKEN_<REGISTRY_NAME_UPPER>` first, then `~/.config/lt/credentials.toml` (`[registries] name = "token"`), which must have mode `0600`. `file://` indexes are allowed for local/test registries; plain `http://` is allowed only on loopback (`localhost`, `127.0.0.1`, `[::1]`) or with `LT_ALLOW_INSECURE_REGISTRY=1`.
+
+The sparse registry protocol uses `<index>/<package>.json` index metadata and immutable `<index>/<package>/<version>.tar.gz` archives; the client verifies the SHA-256 checksum and rejects unsafe archives. Archives contain `lt.toml` and `.lt` files at the package root, excluding `vendor/`, `.git`, hidden directories, and build output. Registry archives are immutable; republishing an existing version is rejected.
+
+### Resolution and lock v2
+
+Semver requirements support `^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, and `!=`, combined with comma-separated AND, plus exact tags and 40-hex commits. Pre-release versions match only when the requirement names a pre-release. Resolution backtracks, prefers locked versions when they still satisfy all requirements and are not movable, and reports conflict traces naming every involved parent, source, and range. One version per source per build is enforced; multi-version per source is deferred to Phase 5.
+
+`lt.lock` is `version = 2` with stable node IDs (`git+<canonical-source>#<commit>`, `registry+<canonical-index>#<package>@<version>`, `path+<relative-path>`). Lock v1 or an incomplete lock is rejected with `lt update --all` as the repair command. `lt update <key>` moves that key and its transitive closure; other locked sources stay pinned unless their requirement makes the pin invalid. Build, check, test, and vendor verify the lock and checksums without selecting versions or writing the lock.
+
+### Workspaces
+
+A root `lt.toml` may declare `[workspace] members = ["packages/lib", "packages/app"]`. Member `[dependencies]` tables merge with the root table; the same key with a different spec is an error naming both manifests. One `lt.lock` lives at the workspace root: `lt add`, `lt remove`, and `lt update` operate on the merged table and write the root lock, and no member-local lock is created. Running `lt check`, `lt build`, `lt test`, or `lt vendor` from a member or the workspace root discovers the workspace root and its lock.
+
+See [Packages and dependencies](package-manager.md), [import v4](import-v4.md), the [import v3 dependency design](import-v3.md), and the [dependency management v2 design](design/dependency-v2.md).
+
+## lt publish
+
+```sh
+lt publish
+lt publish --registry main
+lt publish --registry main --attestation dist/attestation.json
+lt publish --registry main --oidc
+```
+
+Publishes the current project as an immutable registry package version.
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--registry <name>` | configured default | named registry from user config |
+| `--attestation <file>` | none | upload an optional attestation bundle and record its digest in the index and lock |
+| `--oidc` | off | exchange an OIDC token (`LT_OIDC_TOKEN`, or GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL`/`TOKEN`) for a short-lived publishing token |
+
+- Requires `[package]` with `name`, `version`, and `license`.
+- Rejects packages with `path` or `git` dependencies: published packages may depend only on registry packages with version requirements.
+- Sends the archive only when `lt publish` is explicitly invoked; `lt build` and `lt check` never publish.
+- Authentication uses the registry token described under [Registries and configuration](#registries-and-configuration); `--oidc` posts the token to `<index>/api/oidc/exchange` and uses the returned short-lived token.
+
+## lt yank
+
+```sh
+lt yank money@1.2.0
+lt yank money@1.2.0 --registry main
+```
+
+Marks a published registry version as yanked through `POST <index>/api/yank/<package>/<version>`. New resolution and `lt update` skip yanked versions; an existing lock entry that uses a yanked version stays usable in `Locked` mode with a warning, and a new exact pin to a yanked version is rejected. Deletion of published versions is not supported. Use `--registry <name>` or rely on the configured default registry.
 
 ## `lt migrate`
 
@@ -194,5 +257,5 @@ set. Git dependencies stay offline-only.
 | Code | Meaning |
 |---|---|
 | `0` | success |
-| `1` | compilation, formatting, dependency, or test failure |
+| `1` | compilation, formatting, dependency, registry, or test failure |
 | `2` | invalid command line; `check`, `fmt`, and `migrate` also use `2` for a missing path or an empty scan |

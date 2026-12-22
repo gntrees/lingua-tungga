@@ -794,7 +794,7 @@ fn update_repairs_an_unsupported_lock() {
         .unwrap();
     assert_eq!(output.status.code(), Some(0), "{:?}", output);
     let lock = std::fs::read_to_string(dir.join("lt.lock")).unwrap();
-    assert!(lock.contains("version = 1"), "{lock}");
+    assert!(lock.contains("version = 2"), "{lock}");
 }
 
 #[test]
@@ -1301,10 +1301,14 @@ fn build_ignores_test_title_collisions_it_does_not_emit() {
 fn vendor_resolves_a_directory_argument_as_the_project() {
     let dir = temp_dir("vendor-dir");
     std::fs::create_dir_all(dir.join("packages/app")).unwrap();
-    std::fs::write(dir.join("lt.toml"), "[package]\nname = \"root\"\n").unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[package]\nname = \"root\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n",
+    )
+    .unwrap();
     std::fs::write(
         dir.join("packages/app/lt.toml"),
-        "[package]\nname = \"app\"\n",
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nlicense = \"MIT\"\n",
     )
     .unwrap();
 
@@ -1502,4 +1506,152 @@ fn migrate_only_rewrites_and_counts_changed_files() {
         manifest_text,
         "an already migrated project must leave lt.toml untouched"
     );
+}
+
+#[test]
+fn workspace_member_resolves_root_dependency_and_writes_root_lock() {
+    let dir = temp_dir("workspace-member");
+    let app = dir.join("app");
+    let dep = dir.join("dep");
+    std::fs::create_dir_all(&app).unwrap();
+    std::fs::create_dir_all(&dep).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[workspace]\nmembers = [\"app\"]\n\n[dependencies]\ndep = { path = \"dep\" }\n",
+    )
+    .unwrap();
+    std::fs::write(app.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        app.join("app.lt"),
+        "app :: package {\n  dep :: import from \"dep\"\n  export f :: () -> I64 { dep.one() }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(dep.join("lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dep.join("dep.lt"),
+        "dep :: package {\n  export one :: () -> I64 { 1 }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["update", "--all"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(dir.join("lt.lock").is_file());
+    assert!(!app.join("lt.lock").exists());
+
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["check", "app.lt"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+
+    let out = dir.join("out");
+    let output = Command::new(bin())
+        .current_dir(&app)
+        .args(["build", "-t", "ts", "app.lt", "--out"])
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn add_registry_dependency_from_file_registry() {
+    let dir = temp_dir("add-registry");
+    let registry = dir.join("registry");
+    std::fs::create_dir_all(&registry).unwrap();
+    let archive = lt_pkg::registry::build_archive(&[
+        ("lt.toml".to_string(), b"[dependencies]\n".to_vec()),
+        (
+            "money.lt".to_string(),
+            b"money :: package {\n  export one :: () -> I64 { 1 }\n}\n".to_vec(),
+        ),
+    ])
+    .unwrap();
+    let checksum = lt_pkg::sha256_hex(&archive);
+    std::fs::create_dir_all(registry.join("money")).unwrap();
+    std::fs::write(registry.join("money/1.0.0.tar.gz"), &archive).unwrap();
+    let index = lt_pkg::registry::IndexFile {
+        format: 1,
+        name: "money".to_string(),
+        versions: vec![lt_pkg::registry::IndexVersion {
+            version: "1.0.0".to_string(),
+            checksum,
+            yanked: false,
+            dependencies: Vec::new(),
+            attestation: None,
+            attestation_sha256: None,
+        }],
+    };
+    std::fs::write(
+        registry.join("money.json"),
+        serde_json::to_string_pretty(&index).unwrap(),
+    )
+    .unwrap();
+    let index_url = format!("file://{}", registry.to_string_lossy().replace('\\', "/"));
+    let config = dir.join("config.toml");
+    std::fs::write(
+        &config,
+        format!("default = \"main\"\n\n[registries.main]\nindex = \"{index_url}\"\n"),
+    )
+    .unwrap();
+
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("lt.toml"), "[dependencies]\n").unwrap();
+    let output = Command::new(bin())
+        .current_dir(&project)
+        .env("LT_CONFIG", &config)
+        .args(["add", "money", "--registry", "main", "--version", "^1.0"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let manifest = std::fs::read_to_string(project.join("lt.toml")).unwrap();
+    assert!(manifest.contains("registry = \"main\""), "{manifest}");
+    let lock = std::fs::read_to_string(project.join("lt.lock")).unwrap();
+    assert!(lock.contains("version = 2"), "{lock}");
+    assert!(
+        lock.contains(&format!("registry+{index_url}#money@1.0.0")),
+        "{lock}"
+    );
+
+    // With a configured default, `lt add` may omit `--registry` and still
+    // writes the explicit registry name into the manifest.
+    let default_project = dir.join("default-project");
+    std::fs::create_dir_all(&default_project).unwrap();
+    std::fs::write(default_project.join("lt.toml"), "[dependencies]\n").unwrap();
+    let output = Command::new(bin())
+        .current_dir(&default_project)
+        .env("LT_CONFIG", &config)
+        .args(["add", "money", "--version", "^1.0"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let manifest = std::fs::read_to_string(default_project.join("lt.toml")).unwrap();
+    assert!(manifest.contains("registry = \"main\""), "{manifest}");
+}
+
+#[test]
+fn publish_and_yank_cli_validate_inputs() {
+    let dir = temp_dir("publish-cli");
+    std::fs::write(dir.join("lt.toml"), "[dependencies]\n").unwrap();
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["publish", "--registry", "main"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("[package]"), "{stderr}");
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["yank", "bad-spec"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
 }

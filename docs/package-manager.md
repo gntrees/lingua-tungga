@@ -1,17 +1,227 @@
 # Package manager
 
-The dependency, manifest, and lock design is in [`import-v3.md`](import-v3.md); package addressing is in [`import-v4.md`](import-v4.md). Summary:
+The dependency, manifest, resolver, registry, workspace, and lock design is
+specified in [`design/dependency-v2.md`](design/dependency-v2.md); import
+addressing is unchanged in [`import-v4.md`](import-v4.md). This page is the
+operational summary.
 
 - External dependencies are declared in `lt.toml` (`[dependencies]`), not in
-  import declarations. An optional `[build] out` sets the default output root. Imports name packages, not files: a local import names the
-  package directly, and an external import adds `from "<key>"` (for example
+  import declarations. Imports name packages, not files: a local import names
+  the package directly, and an external import adds `from "<key>"` (for example
   `post { Post } :: import from "blog"`).
-- v1 sources: git (`https`/`ssh`) and local paths. No registry.
-- Versions: semver ranges, exact tags, or 40-hex commits. Transitive resolution
-  with one version per source.
-- `lt.lock` is the resolution graph: source, commit, root, sha256 per file, and
-  requirement edges. Build/check are read-only; only `lt add`, `lt remove`, and
-  `lt update` write the lock.
-- Cache: `$XDG_CACHE_HOME/lt` or `~/.cache/lt`; `LT_CACHE_DIR` overrides it.
-  `lt vendor` copies locked sources to `vendor/` for offline builds.
-- Commands: `lt add`, `lt remove`, `lt update <key>|--all`, `lt vendor`.
+- Sources are `git` (`https`/`ssh`), local `path`, and optional `registry`.
+  `lt.lock` is version 2 and is written only by `lt add`, `lt remove`, and
+  `lt update`; `lt build`, `lt check`, `lt test`, and `lt vendor` are read-only.
+- The resolver backtracks with extended semver ranges, pre-release opt-in, and
+  conflict explanations, while keeping one version per source per build.
+  Multi-version per source is deferred to Phase 5.
+- Cache: `$XDG_CACHE_HOME/lt` or `~/.cache/lt` (`LT_CACHE_DIR` overrides the
+  cache root). `lt vendor` copies locked git and registry sources into
+  `vendor/` for offline builds. `--offline` allows only `vendor/` and cache
+  sources.
+- Commands: `lt add`, `lt remove`, `lt update <key>|--all`, `lt vendor`,
+  `lt publish`, and `lt yank`. See [`cli.md`](cli.md).
+
+## Manifest (`lt.toml`)
+
+```toml
+[package]
+name = "money"
+version = "1.2.0"
+license = "MIT"
+
+[workspace]
+members = ["packages/app", "packages/lib"]
+
+[dependencies]
+acme = { git = "https://github.com/acme/lt-lib", version = "^1.2" }
+utils = { path = "../utils" }
+money = { registry = "main", version = "^1.2" }
+```
+
+Rules:
+
+- A dependency key matches `[a-z][a-z0-9_]*` and names exactly one source:
+  - `git` (`https` or `ssh`) requires `version`; optional `root` selects a
+    subdirectory inside the checkout.
+  - `path` is a relative directory; optional `root` selects a subdirectory.
+  - `registry` requires `version` and a registry name (matching
+    `[a-z][a-z0-9_-]*`) configured in the user config.
+- `root` is supported for `git` and `path` sources.
+- `[package]` is all-or-nothing: when present, `name`, `version` (semver), and
+  `license` are required. The package name matches `[a-z][a-z0-9_]*`.
+- `[workspace] members` lists relative paths inside the workspace root. Each
+  member must contain `lt.toml`; absolute paths and `..` escapes are rejected.
+- `[build] out` and `[api] boundary` keep their current semantics.
+- `lt add` writes explicit `registry = "name"`; no registry URL or credential
+  is written to committed files. When `--registry` is omitted and a default
+  registry is configured, `lt add` resolves that default and still writes the
+  explicit name. From a workspace member, `lt add` updates that member's
+  manifest; adding a key already declared in another workspace manifest is an
+  error.
+
+## Workspaces
+
+- The effective workspace dependency table is the root `[dependencies]` merged
+  with each member manifest's `[dependencies]`. The same key with the same
+  spec is accepted; the same key with different specs is an error naming both
+  manifests.
+- One `lt.lock` lives at the workspace root. `lt update --all`,
+  `lt update <key>`, `lt add`, and `lt remove` operate on the merged table and
+  write the root lock.
+- Running `lt check`, `lt build`, `lt test`, or `lt vendor` from inside a
+  member or with an entry under the workspace root discovers the workspace
+  root and its lock. Member `.lt` files load as part of the root dependency
+  tree; no per-member lock is written.
+- Member publishing metadata is not inherited beyond each member manifest's
+  own `[package]`.
+
+## Resolver and semver
+
+- A source's candidate set:
+  - `path`: the single live manifest.
+  - `git`: semver tags, exact tags, or 40-hex commits from
+    `git ls-remote --tags`; branches are rejected.
+  - `registry`: versions from the sparse index metadata.
+- Semver ranges support `^`, `~`, `=`, `*`, `>=`, `<=`, `>`, `<`, and `!=`,
+  combined with comma-separated AND. Exact tags and 40-hex commits remain
+  valid. Pre-release versions match only when some comparator in the
+  requirement names a pre-release (or the requirement itself is that
+  pre-release). Invalid range syntax is a manifest error, never silently
+  treated as an exact tag.
+- Backtracking resolution prefers the locked version when it satisfies all
+  requirements and is not movable; otherwise it tries the highest version
+  first. Contradictory requirements backtrack. When no solution exists, the
+  error reports every involved parent, source, and range, plus whether a
+  yanked or pre-release version would have matched.
+- `lt update <key>` moves only that key and its transitive closure; other
+  locked sources stay pinned unless their requirement makes the pin invalid.
+  `lt update --all` re-resolves the whole graph.
+- `Locked` mode (build/check/test/vendor) never selects a version. It verifies
+  that the lock satisfies the manifest and that files and checksums match;
+  otherwise it errors with the repair command.
+- One version per source per build stays enforced.
+
+## Lock v2 (`lt.lock`)
+
+```toml
+version = 2
+
+[[root]]
+key = "money"
+id = "registry+https://registry.example/index#money@1.2.0"
+
+[[package]]
+id = "registry+https://registry.example/index#money@1.2.0"
+source = "registry+https://registry.example/index#money"
+kind = "registry"
+registry = "https://registry.example/index"
+version = "1.2.0"
+checksum = "<sha256 of the .tar.gz archive>"
+root = "."
+yanked = false
+attestation = "<sha256 of attestation bundle>" # optional
+
+[[package.files]]
+path = "src/money.lt"
+sha256 = "..."
+
+[[package.dependencies]]
+key = "bar"
+id = "registry+https://registry.example/index#bar@2.0.0"
+requirement = "^2.0"
+registry = "https://registry.example/index" # only when different from parent
+```
+
+Rules:
+
+- `version = 2` is required. Any other version (including lock v1) is rejected
+  with an error telling you to run `lt update --all`.
+- Node IDs are stable:
+  - `git+<canonical-source>#<commit>`
+  - `registry+<canonical-index>#<package>@<version>`
+  - `path+<relative-path>`
+- `[[root]]` maps root dependency keys to node IDs. Every dependency edge
+  points to an existing node ID; `id` is unique.
+- Git nodes are content-addressed by commit. Registry nodes include the
+  canonical index URL, package name, version, archive `checksum`, and optional
+  `attestation` digest. `url` keeps the actual clone/download base URL while
+  `source` is transport-independent.
+- Path nodes are live: `commit`/`checksum` are absent and their files are not
+  verified, but they still appear in the graph for pruning.
+- `files` lists every `.lt` file under the package root with its SHA-256.
+  Hidden directories, `.git`, `target/`, `vendor/`, and symlinks are skipped.
+- A yanked registry version already present in the lock stays usable in
+  `Locked` mode with a warning. Fresh resolution and `lt update` skip yanked
+  versions unless the requirement is an exact version that is already locked;
+  new exact pins to yanked versions are rejected.
+- Only `lt add`, `lt remove`, and `lt update` write `lt.lock`. `lt build`,
+  `lt check`, `lt test`, and `lt vendor` never modify it.
+
+## Registry and publishing
+
+Named registries and an optional default live in the user config
+(`~/.config/lt/config.toml`; `XDG_CONFIG_HOME` is respected and `LT_CONFIG`
+overrides the path):
+
+```toml
+default = "main"
+
+[registries.main]
+index = "https://registry.example/index"
+transparency_log = "https://registry.example/log" # optional
+transparency_checkpoint = "<seq:hash>" # optional
+```
+
+- Registry names are configured locally; `lt.toml` and `lt.lock` store the
+  registry name or canonical index URL, never credentials. Index cache entries
+  are keyed by the canonical index URL as well as the package name.
+- Authentication tokens resolve from `LT_TOKEN_<REGISTRY_NAME_UPPER>` first,
+  then `~/.config/lt/credentials.toml` (`[registries] name = "token"`). The
+  credentials file must have mode `0600` (no group/other permissions).
+- The protocol is static sparse HTTP under the configured index URL:
+  - `GET <index>/<package>.json`: `format: 1` index metadata with versions,
+    archive `checksum`, `yanked`, dependency requirements, and optional
+    attestation URL/digest.
+  - `GET <index>/<package>/<version>.tar.gz`: immutable gzip tar archive.
+  - `POST <index>/api/publish/<package>/<version>`: authenticated archive
+    upload (`201` create, `409` existing version, `401`/`403` auth failure).
+  - `POST <index>/api/yank/<package>/<version>`: authenticated yank toggle
+    with body `{"yanked":true}` or `{"yanked":false}`.
+  - `POST <index>/api/oidc/exchange`: authenticated OIDC token exchange.
+- `file://` indexes are allowed for local/test registries. Plain `http://` is
+  allowed only on loopback (`localhost`, `127.0.0.1`, `[::1]`) or with
+  `LT_ALLOW_INSECURE_REGISTRY=1`.
+- Registry packages are immutable per version: republishing is rejected and
+  deleting a version is not supported; `lt yank` is the removal tool. One
+  package version is one dependency instance containing `lt.toml` and all
+  `.lt` files at the package root, excluding `vendor/`, `.git`, hidden
+  directories, and build output; there are no include/exclude globs.
+- The client verifies the archive SHA-256 against the index checksum before
+  extraction and rejects unsafe archive entries (absolute paths, `..`,
+  symlinks, hardlinks, devices). Archives extract into a temporary directory
+  moved atomically into the content-addressed cache.
+- `lt publish` requires `[package]` and rejects packages with `path` or `git`
+  dependencies: published packages may depend only on registry packages with
+  version requirements. Publishing sends an archive only when `lt publish` is
+  explicitly invoked; `lt build` never publishes.
+- Trust extensions are optional: `--attestation <file>` records a digest in
+  the index and lock, and resolution fetches and verifies the attestation bundle
+  when the index lists both its URL and SHA-256; local attestation inputs are
+  validated before publishing, and a retry after a post-publish attestation
+  failure reuses the immutable version. `--oidc` exchanges a short-lived OIDC
+  token for a publishing token, and a configured transparency log can be checked
+  against a stored checkpoint. No central authority is mandatory.
+- Cache layout: archives at `cache/blobs/sha256/<first2>/<sha256>`, extracted
+  registry trees at `cache/registry/src/<sha256>/`, and git checkouts at
+  `cache/checkouts/<source-hash>/<commit>/`. `lt vendor` copies locked git and
+  registry sources under `vendor/`; `--offline` makes `vendor/` and the cache
+  the only allowed sources.
+
+## Phase 5 (deferred)
+
+Multi-version per source is not implemented. It remains conditional on real
+ecosystem demand: only semver-incompatible majors may coexist, output would
+live under `_deps/<key>/<major>/...`, and lock v2 node IDs already leave room
+for multiple nodes per source without another lock version bump. See the
+[decision ledger](design/dependency-v2.md) for details.
