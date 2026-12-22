@@ -12,7 +12,7 @@ export type _lt_user_Role =
 
 export const _lt_user_Role = {
   Admin: { tag: "Admin", values: [], __lt_meta: _lt_user_Role_variant.Admin, toString(): string { return this.__lt_meta.display(this); } } as _lt_user_Role,
-  Member: (_0: bigint): _lt_user_Role => ({ tag: "Member", values: [_0], __lt_meta: _lt_user_Role_variant.Member, toString(): string { return this.__lt_meta.display(this); } }),
+  Member: (value0: bigint): _lt_user_Role => ({ tag: "Member", values: [value0], __lt_meta: _lt_user_Role_variant.Member, toString(): string { return this.__lt_meta.display(this); } }),
 } as const;
 
 export class _lt_user_User {
@@ -49,16 +49,16 @@ export class _lt_user_User {
 }
 
 export function _lt_user_label(u: _lt_user_User): string {
-  const __Match1 = u.role;
-  let __Matched2 = false;
-  if (!__Matched2 && __Match1.tag === "Admin") {
+  const matchValue = u.role;
+  let matched = false;
+  if (!matched && matchValue.tag === "Admin") {
       return "admin";
   }
-  if (!__Matched2 && __Match1.tag === "Member") {
-    const level: bigint = __Match1.values[0];
+  if (!matched && matchValue.tag === "Member") {
+    const level: bigint = matchValue.values[0];
       return "member-" + String(level);
   }
-  if (!__Matched2) {
+  if (!matched) {
     lt.unreachable();
   }
   lt.unreachable();

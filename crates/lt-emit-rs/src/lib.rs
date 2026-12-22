@@ -44,6 +44,7 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
         program,
         current: 0,
         vars: std::collections::HashMap::new(),
+        helper_names: HashSet::new(),
         wrapped: collect_wrapped(program),
         lambda_depth: 0,
         with_tests,
@@ -70,6 +71,7 @@ pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
             program,
             current: module.id,
             vars: std::collections::HashMap::new(),
+            helper_names: HashSet::new(),
             wrapped: collect_wrapped(program),
             lambda_depth: 0,
             with_tests: false,
@@ -360,6 +362,9 @@ struct Emitter<'a> {
     program: &'a IrProgram,
     current: ModuleId,
     vars: std::collections::HashMap<String, Ty>,
+    /// Generated helper locals already used in the current function, so inline
+    /// expressions never reuse a name a source binding can shadow.
+    helper_names: HashSet<String>,
     /// Capture snapshots assigned inside a lambda, per module. Those are
     /// stored in `Rc<RefCell<T>>` so a `Fn` closure can write them.
     wrapped: HashMap<ModuleId, HashSet<String>>,
@@ -2052,6 +2057,7 @@ impl<'a> Emitter<'a> {
     fn function(&mut self, module: &IrModule, function: &IrFn, index: usize) -> String {
         self.current = module.id;
         self.vars.clear();
+        self.helper_names.clear();
         for param in &function.params {
             self.vars.insert(param.name.clone(), param.ty.clone());
         }
@@ -2208,8 +2214,9 @@ impl<'a> Emitter<'a> {
             IrStmt::Assign { name, value } => {
                 let value = self.expr(value);
                 if self.is_wrapped(name) {
+                    let assigned = self.helper_local("assigned_value");
                     format!(
-                        "        {{ let __lt_assign = {value}; *{}.borrow_mut() = __lt_assign; }}\n",
+                        "        {{ let {assigned} = {value}; *{}.borrow_mut() = {assigned}; }}\n",
                         ident(name)
                     )
                 } else {
@@ -2488,9 +2495,10 @@ impl<'a> Emitter<'a> {
                     Ty::Fn(params, _) => params,
                     _ => return format!("std::boxed::Box::new({value}) as {target}"),
                 };
-                let names: Vec<String> = (0..params.len())
-                    .map(|index| format!("__a{index}"))
-                    .collect();
+                let mut names: Vec<String> = Vec::with_capacity(params.len());
+                for index in 0..params.len() {
+                    names.push(self.helper_local(&format!("arg{index}")));
+                }
                 format!(
                     "std::boxed::Box::new(move |{}| ({value})({})) as {target}",
                     names.join(", "),
@@ -2578,23 +2586,27 @@ impl<'a> Emitter<'a> {
                 }
             }
             IrExpr::Template { parts, exprs, ty } => {
-                let mut out =
-                    std::string::String::from("{ let mut __text = std::string::String::new(); ");
+                let text = self.helper_local("text_value");
+                let mut out = format!("{{ let mut {text} = std::string::String::new(); ");
                 for (index, part) in parts.iter().enumerate() {
                     if !part.is_empty() {
-                        out.push_str(&format!("__text.push_str({}); ", rust_string(part)));
+                        out.push_str(&format!("{text}.push_str({}); ", rust_string(part)));
                     }
                     if let Some(inner) = exprs.get(index) {
                         let inner_ty = self.expr_ty(inner);
                         let value = self.expr(inner);
                         let shown = self.display_code(&inner_ty, &value);
-                        out.push_str(&format!("__text.push_str(&{shown}); "));
+                        out.push_str(&format!("{text}.push_str(&{shown}); "));
                     }
                 }
                 match ty {
-                    Ty::Text(TextType::Utf8) => out.push_str("crate::lt::Utf8(__text) }"),
-                    Ty::Text(TextType::Ascii) => out.push_str("crate::lt::Ascii(__text) }"),
-                    _ => out.push_str("__text }"),
+                    Ty::Text(TextType::Utf8) => {
+                        out.push_str(&format!("crate::lt::Utf8({text}) }}"))
+                    }
+                    Ty::Text(TextType::Ascii) => {
+                        out.push_str(&format!("crate::lt::Ascii({text}) }}"))
+                    }
+                    _ => out.push_str(&format!("{text} }}")),
                 }
                 out
             }
@@ -2603,11 +2615,11 @@ impl<'a> Emitter<'a> {
             } => {
                 let value = self.expr(value);
                 match source_ty {
-                    Ty::Option(_) => format!(
-                        "match {value} {{ Some(__value) => __value, None => return None }}"
-                    ),
+                    Ty::Option(_) => {
+                        format!("match {value} {{ Some(value) => value, None => return None }}")
+                    }
                     Ty::Result(_, _) => format!(
-                        "match {value} {{ Ok(__value) => __value, Err(__error) => return Err(__error) }}"
+                        "match {value} {{ Ok(value) => value, Err(error) => return Err(error) }}"
                     ),
                     _ => value,
                 }
@@ -2924,27 +2936,16 @@ impl<'a> Emitter<'a> {
             Builtin::BytesConcat => {
                 format!("crate::lt::bytes_concat(&({recv}), &({}))", arg(0))
             }
-            Builtin::TextLen => format!(
-                "crate::lt::{}_len(&({recv}))",
-                text_kind
-            ),
+            Builtin::TextLen => format!("crate::lt::{}_len(&({recv}))", text_kind),
             Builtin::TextSlice => format!(
                 "crate::lt::{}_slice(&({recv}), {}, {})",
                 text_kind,
                 arg(0),
                 arg(1)
             ),
-            Builtin::TextGet => format!(
-                "crate::lt::{}_get(&({recv}), {})",
-                text_kind,
-                arg(0)
-            ),
+            Builtin::TextGet => format!("crate::lt::{}_get(&({recv}), {})", text_kind, arg(0)),
             Builtin::TextChars => format!("crate::lt::{}_chars(&({recv}))", text_kind),
-            Builtin::TextIndex => format!(
-                "crate::lt::{}_index(&({recv}), {})",
-                text_kind,
-                arg(0)
-            ),
+            Builtin::TextIndex => format!("crate::lt::{}_index(&({recv}), {})", text_kind, arg(0)),
             Builtin::TextConvert { from, to } => format!(
                 "crate::lt::{}_to_{}(&({recv}))",
                 rs_text_name(from),
@@ -2956,10 +2957,9 @@ impl<'a> Emitter<'a> {
                 optional,
             } => {
                 let suffix = match (from, endian) {
-                    (TextType::Ascii, _) | (TextType::Utf8, _) => format!(
-                        "{}_to_bytes",
-                        rs_text_name(from)
-                    ),
+                    (TextType::Ascii, _) | (TextType::Utf8, _) => {
+                        format!("{}_to_bytes", rs_text_name(from))
+                    }
                     (TextType::Utf16, Some(true)) => "utf16_to_bytes_le".to_string(),
                     (TextType::Utf16, _) => "utf16_to_bytes_be".to_string(),
                     (TextType::Utf32, Some(true)) => "utf32_to_bytes_le".to_string(),
@@ -3075,11 +3075,7 @@ impl<'a> Emitter<'a> {
             }
             Builtin::StrSlice => {
                 if utf8_receiver {
-                    format!(
-                        "crate::lt::utf8_slice(&({recv}), {}, {})",
-                        arg(0),
-                        arg(1)
-                    )
+                    format!("crate::lt::utf8_slice(&({recv}), {}, {})", arg(0), arg(1))
                 } else {
                     format!("crate::lt::str_slice(&{recv}, {}, {})", arg(0), arg(1))
                 }
@@ -3120,29 +3116,85 @@ impl<'a> Emitter<'a> {
             Builtin::IntDiv => format!("crate::lt::int_div({recv}, {})", arg(0)),
             Builtin::IntRem => format!("crate::lt::int_rem({recv}, {})", arg(0)),
             Builtin::IntNeg => format!("crate::lt::int_neg({recv})"),
-            Builtin::FixedAdd(k) => format!("crate::lt::fixed::{}::add({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedSub(k) => format!("crate::lt::fixed::{}::sub({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedMul(k) => format!("crate::lt::fixed::{}::mul({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedDiv(k) => format!("crate::lt::fixed::{}::div({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedRem(k) => format!("crate::lt::fixed::{}::rem({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedAdd(k) => format!(
+                "crate::lt::fixed::{}::add({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedSub(k) => format!(
+                "crate::lt::fixed::{}::sub({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedMul(k) => format!(
+                "crate::lt::fixed::{}::mul({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedDiv(k) => format!(
+                "crate::lt::fixed::{}::div({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedRem(k) => format!(
+                "crate::lt::fixed::{}::rem({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
             Builtin::FixedNeg(k) => format!("crate::lt::fixed::{}::neg({recv})", fixed_module(k)),
-            Builtin::FixedBitAnd(k) => format!("crate::lt::fixed::{}::bit_and({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitOr(k) => format!("crate::lt::fixed::{}::bit_or({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitXor(k) => format!("crate::lt::fixed::{}::bit_xor({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedBitNot(k) => format!("crate::lt::fixed::{}::bit_not({recv})", fixed_module(k)),
-            Builtin::FixedShl(k) => format!("crate::lt::fixed::{}::shl({recv}, {})", fixed_module(k), arg(0)),
-            Builtin::FixedShr(k) => format!("crate::lt::fixed::{}::shr({recv}, {})", fixed_module(k), arg(0)),
+            Builtin::FixedBitAnd(k) => format!(
+                "crate::lt::fixed::{}::bit_and({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedBitOr(k) => format!(
+                "crate::lt::fixed::{}::bit_or({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedBitXor(k) => format!(
+                "crate::lt::fixed::{}::bit_xor({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedBitNot(k) => {
+                format!("crate::lt::fixed::{}::bit_not({recv})", fixed_module(k))
+            }
+            Builtin::FixedShl(k) => format!(
+                "crate::lt::fixed::{}::shl({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
+            Builtin::FixedShr(k) => format!(
+                "crate::lt::fixed::{}::shr({recv}, {})",
+                fixed_module(k),
+                arg(0)
+            ),
             Builtin::FixedTo { to, .. } => format!("(({recv}) as {})", fixed_module(to)),
-            Builtin::FixedTryTo { to, .. } => format!("<{}>::try_from({recv}).ok()", fixed_module(to)),
-            Builtin::BytesGetEndian { bits, signed, little } => {
-                let target = fixed_int_for(bits, signed).map(fixed_module).unwrap_or_else(|| "u8".to_string());
+            Builtin::FixedTryTo { to, .. } => {
+                format!("<{}>::try_from({recv}).ok()", fixed_module(to))
+            }
+            Builtin::BytesGetEndian {
+                bits,
+                signed,
+                little,
+            } => {
+                let target = fixed_int_for(bits, signed)
+                    .map(fixed_module)
+                    .unwrap_or_else(|| "u8".to_string());
                 format!(
                     "crate::lt::bytes_get_endian::<{target}>(&({recv}), {}, {little})",
                     arg(0)
                 )
             }
-            Builtin::BytesPutEndian { bits, signed, little } => {
-                let target = fixed_int_for(bits, signed).map(fixed_module).unwrap_or_else(|| "u8".to_string());
+            Builtin::BytesPutEndian {
+                bits,
+                signed,
+                little,
+            } => {
+                let target = fixed_int_for(bits, signed)
+                    .map(fixed_module)
+                    .unwrap_or_else(|| "u8".to_string());
                 format!(
                     "crate::lt::bytes_put_endian::<{target}>(&({recv}), {}, {}, {little})",
                     arg(0),
@@ -3347,45 +3399,85 @@ impl<'a> Emitter<'a> {
             Builtin::JsonNumber => format!("crate::lt::json_number_parse(&({recv}).0)"),
             Builtin::ListLen => format!("(({recv}).len() as u64)"),
             Builtin::ArrayLen => format!("(({recv}).len() as u64)"),
-            Builtin::ListGet => format!(
-                "{{ let mut __v = {recv}; let __i = {}; if (__i as usize) < __v.len() {{ Some(__v.swap_remove(__i as usize)) }} else {{ None }} }}",
-                arg(0)
-            ),
-            Builtin::ArrayGet => {
+            Builtin::ListGet => {
+                let list_value = self.helper_local("list_value");
+                let index = self.helper_local("index");
                 format!(
-                    "{{ let __v = {recv}; let __i = {}; if (__i as usize) < __v.len() {{ __v.into_iter().nth(__i as usize) }} else {{ None }} }}",
+                    "{{ let mut {list_value} = {recv}; let {index} = {}; if ({index} as usize) < {list_value}.len() {{ Some({list_value}.swap_remove({index} as usize)) }} else {{ None }} }}",
                     arg(0)
                 )
             }
-            Builtin::ListPush => format!("{{ let mut __v = ({recv}).clone(); __v.push({}); __v }}", arg(0)),
-            Builtin::ListPop => format!("{{ let mut __v = ({recv}).clone(); __v.pop() }}"),
-            Builtin::ListMap => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().map(|__x| __f(__x)).collect::<std::vec::Vec<_>>() }}",
-                arg(0)
-            ),
-            Builtin::ListFilter => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().filter(|__x| __f(__x.clone())).collect::<std::vec::Vec<_>>() }}",
-                arg(0)
-            ),
-            Builtin::ListFold => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().fold({}, |__a, __x| __f(__a, __x)) }}",
-                arg(1), arg(0)
-            ),
-            Builtin::ListAny => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().any(|__x| __f(__x)) }}",
-                arg(0)
-            ),
-            Builtin::ListAll => format!(
-                "{{ let __f = {}; ({recv}).iter().cloned().all(|__x| __f(__x)) }}",
-                arg(0)
-            ),
-            Builtin::ListSort => format!(
-                "{{ let mut __v = ({recv}).clone(); __v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); __v }}"
-            ),
-            Builtin::ListSortBy => format!(
-                "{{ let __f = {}; let mut __v = ({recv}).clone(); __v.sort_by(|a, b| __f(a.clone()).partial_cmp(&__f(b.clone())).unwrap_or(std::cmp::Ordering::Equal)); __v }}",
-                arg(0)
-            ),
+            Builtin::ArrayGet => {
+                let array_value = self.helper_local("array_value");
+                let index = self.helper_local("index");
+                format!(
+                    "{{ let {array_value} = {recv}; let {index} = {}; if ({index} as usize) < {array_value}.len() {{ {array_value}.into_iter().nth({index} as usize) }} else {{ None }} }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListPush => {
+                let list_value = self.helper_local("list_value");
+                format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.push({}); {list_value} }}", arg(0))
+            }
+            Builtin::ListPop => {
+                let list_value = self.helper_local("list_value");
+                format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.pop() }}")
+            }
+            Builtin::ListMap => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).iter().cloned().map(|{item}| {callback}({item})).collect::<std::vec::Vec<_>>() }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListFilter => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).iter().cloned().filter(|{item}| {callback}({item}.clone())).collect::<std::vec::Vec<_>>() }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListFold => {
+                let callback = self.helper_local("callback");
+                let accumulator = self.helper_local("accumulator");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).iter().cloned().fold({}, |{accumulator}, {item}| {callback}({accumulator}, {item})) }}",
+                    arg(1), arg(0)
+                )
+            }
+            Builtin::ListAny => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).iter().cloned().any(|{item}| {callback}({item})) }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListAll => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
+                format!(
+                    "{{ let {callback} = {}; ({recv}).iter().cloned().all(|{item}| {callback}({item})) }}",
+                    arg(0)
+                )
+            }
+            Builtin::ListSort => {
+                let list_value = self.helper_local("list_value");
+                format!(
+                    "{{ let mut {list_value} = ({recv}).clone(); {list_value}.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)); {list_value} }}"
+                )
+            }
+            Builtin::ListSortBy => {
+                let callback = self.helper_local("callback");
+                let list_value = self.helper_local("list_value");
+                format!(
+                    "{{ let {callback} = {}; let mut {list_value} = ({recv}).clone(); {list_value}.sort_by(|a, b| {callback}(a.clone()).partial_cmp(&{callback}(b.clone())).unwrap_or(std::cmp::Ordering::Equal)); {list_value} }}",
+                    arg(0)
+                )
+            }
             Builtin::ListEnumerate => {
                 let entry = list_elem(result_ty);
                 let entry_ty = self.type_ctor(&entry);
@@ -3407,13 +3499,21 @@ impl<'a> Emitter<'a> {
                     ident(&second)
                 )
             }
-            Builtin::ListReverse => format!("({recv}).iter().rev().cloned().collect::<std::vec::Vec<_>>()"),
-            Builtin::ListConcat => format!("{{ let mut __v = ({recv}).clone(); __v.extend({}); __v }}", arg(0)),
+            Builtin::ListReverse => {
+                format!("({recv}).iter().rev().cloned().collect::<std::vec::Vec<_>>()")
+            }
+            Builtin::ListConcat => {
+                let list_value = self.helper_local("list_value");
+                format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.extend({}); {list_value} }}", arg(0))
+            }
             Builtin::ListContains => format!("({recv}).contains(&{})", arg(0)),
-            Builtin::ListIndexOf => format!(
-                "({recv}).iter().position(|__x| *__x == {}).map(|index| index as u64)",
-                arg(0)
-            ),
+            Builtin::ListIndexOf => {
+                let item = self.helper_local("item");
+                format!(
+                    "({recv}).iter().position(|{item}| *{item} == {}).map(|index| index as u64)",
+                    arg(0)
+                )
+            }
             Builtin::ListJoin => {
                 let elem_ty = match recv_ty {
                     Ty::List(inner) => inner.as_ref().clone(),
@@ -3422,8 +3522,9 @@ impl<'a> Emitter<'a> {
                 if matches!(elem_ty, Ty::Text(_)) {
                     format!("crate::lt::utf8_join(&({recv}), &({}))", arg(0))
                 } else {
+                    let item = self.helper_local("item");
                     format!(
-                        "({recv}).iter().map(|__x| __x.lt_disp()).collect::<std::vec::Vec<_>>().join(&{})",
+                        "({recv}).iter().map(|{item}| {item}.lt_disp()).collect::<std::vec::Vec<_>>().join(&{})",
                         arg(0)
                     )
                 }
@@ -3431,35 +3532,73 @@ impl<'a> Emitter<'a> {
             Builtin::MapLen | Builtin::DictLen | Builtin::SetLen => {
                 format!("(({recv}).len() as u64)")
             }
-            Builtin::MapGet => format!("{{ let mut __m = {recv}; __m.remove(&{}) }}", arg(0)),
-            Builtin::DictGet => format!("{{ let mut __d = {recv}; __d.take(&{}) }}", arg(0)),
-            Builtin::MapInsert => format!(
-                "{{ let mut __m = ({recv}).clone(); __m.insert({}, {}); __m }}",
-                arg(0), arg(1)
-            ),
-            Builtin::DictInsert => format!(
-                "{{ let mut __d = ({recv}).clone(); __d = __d.insert({}, {}); __d }}",
-                arg(0), arg(1)
-            ),
-            Builtin::MapRemove => format!("{{ let mut __m = ({recv}).clone(); __m.remove(&{}); __m }}", arg(0)),
-            Builtin::DictRemove => format!("{{ let mut __d = ({recv}).clone(); __d = __d.remove(&{}); __d }}", arg(0)),
+            Builtin::MapGet => {
+                let map_value = self.helper_local("map_value");
+                format!(
+                    "{{ let mut {map_value} = {recv}; {map_value}.remove(&{}) }}",
+                    arg(0)
+                )
+            }
+            Builtin::DictGet => {
+                let dict_value = self.helper_local("dict_value");
+                format!(
+                    "{{ let mut {dict_value} = {recv}; {dict_value}.take(&{}) }}",
+                    arg(0)
+                )
+            }
+            Builtin::MapInsert => {
+                let map_value = self.helper_local("map_value");
+                format!(
+                    "{{ let mut {map_value} = ({recv}).clone(); {map_value}.insert({}, {}); {map_value} }}",
+                    arg(0), arg(1)
+                )
+            }
+            Builtin::DictInsert => {
+                let dict_value = self.helper_local("dict_value");
+                format!(
+                    "{{ let mut {dict_value} = ({recv}).clone(); {dict_value} = {dict_value}.insert({}, {}); {dict_value} }}",
+                    arg(0), arg(1)
+                )
+            }
+            Builtin::MapRemove => {
+                let map_value = self.helper_local("map_value");
+                format!("{{ let mut {map_value} = ({recv}).clone(); {map_value}.remove(&{}); {map_value} }}", arg(0))
+            }
+            Builtin::DictRemove => {
+                let dict_value = self.helper_local("dict_value");
+                format!("{{ let mut {dict_value} = ({recv}).clone(); {dict_value} = {dict_value}.remove(&{}); {dict_value} }}", arg(0))
+            }
             Builtin::MapKeys => format!("({recv}).keys().cloned().collect::<std::vec::Vec<_>>()"),
-            Builtin::MapValues => format!("({recv}).values().cloned().collect::<std::vec::Vec<_>>()"),
+            Builtin::MapValues => {
+                format!("({recv}).values().cloned().collect::<std::vec::Vec<_>>()")
+            }
             Builtin::DictKeys => format!("({recv}).keys()"),
             Builtin::DictValues => format!("({recv}).values()"),
             Builtin::MapContainsKey => format!("({recv}).contains_key(&{})", arg(0)),
             Builtin::DictContainsKey => format!("({recv}).get(&{}).is_some()", arg(0)),
-            Builtin::SetInsert => format!("{{ let mut __s = ({recv}).clone(); __s.insert({}); __s }}", arg(0)),
-            Builtin::SetRemove => format!("{{ let mut __s = ({recv}).clone(); __s.remove(&{}); __s }}", arg(0)),
+            Builtin::SetInsert => {
+                let set_value = self.helper_local("set_value");
+                format!("{{ let mut {set_value} = ({recv}).clone(); {set_value}.insert({}); {set_value} }}", arg(0))
+            }
+            Builtin::SetRemove => {
+                let set_value = self.helper_local("set_value");
+                format!("{{ let mut {set_value} = ({recv}).clone(); {set_value}.remove(&{}); {set_value} }}", arg(0))
+            }
             Builtin::SetContains => format!("({recv}).contains(&{})", arg(0)),
             Builtin::SetUnion => {
-                format!("({recv}).union(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
+                format!(
+                    "({recv}).union(&{}).cloned().collect::<std::collections::BTreeSet<_>>()",
+                    arg(0)
+                )
             }
             Builtin::SetIntersect => {
                 format!("({recv}).intersection(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
             }
             Builtin::SetDifference => {
-                format!("({recv}).difference(&{}).cloned().collect::<std::collections::BTreeSet<_>>()", arg(0))
+                format!(
+                    "({recv}).difference(&{}).cloned().collect::<std::collections::BTreeSet<_>>()",
+                    arg(0)
+                )
             }
             Builtin::SetItems => format!("({recv}).iter().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::MapEntries | Builtin::DictEntries => {
@@ -3482,62 +3621,61 @@ impl<'a> Emitter<'a> {
             }
             Builtin::OptionIsSome => {
                 format!("({recv}).is_some()")
-
             }
             Builtin::OptionIsNone => {
                 format!("({recv}).is_none()")
-
             }
             Builtin::OptionUnwrapOr => {
                 format!("({recv}).unwrap_or({})", arg(0))
-
             }
             Builtin::OptionMap => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
                 format!(
-                    "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                    "{{ let {callback} = {}; ({recv}).map(|{item}| {callback}({item})) }}",
                     arg(0)
                 )
-
             }
             Builtin::OptionAndThen => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
                 format!(
-                    "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                    "{{ let {callback} = {}; ({recv}).and_then(|{item}| {callback}({item})) }}",
                     arg(0)
                 )
-
             }
             Builtin::ResultIsOk => {
                 format!("({recv}).is_ok()")
-
             }
             Builtin::ResultIsErr => {
                 format!("({recv}).is_err()")
-
             }
             Builtin::ResultUnwrapOr => {
                 format!("({recv}).unwrap_or({})", arg(0))
-
             }
             Builtin::ResultMap => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
                 format!(
-                    "{{ let __f = {}; ({recv}).map(|__x| __f(__x)) }}",
+                    "{{ let {callback} = {}; ({recv}).map(|{item}| {callback}({item})) }}",
                     arg(0)
                 )
-
             }
             Builtin::ResultMapErr => {
+                let callback = self.helper_local("callback");
+                let error_value = self.helper_local("error_value");
                 format!(
-                    "{{ let __f = {}; ({recv}).map_err(|__e| __f(__e)) }}",
+                    "{{ let {callback} = {}; ({recv}).map_err(|{error_value}| {callback}({error_value})) }}",
                     arg(0)
                 )
-
             }
             Builtin::ResultAndThen => {
+                let callback = self.helper_local("callback");
+                let item = self.helper_local("item");
                 format!(
-                    "{{ let __f = {}; ({recv}).and_then(|__x| __f(__x)) }}",
+                    "{{ let {callback} = {}; ({recv}).and_then(|{item}| {callback}({item})) }}",
                     arg(0)
                 )
-
             }
         }
     }
@@ -3573,6 +3711,46 @@ impl<'a> Emitter<'a> {
             BinOp::And => format!("({left} && {right})"),
             BinOp::Or => format!("({left} || {right})"),
         }
+    }
+
+    /// Allocate a readable local for an inline helper block, avoiding source
+    /// names in scope and earlier helpers in the same function.
+    fn helper_local(&mut self, base: &str) -> String {
+        let mut candidate = base.to_string();
+        let mut suffix = 2usize;
+        while self.vars.contains_key(&candidate)
+            || self.helper_names.contains(&candidate)
+            || self.module_name_taken(&candidate)
+        {
+            candidate = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        self.helper_names.insert(candidate.clone());
+        candidate
+    }
+
+    /// Whether a module-level declaration already uses `name`, so an inline
+    /// helper must not shadow it.
+    fn module_name_taken(&self, name: &str) -> bool {
+        let Some(module) = self.program.modules.get(self.current) else {
+            return false;
+        };
+        module
+            .functions
+            .iter()
+            .any(|function| ident(&function.name) == name)
+            || module
+                .bindings
+                .iter()
+                .any(|binding| format!("bind_{}", ident(&binding.name)) == name)
+            || module
+                .structs
+                .iter()
+                .any(|strukt| type_ident(&strukt.name) == name)
+            || module
+                .enums
+                .iter()
+                .any(|enumeration| type_ident(&enumeration.name) == name)
     }
 
     /// True when `name` is a capture snapshot that some lambda assigns.
@@ -3794,12 +3972,6 @@ fn option_inner(ty: &Ty) -> Ty {
     }
 }
 
-/// A lowering-generated capture snapshot, `__captureN`.
-fn is_capture_snapshot(name: &str) -> bool {
-    name.strip_prefix("__capture")
-        .is_some_and(|suffix| !suffix.is_empty() && suffix.chars().all(|ch| ch.is_ascii_digit()))
-}
-
 /// Function values (`Box<dyn Fn>`) are not `Clone`, so a snapshot of one
 /// cannot be read back out of a `RefCell` by value.
 fn contains_fn_trait(ty: &Ty) -> bool {
@@ -3824,16 +3996,17 @@ fn contains_fn_trait(ty: &Ty) -> bool {
 fn collect_wrapped(program: &IrProgram) -> HashMap<ModuleId, HashSet<String>> {
     let mut out = HashMap::new();
     for module in &program.modules {
+        let snapshots: HashSet<String> = module.capture_snapshots.iter().cloned().collect();
         let mut captures = HashSet::new();
         let mut refs = HashSet::new();
         for function in &module.functions {
-            walk_block(&function.body, 0, &mut captures, &mut refs);
+            walk_block(&function.body, 0, &snapshots, &mut captures, &mut refs);
         }
         for test in &module.tests {
-            walk_block(&test.body, 0, &mut captures, &mut refs);
+            walk_block(&test.body, 0, &snapshots, &mut captures, &mut refs);
         }
         for binding in &module.bindings {
-            walk_expr(&binding.value, 0, &mut captures, &mut refs);
+            walk_expr(&binding.value, 0, &snapshots, &mut captures, &mut refs);
         }
         out.insert(module.id, captures);
     }
@@ -3843,30 +4016,31 @@ fn collect_wrapped(program: &IrProgram) -> HashMap<ModuleId, HashSet<String>> {
 fn walk_block(
     block: &IrBlock,
     depth: usize,
+    snapshots: &HashSet<String>,
     captures: &mut HashSet<String>,
     refs: &mut HashSet<String>,
 ) {
     for stmt in &block.stmts {
         match stmt {
-            IrStmt::Let { value, .. } => walk_expr(value, depth, captures, refs),
+            IrStmt::Let { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
             IrStmt::Assign { name, value } => {
                 refs.insert(name.clone());
-                if depth > 0 && is_capture_snapshot(name) {
+                if depth > 0 && snapshots.contains(name) {
                     captures.insert(name.clone());
                 }
-                walk_expr(value, depth, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
-            IrStmt::Return(Some(value)) => walk_expr(value, depth, captures, refs),
+            IrStmt::Return(Some(value)) => walk_expr(value, depth, snapshots, captures, refs),
             IrStmt::Return(None) | IrStmt::Break | IrStmt::Continue => {}
             IrStmt::For { iter, body, .. } => {
-                walk_expr(iter, depth, captures, refs);
-                walk_block(body, depth, captures, refs);
+                walk_expr(iter, depth, snapshots, captures, refs);
+                walk_block(body, depth, snapshots, captures, refs);
             }
             IrStmt::While { cond, body } => {
-                walk_expr(cond, depth, captures, refs);
-                walk_block(body, depth, captures, refs);
+                walk_expr(cond, depth, snapshots, captures, refs);
+                walk_block(body, depth, snapshots, captures, refs);
             }
-            IrStmt::Expr(expr) => walk_expr(expr, depth, captures, refs),
+            IrStmt::Expr(expr) => walk_expr(expr, depth, snapshots, captures, refs),
         }
     }
 }
@@ -3874,6 +4048,7 @@ fn walk_block(
 fn walk_expr(
     expr: &IrExpr,
     depth: usize,
+    snapshots: &HashSet<String>,
     captures: &mut HashSet<String>,
     refs: &mut HashSet<String>,
 ) {
@@ -3883,103 +4058,103 @@ fn walk_expr(
         }
         IrExpr::List { items, .. } => {
             for item in items {
-                walk_expr(item, depth, captures, refs);
+                walk_expr(item, depth, snapshots, captures, refs);
             }
         }
         IrExpr::DictLit { entries, .. } => {
             for (key, value) in entries {
-                walk_expr(key, depth, captures, refs);
-                walk_expr(value, depth, captures, refs);
+                walk_expr(key, depth, snapshots, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
         }
         IrExpr::OrdCmp { left, right, .. } => {
-            walk_expr(left, depth, captures, refs);
-            walk_expr(right, depth, captures, refs);
+            walk_expr(left, depth, snapshots, captures, refs);
+            walk_expr(right, depth, snapshots, captures, refs);
         }
         IrExpr::CallValue { callee, args, .. } => {
-            walk_expr(callee, depth, captures, refs);
+            walk_expr(callee, depth, snapshots, captures, refs);
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::MapFrom { entries, .. } => walk_expr(entries, depth, captures, refs),
+        IrExpr::MapFrom { entries, .. } => walk_expr(entries, depth, snapshots, captures, refs),
         IrExpr::Json { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::Field { base, .. } => walk_expr(base, depth, captures, refs),
+        IrExpr::Field { base, .. } => walk_expr(base, depth, snapshots, captures, refs),
         IrExpr::Upcast { value, .. } | IrExpr::WrapFnPtr { value, .. } => {
-            walk_expr(value, depth, captures, refs)
+            walk_expr(value, depth, snapshots, captures, refs)
         }
         IrExpr::StructNew { args, .. } => {
             for (_, value) in args {
-                walk_expr(value, depth, captures, refs);
+                walk_expr(value, depth, snapshots, captures, refs);
             }
         }
         IrExpr::NewVariant { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::FnCall { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Builtin { receiver, args, .. } => {
-            walk_expr(receiver, depth, captures, refs);
+            walk_expr(receiver, depth, snapshots, captures, refs);
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Expect { args, .. } => {
             for arg in args {
-                walk_expr(arg, depth, captures, refs);
+                walk_expr(arg, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Print { value } | IrExpr::ToStr { value, .. } => {
-            walk_expr(value, depth, captures, refs)
+            walk_expr(value, depth, snapshots, captures, refs)
         }
         IrExpr::Template { exprs, .. } => {
             for expr in exprs {
-                walk_expr(expr, depth, captures, refs);
+                walk_expr(expr, depth, snapshots, captures, refs);
             }
         }
-        IrExpr::Try { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::Try { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
         IrExpr::If {
             cond,
             then_block,
             else_branch,
             ..
         } => {
-            walk_expr(cond, depth, captures, refs);
-            walk_block(then_block, depth, captures, refs);
+            walk_expr(cond, depth, snapshots, captures, refs);
+            walk_block(then_block, depth, snapshots, captures, refs);
             match else_branch {
-                Some(IrElse::Block(block)) => walk_block(block, depth, captures, refs),
-                Some(IrElse::If(expr)) => walk_expr(expr, depth, captures, refs),
+                Some(IrElse::Block(block)) => walk_block(block, depth, snapshots, captures, refs),
+                Some(IrElse::If(expr)) => walk_expr(expr, depth, snapshots, captures, refs),
                 None => {}
             }
         }
         IrExpr::Match {
             scrutinee, arms, ..
         } => {
-            walk_expr(scrutinee, depth, captures, refs);
+            walk_expr(scrutinee, depth, snapshots, captures, refs);
             for arm in arms {
                 if let Some(guard) = &arm.guard {
-                    walk_expr(guard, depth, captures, refs);
+                    walk_expr(guard, depth, snapshots, captures, refs);
                 }
-                walk_block(&arm.body, depth, captures, refs);
+                walk_block(&arm.body, depth, snapshots, captures, refs);
             }
         }
         IrExpr::Bin { lhs, rhs, .. } => {
-            walk_expr(lhs, depth, captures, refs);
-            walk_expr(rhs, depth, captures, refs);
+            walk_expr(lhs, depth, snapshots, captures, refs);
+            walk_expr(rhs, depth, snapshots, captures, refs);
         }
-        IrExpr::Un { value, .. } => walk_expr(value, depth, captures, refs),
+        IrExpr::Un { value, .. } => walk_expr(value, depth, snapshots, captures, refs),
         IrExpr::Lambda { body, .. } => match body {
-            IrLambdaBody::Expr(expr) => walk_expr(expr, depth + 1, captures, refs),
-            IrLambdaBody::Block(block) => walk_block(block, depth + 1, captures, refs),
+            IrLambdaBody::Expr(expr) => walk_expr(expr, depth + 1, snapshots, captures, refs),
+            IrLambdaBody::Block(block) => walk_block(block, depth + 1, snapshots, captures, refs),
         },
         IrExpr::Int(_)
         | IrExpr::FixedInt { .. }
@@ -4040,9 +4215,10 @@ fn match_generic_pattern(
 fn body_refs(body: &IrLambdaBody) -> HashSet<String> {
     let mut refs = HashSet::new();
     let mut ignored = HashSet::new();
+    let snapshots = HashSet::new();
     match body {
-        IrLambdaBody::Expr(expr) => walk_expr(expr, 0, &mut ignored, &mut refs),
-        IrLambdaBody::Block(block) => walk_block(block, 0, &mut ignored, &mut refs),
+        IrLambdaBody::Expr(expr) => walk_expr(expr, 0, &snapshots, &mut ignored, &mut refs),
+        IrLambdaBody::Block(block) => walk_block(block, 0, &snapshots, &mut ignored, &mut refs),
     }
     refs
 }
@@ -4097,10 +4273,10 @@ fn rs_decimal_wrap(result_ty: &Ty, call: &str) -> String {
     match ok_ty {
         Ty::DecimalFixed { scale, width } => match width {
             DecimalWidth::I64 => {
-                format!("({call}).map(|__v| crate::lt::Decimal::<{scale}, i64>(__v as i64))")
+                format!("({call}).map(|value| crate::lt::Decimal::<{scale}, i64>(value as i64))")
             }
             DecimalWidth::I128 => {
-                format!("({call}).map(|__v| crate::lt::Decimal::<{scale}, i128>(__v))")
+                format!("({call}).map(|value| crate::lt::Decimal::<{scale}, i128>(value))")
             }
         },
         _ => call.to_string(),

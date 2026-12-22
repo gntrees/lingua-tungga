@@ -183,3 +183,46 @@ p :: package {
     let generated = find(&files, "src/lib.rs");
     assert!(generated.contains("pub enum K<T>"), "{generated}");
 }
+
+#[test]
+fn generated_helpers_do_not_shadow_module_functions() {
+    let src = r#"
+list_collision :: package {
+  list_value :: () -> U64 { 7 }
+  export first_index :: (xs: List<I64>) -> Option<I64> {
+    xs.get(list_value())
+  }
+}
+"#;
+    let files = emit(&[("list_collision.lt", src)], "list_collision.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("pub fn list_value() -> u64"),
+        "{generated}"
+    );
+    assert!(generated.contains("let mut list_value_2"), "{generated}");
+    assert!(generated.contains("list_value()"), "{generated}");
+}
+
+#[test]
+fn a_source_local_named_captured_value_is_not_wrapped() {
+    let src = r#"
+captured_local :: package {
+  export run :: () -> I64 {
+    inner :: () => {
+      captured_value: I64 := 1
+      captured_value = 2
+      captured_value
+    }
+    inner()
+  }
+}
+"#;
+    let files = emit(&[("captured_local.lt", src)], "captured_local.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("let mut captured_value: i64 = 1i64;"),
+        "{generated}"
+    );
+    assert!(!generated.contains("Rc<RefCell<i64>>"), "{generated}");
+}

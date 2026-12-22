@@ -774,6 +774,7 @@ fn c_utf16_utf32_literals_are_non_empty_and_safe_to_return() {
             ],
             bindings: Vec::new(),
             tests: Vec::new(),
+            capture_snapshots: Vec::new(),
         }],
         names: vec!["lits".to_string()],
     };

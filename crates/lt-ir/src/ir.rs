@@ -30,6 +30,9 @@ pub struct IrModule {
     pub functions: Vec<IrFn>,
     pub bindings: Vec<IrBinding>,
     pub tests: Vec<IrTest>,
+    /// Lambda capture snapshot names generated for this module. Emitters use
+    /// this set instead of guessing from identifier spelling.
+    pub capture_snapshots: Vec<String>,
 }
 
 #[derive(Debug, Clone)]

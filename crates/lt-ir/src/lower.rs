@@ -41,10 +41,9 @@ pub fn lower_with_boundary(
             scopes: Vec::new(),
             fn_generics: Vec::new(),
             ret_ty: Ty::Unit,
-            temps: 0,
-            seq_temps: 0,
             lambda_floors: Vec::new(),
             captures: Vec::new(),
+            capture_snapshots: Vec::new(),
             capture_stmts: Vec::new(),
             pending: Vec::new(),
             names: source_identifiers(&module.source),
@@ -101,6 +100,7 @@ pub fn lower_with_boundary(
             }
         }
 
+        let capture_snapshots = std::mem::take(&mut lowerer.capture_snapshots);
         diagnostics.extend(lowerer.diags.into_iter().map(|d| (module_id, d)));
         // Bindings are eager and order-independent in the language, but target
         // runtimes evaluate in file order: emit a binding after the bindings it
@@ -117,6 +117,7 @@ pub fn lower_with_boundary(
             functions,
             bindings,
             tests,
+            capture_snapshots,
         });
     }
 
@@ -386,19 +387,18 @@ struct Lowerer<'a> {
     scopes: Vec<HashMap<String, Ty>>,
     fn_generics: Vec<String>,
     ret_ty: Ty,
-    temps: usize,
     /// Scope index of the innermost lambda's parameters, when inside one.
     lambda_floors: Vec<usize>,
     /// Captured name -> snapshot name, innermost lambda last.
     captures: Vec<HashMap<String, String>>,
+    /// Names of capture snapshots created in this module.
+    capture_snapshots: Vec<String>,
     /// Snapshot declarations for a lambda lowered here. They run at the
     /// lambda's creation point, so they become the enclosing statement's
     /// prelude rather than part of the lambda body.
     capture_stmts: Vec<IrStmt>,
     /// Statements that must run before the enclosing statement (snapshot lets).
     pending: Vec<IrStmt>,
-    /// Counter for sequencing temporaries, kept apart from `temps`.
-    seq_temps: usize,
     /// Identifiers the source already uses, so generated temporaries never
     /// collide with a user name.
     names: HashSet<String>,
@@ -643,8 +643,8 @@ impl<'a> Lowerer<'a> {
                 let ok_ty = *ok;
                 let err_ty = *err;
                 let scrutinee_ty = ty.clone();
-                let ok_name = self.temp("dnum");
-                let err_name = self.temp("derr");
+                let ok_name = self.temp("decimal_value");
+                let err_name = self.temp("decimal_error");
                 let ok_value = if *target_ty == Ty::Decimal {
                     self.decimal_value(IrExpr::Var(ok_name.clone()), &ok_ty)
                 } else {
@@ -723,7 +723,11 @@ impl<'a> Lowerer<'a> {
             prefix.pop();
             return body;
         }
-        let name = self.seq_temp(if is_operand { "darg" } else { "dext" });
+        let name = self.seq_temp(if is_operand {
+            "numeric_arg"
+        } else {
+            "extra_value"
+        });
         let bound = IrExpr::Var(name.clone());
         let coerced = if is_operand && *target_ty == Ty::Decimal {
             self.decimal_value(bound, &ty)
@@ -878,7 +882,7 @@ impl<'a> Lowerer<'a> {
                 prefix.pop();
                 return body;
             }
-            let pattern_name = lowerer.seq_temp("exp_val");
+            let pattern_name = lowerer.seq_temp("expected_value");
             let value = if base_tys[index] == target_tys[index] {
                 IrExpr::Var(pattern_name.clone())
             } else {
@@ -925,8 +929,8 @@ impl<'a> Lowerer<'a> {
         let ok_ty = (**ok).clone();
         let err_ty = (**err).clone();
         let scrutinee_ty = raw_tys[index].clone();
-        let ok_name = self.temp("exp_ok");
-        let err_name = self.temp("exp_err");
+        let ok_name = self.temp("ok_value");
+        let err_name = self.temp("err_value");
         let ok_value = if ok_ty == target_tys[index] {
             IrExpr::Var(ok_name.clone())
         } else {
@@ -1801,7 +1805,8 @@ impl<'a> Lowerer<'a> {
             .rev()
             .find_map(|captures| captures.get(name).cloned())
             .unwrap_or_else(|| name.to_string());
-        let snapshot = self.temp("capture");
+        let snapshot = self.temp("captured_value");
+        self.capture_snapshots.push(snapshot.clone());
         // The snapshot is written inside the lambda when the captured binding
         // is reassigned there; the write must not leak to the outer binding.
         self.capture_stmts.push(IrStmt::Let {
@@ -1816,28 +1821,32 @@ impl<'a> Lowerer<'a> {
         snapshot
     }
 
-    fn temp(&mut self, prefix: &str) -> String {
-        loop {
-            self.temps += 1;
-            let name = format!("__{prefix}{}", self.temps);
-            if !self.names.contains(&name) {
-                self.names.insert(name.clone());
-                return name;
+    /// A readable local name for a generated binding. The base is used as-is
+    /// when no source identifier or earlier temporary contains it; otherwise a
+    /// numeric suffix keeps every temporary distinct.
+    fn fresh(&mut self, base: &str) -> String {
+        let name = if !self.names.contains(base) {
+            base.to_string()
+        } else {
+            let mut suffix = 2usize;
+            loop {
+                let candidate = format!("{base}_{suffix}");
+                if !self.names.contains(&candidate) {
+                    break candidate;
+                }
+                suffix += 1;
             }
-        }
+        };
+        self.names.insert(name.clone());
+        name
     }
 
-    /// Names for sequencing bindings, numbered separately so adding a plain
-    /// operand wrapper never shifts the temps of existing Result bindings.
-    fn seq_temp(&mut self, prefix: &str) -> String {
-        loop {
-            self.seq_temps += 1;
-            let name = format!("__{prefix}{}", self.seq_temps);
-            if !self.names.contains(&name) {
-                self.names.insert(name.clone());
-                return name;
-            }
-        }
+    fn temp(&mut self, base: &str) -> String {
+        self.fresh(base)
+    }
+
+    fn seq_temp(&mut self, base: &str) -> String {
+        self.fresh(base)
     }
 
     /// Move this lambda's snapshots into the enclosing pending prelude: they
@@ -1886,7 +1895,7 @@ impl<'a> Lowerer<'a> {
             ..
         } = stmt
         {
-            let temp = self.temp("destructure");
+            let temp = self.temp("destructured_value");
             let value_ty = self.ty_of(value);
             let value_ir = self.expr(value);
             let mut out = vec![IrStmt::Let {

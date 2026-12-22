@@ -353,7 +353,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         ty_scopes: Vec::new(),
         taken: Vec::new(),
@@ -365,6 +365,10 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
 
     for binding in &module.bindings {
         let target = emitter.binding_target(module.id, &binding.name);
+        emitter.reserved.insert(target);
+    }
+    for function in &module.functions {
+        let target = emitter.fn_target(module.id, &function.name);
         emitter.reserved.insert(target);
     }
 
@@ -400,7 +404,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         ty_scopes: Vec::new(),
         taken: Vec::new(),
@@ -414,9 +418,14 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
         let target = emitter.binding_target(module.id, &binding.name);
         emitter.reserved.insert(target);
     }
+    for function in &module.functions {
+        let target = emitter.fn_target(module.id, &function.name);
+        emitter.reserved.insert(target);
+    }
 
     let mut body = String::new();
     for test in &module.tests {
+        emitter.generated.clear();
         body.push_str(&format!(
             "func {}(t *testing.T) {{\n",
             test_name(&test.title)
@@ -477,7 +486,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<(String, Str
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         ty_scopes: Vec::new(),
         taken: Vec::new(),
@@ -640,10 +649,28 @@ impl DispDescriptorState {
     }
 }
 
+/// Readable base word for a generated local. Call sites keep short codes;
+/// emitted Go reads like hand-written code.
+fn temp_base(prefix: &str) -> &str {
+    match prefix {
+        "if" => "if_value",
+        "k" => "key",
+        "match" => "match_value",
+        "matched" => "matched",
+        "try" => "try_value",
+        "v" => "value",
+        "and" => "and_value",
+        "or" => "or_value",
+        other => other,
+    }
+}
+
 struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
-    temps: usize,
+    /// Generated helper locals used in the current function, so a source
+    /// binding declared later never takes the same spelling.
+    generated: BTreeSet<String>,
     /// Source binding to emitted name, one map per Go block scope.
     scopes: Vec<HashMap<String, String>>,
     /// Source binding to its type, one map per Go block scope. A usage example
@@ -805,8 +832,21 @@ impl<'a> Emitter<'a> {
     }
 
     fn temp(&mut self, prefix: &str) -> String {
-        self.temps += 1;
-        format!("__{prefix}{}", self.temps)
+        let base = local_name(temp_base(prefix));
+        let mut candidate = base.clone();
+        let mut index = 2usize;
+        loop {
+            let available = !self.reserved.contains(&candidate)
+                && !self.generated.contains(&candidate)
+                && !self.taken.iter().any(|scope| scope.contains(&candidate));
+            if available {
+                break;
+            }
+            candidate = format!("{base}_{index}");
+            index += 1;
+        }
+        self.generated.insert(candidate.clone());
+        candidate
     }
 
     fn push_scope(&mut self) {
@@ -847,12 +887,13 @@ impl<'a> Emitter<'a> {
     fn declare(&mut self, name: &str) -> String {
         let base = local_name(name);
         let reserved = &self.reserved;
+        let generated = &self.generated;
         let taken = self
             .taken
             .last_mut()
             .expect("a declaration needs an enclosing scope");
         let mut candidate = base;
-        while reserved.contains(&candidate) {
+        while reserved.contains(&candidate) || generated.contains(&candidate) {
             candidate.push('_');
         }
         if taken.contains(&candidate) {
@@ -860,7 +901,10 @@ impl<'a> Emitter<'a> {
             let mut index = 2;
             loop {
                 candidate = format!("{root}_{index}");
-                if !reserved.contains(&candidate) && !taken.contains(&candidate) {
+                if !reserved.contains(&candidate)
+                    && !generated.contains(&candidate)
+                    && !taken.contains(&candidate)
+                {
                     break;
                 }
                 index += 1;
@@ -1555,10 +1599,10 @@ impl<'a> Emitter<'a> {
                     .payload
                     .iter()
                     .enumerate()
-                    .map(|(index, ty)| format!("_{index} {}", self.type_ref(ty)))
+                    .map(|(index, ty)| format!("value{index} {}", self.type_ref(ty)))
                     .collect();
                 let values: Vec<String> = (0..variant.payload.len())
-                    .map(|index| format!("_{index}"))
+                    .map(|index| format!("value{index}"))
                     .collect();
                 out.push_str(&format!(
                     "func {name}{decl_generics}({}) lt.Variant {{\n\treturn lt.Variant{{Tag: {}, Order: {order}, Type: {}, Package: {}, Values: []any{{{}}}}}\n}}\n\n",
@@ -2090,6 +2134,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn internal_fn_decl(&mut self, function: &IrFn) -> String {
+        self.generated.clear();
         self.push_scope();
         for param in &function.params {
             self.declare(&param.name);
@@ -2168,6 +2213,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
+        self.generated.clear();
         let frag = self.expr(&binding.value, 0);
         let name = self.binding_target(self.module.id, &binding.name);
         let unit = matches!(binding.ty, Ty::Unit);
@@ -2832,7 +2878,7 @@ impl<'a> Emitter<'a> {
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "{call}[{key}, {value}, {entry}[{key}, {value}]]({}, func(__entry {entry}[{key}, {value}]) {key} {{ return __entry.Key }}, func(__entry {entry}[{key}, {value}]) {value} {{ return __entry.Value }})",
+                        "{call}[{key}, {value}, {entry}[{key}, {value}]]({}, func(entry {entry}[{key}, {value}]) {key} {{ return entry.Key }}, func(entry {entry}[{key}, {value}]) {value} {{ return entry.Value }})",
                         frag.code
                     ),
                 }
@@ -3948,7 +3994,7 @@ impl<'a> Emitter<'a> {
                 let pair = self.struct_target(prelude, "Pair");
                 let pair = self.qualify(prelude, &pair);
                 format!(
-                    "lt.ListEnumerate({recv}, func(__i uint64, __v {second}) {pair}[uint64, {second}] {{ return {pair}[uint64, {second}]{{First: __i, Second: __v}} }})"
+                    "lt.ListEnumerate({recv}, func(index uint64, value {second}) {pair}[uint64, {second}] {{ return {pair}[uint64, {second}]{{First: index, Second: value}} }})"
                 )
             }
             Builtin::ListZip => {
@@ -3960,7 +4006,7 @@ impl<'a> Emitter<'a> {
                 let pair = self.struct_target(prelude, "Pair");
                 let pair = self.qualify(prelude, &pair);
                 format!(
-                    "lt.ListZip({recv}, {}, func(__a {first}, __b {second}) {pair}[{first}, {second}] {{ return {pair}[{first}, {second}]{{First: __a, Second: __b}} }})",
+                    "lt.ListZip({recv}, {}, func(first {first}, second {second}) {pair}[{first}, {second}] {{ return {pair}[{first}, {second}]{{First: first, Second: second}} }})",
                     args.join(", ")
                 )
             }
@@ -3980,7 +4026,7 @@ impl<'a> Emitter<'a> {
                     "lt.MapEntries"
                 };
                 format!(
-                    "{call}({recv}, func(__k {first}, __v {second}) {pair}[{first}, {second}] {{ return {pair}[{first}, {second}]{{First: __k, Second: __v}} }})"
+                    "{call}({recv}, func(key {first}, value {second}) {pair}[{first}, {second}] {{ return {pair}[{first}, {second}]{{First: key, Second: value}} }})"
                 )
             }
             Builtin::ListReverse => format!("lt.ListReverse({recv})"),
@@ -4504,9 +4550,9 @@ fn go_decimal_wrap(result_ty: &Ty, call: &str) -> String {
         Ty::DecimalFixed { scale, width } => {
             let target = format!("lt.Decimal{}{}", scale, width.name());
             let body = if width.bits() == 64 {
-                format!("lt.DecimalFixedWrap({call}, func(__v lt.I128) {target} {{ return {target}(int64(__v.Lo)) }})")
+                format!("lt.DecimalFixedWrap({call}, func(value lt.I128) {target} {{ return {target}(int64(value.Lo)) }})")
             } else {
-                format!("lt.DecimalFixedWrap({call}, func(__v lt.I128) {target} {{ return {target}(__v) }})")
+                format!("lt.DecimalFixedWrap({call}, func(value lt.I128) {target} {{ return {target}(value) }})")
             };
             body
         }

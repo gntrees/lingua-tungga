@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **Generated code uses readable local names.** Usage programs, packages, and
+  tests across all five targets no longer expose compiler temporaries such as
+  `__Match1`, `__Matched2`, `__Try1`, or `__exp_ok1`. Locals now read like
+  hand-written code in each target's style (`matchValue`/`match_value`,
+  `matched`, `okValue`/`ok_value`, `errValue`/`err_value`, `tryValue`,
+  `capturedValue`/`captured_value`, ...), enum constructor parameters are named `value0`,
+  `value1`, ..., and C/Rust inline helpers use readable snake_case names, while
+  still avoiding collisions with source identifiers.
+
 ## 0.17.2 — 2026-12-22
 
 ### Fixed

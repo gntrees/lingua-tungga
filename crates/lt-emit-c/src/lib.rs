@@ -11,7 +11,7 @@ mod emit;
 mod json;
 mod meta;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 
 use lt_hir::{FixedInt, ModuleId, TextType, Ty};
@@ -294,7 +294,7 @@ pub(crate) struct Ctx<'a> {
     pub meta_done: HashSet<String>,
     pub body: String,
     pub globals: String,
-    pub temps: usize,
+    pub used_temps: BTreeSet<String>,
     pub lambdas: usize,
     /// Local variable types for generic inference while emitting a body.
     pub var_types: HashMap<String, Ty>,
@@ -336,7 +336,7 @@ impl<'a> Ctx<'a> {
             meta_done: HashSet::new(),
             body: String::new(),
             globals: String::new(),
-            temps: 0,
+            used_temps: BTreeSet::new(),
             lambdas: 0,
             var_types: HashMap::new(),
             var_exprs: HashMap::new(),
@@ -1281,7 +1281,7 @@ fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
         ctx.current_ret = Ty::Unit;
         ctx.var_types.clear();
         ctx.var_exprs.clear();
-        ctx.temps = 0;
+        ctx.used_temps.clear();
 
         ctx.usage_locals = Some(HashSet::new());
         let mut body = String::new();
