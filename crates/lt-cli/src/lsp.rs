@@ -1907,6 +1907,11 @@ fn rename_edits(
         } else {
             span
         };
+        if module.source.get(replaced.start..replaced.end) != Some(target.name.as_str()) {
+            // Local import aliases refer to the declaration but keep their own
+            // spelling (`P :: Point`); renaming the declaration leaves them.
+            continue;
+        }
         changes
             .entry(uri(&module.path.display().to_string()))
             .or_default()

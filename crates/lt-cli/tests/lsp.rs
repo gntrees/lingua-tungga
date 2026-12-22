@@ -1559,11 +1559,69 @@ fn imported_type_collisions_resolve_in_the_importing_scope() {
     assert_eq!(alpha_edits.len(), 1, "{changes}");
     assert_eq!(app_edits.len(), 4, "{changes}");
     assert!(changes.get(&beta_uri).is_none(), "{changes}");
+    assert!(app_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Spot")));
     assert!(
-        app_edits
-            .iter()
-            .any(|edit| edit["newText"] == json!("Spot")),
-        "{changes}"
+        app_edits.iter().any(|edit| {
+            edit["range"]["start"]["line"] == json!(import_line)
+                && edit["range"]["start"]["character"] == json!(import_col)
+        }),
+        "import specifier edit missing: {changes}"
+    );
+}
+
+#[test]
+fn renaming_an_imported_type_keeps_its_local_alias() {
+    let dir = temp_dir("alias-type-rename");
+    let alpha = dir.join("alpha.lt");
+    let app = dir.join("app.lt");
+    let alpha_text =
+        "alpha :: package {\n  export api Price :: struct {\n    amount: I64\n  }\n}\n";
+    let app_text = "app :: package {\n  alpha { P :: Price } :: import\n\n  export total :: (p: P) -> I64 { p.amount }\n}\n";
+    std::fs::write(&alpha, alpha_text).unwrap();
+    std::fs::write(&app, app_text).unwrap();
+    let app_uri = file_uri(&app);
+    let alpha_uri = file_uri(&alpha);
+    let alias_line = app_text
+        .lines()
+        .position(|line| line.contains("P :: Price"))
+        .unwrap();
+    let price_col = app_text
+        .lines()
+        .nth(alias_line)
+        .unwrap()
+        .find("Price")
+        .unwrap();
+    let responses = open(
+        &app_uri,
+        app_text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": alias_line, "character": price_col},
+                "newName": "Cost"
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        diagnostics(&responses).is_empty(),
+        "{:?}",
+        diagnostics(&responses)
+    );
+    let changes = &response(&responses, 2)["changes"];
+    let alpha_edits = changes[&alpha_uri].as_array().unwrap();
+    let app_edits = changes[&app_uri].as_array().unwrap();
+    assert_eq!(alpha_edits.len(), 1, "{changes}");
+    assert!(app_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Cost")));
+    assert_eq!(app_edits.len(), 1, "only source alias updates: {changes}");
+    assert_eq!(app_edits[0]["range"]["start"]["line"], json!(alias_line));
+    assert_eq!(
+        app_edits[0]["range"]["start"]["character"],
+        json!(price_col)
     );
 }
 
