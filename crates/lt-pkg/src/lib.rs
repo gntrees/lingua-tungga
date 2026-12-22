@@ -3595,6 +3595,12 @@ fn describe_constraints(constraints: &[Constraint]) -> String {
         .join(", ")
 }
 
+#[cfg(target_arch = "wasm32")]
+fn oidc_source_token() -> Result<String, String> {
+    Err("OIDC token fetch is not supported in wasm builds".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn oidc_source_token() -> Result<String, String> {
     if let Ok(token) = std::env::var("LT_OIDC_TOKEN") {
         let token = token.trim();

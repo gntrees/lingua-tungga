@@ -375,6 +375,7 @@ struct HttpResponse {
     body: Vec<u8>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn http_agent() -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .timeout_global(Some(HTTP_TIMEOUT))
@@ -384,6 +385,7 @@ fn http_agent() -> ureq::Agent {
     config.into()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn collect_response(
     mut response: ureq::http::Response<ureq::Body>,
     context: &str,
@@ -398,6 +400,7 @@ fn collect_response(
     Ok(HttpResponse { status, body })
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn http_get(url: &str, token: Option<&str>, context: &str) -> Result<HttpResponse, String> {
     let agent = http_agent();
     let mut request = agent.get(url);
@@ -412,6 +415,23 @@ fn http_get(url: &str, token: Option<&str>, context: &str) -> Result<HttpRespons
     collect_response(response, context)
 }
 
+#[cfg(target_arch = "wasm32")]
+fn http_get(_url: &str, _token: Option<&str>, _context: &str) -> Result<HttpResponse, String> {
+    Err("registry network access is not supported in wasm builds".to_string())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn http_send(
+    _method: &str,
+    _url: &str,
+    _headers: &[(&str, &str)],
+    _body: &[u8],
+    _context: &str,
+) -> Result<HttpResponse, String> {
+    Err("registry network access is not supported in wasm builds".to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn http_send(
     method: &str,
     url: &str,
@@ -1300,6 +1320,7 @@ mod tests {
     use std::collections::HashMap;
     use std::io::{Read, Write};
     use std::net::{Shutdown, TcpListener, TcpStream};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex, MutexGuard};
@@ -1672,6 +1693,7 @@ index = "http://127.0.0.1:8080/index/"
         assert_eq!(config.default.as_deref(), Some("main"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn token_env_precedes_credentials_and_file_mode_is_checked() {
         let _lock = env_lock();
