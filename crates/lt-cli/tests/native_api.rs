@@ -153,7 +153,7 @@ fn rust_native_api_boundary_and_value_isolation() {
     std::fs::write(
         crate_dir.join("examples/consumer.rs"),
         r#"use lingua_tungga_out::native_api::*;
-use lingua_tungga_out::lt::Utf8;
+use lingua_tungga_out::lt::{Bytes, Utf8};
 use std::collections::BTreeMap;
 fn main() {
     let mut xs = items();
@@ -177,21 +177,21 @@ fn main() {
     assert_eq!(session_label(session).0, "ok");
     let nul_session = Session { conn: std::ptr::null_mut(), label: Utf8("a\0b".into()) };
     assert_eq!(session_label(nul_session).0, "a\0b");
-    let mut raw = bytes_echo(vec![0xff, 0, 1]);
-    assert_eq!(raw, vec![0xff, 0, 1]);
-    raw[0] = 0;
+    let mut raw = bytes_echo(Bytes(vec![0xff, 0, 1]));
+    assert_eq!(raw, Bytes(vec![0xff, 0, 1]));
+    raw.0[0] = 0;
     assert_eq!(bytes_len(raw), 3);
-    assert_eq!(bytes_to_str_opt(vec![0xff]).map(|u| u.0), None);
-    assert_eq!(bytes_to_str_opt(vec![0]).map(|u| u.0), Some("\0".to_string()));
-    assert_eq!(bytes_to_str_opt(Vec::new()).map(|u| u.0), Some(String::new()));
-    assert_eq!(bytes_to_str_opt(b"ok".to_vec()).map(|u| u.0), Some("ok".to_string()));
+    assert_eq!(bytes_to_str_opt(Bytes(vec![0xff])).map(|u| u.0), None);
+    assert_eq!(bytes_to_str_opt(Bytes(vec![0])).map(|u| u.0), Some("\0".to_string()));
+    assert_eq!(bytes_to_str_opt(Bytes(Vec::new())).map(|u| u.0), Some(String::new()));
+    assert_eq!(bytes_to_str_opt(Bytes(b"ok".to_vec())).map(|u| u.0), Some("ok".to_string()));
     let mut seed = seed_bytes_copy();
-    seed[0] = b'x';
-    assert_eq!(seed_bytes_copy(), b"seed".to_vec());
-    let blob = Blob { data: vec![1, 2, 3], label: Utf8("b".into()) };
-    assert_eq!(blob_data(blob), vec![1, 2, 3]);
-    assert_eq!(raw_payload(Packet::Raw(vec![9, 8])), vec![9, 8]);
-    assert_eq!(raw_payload(Packet::Label(Utf8("x".into()))), Vec::<u8>::new());
+    seed.0[0] = b'x';
+    assert_eq!(seed_bytes_copy(), Bytes(b"seed".to_vec()));
+    let blob = Blob { data: Bytes(vec![1, 2, 3]), label: Utf8("b".into()) };
+    assert_eq!(blob_data(blob), Bytes(vec![1, 2, 3]));
+    assert_eq!(raw_payload(Packet::Raw(Bytes(vec![9, 8]))), Bytes(vec![9, 8]));
+    assert_eq!(raw_payload(Packet::Label(Utf8("x".into()))), Bytes(Vec::new()));
 }
 "#,
     )

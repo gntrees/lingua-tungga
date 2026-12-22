@@ -1197,8 +1197,12 @@ pub fn decimal_fixed_div_round(
     if b == 0 {
         return Err(NumError::DivisionByZero);
     }
-    let numerator = Big::from_i128(a).mul(&Big::pow10(s2 as usize));
-    let denominator = Big::from_i128(b).mul(&Big::pow10(s1 as usize));
+    let mut numerator = Big::from_i128(a).mul(&Big::pow10(s2 as usize));
+    let mut denominator = Big::from_i128(b).mul(&Big::pow10(s1 as usize));
+    if denominator.is_negative() {
+        numerator = numerator.neg();
+        denominator = denominator.neg();
+    }
     fx_rounded(&numerator, &denominator, to_scale, bits, mode)
 }
 

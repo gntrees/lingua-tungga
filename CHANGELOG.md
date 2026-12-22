@@ -13,6 +13,13 @@
   `Utf16` supports all ordering comparisons, generic `to_string` overrides match exact
   receiver instantiations, shadowed match/lambda bindings restore their outer types, and
   handle-bearing api records copy mutable container fields at boundaries.
+- **Rust emitter and runtime audit fixes.** Fixed-scale decimal division rounds
+  correctly with a negative denominator, `Bytes` is a distinct `lt::Bytes` newtype
+  with nested display, `trim_indent` is Unicode-safe, generic `to_string` overrides
+  and generic-body trait bounds/clone reads are emitted correctly (Rust rejects
+  specialized generic overrides), boundary function-pointer impls cover 12
+  arguments, host type names are fully qualified, and `crate::` path stripping
+  respects identifier boundaries.
 
 ## 0.17.0 — 2026-12-21
 

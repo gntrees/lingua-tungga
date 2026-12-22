@@ -1347,7 +1347,7 @@ fn api_type(
             "py" => "bytes",
             "go" => "[]byte",
             "c" => "lt_bytes",
-            _ => "Vec<u8>",
+            _ => "lt::Bytes",
         }
         .to_string(),
         Ty::Unit => match target {

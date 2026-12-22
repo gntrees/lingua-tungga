@@ -1,0 +1,6 @@
+audit_rs_unicode_trim :: package {
+  unicode_trim_indent :: test {
+    expect.eq("  a\n\u{3000}\n  b".trim_indent(), "a\n\nb")
+    expect.eq("\u{3000}a\n\u{3000}b".trim_indent(), "a\nb")
+  }
+}

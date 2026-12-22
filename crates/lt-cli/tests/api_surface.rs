@@ -783,7 +783,7 @@ fn api_target_maps_bytes_consistently() {
         ("py", "bytes", "bytes", "_lt.Opt[bytes]", "echo"),
         ("go", "[]byte", "[]byte", "lt.Variant", "Echo"),
         ("c", "lt_bytes", "lt_bytes", "Lt_o_by", "bytes_api_echo"),
-        ("rs", "Vec<u8>", "Vec<u8>", "Option<Vec<u8>>", "echo"),
+        ("rs", "lt::Bytes", "lt::Bytes", "Option<lt::Bytes>", "echo"),
     ];
     for (target, field_ty, param_ty, option_ty, echo_name) in cases {
         let output = Command::new(bin())
@@ -875,9 +875,12 @@ fn api_target_maps_bytes_consistently() {
     let rs_out = dir.join("rs");
     build("rs", &entry, &rs_out);
     let rs_source = emitted(&rs_out, "rs/src/lib.rs");
-    assert!(rs_source.contains("pub data: Vec<u8>"), "{rs_source}");
     assert!(
-        rs_source.contains("pub fn echo(b: Vec<u8>) -> Vec<u8>"),
+        rs_source.contains("pub data: crate::lt::Bytes"),
+        "{rs_source}"
+    );
+    assert!(
+        rs_source.contains("pub fn echo(b: crate::lt::Bytes) -> crate::lt::Bytes"),
         "{rs_source}"
     );
 

@@ -94,3 +94,92 @@ keywords :: package {
     assert!(generated.contains("let r#let: i64 ="), "{generated}");
     assert!(!generated.contains("r#self"), "{generated}");
 }
+
+#[test]
+fn specialized_generic_display_override_is_rejected_by_rust_emission() {
+    let src = r#"
+p :: package {
+  E<T> :: enum {
+    One(T)
+    Empty
+  }
+
+  export to_string :: (e: E<I64>) -> Utf8 { "one" }
+
+  export label :: (e: E<I64>) -> Utf8 { `${e}` }
+}
+"#;
+    let files = emit(&[("p.lt", src)], "p.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("compile_error!(\"specialized generic to_string overrides are not supported for the Rust target\")"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn generic_display_override_gets_clone_and_body_bounds() {
+    let src = r#"
+generic_override :: package {
+  Boxed<T> :: struct { value: T }
+
+  to_string<T> :: (b: Boxed<T>) -> Utf8 { `v=${b.value}` }
+
+  export label :: (b: Boxed<I64>) -> Utf8 { `${b}` }
+}
+"#;
+    let files = emit(&[("generic_override.lt", src)], "generic_override.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains(
+            "impl<T: crate::lt::LtDisp + std::clone::Clone> crate::lt::LtDisp for Boxed<T>"
+        ),
+        "{generated}"
+    );
+    assert!(
+        generated
+            .contains("pub fn to_string<T: crate::lt::LtDisp + std::clone::Clone>(b: Boxed<T>)"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn generic_display_override_on_non_generic_type_is_rejected() {
+    let src = r#"
+p :: package {
+  Point :: struct { x: I64 }
+
+  export to_string<T> :: (p: Point) -> Utf8 { "point" }
+}
+"#;
+    let mut loader = MapLoader::new();
+    loader.add("p.lt", src);
+    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    assert!(
+        !checked.is_ok(),
+        "generic display override on a non-generic type must be rejected"
+    );
+    let text = format!("{:#?}", checked.diagnostics);
+    assert!(
+        text.contains("non-generic type `Point` must not declare type parameters"),
+        "{text}"
+    );
+}
+
+#[test]
+fn recursive_generic_enum_with_changing_args_terminates_emission() {
+    let src = r#"
+p :: package {
+  K<T> :: enum {
+    Marker(List<U8>)
+    Raw(T)
+    Next(K<List<T>>)
+  }
+
+  export show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+}
+"#;
+    let files = emit(&[("p.lt", src)], "p.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(generated.contains("pub enum K<T>"), "{generated}");
+}

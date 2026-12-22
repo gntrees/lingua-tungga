@@ -6,11 +6,16 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/out/conformance}"
 rm -rf "$out"
 
+sources=("$root"/tests/conformance/*.lt)
+if [ -d "$root/tests/conformance-rs" ]; then
+  sources+=("$root"/tests/conformance-rs/*.lt)
+fi
+
 if [ -n "${LT_BIN:-}" ]; then
-  "$LT_BIN" test -t rs "$root"/tests/conformance/*.lt --out "$out"
+  "$LT_BIN" test -t rs "${sources[@]}" --out "$out"
 else
   cargo run -q --manifest-path "$root/Cargo.toml" --bin lt -- \
-    test -t rs "$root"/tests/conformance/*.lt --out "$out"
+    test -t rs "${sources[@]}" --out "$out"
 fi
 
 cargo test --quiet --manifest-path "$out/rs/Cargo.toml"

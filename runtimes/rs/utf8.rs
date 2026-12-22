@@ -1,4 +1,5 @@
 // Encoded text types and their explicit conversions.
+use super::bytes::Bytes;
 use super::core::{LtBoundary, LtDisp, LtValidate};
 use std::fmt;
 
@@ -217,8 +218,8 @@ pub fn ascii_to_utf16(value: &Ascii) -> Option<Utf16> {
 pub fn ascii_to_utf32(value: &Ascii) -> Option<Utf32> {
     ascii_valid(value).map(|points| Utf32(points))
 }
-pub fn ascii_to_bytes(value: &Ascii) -> Option<Vec<u8>> {
-    ascii_valid(value).map(|_| value.0.as_bytes().to_vec())
+pub fn ascii_to_bytes(value: &Ascii) -> Option<Bytes> {
+    ascii_valid(value).map(|_| Bytes(value.0.as_bytes().to_vec()))
 }
 
 pub fn utf8_to_ascii(value: &Utf8) -> Option<Ascii> {
@@ -230,8 +231,8 @@ pub fn utf8_to_utf16(value: &Utf8) -> Option<Utf16> {
 pub fn utf8_to_utf32(value: &Utf8) -> Option<Utf32> {
     Some(Utf32(value.0.chars().collect()))
 }
-pub fn utf8_to_bytes(value: &Utf8) -> Option<Vec<u8>> {
-    Some(value.0.as_bytes().to_vec())
+pub fn utf8_to_bytes(value: &Utf8) -> Option<Bytes> {
+    Some(Bytes(value.0.as_bytes().to_vec()))
 }
 
 pub fn utf16_to_utf8(value: &Utf16) -> Option<Utf8> {
@@ -243,19 +244,19 @@ pub fn utf16_to_ascii(value: &Utf16) -> Option<Ascii> {
 pub fn utf16_to_utf32(value: &Utf16) -> Option<Utf32> {
     utf16_points(value).map(Utf32)
 }
-pub fn utf16_to_bytes_le(value: &Utf16) -> Option<Vec<u8>> {
+pub fn utf16_to_bytes_le(value: &Utf16) -> Option<Bytes> {
     let mut out = Vec::with_capacity(value.0.len() * 2);
     for unit in &value.0 {
         out.extend_from_slice(&unit.to_le_bytes());
     }
-    Some(out)
+    Some(Bytes(out))
 }
-pub fn utf16_to_bytes_be(value: &Utf16) -> Option<Vec<u8>> {
+pub fn utf16_to_bytes_be(value: &Utf16) -> Option<Bytes> {
     let mut out = Vec::with_capacity(value.0.len() * 2);
     for unit in &value.0 {
         out.extend_from_slice(&unit.to_be_bytes());
     }
-    Some(out)
+    Some(Bytes(out))
 }
 
 pub fn utf32_to_utf8(value: &Utf32) -> Option<Utf8> {
@@ -267,52 +268,55 @@ pub fn utf32_to_ascii(value: &Utf32) -> Option<Ascii> {
 pub fn utf32_to_utf16(value: &Utf32) -> Option<Utf16> {
     Some(points_to_utf16(&value.0))
 }
-pub fn utf32_to_bytes_le(value: &Utf32) -> Option<Vec<u8>> {
+pub fn utf32_to_bytes_le(value: &Utf32) -> Option<Bytes> {
     let mut out = Vec::with_capacity(value.0.len() * 4);
     for ch in &value.0 {
         out.extend_from_slice(&(*ch as u32).to_le_bytes());
     }
-    Some(out)
+    Some(Bytes(out))
 }
-pub fn utf32_to_bytes_be(value: &Utf32) -> Option<Vec<u8>> {
+pub fn utf32_to_bytes_be(value: &Utf32) -> Option<Bytes> {
     let mut out = Vec::with_capacity(value.0.len() * 4);
     for ch in &value.0 {
         out.extend_from_slice(&(*ch as u32).to_be_bytes());
     }
-    Some(out)
+    Some(Bytes(out))
 }
 
 // Infallible encoders used by bytes.from_* namespace calls.
-pub fn ascii_bytes_raw(value: &Ascii) -> Vec<u8> {
-    value.0.as_bytes().to_vec()
+pub fn ascii_bytes_raw(value: &Ascii) -> Bytes {
+    Bytes(value.0.as_bytes().to_vec())
 }
-pub fn utf8_bytes_raw(value: &Utf8) -> Vec<u8> {
-    value.0.as_bytes().to_vec()
+pub fn utf8_bytes_raw(value: &Utf8) -> Bytes {
+    Bytes(value.0.as_bytes().to_vec())
 }
-pub fn utf16_bytes_le_raw(value: &Utf16) -> Vec<u8> {
+pub fn utf16_bytes_le_raw(value: &Utf16) -> Bytes {
     utf16_to_bytes_le(value).unwrap_or_default()
 }
-pub fn utf16_bytes_be_raw(value: &Utf16) -> Vec<u8> {
+pub fn utf16_bytes_be_raw(value: &Utf16) -> Bytes {
     utf16_to_bytes_be(value).unwrap_or_default()
 }
-pub fn utf32_bytes_le_raw(value: &Utf32) -> Vec<u8> {
+pub fn utf32_bytes_le_raw(value: &Utf32) -> Bytes {
     utf32_to_bytes_le(value).unwrap_or_default()
 }
-pub fn utf32_bytes_be_raw(value: &Utf32) -> Vec<u8> {
+pub fn utf32_bytes_be_raw(value: &Utf32) -> Bytes {
     utf32_to_bytes_be(value).unwrap_or_default()
 }
 
-pub fn bytes_to_utf8(value: &[u8]) -> Option<Utf8> {
+pub fn bytes_to_utf8(value: &Bytes) -> Option<Utf8> {
+    let value = &value.0;
     std::str::from_utf8(value).ok().map(|text| Utf8(text.to_string()))
 }
-pub fn bytes_to_ascii(value: &[u8]) -> Option<Ascii> {
+pub fn bytes_to_ascii(value: &Bytes) -> Option<Ascii> {
+    let value = &value.0;
     if value.iter().all(|byte| *byte <= 0x7f) {
         Some(Ascii(value.iter().map(|byte| *byte as char).collect()))
     } else {
         None
     }
 }
-pub fn bytes_to_utf16_le(value: &[u8]) -> Option<Utf16> {
+pub fn bytes_to_utf16_le(value: &Bytes) -> Option<Utf16> {
+    let value = &value.0;
     if value.len() % 2 != 0 {
         return None;
     }
@@ -323,7 +327,8 @@ pub fn bytes_to_utf16_le(value: &[u8]) -> Option<Utf16> {
             .collect(),
     ))
 }
-pub fn bytes_to_utf16_be(value: &[u8]) -> Option<Utf16> {
+pub fn bytes_to_utf16_be(value: &Bytes) -> Option<Utf16> {
+    let value = &value.0;
     if value.len() % 2 != 0 {
         return None;
     }
@@ -334,7 +339,8 @@ pub fn bytes_to_utf16_be(value: &[u8]) -> Option<Utf16> {
             .collect(),
     ))
 }
-pub fn bytes_to_utf32_le(value: &[u8]) -> Option<Utf32> {
+pub fn bytes_to_utf32_le(value: &Bytes) -> Option<Utf32> {
+    let value = &value.0;
     if value.len() % 4 != 0 {
         return None;
     }
@@ -345,7 +351,8 @@ pub fn bytes_to_utf32_le(value: &[u8]) -> Option<Utf32> {
     }
     Some(Utf32(out))
 }
-pub fn bytes_to_utf32_be(value: &[u8]) -> Option<Utf32> {
+pub fn bytes_to_utf32_be(value: &Bytes) -> Option<Utf32> {
+    let value = &value.0;
     if value.len() % 4 != 0 {
         return None;
     }
@@ -405,18 +412,16 @@ pub fn utf8_trim_indent(value: &Utf8) -> Utf8 {
     let indent = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| line.len().saturating_sub(line.trim_start().len()))
+        .map(|line| {
+            line.chars()
+                .count()
+                .saturating_sub(line.trim_start().chars().count())
+        })
         .min()
         .unwrap_or(0);
     let out: Vec<String> = lines
         .iter()
-        .map(|line| {
-            if line.len() >= indent {
-                line[indent..].to_string()
-            } else {
-                String::new()
-            }
-        })
+        .map(|line| line.chars().skip(indent).collect())
         .collect();
     Utf8(out.join("\n"))
 }
@@ -471,3 +476,4 @@ impl LtBoundary for Utf16 {
 impl LtBoundary for Utf32 {
     fn lt_boundary(self) -> Self { self }
 }
+
