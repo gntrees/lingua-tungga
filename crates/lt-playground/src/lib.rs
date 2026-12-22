@@ -449,10 +449,11 @@ fn load_dir(
         }
         let id = format!("{prefix}{stem}");
         if let Some(previous) = seen.insert(id.clone(), path.clone()) {
+            let display = |path: &Path| path.display().to_string().replace('\\', "/");
             return Err(format!(
                 "duplicate case id `{id}`: {} and {}",
-                previous.display(),
-                path.display()
+                display(&previous),
+                display(&path)
             ));
         }
         cases.push(build_case(&path, &stem, &id, kind)?);
