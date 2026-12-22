@@ -1150,3 +1150,22 @@ api_names :: package {
     assert!(module.contains("const matchValue_2 = o;"), "{module}");
     assert!(module.contains("matchValue(n)"), "{module}");
 }
+
+#[test]
+fn module_binding_preludes_share_one_generated_set() {
+    let source = r#"
+preludes :: package {
+  export FLAG: Bool :: true
+  export FIRST: I64 :: if FLAG { 1 } else { 2 }
+  export SECOND: I64 :: if FLAG { 3 } else { 4 }
+}
+"#;
+    let files = emit(&[("preludes.lt", source)], "preludes.lt");
+    let module = find(&files, "src/preludes.ts");
+    assert_eq!(
+        module.matches("let ifValue!: bigint;").count(),
+        1,
+        "{module}"
+    );
+    assert!(module.contains("let ifValue_2!: bigint;"), "{module}");
+}

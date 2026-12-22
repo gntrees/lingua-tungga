@@ -261,6 +261,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibilit
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
+    emitter.generated.clear();
     for binding in &module.bindings {
         body.push_str(&emitter.binding_decl(binding));
         body.push('\n');
@@ -2030,7 +2031,6 @@ impl<'a> Emitter<'a> {
     }
 
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
-        self.generated.clear();
         let frag = self.expr(&binding.value, 0);
         let name = self.value_name(self.module.id, &binding.name, binding.is_export, false);
         let mut out = String::new();
