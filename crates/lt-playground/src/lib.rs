@@ -515,12 +515,15 @@ fn build_case(path: &Path, stem: &str, id: &str, kind: &str) -> Result<Case, Str
     let checked = check_entries(&[PathBuf::from(&case_file)], &mut loader);
     // Keep only helpers the case actually imports (directly or transitively).
     for (name, text) in helper_sources {
-        if checked
+        let loaded_module = checked
             .program
             .modules
             .iter()
-            .any(|module| module.path == Path::new(&name))
-        {
+            .any(|module| module.path == Path::new(&name));
+        let reported = checked.diagnostics.iter().any(|diagnostic| {
+            diagnostic.path == Path::new(&name) || diagnostic.diagnostic.message.contains(&name)
+        });
+        if loaded_module || reported {
             files.insert(name, text);
         }
     }
@@ -1059,6 +1062,18 @@ fn private_usage_ty(module: &lt_ir::IrModule, ty: &Ty) -> Option<String> {
             }
             args.iter().find_map(|arg| private_usage_ty(module, arg))
         }
+        Ty::Handle(name) => {
+            if name.module == module.id
+                && module
+                    .handles
+                    .iter()
+                    .any(|handle| handle.name == name.name && !handle.is_export)
+            {
+                Some(name.name.clone())
+            } else {
+                None
+            }
+        }
         Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Dict(inner) => {
             private_usage_ty(module, inner)
         }
@@ -1083,19 +1098,19 @@ fn private_usage_pattern(module: &lt_ir::IrModule, pattern: &IrPattern) -> Optio
                 private_usage_ty(module, ty).or_else(|| private_usage_pattern(module, pattern))
             })
         }),
-        IrPattern::Variant { variant, args } => module
-            .enums
-            .iter()
-            .find(|decl| {
-                !decl.is_export
-                    && !decl.is_api
-                    && decl.variants.iter().any(|item| item.name == *variant)
-            })
-            .map(|decl| decl.name.clone())
-            .or_else(|| {
+        IrPattern::Variant { enum_ty, args, .. } => {
+            let owner = enum_ty.as_ref().and_then(|name| {
+                if name.module == module.id {
+                    private_kind(module, &name.name)
+                } else {
+                    None
+                }
+            });
+            owner.or_else(|| {
                 args.iter()
                     .find_map(|arg| private_usage_pattern(module, arg))
-            }),
+            })
+        }
     }
 }
 

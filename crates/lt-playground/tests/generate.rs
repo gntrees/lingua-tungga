@@ -607,3 +607,65 @@ fn corpus_omits_unimported_import_helpers() {
     assert!(files.contains_key("_used.lt"));
     assert!(!files.contains_key("_unused.lt"), "{files:?}");
 }
+
+#[test]
+fn allows_a_usage_test_matching_an_exported_enum_with_a_shared_variant_name() {
+    let root = temp_root("public-enum-match");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  Hidden :: enum {\n    A\n    B\n  }\n\n  export Visible :: enum {\n    A\n    B\n  }\n\n  export make :: () -> Visible {\n    Visible.A\n  }\n\n  passes :: test {\n    match make() {\n      Visible.A => expect.true(true)\n      Visible.B => expect.true(true)\n    }\n  }\n\n}\n",
+    );
+    generate(&options(&root, true)).unwrap();
+}
+
+#[test]
+fn rejects_a_usage_binding_pattern_of_a_private_api_handle() {
+    let root = temp_root("private-handle-match");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  api Secret :: handle\n\n  export make :: () -> Option<Secret> {\n    None\n  }\n\n  passes :: test {\n    match make() {\n      Some(secret) => expect.true(true)\n      None => expect.true(true)\n    }\n  }\n\n}\n",
+    );
+    let error = generate(&options(&root, true)).unwrap_err();
+    assert!(error.contains("uses private `Secret`"), "{error}");
+}
+
+#[test]
+fn keeps_a_failing_import_helper_in_the_case_files() {
+    let root = temp_root("failing-helper");
+    fixture(&root);
+    write(
+        &root,
+        "cases/demo/_helper.lt",
+        "ok :: package {\n\n  export y :: () -> I64 {\n    2\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/_other.lt",
+        "helper :: package {\n\n  export x :: () -> I64 {\n    1\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/ok.lt",
+        "ok :: package {\n\n  helper { x } :: import\n\n  passes :: test {\n    expect.eq(x(), 1)\n  }\n\n}\n",
+    );
+    write(
+        &root,
+        "cases/demo/ok.toml",
+        "title = \"duplicate package\"\nfeature = \"demo/run\"\nkind = \"diagnostic\"\nexpect = \"already declared in `_helper.lt`\"\n",
+    );
+    generate(&options(&root, true)).unwrap();
+
+    let data = corpus(&root);
+    let case = data["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["id"] == "demo/ok")
+        .unwrap();
+    let files = case["files"].as_object().unwrap();
+    assert!(files.contains_key("_helper.lt"), "{files:?}");
+}

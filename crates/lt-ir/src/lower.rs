@@ -664,6 +664,7 @@ impl<'a> Lowerer<'a> {
                 let ok_arm = IrArm {
                     pattern: IrPattern::Variant {
                         variant: runtime_tag(&scrutinee_ty, "Ok"),
+                        enum_ty: None,
                         args: vec![IrPattern::Binding {
                             name: ok_name,
                             ty: ok_ty,
@@ -684,6 +685,7 @@ impl<'a> Lowerer<'a> {
                 let err_arm = IrArm {
                     pattern: IrPattern::Variant {
                         variant: runtime_tag(&scrutinee_ty, "Err"),
+                        enum_ty: None,
                         args: vec![IrPattern::Binding {
                             name: err_name,
                             ty: err_ty,
@@ -945,6 +947,7 @@ impl<'a> Lowerer<'a> {
         let ok_arm = IrArm {
             pattern: IrPattern::Variant {
                 variant: runtime_tag(&scrutinee_ty, "Ok"),
+                enum_ty: None,
                 args: vec![IrPattern::Binding {
                     name: ok_name,
                     ty: ok_ty,
@@ -959,6 +962,7 @@ impl<'a> Lowerer<'a> {
         let err_arm = IrArm {
             pattern: IrPattern::Variant {
                 variant: runtime_tag(&scrutinee_ty, "Err"),
+                enum_ty: None,
                 args: vec![IrPattern::Binding {
                     name: err_name,
                     ty: err_ty,
@@ -3596,6 +3600,7 @@ impl<'a> Lowerer<'a> {
                     Ty::Option(_) => "none".to_string(),
                     _ => "None".to_string(),
                 },
+                enum_ty: None,
                 args: Vec::new(),
             },
             Pattern::Variant { path, args, span } => {
@@ -3623,6 +3628,7 @@ impl<'a> Lowerer<'a> {
                                     Ty::Option(_) => "none".to_string(),
                                     _ => "None".to_string(),
                                 },
+                                enum_ty: None,
                                 args: Vec::new(),
                             },
                             Pattern::Variant {
@@ -3665,6 +3671,10 @@ impl<'a> Lowerer<'a> {
                         .collect();
                     IrPattern::Variant {
                         variant: runtime_tag(scrutinee_ty, &name),
+                        enum_ty: match scrutinee_ty {
+                            Ty::Named(enum_name, _) => Some(enum_name.clone()),
+                            _ => None,
+                        },
                         args,
                     }
                 } else if path.len() == 1 && args.is_empty() {

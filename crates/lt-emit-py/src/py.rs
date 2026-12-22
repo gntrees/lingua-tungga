@@ -2244,7 +2244,7 @@ impl<'a> Emitter<'a> {
             let guard_level = level + 1 + depth;
             let body_level = guard_level + usize::from(arm.guard.is_some());
             match &arm.pattern {
-                IrPattern::Variant { variant, args } => {
+                IrPattern::Variant { variant, args, .. } => {
                     lines.push(format!(
                         "{pad}if not {done} and {binding}.tag == {}:",
                         quote(variant)
@@ -2436,7 +2436,7 @@ impl<'a> Emitter<'a> {
                 }
                 inner
             }
-            IrPattern::Variant { variant, args } => {
+            IrPattern::Variant { variant, args, .. } => {
                 let mut lines = vec![format!("{pad}if {value}.tag == {}:", quote(variant))];
                 let depths: Vec<usize> = args.iter().map(pattern_depth).collect();
                 let mut inner = core;

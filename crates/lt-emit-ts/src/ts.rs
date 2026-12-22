@@ -2315,7 +2315,7 @@ impl<'a> Emitter<'a> {
                 }
                 inner
             }
-            IrPattern::Variant { variant, args } => {
+            IrPattern::Variant { variant, args, .. } => {
                 let mut lines = vec![format!("{pad}if ({value}.tag === {}) {{", quote(variant))];
                 let mut inner = core;
                 for index in (0..args.len()).rev() {
