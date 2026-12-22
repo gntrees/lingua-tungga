@@ -357,7 +357,7 @@ impl<'a> Lexer<'a> {
                         Some((_, '"')) => {
                             chars.next();
                             let mut closed = false;
-                            while let Some((_, ch)) = chars.next() {
+                            for (_, ch) in chars.by_ref() {
                                 if ch == '"' {
                                     closed = true;
                                     break;
