@@ -413,6 +413,22 @@ pub enum IrPattern {
     },
 }
 
+impl IrPattern {
+    /// Whether an arm made of this pattern needs only a top-level tag test
+    /// (or no test at all): a wildcard, a binding, or a variant whose payloads
+    /// are bindings/wildcards. An unguarded match whose arms are all simple
+    /// can be rendered as one if/else chain without a matched flag.
+    pub fn is_simple_arm(&self) -> bool {
+        match self {
+            IrPattern::Wildcard | IrPattern::Binding { .. } => true,
+            IrPattern::Variant { args, .. } => args
+                .iter()
+                .all(|arg| matches!(arg, IrPattern::Wildcard | IrPattern::Binding { .. })),
+            IrPattern::Struct { .. } => false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Builtin {
     StrLen,
