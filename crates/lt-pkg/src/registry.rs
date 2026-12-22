@@ -1436,6 +1436,9 @@ mod tests {
                 while !stop_thread.load(Ordering::Relaxed) {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            // Accepted sockets inherit non-blocking mode from a
+                            // non-blocking listener on Windows; force blocking.
+                            let _ = stream.set_nonblocking(false);
                             let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                             serve_connection(stream, &handler, &requests_thread);
                         }

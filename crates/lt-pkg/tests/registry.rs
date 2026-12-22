@@ -350,6 +350,9 @@ impl RegistryServer {
             while !thread_stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        // Accepted sockets inherit non-blocking mode from a
+                        // non-blocking listener on Windows; force blocking.
+                        let _ = stream.set_nonblocking(false);
                         let _ = handle_connection(stream, &thread_state);
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
