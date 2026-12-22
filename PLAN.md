@@ -442,10 +442,13 @@ Milestones M1–M9 below are the **v1 plan** and now have only historical value:
 built, then replaced by the v2 design (`package` + `struct` + receiver functions) which
 changed the declaration layer in all crates. What applies now is the following status table.
 
-**Current snapshot (2026-12-07).** `0.13.0` is the latest release; `main` also
-carries the post-0.13.0 fixes under `## Unreleased`. All five targets pass
-105/105 conformance. The audit has completed units 1, 11, and 12 (43 findings:
-42 fixed, 1 declined); units 2–10 remain. The pilot is the active work item.
+**Current snapshot (2026-12-22).** `0.17.2` is the latest release. All five
+targets pass conformance, and every audit unit has been rerun after the
+low-level-types work with no open findings (see
+[`engineering/audit/README.md`](engineering/audit/README.md)). Dependency
+management v2 (lock v2, backtracking resolver, sparse registry with trust
+hooks, workspaces) shipped in `#195`; multi-version per source remains deferred
+to Phase 5. The pilot is the active work item.
 
 | Layer | Condition |
 |---|---|
@@ -454,7 +457,7 @@ carries the post-0.13.0 fixes under `## Unreleased`. All five targets pass
 | `lt-ir` — struct/function/binding/test | done |
 | `lt-emit-ts` / `lt-emit-py` / `lt-emit-go` / `lt-emit-c` / `lt-emit-rs` | done; emit + golden |
 | `lt-cli` — output naming per package, `api` manifest | done |
-| `lt-pkg` — manifest, dependency resolution, lockfile, vendor | done |
+| `lt-pkg` — manifest, resolution, lock v2, registry/trust, workspace, vendor | done |
 | `lt-playground` / `lt-wasm` — gallery, browser compiler | done |
 | Corpus — conformance, examples, playground, golden | migrated to v4 |
 | Local gate (`scripts/check.sh --full`) | green: fmt, clippy, workspace tests, five-target conformance, C/Rust consumers, playground + diagnostics |
@@ -465,13 +468,21 @@ carries the post-0.13.0 fixes under `## Unreleased`. All five targets pass
    `class` gone, `pub` → `export`, lowercase stdlib, `Ordering` rejected as a type).
 2. **Pilot (in progress).** The SQL builder port in the pilot repo is the proof
    that the `package`/`struct` model is enough for a real library. It currently
-   pins `0.12.2`; re-pin it to `0.13.0` plus the post-release fixes before
-   trusting its findings. Pilot findings determine the next features.
-3. **Audit (in progress).** Finish units 2–10 in [`engineering/audit/README.md`](engineering/audit/README.md).
-   Units 1, 11, and 12 are complete; their findings are fixed or declined.
-4. **Feature candidates (undecided).** `Ordering` in the surface (needs constants in the five
-   runtimes), qualified builtin calls (`list.map(xs, …)`), `enum Value` + `json`,
-   external schema codegen.
+   pins `0.12.2`; re-pin it to `0.17.2` before trusting its findings. Pilot
+   findings determine the next features.
+3. ~~**Audit (in progress).**~~ **Complete (2026-12-22).** All 12 units were
+   rerun post-low-level-types; every finding is fixed or declined with evidence
+   ([`engineering/audit/README.md`](engineering/audit/README.md)). Rerun the
+   relevant unit after a change to its runtime, ABI, plain `api` lowering, or
+   lock/registry format.
+4. ~~**Dependency management v2.**~~ **Shipped in `#195`** (Phases 1–4:
+   resolver + lock v2, registry, trust hooks, workspace). Phase 5 multi-version
+   per source remains an outline pending real demand.
+5. **Feature candidates (undecided, pending pilot evidence).** `Ordering` in the
+   surface (needs constants in the five runtimes), qualified builtin calls
+   (`list.map(xs, …)`), `enum Value` + `json`, manual `equals` override, nested
+   `match` patterns, `Map`/`Set` in the API surface if needed, external schema
+   codegen.
 
 ### v1 history (archive)
 
