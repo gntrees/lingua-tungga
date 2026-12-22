@@ -242,6 +242,14 @@ fn module_has_referenced_item(module: &IrModule, body: &str) -> bool {
 }
 
 fn package_name(module: &IrModule) -> String {
+    if let Some(rest) = module.name.strip_prefix("_deps/") {
+        let encoded = rest
+            .split('/')
+            .map(|segment| segment.replace('_', "__"))
+            .collect::<Vec<_>>()
+            .join("_0_");
+        return format!("__lt_dep_{encoded}");
+    }
     module
         .name
         .rsplit('/')

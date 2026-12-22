@@ -105,6 +105,14 @@ pub fn c_ident(name: &str) -> String {
 }
 
 pub(crate) fn package_name(module: &IrModule) -> String {
+    if let Some(rest) = module.name.strip_prefix("_deps/") {
+        let encoded = rest
+            .split('/')
+            .map(|segment| segment.replace('_', "__"))
+            .collect::<Vec<_>>()
+            .join("_0_");
+        return format!("__lt_dep_{encoded}");
+    }
     module
         .name
         .rsplit('/')
@@ -1249,7 +1257,16 @@ fn usage_defs(aux_defs: &[String], lambda_defs: &[String], body: &str) -> HashSe
 }
 
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
-    let mut ctx = Ctx::new(program, true);
+    emit_usage_with(program, true)
+}
+
+/// Like [`emit_usage`], but package files omit test bodies and `tests.c`.
+pub fn emit_usage_without_tests(program: &IrProgram) -> Vec<EmittedFile> {
+    emit_usage_with(program, false)
+}
+
+fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+    let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
 
     let mut usage_files = Vec::new();
