@@ -106,7 +106,12 @@ pub fn c_ident(name: &str) -> String {
 
 pub(crate) fn package_name(module: &IrModule) -> String {
     if let Some(rest) = module.name.strip_prefix("_deps/") {
-        return rest.replace('/', "_");
+        let encoded = rest
+            .split('/')
+            .map(|segment| segment.replace('_', "__"))
+            .collect::<Vec<_>>()
+            .join("_0_");
+        return format!("__lt_dep_{encoded}");
     }
     module
         .name

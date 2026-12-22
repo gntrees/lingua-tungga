@@ -979,12 +979,12 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "src/lib.rs"))
             .expect("rs src/lib.rs");
         assert!(
-            rs.contents.contains("pub mod a_shared {"),
+            rs.contents.contains("pub mod __lt_dep_a_0_shared {"),
             "{}",
             rs.contents
         );
         assert!(
-            rs.contents.contains("pub mod b_shared {"),
+            rs.contents.contains("pub mod __lt_dep_b_0_shared {"),
             "{}",
             rs.contents
         );
@@ -1000,12 +1000,12 @@ mod tests {
             .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
             .expect("c lt_api.h");
         assert!(
-            c_api.contents.contains("Lt_a_shared_make"),
+            c_api.contents.contains("Lt___lt_dep_a_0_shared_make"),
             "{}",
             c_api.contents
         );
         assert!(
-            c_api.contents.contains("Lt_b_shared_make"),
+            c_api.contents.contains("Lt___lt_dep_b_0_shared_make"),
             "{}",
             c_api.contents
         );
@@ -1158,5 +1158,67 @@ mod tests {
             "{:?}",
             response.diagnostics
         );
+    }
+
+    #[test]
+    fn dependency_names_are_injective_against_each_other_and_root_names() {
+        let response = compile_graph(request(
+            &[
+                (
+                    "main.lt",
+                    "a_shared :: package {\n  left :: import shared from \"a\"\n  right :: import shared from \"a_b\"\n  export root :: () -> I64 { 1 }\n  export left_make :: () -> I64 { left.make() }\n  export right_make :: () -> I64 { right.make() }\n}\n",
+                ),
+                ("dep_a/lt.toml", "[dependencies]\n"),
+                (
+                    "dep_a/b/shared.lt",
+                    "shared :: package {\n  export make :: () -> I64 { 2 }\n}\n",
+                ),
+                ("dep_b/lt.toml", "[dependencies]\n"),
+                (
+                    "dep_b/shared.lt",
+                    "shared :: package {\n  export make :: () -> I64 { 3 }\n}\n",
+                ),
+                (
+                    "lt.toml",
+                    "[dependencies]\na = { path = \"dep_a\" }\na_b = { path = \"dep_b\" }\n",
+                ),
+            ],
+            "main.lt",
+        ));
+        assert!(response.ok, "{:?}", response.diagnostics);
+        let rs = response
+            .outputs
+            .get("rs")
+            .and_then(|files| files.iter().find(|file| file.path == "src/lib.rs"))
+            .expect("rs src/lib.rs");
+        for name in [
+            "a_shared",
+            "__lt_dep_a__b_0_shared",
+            "__lt_dep_a_0_b_0_shared",
+        ] {
+            assert_eq!(
+                rs.contents.matches(&format!("pub mod {name} {{")).count(),
+                1,
+                "missing or duplicate Rust module {name}: {}",
+                rs.contents
+            );
+        }
+        let c_api = response
+            .outputs
+            .get("c")
+            .and_then(|files| files.iter().find(|file| file.path == "lt_api.h"))
+            .expect("c lt_api.h");
+        for symbol in [
+            "Lt_a_shared_root",
+            "Lt___lt_dep_a__b_0_shared_make",
+            "Lt___lt_dep_a_0_b_0_shared_make",
+        ] {
+            assert_eq!(
+                c_api.contents.matches(symbol).count(),
+                1,
+                "missing or duplicate C symbol {symbol}: {}",
+                c_api.contents
+            );
+        }
     }
 }
