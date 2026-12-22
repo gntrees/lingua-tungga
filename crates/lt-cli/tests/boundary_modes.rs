@@ -533,19 +533,19 @@ raises(lambda: api.id("\ud800"))
     let simple = function_body(&ts, "simpleEcho");
     assert!(simple.contains("new Simple("), "{simple}");
     assert!(
-        simple.find("s = ((__Bc").unwrap() < simple.find("boundaryText").unwrap(),
+        simple.find("s = ((boundaryValue").unwrap() < simple.find("boundaryText").unwrap(),
         "simple struct must be copied before conversion:\n{simple}"
     );
 
     let boxed = function_body(&ts, "boxEcho");
     assert!(
-        boxed.find("b = ((__Bc").unwrap() < boxed.find("boundaryText").unwrap(),
+        boxed.find("b = ((boundaryValue").unwrap() < boxed.find("boundaryText").unwrap(),
         "struct field conversion must follow the copy:\n{boxed}"
     );
 
     let labeled = function_body(&ts, "labeledEcho");
     assert!(
-        labeled.find("e = ((__Bc").unwrap() < labeled.find("boundaryText").unwrap(),
+        labeled.find("e = ((boundaryValue").unwrap() < labeled.find("boundaryText").unwrap(),
         "enum payload conversion must follow the copy:\n{labeled}"
     );
 
@@ -577,11 +577,11 @@ raises(lambda: api.id("\ud800"))
 
     let session = function_body(&ts, "sessionEcho");
     assert!(
-        session.contains("conn: __Bc") && session.contains("label: __Bc"),
+        session.contains("conn: boundaryValue") && session.contains("label: boundaryValue"),
         "handle-preserving session copy must copy its fields:\n{session}"
     );
     assert!(
-        session.find("s = ((__Bc").unwrap() < session.find("boundaryText").unwrap(),
+        session.find("s = ((boundaryValue").unwrap() < session.find("boundaryText").unwrap(),
         "handle struct conversion must follow the copy:\n{session}"
     );
 

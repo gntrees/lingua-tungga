@@ -236,7 +236,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibilit
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         taken: Vec::new(),
         reserved: BTreeSet::new(),
@@ -296,7 +296,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         taken: Vec::new(),
         reserved: BTreeSet::new(),
@@ -313,6 +313,7 @@ pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
             body.push('\n');
         }
         let label = test.title.replace('_', " ");
+        emitter.generated.clear();
         body.push_str(&format!("it({}, () => {{\n", quote(&label)));
         emitter.push_scope();
         for line in emitter.block_lines(&test.body, 1, &Tail::Plain) {
@@ -349,7 +350,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     let mut emitter = Emitter {
         program,
         module,
-        temps: 0,
+        generated: BTreeSet::new(),
         scopes: Vec::new(),
         taken: Vec::new(),
         // An import alias and a local binding cannot share a name: the binding
@@ -373,6 +374,7 @@ pub fn emit_usage(program: &IrProgram, module: &IrModule) -> Option<String> {
     // unique through `declare`, so no per-test braces or titles are needed.
     let block = lt_ir::usage_block(module)?;
     let mut body = String::new();
+    emitter.generated.clear();
     emitter.push_scope();
     for line in emitter.block_lines(&block, 1, &Tail::Plain) {
         body.push_str(&line);
@@ -444,7 +446,9 @@ fn usage_module_alias(program: &IrProgram, module: ModuleId) -> String {
 struct Emitter<'a> {
     program: &'a IrProgram,
     module: &'a IrModule,
-    temps: usize,
+    /// Generated locals allocated in the function/binding/test block/usage
+    /// main currently being emitted. Suffixes start over after each one.
+    generated: BTreeSet<String>,
     scopes: Vec<std::collections::BTreeMap<String, String>>,
     /// Emitted names already bound in each scope. A source name declared again
     /// in the same scope must not take back the spelling the earlier binding
@@ -474,13 +478,43 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn temp(&mut self, prefix: &str) -> String {
-        self.temps += 1;
-        // Capitalising the prefix keeps generated temps out of the namespace a
-        // `snake_case` source name can reach.
-        let mut chars = prefix.chars();
-        let first = chars.next().unwrap_or('t').to_ascii_uppercase();
-        format!("__{first}{}{}", chars.as_str(), self.temps)
+    /// Allocate a readable camelCase generated local. The bare word is used
+    /// when it is free; `_2`, `_3`, ... keep it distinct from imports, source
+    /// bindings, and earlier generated names.
+    fn temp(&mut self, kind: &str) -> String {
+        let base = match kind {
+            "bc" => "boundaryValue",
+            "i" => "index",
+            "s" => "setValue",
+            "v" => "value",
+            "sout" => "setOutput",
+            "m" => "mapValue",
+            "k" => "key",
+            "mout" => "mapOutput",
+            "d" => "dictValue",
+            "obj" => "objectValue",
+            "match" => "matchValue",
+            "matched" => "matched",
+            "try" => "tryValue",
+            "if" => "ifValue",
+            "and" => "andValue",
+            "or" => "orValue",
+            other => other,
+        };
+        let mut candidate = base.to_string();
+        let mut suffix = 2;
+        loop {
+            let reserved = self.reserved.contains(&candidate)
+                || matches!(candidate.as_str(), "lt" | "describe" | "it");
+            let taken = self.taken.iter().any(|scope| scope.contains(&candidate));
+            if !reserved && !taken && !self.generated.contains(&candidate) {
+                break;
+            }
+            candidate = format!("{base}_{suffix}");
+            suffix += 1;
+        }
+        self.generated.insert(candidate.clone());
+        candidate
     }
 
     fn push_scope(&mut self) {
@@ -501,11 +535,15 @@ impl<'a> Emitter<'a> {
         let mut candidate = base.clone();
         let mut index = 2;
         let reserved = &self.reserved;
+        let generated = &self.generated;
         let taken = self
             .taken
             .last_mut()
             .expect("a declaration needs an enclosing scope");
-        while taken.contains(&candidate) || reserved.contains(&candidate) {
+        while taken.contains(&candidate)
+            || reserved.contains(&candidate)
+            || generated.contains(&candidate)
+        {
             candidate = format!("{base}_{index}");
             index += 1;
         }
@@ -753,7 +791,7 @@ impl<'a> Emitter<'a> {
                 let rendered: Vec<String> = params
                     .iter()
                     .enumerate()
-                    .map(|(index, param)| format!("_p{index}: {}", self.type_ref(param)))
+                    .map(|(index, param)| format!("param{index}: {}", self.type_ref(param)))
                     .collect();
                 format!("({}) => {}", rendered.join(", "), self.type_ref(ret))
             }
@@ -933,8 +971,8 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Bytes => format!("lt.bytesCopy({code})"),
             Ty::List(inner) => {
-                let inner_copy = self.copy_value(inner, "__v");
-                format!("lt.listCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.copy_value(inner, "value");
+                format!("lt.listCopy({code}, (value) => {inner_copy})")
             }
             Ty::Array(inner, dims) => {
                 let element = if dims.len() > 1 {
@@ -942,30 +980,30 @@ impl<'a> Emitter<'a> {
                 } else {
                     (**inner).clone()
                 };
-                let element_copy = self.copy_value(&element, "__v");
-                format!("lt.arrayCopy({code}, (__v) => {element_copy})")
+                let element_copy = self.copy_value(&element, "value");
+                format!("lt.arrayCopy({code}, (value) => {element_copy})")
             }
             Ty::Dict(value) => {
-                let value_copy = self.copy_value(value, "__v");
-                format!("lt.dictCopy({code}, (__v) => {value_copy})")
+                let value_copy = self.copy_value(value, "value");
+                format!("lt.dictCopy({code}, (value) => {value_copy})")
             }
             Ty::Map(key, value) => {
-                let key_copy = self.copy_value(key, "__k");
-                let value_copy = self.copy_value(value, "__v");
-                format!("lt.mapCopy({code}, (__k, __v) => [{key_copy}, {value_copy}] as const)")
+                let key_copy = self.copy_value(key, "key");
+                let value_copy = self.copy_value(value, "value");
+                format!("lt.mapCopy({code}, (key, value) => [{key_copy}, {value_copy}] as const)")
             }
             Ty::Set(inner) => {
-                let inner_copy = self.copy_value(inner, "__v");
-                format!("lt.setCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.copy_value(inner, "value");
+                format!("lt.setCopy({code}, (value) => {inner_copy})")
             }
             Ty::Option(inner) => {
-                let inner_copy = self.copy_value(inner, "__v");
-                format!("lt.optCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.copy_value(inner, "value");
+                format!("lt.optCopy({code}, (value) => {inner_copy})")
             }
             Ty::Result(ok, err) => {
-                let ok_copy = self.copy_value(ok, "__v");
-                let err_copy = self.copy_value(err, "__e");
-                format!("lt.resCopy({code}, (__v) => {ok_copy}, (__e) => {err_copy})")
+                let ok_copy = self.copy_value(ok, "value");
+                let err_copy = self.copy_value(err, "error");
+                format!("lt.resCopy({code}, (value) => {ok_copy}, (error) => {err_copy})")
             }
             Ty::Named(..) => format!("lt.copyValue({code})"),
             _ => code.to_string(),
@@ -1073,8 +1111,8 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Bytes => format!("lt.bytesCopy({code})"),
             Ty::List(inner) => {
-                let inner_copy = self.boundary_copy_value_in(inner, "__v", seen);
-                format!("lt.listCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.boundary_copy_value_in(inner, "value", seen);
+                format!("lt.listCopy({code}, (value) => {inner_copy})")
             }
             Ty::Array(inner, dims) => {
                 let element = if dims.len() > 1 {
@@ -1082,30 +1120,30 @@ impl<'a> Emitter<'a> {
                 } else {
                     (**inner).clone()
                 };
-                let element_copy = self.boundary_copy_value_in(&element, "__v", seen);
-                format!("lt.arrayCopy({code}, (__v) => {element_copy})")
+                let element_copy = self.boundary_copy_value_in(&element, "value", seen);
+                format!("lt.arrayCopy({code}, (value) => {element_copy})")
             }
             Ty::Dict(value) => {
-                let value_copy = self.boundary_copy_value_in(value, "__v", seen);
-                format!("lt.dictCopy({code}, (__v) => {value_copy})")
+                let value_copy = self.boundary_copy_value_in(value, "value", seen);
+                format!("lt.dictCopy({code}, (value) => {value_copy})")
             }
             Ty::Map(key, value) => {
-                let key_copy = self.boundary_copy_value_in(key, "__k", seen);
-                let value_copy = self.boundary_copy_value_in(value, "__v", seen);
-                format!("lt.mapCopy({code}, (__k, __v) => [{key_copy}, {value_copy}] as const)")
+                let key_copy = self.boundary_copy_value_in(key, "key", seen);
+                let value_copy = self.boundary_copy_value_in(value, "value", seen);
+                format!("lt.mapCopy({code}, (key, value) => [{key_copy}, {value_copy}] as const)")
             }
             Ty::Set(inner) => {
-                let inner_copy = self.boundary_copy_value_in(inner, "__v", seen);
-                format!("lt.setCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.boundary_copy_value_in(inner, "value", seen);
+                format!("lt.setCopy({code}, (value) => {inner_copy})")
             }
             Ty::Option(inner) => {
-                let inner_copy = self.boundary_copy_value_in(inner, "__v", seen);
-                format!("lt.optCopy({code}, (__v) => {inner_copy})")
+                let inner_copy = self.boundary_copy_value_in(inner, "value", seen);
+                format!("lt.optCopy({code}, (value) => {inner_copy})")
             }
             Ty::Result(ok, err) => {
-                let ok_copy = self.boundary_copy_value_in(ok, "__v", seen);
-                let err_copy = self.boundary_copy_value_in(err, "__e", seen);
-                format!("lt.resCopy({code}, (__v) => {ok_copy}, (__e) => {err_copy})")
+                let ok_copy = self.boundary_copy_value_in(ok, "value", seen);
+                let err_copy = self.boundary_copy_value_in(err, "error", seen);
+                format!("lt.resCopy({code}, (value) => {ok_copy}, (error) => {err_copy})")
             }
             Ty::Named(name, args) => self.boundary_copy_named(name, args, ty, code, seen),
             _ => code.to_string(),
@@ -1371,10 +1409,10 @@ impl<'a> Emitter<'a> {
                     .payload
                     .iter()
                     .enumerate()
-                    .map(|(index, ty)| format!("_{index}: {}", self.type_ref(ty)))
+                    .map(|(index, ty)| format!("value{index}: {}", self.type_ref(ty)))
                     .collect();
                 let values: Vec<String> = (0..variant.payload.len())
-                    .map(|index| format!("_{index}"))
+                    .map(|index| format!("value{index}"))
                     .collect();
                 out.push_str(&format!(
                     "  {}: {generics}({}): {applied} => ({{ tag: {}, values: [{}], __lt_meta: {}_variant.{}, toString(): string {{ return this.__lt_meta.display(this); }} }}),\n",
@@ -1672,19 +1710,20 @@ impl<'a> Emitter<'a> {
                 let mut body = Vec::new();
                 self.emit_boundary(&mut body, inner, &item, mode, level + 1, stack);
                 if !body.is_empty() {
+                    let entry = self.temp("entry");
                     if self.native_key(inner) {
                         lines.push(format!("{pad}const {tmp} = [...{target}];"));
                         lines.push(format!("{pad}{target}.clear();"));
-                        lines.push(format!("{pad}for (const {tmp}_0 of {tmp}) {{"));
-                        lines.push(format!("{pad}  let {item} = {tmp}_0;"));
+                        lines.push(format!("{pad}for (const {entry} of {tmp}) {{"));
+                        lines.push(format!("{pad}  let {item} = {entry};"));
                         lines.extend(body);
                         lines.push(format!("{pad}  {target}.add({item});"));
                         lines.push(format!("{pad}}}"));
                     } else {
                         lines.push(format!("{pad}const {tmp} = {target}.items;"));
                         lines.push(format!("{pad}const {out}: unknown[] = [];"));
-                        lines.push(format!("{pad}for (const {tmp}_0 of {tmp}) {{"));
-                        lines.push(format!("{pad}  let {item} = {tmp}_0;"));
+                        lines.push(format!("{pad}for (const {entry} of {tmp}) {{"));
+                        lines.push(format!("{pad}  let {item} = {entry};"));
                         lines.extend(body);
                         lines.push(format!("{pad}  {out}.push({item});"));
                         lines.push(format!("{pad}}}"));
@@ -1701,23 +1740,28 @@ impl<'a> Emitter<'a> {
                 self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
                 if !body.is_empty() {
                     if self.native_key(key) {
+                        let entry_key = self.temp("entryKey");
+                        let entry_value = self.temp("entryValue");
                         lines.push(format!("{pad}const {tmp} = [...{target}.entries()];"));
                         lines.push(format!("{pad}{target}.clear();"));
-                        lines.push(format!("{pad}for (const [{k}_0, {v}_0] of {tmp}) {{"));
-                        lines.push(format!("{pad}  let {k} = {k}_0;"));
-                        lines.push(format!("{pad}  let {v} = {v}_0;"));
+                        lines.push(format!(
+                            "{pad}for (const [{entry_key}, {entry_value}] of {tmp}) {{"
+                        ));
+                        lines.push(format!("{pad}  let {k} = {entry_key};"));
+                        lines.push(format!("{pad}  let {v} = {entry_value};"));
                         lines.extend(body);
                         lines.push(format!("{pad}  {target}.set({k}, {v});"));
                         lines.push(format!("{pad}}}"));
                     } else {
                         let out = self.temp("mout");
+                        let idx = self.temp("i");
                         lines.push(format!("{pad}const {tmp} = {target}.entries;"));
                         lines.push(format!("{pad}const {out}: unknown[] = [];"));
                         lines.push(format!(
-                            "{pad}for (let {tmp}_i = 0; {tmp}_i < {tmp}.length; {tmp}_i++) {{"
+                            "{pad}for (let {idx} = 0; {idx} < {tmp}.length; {idx}++) {{"
                         ));
-                        lines.push(format!("{pad}  let {k} = {tmp}[{tmp}_i][0];"));
-                        lines.push(format!("{pad}  let {v} = {tmp}[{tmp}_i][1];"));
+                        lines.push(format!("{pad}  let {k} = {tmp}[{idx}][0];"));
+                        lines.push(format!("{pad}  let {v} = {tmp}[{idx}][1];"));
                         lines.extend(body);
                         lines.push(format!("{pad}  {out}.push([{k}, {v}] as const);"));
                         lines.push(format!("{pad}}}"));
@@ -1740,11 +1784,15 @@ impl<'a> Emitter<'a> {
                 );
                 self.emit_boundary(&mut body, value, &v, mode, level + 1, stack);
                 if !body.is_empty() {
+                    let entry_key = self.temp("entryKey");
+                    let entry_value = self.temp("entryValue");
                     lines.push(format!("{pad}const {tmp} = [...{target}.entries()];"));
                     lines.push(format!("{pad}{target}.clear();"));
-                    lines.push(format!("{pad}for (const [{k}_0, {v}_0] of {tmp}) {{"));
-                    lines.push(format!("{pad}  let {k} = {k}_0;"));
-                    lines.push(format!("{pad}  let {v} = {v}_0;"));
+                    lines.push(format!(
+                        "{pad}for (const [{entry_key}, {entry_value}] of {tmp}) {{"
+                    ));
+                    lines.push(format!("{pad}  let {k} = {entry_key};"));
+                    lines.push(format!("{pad}  let {v} = {entry_value};"));
                     lines.extend(body);
                     lines.push(format!("{pad}  {target}.set({k}, {v});"));
                     lines.push(format!("{pad}}}"));
@@ -1880,6 +1928,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {
+        self.generated.clear();
         self.push_scope();
         let mut params: Vec<String> = Vec::new();
         let mut validation_lines: Vec<String> = Vec::new();
@@ -1955,6 +2004,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn binding_decl(&mut self, binding: &IrBinding) -> String {
+        self.generated.clear();
         let frag = self.expr(&binding.value, 0);
         let name = self.value_name(self.module.id, &binding.name, binding.is_export, false);
         let mut out = String::new();
@@ -2522,7 +2572,7 @@ impl<'a> Emitter<'a> {
                 Frag {
                     prelude: frag.prelude,
                     code: format!(
-                        "{call}<{key}, {value}, {entry}>({}, (__entry) => __entry.key, (__entry) => __entry.value)",
+                        "{call}<{key}, {value}, {entry}>({}, (entry) => entry.key, (entry) => entry.value)",
                         frag.code
                     ),
                 }
@@ -3409,7 +3459,7 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "lt.listEnumerate({recv}, (__i, __v) => new m{}.{pair}({{ first: __i, second: __v }}))",
+                    "lt.listEnumerate({recv}, (index, value) => new m{}.{pair}({{ first: index, second: value }}))",
                     prelude
                 )
             }
@@ -3418,7 +3468,7 @@ impl<'a> Emitter<'a> {
                 self.use_module(prelude);
                 let pair = self.type_target(prelude, "Pair");
                 format!(
-                    "lt.listZip({recv}, {}, (__a, __b) => new m{}.{pair}({{ first: __a, second: __b }}))",
+                    "lt.listZip({recv}, {}, (first, second) => new m{}.{pair}({{ first: first, second: second }}))",
                     args.join(", "),
                     prelude
                 )
@@ -3433,7 +3483,7 @@ impl<'a> Emitter<'a> {
                     "lt.dictEntries"
                 };
                 format!(
-                    "{call}({recv}, (__k, __v) => new m{}.{pair}({{ first: __k, second: __v }}))",
+                    "{call}({recv}, (key, value) => new m{}.{pair}({{ first: key, second: value }}))",
                     prelude
                 )
             }

@@ -104,7 +104,7 @@ fn emits_a_typed_package() {
     assert!(user.contains(
         "  Admin: { tag: \"Admin\", values: [], __lt_meta: _lt_user_Role_variant.Admin, toString(): string { return this.__lt_meta.display(this); } } as _lt_user_Role,"
     ));
-    assert!(user.contains("  Member: (_0: bigint): _lt_user_Role =>"));
+    assert!(user.contains("  Member: (value0: bigint): _lt_user_Role =>"));
     assert!(user.contains("__lt_meta: _lt_user_Role_variant.Member"));
     assert!(!user.contains("Role_display"));
     assert!(user.contains("export class _lt_user_User"));
@@ -117,7 +117,7 @@ fn emits_a_typed_package() {
     assert!(user.contains("export function _lt_user_anonymous(): _lt_user_User"));
     assert!(user.contains("new _lt_user_User({ name: \"?\", age: 0n, role: _lt_user_Role.Guest })"));
     assert!(user.contains("__lt_eq(other: unknown): boolean"));
-    assert!(user.contains("if (!__Matched"));
+    assert!(user.contains("if (!matched"));
     assert!(user.contains(".tag === \"Admin\""));
     assert!(user.contains("import * as lt from \"../_lingua_rt/index\";"));
 }
@@ -198,10 +198,10 @@ go :: (x: Option<I64>) -> Option<I64> {
     let files = emit(&[("main.lt", src)], "main.lt");
     let main = find(&files, "src/main.ts");
     assert!(
-        main.contains("if (__Try1.tag === \"none\") return __Try1;"),
+        main.contains("if (tryValue.tag === \"none\") return tryValue;"),
         "{main}"
     );
-    assert!(main.contains("__Try1.values[0]"), "{main}");
+    assert!(main.contains("tryValue.values[0]"), "{main}");
 }
 
 #[test]
@@ -307,7 +307,7 @@ fn generic_enum_nullary_variant_is_not_generic() {
     );
     assert!(!module.contains("_lt_a_MaybeBox_Empty<T>"), "{module}");
     assert!(
-        module.contains("Value: <T>(_0: T): _lt_a_MaybeBox<T> =>"),
+        module.contains("Value: <T>(value0: T): _lt_a_MaybeBox<T> =>"),
         "{module}"
     );
 }
@@ -335,17 +335,17 @@ guard :: package {
     let files = emit(&[("guard.lt", source)], "guard.lt");
     let module = find(&files, "src/guard.ts");
     let snapshot = module
-        .find("let __capture1: bigint = k;")
+        .find("let capturedValue: bigint = k;")
         .unwrap_or_else(|| panic!("missing guard capture:\n{module}"));
     let scrutinee = module
-        .find("const __Match")
+        .find("const matchValue")
         .unwrap_or_else(|| panic!("missing match scrutinee:\n{module}"));
     assert!(
         snapshot < scrutinee,
         "capture declared after the match:\n{module}"
     );
     assert_eq!(
-        module.matches("let __capture1: bigint = k;").count(),
+        module.matches("let capturedValue: bigint = k;").count(),
         1,
         "{module}"
     );
@@ -386,7 +386,7 @@ unit :: package {
 "#;
     let files = emit(&[("unit.lt", source)], "unit.lt");
     let module = find(&files, "src/unit.ts");
-    assert!(module.contains("(_p0: bigint) => void"), "{module}");
+    assert!(module.contains("(param0: bigint) => void"), "{module}");
     assert!(module.contains("(x: bigint): void => _tick(x)"), "{module}");
     assert!(module.contains("return _tick(x);"), "{module}");
     assert!(!module.contains("lt.Unit"), "{module}");
@@ -661,15 +661,16 @@ shadow :: package {
 "#;
     let files = emit(&[("shadow.lt", source)], "shadow.lt");
     let module = find(&files, "src/shadow.ts");
-    assert!(module.contains("const x: bigint = __Match"), "{module}");
+    assert!(module.contains("const x: bigint = matchValue"), "{module}");
     assert!(module.contains("const x_2: bigint = x;"), "{module}");
     assert!(module.contains("return x_2;"), "{module}");
 }
 
 #[test]
 fn generated_temps_do_not_collide_with_source_names() {
-    // A local may be spelled like a lower-case temp; generated temps use a
-    // capitalised prefix that `snake_case` cannot reach.
+    // Generated temps use readable names, but a source binding with that
+    // spelling wins: `match_value` camelCases to `matchValue`, so the match
+    // scrutinee takes `matchValue_2`. Suffixes restart in the next function.
     let source = r#"
 temps :: package {
   export f :: (o: Option<I64>) -> I64 {
@@ -680,13 +681,27 @@ temps :: package {
     }
     __match1
   }
+
+  export g :: (p: Option<I64>) -> I64 {
+    match_value: I64 :: 9
+    match p {
+      Some(n) => n
+      None => match_value
+    }
+  }
 }
 "#;
     let files = emit(&[("temps.lt", source)], "temps.lt");
     let module = find(&files, "src/temps.ts");
     assert!(module.contains("const __match1: bigint = 9n;"), "{module}");
-    assert!(module.contains("const __Match2"), "{module}");
+    assert!(module.contains("let matchValue!: bigint;"), "{module}");
+    assert!(module.contains("const matchValue_2 = o;"), "{module}");
     assert!(module.contains("return __match1;"), "{module}");
+    assert!(
+        module.contains("const matchValue: bigint = 9n;"),
+        "{module}"
+    );
+    assert!(module.contains("const matchValue_2 = p;"), "{module}");
 }
 
 #[test]
