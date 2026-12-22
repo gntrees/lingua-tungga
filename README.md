@@ -35,7 +35,7 @@ Documentation: **<https://lingua-tungga.gntrees.com/>**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gntrees/lingua-tungga/main/scripts/install.sh | bash
-# pin a version: LT_VERSION=v0.17.0 ... | bash
+# pin a version: LT_VERSION=v0.17.1 ... | bash
 # from source: cargo install --path crates/lt-cli
 ```
 
@@ -91,7 +91,7 @@ Lingua Tungga has no runtime of its own, no UI, no `main`, and no IO. The output
 ./scripts/check.sh          # fmt + clippy + workspace tests
 ./scripts/check.sh --full   # + five-target conformance + C/Rust consumers + playground (read-only)
 ./scripts/check.sh --refresh # same as --full, regenerate playground usage/evidence
-./scripts/release.sh v0.17.0 # bump and open the release PR
+./scripts/release.sh v0.17.1 # bump and open the release PR
 ./scripts/docs-build.sh     # build the documentation site and playground
 cd site && npm run dev      # live docs at http://127.0.0.1:3000
 ```
