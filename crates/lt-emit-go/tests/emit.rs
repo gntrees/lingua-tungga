@@ -1754,6 +1754,20 @@ payload_display :: package {
       Data.Empty => "empty"
     }
   }
+
+  export compact_catch_all :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(_) => "raw"
+      other => `other ${other}`
+    }
+  }
+
+  export fallback_catch_all :: (d: Data) -> Utf8 {
+    match d {
+      Data.Raw(_) if true => "raw"
+      other => `other ${other}`
+    }
+  }
 }
 "#;
     let files = emit(&[("payload_display.lt", src)], "payload_display.lt", false);
@@ -1766,6 +1780,22 @@ payload_display :: package {
     );
     assert!(
         module.contains("func Lt_PayloadDisplayFallbackText"),
+        "{module}"
+    );
+    // A catch-all arm binds the whole enum. The fallback path remembers that
+    // type before rendering its body, so the compact arm must match it.
+    assert_eq!(
+        module.matches("lt.DispDesc(lt.Copy(other)").count(),
+        2,
+        "{module}"
+    );
+    assert!(!module.contains("lt.Disp(other)"), "{module}");
+    assert!(
+        module.contains("func Lt_PayloadDisplayCompactCatchAll"),
+        "{module}"
+    );
+    assert!(
+        module.contains("func Lt_PayloadDisplayFallbackCatchAll"),
         "{module}"
     );
 }

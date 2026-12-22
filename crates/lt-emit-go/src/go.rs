@@ -2550,9 +2550,14 @@ impl<'a> Emitter<'a> {
                         }
                     }
                     IrPattern::Binding { name, ty } => {
-                        let _ = ty;
                         if scope.uses(name) {
+                            // The fallback path remembers this binding's type
+                            // before it renders the body, so the compact path
+                            // must do the same: a catch-all over an enum with a
+                            // `List<U8>` payload renders through the typed
+                            // display in both paths.
                             let local = self.declare(name);
+                            self.remember_ty(name, ty);
                             lines.push(format!("{body_pad}{local} := {binding}"));
                         }
                     }
