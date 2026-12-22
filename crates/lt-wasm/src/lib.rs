@@ -103,7 +103,7 @@ pub fn compile_graph(request: CompileRequest) -> CompileResponse {
         .and_then(|manifest| manifest.build.out.clone())
     {
         Some(out) if manifest_root == Path::new(".") => out,
-        Some(out) => manifest_root.join(out).to_string_lossy().into_owned(),
+        Some(out) => manifest_root.join(out).to_string_lossy().replace('\\', "/"),
         None => "out".to_string(),
     };
     let boundary = manifest
@@ -323,7 +323,8 @@ impl DependencyResolver for MapDependencies {
         let Some(path) = &spec.path else {
             return Err(format!("dependency `{key}` needs `path`"));
         };
-        if Path::new(path).is_absolute() {
+        let path_ref = Path::new(path);
+        if path_ref.is_absolute() || path_ref.has_root() {
             return Err(format!(
                 "dependency `{key}` uses an absolute path `{path}`; path dependencies must be relative"
             ));
