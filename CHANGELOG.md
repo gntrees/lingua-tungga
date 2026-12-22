@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.17.1 — 2026-12-22
+## Unreleased
 
 ### Dependency management v2
 
@@ -34,6 +34,8 @@
 - **Multi-version per source remains deferred (Phase 5).** Lock v2 node IDs
   reserve room for semver-incompatible majors, but one version per source is
   still enforced.
+
+## 0.17.1 — 2026-12-22
 
 ### Fixed
 
