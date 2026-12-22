@@ -403,6 +403,8 @@ pub enum IrPattern {
     },
     Variant {
         variant: String,
+        /// Owning enum type for user enum patterns; `None` for Option/Result.
+        enum_ty: Option<TypeName>,
         /// Payload patterns, positionally. A `Binding` here binds one payload.
         args: Vec<IrPattern>,
     },

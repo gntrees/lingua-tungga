@@ -1202,7 +1202,7 @@ impl<'a> Ctx<'a> {
                     let _ = &structural;
                 }
             }
-            IrPattern::Variant { variant, args } => {
+            IrPattern::Variant { variant, args, .. } => {
                 if nullable_fnptr(&ty) {
                     let (tag, payload) = self.variant_info(&ty, variant);
                     conds.push(if tag == 1 {

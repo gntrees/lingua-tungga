@@ -3673,7 +3673,7 @@ impl<'a> Emitter<'a> {
                 }
                 format!("{prefix} {{ {rendered} }}")
             }
-            IrPattern::Variant { variant, args } => match ty {
+            IrPattern::Variant { variant, args, .. } => match ty {
                 Ty::Option(_) => {
                     if variant == "Some" || variant == "some" {
                         format!("Some({})", self.pattern(&args[0], &option_inner(ty)))

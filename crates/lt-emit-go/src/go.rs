@@ -2660,7 +2660,7 @@ impl<'a> Emitter<'a> {
                 }
                 inner
             }
-            IrPattern::Variant { variant, args } => {
+            IrPattern::Variant { variant, args, .. } => {
                 // A payload is stored as `any`, so a nested variant needs the cast
                 // before `.Tag`/`.Values` can be read.
                 let scrutinee = if from_any {
