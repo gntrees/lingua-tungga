@@ -19,6 +19,11 @@
   type-only symbols with `import type`, and generated packages enable
   `verbatimModuleSyntax`, so emitted packages typecheck under strict module-syntax
   checking.
+- **Relative entry paths resolve consistently.** `lt build`, `check`, `test`,
+  `api`, and `ir` now resolve relative entry paths against the working
+  directory before computing project roots and output names, so entries in
+  subdirectories behave the same as absolute paths instead of failing with
+  `is outside the entry directory`.
 
 ## 0.17.2 — 2026-12-22
 

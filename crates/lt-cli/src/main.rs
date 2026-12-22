@@ -154,6 +154,7 @@ fn cmd_check(inputs: &[String]) -> i32 {
         eprintln!("lt: no .lt files found");
         return 2;
     }
+    let paths = resolve_entries(&paths);
 
     let root = project_root(&paths);
     let mut manager = Manager::new(&root, Mode::Locked);
@@ -168,13 +169,39 @@ fn cmd_check(inputs: &[String]) -> i32 {
 
     if out.diagnostics.is_empty() {
         for path in &paths {
-            println!("ok  {}", path.display());
+            println!("ok  {}", display_path(path));
         }
         return 0;
     }
 
     print_file_diagnostics(&out);
     1
+}
+
+/// Resolve entry paths against the current directory so relative and
+/// absolute spellings share one module path space for roots and output names.
+fn resolve_entries(entries: &[PathBuf]) -> Vec<PathBuf> {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    entries
+        .iter()
+        .map(|entry| {
+            normalize(if entry.is_absolute() {
+                entry.clone()
+            } else {
+                cwd.join(entry)
+            })
+        })
+        .collect()
+}
+
+/// Present paths under the current directory relative to it, keeping the
+/// pre-fix `check` output shape while internal resolution stays absolute.
+fn display_path(path: &Path) -> String {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    path.strip_prefix(&cwd)
+        .unwrap_or(path)
+        .display()
+        .to_string()
 }
 
 /// Root of the project that owns `entries`: the nearest ancestor with
@@ -481,11 +508,12 @@ fn prepare(
     mode: Mode,
     offline: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
-    let root = project_root(entries);
+    let entries = resolve_entries(entries);
+    let root = project_root(&entries);
     // Output names mirror the entry tree, not the manifest root: a project at
     // `/proj` with `lt.toml` and `src/app.lt` emits `src/app.ts`, not
     // `src/src/app.ts`.
-    let entry_root = common_root(entries);
+    let entry_root = common_root(&entries);
 
     let mut manager = Manager::new(&root, mode);
     manager.offline = offline;
@@ -494,7 +522,7 @@ fn prepare(
         return Err(1);
     }
     let mut loader = FsLoader;
-    let checked = check_entries_with_dependencies(entries, &mut loader, &mut manager);
+    let checked = check_entries_with_dependencies(&entries, &mut loader, &mut manager);
     if let Err(error) = manager.save() {
         eprintln!("lt: {error}");
         return Err(1);
@@ -1907,7 +1935,7 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
         .map(|module| {
             let dependency = &checked.program.dependencies[module.dependency];
             let display = if dependency.is_root {
-                module.path.display().to_string()
+                display_path(&module.path)
             } else {
                 format!("{}/{}", dependency.key, module.name)
             };
@@ -1915,10 +1943,13 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
         })
         .collect();
     for file in &checked.diagnostics {
-        let name = file.path.display().to_string();
         match sources.get(&file.path) {
             Some((display, source)) => eprintln!("{}", file.diagnostic.render(display, source)),
-            None => eprintln!("error: {}: {}", name, file.diagnostic.message),
+            None => eprintln!(
+                "error: {}: {}",
+                display_path(&file.path),
+                file.diagnostic.message
+            ),
         }
     }
 }
