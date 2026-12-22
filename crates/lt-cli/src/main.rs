@@ -177,12 +177,18 @@ fn project_root(entries: &[PathBuf]) -> PathBuf {
         .first()
         .cloned()
         .unwrap_or_else(|| PathBuf::from("."));
-    let mut directory = normalize(
-        first
-            .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_else(|| PathBuf::from(".")),
-    );
+    let parent = first
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let parent = if parent.is_absolute() {
+        parent
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(parent)
+    };
+    let mut directory = normalize(parent);
     let start = directory.clone();
     loop {
         let candidate = if directory == Path::new(".") {
@@ -708,10 +714,17 @@ fn cmd_test(args: &[String]) -> i32 {
     if target == "c" {
         let mut sources: Vec<PathBuf> = files
             .iter()
-            .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+            .filter(|(path, _)| {
+                path.extension().and_then(|ext| ext.to_str()) == Some("c")
+                    && path
+                        .components()
+                        .next()
+                        .is_none_or(|component| component.as_os_str() != "usage")
+            })
             .map(|(path, _)| out_dir.join(path))
             .collect();
         sources.sort();
+        sources.dedup();
         let binary = out_dir.join("tests");
         let build = std::process::Command::new("cc")
             .arg("-std=c11")
@@ -1599,6 +1612,11 @@ fn api_type(
                         return "lt.Variant".to_string();
                     }
                     let base = lt_emit_go::go::export_name(&name.name);
+                    let base = if name.module == module {
+                        base
+                    } else {
+                        format!("m{}.{}", name.module, base)
+                    };
                     if args.is_empty() {
                         base
                     } else {
@@ -1650,7 +1668,11 @@ fn api_type(
                     base
                 }
                 _ => {
-                    let base = name.name.clone();
+                    let base = if name.module == module {
+                        name.name.clone()
+                    } else {
+                        format!("{}::{}", api_package(program, name.module), name.name)
+                    };
                     if args.is_empty() {
                         base
                     } else {
@@ -2343,7 +2365,6 @@ fn cmd_migrate(args: &[String]) -> i32 {
     } else {
         root.join("lt.toml")
     };
-    let had_manifest = manifest_path.is_file();
     let mut manifest = if manifest_path.is_file() {
         match lt_pkg::Manifest::load(&manifest_path) {
             Ok(manifest) => manifest,
@@ -2356,6 +2377,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
         lt_pkg::Manifest::default()
     };
 
+    let dependencies_before = manifest.dependencies.clone();
     let mut writes: Vec<(PathBuf, String)> = Vec::new();
     let mut removals: Vec<PathBuf> = Vec::new();
     for path in &paths {
@@ -2373,7 +2395,8 @@ fn cmd_migrate(args: &[String]) -> i32 {
         }
     }
 
-    if writes.is_empty() && manifest.dependencies.is_empty() {
+    let dependencies_changed = manifest.dependencies != dependencies_before;
+    if writes.is_empty() && removals.is_empty() && !dependencies_changed {
         println!("nothing to migrate");
         return 0;
     }
@@ -2383,7 +2406,7 @@ fn cmd_migrate(args: &[String]) -> i32 {
     for path in &removals {
         println!("remove {}", path.display());
     }
-    if manifest.dependencies.values().next().is_some() {
+    if dependencies_changed {
         println!("{}", manifest_path.display());
     }
     if !write {
@@ -2409,13 +2432,13 @@ fn cmd_migrate(args: &[String]) -> i32 {
             return 1;
         }
     }
-    if had_manifest || !manifest.dependencies.is_empty() {
+    if dependencies_changed {
         if let Err(error) = manifest.save(&manifest_path) {
             eprintln!("lt: {error}");
             return 1;
         }
     }
-    println!("migrated {} file(s)", paths.len());
+    println!("migrated {} file(s)", writes.len());
     0
 }
 

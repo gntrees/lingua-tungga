@@ -611,7 +611,11 @@ fn renames_a_function_in_every_file_that_uses_it() {
     let lib_edits = changes[&file_uri(&lib)].as_array().unwrap();
     let main_edits = changes[&file_uri(&main)].as_array().unwrap();
     assert_eq!(lib_edits.len(), 1, "the declaration: {changes}");
-    assert_eq!(main_edits.len(), 2, "both calls: {changes}");
+    assert_eq!(
+        main_edits.len(),
+        3,
+        "import specifier and both calls: {changes}"
+    );
     assert!(lib_edits
         .iter()
         .chain(main_edits)
@@ -1378,5 +1382,327 @@ fn highlights_and_references_use_the_declaration_name() {
         declaration["range"]["end"]["character"],
         json!(declaration_character + 6),
         "{references:?}"
+    );
+}
+
+#[test]
+fn types_rename_references_highlights_and_definition() {
+    let text = "demo :: package {\n  export api Point :: struct {\n    x: I64\n  }\n\n  export make :: (x: I64) -> Point {\n    Point(x: x)\n  }\n\n  export bump :: (p: Point) -> Point {\n    Point(x: p.x)\n  }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let decl_line = lines
+        .iter()
+        .position(|line| line.contains("Point :: struct"))
+        .unwrap();
+    let decl_col = lines[decl_line].find("Point").unwrap();
+    let use_line = lines
+        .iter()
+        .position(|line| line.contains("(p: Point) -> Point"))
+        .unwrap();
+    let use_col = lines[use_line].find("Point").unwrap();
+
+    let responses = open_text("type-ops", text, |uri| {
+        let position = json!({"line": use_line, "character": use_col});
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": uri}, "position": position,
+                "context": {"includeDeclaration": true}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/documentHighlight", "params": {
+                "textDocument": {"uri": uri}, "position": position
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri}, "position": position, "newName": "Spot"
+            }}),
+        ]
+    });
+
+    let definition = response(&responses, 2);
+    assert_eq!(
+        definition["range"]["start"]["line"],
+        json!(decl_line),
+        "{definition}"
+    );
+    assert_eq!(
+        definition["range"]["start"]["character"],
+        json!(decl_col),
+        "definition must target the declaration name: {definition}"
+    );
+
+    let references = response(&responses, 3).as_array().unwrap();
+    assert_eq!(
+        references.len(),
+        6,
+        "declaration, annotations and constructors: {references:?}"
+    );
+    assert!(references.iter().any(|item| {
+        item["range"]["start"]["line"] == json!(decl_line)
+            && item["range"]["start"]["character"] == json!(decl_col)
+            && item["range"]["end"]["character"] == json!(decl_col + 5)
+    }));
+
+    let highlights = response(&responses, 4).as_array().unwrap();
+    assert_eq!(highlights.len(), 6, "{highlights:?}");
+
+    let changes = &response(&responses, 5)["changes"];
+    let edits = changes
+        .as_object()
+        .and_then(|changes| changes.values().next())
+        .and_then(Value::as_array)
+        .expect("rename edits");
+    assert_eq!(edits.len(), 6, "{changes}");
+    assert!(edits.iter().all(|edit| edit["newText"] == json!("Spot")));
+    assert!(edits.iter().any(|edit| {
+        edit["range"]["start"]["line"] == json!(decl_line)
+            && edit["range"]["start"]["character"] == json!(decl_col)
+    }));
+}
+
+#[test]
+fn imported_type_collisions_resolve_in_the_importing_scope() {
+    let dir = temp_dir("type-imports");
+    let beta = dir.join("beta.lt");
+    let alpha = dir.join("alpha.lt");
+    let app = dir.join("app.lt");
+    let beta_text = "beta :: package {\n  export api Point :: struct {\n    y: I64\n  }\n}\n";
+    let alpha_text = "alpha :: package {\n  export api Point :: struct {\n    x: I64\n  }\n}\n";
+    let app_text = "app :: package {\n  b :: import beta\n  alpha { Point } :: import\n\n  export wrap :: (p: Point) -> Point {\n    Point(x: p.x)\n  }\n\n  export keep :: (p: b.Point) -> b.Point { p }\n}\n";
+    std::fs::write(&beta, beta_text).unwrap();
+    std::fs::write(&alpha, alpha_text).unwrap();
+    std::fs::write(&app, app_text).unwrap();
+    let app_uri = file_uri(&app);
+    let alpha_uri = file_uri(&alpha);
+    let beta_uri = file_uri(&beta);
+    let app_lines: Vec<&str> = app_text.lines().collect();
+    let wrap_line = app_lines
+        .iter()
+        .position(|line| line.contains("(p: Point) -> Point"))
+        .unwrap();
+    let wrap_col = app_lines[wrap_line].find("Point").unwrap();
+    let import_line = app_lines
+        .iter()
+        .position(|line| line.contains("alpha { Point } :: import"))
+        .unwrap();
+    let import_col = app_lines[import_line].find("Point").unwrap();
+    let qualified_line = app_lines
+        .iter()
+        .position(|line| line.contains("b.Point"))
+        .unwrap();
+    let qualified_col = app_lines[qualified_line].find("Point").unwrap();
+    let decl_line = 1usize;
+    let decl_col = "  export api Point :: struct {".find("Point").unwrap();
+
+    let responses = open(
+        &app_uri,
+        app_text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": wrap_line, "character": wrap_col}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/references", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": wrap_line, "character": wrap_col},
+                "context": {"includeDeclaration": true}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": import_line, "character": import_col}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 5, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": qualified_line, "character": qualified_col}
+            }}),
+            json!({"jsonrpc": "2.0", "id": 6, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": wrap_line, "character": wrap_col},
+                "newName": "Spot"
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+
+    assert!(
+        diagnostics(&responses).is_empty(),
+        "{:?}",
+        diagnostics(&responses)
+    );
+    let definition = response(&responses, 2);
+    assert_eq!(definition["uri"], json!(alpha_uri));
+    assert_eq!(definition["range"]["start"]["line"], json!(decl_line));
+    assert_eq!(definition["range"]["start"]["character"], json!(decl_col));
+
+    let references = response(&responses, 3).as_array().unwrap();
+    assert_eq!(
+        references.len(),
+        5,
+        "alpha declaration, import specifier, and three unqualified uses: {references:?}"
+    );
+    assert!(references
+        .iter()
+        .all(|item| { item["uri"] == json!(alpha_uri) || item["uri"] == json!(app_uri) }));
+    assert!(!references.iter().any(|item| item["uri"] == json!(beta_uri)));
+
+    let from_import = response(&responses, 4);
+    assert_eq!(from_import["uri"], json!(alpha_uri));
+    assert_eq!(from_import["range"]["start"]["character"], json!(decl_col));
+
+    let qualified = response(&responses, 5);
+    assert_eq!(qualified["uri"], json!(beta_uri));
+    assert_eq!(qualified["range"]["start"]["character"], json!(decl_col));
+
+    let changes = &response(&responses, 6)["changes"];
+    let alpha_edits = changes[&alpha_uri].as_array().unwrap();
+    let app_edits = changes[&app_uri].as_array().unwrap();
+    assert_eq!(alpha_edits.len(), 1, "{changes}");
+    assert_eq!(app_edits.len(), 4, "{changes}");
+    assert!(changes.get(&beta_uri).is_none(), "{changes}");
+    assert!(app_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Spot")));
+    assert!(
+        app_edits.iter().any(|edit| {
+            edit["range"]["start"]["line"] == json!(import_line)
+                && edit["range"]["start"]["character"] == json!(import_col)
+        }),
+        "import specifier edit missing: {changes}"
+    );
+}
+
+#[test]
+fn renaming_an_imported_type_keeps_its_local_alias() {
+    let dir = temp_dir("alias-type-rename");
+    let alpha = dir.join("alpha.lt");
+    let app = dir.join("app.lt");
+    let alpha_text =
+        "alpha :: package {\n  export api Price :: struct {\n    amount: I64\n  }\n}\n";
+    let app_text = "app :: package {\n  alpha { P :: Price } :: import\n\n  export total :: (p: P) -> I64 { p.amount }\n}\n";
+    std::fs::write(&alpha, alpha_text).unwrap();
+    std::fs::write(&app, app_text).unwrap();
+    let app_uri = file_uri(&app);
+    let alpha_uri = file_uri(&alpha);
+    let alias_line = app_text
+        .lines()
+        .position(|line| line.contains("P :: Price"))
+        .unwrap();
+    let price_col = app_text
+        .lines()
+        .nth(alias_line)
+        .unwrap()
+        .find("Price")
+        .unwrap();
+    let responses = open(
+        &app_uri,
+        app_text,
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": app_uri},
+                "position": {"line": alias_line, "character": price_col},
+                "newName": "Cost"
+            }}),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        diagnostics(&responses).is_empty(),
+        "{:?}",
+        diagnostics(&responses)
+    );
+    let changes = &response(&responses, 2)["changes"];
+    let alpha_edits = changes[&alpha_uri].as_array().unwrap();
+    let app_edits = changes[&app_uri].as_array().unwrap();
+    assert_eq!(alpha_edits.len(), 1, "{changes}");
+    assert!(app_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Cost")));
+    assert_eq!(app_edits.len(), 1, "only source alias updates: {changes}");
+    assert_eq!(app_edits[0]["range"]["start"]["line"], json!(alias_line));
+    assert_eq!(
+        app_edits[0]["range"]["start"]["character"],
+        json!(price_col)
+    );
+}
+
+#[test]
+fn enum_and_handle_type_uses_are_renamable() {
+    let text = "demo :: package {\n  export api Shape :: enum {\n    Dot\n    Circle(I64)\n  }\n\n  export api Token :: handle\n\n  export origin :: () -> Shape {\n    Shape.Dot\n  }\n\n  export is_origin :: (s: Shape) -> Bool {\n    match s {\n      Shape.Dot => true\n      Shape.Circle(r) => r > 0\n    }\n  }\n\n  export pass :: (t: Token) -> Token { t }\n}\n";
+    let lines: Vec<&str> = text.lines().collect();
+    let shape_decl_line = lines
+        .iter()
+        .position(|line| line.contains("Shape :: enum"))
+        .unwrap();
+    let shape_decl_col = lines[shape_decl_line].find("Shape").unwrap();
+    let shape_use_line = lines
+        .iter()
+        .position(|line| line.contains("(s: Shape)"))
+        .unwrap();
+    let shape_use_col = lines[shape_use_line].find("Shape").unwrap();
+    let token_decl_line = lines
+        .iter()
+        .position(|line| line.contains("Token :: handle"))
+        .unwrap();
+    let token_decl_col = lines[token_decl_line].find("Token").unwrap();
+    let token_use_line = lines
+        .iter()
+        .position(|line| line.contains("(t: Token)"))
+        .unwrap();
+    let token_use_col = lines[token_use_line].find("Token").unwrap();
+
+    let responses = open_text("enum-handle-types", text, |uri| {
+        vec![
+            json!({"jsonrpc": "2.0", "id": 2, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": shape_use_line, "character": shape_use_col},
+                "newName": "Region"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "textDocument/rename", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": token_use_line, "character": token_use_col},
+                "newName": "Pass"
+            }}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "textDocument/definition", "params": {
+                "textDocument": {"uri": uri},
+                "position": {"line": token_use_line, "character": token_use_col}
+            }}),
+        ]
+    });
+
+    let shape_changes = &response(&responses, 2)["changes"];
+    let shape_edits = shape_changes
+        .as_object()
+        .and_then(|changes| changes.values().next())
+        .and_then(Value::as_array)
+        .expect("shape rename edits");
+    assert_eq!(shape_edits.len(), 6, "{shape_changes}");
+    assert!(shape_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Region")));
+    assert!(shape_edits.iter().any(|edit| {
+        edit["range"]["start"]["line"] == json!(shape_decl_line)
+            && edit["range"]["start"]["character"] == json!(shape_decl_col)
+    }));
+
+    let token_changes = &response(&responses, 3)["changes"];
+    let token_edits = token_changes
+        .as_object()
+        .and_then(|changes| changes.values().next())
+        .and_then(Value::as_array)
+        .expect("token rename edits");
+    assert_eq!(token_edits.len(), 3, "{token_changes}");
+    assert!(token_edits
+        .iter()
+        .all(|edit| edit["newText"] == json!("Pass")));
+    assert!(token_edits.iter().any(|edit| {
+        edit["range"]["start"]["line"] == json!(token_decl_line)
+            && edit["range"]["start"]["character"] == json!(token_decl_col)
+    }));
+
+    let definition = response(&responses, 4);
+    assert_eq!(definition["range"]["start"]["line"], json!(token_decl_line));
+    assert_eq!(
+        definition["range"]["start"]["character"],
+        json!(token_decl_col)
     );
 }

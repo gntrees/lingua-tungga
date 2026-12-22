@@ -1360,3 +1360,146 @@ fn fmt_rejects_an_empty_scan() {
         output
     );
 }
+
+#[test]
+fn test_c_usage_run_does_not_duplicate_sources() {
+    let dir = temp_dir("usage-run-c");
+    let entry = dir.join("app.lt");
+    std::fs::write(
+        &entry,
+        r#"app :: package {
+  api greet :: (name: Utf8) -> Utf8 {
+    `Hello, ${name}!`
+  }
+
+  export ok :: () -> Bool { true }
+
+  smoke :: test {
+    expect.eq(greet("world"), "Hello, world!")
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    let output = Command::new(bin())
+        .args(["test", "-t", "c", "--usage", "--run"])
+        .arg(&entry)
+        .arg("--out")
+        .arg(&out)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.contains("multiple definition"),
+        "duplicate C sources were compiled: {stderr}"
+    );
+}
+
+#[test]
+fn build_from_a_subdirectory_uses_the_parent_manifest() {
+    let dir = temp_dir("subdir-root");
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::create_dir_all(dir.join("util")).unwrap();
+    std::fs::write(
+        dir.join("lt.toml"),
+        "[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("util/lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("util/util.lt"),
+        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+    )
+    .unwrap();
+    let entry = dir.join("src/app.lt");
+    std::fs::write(
+        &entry,
+        "app :: package {\n  util { twice } :: import from \"util\"\n\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(dir.join("src"))
+        .args(["build", "-t", "ts", "app.lt"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let emitted = dir.join("dist/ts/src/app.ts");
+    assert!(
+        emitted.is_file(),
+        "the parent `build.out` was ignored: {}",
+        emitted.display()
+    );
+    let source = std::fs::read_to_string(emitted).unwrap();
+    assert!(source.contains("_lt_app_run"), "{source}");
+    assert!(source.contains("_deps/util"), "{source}");
+}
+
+#[test]
+fn migrate_only_rewrites_and_counts_changed_files() {
+    let dir = temp_dir("migrate-noop");
+    let src = dir.join("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::create_dir_all(dir.join("util")).unwrap();
+    std::fs::write(dir.join("util/lt.toml"), "[dependencies]\n").unwrap();
+    std::fs::write(
+        dir.join("util/util.lt"),
+        "util :: package {\n  export twice :: (x: I64) -> Result<I64, NumError> { x * 2 }\n}\n",
+    )
+    .unwrap();
+    let manifest_text = "# keep this comment\n[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"util\" }\n\n[notes]\nkeep = true\n";
+    std::fs::write(dir.join("lt.toml"), manifest_text).unwrap();
+    let app = src.join("app.lt");
+    std::fs::write(
+        &app,
+        "import util { twice }\n\napp :: package {\n  export run :: (x: I64) -> Result<I64, NumError> { twice(x) }\n}\n",
+    )
+    .unwrap();
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("migrated 1 file(s)"), "{stdout}");
+    assert!(
+        !stdout.contains("migrated 2 file(s)"),
+        "unrewritten files were counted: {stdout}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        manifest_text,
+        "the unchanged manifest must not be rewritten"
+    );
+    let migrated = std::fs::read_to_string(&app).unwrap();
+    assert!(migrated.contains("util { twice } :: import"), "{migrated}");
+
+    let output = Command::new(bin())
+        .current_dir(&dir)
+        .args(["migrate", "--write", "src"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("nothing to migrate"), "{stdout}");
+    assert!(!stdout.contains("migrated "), "{stdout}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
+        manifest_text,
+        "an already migrated project must leave lt.toml untouched"
+    );
+}

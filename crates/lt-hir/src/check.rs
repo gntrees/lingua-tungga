@@ -23,11 +23,11 @@ pub fn check_program(
     let mut types = TypeTable::default();
     let mut refs = Refs::default();
     collect_declarations(&mut program, &mut diagnostics);
-    resolve_declarations(&mut program, &mut diagnostics);
+    resolve_declarations(&mut program, &mut diagnostics, &mut refs);
     check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
     check_api_surface(&program, &mut diagnostics);
-    check_imports(&program, &mut diagnostics);
+    check_imports(&program, &mut diagnostics, &mut refs);
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
@@ -922,7 +922,11 @@ fn check_display_overrides(program: &Program, diagnostics: &mut Vec<(ModuleId, D
     }
 }
 
-fn resolve_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+fn resolve_declarations(
+    program: &mut Program,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    refs: &mut Refs,
+) {
     for module_id in 0..program.modules.len() {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
@@ -942,6 +946,7 @@ fn resolve_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     struct_info,
                     decl,
                     &mut local,
+                    refs,
                 ));
             }
             for enum_info in &module.enums {
@@ -949,14 +954,16 @@ fn resolve_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     continue;
                 };
                 enums.push(resolve_enum(
-                    program, module_id, enum_info, decl, &mut local,
+                    program, module_id, enum_info, decl, &mut local, refs,
                 ));
             }
             for fn_info in &module.functions {
                 let ast::PackageItem::Fn(decl) = &module.ast.items[fn_info.ast_index] else {
                     continue;
                 };
-                functions.push(resolve_fn(program, module_id, fn_info, decl, &mut local));
+                functions.push(resolve_fn(
+                    program, module_id, fn_info, decl, &mut local, refs,
+                ));
             }
             for binding_info in &module.bindings {
                 let ast::PackageItem::Binding(decl) = &module.ast.items[binding_info.ast_index]
@@ -965,7 +972,8 @@ fn resolve_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                 };
                 let mut info = binding_info.clone();
                 if let Some(ty) = &decl.ty {
-                    info.ty = resolve_type(program, module_id, &[], ty, false, false, &mut local);
+                    info.ty =
+                        resolve_type(program, module_id, &[], ty, false, false, &mut local, refs);
                 }
                 bindings.push(info);
             }
@@ -1152,6 +1160,7 @@ fn resolve_struct(
     info: &StructInfo,
     decl: &ast::StructDecl,
     diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
 ) -> StructInfo {
     let source = &program.modules[module_id].source;
     check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
@@ -1176,6 +1185,7 @@ fn resolve_struct(
             info.is_api,
             false,
             diagnostics,
+            refs,
         );
         fields.push(FieldInfo {
             name: field.name.clone(),
@@ -1288,6 +1298,7 @@ fn resolve_enum(
     info: &EnumInfo,
     decl: &ast::EnumDecl,
     diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
 ) -> EnumInfo {
     let source = &program.modules[module_id].source;
     check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
@@ -1326,6 +1337,7 @@ fn resolve_enum(
                     info.is_api,
                     false,
                     diagnostics,
+                    refs,
                 )
             })
             .collect();
@@ -1353,6 +1365,7 @@ fn resolve_fn(
     info: &FnInfo,
     decl: &ast::FnDecl,
     diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
 ) -> FnInfo {
     let source = &program.modules[module_id].source;
     check_reserved_generics(diagnostics, source, decl.span, &decl.generics);
@@ -1383,6 +1396,7 @@ fn resolve_fn(
                     info.is_api,
                     false,
                     diagnostics,
+                    refs,
                 ),
                 param.span,
             )
@@ -1398,6 +1412,7 @@ fn resolve_fn(
             info.is_api,
             false,
             diagnostics,
+            refs,
         ),
         None => Ty::Unit,
     };
@@ -1436,6 +1451,7 @@ fn resolve_fn(
 }
 
 /// Resolve a syntactic type annotation against the module's scope.
+#[allow(clippy::too_many_arguments)]
 fn resolve_type(
     program: &Program,
     module_id: ModuleId,
@@ -1444,6 +1460,7 @@ fn resolve_type(
     in_api: bool,
     check_keys: bool,
     diagnostics: &mut Vec<Diagnostic>,
+    refs: &mut Refs,
 ) -> Ty {
     let source = &program.modules[module_id].source;
 
@@ -1470,6 +1487,7 @@ fn resolve_type(
                     in_api,
                     check_keys,
                     diagnostics,
+                    refs,
                 )
             })
             .collect();
@@ -1482,6 +1500,7 @@ fn resolve_type(
                 in_api,
                 check_keys,
                 diagnostics,
+                refs,
             ),
             None => Ty::Unit,
         };
@@ -1535,6 +1554,7 @@ fn resolve_type(
                 in_api,
                 check_keys,
                 diagnostics,
+                refs,
             )
         })
         .collect();
@@ -1655,6 +1675,16 @@ fn resolve_type(
     } else {
         match lookup_type(program, module_id, qualifier, &name) {
             Some((type_name, arity)) => {
+                if let Some(token) = type_name_token(source, ty, &name) {
+                    let declaration = program
+                        .struct_of(&type_name)
+                        .map(|decl| decl.span)
+                        .or_else(|| program.enum_of(&type_name).map(|decl| decl.span))
+                        .or_else(|| program.handle_of(&type_name).map(|decl| decl.span));
+                    if let Some(decl_span) = declaration {
+                        refs.insert(module_id, token, (type_name.module, decl_span));
+                    }
+                }
                 if program.handle_of(&type_name).is_some() {
                     if !args.is_empty() {
                         diag(
@@ -1709,6 +1739,63 @@ fn resolve_type(
     } else {
         base
     }
+}
+
+/// Span of one segment of a dotted path at the start of `span`.
+fn path_segment_token(source: &str, span: Span, path: &[String], index: usize) -> Option<Span> {
+    let text = source.get(span.start..span.end)?;
+    let mut cursor = 0;
+    for (at, segment) in path.iter().enumerate() {
+        let mut from = cursor;
+        let mut found = None;
+        while let Some(offset) = text[from..].find(segment) {
+            let start = from + offset;
+            let end = start + segment.len();
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+            if boundary(before) && boundary(after) {
+                found = Some((start, end));
+                break;
+            }
+            from = end;
+        }
+        let (start, end) = found?;
+        if at == index {
+            return Some(Span::new(span.start + start, span.start + end));
+        }
+        cursor = end;
+    }
+    None
+}
+
+/// Span of the final segment of a type path (`pkg.Point` -> `Point`).
+fn type_name_token(source: &str, ty: &ast::Type, name: &str) -> Option<Span> {
+    let text = source.get(ty.span.start..ty.span.end)?;
+    let mut cursor = 0;
+    for (index, segment) in ty.path.iter().enumerate() {
+        let mut from = cursor;
+        let mut found = None;
+        while let Some(offset) = text[from..].find(segment) {
+            let start = from + offset;
+            let end = start + segment.len();
+            let before = text[..start].chars().next_back();
+            let after = text[end..].chars().next();
+            let boundary = |c: Option<char>| c.is_none_or(|ch| !ch.is_alphanumeric() && ch != '_');
+            if boundary(before) && boundary(after) {
+                found = Some((start, end));
+                break;
+            }
+            from = end;
+        }
+        let (start, end) = found?;
+        if index + 1 == ty.path.len() {
+            return (segment == name)
+                .then(|| Span::new(ty.span.start + start, ty.span.start + end));
+        }
+        cursor = end;
+    }
+    None
 }
 
 fn pair_ty(prelude: ModuleId, first: Ty, second: Ty) -> Ty {
@@ -2005,7 +2092,11 @@ fn lookup_type(
 /// Every destructured import must name a declaration that exists **and** is
 /// exported. Reported once per import item so the message is precise instead of
 /// surfacing later as "unknown type".
-fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+fn check_imports(
+    program: &Program,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    refs: &mut Refs,
+) {
     for module_id in 0..program.modules.len() {
         let module = &program.modules[module_id];
 
@@ -2123,6 +2214,32 @@ fn check_imports(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)
                         || find_public_binding(program, import.module, &item.name).is_some());
 
                 if is_type || is_value {
+                    let declaration = find_public_struct(program, import.module, &item.name)
+                        .map(|(module, decl)| (module, decl.span))
+                        .or_else(|| {
+                            find_public_enum(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_handle(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_fn(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_binding(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        });
+                    if let Some((decl_module, declaration_span)) = declaration {
+                        let name_span = if item.alias.is_some() {
+                            Span::new(item.span.end - item.name.len(), item.span.end)
+                        } else {
+                            item.span
+                        };
+                        refs.insert(module_id, name_span, (decl_module, declaration_span));
+                    }
                     // Only explicit aliases are validated against the bound
                     // declaration kind; source names keep their own package's
                     // naming style (e.g. `MAX_AMOUNT`).
@@ -3604,6 +3721,7 @@ impl<'a> Checker<'a> {
                                 false,
                                 true,
                                 &mut self.diags,
+                                &mut self.refs,
                             );
                             let value_ty = self.check_expr(value, Some(&declared));
                             self.expect(value.span(), &declared, &value_ty, " in this binding");
@@ -3889,6 +4007,18 @@ impl<'a> Checker<'a> {
             from = end;
         }
         None
+    }
+
+    fn record_type_token(
+        &mut self,
+        span: Span,
+        name: &str,
+        type_name: &TypeName,
+        declaration: Span,
+    ) {
+        let token = self.name_token(span, name);
+        self.refs
+            .insert(self.module, token, (type_name.module, declaration));
     }
 
     /// Span of `name` as written in `span`: the last path segment before any
@@ -5236,6 +5366,15 @@ impl<'a> Checker<'a> {
                 return;
             }
         };
+        if matches {
+            if let Some(decl) = self.program.struct_of(type_name) {
+                let index = path.len().saturating_sub(1);
+                if let Some(token) = path_segment_token(self.source, span, path, index) {
+                    self.refs
+                        .insert(self.module, token, (type_name.module, decl.span));
+                }
+            }
+        }
         if !matches {
             let written = path.join(".");
             self.diag(
@@ -5276,6 +5415,15 @@ impl<'a> Checker<'a> {
             } else {
                 path[0] == type_name.name
             };
+        if matches {
+            if let Some(decl) = self.program.enum_of(&type_name) {
+                let index = if path.len() == 3 { 1 } else { 0 };
+                if let Some(token) = path_segment_token(self.source, span, path, index) {
+                    self.refs
+                        .insert(self.module, token, (type_name.module, decl.span));
+                }
+            }
+        }
         if !matches {
             let written = path[..path.len() - 1].join(".");
             self.diag(
@@ -5320,6 +5468,7 @@ impl<'a> Checker<'a> {
                             );
                             return Ty::Error;
                         };
+                        self.record_type_token(*enum_span, enum_name, &type_name, decl.span);
                         return self.enum_value(&decl, type_name, name, span);
                     }
                 }
@@ -5332,7 +5481,9 @@ impl<'a> Checker<'a> {
         } = base
         {
             if let Some((decl, type_name)) = self.enum_ref(owner) {
+                let target = (type_name.module, decl.span);
                 let decl = decl.clone();
+                self.refs.insert(self.module, *owner_span, target);
                 return self.enum_value(&decl, type_name, name, span);
             }
             // A local binding wins over a package qualifier of the same name.
@@ -5490,7 +5641,9 @@ impl<'a> Checker<'a> {
                 span: name_span,
             } => {
                 if let Some((decl, type_name)) = self.struct_ref(name) {
+                    let target = (type_name.module, decl.span);
                     let decl = decl.clone();
+                    self.refs.insert(self.module, *name_span, target);
                     return self.construct_struct(&decl, type_name, args, span, expected);
                 }
                 if let Some(decl) = self.handle_ref(name) {
@@ -5611,6 +5764,9 @@ impl<'a> Checker<'a> {
                                     );
                                     return Ty::Error;
                                 };
+                                self.record_type_token(
+                                    *enum_span, enum_name, &type_name, decl.span,
+                                );
                                 return self.construct_variant(
                                     &decl, type_name, name, args, span, expected,
                                 );
@@ -5631,7 +5787,9 @@ impl<'a> Checker<'a> {
                         }
                     }
                     if let Some((decl, type_name)) = self.enum_ref(owner) {
+                        let target = (type_name.module, decl.span);
                         let decl = decl.clone();
+                        self.refs.insert(self.module, *owner_span, target);
                         return self
                             .construct_variant(&decl, type_name, name, args, span, expected);
                     }
@@ -6342,6 +6500,11 @@ impl<'a> Checker<'a> {
                 module: owner,
                 name: decl.name.clone(),
             };
+            self.refs.insert(
+                self.module,
+                self.name_token(span, name),
+                (type_name.module, decl.span),
+            );
             return self.construct_struct(&decl, type_name, args, span, expected);
         }
         if self.program.find_struct(module, name).is_some() {
@@ -8532,6 +8695,7 @@ impl<'a> Checker<'a> {
                     false,
                     true,
                     &mut self.diags,
+                    &mut self.refs,
                 ),
                 (None, Some((expected_params, _))) => {
                     expected_params.get(index).cloned().unwrap_or(Ty::Error)

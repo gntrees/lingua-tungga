@@ -24,7 +24,7 @@ pub enum Mode {
     Update,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DepSpec {
     #[serde(default)]
     pub git: Option<String>,
@@ -1089,12 +1089,18 @@ impl Manager {
 
 impl DependencyResolver for Manager {
     fn project_root(&mut self, entry: &Path) -> Result<PathBuf, String> {
-        let mut directory = normalize(
-            entry
-                .parent()
-                .map(Path::to_path_buf)
-                .unwrap_or_else(|| PathBuf::from(".")),
-        );
+        let parent = entry
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let parent = if parent.is_absolute() {
+            parent
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(parent)
+        };
+        let mut directory = normalize(parent);
         let start = directory.clone();
         loop {
             let candidate = if directory == Path::new(".") {

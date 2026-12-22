@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **CLI and LSP audit fixes.** LSP now records type-name uses for rename,
+  references, highlights and definition with import-aware fallbacks and
+  declaration-name targets; Go and Rust API manifests qualify cross-package
+  nominal types; `lt test -t c --usage --run` deduplicates native sources and
+  skips usage examples; relative entries resolve the enclosing project manifest;
+  and `lt migrate` leaves unchanged manifests untouched and counts only rewritten
+  files.
 - **TypeScript emitter and runtime audit fixes.** Legacy `Str` receivers route to
   code-point runtime helpers, match bindings honor collision-renamed declarations,
   private handles stay module-local, erased enum equality/ordering compares variant
