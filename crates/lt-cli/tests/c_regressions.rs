@@ -280,11 +280,11 @@ audit_c_special :: package {
     value: T
   }
 
-  to_string :: (w: Wrap<I64>) -> Utf8 {
-    "int-wrap"
+  to_string<T> :: (w: Wrap<T>) -> Utf8 {
+    "wrap"
   }
 
-  export wrap_specialized :: () -> Utf8 {
+  export wrap_generic :: () -> Utf8 {
     `${Wrap(value: 7)}`
   }
 
@@ -292,9 +292,9 @@ audit_c_special :: package {
     `${Wrap(value: "s")}`
   }
 
-  specialized_override_matches_receiver_args :: test {
-    expect.eq(wrap_specialized(), "int-wrap")
-    expect.eq(wrap_plain(), "Wrap(value: s)")
+  generic_override_display :: test {
+    expect.eq(wrap_generic(), "wrap")
+    expect.eq(wrap_plain(), "wrap")
   }
 }
 "#,
@@ -319,7 +319,7 @@ audit_c_special :: package {
         "{generated}"
     );
     assert!(
-        generated.contains("lt_utf8 LtDisp_n_audit_c_special_Wrap_i64("),
+        generated.contains("LtDisp_n_audit_c_special_Wrap_i64("),
         "{generated}"
     );
     let sources: Vec<PathBuf> = std::fs::read_dir(out.join("c"))

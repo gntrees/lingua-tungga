@@ -918,6 +918,38 @@ fn check_display_overrides(program: &Program, diagnostics: &mut Vec<(ModuleId, D
                 }
                 continue;
             }
+            let mut seen = HashSet::new();
+            let mut universal =
+                args.len() == generics.len() && function.generics.len() == args.len();
+            if universal {
+                for arg in args {
+                    match arg {
+                        Ty::Generic(generic)
+                            if function.generics.contains(generic)
+                                && seen.insert(generic.clone()) => {}
+                        _ => {
+                            universal = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if universal {
+                continue;
+            }
+            let loc = line_col_at(source, span.start);
+            diagnostics.push((
+                module.id,
+                Diagnostic::error(
+                    format!(
+                        "`to_string` override for generic type `{}` must be generic over all of its type parameters",
+                        owner.name
+                    ),
+                    *span,
+                    loc.line,
+                    loc.col,
+                ),
+            ));
         }
     }
 }

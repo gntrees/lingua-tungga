@@ -96,7 +96,7 @@ keywords :: package {
 }
 
 #[test]
-fn specialized_generic_display_override_dispatches_at_the_concrete_type() {
+fn specialized_generic_display_override_is_rejected() {
     let src = r#"
 p :: package {
   E<T> :: enum {
@@ -105,17 +105,12 @@ p :: package {
   }
 
   export to_string :: (e: E<I64>) -> Utf8 { "one" }
-
-  export label :: (e: E<I64>) -> Utf8 { `${e}` }
-  export generic<T> :: (e: E<T>) -> Utf8 { `${e}` }
 }
 "#;
-    let files = emit(&[("p.lt", src)], "p.lt");
-    let generated = find(&files, "src/lib.rs");
-    assert!(
-        generated.contains("to_string((e.clone()).clone()).0"),
-        "{generated}"
-    );
+    let mut loader = MapLoader::new();
+    loader.add("p.lt", src);
+    let checked = check_entries(&[PathBuf::from("p.lt")], &mut loader);
+    assert!(!checked.is_ok(), "specialized override must be rejected");
 }
 
 #[test]
@@ -165,4 +160,22 @@ p :: package {
         text.contains("non-generic type `Point` must not declare type parameters"),
         "{text}"
     );
+}
+
+#[test]
+fn recursive_generic_enum_with_changing_args_terminates_emission() {
+    let src = r#"
+p :: package {
+  K<T> :: enum {
+    Marker(List<U8>)
+    Raw(T)
+    Next(K<List<T>>)
+  }
+
+  export show_k :: (k: K<I64>) -> Utf8 { `${k}` }
+}
+"#;
+    let files = emit(&[("p.lt", src)], "p.lt");
+    let generated = find(&files, "src/lib.rs");
+    assert!(generated.contains("pub enum K<T>"), "{generated}");
 }

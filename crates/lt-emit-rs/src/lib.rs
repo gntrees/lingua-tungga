@@ -411,8 +411,8 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn bound_seen_enter(&mut self, kind: u8, name: &TypeName, args: &[Ty]) -> bool {
-        let key = (name.module, name.name.clone(), args.to_vec(), kind);
+    fn bound_seen_enter(&mut self, kind: u8, name: &TypeName, _args: &[Ty]) -> bool {
+        let key = (name.module, name.name.clone(), Vec::new(), kind);
         if self.bound_seen.contains(&key) {
             return false;
         }
@@ -558,7 +558,7 @@ impl<'a> Emitter<'a> {
         self.require_disp_ty_seen(ty, &mut Vec::new())
     }
 
-    fn require_disp_ty_seen(&mut self, ty: &Ty, seen: &mut Vec<(ModuleId, String, Vec<Ty>)>) {
+    fn require_disp_ty_seen(&mut self, ty: &Ty, seen: &mut Vec<(ModuleId, String)>) {
         match ty {
             Ty::Generic(name) => self.add_generic_bound(name, "crate::lt::LtDisp"),
             Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
@@ -581,11 +581,11 @@ impl<'a> Emitter<'a> {
                 for arg in args {
                     self.require_disp_ty_seen(arg, seen);
                 }
-                let key = (name.module, name.name.clone(), args.clone());
+                let key = (name.module, name.name.clone());
                 if seen.contains(&key) {
                     return;
                 }
-                seen.push(key.clone());
+                seen.push(key);
                 let Some(module) = self.program.modules.iter().find(|m| m.id == name.module) else {
                     seen.pop();
                     return;
@@ -744,7 +744,11 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::PartialOrd"),
             Ty::Set(inner) => self.require_ord_ty(inner),
-            Ty::List(inner) | Ty::Option(inner) | Ty::Dict(inner) | Ty::Array(inner, _) => {
+            Ty::Dict(inner) => {
+                self.require_ord_ty(inner);
+                self.require_clone_ty(inner);
+            }
+            Ty::List(inner) | Ty::Option(inner) | Ty::Array(inner, _) => {
                 self.require_partial_ord_ty(inner)
             }
             Ty::Result(key, value) => {
@@ -778,11 +782,13 @@ impl<'a> Emitter<'a> {
     fn require_ord_ty(&mut self, ty: &Ty) {
         match ty {
             Ty::Generic(name) => self.add_generic_bound(name, "std::cmp::Ord"),
-            Ty::List(inner)
-            | Ty::Set(inner)
-            | Ty::Option(inner)
-            | Ty::Dict(inner)
-            | Ty::Array(inner, _) => self.require_ord_ty(inner),
+            Ty::Dict(inner) => {
+                self.require_ord_ty(inner);
+                self.require_clone_ty(inner);
+            }
+            Ty::List(inner) | Ty::Set(inner) | Ty::Option(inner) | Ty::Array(inner, _) => {
+                self.require_ord_ty(inner)
+            }
             Ty::Result(key, value) => {
                 self.require_ord_ty(key);
                 self.require_ord_ty(value);
@@ -2033,8 +2039,16 @@ impl<'a> Emitter<'a> {
             } else {
                 "crate::lt::LtValidate"
             };
-            for generic in &function.generics {
-                self.add_generic_bound(generic, bound);
+            for param in &function.params {
+                if matches!(param.ty, Ty::Error | Ty::Var(_)) {
+                    continue;
+                }
+                if function.boundary != lt_hir::BoundaryMode::Convert
+                    && !self.ty_needs_validation(&param.ty, &mut HashSet::new())
+                {
+                    continue;
+                }
+                self.require_ty_bound(&param.ty, bound);
             }
         }
         let name = ident(&function.name);
@@ -2751,39 +2765,7 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    fn specialized_display_override(&self, ty: &Ty) -> Option<ModuleId> {
-        let Ty::Named(name, args) = ty else {
-            return None;
-        };
-        let module = self
-            .program
-            .modules
-            .iter()
-            .find(|module| module.id == name.module)?;
-        module
-            .functions
-            .iter()
-            .any(|function| {
-                if function.name != "to_string"
-                    || !function.is_receiver
-                    || function.params.len() != 1
-                    || !function.generics.is_empty()
-                {
-                    return false;
-                }
-                matches!(
-                    &function.params[0].ty,
-                    Ty::Named(owner, param_args) if owner == name && param_args == args
-                )
-            })
-            .then_some(module.id)
-    }
-
     fn display_code(&mut self, ty: &Ty, code: &str) -> String {
-        if let Some(module) = self.specialized_display_override(ty) {
-            let target = self.fn_target(module, "to_string");
-            return format!("{target}(({code}).clone()).0");
-        }
         self.require_ty_bound(ty, "crate::lt::LtDisp");
         match ty {
             Ty::Bytes

@@ -1,0 +1,76 @@
+recursive_generic_enum :: package {
+  K<T> :: enum {
+    Marker(List<U8>)
+    Raw(T)
+    Next(List<K<T>>)
+  }
+
+  export show_k :: (k: K<I64>) -> Utf8 {
+    `${k}`
+  }
+
+  recursive_generic_enum_check :: test {
+    expect.eq(
+      show_k(K.Next([K.Raw(7)])),
+      "K.Next(List(K.Raw(7)))",
+    )
+  }
+}
+
+generic_dict_bounds :: package {
+  DictHolder<T> :: struct {
+    d: Dict<T>
+  }
+
+  export show_dict<T> :: (d: Dict<T>) -> Utf8 {
+    `${d}`
+  }
+
+  export compare_dict<T> :: (a: Dict<T>, b: Dict<T>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  export sort_dicts<T> :: (xs: List<Dict<T>>) -> List<Dict<T>> {
+    xs.sort()
+  }
+
+  export compare_holder<T> :: (a: DictHolder<T>, b: DictHolder<T>) -> Ordering {
+    ord.cmp(a, b)
+  }
+
+  generic_dict_bounds_check :: test {
+    a: Dict<I64> :: ["a": 1]
+    b: Dict<I64> :: ["b": 2]
+    expect.eq(show_dict(a), "Dict(a: 1)")
+    expect.eq(compare_dict(a, b), Ordering.Less)
+    expect.eq(sort_dicts([b, a]), [a, b])
+    expect.eq(compare_holder(DictHolder(d: a), DictHolder(d: b)), Ordering.Less)
+  }
+}
+
+generic_api_bounds :: package {
+  export api(convert) conv_map<T> :: (m: Map<T, I64>) -> U64 {
+    m.len()
+  }
+
+  export api(convert) conv_set<T> :: (s: Set<T>) -> U64 {
+    s.len()
+  }
+
+  export api(trap) validate_map<T> :: (m: Map<T, I64>) -> U64 {
+    m.len()
+  }
+
+  export api(trap) validate_set<T> :: (s: Set<T>) -> U64 {
+    s.len()
+  }
+
+  generic_api_bounds_check :: test {
+    m: Map<Utf8, I64> :: map.empty().insert("a", 1)
+    s: Set<Utf8> :: set.empty().insert("a")
+    expect.eq(conv_map(m), 1)
+    expect.eq(conv_set(s), 1)
+    expect.eq(validate_map(m), 1)
+    expect.eq(validate_set(s), 1)
+  }
+}
