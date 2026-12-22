@@ -50,15 +50,9 @@ class _lt_user_User:
 
 def _lt_user_label(u: _lt_user_User) -> str:
     match_value = u.role
-    matched = False
-    if not matched and match_value.tag == "Admin":
+    if match_value.tag == "Admin":
         return "admin"
-        matched = True
-    if not matched and match_value.tag == "Member":
+    else:
         level: int = match_value.values[0]
         return "member-" + str(level)
-        matched = True
-    if not matched:
-        raise AssertionError("unreachable")
-    raise AssertionError("unreachable")
 
