@@ -1709,3 +1709,36 @@ fn deeply_nested_parentheses_report_a_diagnostic_instead_of_overflowing() {
         "expected a depth diagnostic"
     );
 }
+
+#[test]
+fn export_api_boundary_diagnostic_points_at_api_modifier() {
+    let src = "h :: package {\n  export api(convert) Store :: handle\n}\n";
+    let out = parse(src);
+    let diagnostic = out
+        .diagnostics
+        .iter()
+        .find(|d| d.message.contains("applies only to procedures"))
+        .unwrap_or_else(|| panic!("expected boundary diagnostic, got {:#?}", out.diagnostics));
+    assert_eq!((diagnostic.line, diagnostic.col), (2, 10), "{diagnostic:?}");
+    assert_eq!(diagnostic.span.text(src), "api(convert)");
+}
+
+#[test]
+fn deeply_nested_control_flow_reports_a_diagnostic_instead_of_overflowing() {
+    let mut src = String::from("a :: package {\n  f :: () {\n");
+    for _ in 0..10_000 {
+        src.push_str("while true {\n");
+    }
+    src.push_str("break\n");
+    for _ in 0..10_000 {
+        src.push('}');
+    }
+    src.push_str("\n  }\n}\n");
+    let out = parse(&src);
+    assert!(
+        out.diagnostics
+            .iter()
+            .any(|d| d.message.contains("nested too deeply")),
+        "expected a depth diagnostic"
+    );
+}

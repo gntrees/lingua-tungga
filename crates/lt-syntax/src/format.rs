@@ -360,7 +360,14 @@ impl<'a> Collector<'a> {
             }
             Expr::Jsx(element) => self.jsx(element),
             Expr::Lambda { params, body, span } => {
-                let children: Vec<usize> = params.iter().map(|param| param.span.start).collect();
+                let mut children: Vec<usize> =
+                    params.iter().map(|param| param.span.start).collect();
+                let body_start = match body {
+                    LambdaBody::Expr(inner) => inner.span().start,
+                    LambdaBody::Block(block) => block.span.start,
+                };
+                children.push(body_start);
+                children.sort_unstable();
                 self.containers.push(Container {
                     start: span.start,
                     end: span.end,
@@ -370,7 +377,7 @@ impl<'a> Collector<'a> {
                     self.containers.push(Container {
                         start: open,
                         end: close,
-                        children,
+                        children: params.iter().map(|param| param.span.start).collect(),
                     });
                     self.param_close.insert(span.start, close);
                 }
@@ -1076,9 +1083,23 @@ impl Formatter<'_> {
             ),
             Expr::Jsx(element) => self.jsx_text(element, indent),
             Expr::Lambda { params, body, span } => {
+                let body_start = match body {
+                    LambdaBody::Expr(inner) => inner.span().start,
+                    LambdaBody::Block(block) => block.span.start,
+                };
+                let has_body_comments = self.has_comments(body_start);
                 let body_text = match body {
                     LambdaBody::Expr(body) => self.expr_with_min(body, indent, 1),
                     LambdaBody::Block(body) => self.block(body, indent),
+                };
+                let body_block = if has_body_comments {
+                    let mut out = String::from("\n");
+                    self.comments(&mut out, body_start, indent + 1);
+                    out.push_str(&pad(indent + 1));
+                    out.push_str(&body_text);
+                    out
+                } else {
+                    format!(" {body_text}")
                 };
                 let rendered: Vec<String> = params
                     .iter()
@@ -1104,10 +1125,10 @@ impl Formatter<'_> {
                         self.trailing(&mut out, end, indent + 1);
                     }
                     out.push_str(&pad(indent));
-                    out.push_str(&format!(") => {body_text}"));
+                    out.push_str(&format!(") =>{body_block}"));
                     out
                 } else {
-                    format!("({}) => {body_text}", rendered.join(", "))
+                    format!("({}) =>{body_block}", rendered.join(", "))
                 }
             }
             Expr::If {

@@ -863,3 +863,19 @@ fn comment_inside_a_list_argument_is_not_deleted() {
     assert!(open < item && item < one && one < close, "{once}");
     assert_eq!(once, fmt_comments(&once));
 }
+
+#[test]
+fn comments_after_lambda_arrow_stay_before_the_body() {
+    let src = "\
+a :: package {
+  f :: () -> (I64) -> I64 {
+    (x: I64) =>
+      // why
+      x
+  }
+}
+";
+    let once = fmt_comments(src);
+    assert!(once.contains("=>\n      // why\n      x"), "{once}");
+    assert_eq!(once, fmt_comments(&once));
+}

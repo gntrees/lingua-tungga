@@ -714,6 +714,7 @@ impl<'a> Parser<'a> {
         let start = self.peek().span.start;
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
+        let api_start = self.peek().span.start;
         let is_api = self.eat(&TokenKind::Api).is_some();
         let mut boundary = None;
         let mut boundary_span = None;
@@ -745,7 +746,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(TokenKind::RParen, "to close api boundary mode")?;
             if boundary.is_some() {
-                boundary_span = Some(Span::new(start, self.last_end));
+                boundary_span = Some(Span::new(api_start, self.last_end));
             }
         } else if !is_api && self.at(&TokenKind::LParen) {
             // Diagnose `Name(convert) :: ...` only when it is not a procedure
@@ -1493,6 +1494,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_for(&mut self) -> Option<Stmt> {
+        if !self.enter_depth("loop statement") {
+            return None;
+        }
+        let result = self.parse_for_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_for_inner(&mut self) -> Option<Stmt> {
         let start = self.bump().span.start;
         let (var, _) = self.expect_soft_name("after `for`")?;
         self.expect(TokenKind::In, "in a `for` loop")?;
@@ -1507,6 +1517,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_while(&mut self) -> Option<Stmt> {
+        if !self.enter_depth("loop statement") {
+            return None;
+        }
+        let result = self.parse_while_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_while_inner(&mut self) -> Option<Stmt> {
         let start = self.bump().span.start;
         let cond = self.parse_expr()?;
         let body = self.parse_block()?;
@@ -1933,6 +1952,15 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_if(&mut self) -> Option<Expr> {
+        if !self.enter_depth("if expression") {
+            return None;
+        }
+        let result = self.parse_if_inner();
+        self.leave_depth();
+        result
+    }
+
+    fn parse_if_inner(&mut self) -> Option<Expr> {
         let start = self.expect(TokenKind::If, "to start `if`")?;
         let cond = self.parse_expr()?;
         let then_block = self.parse_block()?;
