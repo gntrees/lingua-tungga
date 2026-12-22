@@ -128,9 +128,12 @@ fn emits_a_go_package() {
         "{module}"
     );
     assert!(
-        module.contains("if !matched") && module.contains(".Tag == \"Admin\" {"),
+        module.contains("if matchValue.Tag == \"Admin\" {")
+            && module.contains("} else if matchValue.Tag == \"Member\" {")
+            && module.contains("} else {"),
         "{module}"
     );
+    assert!(!module.contains("matched"), "{module}");
 }
 
 #[test]
@@ -204,6 +207,51 @@ run :: () -> Result<I64, Utf8> {
     let main = find(&files, "gen/main/main.go");
     assert!(main.contains("if tryValue.Tag == \"none\" {"), "{main}");
     assert!(main.contains(".Tag == \"err\" {"), "{main}");
+}
+
+#[test]
+fn unguarded_simple_match_emits_an_if_else_chain() {
+    let src = r#"
+main :: package {
+
+pick :: (value: Option<I64>) -> I64 {
+  match value {
+    Some(n) => n
+    None => 0
+  }
+}
+
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt", false);
+    let main = find(&files, "gen/main/main.go");
+    assert!(main.contains("if matchValue.Tag == \"some\" {"), "{main}");
+    assert!(main.contains("} else {"), "{main}");
+    assert!(main.contains("n := matchValue.Values[0].(int64)"), "{main}");
+    assert!(main.contains("return n"), "{main}");
+    assert!(!main.contains("matched"), "{main}");
+    assert!(!main.contains("unreachable"), "{main}");
+}
+
+#[test]
+fn a_guarded_simple_match_keeps_the_matched_flag() {
+    let src = r#"
+main :: package {
+
+clamp :: (value: Option<I64>) -> I64 {
+  match value {
+    Some(n) if n > 0 => n
+    Some(_) => 0
+    None => -1
+  }
+}
+
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt", false);
+    let main = find(&files, "gen/main/main.go");
+    assert!(main.contains("matched := false"), "{main}");
+    assert!(main.contains("if !matched"), "{main}");
 }
 
 #[test]
@@ -343,10 +391,10 @@ export Color :: enum {
   Green
 }
 
-export pick :: (c: Color) -> I64 {
+export pick :: (c: Color) -> Color {
   match c {
-    Red => 1
-    other => 2
+    Red => c
+    other => other
   }
 }
 
