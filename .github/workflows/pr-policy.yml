@@ -4,6 +4,10 @@ name: pr-policy
 #   - changes under crates/ or runtimes/ carry a sol-loop marker in the PR body
 #     (or the no-sol-loop label)
 #   - changes under crates/ or runtimes/ touch CHANGELOG.md (or the no-changelog label)
+#
+# `continue-on-error` keeps the workflow run green on policy violations so GitHub
+# does not email the actor, while the `pr policy` job check run still fails and
+# remains the required branch-protection gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, labeled, unlabeled]
@@ -16,6 +20,7 @@ permissions:
 jobs:
   policy:
     name: pr policy
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/github-script@v7

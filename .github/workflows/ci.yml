@@ -9,6 +9,10 @@ name: ci
 # There is deliberately no `paths-ignore`: a documentation-only PR still runs
 # the jobs, because `main` requires checks to merge. With a path filter, a docs
 # PR triggers nothing and the required checks stay "Expected" forever.
+#
+# Every job is `continue-on-error: true` so a failing job does not fail the
+# workflow run (and email the actor); the job's own check run still reports
+# failure and the required branch-protection checks still block merge.
 on:
   push:
     branches: [main]
@@ -26,6 +30,7 @@ jobs:
   # independent `cargo run` compilations.
   build-lt:
     name: build lt
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -42,6 +47,7 @@ jobs:
 
   rust:
     name: rust (ubuntu)
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -68,6 +74,7 @@ jobs:
     name: rust (windows-latest)
     # Windows runs on every PR: path and line-ending bugs pass Linux and only
     # surface on main otherwise.
+    continue-on-error: true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,6 +95,7 @@ jobs:
   rust-macos:
     name: rust (macos-latest)
     if: github.event_name == 'push'
+    continue-on-error: true
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -113,6 +121,7 @@ jobs:
   conformance-ts:
     name: conformance (ts)
     needs: build-lt
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -144,6 +153,7 @@ jobs:
 
   spike-rust-abi:
     name: spike (rust abi)
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,6 +163,7 @@ jobs:
   conformance-rs:
     name: conformance (rs) + consumer
     needs: build-lt
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -173,6 +184,7 @@ jobs:
   conformance-c:
     name: conformance (c) + consumer
     needs: build-lt
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -195,6 +207,7 @@ jobs:
     # Python and Go also run on main; PRs get TypeScript and C above.
     if: github.event_name == 'push'
     needs: build-lt
+    continue-on-error: true
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -230,6 +243,7 @@ jobs:
 
   workflows:
     name: actionlint
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

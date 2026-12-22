@@ -24,6 +24,9 @@ env:
 jobs:
   build:
     name: docs
+    # Keep the workflow run green on build failures so GitHub does not email
+    # the actor; the `docs` job check run still fails and remains required.
+    continue-on-error: true
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +87,7 @@ jobs:
     name: deploy
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: build
+    continue-on-error: true
     runs-on: ubuntu-latest
     permissions:
       contents: read
