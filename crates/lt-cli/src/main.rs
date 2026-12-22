@@ -1786,6 +1786,7 @@ fn cmd_api(args: &[String]) -> i32 {
     };
 
     let mut packages = Vec::new();
+    let mut has_abi = false;
     for module in &checked.program.modules {
         if !checked.program.dependencies[module.dependency].is_root
             || module.path == Path::new(lt_hir::PRELUDE_PATH)
@@ -1805,9 +1806,13 @@ fn cmd_api(args: &[String]) -> i32 {
                 Some(t) => api_item_name(&handle.name, t, &pkg, false),
                 None => handle.name.clone(),
             };
+            has_abi |= handle.is_abi;
             decl_items.push((
                 handle.ast_index,
-                serde_json::json!({ "kind": "handle", "name": name }),
+                abi_item(
+                    serde_json::json!({ "kind": "handle", "name": name }),
+                    handle.is_abi,
+                ),
             ));
         }
         for strukt in &module.structs {
@@ -1833,9 +1838,13 @@ fn cmd_api(args: &[String]) -> i32 {
                 Some(t) => api_item_name(&strukt.name, t, &pkg, false),
                 None => strukt.name.clone(),
             };
+            has_abi |= strukt.is_abi;
             decl_items.push((
                 strukt.ast_index,
-                serde_json::json!({ "kind": "struct", "name": name, "fields": fields }),
+                abi_item(
+                    serde_json::json!({ "kind": "struct", "name": name, "fields": fields }),
+                    strukt.is_abi,
+                ),
             ));
         }
         decl_items.sort_by_key(|(index, _)| *index);
@@ -1871,7 +1880,11 @@ fn cmd_api(args: &[String]) -> i32 {
                 Some(t) => api_item_name(&enumeration.name, t, &pkg, false),
                 None => enumeration.name.clone(),
             };
-            items.push(serde_json::json!({ "kind": "enum", "name": name, "variants": variants }));
+            has_abi |= enumeration.is_abi;
+            items.push(abi_item(
+                serde_json::json!({ "kind": "enum", "name": name, "variants": variants }),
+                enumeration.is_abi,
+            ));
         }
         for function in &module.functions {
             if !function.is_api {
@@ -1900,9 +1913,11 @@ fn cmd_api(args: &[String]) -> i32 {
                 Some(t) => api_type(&function.ret, t, &pkg, &checked.program, module.id),
                 None => function.ret.to_string(),
             };
-            items.push(
+            has_abi |= function.is_abi;
+            items.push(abi_item(
                 serde_json::json!({ "kind": "fn", "name": name, "params": params, "ret": ret }),
-            );
+                function.is_abi,
+            ));
         }
         packages.push(serde_json::json!({
             "name": module.name,
@@ -1910,11 +1925,17 @@ fn cmd_api(args: &[String]) -> i32 {
         }));
     }
 
-    let manifest = if let Some(t) = &target {
+    let mut manifest = if let Some(t) = &target {
         serde_json::json!({ "version": 1, "target": t, "packages": packages })
     } else {
         serde_json::json!({ "version": 1, "packages": packages })
     };
+    if has_abi {
+        manifest
+            .as_object_mut()
+            .unwrap()
+            .insert("abi_version".to_string(), serde_json::json!(1));
+    }
     match serde_json::to_string_pretty(&manifest) {
         Ok(text) => {
             println!("{text}");
@@ -1925,6 +1946,15 @@ fn cmd_api(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+fn abi_item(mut item: serde_json::Value, is_abi: bool) -> serde_json::Value {
+    if is_abi {
+        if let Some(object) = item.as_object_mut() {
+            object.insert("abi".to_string(), serde_json::json!(true));
+        }
+    }
+    item
 }
 
 fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
