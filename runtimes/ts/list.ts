@@ -1,5 +1,6 @@
 // Lingua Tungga runtime (list domain).
-import { brandList, cmp, compareItems, disp, eq, Opt } from "./core";
+import { brandList, cmp, compareItems, disp, eq } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 
 // --- Immutable collections -------------------------------------------------

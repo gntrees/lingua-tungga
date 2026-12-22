@@ -1,5 +1,6 @@
 // Lingua Tungga runtime (option domain).
-import { Opt, VariantMeta, disp, order } from "./core";
+import { disp, order } from "./core";
+import type { Opt, VariantMeta } from "./core";
 
 // --- Option ----------------------------------------------------------------
 const noneDisplay = (value: any): string =>

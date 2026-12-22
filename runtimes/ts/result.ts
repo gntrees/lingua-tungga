@@ -1,5 +1,6 @@
 // Lingua Tungga runtime (result domain).
-import { Res, VariantMeta, disp, order } from "./core";
+import { disp, order } from "./core";
+import type { Res, VariantMeta } from "./core";
 
 // --- Result ----------------------------------------------------------------
 const resDisplay = (value: any): string =>

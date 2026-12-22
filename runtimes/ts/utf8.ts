@@ -4,7 +4,7 @@
 // and Utf32 all use `string` at runtime. Explicit conversions and boundary
 // validation enforce each encoding's invariant (notably rejecting lone
 // surrogates for Utf8/Utf32 and non-ASCII for Ascii) while preserving U+0000.
-import { Opt } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 import { list } from "./list";
 

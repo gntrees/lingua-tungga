@@ -1,5 +1,5 @@
 // Lingua Tungga runtime (JsonNumber domain).
-import { Opt } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 
 export type JsonNumber = string & { readonly __lt_json_number: unique symbol };

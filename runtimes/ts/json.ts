@@ -1,5 +1,5 @@
 // Lingua Tungga runtime (json domain).
-import { Res } from "./core";
+import type { Res } from "./core";
 import { Err, Ok } from "./result";
 import { list } from "./list";
 import { dictOf } from "./dict";

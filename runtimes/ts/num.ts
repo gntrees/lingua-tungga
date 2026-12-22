@@ -1,5 +1,5 @@
 // Lingua Tungga runtime (num domain).
-import { Opt, Res, VariantMeta } from "./core";
+import type { Opt, Res, VariantMeta } from "./core";
 import { None, Some } from "./option";
 import { Err, Ok } from "./result";
 

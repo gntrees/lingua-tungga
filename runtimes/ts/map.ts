@@ -1,5 +1,6 @@
 // Lingua Tungga runtime (map domain).
-import { Opt, brandMap, cmp, compareEntries, disp, eq } from "./core";
+import { brandMap, cmp, compareEntries, disp, eq } from "./core";
+import type { Opt } from "./core";
 import { None, Some } from "./option";
 import { list } from "./list";
 
