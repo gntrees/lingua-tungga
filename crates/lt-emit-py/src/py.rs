@@ -438,7 +438,7 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     // the alias.
     if let Some(entry) = &module.native_impl_entry {
         body.push_str(&native_impl_import(module, entry));
-        body.push('\n');
+        body.push_str("\n\n");
     }
     // A binding may call a function or read another binding; emit functions
     // first and bindings in dependency order (the checker forbids cycles).
