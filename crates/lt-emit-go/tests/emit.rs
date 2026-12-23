@@ -1809,3 +1809,50 @@ main :: package {
         .expect("api_seed return line");
     assert!(seed_return.contains("lt.Copy("), "{module}");
 }
+
+const NATIVE_FS: &str = r#"
+fs :: native {
+  export File :: struct {
+    fd: I64
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (file: File, path: Utf8) -> Utf8
+  export close :: (file: File)
+}
+"#;
+
+#[test]
+fn native_package_wrappers_call_impl_symbols() {
+    let files = emit(&[("fs.lt", NATIVE_FS)], "fs.lt", false);
+    let module = find(&files, "gen/fs/fs.go");
+    assert!(
+        module.contains("__lt_native_fs_read(file, path)"),
+        "{module}"
+    );
+    assert!(module.contains("__lt_native_fs_close(file)"), "{module}");
+    assert!(module.contains("__lt_native_get_MAX_PATH()"), "{module}");
+    assert!(!module.contains("func __lt_native_"), "{module}");
+}
+
+#[test]
+fn native_contract_type_uses_the_wrapper_type_mapping() {
+    let ir = lower(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let module = ir.modules.iter().find(|m| m.name == "fs").unwrap();
+    let file_ty = lt_hir::Ty::Named(
+        lt_hir::TypeName {
+            module: module.id,
+            name: "File".to_string(),
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        lt_emit_go::native_contract_type(&ir, module, &file_ty),
+        "Lt_FsFile"
+    );
+    assert_eq!(
+        lt_emit_go::native_contract_type(&ir, module, &lt_hir::Ty::Text(lt_hir::TextType::Utf8)),
+        "lt.Utf8"
+    );
+}

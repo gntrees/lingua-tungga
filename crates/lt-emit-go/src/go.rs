@@ -396,6 +396,23 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     trim_end(emitter.header(&body))
 }
 
+/// Exact target type spelling for a contract item in the context of `module`.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> String {
+    let mut emitter = Emitter {
+        program,
+        module,
+        generated: BTreeSet::new(),
+        scopes: Vec::new(),
+        ty_scopes: Vec::new(),
+        taken: Vec::new(),
+        reserved: BTreeSet::new(),
+        used: BTreeSet::new(),
+        usage_mode: false,
+        bridge_names: HashMap::new(),
+    };
+    emitter.type_ref(ty)
+}
+
 pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
     if module.tests.is_empty() {
         return None;
@@ -3172,6 +3189,7 @@ impl<'a> Emitter<'a> {
                 args,
                 type_args,
                 ty: _,
+                impl_name,
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -3182,6 +3200,12 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if let Some(symbol) = impl_name {
+                    return Frag {
+                        prelude,
+                        code: format!("{symbol}({})", rendered.join(", ")),
+                    };
+                }
                 let callee = self.fn_target(*module, name);
                 self.use_module(*module);
                 let target = self.qualify(*module, &callee);

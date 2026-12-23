@@ -319,6 +319,31 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// Declare the provider-owned impl symbols for every native procedure and
+    /// binding so the generated `lt_gen.c` compiles against plugin files.
+    pub(crate) fn emit_native_protos(&mut self) {
+        let modules = self.program.modules.clone();
+        for module in &modules {
+            self.current_module = module.id;
+            for function in &module.functions {
+                if !function.is_native {
+                    continue;
+                }
+                let symbol = module.native_fn_impl_name(&function.name);
+                let signature = self.fn_signature(function, &symbol);
+                self.add_proto(&format!("extern {signature};"));
+            }
+            for binding in &module.bindings {
+                if !binding.is_native {
+                    continue;
+                }
+                let symbol = module.native_binding_impl_name(&binding.name);
+                let ret = self.type_ref(&binding.ty);
+                self.add_proto(&format!("extern {ret} {symbol}(void);"));
+            }
+        }
+    }
+
     fn fn_signature(&mut self, function: &IrFn, symbol: &str) -> String {
         let ret = self.type_ref(&function.ret);
         let mut params = Vec::new();
@@ -652,7 +677,11 @@ impl<'a> Ctx<'a> {
             }
             IrExpr::WrapFnPtr { value, ty } => self.wrap_fnptr(value, ty, level),
             IrExpr::FnCall {
-                module, name, args, ..
+                module,
+                name,
+                args,
+                impl_name,
+                ..
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -663,7 +692,10 @@ impl<'a> Ctx<'a> {
                         frag.code
                     })
                     .collect();
-                let target = self.fn_symbol(*module, name, args);
+                let target = match impl_name {
+                    Some(symbol) => symbol.clone(),
+                    None => self.fn_symbol(*module, name, args),
+                };
                 Frag {
                     prelude,
                     code: format!("{target}({})", rendered.join(", ")),

@@ -2,6 +2,8 @@
 
 pub mod go;
 
+pub use go::native_contract_type;
+
 use std::path::PathBuf;
 
 use lt_ir::IrProgram;

@@ -36,6 +36,7 @@ impl<'a> Ctx<'a> {
     /* --- orchestration ------------------------------------------------- */
 
     pub(crate) fn build(&mut self) {
+        self.emit_native_protos();
         let modules: Vec<usize> = self.program.modules.iter().map(|m| m.id).collect();
         for module_id in modules {
             self.current_module = module_id;

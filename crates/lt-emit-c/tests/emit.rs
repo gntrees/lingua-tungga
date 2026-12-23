@@ -258,3 +258,79 @@ catch_all :: package {
     );
     assert!(!generated.contains("result = ((int64_t)3)"), "{generated}");
 }
+
+const NATIVE_FS: &str = r#"
+fs :: native {
+  export File :: struct {
+    fd: I64
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (file: File, path: Utf8) -> Utf8
+  export close :: (file: File)
+}
+"#;
+
+#[test]
+fn native_package_declares_impl_prototypes_and_calls_them() {
+    let files = emit(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let api = find(&files, "lt_api.h");
+    assert!(
+        api.contains("extern lt_utf8 __lt_native_fs_read(Lt_fs_File l_file, lt_utf8 l_path);"),
+        "{api}"
+    );
+    assert!(
+        api.contains("extern void __lt_native_fs_close(Lt_fs_File l_file);"),
+        "{api}"
+    );
+    assert!(
+        api.contains("extern int64_t __lt_native_get_MAX_PATH(void);"),
+        "{api}"
+    );
+    let generated = find(&files, "lt_gen.c");
+    assert!(
+        generated.contains("return __lt_native_fs_read(l_file, l_path);"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("__lt_native_fs_close(l_file);"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("return __lt_native_get_MAX_PATH();"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn native_contract_type_uses_the_wrapper_type_mapping() {
+    let mut loader = MapLoader::new();
+    loader.add("fs.lt", NATIVE_FS);
+    let checked = check_entries(&[PathBuf::from("fs.lt")], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    let module = ir.modules.iter().find(|m| m.name == "fs").unwrap();
+    let file_ty = lt_hir::Ty::Named(
+        lt_hir::TypeName {
+            module: module.id,
+            name: "File".to_string(),
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        lt_emit_c::native_contract_type(&ir, module, &file_ty),
+        "Lt_fs_File"
+    );
+    assert_eq!(
+        lt_emit_c::native_contract_type(&ir, module, &lt_hir::Ty::Text(lt_hir::TextType::Utf8)),
+        "lt_utf8"
+    );
+}

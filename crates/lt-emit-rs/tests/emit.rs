@@ -277,3 +277,85 @@ compact :: package {
         "{usage}"
     );
 }
+
+const NATIVE_FS: &str = r#"
+fs :: native {
+  export File :: struct {
+    fd: I64
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (file: File, path: Utf8) -> Utf8
+  export close :: (file: File)
+}
+"#;
+
+fn lower_native(files: &[(&str, &str)], entry: &str) -> lt_ir::IrProgram {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    ir
+}
+
+#[test]
+fn native_package_calls_impl_symbols_and_includes_optional_entry() {
+    let mut ir = lower_native(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let skeleton = emit_package(&ir);
+    let generated = find(&skeleton, "src/lib.rs");
+    assert!(generated.contains("pub mod fs {"), "{generated}");
+    assert!(!generated.contains("include!("), "{generated}");
+    assert!(
+        generated.contains("__lt_native_fs_read(file.clone(), path.clone())"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("__lt_native_fs_close(file.clone())"),
+        "{generated}"
+    );
+    assert!(
+        generated.contains("__lt_native_get_MAX_PATH()"),
+        "{generated}"
+    );
+
+    let module = ir.modules.iter_mut().find(|m| m.name == "fs").unwrap();
+    module.native_impl_entry = Some("src/native/fs_impl.rs".to_string());
+    let files = emit_package(&ir);
+    let generated = find(&files, "src/lib.rs");
+    assert!(
+        generated.contains("    include!(\"native/fs_impl.rs\");"),
+        "{generated}"
+    );
+}
+
+#[test]
+fn native_contract_type_uses_the_wrapper_type_mapping() {
+    let ir = lower_native(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let module = ir.modules.iter().find(|m| m.name == "fs").unwrap();
+    let file_ty = lt_hir::Ty::Named(
+        lt_hir::TypeName {
+            module: module.id,
+            name: "File".to_string(),
+        },
+        Vec::new(),
+    );
+    assert_eq!(
+        lt_emit_rs::native_contract_type(&ir, module, &file_ty),
+        "File"
+    );
+    assert_eq!(
+        lt_emit_rs::native_contract_type(&ir, module, &lt_hir::Ty::Text(lt_hir::TextType::Utf8)),
+        "crate::lt::Utf8"
+    );
+}

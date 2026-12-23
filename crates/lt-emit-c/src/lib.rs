@@ -1023,6 +1023,13 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Exact target type spelling for a contract item in the context of `module`.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &lt_hir::Ty) -> String {
+    let mut ctx = Ctx::new(program, false);
+    ctx.current_module = module.id;
+    ctx.type_ref(ty)
+}
+
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     emit_package_with(program, false)
 }

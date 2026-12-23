@@ -57,6 +57,25 @@ fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> 
     emitter.run()
 }
 
+/// Exact target type spelling for a contract item in the context of `module`.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> String {
+    let emitter = Emitter {
+        program,
+        current: module.id,
+        vars: std::collections::HashMap::new(),
+        helper_names: HashSet::new(),
+        wrapped: HashMap::new(),
+        lambda_depth: 0,
+        with_tests: false,
+        usage_mode: false,
+        fn_generics: HashSet::new(),
+        fn_bounds: HashMap::new(),
+        function_bounds: HashMap::new(),
+        bound_seen: Vec::new(),
+    };
+    emitter.ty(ty)
+}
+
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
     let mut files = std::vec::Vec::new();
     let mut used_names = HashSet::new();
@@ -267,6 +286,26 @@ fn package_of(program: &IrProgram, module: ModuleId) -> String {
         .find(|m| m.id == module)
         .map(package_name)
         .unwrap_or_else(|| format!("m{module}"))
+}
+
+/// Normalize an output-root-relative plugin entry into a path relative to
+/// `src/lib.rs` for `include!` inside the emitted module.
+fn native_include_path(entry: &str) -> String {
+    let normalized = entry.replace('\\', "/");
+    let mut parts = Vec::new();
+    for part in normalized.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    if parts.first().copied() == Some("src") {
+        parts.remove(0);
+    }
+    parts.join("/")
 }
 
 /// Drop the library-only `crate::` qualifier from an example body. Quoted
@@ -1166,6 +1205,10 @@ impl<'a> Emitter<'a> {
         let name = ident(&package_name(module));
         out.push_str(&format!("pub mod {name} {{\n"));
         out.push_str("    use crate::lt::LtDisp as _;\n\n");
+        if let Some(entry) = &module.native_impl_entry {
+            let path = native_include_path(entry);
+            out.push_str(&format!("    include!({});\n\n", rust_string(&path)));
+        }
         if self.has_specialized_display_override(module) {
             out.push_str("    compile_error!(\"specialized generic to_string overrides are not supported for the Rust target\");\n\n");
         }
@@ -2454,10 +2497,8 @@ impl<'a> Emitter<'a> {
                 args,
                 ty,
                 type_args,
+                impl_name,
             } => {
-                let call_ty = ty.clone();
-                self.apply_callee_bounds(*module, name, type_args, &call_ty);
-                let target = self.fn_target(*module, name);
                 let rendered = args
                     .iter()
                     .map(|arg| {
@@ -2466,7 +2507,14 @@ impl<'a> Emitter<'a> {
                     })
                     .collect::<std::vec::Vec<_>>()
                     .join(", ");
-                format!("{target}({rendered})")
+                if let Some(symbol) = impl_name {
+                    format!("{symbol}({rendered})")
+                } else {
+                    let call_ty = ty.clone();
+                    self.apply_callee_bounds(*module, name, type_args, &call_ty);
+                    let target = self.fn_target(*module, name);
+                    format!("{target}({rendered})")
+                }
             }
             IrExpr::FnRef { module, name, ty } => {
                 self.apply_fnref_bounds(*module, name, ty);
