@@ -2891,18 +2891,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
-            IrExpr::Var(name) => {
-                let code = self.resolve(name);
-                let ty = self.binding_ty(name);
-                let code = match ty {
-                    Some(ty) => self.copy_expr(&ty, &code),
-                    None => code,
-                };
-                Frag {
-                    prelude: Vec::new(),
-                    code,
-                }
-            }
+            IrExpr::Var(name) => Frag {
+                prelude: Vec::new(),
+                code: self.resolve(name),
+            },
             IrExpr::BindingRef { module, name, ty } => {
                 let target = self.binding_target(*module, name);
                 self.use_module(*module);
@@ -3071,16 +3063,14 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Field { base, name, ty }
+            IrExpr::Field { base, name, ty: _ }
             | IrExpr::Upcast {
                 value: base,
                 field: name,
-                ty,
+                ty: _,
             } => {
                 let frag = self.expr(base, level);
-                let mut code = format!("{}.{}", frag.code, field_name(name));
-                let ty = ty.clone();
-                code = self.copy_expr(&ty, &code);
+                let code = format!("{}.{}", frag.code, field_name(name));
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -3227,8 +3217,7 @@ impl<'a> Emitter<'a> {
                     .collect();
                 let receiver_ty = recv_ty.clone();
                 let result_ty = ty.clone();
-                let mut code = self.builtin(*kind, &recv.code, &receiver_ty, &result_ty, &rendered);
-                code = self.copy_expr(&result_ty, &code);
+                let code = self.builtin(*kind, &recv.code, &receiver_ty, &result_ty, &rendered);
                 Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {

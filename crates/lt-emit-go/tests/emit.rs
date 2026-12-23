@@ -1101,10 +1101,7 @@ money :: package {
         module.contains("func(acc int64, maxAmount_ int64) int64"),
         "{module}"
     );
-    assert!(
-        module.contains("for _, maxAmount_ := range lt.Copy(xs)"),
-        "{module}"
-    );
+    assert!(module.contains("for _, maxAmount_ := range xs"), "{module}");
     assert!(module.contains("maxAmount_ := matchValue"), "{module}");
 }
 
@@ -1302,14 +1299,8 @@ export less32 :: (a: Utf32, b: Utf32) -> Bool {
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(
-        module.contains("return lt.Eq(lt.Copy(a), lt.Copy(b))"),
-        "{module}"
-    );
-    assert!(
-        module.contains("return (lt.Cmp(lt.Copy(a), lt.Copy(b)) < 0)"),
-        "{module}"
-    );
+    assert!(module.contains("return lt.Eq(a, b)"), "{module}");
+    assert!(module.contains("return (lt.Cmp(a, b) < 0)"), "{module}");
     assert!(!module.contains("return (a == b)"), "{module}");
     assert!(!module.contains("return (a < b)"), "{module}");
 }
@@ -1443,25 +1434,16 @@ export show_enum :: (e: E) -> Utf8 {
 "#;
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
-    assert!(
-        module.contains("lt.DispDesc(lt.Copy(xs), \"lp\")"),
-        "{module}"
-    );
-    assert!(
-        module.contains("lt.DispDesc(lt.Copy(xs), \"llp\")"),
-        "{module}"
-    );
-    assert!(
-        module.contains("lt.DispDesc(lt.Copy(xs), \"olp\")"),
-        "{module}"
-    );
+    assert!(module.contains("lt.DispDesc(xs, \"lp\")"), "{module}");
+    assert!(module.contains("lt.DispDesc(xs, \"llp\")"), "{module}");
+    assert!(module.contains("lt.DispDesc(xs, \"olp\")"), "{module}");
     assert!(
         module.contains("lt.DispDesc(self.Items, \"lp\")"),
         "{module}"
     );
     assert!(module.contains("lt.Disp(self.Raw)"), "{module}");
     assert!(
-        module.contains("lt.DispDesc(lt.Copy(e), \"e2:3:Has1:lp5:Empty0:\")"),
+        module.contains("lt.DispDesc(e, \"e2:3:Has1:lp5:Empty0:\")"),
         "{module}"
     );
 }
@@ -1485,7 +1467,7 @@ export show :: (e: E) -> Utf8 {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("lt.DispDesc(lt.Copy(e), \"e2:3:Raw1:lp4:Next1:#0:\")"),
+        module.contains("lt.DispDesc(e, \"e2:3:Raw1:lp4:Next1:#0:\")"),
         "{module}"
     );
 }
@@ -1510,7 +1492,9 @@ export show :: (k: K<U8>) -> Utf8 {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("lt.DispDesc(lt.Copy(k), \"e3:6:Marker1:lp3:Raw1:p4:Next1:e3:6:Marker1:lp3:Raw1:lp4:Next1:p\")"),
+        module.contains(
+            "lt.DispDesc(k, \"e3:6:Marker1:lp3:Raw1:p4:Next1:e3:6:Marker1:lp3:Raw1:lp4:Next1:p\")"
+        ),
         "{module}"
     );
 }
@@ -1548,7 +1532,7 @@ export show_box :: (b: Box<List<U8>>) -> Utf8 {
     let files = emit(&[("a.lt", src)], "a.lt", false);
     let module = find(&files, "gen/a/a.go");
     assert!(
-        module.contains("lt.DispDesc(lt.Copy(b), \"t3:Box1:5:valuelp\")"),
+        module.contains("lt.DispDesc(b, \"t3:Box1:5:valuelp\")"),
         "{module}"
     );
 }
@@ -1784,11 +1768,7 @@ payload_display :: package {
     );
     // A catch-all arm binds the whole enum. The fallback path remembers that
     // type before rendering its body, so the compact arm must match it.
-    assert_eq!(
-        module.matches("lt.DispDesc(lt.Copy(other)").count(),
-        2,
-        "{module}"
-    );
+    assert_eq!(module.matches("lt.DispDesc(other,").count(), 2, "{module}");
     assert!(!module.contains("lt.Disp(other)"), "{module}");
     assert!(
         module.contains("func Lt_PayloadDisplayCompactCatchAll"),
@@ -1798,4 +1778,34 @@ payload_display :: package {
         module.contains("func Lt_PayloadDisplayFallbackCatchAll"),
         "{module}"
     );
+}
+
+#[test]
+fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
+    let src = r#"
+main :: package {
+  SEED: List<I64> :: [1, 2]
+
+  export push_one :: (xs: List<I64>, value: I64) -> List<I64> {
+    xs.push(value)
+  }
+
+  export insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
+    m.insert(key, value)
+  }
+
+  export api api_seed :: () -> List<I64> { SEED }
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt", false);
+    let module = find(&files, "gen/main/main.go");
+    assert!(module.contains("lt.ListPush(xs, value)"), "{module}");
+    assert!(!module.contains("lt.Copy(xs)"), "{module}");
+    assert!(module.contains("lt.MapInsert(m, key, value)"), "{module}");
+    assert!(!module.contains("lt.Copy(m)"), "{module}");
+    let seed_return = module
+        .lines()
+        .find(|line| line.contains("return") && line.contains("seed"))
+        .expect("api_seed return line");
+    assert!(seed_return.contains("lt.Copy("), "{module}");
 }

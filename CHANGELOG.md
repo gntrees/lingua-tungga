@@ -4,6 +4,11 @@
 
 ### Changed
 
+- **Generated TS and Go code stops copying values on internal reads.** Variable,
+  field, call-result, and builtin-result reads no longer wrap values in
+  `listCopy`/`mapCopy`/`dictCopy` (TS) or `lt.Copy` (Go); value isolation
+  remains at `api` boundaries and on package-binding reads.
+  `docs/design/native-types.md` updated.
 - **Benchmark covers every target.** `bench/bench.lt` is migrated to the current
   syntax, adds explicit `list_push_loop` and `map_insert_loop` workloads at
   1,000 and 2,000 iterations, and `scripts/bench.sh` now times `rs` and `c`
