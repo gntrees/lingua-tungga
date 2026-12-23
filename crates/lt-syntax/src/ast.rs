@@ -99,6 +99,7 @@ impl PackageItem {
 pub struct StructDecl {
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<Field>,
@@ -110,6 +111,7 @@ pub struct StructDecl {
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandleDecl {
     pub is_export: bool,
+    pub is_abi: bool,
     pub name: String,
     pub span: Span,
 }
@@ -146,6 +148,7 @@ impl ApiBoundary {
 pub struct FnDecl {
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub boundary: Option<ApiBoundary>,
     pub name: String,
     pub generics: Vec<String>,
@@ -184,6 +187,7 @@ pub struct Param {
 pub struct EnumDecl {
     pub is_export: bool,
     pub is_api: bool,
+    pub is_abi: bool,
     pub name: String,
     pub generics: Vec<String>,
     pub variants: Vec<Variant>,

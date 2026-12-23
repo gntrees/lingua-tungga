@@ -131,6 +131,17 @@ fn keywords() {
 }
 
 #[test]
+fn abi_is_an_active_keyword() {
+    assert_eq!(
+        kinds("abi api export"),
+        vec![TokenKind::Abi, TokenKind::Api, TokenKind::Export]
+    );
+    assert_eq!(TokenKind::Abi.spelling(), "abi");
+    assert!(TokenKind::Abi.is_keyword());
+    assert_eq!(TokenKind::Abi.describe(), "`abi`");
+}
+
+#[test]
 fn freed_keywords_are_ordinary_identifiers() {
     assert_eq!(
         kinds("let fn mut as class pub static self"),

@@ -5,7 +5,8 @@ Status: shipped, then partially superseded by
 target-native for TypeScript, Python, Go, Rust, and C (including M3 native host
 collections with documented composite-key fallbacks); the C-ABI-driven shape
 restrictions described below remain as the
-historical design and as the basis for a future FFI profile. The initial design
+historical design; the opt-in C ABI refinement is specified in
+[c-abi.md](c-abi.md). The initial design
 landed through P3 (syntax, checker, manifest, TS/Python/Go snapshots, Go plain
 types, target-name mangling); C and Rust followed in 0.10.0/0.11.0, runtime-free
 function pointers in 0.12.0, and opaque handles in 0.13.0. Target: spec v3.0.

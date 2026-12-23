@@ -91,7 +91,7 @@ module.exports = grammar({
     struct_declaration: ($) =>
       seq(
         optional("export"),
-        optional("api"),
+        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
         optional($.generics),
         "::",
@@ -117,7 +117,7 @@ module.exports = grammar({
     enum_declaration: ($) =>
       seq(
         optional("export"),
-        optional("api"),
+        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
         optional($.generics),
         "::",
@@ -132,7 +132,7 @@ module.exports = grammar({
     handle_declaration: ($) =>
       seq(
         optional("export"),
-        optional("api"),
+        optional(seq("api", optional("abi"))),
         field("name", $.identifier),
         optional($.generics),
         "::",
@@ -140,9 +140,13 @@ module.exports = grammar({
       ),
 
     // `api(convert)` / `api(trap)` is valid on procedures only; bare `api`
-    // uses the `[api] boundary` default from lt.toml.
+    // uses the `[api] boundary` default from lt.toml. `api abi` is the
+    // self-contained C ABI v1 refinement and takes no convert/trap mode.
     api_modifier: ($) =>
-      seq("api", optional(seq("(", choice("convert", "trap"), ")"))),
+      seq(
+        "api",
+        optional(choice("abi", seq("(", choice("convert", "trap"), ")"))),
+      ),
 
     function_declaration: ($) =>
       seq(

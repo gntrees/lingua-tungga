@@ -14,6 +14,7 @@ pub enum TokenKind {
     Package,
     Export,
     Api,
+    Abi,
     Struct,
     Test,
     Enum,
@@ -118,6 +119,7 @@ impl TokenKind {
             TokenKind::Package => "package",
             TokenKind::Export => "export",
             TokenKind::Api => "api",
+            TokenKind::Abi => "abi",
             TokenKind::Struct => "struct",
             TokenKind::Test => "test",
             TokenKind::Enum => "enum",
@@ -184,6 +186,7 @@ impl TokenKind {
             TokenKind::Package
                 | TokenKind::Export
                 | TokenKind::Api
+                | TokenKind::Abi
                 | TokenKind::Struct
                 | TokenKind::Test
                 | TokenKind::Enum

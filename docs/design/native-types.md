@@ -7,8 +7,9 @@ native `api`, C `const char*` / `Option<Str>` niche, recursive boundary
 validation, `Bytes` native type, and M5 test coverage; remaining follow-ups
 listed under [Implementation status](#implementation-status)).
 Companion to [api-surface.md](api-surface.md). This note supersedes the
-C-ABI-driven parts of `api-surface.md` for the default build; a C-compatible
-FFI profile is deferred to a later design note.
+C-ABI-driven parts of `api-surface.md` for the default build. The deferred
+C-compatible FFI profile is specified separately in
+[c-abi.md](c-abi.md) as the opt-in `api abi` C ABI v1 refinement.
 
 
 ## Implementation status

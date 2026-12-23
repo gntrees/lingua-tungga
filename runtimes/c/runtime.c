@@ -30,6 +30,20 @@ static int lt_failures = 0;
 
 /* One arena per thread; api results stay valid until lt_arena_reset(). */
 static LT_THREAD_LOCAL LtBlock *lt_thread_blocks = NULL;
+static LT_THREAD_LOCAL jmp_buf *lt_alloc_jmp = NULL;
+
+jmp_buf *lt_alloc_set_jmp(jmp_buf *handler) {
+    jmp_buf *previous = lt_alloc_jmp;
+    lt_alloc_jmp = handler;
+    return previous;
+}
+
+static void lt_alloc_failed(void) {
+    if (lt_alloc_jmp != NULL) {
+        longjmp(*lt_alloc_jmp, 1);
+    }
+    abort();
+}
 
 void *lt_alloc(size_t bytes) {
     const size_t align = 16;
@@ -42,11 +56,14 @@ void *lt_alloc(size_t bytes) {
         size_t cap = bytes > 65536 ? bytes : 65536;
         block = (LtBlock *)malloc(sizeof(LtBlock));
         if (block == NULL) {
-            abort();
+            lt_alloc_failed();
+            return NULL;
         }
         block->data = (unsigned char *)malloc(cap);
         if (block->data == NULL) {
-            abort();
+            free(block);
+            lt_alloc_failed();
+            return NULL;
         }
         block->used = 0;
         block->cap = cap;
@@ -73,6 +90,12 @@ void lt_arena_reset(void) {
         block = next;
     }
     lt_thread_blocks = NULL;
+}
+
+void *lt_arena_exchange(void *blocks) {
+    void *previous = (void *)lt_thread_blocks;
+    lt_thread_blocks = (LtBlock *)blocks;
+    return previous;
 }
 
 /* --- UTF-8 ------------------------------------------------------------- */
@@ -1475,14 +1498,31 @@ void lt_print_utf32(lt_utf32 value) {
 
 /* --- validation -------------------------------------------------------- */
 
+bool lt_ascii_valid(lt_ascii value) {
+    return lt_text_ascii_valid(value.data, value.len);
+}
+
+bool lt_utf8_valid(lt_utf8 value) {
+    return lt_text_utf8_valid(value.data, value.len);
+}
+
+bool lt_utf16_valid(lt_utf16 value) {
+    (void)value;
+    return true;
+}
+
+bool lt_utf32_valid(lt_utf32 value) {
+    return lt_text_utf32_valid(value.data, value.len);
+}
+
 void lt_validate_ascii(lt_ascii value) {
-    if (!lt_text_ascii_valid(value.data, value.len)) {
+    if (!lt_ascii_valid(value)) {
         lt_panic("Ascii contains a byte above 0x7F");
     }
 }
 
 void lt_validate_utf8(lt_utf8 value) {
-    if (!lt_text_utf8_valid(value.data, value.len)) {
+    if (!lt_utf8_valid(value)) {
         lt_panic("Utf8 contains invalid UTF-8");
     }
 }
@@ -1492,7 +1532,7 @@ void lt_validate_utf16(lt_utf16 value) {
 }
 
 void lt_validate_utf32(lt_utf32 value) {
-    if (!lt_text_utf32_valid(value.data, value.len)) {
+    if (!lt_utf32_valid(value)) {
         lt_panic("Utf32 contains a lone surrogate or out-of-range scalar");
     }
 }

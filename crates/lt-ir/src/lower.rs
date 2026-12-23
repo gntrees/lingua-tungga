@@ -74,6 +74,7 @@ pub fn lower_with_boundary(
                         handles.push(IrHandle {
                             name: info.name.clone(),
                             is_export: info.is_export,
+                            is_abi: info.is_abi,
                         });
                     }
                 }
@@ -1660,6 +1661,7 @@ impl<'a> Lowerer<'a> {
             generics: decl.generics.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_abi: info.is_abi,
             fields: info
                 .fields
                 .iter()
@@ -1707,6 +1709,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_abi: info.is_abi,
             boundary: info.boundary.unwrap_or(self.default_boundary),
             generics: decl.generics.clone(),
             params,
@@ -1736,6 +1739,7 @@ impl<'a> Lowerer<'a> {
             generics: decl.generics.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_abi: info.is_abi,
             variants: info
                 .variants
                 .iter()
