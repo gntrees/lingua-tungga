@@ -45,6 +45,16 @@ def map_remove(value: dict[K, V], key: K) -> dict[K, V]:
     return out
 
 
+def map_insert_mut(value: dict[K, V], key: K, item: V) -> dict[K, V]:
+    value[key] = item
+    return value
+
+
+def map_remove_mut(value: dict[K, V], key: K) -> dict[K, V]:
+    value.pop(key, None)
+    return value
+
+
 def map_keys(value: dict[K, V]) -> list[K]:
     return [key for key, _ in _sorted_entries(value)]
 
@@ -185,9 +195,11 @@ __all__ = [
     'map_from',
     'map_get',
     'map_insert',
+    'map_insert_mut',
     'map_keys',
     'map_len',
     'map_remove',
+    'map_remove_mut',
     'map_values',
     'native_map_from',
 ]

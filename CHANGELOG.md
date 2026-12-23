@@ -4,6 +4,17 @@
 
 ### Changed
 
+- **Build-up loops mutate in place instead of copying.** A new conservative
+  ownership pass in `lt-ir` rewrites `x = x.push(v)`, `x = m.insert(...)`,
+  `x = m.remove(...)`, `x = d.insert(...)`, and `x = d.remove(...)` to in-place
+  `*Mut` builtins when `x` is a mutable local that provably owns its collection
+  and no alias was created, so `List`/`Map`/`Dict` build-up loops stay linear
+  on all five targets. Every runtime gained the matching helper
+  (`listPushMut`, `mapInsertMut`, `mapRemoveMut`, `dictInsertMut`,
+  `dictRemoveMut`; Python `*_mut`, Go `*Mut`, C `lt_*_mut`, Rust moves the
+  value), the C list helper reuses arena capacity, and Go `Dict` updates its
+  entries and index incrementally. `lt build`/`lt test` accept
+  `--no-ownership` to emit the copying form, and conformance runs both forms.
 - **Maps sort lazily on read.** Python `dict` and TypeScript `Map` backing
   `Map<K, V>` are kept in insertion order on `insert`/`remove`/`map.from` and
   sorted only when `keys`, `values`, `entries`, equality, ordering, or display

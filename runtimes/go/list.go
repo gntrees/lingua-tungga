@@ -36,6 +36,12 @@ func ListPush[T any](items []T, value T) []T {
 	return append(out, value)
 }
 
+// ListPushMut appends in place; only emitted when ownership analysis proves
+// the slice has a single owner.
+func ListPushMut[T any](items []T, value T) []T {
+	return append(items, value)
+}
+
 func ListPop[T any](items []T) Variant {
 	if len(items) == 0 {
 		return None()

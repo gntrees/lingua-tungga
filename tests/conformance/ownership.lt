@@ -1,0 +1,141 @@
+ownership :: package {
+  export Holder :: struct {
+    xs: List<I64>
+  }
+
+  export push_loop :: (n: I64) -> Result<U64, NumError> {
+    xs: List<I64> := []
+    i: I64 := 0
+    while i < n {
+      xs = xs.push(i)
+      i = (i + 1)?
+    }
+    Ok(xs.len())
+  }
+
+  export map_loop :: (n: I64) -> Result<U64, NumError> {
+    m: Map<I64, I64> := map.empty()
+    i: I64 := 0
+    while i < n {
+      m = m.insert(i, (i * 2)?)
+      i = (i + 1)?
+    }
+    Ok(m.len())
+  }
+
+  export dict_loop :: (n: I64) -> Result<U64, NumError> {
+    d: Dict<I64> := [:]
+    i: I64 := 0
+    while i < n {
+      d = d.insert(`k${i}`, i)
+      i = (i + 1)?
+    }
+    Ok(d.len())
+  }
+
+  export remove_loop :: (n: I64) -> Result<U64, NumError> {
+    m: Map<I64, I64> := map.empty()
+    i: I64 := 0
+    while i < n {
+      m = m.insert(i, i)
+      i = (i + 1)?
+    }
+    m = m.remove(0)
+    Ok(m.len())
+  }
+
+  export alias_keeps_old_value :: (k: I64) -> U64 {
+    xs: List<I64> := []
+    other := xs
+    xs = xs.push(k)
+    other.len()
+  }
+
+  export alias_then_fresh:: (k: I64) -> Result<U64, NumError> {
+    xs: List<I64> := []
+    other := xs
+    xs = xs.push(k)
+    xs = xs.push(k)
+    Ok((xs.len() + other.len())?)
+  }
+
+  export capture_is_a_snapshot :: (k: I64) -> Result<U64, NumError> {
+    xs: List<I64> := []
+    seen :: (value: U64) => result.unwrap_or(value + xs.len(), 0)
+    xs = xs.push(k)
+    Ok(seen(0))
+  }
+
+  export param_is_read_only :: (xs: List<I64>, k: I64) -> Result<U64, NumError> {
+    ys: List<I64> := xs
+    ys = ys.push(k)
+    Ok((ys.len() + xs.len())?)
+  }
+
+  export struct_field_is_a_snapshot :: (k: I64) -> U64 {
+    xs: List<I64> := []
+    holder := Holder(xs: xs)
+    xs = xs.push(k)
+    holder.xs.len()
+  }
+
+  export dict_alias_keeps_old_value :: (k: I64) -> U64 {
+    d: Dict<I64> := [:]
+    other := d
+    d = d.insert("a", k)
+    other.len()
+  }
+
+  export map_alias_keeps_old_value :: (k: I64) -> U64 {
+    m: Map<I64, I64> := map.empty()
+    other := m
+    m = m.insert(k, k)
+    other.len()
+  }
+
+  export map_value_is_fresh :: () -> Result<U64, NumError> {
+    m: Map<I64, I64> := map.empty().insert(1, 1).insert(2, 2)
+    m = m.remove(1)
+    Ok(m.len())
+  }
+
+  export key_order_after_in_place_inserts :: () -> Result<List<Utf8>, NumError> {
+    d: Dict<I64> := [:]
+    i: I64 := 0
+    while i < 3 {
+      d = d.insert(`k${i}`, i)
+      i = (i + 1)?
+    }
+    Ok(d.keys())
+  }
+
+  export map_order_after_in_place_inserts :: () -> Result<List<I64>, NumError> {
+    m: Map<I64, I64> := map.empty()
+    j: I64 := 0
+    while j < 3 {
+      m = m.insert((j + 1)?, j)
+      j = (j + 1)?
+    }
+    Ok(m.keys())
+  }
+
+  exported_in_loop_keeps_order :: test {
+    expect.eq(push_loop(3), Ok(3))
+    expect.eq(map_loop(3), Ok(3))
+    expect.eq(dict_loop(3), Ok(3))
+    expect.eq(remove_loop(3), Ok(2))
+    expect.eq(key_order_after_in_place_inserts(), Ok(["k0", "k1", "k2"]))
+    expect.eq(map_order_after_in_place_inserts(), Ok([1, 2, 3]))
+  }
+
+  aliases_keep_the_previous_value :: test {
+    expect.eq(alias_keeps_old_value(1), 0)
+    expect.eq(alias_then_fresh(1), Ok(2))
+    expect.eq(capture_is_a_snapshot(1), Ok(0))
+    expect.eq(param_is_read_only([1], 2), Ok(3))
+    expect.eq(struct_field_is_a_snapshot(1), 0)
+    expect.eq(dict_alias_keeps_old_value(1), 0)
+    expect.eq(map_alias_keeps_old_value(1), 0)
+    expect.eq(map_value_is_fresh(), Ok(1))
+  }
+}

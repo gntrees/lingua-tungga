@@ -6,6 +6,8 @@
 
 lt_dict lt_dict_new(size_t vsize);
 lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value);
+lt_dict lt_dict_insert_mut(lt_dict dict, lt_utf8 key, const void *value);
+lt_dict lt_dict_remove_mut(lt_dict dict, lt_utf8 key);
 lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key);
 void *lt_dict_get(lt_dict *dict, lt_utf8 key);
 size_t lt_dict_len(const lt_dict *dict);

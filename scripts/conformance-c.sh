@@ -4,10 +4,11 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/out/conformance}"
+flags="${LT_EXTRA_FLAGS:-}"
 rm -rf "$out"
 
 if [ -n "${LT_BIN:-}" ]; then
-  "$LT_BIN" test -t c "$root"/tests/conformance/*.lt --out "$out"
+  "$LT_BIN" test -t c $flags "$root"/tests/conformance/*.lt --out "$out"
 else
   cargo run -q --manifest-path "$root/Cargo.toml" --bin lt -- \
     test -t c "$root"/tests/conformance/*.lt --out "$out"

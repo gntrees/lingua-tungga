@@ -19,6 +19,20 @@ rs      71 ms
 c       33 ms
 ```
 
+After removing the TS/Go write-path copies, sorting maps lazily on read, and
+adding the IR ownership pass (same machine, same workload):
+
+```
+ts     563 ms
+py      67 ms
+go      14 ms
+rs      30 ms
+c       22 ms
+```
+
+The two loop workloads now grow linearly in the measured targets instead of
+quadratically.
+
 **Read with care**: the TypeScript number includes `vite-node` startup time, not
 just the workload. Increase the sizes in `bench/bench.lt` for a fairer signal.
 Rust and C are compiled ahead of time (`cargo build --release`, `cc -O2`), so

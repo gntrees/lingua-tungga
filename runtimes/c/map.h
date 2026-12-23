@@ -8,6 +8,8 @@ lt_map lt_map_new(size_t ksize, size_t vsize,
                   bool (*eq)(const void *, const void *),
                   int (*cmp)(const void *, const void *));
 lt_map lt_map_insert(lt_map map, const void *key, const void *value);
+lt_map lt_map_insert_mut(lt_map map, const void *key, const void *value);
+lt_map lt_map_remove_mut(lt_map map, const void *key);
 lt_map lt_map_remove(lt_map map, const void *key);
 void *lt_map_get(lt_map *map, const void *key);
 size_t lt_map_len(const lt_map *map);

@@ -4,6 +4,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="${1:-$root/out/conformance}"
+flags="${LT_EXTRA_FLAGS:-}"
 
 if ! command -v go >/dev/null 2>&1; then
   if [ -x /mnt/A29EE2F79EE2C341/tools/go/bin/go ]; then
@@ -26,10 +27,10 @@ fi
 
 emit() {
   if [ -n "${LT_BIN:-}" ]; then
-    "$LT_BIN" test -t go "$root"/tests/conformance/*.lt --out "$out"
+    "$LT_BIN" test -t go $flags "$root"/tests/conformance/*.lt --out "$out"
   else
     cargo run -q --manifest-path "$root/Cargo.toml" --bin lt -- \
-      test -t go "$root"/tests/conformance/*.lt --out "$out"
+      test -t go $flags "$root"/tests/conformance/*.lt --out "$out"
   fi
 }
 

@@ -62,10 +62,12 @@ usage:
   lt check [--offline] <path>...  resolve imports and type check
   lt fmt [--check] <path>   format files in place (or check formatting)
   lt ast <path>             parse and dump the AST (debugging)
-  lt build -t ts|py|go|c|rs [--offline] <entry>  compile to a package (default out/<target>)
+  lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
+                            compile to a package (default out/<target>)
   lt api [--offline] [--target ts|py|go|c|rs] <entry>  print the `api` manifest as JSON
-  lt test -t ts|py|go|c|rs [--offline] <entry>...  emit + run the conformance suite
-                               (--usage also emits the calling examples)
+  lt test -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>...
+                            emit + run the conformance suite
+                            (--usage also emits the calling examples)
   lt ir <entry>             lower to IR and dump it (debugging)
   lt add <key> --git <url> --version <req> [--root <dir>]
   lt add <key> --path <dir> [--root <dir>]
@@ -507,6 +509,7 @@ fn prepare(
     entries: &[PathBuf],
     mode: Mode,
     offline: bool,
+    ownership: bool,
 ) -> Result<(lt_hir::CheckOutput, lt_ir::IrProgram, Manager), i32> {
     let entries = resolve_entries(entries);
     let root = project_root(&entries);
@@ -581,11 +584,12 @@ fn prepare(
         names.push(name);
     }
 
-    let (ir, lower_diagnostics) = lt_ir::lower_program_with_boundary(
+    let (ir, lower_diagnostics) = lt_ir::lower_program_with_ownership(
         &checked.program,
         &checked.types,
         names,
         manager.manifest.api.boundary,
+        ownership,
     );
     if !lower_diagnostics.is_empty() {
         for (module, diagnostic) in &lower_diagnostics {
@@ -624,7 +628,7 @@ fn cmd_ir(args: &[String]) -> i32 {
         eprintln!("lt: `ir` needs an entry file");
         return 2;
     };
-    match prepare(&[PathBuf::from(path)], Mode::Locked, false) {
+    match prepare(&[PathBuf::from(path)], Mode::Locked, false, true) {
         Ok((_, ir, _)) => {
             println!("{ir:#?}");
             0
@@ -639,6 +643,7 @@ fn cmd_test(args: &[String]) -> i32 {
     let mut run = false;
     let mut usage = false;
     let mut offline = false;
+    let mut ownership = true;
     let mut entries: Vec<PathBuf> = Vec::new();
 
     let mut index = 0;
@@ -667,6 +672,7 @@ fn cmd_test(args: &[String]) -> i32 {
             "--run" => run = true,
             "--usage" => usage = true,
             "--offline" => offline = true,
+            "--no-ownership" => ownership = false,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -685,7 +691,7 @@ fn cmd_test(args: &[String]) -> i32 {
         return 2;
     }
 
-    let (_checked, ir, manager) = match prepare(&entries, Mode::Locked, offline) {
+    let (_checked, ir, manager) = match prepare(&entries, Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -996,6 +1002,7 @@ fn cmd_build(args: &[String]) -> i32 {
     let mut out_dir: Option<PathBuf> = None;
     let mut entry: Option<PathBuf> = None;
     let mut offline = false;
+    let mut ownership = true;
 
     let mut index = 0;
     while index < args.len() {
@@ -1021,6 +1028,7 @@ fn cmd_build(args: &[String]) -> i32 {
                 }
             }
             "--offline" => offline = true,
+            "--no-ownership" => ownership = false,
             flag if flag.starts_with('-') => {
                 eprintln!("lt: unknown flag `{flag}`");
                 return 2;
@@ -1046,7 +1054,7 @@ fn cmd_build(args: &[String]) -> i32 {
         return 2;
     };
 
-    let (checked, ir, manager) = match prepare(&[entry], Mode::Locked, offline) {
+    let (checked, ir, manager) = match prepare(&[entry], Mode::Locked, offline, ownership) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };
@@ -1780,7 +1788,7 @@ fn cmd_api(args: &[String]) -> i32 {
         eprintln!("lt: `api` needs an entry file");
         return 2;
     };
-    let (checked, _ir, _manager) = match prepare(&[entry], Mode::Locked, offline) {
+    let (checked, _ir, _manager) = match prepare(&[entry], Mode::Locked, offline, true) {
         Ok(prepared) => prepared,
         Err(code) => return code,
     };

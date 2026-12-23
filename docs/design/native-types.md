@@ -59,7 +59,13 @@ Landed in the current tree:
   - All three preserve value isolation by copying mutable collections at `api`
     boundaries (parameters and package-binding reads) instead of on every
     internal variable/field/call/builtin read: generated code shares values
-    internally and the runtime helpers are pure. They keep `List`/`Array` and
+    internally and the runtime helpers are pure. An ownership pass in `lt-ir`
+    then rewrites `x = x.push(v)` / `map.insert` / `map.remove` / `dict.insert`
+    / `dict.remove` into in-place `*Mut` builtins when `x` is a mutable local
+    that provably owns its collection (freshly created, or fresh after an
+    earlier rewrite), so a build-up loop stays linear without changing value
+    semantics; `lt build/test --no-ownership` reconstructs the copying form
+    and conformance treats the two runs as equivalent. They keep `List`/`Array` and
     `Map`/`Dict` display distinctions, and update `lt api --target` manifest
     mappings and conformance/native-api tests.
 - **C**: `Str` is `const char *` (UTF-8, NUL-terminated); literals are ordinary

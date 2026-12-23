@@ -362,6 +362,7 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 Builtin::ListLen
                 | Builtin::ListGet
                 | Builtin::ListPush
+                | Builtin::ListPushMut
                 | Builtin::ListPop
                 | Builtin::ListMap
                 | Builtin::ListFilter
@@ -383,6 +384,8 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::MapGet
                 | Builtin::MapInsert
                 | Builtin::MapRemove
+                | Builtin::MapInsertMut
+                | Builtin::MapRemoveMut
                 | Builtin::MapKeys
                 | Builtin::MapValues
                 | Builtin::MapContainsKey => d.map = true,
@@ -391,6 +394,8 @@ fn visit_expr(expr: &IrExpr, d: &mut Domains) {
                 | Builtin::DictGet
                 | Builtin::DictInsert
                 | Builtin::DictRemove
+                | Builtin::DictInsertMut
+                | Builtin::DictRemoveMut
                 | Builtin::DictKeys
                 | Builtin::DictValues
                 | Builtin::DictContainsKey => d.dict = true,
