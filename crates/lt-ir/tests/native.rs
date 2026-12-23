@@ -1,0 +1,129 @@
+use std::path::PathBuf;
+
+use lt_hir::{check_entries, MapLoader};
+use lt_ir::{
+    lower_program, native_binding_impl_name, native_fn_impl_name, native_module_slug, IrExpr,
+};
+
+fn lower(files: &[(&str, &str)], entry: &str) -> lt_ir::IrProgram {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "type errors: {:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "lowering errors: {diagnostics:#?}");
+    ir
+}
+
+#[test]
+fn lowers_native_metadata_and_dummy_impl_bodies() {
+    let source = r#"fs :: native {
+  export File :: struct {
+    fd: I64
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (file: File, path: Utf8) -> Utf8
+  export close :: (file: File)
+}
+"#;
+    let ir = lower(&[("fs.lt", source)], "fs.lt");
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "fs")
+        .expect("fs module");
+    assert!(module.is_native);
+
+    let read = module
+        .functions
+        .iter()
+        .find(|function| function.name == "read")
+        .expect("read");
+    assert!(read.is_native);
+    assert!(read.is_receiver);
+    assert!(read.body.stmts.is_empty());
+    assert_eq!(read.params.len(), 2);
+    assert_eq!(read.params[1].name, "path");
+
+    let close = module
+        .functions
+        .iter()
+        .find(|function| function.name == "close")
+        .expect("close");
+    assert!(close.is_native);
+    assert!(close.body.stmts.is_empty());
+
+    let max = module
+        .bindings
+        .iter()
+        .find(|binding| binding.name == "MAX_PATH")
+        .expect("MAX_PATH");
+    assert!(max.is_native);
+    assert!(matches!(max.value, IrExpr::Int(0)));
+}
+
+#[test]
+fn normal_packages_are_not_marked_native() {
+    let source = r#"plain :: package {
+  export N: I64 :: 2
+  export twice :: (x: I64) -> I64 {
+    x
+  }
+}
+"#;
+    let ir = lower(&[("plain.lt", source)], "plain.lt");
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "plain")
+        .expect("plain module");
+    assert!(!module.is_native);
+    assert!(module.functions.iter().all(|function| !function.is_native));
+    assert!(module.bindings.iter().all(|binding| !binding.is_native));
+}
+
+#[test]
+fn native_impl_symbol_names_are_deterministic_and_unique() {
+    assert_eq!(native_module_slug("fs"), "fs");
+    assert_eq!(native_module_slug("fs/io"), "fs_2Fio");
+    assert_eq!(native_module_slug("fs_io"), "fs_5Fio");
+    assert_ne!(native_module_slug("fs/io"), native_module_slug("fs_io"));
+    assert_eq!(native_module_slug("_deps/acme/fs"), "_5Fdeps_2Facme_2Ffs");
+
+    assert_eq!(native_fn_impl_name("fs", "read"), "__lt_native_fs_read");
+    assert_eq!(
+        native_fn_impl_name("fs/io", "read"),
+        "__lt_native_fs_2Fio_read"
+    );
+    assert_eq!(
+        native_binding_impl_name("MAX_PATH"),
+        "__lt_native_get_MAX_PATH"
+    );
+
+    let source = r#"fs :: native {
+  export MAX_PATH: I64
+  export read :: (path: Utf8) -> Utf8
+}
+"#;
+    let ir = lower(&[("fs.lt", source)], "fs.lt");
+    let module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "fs")
+        .expect("fs module");
+    assert_eq!(module.native_fn_impl_name("read"), "__lt_native_fs_read");
+    assert_eq!(
+        module.native_binding_impl_name("MAX_PATH"),
+        "__lt_native_get_MAX_PATH"
+    );
+}

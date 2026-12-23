@@ -3469,3 +3469,204 @@ export make :: () -> fn {
     assert_eq!(messages.len(), 1, "{messages:#?}");
     assert!(messages[0].contains("PascalCase"), "{messages:#?}");
 }
+
+#[test]
+fn native_packages_check_interface_without_bodies() {
+    let native = r#"fs :: native {
+  export IoError :: enum {
+    NotFound
+    Denied
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+  export open :: () -> I64
+}
+"#;
+    let app = r#"app :: package {
+  fs :: import
+
+  export main :: () -> Result<Utf8, fs.IoError> {
+    fs.read("x")
+  }
+
+  export limit :: () -> I64 {
+    fs.MAX_PATH
+  }
+}
+"#;
+    let messages = run(
+        &[("fs.lt", native.to_string()), ("app.lt", app.to_string())],
+        "app.lt",
+    );
+    assert!(messages.is_empty(), "unexpected diagnostics: {messages:#?}");
+}
+
+#[test]
+fn native_package_records_typed_signatures_and_impl_inventory() {
+    let source = r#"fs :: native {
+  export IoError :: enum {
+    NotFound
+  }
+
+  export File :: struct {
+    fd: I64
+  }
+
+  export MAX_PATH: I64
+
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+  export close :: (file: File)
+  export size :: (file: File) -> I64
+}
+"#;
+    let mut loader = MapLoader::new();
+    loader.add("fs.lt", source);
+    let out = lt_hir::check_entries(&[PathBuf::from("fs.lt")], &mut loader);
+    assert!(out.is_ok(), "{:#?}", out.diagnostics);
+    let module = out
+        .program
+        .modules
+        .iter()
+        .find(|module| module.name == "fs")
+        .expect("fs module");
+    assert!(module.is_native);
+    assert!(module.needs_provider());
+    assert_eq!(
+        module
+            .impl_functions()
+            .iter()
+            .map(|function| function.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["read", "close", "size"]
+    );
+    assert_eq!(
+        module
+            .impl_bindings()
+            .iter()
+            .map(|binding| binding.name.as_str())
+            .collect::<Vec<_>>(),
+        vec!["MAX_PATH"]
+    );
+
+    let read = out.program.find_fn(module.id, "read").expect("read");
+    assert_eq!(read.params.len(), 1);
+    assert_eq!(read.params[0].0, "path");
+    assert_eq!(read.params[0].1.to_string(), "Utf8");
+    assert_eq!(read.ret.to_string(), "Result<Utf8, IoError>");
+    let max = out
+        .program
+        .find_binding(module.id, "MAX_PATH")
+        .expect("MAX_PATH");
+    assert_eq!(max.ty.to_string(), "I64");
+}
+
+#[test]
+fn type_only_and_empty_native_packages_need_no_provider() {
+    let source = r#"types :: native {
+  export Box<T> :: struct {
+    value: T
+  }
+
+  export Mode :: enum {
+    A
+    B
+  }
+
+  api Handle :: handle
+}
+"#;
+    let mut loader = MapLoader::new();
+    loader.add("types.lt", source);
+    let out = lt_hir::check_entries(&[PathBuf::from("types.lt")], &mut loader);
+    assert!(out.is_ok(), "{:#?}", out.diagnostics);
+    let module = out
+        .program
+        .modules
+        .iter()
+        .find(|module| module.name == "types")
+        .expect("types module");
+    assert!(module.is_native);
+    assert!(!module.needs_provider());
+    assert!(module.impl_functions().is_empty());
+    assert!(module.impl_bindings().is_empty());
+
+    let normal = "plain :: package {\n  export Id :: struct { value: I64 }\n  export f :: () -> I64 { 1 }\n  export N: I64 :: 2\n}\n";
+    let mut loader = MapLoader::new();
+    loader.add("plain.lt", normal);
+    let out = lt_hir::check_entries(&[PathBuf::from("plain.lt")], &mut loader);
+    assert!(out.is_ok(), "{:#?}", out.diagnostics);
+    let module = out
+        .program
+        .modules
+        .iter()
+        .find(|module| module.name == "plain")
+        .expect("plain module");
+    assert!(!module.is_native);
+    assert!(!module.needs_provider());
+    assert!(module.impl_functions().is_empty());
+    assert!(module.impl_bindings().is_empty());
+}
+
+#[test]
+fn native_package_rejects_interface_violations() {
+    let cases = [
+        (
+            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "cannot have a body",
+        ),
+        ("a :: native {\n  export X: I64 :: 1\n}\n", "initializer"),
+        (
+            "a :: native {\n  export X :: 1\n}\n",
+            "must have an explicit type",
+        ),
+        (
+            "a :: native {\n  export t :: test {}\n}\n",
+            "`test` declarations are not allowed in a native package",
+        ),
+        (
+            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "generic parameters are not allowed",
+        ),
+    ];
+    for (source, needle) in cases {
+        let messages = run(&[("a.lt", source.to_string())], "a.lt");
+        assert!(
+            messages.iter().any(|message| message.contains(needle)),
+            "expected `{needle}` for {source:?}, got {messages:#?}"
+        );
+    }
+
+    // The checker also rejects these rules when the parsed AST is supplied
+    // directly, independent of parser diagnostics.
+    for (source, needle) in [
+        (
+            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "cannot have a body",
+        ),
+        (
+            "a :: native {\n  export X: I64 :: 1\n}\n",
+            "cannot have an initializer",
+        ),
+        (
+            "a :: native {\n  export t :: test {}\n}\n",
+            "`test` declarations are not allowed",
+        ),
+        (
+            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "generic parameters are not allowed",
+        ),
+    ] {
+        let mut loader = MapLoader::new();
+        loader.add("a.lt", source);
+        let loaded = lt_hir::load(&[PathBuf::from("a.lt")], &mut loader);
+        let (_, diagnostics, _, _) = lt_hir::check_program(loaded.program);
+        assert!(
+            diagnostics
+                .iter()
+                .any(|(_, diagnostic)| diagnostic.message.contains(needle)),
+            "expected checker diagnostic `{needle}` for {source:?}, got {diagnostics:#?}"
+        );
+    }
+}

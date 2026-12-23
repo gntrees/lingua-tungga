@@ -111,6 +111,7 @@ pub fn lower_with_boundary(
             id: module_id,
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
+            is_native: module.is_native,
             structs,
             enums,
             handles,
@@ -1687,15 +1688,26 @@ impl<'a> Lowerer<'a> {
         for param in &params {
             self.declare(&param.name, param.ty.clone());
         }
-        let body = self.block(&decl.body);
-        let tail_actual = match decl.body.stmts.last() {
-            Some(ast::Stmt::Expr(expr)) => self.ty_of(expr),
-            _ => Ty::Unit,
-        };
-        let body = if matches!(info.ret, Ty::Unit) {
-            body
-        } else {
-            self.coerce_tail(body, &tail_actual, &info.ret)
+        let is_native = self.program.modules[self.module].is_native;
+        let body = match &decl.body {
+            Some(body) => {
+                let lowered = self.block(body);
+                let tail_actual = match body.stmts.last() {
+                    Some(ast::Stmt::Expr(expr)) => self.ty_of(expr),
+                    _ => Ty::Unit,
+                };
+                if matches!(info.ret, Ty::Unit) {
+                    lowered
+                } else {
+                    self.coerce_tail(lowered, &tail_actual, &info.ret)
+                }
+            }
+            // A native procedure has no LT body; the provider supplies the
+            // implementation later. Keep an empty block for valid IR shape.
+            None => IrBlock {
+                stmts: Vec::new(),
+                ty: info.ret.clone(),
+            },
         };
         self.scopes.clear();
 
@@ -1707,6 +1719,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_native,
             boundary: info.boundary.unwrap_or(self.default_boundary),
             generics: decl.generics.clone(),
             params,
@@ -1717,16 +1730,29 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_binding(&mut self, decl: &ast::BindingDecl, info: &BindingInfo) -> IrBinding {
-        self.scopes.clear();
-        let value = self.expr(&decl.value);
-        let actual = self.ty_of(&decl.value);
-        let value = self.coerce(value, &actual, &info.ty);
-        self.scopes.clear();
+        let is_native = self.program.modules[self.module].is_native;
+        if let Some(expr) = &decl.value {
+            self.scopes.clear();
+            let value = self.expr(expr);
+            let actual = self.ty_of(expr);
+            let value = self.coerce(value, &actual, &info.ty);
+            self.scopes.clear();
+            return IrBinding {
+                name: decl.name.clone(),
+                is_export: info.is_export,
+                ty: info.ty.clone(),
+                is_native,
+                value,
+            };
+        }
+        // Native bindings are accessors backed by the provider; the dummy
+        // value is replaced by the wrapper emitter in a later task.
         IrBinding {
             name: decl.name.clone(),
             is_export: info.is_export,
             ty: info.ty.clone(),
-            value,
+            is_native,
+            value: IrExpr::Int(0),
         }
     }
 

@@ -34,6 +34,16 @@ fn same_kind(a: &TokenKind, b: &TokenKind) -> bool {
 /// (`from` in particular is no longer part of the import grammar).
 const SOFT_KEYWORDS: &[&str] = &["from", "in"];
 
+/// `native` is contextual: it is an ordinary identifier everywhere except
+/// after `::` in a package header, where it names the native package kind.
+fn is_native_word(kind: &TokenKind) -> bool {
+    matches!(kind, TokenKind::Ident(name) if name == "native")
+}
+
+fn is_package_kind_token(kind: &TokenKind) -> bool {
+    matches!(kind, TokenKind::Package) || is_native_word(kind)
+}
+
 /// Cap on parser recursion so deeply nested input reports a diagnostic instead
 /// of overflowing the stack.
 const MAX_PARSE_DEPTH: u32 = 64;
@@ -382,7 +392,9 @@ impl<'a> Parser<'a> {
                     packages.push(package);
                 }
             } else {
-                self.error_here("expected a package declaration: `name :: package { ... }`");
+                self.error_here(
+                    "expected a package declaration: `name :: package { ... }` or `name :: native { ... }`",
+                );
                 self.recover_item();
             }
             if self.at_eof() {
@@ -401,10 +413,47 @@ impl<'a> Parser<'a> {
     }
 
     fn starts_package_decl(&self) -> bool {
-        is_soft_name_token(&self.peek().kind)
+        if !(is_soft_name_token(&self.peek().kind)
             && (same_kind(&self.peek_at(1).kind, &TokenKind::ColonColon)
                 || same_kind(&self.peek_at(1).kind, &TokenKind::ColonEq))
-            && same_kind(&self.peek_at(2).kind, &TokenKind::Package)
+            && is_package_kind_token(&self.peek_at(2).kind))
+        {
+            return false;
+        }
+        // `native` is a contextual name, so only `name :: native {` is a
+        // package header; `name :: native` can still be an expression.
+        if is_native_word(&self.peek_at(2).kind) {
+            same_kind(&self.peek_at(3).kind, &TokenKind::LBrace)
+        } else {
+            true
+        }
+    }
+
+    fn reject_nested_package(&mut self) {
+        self.error_here(
+            "packages cannot be nested inside another package; declare each package at the top level",
+        );
+        let mut brace = None;
+        let mut index = self.pos;
+        while let Some(token) = self.tokens.get(index) {
+            match token.kind {
+                TokenKind::LBrace => {
+                    brace = Some(index);
+                    break;
+                }
+                TokenKind::RBrace | TokenKind::Eof => break,
+                _ => index += 1,
+            }
+        }
+        if let Some(open) = brace {
+            if let Some(close) = self.matching_delimiters.get(open).copied().flatten() {
+                while self.pos <= close && !self.at_eof() {
+                    self.bump();
+                }
+                return;
+            }
+        }
+        self.skip_line();
     }
 
     fn recover_item(&mut self) {
@@ -618,7 +667,25 @@ impl<'a> Parser<'a> {
         } else {
             self.expect(TokenKind::ColonColon, "after the package name")?;
         }
-        self.expect(TokenKind::Package, "after `::`")?;
+        let kind = if self.eat(&TokenKind::Package).is_some() {
+            PackageKind::Package
+        } else if is_native_word(&self.peek().kind) {
+            self.bump();
+            PackageKind::Native
+        } else {
+            let token = self.peek().clone();
+            self.error(
+                format!(
+                    "expected `package` or `native` after `::`, found {}",
+                    token.kind.describe()
+                ),
+                token.span,
+                token.line,
+                token.col,
+            );
+            PackageKind::Package
+        };
+        let is_native = kind.is_native();
         self.expect(TokenKind::LBrace, "to start the package body")?;
 
         let mut imports = Vec::new();
@@ -645,6 +712,9 @@ impl<'a> Parser<'a> {
                 );
                 self.skip_line();
                 imports_closed = true;
+            } else if self.starts_package_decl() {
+                self.reject_nested_package();
+                imports_closed = true;
             } else if self.starts_import_decl() {
                 let parsed = self.parse_import(last_import_line);
                 if imports_closed {
@@ -666,7 +736,7 @@ impl<'a> Parser<'a> {
                     last_import_line = Some(self.last_end_line);
                     imports.push(import);
                 }
-            } else if let Some(item) = self.parse_package_item() {
+            } else if let Some(item) = self.parse_package_item(is_native) {
                 imports_closed = true;
                 items.push(item);
             } else {
@@ -679,6 +749,7 @@ impl<'a> Parser<'a> {
 
         Some(PackageDecl {
             name,
+            kind,
             imports,
             items,
             span: Span::new(start, self.last_end),
@@ -710,7 +781,7 @@ impl<'a> Parser<'a> {
         );
     }
 
-    fn parse_package_item(&mut self) -> Option<PackageItem> {
+    fn parse_package_item(&mut self, is_native: bool) -> Option<PackageItem> {
         let start = self.peek().span.start;
         // canonical order only: `export api`
         let mut is_export = self.eat(&TokenKind::Export).is_some();
@@ -762,14 +833,15 @@ impl<'a> Parser<'a> {
             self.bump();
         }
 
-        let (name, _name_span) = self.expect_soft_name("as package item name")?;
+        let (name, name_span) = self.expect_soft_name("as package item name")?;
         let generics = if self.at(&TokenKind::Lt) {
             self.parse_generic_params()?
         } else {
             Vec::new()
         };
 
-        // Typed package binding: `name: Type :: expr`.
+        // Typed package binding: `name: Type :: expr`, or `name: Type` in a
+        // native package (no initializer).
         if self.eat(&TokenKind::Colon).is_some() {
             let ty = self.parse_type()?;
             if !generics.is_empty() {
@@ -782,8 +854,33 @@ impl<'a> Parser<'a> {
                     "`api` does not apply to bindings: a package-level binding is not part of the contract (use a procedure)",
                 );
             }
-            self.expect_package_def_op();
-            let value = self.parse_expr()?;
+            let value = if is_native {
+                if self.at(&TokenKind::ColonColon) || self.at(&TokenKind::ColonEq) {
+                    let mutable_op = self.at(&TokenKind::ColonEq);
+                    if mutable_op {
+                        self.error_here(
+                            "`:=` is only allowed for local declarations; package items are immutable, use `::`",
+                        );
+                    }
+                    self.bump();
+                    let value = self.parse_expr()?;
+                    if !mutable_op {
+                        let (line, col) = self.position(name_span.start);
+                        self.error(
+                            "native bindings have no initializer: write `NAME: Type`".to_string(),
+                            name_span,
+                            line,
+                            col,
+                        );
+                    }
+                    Some(value)
+                } else {
+                    None
+                }
+            } else {
+                self.expect_package_def_op();
+                Some(self.parse_expr()?)
+            };
             return Some(PackageItem::Binding(BindingDecl {
                 is_export,
                 name,
@@ -794,6 +891,14 @@ impl<'a> Parser<'a> {
         }
 
         self.expect_package_def_op();
+
+        if self.at(&TokenKind::Package)
+            || (is_native_word(&self.peek().kind)
+                && same_kind(&self.peek_at(1).kind, &TokenKind::LBrace))
+        {
+            self.reject_nested_package();
+            return None;
+        }
 
         if self.at(&TokenKind::Struct) {
             if let Some(span) = boundary_span {
@@ -871,11 +976,25 @@ impl<'a> Parser<'a> {
             if !generics.is_empty() {
                 self.error_here("tests cannot take generic parameters");
             }
+            if is_native {
+                self.error_here("`test` declarations are not allowed in a native package");
+            }
             return self.parse_test(start, name).map(PackageItem::Test);
         }
-        if self.at(&TokenKind::LParen) && self.procedure_decl_follows() {
+        if self.at(&TokenKind::LParen) && (self.procedure_decl_follows() || is_native) {
+            if is_native && !generics.is_empty() {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "generic parameters are not allowed on native procedures".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
             return self
-                .parse_fn(start, is_export, is_api, boundary, name, generics)
+                .parse_fn(
+                    start, is_export, is_api, boundary, name, generics, is_native,
+                )
                 .map(PackageItem::Fn);
         }
 
@@ -890,11 +1009,20 @@ impl<'a> Parser<'a> {
             );
         }
         let value = self.parse_expr()?;
+        if is_native {
+            let (line, col) = self.position(name_span.start);
+            self.error(
+                "a native package binding must have an explicit type and no initializer: write `NAME: Type`".to_string(),
+                name_span,
+                line,
+                col,
+            );
+        }
         Some(PackageItem::Binding(BindingDecl {
             is_export,
             name,
             ty: None,
-            value,
+            value: Some(value),
             span: Span::new(start, self.last_end),
         }))
     }
@@ -973,6 +1101,7 @@ impl<'a> Parser<'a> {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn parse_fn(
         &mut self,
         start: usize,
@@ -981,6 +1110,7 @@ impl<'a> Parser<'a> {
         boundary: Option<ApiBoundary>,
         name: String,
         generics: Vec<String>,
+        is_native: bool,
     ) -> Option<FnDecl> {
         self.expect(TokenKind::LParen, "to start parameters")?;
 
@@ -996,7 +1126,24 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
-        let body = self.parse_block()?;
+        let body = if self.at(&TokenKind::LBrace) {
+            let body = self.parse_block()?;
+            if is_native {
+                let (line, col) = self.position(body.span.start);
+                self.error(
+                    "native procedures cannot have a body; end the declaration after its return type"
+                        .to_string(),
+                    body.span,
+                    line,
+                    col,
+                );
+            }
+            Some(body)
+        } else if is_native {
+            None
+        } else {
+            Some(self.parse_block()?)
+        };
 
         Some(FnDecl {
             is_export,

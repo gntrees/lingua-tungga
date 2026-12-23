@@ -989,6 +989,7 @@ fn ir_fn(name: &str, params: Vec<(&str, Ty)>, ret: Ty, expr: IrExpr) -> IrFn {
         name: name.to_string(),
         is_export: true,
         is_api: false,
+        is_native: false,
         boundary: BoundaryMode::Convert,
         generics: Vec::new(),
         params: params
@@ -1023,6 +1024,7 @@ fn ir_module(name: &str, functions: Vec<IrFn>) -> IrProgram {
             id: 0,
             name: name.to_string(),
             is_root: true,
+            is_native: false,
             structs: Vec::new(),
             enums: Vec::new(),
             handles: Vec::new(),

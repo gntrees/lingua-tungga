@@ -24,6 +24,8 @@ pub struct IrModule {
     pub name: String,
     /// False for packages that came from an external dependency.
     pub is_root: bool,
+    /// True for `name :: native { ... }` packages.
+    pub is_native: bool,
     pub structs: Vec<IrStruct>,
     pub enums: Vec<IrEnum>,
     pub handles: Vec<IrHandle>,
@@ -63,6 +65,8 @@ pub struct IrFn {
     pub name: String,
     pub is_export: bool,
     pub is_api: bool,
+    /// True for a bodyless declaration from a native package.
+    pub is_native: bool,
     pub boundary: BoundaryMode,
     pub generics: Vec<String>,
     pub params: Vec<IrParam>,
@@ -99,7 +103,72 @@ pub struct IrBinding {
     pub name: String,
     pub is_export: bool,
     pub ty: Ty,
+    /// True for an initializer-less declaration from a native package.
+    pub is_native: bool,
     pub value: IrExpr,
+}
+
+/// Kind of an impl-bearing native declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeImplKind {
+    Function,
+    Binding,
+}
+
+/// Encode a module output name into a safe, deterministic symbol fragment.
+///
+/// ASCII alphanumerics are kept as-is; every other byte (including `_`, `/`,
+/// `.` and `-`) becomes `_` followed by two uppercase hex digits. Because a
+/// literal `_` is always escaped, the encoding is injective and safe to embed
+/// in identifiers across all targets (for example `fs/io` becomes `fs_2Fio`
+/// and `fs_io` becomes `fs_5Fio`).
+pub fn native_module_slug(module_output_name: &str) -> String {
+    let mut out = String::new();
+    for byte in module_output_name.bytes() {
+        if byte.is_ascii_alphanumeric() {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("_{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// Compiler-owned impl symbol name for a native declaration.
+///
+/// Procedures use `__lt_native_<module_slug>_<name>`; bindings use
+/// `__lt_native_get_<NAME>`.
+pub fn native_impl_name(module_output_name: &str, item_name: &str, kind: NativeImplKind) -> String {
+    match kind {
+        NativeImplKind::Function => format!(
+            "__lt_native_{}_{}",
+            native_module_slug(module_output_name),
+            item_name
+        ),
+        NativeImplKind::Binding => format!("__lt_native_get_{item_name}"),
+    }
+}
+
+/// Compiler-owned impl symbol name for a native procedure.
+pub fn native_fn_impl_name(module_output_name: &str, function_name: &str) -> String {
+    native_impl_name(module_output_name, function_name, NativeImplKind::Function)
+}
+
+/// Compiler-owned impl symbol name for a native binding getter.
+pub fn native_binding_impl_name(binding_name: &str) -> String {
+    native_impl_name("", binding_name, NativeImplKind::Binding)
+}
+
+impl IrModule {
+    /// Compiler-owned impl symbol name for a native procedure in this module.
+    pub fn native_fn_impl_name(&self, function_name: &str) -> String {
+        native_fn_impl_name(&self.name, function_name)
+    }
+
+    /// Compiler-owned impl symbol name for a native binding getter in this module.
+    pub fn native_binding_impl_name(&self, binding_name: &str) -> String {
+        native_binding_impl_name(binding_name)
+    }
 }
 
 #[derive(Debug, Clone)]

@@ -3234,6 +3234,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                 let close = matching(&tokens, index + 3, TokenKind::LBrace, TokenKind::RBrace)?;
                 packages.push(PackageDecl {
                     name,
+                    kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
@@ -3252,6 +3253,7 @@ fn legacy_migration_file(source: &str) -> Option<lt_syntax::File> {
                 let close = matching(&tokens, index + 2, TokenKind::LBrace, TokenKind::RBrace)?;
                 packages.push(PackageDecl {
                     name,
+                    kind: lt_syntax::PackageKind::Package,
                     imports: Vec::new(),
                     items: Vec::new(),
                     span: Span::new(tokens[index].span.start, tokens[close].span.end),
