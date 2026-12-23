@@ -207,8 +207,12 @@ fn generated_helpers_do_not_shadow_module_functions() {
     let src = r#"
 list_collision :: package {
   list_value :: () -> U64 { 7 }
-  export first_index :: (xs: List<I64>) -> Option<I64> {
-    xs.get(list_value())
+  export append_seven :: (xs: List<I64>) -> List<I64> {
+    xs.push(7)
+  }
+
+  export read_value :: () -> U64 {
+    list_value()
   }
 }
 "#;
