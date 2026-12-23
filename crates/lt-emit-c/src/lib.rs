@@ -1054,10 +1054,6 @@ impl<'a> Ctx<'a> {
     /// The library files for the built program. `emit_usage` renders its
     /// example first, so the display helpers it registers are part of this
     /// same `lt_api.h`/`lt_gen.c` pair.
-    pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
-        self.package_files_with_sources(&[])
-    }
-
     pub(crate) fn package_files_with_sources(
         &mut self,
         extra_sources: &[String],
@@ -1277,15 +1273,21 @@ fn usage_defs(aux_defs: &[String], lambda_defs: &[String], body: &str) -> HashSe
 }
 
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_usage_with(program, true)
+    emit_usage_with_sources(program, true, &[])
 }
 
 /// Like [`emit_usage`], but package files omit test bodies and `tests.c`.
 pub fn emit_usage_without_tests(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_usage_with(program, false)
+    emit_usage_with_sources(program, false, &[])
 }
 
-fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+/// [`emit_usage`] with plugin `.c` sources (output-root-relative) threaded into
+/// the package files rendered from the same built context.
+pub fn emit_usage_with_sources(
+    program: &IrProgram,
+    with_tests: bool,
+    extra_sources: &[String],
+) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
 
@@ -1378,7 +1380,7 @@ fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
         });
     }
 
-    let mut files = ctx.package_files();
+    let mut files = ctx.package_files_with_sources(extra_sources);
     files.extend(usage_files);
     files
 }

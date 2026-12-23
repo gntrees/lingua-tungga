@@ -490,9 +490,8 @@ fn emitted_files(
                 .into_iter()
                 .map(|file| (file.path, file.contents))
                 .collect(),
-            "c" => lt_emit_c::emit_usage(ir)
+            "c" => lt_emit_c::emit_usage_with_sources(ir, true, native_c_sources)
                 .into_iter()
-                .filter(|file| file.path.starts_with("usage/"))
                 .map(|file| (file.path, file.contents))
                 .collect(),
             "rs" => lt_emit_rs::emit_usage(ir)
@@ -501,7 +500,21 @@ fn emitted_files(
                 .collect(),
             _ => Vec::new(),
         };
-        files.extend(usage);
+        if target == "c" {
+            // The usage pass rebuilds the C package files with usage-only
+            // display helpers and runtime domains; replace by path so the
+            // winning headers/gen source stay consistent, and add any new
+            // files the usage pass introduced.
+            for (path, contents) in usage {
+                if let Some((_, existing)) = files.iter_mut().find(|(other, _)| other == &path) {
+                    *existing = contents;
+                } else {
+                    files.push((path, contents));
+                }
+            }
+        } else {
+            files.extend(usage);
+        }
     }
     Some(files)
 }
@@ -3375,10 +3388,9 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
         visited: &mut std::collections::HashSet<PathBuf>,
         out: &mut Vec<(String, bool)>,
     ) {
-        if let Ok(canonical) = dir.canonicalize() {
-            if !visited.insert(canonical) {
-                return;
-            }
+        let key = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+        if !visited.insert(key) {
+            return;
         }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;

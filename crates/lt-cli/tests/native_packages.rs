@@ -802,3 +802,91 @@ out.joinpath("result.json").write_text(
     );
     assert!(dir.join("out/go/gen/fs/fs_impl.go").is_file());
 }
+
+#[test]
+fn c_usage_program_links_with_library() {
+    if Command::new("make").arg("--version").output().is_err()
+        || Command::new("cc").arg("--version").output().is_err()
+    {
+        return;
+    }
+    let dir = temp_project("c-usage");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  smoke :: test {\n    expect.eq(1, 1)\n  }\n}\n",
+    );
+    let emit = run(&dir, &["test", "-t", "c", "--usage", "src/app.lt"]);
+    assert!(emit.status.success(), "emit failed: {}", stderr(&emit));
+    let make = Command::new("make")
+        .current_dir(dir.join("out/c"))
+        .output()
+        .expect("make");
+    assert!(
+        make.status.success(),
+        "make failed: {}",
+        String::from_utf8_lossy(&make.stderr)
+    );
+    let compile = Command::new("cc")
+        .args([
+            "-std=c11",
+            "-I.",
+            "usage/app.c",
+            "liblt.a",
+            "-lm",
+            "-o",
+            "usage_check",
+        ])
+        .current_dir(dir.join("out/c"))
+        .output()
+        .expect("cc");
+    assert!(
+        compile.status.success(),
+        "usage link failed: {}\n{}",
+        String::from_utf8_lossy(&compile.stderr),
+        String::from_utf8_lossy(&compile.stdout)
+    );
+    let run_bin = Command::new("./usage_check")
+        .current_dir(dir.join("out/c"))
+        .output()
+        .expect("run usage");
+    assert!(
+        run_bin.status.success(),
+        "usage run failed: {}",
+        String::from_utf8_lossy(&run_bin.stderr)
+    );
+}
+
+#[test]
+fn root_scan_skips_symlink_loops_and_nested_manifests() {
+    let dir = temp_project("symlink-scan");
+    write(&dir, "lt.toml", &basic_manifest(true));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    std::os::unix::fs::symlink(".", dir.join("self-loop")).unwrap();
+    let check = run(&dir, &["check", "src/fs.lt"]);
+    assert!(
+        check.status.success(),
+        "check with symlink loop failed: {}",
+        stderr(&check)
+    );
+
+    let nested = temp_project("nested-manifest");
+    write(
+        &nested,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &nested,
+        "src/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+    );
+    write(&nested, "dep/lt.toml", "[package]\nname = \"dep\"\n");
+    write(&nested, "dep/src/fs.lt", FS_NATIVE);
+    let check = run(&nested, &["check", "src/app.lt"]);
+    assert_eq!(check.status.code(), Some(1));
+    let err = stderr(&check);
+    assert!(err.contains("does not name a native package"), "{err}");
+}
