@@ -223,7 +223,7 @@ fn option_and_result_use_runtime_tags() {
         validator.contains("return m1._lt_user_greet(valid);"),
         "{validator}"
     );
-    assert!(validator.contains("lt.listMap(lt.listCopy(users"));
+    assert!(validator.contains("lt.listMap(users"));
     assert!(validator.contains("=> _lt_validator_check(u))"));
     assert!(!validator.contains("let matched"), "{validator}");
     assert!(!validator.contains("lt.unreachable()"), "{validator}");
@@ -322,7 +322,7 @@ names :: (xs: List<Utf8>) -> Utf8 {
     let main = find(&files, "src/main.ts");
     assert!(main.contains("(acc: bigint, x: bigint)"), "{main}");
     assert!(main.contains("lt.listFold("), "{main}");
-    assert!(main.contains("lt.listJoin(lt.listCopy(xs"), "{main}");
+    assert!(main.contains("lt.listJoin(xs"), "{main}");
 }
 
 #[test]
@@ -1434,4 +1434,34 @@ catch_all :: package {
     assert_eq!(module.matches("matchValue.tag ===").count(), 1, "{module}");
     assert!(!module.contains("else if"), "{module}");
     assert!(!module.contains("return 3n;"), "{module}");
+}
+
+#[test]
+fn internal_reads_are_not_copied_but_api_bindings_stay_isolated() {
+    let src = r#"
+main :: package {
+  SEED: List<I64> :: [1, 2]
+
+  export push_one :: (xs: List<I64>, value: I64) -> List<I64> {
+    xs.push(value)
+  }
+
+  export insert_one :: (m: Map<Utf8, I64>, key: Utf8, value: I64) -> Map<Utf8, I64> {
+    m.insert(key, value)
+  }
+
+  export api api_seed :: () -> List<I64> { SEED }
+}
+"#;
+    let files = emit(&[("main.lt", src)], "main.lt");
+    let main = find(&files, "src/main.ts");
+    assert!(main.contains("lt.listPush(xs, value)"), "{main}");
+    assert!(!main.contains("lt.listCopy(xs"), "{main}");
+    assert!(main.contains("lt.mapInsert(m, key, value)"), "{main}");
+    assert!(!main.contains("lt.mapCopy(m"), "{main}");
+    let seed_return = main
+        .lines()
+        .find(|line| line.contains("return") && line.contains("_SEED"))
+        .expect("api_seed return line");
+    assert!(seed_return.contains("lt.listCopy("), "{main}");
 }

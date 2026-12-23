@@ -2535,18 +2535,10 @@ impl<'a> Emitter<'a> {
                 prelude: Vec::new(),
                 code: value.to_string(),
             },
-            IrExpr::Var(name) => {
-                let code = self.resolve(name);
-                let ty = self.vars.get(name).cloned();
-                let code = match ty {
-                    Some(ty) => self.copy_value(&ty, &code),
-                    None => code,
-                };
-                Frag {
-                    prelude: Vec::new(),
-                    code,
-                }
-            }
+            IrExpr::Var(name) => Frag {
+                prelude: Vec::new(),
+                code: self.resolve(name),
+            },
             IrExpr::BindingRef { module, name, ty } => {
                 let exported = self.binding_exported(*module, name);
                 let rendered = self.value_name(*module, name, exported, false);
@@ -2770,9 +2762,9 @@ impl<'a> Emitter<'a> {
                     code,
                 }
             }
-            IrExpr::Field { base, name, ty } => {
+            IrExpr::Field { base, name, ty: _ } => {
                 let frag = self.expr(base, level);
-                let code = self.copy_value(ty, &format!("{}.{}", frag.code, camel(name)));
+                let code = format!("{}.{}", frag.code, camel(name));
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -2781,10 +2773,10 @@ impl<'a> Emitter<'a> {
             IrExpr::Upcast {
                 value: base,
                 field: name,
-                ty,
+                ty: _,
             } => {
                 let frag = self.expr(base, level);
-                let code = self.copy_value(ty, &format!("{}.{}", frag.code, camel(name)));
+                let code = format!("{}.{}", frag.code, camel(name));
                 Frag {
                     prelude: frag.prelude,
                     code,
@@ -2857,7 +2849,7 @@ impl<'a> Emitter<'a> {
                 module,
                 name,
                 args,
-                ty,
+                ty: _,
                 ..
             } => {
                 let mut prelude = Vec::new();
@@ -2876,7 +2868,7 @@ impl<'a> Emitter<'a> {
                     self.use_module(*module);
                     format!("{}.{}", self.module_qualifier(*module), callee)
                 };
-                let code = self.copy_value(ty, &format!("{target}({})", rendered.join(", ")));
+                let code = format!("{target}({})", rendered.join(", "));
                 Frag { prelude, code }
             }
             IrExpr::Builtin {
@@ -2897,7 +2889,6 @@ impl<'a> Emitter<'a> {
                     })
                     .collect();
                 let code = self.builtin(*kind, &recv.code, recv_ty, &rendered, ty);
-                let code = self.copy_value(ty, &code);
                 Frag { prelude, code }
             }
             IrExpr::Expect { name, args, .. } => {

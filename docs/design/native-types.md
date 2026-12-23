@@ -56,10 +56,12 @@ Landed in the current tree:
     `lt.Map`/`lt.Set`, and `Dict<V>` is the generated insertion-ordered
     `lt.Dict[V]` wrapper. Reflection-based `Disp`/`Eq`/`Cmp` and `Copy` keep
     slice/array/map/set distinctions and value isolation.
-  - All three copy mutable collections at API boundaries and on
-    binding/field reads, keep `List`/`Array` and `Map`/`Dict` display
-    distinctions, and update `lt api --target` manifest mappings and
-    conformance/native-api tests.
+  - All three preserve value isolation by copying mutable collections at `api`
+    boundaries (parameters and package-binding reads) instead of on every
+    internal variable/field/call/builtin read: generated code shares values
+    internally and the runtime helpers are pure. They keep `List`/`Array` and
+    `Map`/`Dict` display distinctions, and update `lt api --target` manifest
+    mappings and conformance/native-api tests.
 - **C**: `Str` is `const char *` (UTF-8, NUL-terminated); literals are ordinary
   C strings and `LT_STR` is gone from generated output; the public header uses
   `const char *` (the runtime keeps `typedef const char *lt_str` internally as
