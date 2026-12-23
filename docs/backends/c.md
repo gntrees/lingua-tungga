@@ -96,6 +96,24 @@ out-of-`W` `Decimal` coefficients to low bits; `trap` replaces those lossy cases
 Values that allocate text or containers are arena-backed. They stay valid until
 `lt_arena_reset()`; call it between independent batches and only after the previous batch
 has been consumed. The arena is per thread, so separate threads do not share lifetimes.
+
+`lt_map`, `lt_dict`, and `lt_list` grow geometrically and reuse their spare
+capacity for the in-place `lt_*_mut` helpers, so building `n` entries costs
+`O(n)` arena bytes instead of `O(n²)` (before this, a 16k-entry `Dict` build
+peaked around 1.4 GB). Because the arena never frees on its own, watch it:
+
+| Function | Meaning |
+|---|---|
+| `lt_arena_used()` | live arena bytes since the last reset |
+| `lt_arena_peak()` | high-water mark since the last reset |
+| `lt_arena_set_limit(bytes)` | abort with a message once `used + request` exceeds `bytes`; `0` disables |
+| `lt_arena_limit()` | the configured limit (`0` = unlimited) |
+
+The limit is opt-in and also seeds from `LT_ARENA_LIMIT_BYTES` once per process,
+which turns an out-of-memory kill into a diagnostic that names
+`lt_arena_reset()`. `lt_list_push_mut` is the only helper that reuses capacity;
+the persistent `lt_list_push`, `lt_map_insert`, and `lt_dict_insert` still copy,
+because a value may be shared by a caller.
 `examples/c/consumer.c` shows the rule from a plain C program:
 
 ```sh

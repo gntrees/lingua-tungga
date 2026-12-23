@@ -14,6 +14,17 @@ void *lt_alloc(size_t bytes);
 void *lt_alloc_zeroed(size_t bytes);
 void lt_arena_reset(void);
 
+/* Arena accounting and the exhaustion guard. `lt_alloc` never frees, so a
+ * long-lived batch keeps growing: watch `lt_arena_peak()` and reset between
+ * batches. A limit of 0 (the default) means "no limit"; a non-zero limit makes
+ * `lt_alloc` report the overrun on stderr and abort instead of letting the
+ * process be killed by the operating system. `LT_ARENA_LIMIT_BYTES` in the
+ * environment seeds the limit once, before the first allocation. */
+void lt_arena_set_limit(size_t bytes);
+size_t lt_arena_limit(void);
+size_t lt_arena_used(void);
+size_t lt_arena_peak(void);
+
 /* --- portable multi-limb 128-bit integers ------------------------------ */
 typedef struct {
     uint64_t lo;
@@ -100,6 +111,9 @@ typedef struct {
     size_t vsize;
     bool (*eq)(const void *, const void *);
     int (*cmp)(const void *, const void *);
+    /* Spare slots behind `len`, so in-place inserts grow amortized instead of
+     * reallocating every entry. */
+    size_t cap;
 } lt_map;
 
 typedef struct {
@@ -107,6 +121,7 @@ typedef struct {
     unsigned char *vals;
     size_t len;
     size_t vsize;
+    size_t cap;
 } lt_dict;
 
 typedef struct {

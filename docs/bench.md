@@ -33,6 +33,11 @@ c       22 ms
 The two loop workloads now grow linearly in the measured targets instead of
 quadratically.
 
+Arena use on C (measured with `lt_arena_peak()`, `Dict`/`Map` build loops) also
+grows linearly now: 1k/4k/16k entries peak at 1.7 MB/6.9 MB/13.8 MB for the
+`Dict` loop (it was ~1.4 GB at 16k before the growth fix). `LT_ARENA_LIMIT_BYTES`
+caps the arena and aborts with a diagnostic instead of an out-of-memory kill.
+
 **Read with care**: the TypeScript number includes `vite-node` startup time, not
 just the workload. Increase the sizes in `bench/bench.lt` for a fairer signal.
 Rust and C are compiled ahead of time (`cargo build --release`, `cc -O2`), so
