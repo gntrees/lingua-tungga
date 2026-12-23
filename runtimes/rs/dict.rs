@@ -39,6 +39,15 @@ impl<V> LtDict<V> {
         self
     }
 
+    /// Clone the value for a read. `DictGet`/`DictContainsKey` are reads, not
+    /// removals, so they must not mutate (or consume) the dictionary.
+    pub fn get_cloned(&self, key: &Utf8) -> Option<V>
+    where
+        V: Clone,
+    {
+        self.get(key).cloned()
+    }
+
     /// Move one entry out. Unlike `remove`, this returns the value and does not
     /// require `V: Clone`, so a generic `DictGet` can use it.
     pub fn take(&mut self, key: &Utf8) -> Option<V> {

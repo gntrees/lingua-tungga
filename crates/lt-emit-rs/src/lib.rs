@@ -2859,7 +2859,7 @@ impl<'a> Emitter<'a> {
         use Builtin::*;
         match kind {
             ListPush | ListPop | ListMap | ListFilter | ListFold | ListAny | ListAll
-            | ListEnumerate | ListReverse | ListConcat => {
+            | ListEnumerate | ListReverse | ListConcat | ListGet => {
                 self.require_ty_bound(recv_ty, "std::clone::Clone");
             }
             ListSort => {
@@ -2920,8 +2920,9 @@ impl<'a> Emitter<'a> {
         result_ty: &Ty,
     ) -> String {
         // A `*Mut` builtin consumes a uniquely owned local, so the receiver is
-        // moved instead of cloned.
-        let recv = if kind.is_mut() {
+        // moved instead of cloned; a read-only builtin only borrows it, so a
+        // plain local is used without cloning the whole collection.
+        let recv = if kind.is_mut() || kind.borrows_receiver() {
             match receiver {
                 IrExpr::Var(name) => ident(name),
                 other => self.expr(other),
@@ -3420,14 +3421,7 @@ impl<'a> Emitter<'a> {
             Builtin::JsonNumber => format!("crate::lt::json_number_parse(&({recv}).0)"),
             Builtin::ListLen => format!("(({recv}).len() as u64)"),
             Builtin::ArrayLen => format!("(({recv}).len() as u64)"),
-            Builtin::ListGet => {
-                let list_value = self.helper_local("list_value");
-                let index = self.helper_local("index");
-                format!(
-                    "{{ let mut {list_value} = {recv}; let {index} = {}; if ({index} as usize) < {list_value}.len() {{ Some({list_value}.swap_remove({index} as usize)) }} else {{ None }} }}",
-                    arg(0)
-                )
-            }
+            Builtin::ListGet => format!("({recv}).get({} as usize).cloned()", arg(0)),
             Builtin::ArrayGet => {
                 let array_value = self.helper_local("array_value");
                 let index = self.helper_local("index");
@@ -3447,10 +3441,7 @@ impl<'a> Emitter<'a> {
                     arg(0)
                 )
             }
-            Builtin::ListPop => {
-                let list_value = self.helper_local("list_value");
-                format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.pop() }}")
-            }
+            Builtin::ListPop => format!("({recv}).last().cloned()"),
             Builtin::ListMap => {
                 let callback = self.helper_local("callback");
                 let item = self.helper_local("item");
@@ -3560,20 +3551,8 @@ impl<'a> Emitter<'a> {
             Builtin::MapLen | Builtin::DictLen | Builtin::SetLen => {
                 format!("(({recv}).len() as u64)")
             }
-            Builtin::MapGet => {
-                let map_value = self.helper_local("map_value");
-                format!(
-                    "{{ let mut {map_value} = {recv}; {map_value}.remove(&{}) }}",
-                    arg(0)
-                )
-            }
-            Builtin::DictGet => {
-                let dict_value = self.helper_local("dict_value");
-                format!(
-                    "{{ let mut {dict_value} = {recv}; {dict_value}.take(&{}) }}",
-                    arg(0)
-                )
-            }
+            Builtin::MapGet => format!("({recv}).get(&{}).cloned()", arg(0)),
+            Builtin::DictGet => format!("({recv}).get_cloned(&{})", arg(0)),
             Builtin::MapInsert => {
                 let map_value = self.helper_local("map_value");
                 format!(

@@ -38,6 +38,14 @@
 
 ### Fixed
 
+- **Rust `Map.get`/`Dict.get` no longer copy the whole collection.** `Map.get`
+  now borrows the map (`.get(&k).cloned()`) instead of cloning it per lookup, and
+  `Dict.get` reads through the new `LtDict::get_cloned` instead of consuming an
+  entry via `take`, so `Dict` reads no longer remove keys. Read-only builtins
+  (`len`, `get`, `keys`, `values`, `entries`, `contains*`, `join`, bytes and
+  text reads) also borrow a plain local instead of cloning it, and
+  `List.get`/`List.pop` borrow instead of cloning/`swap_remove`. `map_lookup`
+  at n=32000 went from 17.4 s to 3.9 ms and is now linear.
 - **Release script bumps install doc version.** `scripts/release.sh` phase one now
   updates the `LT_VERSION` example in `docs/install.md` along with README and
   release docs, and stages the file in the release PR.

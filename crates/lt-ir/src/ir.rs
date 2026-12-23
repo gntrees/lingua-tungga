@@ -665,6 +665,42 @@ impl Builtin {
     /// True for the in-place variants emitted by the ownership pass. Their
     /// receiver is a uniquely owned local, so emitters may move it instead of
     /// copying.
+    /// True for builtins that only read their receiver, so an emitter can
+    /// borrow it (Rust) instead of cloning the collection.
+    pub fn borrows_receiver(&self) -> bool {
+        matches!(
+            self,
+            Builtin::ListLen
+                | Builtin::ListGet
+                | Builtin::ListPop
+                | Builtin::ListContains
+                | Builtin::ListIndexOf
+                | Builtin::ListJoin
+                | Builtin::ArrayLen
+                | Builtin::ArrayGet
+                | Builtin::MapLen
+                | Builtin::MapGet
+                | Builtin::MapKeys
+                | Builtin::MapValues
+                | Builtin::MapEntries
+                | Builtin::MapContainsKey
+                | Builtin::DictLen
+                | Builtin::DictGet
+                | Builtin::DictKeys
+                | Builtin::DictValues
+                | Builtin::DictEntries
+                | Builtin::DictContainsKey
+                | Builtin::SetLen
+                | Builtin::SetContains
+                | Builtin::SetItems
+                | Builtin::BytesLen
+                | Builtin::BytesGet
+                | Builtin::BytesSlice
+                | Builtin::BytesToStr
+                | Builtin::JsonNumber
+        )
+    }
+
     pub fn is_mut(&self) -> bool {
         matches!(
             self,
