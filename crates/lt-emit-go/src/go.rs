@@ -709,7 +709,7 @@ struct Emitter<'a> {
 
 /// A stable label for a module: its package name, plus the module id only when
 /// two packages share a name. Helper type names must not depend on build order.
-fn module_label(program: &IrProgram, module: ModuleId) -> String {
+pub fn module_label(program: &IrProgram, module: ModuleId) -> String {
     let package = program.modules[module]
         .name
         .rsplit('/')

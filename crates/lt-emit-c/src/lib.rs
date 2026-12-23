@@ -1030,25 +1030,24 @@ pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &lt_hir:
     ctx.type_ref(ty)
 }
 
-/// Render the generated C Makefile with extra plugin `.c` files (paths
-/// relative to the target output root) compiled into `liblt.a`.
-pub fn native_makefile(program: &IrProgram, extra_sources: &[String]) -> String {
-    let ctx = Ctx::new(program, false);
-    ctx.makefile_with_sources(extra_sources)
-}
-
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_package_with(program, false)
+    emit_package_with_sources(program, false, &[])
 }
 
 pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_package_with(program, true)
+    emit_package_with_sources(program, true, &[])
 }
 
-fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+/// Emit package files (including the Makefile) with extra plugin `.c` files
+/// (paths relative to the target output root) compiled into `liblt.a`.
+pub fn emit_package_with_sources(
+    program: &IrProgram,
+    with_tests: bool,
+    extra_sources: &[String],
+) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
-    ctx.package_files()
+    ctx.package_files_with_sources(extra_sources)
 }
 
 impl<'a> Ctx<'a> {
@@ -1056,6 +1055,13 @@ impl<'a> Ctx<'a> {
     /// example first, so the display helpers it registers are part of this
     /// same `lt_api.h`/`lt_gen.c` pair.
     pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
+        self.package_files_with_sources(&[])
+    }
+
+    pub(crate) fn package_files_with_sources(
+        &mut self,
+        extra_sources: &[String],
+    ) -> Vec<EmittedFile> {
         let json_file = self.json_file();
         let plan = self.runtime_plan();
         let mut files = vec![
@@ -1085,7 +1091,7 @@ impl<'a> Ctx<'a> {
             },
             EmittedFile {
                 path: PathBuf::from("Makefile"),
-                contents: self.makefile_with_sources(&[]),
+                contents: self.makefile_with_sources(extra_sources),
             },
         ];
         if plan.fixed {

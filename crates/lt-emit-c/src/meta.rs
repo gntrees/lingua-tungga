@@ -896,9 +896,9 @@ impl<'a> Ctx<'a> {
         if plan.json_number {
             add("lt_json_number.c", "lt_json_number.o");
         }
-        for source in extra_sources {
+        for (index, source) in extra_sources.iter().enumerate() {
             let object = format!(
-                "native_{}.o",
+                "native_{index}_{}.o",
                 source
                     .chars()
                     .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })

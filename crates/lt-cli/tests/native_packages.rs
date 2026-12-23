@@ -393,6 +393,13 @@ rs = ["python3", "plugin.py"]
     fs.echo(name)
   }
 
+  export encoded :: () -> Utf8 {
+    match json.parse("1") {
+      Ok(value) => json.stringify(value)
+      Err(e) => ""
+    }
+  }
+
   smoke :: test {
     expect.eq(fs.echo("hi"), "hi")
     expect.eq(fs.ANSWER, 42)
@@ -457,6 +464,10 @@ rs = ["python3", "plugin.py"]
     assert!(
         c_makefile.contains("gen/fs/fs_impl.c"),
         "Makefile must compile plugin C sources:\n{c_makefile}"
+    );
+    assert!(
+        c_makefile.contains("lt_json.c"),
+        "Makefile must keep runtime domains such as json:\n{c_makefile}"
     );
     if Command::new("make").arg("--version").output().is_ok() {
         let make = Command::new("make")

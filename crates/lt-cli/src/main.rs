@@ -435,6 +435,7 @@ fn emitted_files(
     ir: &IrProgram,
     with_tests: bool,
     with_usage: bool,
+    native_c_sources: &[String],
 ) -> Option<Vec<(PathBuf, String)>> {
     let mut files: Vec<(PathBuf, String)> = match target {
         "ts" => if with_tests {
@@ -461,14 +462,10 @@ fn emitted_files(
         .into_iter()
         .map(|file| (file.path, file.contents))
         .collect(),
-        "c" => if with_tests {
-            lt_emit_c::emit_package_with_tests(ir)
-        } else {
-            lt_emit_c::emit_package(ir)
-        }
-        .into_iter()
-        .map(|file| (file.path, file.contents))
-        .collect(),
+        "c" => lt_emit_c::emit_package_with_sources(ir, with_tests, native_c_sources)
+            .into_iter()
+            .map(|file| (file.path, file.contents))
+            .collect(),
         "rs" => if with_tests {
             lt_emit_rs::emit_package_with_tests(ir)
         } else {
@@ -495,6 +492,7 @@ fn emitted_files(
                 .collect(),
             "c" => lt_emit_c::emit_usage(ir)
                 .into_iter()
+                .filter(|file| file.path.starts_with("usage/"))
                 .map(|file| (file.path, file.contents))
                 .collect(),
             "rs" => lt_emit_rs::emit_usage(ir)
@@ -3372,22 +3370,42 @@ fn native_identity(program: &lt_hir::Program, module_id: usize) -> NativePackage
 }
 
 fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
-    fn visit(dir: &Path, out: &mut Vec<(String, bool)>) {
+    fn visit(
+        dir: &Path,
+        visited: &mut std::collections::HashSet<PathBuf>,
+        out: &mut Vec<(String, bool)>,
+    ) {
+        if let Ok(canonical) = dir.canonicalize() {
+            if !visited.insert(canonical) {
+                return;
+            }
+        }
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
         let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
         entries.sort();
         for path in entries {
+            let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if metadata.file_type().is_symlink() {
+                continue;
+            }
             let name = path
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if path.is_dir() {
+            if metadata.is_dir() {
                 if matches!(name, ".git" | "target" | "out" | "node_modules" | "vendor") {
                     continue;
                 }
-                visit(&path, out);
+                // A nested directory with its own manifest is a separate project
+                // or path dependency, not part of the root project's packages.
+                if path.join("lt.toml").is_file() {
+                    continue;
+                }
+                visit(&path, visited, out);
             } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
                 if let Ok(source) = std::fs::read_to_string(&path) {
                     let parsed = parse(&source);
@@ -3399,7 +3417,8 @@ fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
         }
     }
     let mut out = Vec::new();
-    visit(root, &mut out);
+    let mut visited = std::collections::HashSet::new();
+    visit(root, &mut visited, &mut out);
     out
 }
 
@@ -3586,28 +3605,6 @@ fn native_contract_type(
     }
 }
 
-fn go_module_label(program: &IrProgram, module_id: usize) -> String {
-    let package = program.modules[module_id]
-        .name
-        .rsplit('/')
-        .next()
-        .unwrap_or(&program.modules[module_id].name);
-    let base = lt_emit_go::go::export_name(package);
-    let collisions = program
-        .modules
-        .iter()
-        .filter(|other| {
-            lt_emit_go::go::export_name(other.name.rsplit('/').next().unwrap_or(&other.name))
-                == base
-        })
-        .count();
-    if collisions > 1 {
-        format!("{base}{module_id}")
-    } else {
-        base
-    }
-}
-
 fn native_decl_target_name(
     target: &str,
     program: &IrProgram,
@@ -3644,7 +3641,7 @@ fn native_decl_target_name(
                 } else if is_export {
                     format!(
                         "Lt_{}{}",
-                        go_module_label(program, module.id),
+                        lt_emit_go::go::module_label(program, module.id),
                         lt_emit_go::go::export_name(name)
                     )
                 } else {
@@ -3920,7 +3917,7 @@ fn emit_with_native(
     with_tests: bool,
     with_usage: bool,
 ) -> Result<Vec<(PathBuf, Vec<u8>)>, String> {
-    let Some(initial) = emitted_files(target, ir, with_tests, with_usage) else {
+    let Some(initial) = emitted_files(target, ir, with_tests, with_usage, &[]) else {
         return Err(format!("unknown target `{target}`"));
     };
     let tasks = native_tasks(target, checked, manager)?;
@@ -4084,6 +4081,16 @@ fn emit_with_native(
                 ));
             }
             for relative in &validated.files {
+                if target == "c"
+                    && !relative
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.' | '/'))
+                {
+                    return Err(format!(
+                        "native package `{}`: C plugin path `{relative}` may contain only ASCII letters, digits, `_`, `-`, `.`, and `/`",
+                        task.id
+                    ));
+                }
                 let final_rel = format!("{pkg_dir}/{relative}");
                 if initial_map.contains_key(&final_rel) {
                     return Err(format!(
@@ -4107,7 +4114,18 @@ fn emit_with_native(
         for (module_id, entry) in entries {
             ir.modules[module_id].native_impl_entry = Some(entry);
         }
-        let Some(final_emitted) = emitted_files(target, ir, with_tests, with_usage) else {
+        let native_c_sources: Vec<String> = if target == "c" {
+            plugin_files
+                .iter()
+                .filter(|(path, _)| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+                .map(|(path, _)| path.to_string_lossy().replace('\\', "/"))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let Some(final_emitted) =
+            emitted_files(target, ir, with_tests, with_usage, &native_c_sources)
+        else {
             return Err(format!("unknown target `{target}`"));
         };
         let mut out: Vec<(PathBuf, Vec<u8>)> = Vec::new();
@@ -4119,27 +4137,14 @@ fn emit_with_native(
             }
             out.push((path, contents.into_bytes()));
         }
-        let mut native_c_sources = Vec::new();
         for (path, contents) in plugin_files {
             let key = path.to_string_lossy().replace('\\', "/");
-            if target == "c" && path.extension().and_then(|ext| ext.to_str()) == Some("c") {
-                native_c_sources.push(key.clone());
-            }
             if !all_paths.insert(key.clone()) {
                 return Err(format!(
                     "plugin output `{key}` collides with a compiler-emitted file"
                 ));
             }
             out.push((path, contents));
-        }
-        if target == "c" && !native_c_sources.is_empty() {
-            let makefile = lt_emit_c::native_makefile(ir, &native_c_sources);
-            if let Some((_, contents)) = out
-                .iter_mut()
-                .find(|(path, _)| path.as_path() == Path::new("Makefile"))
-            {
-                *contents = makefile.into_bytes();
-            }
         }
         Ok(out)
     })();
