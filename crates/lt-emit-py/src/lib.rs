@@ -2,6 +2,8 @@
 
 pub mod py;
 
+pub use py::native_contract_type;
+
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 

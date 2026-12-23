@@ -2,6 +2,8 @@
 
 pub mod ts;
 
+pub use ts::native_contract_type;
+
 use std::path::PathBuf;
 
 use lt_ir::IrProgram;

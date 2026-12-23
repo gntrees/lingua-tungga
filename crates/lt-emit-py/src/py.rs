@@ -17,6 +17,9 @@ const RESERVED: &[&str] = &[
 /// declaration whose generated name would equal this one is renamed instead.
 const RUNTIME_ALIAS: &str = "_lt";
 
+/// Fixed import alias for a native package's plugin-provided implementation.
+const NATIVE_IMPL_ALIAS: &str = "__lt_native_impl";
+
 pub fn snake(name: &str) -> String {
     let mut out = String::new();
     for (index, ch) in name.chars().enumerate() {
@@ -338,6 +341,57 @@ fn indent(level: usize) -> String {
     "    ".repeat(level)
 }
 
+fn native_impl_import(module: &IrModule, entry: &str) -> String {
+    let normalized = entry.replace('\\', "/");
+    let trimmed = normalized.strip_suffix(".py").unwrap_or(&normalized);
+    let (dir, stem) = match trimmed.rsplit_once('/') {
+        Some((dir, stem)) => (dir, stem),
+        None => ("", trimmed),
+    };
+    let module_dir = match module.name.rsplit_once('/') {
+        Some((dir, _)) => format!("gen/{dir}"),
+        None => "gen".to_string(),
+    };
+    let from_parts: Vec<&str> = if module_dir.is_empty() {
+        Vec::new()
+    } else {
+        module_dir.split('/').collect()
+    };
+    let to_parts: Vec<&str> = if dir.is_empty() {
+        Vec::new()
+    } else {
+        dir.split('/').collect()
+    };
+    let mut common = 0;
+    while common < from_parts.len()
+        && common < to_parts.len()
+        && from_parts[common] == to_parts[common]
+    {
+        common += 1;
+    }
+    let dots = ".".repeat(from_parts.len() - common + 1);
+    let remaining = to_parts[common..].join(".");
+    format!("from {dots}{remaining} import {stem} as {NATIVE_IMPL_ALIAS}")
+}
+
+/// Exact target type spelling for a native package contract in `module`'s
+/// context, including cross-module `m<id>` qualifiers used by emitted wrappers.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> String {
+    let mut emitter = Emitter {
+        program,
+        module,
+        used: BTreeSet::new(),
+        tests_mode: false,
+        usage_mode: false,
+        aliases: Vec::new(),
+        declared: std::collections::BTreeSet::new(),
+        reserved: BTreeSet::new(),
+        shadowed: module_shadowed(module),
+        vars: std::collections::HashMap::new(),
+    };
+    emitter.type_ref(ty)
+}
+
 #[derive(Clone)]
 enum Tail {
     Plain,
@@ -613,6 +667,10 @@ impl<'a> Emitter<'a> {
             out.push_str("import builtins\n");
         }
         out.push_str("import lt_runtime as _lt\n");
+        if let Some(entry) = &self.module.native_impl_entry {
+            out.push_str(&native_impl_import(self.module, entry));
+            out.push('\n');
+        }
         out.push_str("from dataclasses import dataclass\n");
         for id in &self.used {
             out.push_str(&format!(
@@ -1375,6 +1433,7 @@ impl<'a> Emitter<'a> {
         for handle in &module.handles {
             names.push(self.type_target(id, &handle.name));
         }
+        names.push(NATIVE_IMPL_ALIAS.to_string());
         self.reserved.extend(names);
     }
 
@@ -3021,6 +3080,7 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 ty,
+                impl_name,
                 ..
             } => {
                 let mut prelude = Vec::new();
@@ -3032,16 +3092,20 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                let local = *module == self.module.id && !self.tests_mode;
-                let callee = self.value_target(*module, name);
-                let target = if local {
-                    callee
+                let call = if let Some(impl_name) = impl_name {
+                    format!("{NATIVE_IMPL_ALIAS}.{impl_name}({})", rendered.join(", "))
                 } else {
-                    self.use_module(*module);
-                    self.qualify(*module, &callee)
+                    let local = *module == self.module.id && !self.tests_mode;
+                    let callee = self.value_target(*module, name);
+                    let target = if local {
+                        callee
+                    } else {
+                        self.use_module(*module);
+                        self.qualify(*module, &callee)
+                    };
+                    format!("{target}({})", rendered.join(", "))
                 };
-                let code =
-                    self.with_named_type_metadata(ty, format!("{target}({})", rendered.join(", ")));
+                let code = self.with_named_type_metadata(ty, call);
                 Frag { prelude, code }
             }
             IrExpr::Builtin {
