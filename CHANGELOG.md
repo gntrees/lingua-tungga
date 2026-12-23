@@ -4,6 +4,10 @@
 
 ### Changed
 
+- **Benchmark covers every target.** `bench/bench.lt` is migrated to the current
+  syntax, adds explicit `list_push_loop` and `map_insert_loop` workloads at
+  1,000 and 2,000 iterations, and `scripts/bench.sh` now times `rs` and `c`
+  alongside `ts`, `py`, and `go`; `docs/bench.md` records the baseline.
 - **Unguarded simple matches emit compact dispatch.** Generated code for matches
   without guards whose arms only bind/wildcard or match top-level variant tags
   now uses one `if`/`else` chain (and a native `match` with inline arms for Rust)
