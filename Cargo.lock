@@ -472,6 +472,7 @@ dependencies = [
  "lt-pkg",
  "lt-playground",
  "lt-syntax",
+ "serde",
  "serde_json",
 ]
 

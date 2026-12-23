@@ -1,0 +1,639 @@
+#![cfg(unix)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_lt")
+}
+
+fn temp_project(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "lt-native-cli-{tag}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    dir
+}
+
+fn write(dir: &Path, relative: &str, contents: &str) {
+    let path = dir.join(relative);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).unwrap();
+    }
+    std::fs::write(path, contents).unwrap();
+}
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(bin())
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run lt")
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn basic_manifest(provider: bool) -> String {
+    if provider {
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"plugin.py\"]\n".to_string()
+    } else {
+        "[dependencies]\n".to_string()
+    }
+}
+
+const FS_NATIVE: &str = r#"fs :: native {
+  export echo :: (text: Utf8) -> Utf8
+  export ANSWER: I64
+}
+"#;
+
+const APP_IMPORTING_FS: &str = r#"app :: package {
+  fs { echo } :: import
+
+  export greet :: (name: Utf8) -> Utf8 {
+    fs.echo(name)
+  }
+}
+"#;
+
+const CANARY_PLUGIN: &str = r#"import pathlib, sys
+pathlib.Path("plugin-ran").write_text("yes")
+sys.exit(1)
+"#;
+
+#[test]
+fn check_and_fmt_do_not_execute_provider() {
+    let dir = temp_project("no-exec");
+    write(&dir, "lt.toml", &basic_manifest(true));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(&dir, "plugin.py", CANARY_PLUGIN);
+
+    let check = run(&dir, &["check", "src/app.lt", "src/fs.lt"]);
+    assert!(check.status.success(), "check failed: {}", stderr(&check));
+    assert!(
+        !dir.join("plugin-ran").exists(),
+        "check must not execute the provider"
+    );
+
+    let fmt = run(&dir, &["fmt", "src/fs.lt", "src/app.lt"]);
+    assert!(fmt.status.success(), "fmt failed: {}", stderr(&fmt));
+    assert!(
+        !dir.join("plugin-ran").exists(),
+        "fmt must not execute the provider"
+    );
+}
+
+#[test]
+fn build_ts_native_package_with_fixture_plugin() {
+    let dir = temp_project("ts-build");
+    write(&dir, "lt.toml", &basic_manifest(true));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(
+        &dir,
+        "plugin.py",
+        r#"import argparse, json, pathlib
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+
+assert contract["protocol_version"] == 1, contract
+assert contract["target"] == "ts", contract
+assert contract["package"]["name"] == "fs", contract
+assert contract["package"]["dependency"] == "root", contract
+assert contract["package"]["dependency_key"] is None, contract
+assert contract["package"]["output_dir"] == "src", contract
+assert contract["package"]["output_module"] == "fs", contract
+skeleton = [entry for entry in contract["skeleton_files"] if entry["relative"] == "src/fs.ts"]
+assert skeleton, contract["skeleton_files"]
+assert pathlib.Path(skeleton[0]["path"]).is_file()
+
+functions = {entry["name"]: entry for entry in contract["functions"]}
+echo = functions["echo"]
+assert echo["impl_name"] == "__lt_native_fs_echo", echo
+assert echo["is_export"] is True and echo["is_api"] is False, echo
+assert echo["params"][0]["name"] == "text", echo
+assert echo["params"][0]["lt_type"] == "Utf8", echo
+assert echo["params"][0]["target_type"] == "string", echo
+assert echo["ret"]["target_type"] == "string", echo
+assert echo["span"]["line"] == 2, echo["span"]
+
+bindings = {entry["name"]: entry for entry in contract["bindings"]}
+answer = bindings["ANSWER"]
+assert answer["impl_name"] == "__lt_native_get_ANSWER", answer
+assert answer["target_type"] == "bigint", answer
+
+out = pathlib.Path(args.out)
+(out / "fs.impl.ts").write_text(
+    "export function __lt_native_fs_echo(text: string): string { return text; }\n"
+    "export function __lt_native_get_ANSWER(): bigint { return 42n; }\n"
+)
+(out / "result.json").write_text(
+    json.dumps({"protocol_version": 1, "files": ["fs.impl.ts"]})
+)
+"#,
+    );
+
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert!(build.status.success(), "build failed: {}", stderr(&build));
+    let impl_file = dir.join("out/ts/src/fs.impl.ts");
+    assert!(impl_file.is_file(), "missing plugin impl file");
+    let wrapper = std::fs::read_to_string(dir.join("out/ts/src/fs.ts")).unwrap();
+    assert!(
+        wrapper.contains("__lt_native_fs_echo"),
+        "wrapper does not call impl symbol:\n{wrapper}"
+    );
+    assert!(
+        wrapper.contains("__lt_native_get_ANSWER"),
+        "wrapper does not read binding getter:\n{wrapper}"
+    );
+    assert!(
+        wrapper.contains("fs.impl"),
+        "wrapper does not import plugin entry:\n{wrapper}"
+    );
+    assert!(
+        !dir.join("out/ts/result.json").exists(),
+        "result.json must not be copied into output"
+    );
+}
+
+#[test]
+fn missing_provider_fails_build_and_test_but_not_check() {
+    let dir = temp_project("missing-provider");
+    write(&dir, "lt.toml", &basic_manifest(false));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(&dir, "plugin.py", CANARY_PLUGIN);
+
+    let check = run(&dir, &["check", "src/app.lt", "src/fs.lt"]);
+    assert!(check.status.success(), "check failed: {}", stderr(&check));
+
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert_eq!(build.status.code(), Some(1));
+    let err = stderr(&build);
+    assert!(err.contains("native package `fs`"), "{err}");
+    assert!(err.contains("target `ts`"), "{err}");
+
+    let test = run(&dir, &["test", "-t", "py", "--run", "src/app.lt"]);
+    assert_eq!(test.status.code(), Some(1));
+    let err = stderr(&test);
+    assert!(err.contains("native package `fs`"), "{err}");
+    assert!(err.contains("target `py`"), "{err}");
+    assert!(!dir.join("plugin-ran").exists());
+}
+
+#[test]
+fn type_only_native_package_needs_no_provider() {
+    let dir = temp_project("type-only");
+    write(&dir, "lt.toml", "[dependencies]\n");
+    write(
+        &dir,
+        "src/types.lt",
+        r#"types :: native {
+  export File :: struct {
+    fd: I64
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  types { File } :: import
+
+  export fd_of :: (file: File) -> I64 {
+    file.fd
+  }
+}
+"#,
+    );
+
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert!(build.status.success(), "build failed: {}", stderr(&build));
+    let types = std::fs::read_to_string(dir.join("out/ts/src/types.ts")).unwrap();
+    assert!(types.contains("File"), "{types}");
+    assert!(!dir.join("out/ts/src/types.impl.ts").exists());
+    assert!(!stderr(&build).contains("provider"));
+}
+
+#[test]
+fn rejects_escaping_result_path_without_touching_output() {
+    let dir = temp_project("bad-result");
+    write(&dir, "lt.toml", &basic_manifest(true));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(
+        &dir,
+        "plugin.py",
+        r#"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+out = pathlib.Path(args.out)
+(out / "result.json").write_text(json.dumps({"protocol_version": 1, "files": ["../escape.ts"]}))
+"#,
+    );
+    write(&dir, "out/ts/sentinel.txt", "keep");
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert_eq!(build.status.code(), Some(1));
+    let err = stderr(&build);
+    assert!(err.contains("clean relative path"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out/ts/sentinel.txt")).unwrap(),
+        "keep"
+    );
+    assert!(!dir.join("out/ts/src/fs.impl.ts").exists());
+    assert!(!dir.join("out/ts/escape.ts").exists());
+}
+
+#[test]
+fn reports_plugin_diagnostics_with_location_and_item() {
+    let dir = temp_project("diagnostics");
+    write(&dir, "lt.toml", &basic_manifest(true));
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(
+        &dir,
+        "plugin.py",
+        r#"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+out = pathlib.Path(args.out)
+(out / "result.json").write_text(json.dumps({
+    "protocol_version": 1,
+    "files": [],
+    "diagnostics": [{
+        "code": "E001",
+        "message": "unable to implement echo",
+        "item": "echo",
+    }],
+}))
+"#,
+    );
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert_eq!(build.status.code(), Some(1));
+    let err = stderr(&build);
+    assert!(err.contains("E001"), "{err}");
+    assert!(err.contains("unable to implement echo"), "{err}");
+    assert!(err.contains("src/fs.lt:2:3"), "{err}");
+    assert!(err.contains("echo"), "{err}");
+}
+
+#[test]
+fn manifest_keys_must_name_existing_native_packages() {
+    let dir = temp_project("manifest-key");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"ghost\"]\nts = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  export id :: (x: I64) -> I64 {\n    x\n  }\n}\n",
+    );
+    let check = run(&dir, &["check", "src/app.lt"]);
+    assert_eq!(check.status.code(), Some(1));
+    let err = stderr(&check);
+    assert!(err.contains("does not name a native package"), "{err}");
+    assert!(err.contains("ghost"), "{err}");
+}
+
+const ALL_TARGETS_PLUGIN: &str = r##"import argparse, json, pathlib
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+out = pathlib.Path(args.out)
+target = contract["target"]
+functions = {entry["name"]: entry for entry in contract["functions"]}
+echo = functions["echo"]
+binding = {entry["name"]: entry for entry in contract["bindings"]}["ANSWER"]
+arg = echo["params"][0]["target_type"]
+ret = echo["ret"]["target_type"]
+bind_ty = binding["target_type"]
+impl = echo["impl_name"]
+getter = binding["impl_name"]
+if target == "ts":
+    (out / "fs.impl.ts").write_text(
+        f"export function {impl}(text: {arg}): {ret} {{ return text; }}\n"
+        f"export function {getter}(): {bind_ty} {{ return 42n; }}\n"
+    )
+    files = ["fs.impl.ts"]
+elif target == "py":
+    (out / "fs_impl.py").write_text(
+        f"def {impl}(text: {arg}) -> {ret}:\n    return text\n"
+        f"def {getter}() -> {bind_ty}:\n    return 42\n"
+    )
+    files = ["fs_impl.py"]
+elif target == "go":
+    (out / "fs_impl.go").write_text(
+        "package fs\n\nimport \"linguatungga/lt\"\n\n"
+        f"func {impl}(text {arg}) {ret} {{ return text }}\n"
+        f"func {getter}() {bind_ty} {{ return 42 }}\n"
+    )
+    files = ["fs_impl.go"]
+elif target == "c":
+    (out / "fs_impl.c").write_text(
+        "#include \"lt_api.h\"\n"
+        f"{ret} {impl}({arg} text) {{ return text; }}\n"
+        f"{bind_ty} {getter}(void) {{ return 42; }}\n"
+    )
+    files = ["fs_impl.c"]
+else:
+    (out / "fs_impl.rs").write_text(
+        f"pub fn {impl}(text: {arg}) -> {ret} {{ text }}\n"
+        f"pub fn {getter}() -> {bind_ty} {{ 42 }}\n"
+    )
+    files = ["fs_impl.rs"]
+(out / "result.json").write_text(json.dumps({"protocol_version": 1, "files": files}))
+"##;
+
+#[test]
+fn builds_native_package_for_all_five_targets() {
+    let dir = temp_project("all-targets");
+    write(
+        &dir,
+        "lt.toml",
+        r#"[dependencies]
+
+[native."fs"]
+ts = ["python3", "plugin.py"]
+py = ["python3", "plugin.py"]
+go = ["python3", "plugin.py"]
+c = ["python3", "plugin.py"]
+rs = ["python3", "plugin.py"]
+"#,
+    );
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  fs :: import
+
+  export greet :: (name: Utf8) -> Utf8 {
+    fs.echo(name)
+  }
+
+  smoke :: test {
+    expect.eq(fs.echo("hi"), "hi")
+    expect.eq(fs.ANSWER, 42)
+  }
+}
+"#,
+    );
+    write(&dir, "plugin.py", ALL_TARGETS_PLUGIN);
+
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let build = run(&dir, &["build", "-t", target, "src/app.lt"]);
+        assert!(
+            build.status.success(),
+            "{target} build failed: {}",
+            stderr(&build)
+        );
+    }
+
+    let ts_wrapper = std::fs::read_to_string(dir.join("out/ts/src/fs.ts")).unwrap();
+    assert!(
+        ts_wrapper.contains("__lt_native_impl.__lt_native_fs_echo"),
+        "{ts_wrapper}"
+    );
+    assert!(
+        ts_wrapper.contains("__lt_native_impl.__lt_native_get_ANSWER"),
+        "{ts_wrapper}"
+    );
+    assert!(dir.join("out/ts/src/fs.impl.ts").is_file());
+
+    let py_wrapper = std::fs::read_to_string(dir.join("out/py/gen/fs.py")).unwrap();
+    assert!(
+        py_wrapper.contains("__lt_native_impl.__lt_native_fs_echo"),
+        "{py_wrapper}"
+    );
+    assert!(
+        py_wrapper.contains("__lt_native_impl.__lt_native_get_ANSWER"),
+        "{py_wrapper}"
+    );
+    assert!(dir.join("out/py/gen/fs_impl.py").is_file());
+
+    let go_wrapper = std::fs::read_to_string(dir.join("out/go/gen/fs/fs.go")).unwrap();
+    assert!(go_wrapper.contains("__lt_native_fs_echo("), "{go_wrapper}");
+    assert!(
+        go_wrapper.contains("__lt_native_get_ANSWER("),
+        "{go_wrapper}"
+    );
+    assert!(dir.join("out/go/gen/fs/fs_impl.go").is_file());
+
+    let c_header = std::fs::read_to_string(dir.join("out/c/lt_api.h")).unwrap();
+    assert!(
+        c_header.contains("extern lt_utf8 __lt_native_fs_echo"),
+        "{c_header}"
+    );
+    assert!(
+        c_header.contains("extern int64_t __lt_native_get_ANSWER"),
+        "{c_header}"
+    );
+    let c_gen = std::fs::read_to_string(dir.join("out/c/lt_gen.c")).unwrap();
+    assert!(c_gen.contains("__lt_native_fs_echo("), "{c_gen}");
+    assert!(dir.join("out/c/gen/fs/fs_impl.c").is_file());
+
+    let rust_lib = std::fs::read_to_string(dir.join("out/rs/src/lib.rs")).unwrap();
+    assert!(rust_lib.contains("include!(\"fs_impl.rs\");"), "{rust_lib}");
+    assert!(rust_lib.contains("__lt_native_fs_echo("), "{rust_lib}");
+    assert!(dir.join("out/rs/src/fs_impl.rs").is_file());
+
+    // Python output is executable directly: exercise the wrapper/impl and
+    // the immutable binding getter through CPython.
+    let py_run = Command::new("python3")
+        .args([
+            "-c",
+            "import gen.app as app, gen.fs as fs; assert app._lt_app_greet('hi') == 'hi'; assert fs._lt_fs_ANSWER == 42",
+        ])
+        .current_dir(dir.join("out/py"))
+        .output()
+        .expect("python3");
+    assert!(
+        py_run.status.success(),
+        "python output failed: {}",
+        String::from_utf8_lossy(&py_run.stderr)
+    );
+}
+
+const ORDER_PLUGIN: &str = r##"import argparse, json, pathlib
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+package = contract["package"]["name"]
+out = pathlib.Path(args.out)
+with pathlib.Path("invocations.log").open("a") as log:
+    log.write(package + "\n")
+if package == "fs":
+    imported = {entry["package"] for entry in contract["imports"]}
+    assert imported == {"base", "util"}, contract["imports"]
+    assert all(entry["target_module"] for entry in contract["imports"]), contract["imports"]
+    assert any(entry["package"] == "util" and entry["target_module"] == "./util" for entry in contract["imports"]), contract["imports"]
+functions = {entry["name"]: entry for entry in contract["functions"]}
+echo = functions.get("echo") or next(iter(functions.values()))
+impl = echo["impl_name"]
+arg = echo["params"][0]["target_type"]
+ret = echo["ret"]["target_type"]
+(out / f"{package}_impl.ts").write_text(
+    f"export function {impl}(text: {arg}): {ret} {{ return text; }}\n"
+)
+(out / "result.json").write_text(
+    json.dumps({"protocol_version": 1, "files": [f"{package}_impl.ts"]})
+)
+"##;
+
+#[test]
+fn native_package_imports_ordinary_and_native_in_topological_order() {
+    let dir = temp_project("imports-order");
+    write(
+        &dir,
+        "lt.toml",
+        r#"[dependencies]
+
+[native."base"]
+ts = ["python3", "plugin.py"]
+
+[native."fs"]
+ts = ["python3", "plugin.py"]
+"#,
+    );
+    write(
+        &dir,
+        "src/base.lt",
+        r#"base :: native {
+  export Tag :: struct {
+    name: Utf8
+  }
+
+  export make :: (name: Utf8) -> Tag
+}
+"#,
+    );
+    write(
+        &dir,
+        "src/util.lt",
+        r#"util :: package {
+  export Extra :: struct {
+    label: Utf8
+  }
+
+  export shout :: (text: Utf8) -> Utf8 {
+    text
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "src/fs.lt",
+        r#"fs :: native {
+  base :: import
+  util { Extra } :: import
+
+  export Pair :: struct {
+    tag: base.Tag
+    extra: Extra
+  }
+
+  export echo :: (text: Utf8) -> Utf8
+}
+"#,
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        "app :: package {\n  fs :: import\n\n  export run :: (text: Utf8) -> Utf8 {\n    fs.echo(text)\n  }\n}\n",
+    );
+    write(&dir, "plugin.py", ORDER_PLUGIN);
+
+    let build = run(&dir, &["build", "-t", "ts", "src/app.lt"]);
+    assert!(build.status.success(), "build failed: {}", stderr(&build));
+    let log = std::fs::read_to_string(dir.join("invocations.log")).unwrap();
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(lines, vec!["base", "fs"]);
+    assert!(dir.join("out/ts/src/base_impl.ts").is_file());
+    assert!(dir.join("out/ts/src/fs_impl.ts").is_file());
+    assert!(dir.join("out/ts/src/util.ts").is_file());
+}
+
+#[test]
+fn native_api_proxy_runs_under_c() {
+    if Command::new("cc").arg("--version").output().is_err() {
+        return;
+    }
+    let dir = temp_project("api-c");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\nc = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/fs.lt",
+        "fs :: native {\n  export api shout :: (text: Utf8) -> Utf8\n}\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  fs :: import
+
+  smoke :: test {
+    expect.eq(fs.shout("hi"), "hi")
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "plugin.py",
+        r##"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+out = pathlib.Path(args.out)
+function = contract["functions"][0]
+arg = function["params"][0]["target_type"]
+ret = function["ret"]["target_type"]
+impl = function["impl_name"]
+(out / "fs_impl.c").write_text(
+    "#include \"lt_api.h\"\n"
+    f"{ret} {impl}({arg} text) {{ return text; }}\n"
+)
+(out / "result.json").write_text(
+    json.dumps({"protocol_version": 1, "files": ["fs_impl.c"]})
+)
+"##,
+    );
+    let test = run(&dir, &["test", "-t", "c", "--run", "src/app.lt"]);
+    assert!(
+        test.status.success(),
+        "C api wrapper test failed: {}",
+        stderr(&test)
+    );
+}

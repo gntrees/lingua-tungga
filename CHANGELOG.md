@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- **Native packages and compiler plugins.** `name :: native { ... }` declares an
+  interface-only package whose `struct`/`enum`/`handle` declarations are still
+  emitted by the compiler, while bodyless procedures and initializer-less typed
+  bindings are implemented per target by a root-configured subprocess provider
+  (`[native."pkg"]` / `[native."dep/pkg"]` in `lt.toml`). The compiler keeps
+  ownership of public names, mangling, `api` boundary conversion, and wrapper
+  emission, invokes providers with a versioned contract JSON (`--contract`,
+  `--out`), validates `result.json` paths and diagnostics, and commits package
+  output atomically. `lt check`/`lt fmt`/LSP never execute providers; missing
+  providers fail build/test before artifacts or tests run. Impl symbol naming,
+  staging/entry conventions, and the full plugin protocol are specified in
+  `docs/design/native-packages.md`; covered by syntax, manifest, emitter, and
+  end-to-end CLI fixture tests across all five targets.
+
 ### Changed
 
 - **Build-up loops mutate in place instead of copying.** A new conservative
