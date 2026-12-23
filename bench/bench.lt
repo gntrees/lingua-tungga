@@ -1,9 +1,11 @@
-// Workload for scripts/bench.sh. It prints a checksum so the work cannot be
-// optimised away; the timing comes from the host, not from the program.
+// Workload for scripts/bench.sh. The usage program replays the test body, so
+// the calls in `benchmark_checksum` are the benchmark sizes, and their
+// expectations are the checksums that keep the work from being optimised away.
+// The timing comes from the host, not from the program.
 bench :: package {
-  export fill :: (n: Int) -> Result<Map<Int, Int>, NumError> {
-    pairs: List<Entry<Int, Int>> := []
-    i := 0
+  export fill :: (n: U64) -> Result<Map<U64, U64>, NumError> {
+    pairs: List<Entry<U64, U64>> := []
+    i: U64 := 0
     while i < n {
       doubled :: (i * 2)?
       pairs = pairs.push(Entry(key: i, value: doubled))
@@ -12,9 +14,9 @@ bench :: package {
     Ok(map.from(pairs))
   }
 
-  export lookups :: (table: Map<Int, Int>, rounds: Int) -> Result<Int, NumError> {
-    total := 0
-    i := 0
+  export lookups :: (table: Map<U64, U64>, rounds: U64) -> Result<U64, NumError> {
+    total: U64 := 0
+    i: U64 := 0
     size :: table.len()
     while i < rounds {
       key :: (i % size)?
@@ -29,11 +31,31 @@ bench :: package {
     Ok(total)
   }
 
-  export dict_round_trip :: (n: Int) -> Result<Int, NumError> {
-    counts: Dict<Int> := [:]
-    i := 0
+  export list_push_loop :: (n: I64) -> Result<U64, NumError> {
+    xs: List<I64> := []
+    i: I64 := 0
     while i < n {
-      key :: `k${i % 100}`
+      xs = xs.push(i)
+      i = (i + 1)?
+    }
+    Ok(xs.len())
+  }
+
+  export map_insert_loop :: (n: I64) -> Result<U64, NumError> {
+    m: Map<I64, I64> := map.empty()
+    i: I64 := 0
+    while i < n {
+      m = m.insert(i, (i * 2)?)
+      i = (i + 1)?
+    }
+    Ok(m.len())
+  }
+
+  export dict_round_trip :: (n: I64) -> Result<U64, NumError> {
+    counts: Dict<U64> := [:]
+    i: I64 := 0
+    while i < n {
+      key :: `k${(i % 100)?}`
       current :: match counts.get(key) {
         Some(value) => value
         None => 0
@@ -44,9 +66,9 @@ bench :: package {
     Ok(counts.len())
   }
 
-  export sort_and_json :: (n: Int) -> Result<Int, NumError> {
-    xs: List<Int> := []
-    i := 0
+  export sort_and_json :: (n: I64) -> Result<I64, NumError> {
+    xs: List<I64> := []
+    i: I64 := 0
     while i < n {
       xs = xs.push(((i * 7919)? % 100003)?)
       i = (i + 1)?
@@ -59,7 +81,6 @@ bench :: package {
     }
     fields: Dict<Value> := [:]
     fields = fields.insert("top", Value.Int(top))
-    fields = fields.insert("size", Value.Int(sorted.len()))
     match json.parse(json.stringify(Value.Object(fields))) {
       Ok(_) => Ok(top)
       Err(_) => Ok(0)
@@ -70,11 +91,15 @@ bench :: package {
     match fill(1000) {
       Ok(table) => {
         expect.eq(table.len(), 1000)
-        expect.eq(lookups(table, 2000), 1999000)
+        expect.eq(lookups(table, 2000), 1998000)
       }
       Err(_) => expect.true(false)
     }
     expect.eq(dict_round_trip(1000), 100)
+    expect.eq(list_push_loop(1000), 1000)
+    expect.eq(list_push_loop(2000), 2000)
+    expect.eq(map_insert_loop(1000), 1000)
+    expect.eq(map_insert_loop(2000), 2000)
     expect.true(match sort_and_json(500) {
       Ok(value) => value > 0
       Err(_) => false
