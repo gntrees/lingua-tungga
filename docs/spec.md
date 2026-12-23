@@ -600,6 +600,17 @@ Rules:
   remains visible to LT imports but is renamed out of the contract namespace in generated code.
 - Package-level bindings use `::` (immutable), are evaluated eagerly, and must not form cycles.
   `::` may contain a runtime expression; there is no comptime evaluator.
+- **Native packages.** A package may instead be written `name :: native { ... }`
+  (interface-only). `struct`, `enum`, `handle`, and imports keep their normal
+  form; procedures are bodyless signatures
+  (`export read :: (path: Utf8) -> Result<Utf8, IoError>`) and bindings are typed
+  without an initializer (`export MAX_PATH: I64`). Tests, procedure bodies,
+  binding initializers, and generic parameters on procedures or bindings are
+  compile errors. A `native { ... }` block cannot be nested. Type checking and
+  callers are unchanged; per-target implementations come from root-configured
+  `[native]` providers and the compiler keeps ownership of exported names,
+  wrappers, and `api` boundaries. The provider/plugin protocol and staging
+  rules are specified in [`design/native-packages.md`](design/native-packages.md).
 
 ### 6.2 Struct
 

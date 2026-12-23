@@ -1,7 +1,7 @@
 # Native packages and compiler plugins
 
-> **Status: proposed design** (not implemented). This document is the source of
-> truth for `native package` declarations and the per-package plugin protocol.
+> **Status: implemented** (unreleased). This document is the source of truth
+> for `name :: native { ... }` declarations and the per-package plugin protocol.
 > It builds on the package/import model in
 > [`../import-v4.md`](../import-v4.md) and the `api`/`export` contract in
 > [`api-surface.md`](api-surface.md) and
@@ -408,7 +408,27 @@ Field semantics:
 The compiler may include additional metadata fields later without bumping
 `protocol_version` when they are additive and optional.
 
-### 6.3 Plugin output and `result.json`
+### 6.3 Staging layout and entry file (implementation convention)
+
+- `--out` is a fresh staging directory representing the package's target output
+  directory (`package.output_dir`). Files listed in `result.json` are relative
+  to that staging directory and are committed beneath
+  `<target-out>/<package.output_dir>/`.
+- `skeleton_files[].path` points at compiler-owned read-only copies in a
+  temporary skeleton tree (mirroring the target output layout) that the plugin
+  may read to see types, signatures, and imports. `skeleton_files[].relative`
+  is the path relative to the target output root.
+- The **first entry in `files`** is the implementation entry file for targets
+  whose wrapper must import/include plugin code (`ts`, `py`, `rs`). The CLI
+  records it as the compiled `native_impl_entry` used by the emitter; for
+  `ts`/`py` it must be a direct child of the staging directory, for `rs` it may
+  be any path beneath the staging (`src/`) directory, and `go` plugin files
+  must be direct children of the package directory. `c` files are compiled
+  together with the generated C sources and need no entry import.
+- Impl-bearing packages must list at least one file; `result.json` itself is
+  never copied to the final output.
+
+### 6.4 Plugin output and `result.json`
 
 The plugin writes generated implementation/helper files inside `--out` and a
 manifest `result.json` at the staging root:
