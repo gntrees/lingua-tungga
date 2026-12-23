@@ -97,14 +97,6 @@ function sortedEntries<K, V>(value: Map<K, V>): [K, V][] {
   return [...value.entries()].sort((left, right) => cmp(left[0], right[0]));
 }
 
-function sortedMap<K, V>(entries: Iterable<readonly [K, V]>): Map<K, V> {
-  const out = new Map<K, V>();
-  for (const [key, item] of entries) out.set(key, item);
-  const sorted = new Map<K, V>();
-  for (const [key, item] of sortedEntries(out)) sorted.set(key, item);
-  return brandMap(sorted);
-}
-
 export function mapEmpty<K, V>(): Map<K, V> {
   return brandMap(new Map<K, V>());
 }
@@ -114,9 +106,9 @@ export function nativeMapFrom<K, V, E>(
   key: (entry: E) => K,
   value: (entry: E) => V,
 ): Map<K, V> {
-  return sortedMap(
-    entries.map((entry) => [key(entry), value(entry)] as const),
-  );
+  const out = new Map<K, V>();
+  for (const entry of entries) out.set(key(entry), value(entry));
+  return brandMap(out);
 }
 
 export function mapFrom<K, V, E>(
@@ -154,7 +146,9 @@ export function mapInsert<K, V>(
   item: V,
 ): Map<K, V> | LMap<K, V> {
   if (value instanceof Map) {
-    return sortedMap([...value.entries(), [key, item] as const]);
+    const out = new Map<K, V>(value);
+    out.set(key, item);
+    return brandMap(out);
   }
   return value.insert(key, item);
 }
@@ -166,9 +160,11 @@ export function mapRemove<K, V>(
   key: K,
 ): Map<K, V> | LMap<K, V> {
   if (value instanceof Map) {
-    return sortedMap(
-      [...value.entries()].filter(([entryKey]) => !eq(entryKey, key)),
-    );
+    const out = new Map<K, V>();
+    for (const [entryKey, entryValue] of value) {
+      if (!eq(entryKey, key)) out.set(entryKey, entryValue);
+    }
+    return brandMap(out);
   }
   return value.remove(key);
 }
@@ -221,9 +217,14 @@ export function mapCopy<K, V>(
   copy: (key: K, item: V) => readonly [K, V],
 ): Map<K, V> | LMap<K, V> {
   if (value instanceof Map) {
-    return sortedMap(
-      [...value.entries()].map(([key, item]) => copy(key, item) as readonly [K, V]),
-    );
+    const out = new Map<K, V>();
+    for (const [key, item] of value) {
+      const [nextKey, nextValue] = copy(key, item);
+      out.set(nextKey, nextValue);
+    }
+    const sorted = new Map<K, V>();
+    for (const [key, item] of sortedEntries(out)) sorted.set(key, item);
+    return brandMap(sorted);
   }
   return new LMap(value.entries.map(([key, item]) => copy(key, item)));
 }

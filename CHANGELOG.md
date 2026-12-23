@@ -4,6 +4,12 @@
 
 ### Changed
 
+- **Maps sort lazily on read.** Python `dict` and TypeScript `Map` backing
+  `Map<K, V>` are kept in insertion order on `insert`/`remove`/`map.from` and
+  sorted only when `keys`, `values`, `entries`, equality, ordering, or display
+  are observed; boundary copies (`_copy_desc`/`mapCopy`) still sort keys so
+  host-visible `Map` order is unchanged, and `Dict` insertion order is
+  unchanged.
 - **Generated TS and Go code stops copying values on internal reads.** Variable,
   field, call-result, and builtin-result reads no longer wrap values in
   `listCopy`/`mapCopy`/`dictCopy` (TS) or `lt.Copy` (Go); value isolation
