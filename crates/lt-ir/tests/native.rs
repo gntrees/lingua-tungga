@@ -86,7 +86,7 @@ fn lowers_native_metadata_and_dummy_impl_bodies() {
     assert!(matches!(
         &max.value,
         IrExpr::FnCall { impl_name: Some(name), args, .. }
-            if name == "__lt_native_get_MAX_PATH" && args.is_empty()
+            if name == "__lt_native_get_fs_MAX_PATH" && args.is_empty()
     ));
 }
 
@@ -124,8 +124,16 @@ fn native_impl_symbol_names_are_deterministic_and_unique() {
         "__lt_native_fs_2Fio_read"
     );
     assert_eq!(
-        native_binding_impl_name("MAX_PATH"),
-        "__lt_native_get_MAX_PATH"
+        native_binding_impl_name("fs", "MAX_PATH"),
+        "__lt_native_get_fs_MAX_PATH"
+    );
+    assert_eq!(
+        native_binding_impl_name("net", "MAX_PATH"),
+        "__lt_native_get_net_MAX_PATH"
+    );
+    assert_ne!(
+        native_binding_impl_name("fs", "MAX_PATH"),
+        native_binding_impl_name("net", "MAX_PATH")
     );
 
     let source = r#"fs :: native {
@@ -142,6 +150,6 @@ fn native_impl_symbol_names_are_deterministic_and_unique() {
     assert_eq!(module.native_fn_impl_name("read"), "__lt_native_fs_read");
     assert_eq!(
         module.native_binding_impl_name("MAX_PATH"),
-        "__lt_native_get_MAX_PATH"
+        "__lt_native_get_fs_MAX_PATH"
     );
 }

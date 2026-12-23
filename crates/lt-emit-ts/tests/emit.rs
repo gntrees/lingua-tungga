@@ -1499,7 +1499,7 @@ fn native_wrappers_call_impl_symbols_with_entry_import() {
     );
     assert!(
         module.contains(
-            "const _lt_fs_MAX_PATH: bigint = __lt_native_impl.__lt_native_get_MAX_PATH();"
+            "const _lt_fs_MAX_PATH: bigint = __lt_native_impl.__lt_native_get_fs_MAX_PATH();"
         ),
         "{module}"
     );

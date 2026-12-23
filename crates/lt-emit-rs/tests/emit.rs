@@ -325,7 +325,7 @@ fn native_package_calls_impl_symbols_and_includes_optional_entry() {
         "{generated}"
     );
     assert!(
-        generated.contains("__lt_native_get_MAX_PATH()"),
+        generated.contains("__lt_native_get_fs_MAX_PATH()"),
         "{generated}"
     );
 

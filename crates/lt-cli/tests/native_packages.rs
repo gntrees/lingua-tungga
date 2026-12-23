@@ -131,13 +131,13 @@ assert echo["span"]["line"] == 2, echo["span"]
 
 bindings = {entry["name"]: entry for entry in contract["bindings"]}
 answer = bindings["ANSWER"]
-assert answer["impl_name"] == "__lt_native_get_ANSWER", answer
+assert answer["impl_name"] == "__lt_native_get_fs_ANSWER", answer
 assert answer["target_type"] == "bigint", answer
 
 out = pathlib.Path(args.out)
 (out / "fs.impl.ts").write_text(
     "export function __lt_native_fs_echo(text: string): string { return text; }\n"
-    "export function __lt_native_get_ANSWER(): bigint { return 42n; }\n"
+    "export function __lt_native_get_fs_ANSWER(): bigint { return 42n; }\n"
 )
 (out / "result.json").write_text(
     json.dumps({"protocol_version": 1, "files": ["fs.impl.ts"]})
@@ -155,7 +155,7 @@ out = pathlib.Path(args.out)
         "wrapper does not call impl symbol:\n{wrapper}"
     );
     assert!(
-        wrapper.contains("__lt_native_get_ANSWER"),
+        wrapper.contains("__lt_native_get_fs_ANSWER"),
         "wrapper does not read binding getter:\n{wrapper}"
     );
     assert!(
@@ -417,7 +417,7 @@ rs = ["python3", "plugin.py"]
         "{ts_wrapper}"
     );
     assert!(
-        ts_wrapper.contains("__lt_native_impl.__lt_native_get_ANSWER"),
+        ts_wrapper.contains("__lt_native_impl.__lt_native_get_fs_ANSWER"),
         "{ts_wrapper}"
     );
     assert!(dir.join("out/ts/src/fs.impl.ts").is_file());
@@ -428,7 +428,7 @@ rs = ["python3", "plugin.py"]
         "{py_wrapper}"
     );
     assert!(
-        py_wrapper.contains("__lt_native_impl.__lt_native_get_ANSWER"),
+        py_wrapper.contains("__lt_native_impl.__lt_native_get_fs_ANSWER"),
         "{py_wrapper}"
     );
     assert!(dir.join("out/py/gen/fs_impl.py").is_file());
@@ -436,7 +436,7 @@ rs = ["python3", "plugin.py"]
     let go_wrapper = std::fs::read_to_string(dir.join("out/go/gen/fs/fs.go")).unwrap();
     assert!(go_wrapper.contains("__lt_native_fs_echo("), "{go_wrapper}");
     assert!(
-        go_wrapper.contains("__lt_native_get_ANSWER("),
+        go_wrapper.contains("__lt_native_get_fs_ANSWER("),
         "{go_wrapper}"
     );
     assert!(dir.join("out/go/gen/fs/fs_impl.go").is_file());
@@ -447,12 +447,41 @@ rs = ["python3", "plugin.py"]
         "{c_header}"
     );
     assert!(
-        c_header.contains("extern int64_t __lt_native_get_ANSWER"),
+        c_header.contains("extern int64_t __lt_native_get_fs_ANSWER"),
         "{c_header}"
     );
     let c_gen = std::fs::read_to_string(dir.join("out/c/lt_gen.c")).unwrap();
     assert!(c_gen.contains("__lt_native_fs_echo("), "{c_gen}");
     assert!(dir.join("out/c/gen/fs/fs_impl.c").is_file());
+    let c_makefile = std::fs::read_to_string(dir.join("out/c/Makefile")).unwrap();
+    assert!(
+        c_makefile.contains("gen/fs/fs_impl.c"),
+        "Makefile must compile plugin C sources:\n{c_makefile}"
+    );
+    if Command::new("make").arg("--version").output().is_ok() {
+        let make = Command::new("make")
+            .current_dir(dir.join("out/c"))
+            .output()
+            .expect("make");
+        assert!(
+            make.status.success(),
+            "make failed: {}",
+            String::from_utf8_lossy(&make.stderr)
+        );
+        if let Ok(nm) = Command::new("nm")
+            .arg("liblt.a")
+            .current_dir(dir.join("out/c"))
+            .output()
+        {
+            let symbols = String::from_utf8_lossy(&nm.stdout);
+            assert!(
+                symbols.lines().any(|line| {
+                    line.contains("__lt_native_fs_echo") && !line.trim_start().starts_with('U')
+                }),
+                "plugin symbol missing from liblt.a:\n{symbols}"
+            );
+        }
+    }
 
     let rust_lib = std::fs::read_to_string(dir.join("out/rs/src/lib.rs")).unwrap();
     assert!(rust_lib.contains("include!(\"fs_impl.rs\");"), "{rust_lib}");
@@ -636,4 +665,129 @@ impl = function["impl_name"]
         "C api wrapper test failed: {}",
         stderr(&test)
     );
+}
+
+#[test]
+fn provider_keys_for_other_project_packages_do_not_break_single_entry() {
+    let dir = temp_project("multi-entry");
+    write(
+        &dir,
+        "lt.toml",
+        r#"[dependencies]
+
+[native."fs"]
+ts = ["python3", "plugin.py"]
+
+[native."net"]
+ts = ["python3", "plugin.py"]
+"#,
+    );
+    write(&dir, "src/fs.lt", FS_NATIVE);
+    write(
+        &dir,
+        "src/net.lt",
+        "net :: native {\n  export fetch :: (url: Utf8) -> Utf8\n}\n",
+    );
+    write(&dir, "src/app.lt", APP_IMPORTING_FS);
+    write(&dir, "plugin.py", CANARY_PLUGIN);
+
+    for entry in ["src/app.lt", "src/fs.lt", "src/net.lt"] {
+        let check = run(&dir, &["check", entry]);
+        assert!(
+            check.status.success(),
+            "check {entry} failed: {}",
+            stderr(&check)
+        );
+    }
+    assert!(!dir.join("plugin-ran").exists());
+}
+
+#[test]
+fn dependency_native_table_is_ignored() {
+    let dir = temp_project("dep-native-ignored");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\ndep = { path = \"dep\" }\n",
+    );
+    write(
+        &dir,
+        "src/app.lt",
+        r#"app :: package {
+  dep { value } :: import from "dep"
+
+  export run :: () -> I64 {
+    value()
+  }
+}
+"#,
+    );
+    write(
+        &dir,
+        "dep/lt.toml",
+        "[native.\"dep\"]\njs = [\"definitely-not-a-target\"]\n",
+    );
+    write(
+        &dir,
+        "dep/src/dep.lt",
+        "dep :: package {\n  export value :: () -> I64 {\n    1\n  }\n}\n",
+    );
+    let check = run(&dir, &["check", "src/app.lt"]);
+    assert!(
+        check.status.success(),
+        "dependency [native] should be ignored: {}",
+        stderr(&check)
+    );
+}
+
+#[test]
+fn go_native_contract_type_names_match_emitter() {
+    let dir = temp_project("go-contract-types");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\ngo = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/fs.lt",
+        r#"fs :: native {
+  export Tag :: struct {
+    name: Utf8
+  }
+
+  export make :: (name: Utf8) -> Tag
+}
+"#,
+    );
+    write(
+        &dir,
+        "plugin.py",
+        r##"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+types = {entry["name"]: entry for entry in contract["types"]}
+assert types["Tag"]["target_name"] == "Lt_FsTag", types
+function = contract["functions"][0]
+assert function["ret"]["target_type"] == "Lt_FsTag", function
+out = pathlib.Path(args.out)
+out.joinpath("fs_impl.go").write_text(
+    "package fs\n\nimport \"linguatungga/lt\"\n\n"
+    f"func {function['impl_name']}(name lt.Utf8) Lt_FsTag {{ return Lt_FsTag{{}} }}\n"
+)
+out.joinpath("result.json").write_text(
+    json.dumps({"protocol_version": 1, "files": ["fs_impl.go"]})
+)
+"##,
+    );
+    let build = run(&dir, &["build", "-t", "go", "src/fs.lt"]);
+    assert!(
+        build.status.success(),
+        "go build failed: {}",
+        stderr(&build)
+    );
+    assert!(dir.join("out/go/gen/fs/fs_impl.go").is_file());
 }

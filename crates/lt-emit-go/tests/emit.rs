@@ -1832,7 +1832,7 @@ fn native_package_wrappers_call_impl_symbols() {
         "{module}"
     );
     assert!(module.contains("__lt_native_fs_close(file)"), "{module}");
-    assert!(module.contains("__lt_native_get_MAX_PATH()"), "{module}");
+    assert!(module.contains("__lt_native_get_fs_MAX_PATH()"), "{module}");
     assert!(!module.contains("func __lt_native_"), "{module}");
 }
 

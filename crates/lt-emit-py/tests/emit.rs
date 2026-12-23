@@ -881,7 +881,7 @@ fn native_wrappers_call_impl_symbols_with_entry_import() {
         "{module}"
     );
     assert!(
-        module.contains("_lt_fs_MAX_PATH = __lt_native_impl.__lt_native_get_MAX_PATH()"),
+        module.contains("_lt_fs_MAX_PATH = __lt_native_impl.__lt_native_get_fs_MAX_PATH()"),
         "{module}"
     );
 }

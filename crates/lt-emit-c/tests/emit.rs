@@ -285,7 +285,7 @@ fn native_package_declares_impl_prototypes_and_calls_them() {
         "{api}"
     );
     assert!(
-        api.contains("extern int64_t __lt_native_get_MAX_PATH(void);"),
+        api.contains("extern int64_t __lt_native_get_fs_MAX_PATH(void);"),
         "{api}"
     );
     let generated = find(&files, "lt_gen.c");
@@ -298,7 +298,7 @@ fn native_package_declares_impl_prototypes_and_calls_them() {
         "{generated}"
     );
     assert!(
-        generated.contains("return __lt_native_get_MAX_PATH();"),
+        generated.contains("return __lt_native_get_fs_MAX_PATH();"),
         "{generated}"
     );
 }

@@ -1030,6 +1030,13 @@ pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &lt_hir:
     ctx.type_ref(ty)
 }
 
+/// Render the generated C Makefile with extra plugin `.c` files (paths
+/// relative to the target output root) compiled into `liblt.a`.
+pub fn native_makefile(program: &IrProgram, extra_sources: &[String]) -> String {
+    let ctx = Ctx::new(program, false);
+    ctx.makefile_with_sources(extra_sources)
+}
+
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
     emit_package_with(program, false)
 }
@@ -1078,7 +1085,7 @@ impl<'a> Ctx<'a> {
             },
             EmittedFile {
                 path: PathBuf::from("Makefile"),
-                contents: self.makefile(),
+                contents: self.makefile_with_sources(&[]),
             },
         ];
         if plan.fixed {

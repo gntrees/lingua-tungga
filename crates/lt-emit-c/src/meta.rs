@@ -863,12 +863,15 @@ impl<'a> Ctx<'a> {
         out
     }
 
-    pub(crate) fn makefile(&self) -> String {
+    pub(crate) fn makefile_with_sources(&self, extra_sources: &[String]) -> String {
         let plan = self.runtime_plan();
         let mut sources = String::from(" lt_runtime.c lt_gen.c");
         let mut compile = String::new();
         let mut objects = String::new();
         let mut clean_extra = String::new();
+        let mut extra_compile = String::new();
+        let mut extra_objects = String::new();
+        let mut extra_clean = String::new();
         let mut add = |source: &str, object: &str| {
             sources.push(' ');
             sources.push_str(source);
@@ -893,8 +896,26 @@ impl<'a> Ctx<'a> {
         if plan.json_number {
             add("lt_json_number.c", "lt_json_number.o");
         }
+        for source in extra_sources {
+            let object = format!(
+                "native_{}.o",
+                source
+                    .chars()
+                    .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                    .collect::<String>()
+            );
+            sources.push(' ');
+            sources.push_str(source);
+            extra_compile.push_str(&format!(
+                "\t$(CC) $(CFLAGS) -c \"{source}\" -o \"{object}\"\n"
+            ));
+            extra_objects.push(' ');
+            extra_objects.push_str(&object);
+            extra_clean.push(' ');
+            extra_clean.push_str(&object);
+        }
         format!(
-            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a:{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}\n.PHONY: all clean\n"
+            "CC ?= cc\nAR ?= ar\nCFLAGS ?= -std=c11 -O2 -Wall -Wextra -I.\n\nall: liblt.a\n\nliblt.a:{sources}\n\t$(CC) $(CFLAGS) -c lt_runtime.c -o lt_runtime.o\n\t$(CC) $(CFLAGS) -c lt_gen.c -o lt_gen.o\n{compile}{extra_compile}\t$(AR) rcs $@ lt_runtime.o lt_gen.o{objects}{extra_objects}\n\nclean:\n\trm -f liblt.a lt_runtime.o lt_gen.o{clean_extra}{extra_clean}\n.PHONY: all clean\n"
         )
     }
 

@@ -178,7 +178,8 @@ fn cmd_check(inputs: &[String]) -> i32 {
     print_manager_warnings(&manager);
 
     if out.diagnostics.is_empty() {
-        if let Err(error) = validate_native_manifest(&out.program, &manager.manifest) {
+        if let Err(error) = validate_native_manifest(&out.program, &manager.manifest, &manager.root)
+        {
             eprintln!("lt: {error}");
             return 1;
         }
@@ -547,7 +548,8 @@ fn prepare(
         print_file_diagnostics(&checked);
         return Err(1);
     }
-    if let Err(error) = validate_native_manifest(&checked.program, &manager.manifest) {
+    if let Err(error) = validate_native_manifest(&checked.program, &manager.manifest, &manager.root)
+    {
         eprintln!("lt: {error}");
         return Err(1);
     }
@@ -3369,30 +3371,79 @@ fn native_identity(program: &lt_hir::Program, module_id: usize) -> NativePackage
     }
 }
 
+fn root_project_packages(root: &Path) -> Vec<(String, bool)> {
+    fn visit(dir: &Path, out: &mut Vec<(String, bool)>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = entries.filter_map(Result::ok).map(|e| e.path()).collect();
+        entries.sort();
+        for path in entries {
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default();
+            if path.is_dir() {
+                if matches!(name, ".git" | "target" | "out" | "node_modules" | "vendor") {
+                    continue;
+                }
+                visit(&path, out);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+                if let Ok(source) = std::fs::read_to_string(&path) {
+                    let parsed = parse(&source);
+                    for package in parsed.file.packages {
+                        out.push((package.name.clone(), package.is_native()));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(root, &mut out);
+    out
+}
+
 fn validate_native_manifest(
     program: &lt_hir::Program,
     manifest: &lt_pkg::Manifest,
+    project_root: &Path,
 ) -> Result<(), String> {
+    if manifest.native.is_empty() {
+        return Ok(());
+    }
+    let root_packages = root_project_packages(project_root);
     for key in manifest.native.keys() {
-        let mut found = None;
-        for module_id in 0..program.modules.len() {
-            if native_identity(program, module_id) == *key {
-                found = Some(program.modules[module_id].is_native);
-                break;
+        if let Some(dependency) = &key.dependency {
+            if !manifest.dependencies.contains_key(dependency) {
+                return Err(format!(
+                    "[native] key `{key}` names unknown dependency `{dependency}`"
+                ));
             }
+            if let Some(module) =
+                program.modules.iter().enumerate().find_map(|(id, module)| {
+                    (native_identity(program, id) == *key).then_some(module)
+                })
+            {
+                if !module.is_native {
+                    return Err(format!(
+                        "[native] key `{key}` names a package that is not declared `native`"
+                    ));
+                }
+            }
+            continue;
         }
-        match found {
+        match root_packages.iter().find(|(name, _)| name == &key.package) {
             None => {
                 return Err(format!(
-                    "[native] key `{key}` does not name a native package in this program"
+                    "[native] key `{key}` does not name a native package in this project"
                 ))
             }
-            Some(false) => {
+            Some((_, false)) => {
                 return Err(format!(
                     "[native] key `{key}` names a package that is not declared `native`"
                 ))
             }
-            Some(true) => {}
+            Some((_, true)) => {}
         }
     }
     Ok(())
@@ -3422,7 +3473,7 @@ fn native_tasks(
     checked: &lt_hir::CheckOutput,
     manager: &Manager,
 ) -> Result<Vec<NativeTask>, String> {
-    validate_native_manifest(&checked.program, &manager.manifest)?;
+    validate_native_manifest(&checked.program, &manager.manifest, &manager.root)?;
     let mut tasks = Vec::new();
     for module_id in topological_modules(&checked.program) {
         let module = &checked.program.modules[module_id];
@@ -3535,12 +3586,36 @@ fn native_contract_type(
     }
 }
 
+fn go_module_label(program: &IrProgram, module_id: usize) -> String {
+    let package = program.modules[module_id]
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or(&program.modules[module_id].name);
+    let base = lt_emit_go::go::export_name(package);
+    let collisions = program
+        .modules
+        .iter()
+        .filter(|other| {
+            lt_emit_go::go::export_name(other.name.rsplit('/').next().unwrap_or(&other.name))
+                == base
+        })
+        .count();
+    if collisions > 1 {
+        format!("{base}{module_id}")
+    } else {
+        base
+    }
+}
+
 fn native_decl_target_name(
     target: &str,
+    program: &IrProgram,
     module: &lt_ir::IrModule,
     name: &str,
     is_api: bool,
     is_export: bool,
+    kind: &str,
 ) -> String {
     match target {
         "ts" | "py" => {
@@ -3560,13 +3635,23 @@ fn native_decl_target_name(
                 name.to_string()
             }
         }
-        "go" => {
-            if is_api || is_export {
-                lt_emit_go::go::export_name(name)
-            } else {
-                name.to_string()
+        "go" => match kind {
+            "handle" => "any".to_string(),
+            "enum" => "lt.Variant".to_string(),
+            _ => {
+                if is_api {
+                    lt_emit_go::go::export_name(name)
+                } else if is_export {
+                    format!(
+                        "Lt_{}{}",
+                        go_module_label(program, module.id),
+                        lt_emit_go::go::export_name(name)
+                    )
+                } else {
+                    name.to_string()
+                }
             }
-        }
+        },
         "c" => lt_emit_c::named_base(
             module.name.rsplit('/').next().unwrap_or(&module.name),
             name,
@@ -3636,10 +3721,12 @@ fn build_native_contract(
             name: handle.name.clone(),
             target_name: native_decl_target_name(
                 target,
+                ir,
                 module,
                 &handle.name,
                 true,
                 handle.is_export,
+                "handle",
             ),
             generics: Vec::new(),
             is_export: handle.is_export,
@@ -3652,10 +3739,12 @@ fn build_native_contract(
             name: strukt.name.clone(),
             target_name: native_decl_target_name(
                 target,
+                ir,
                 module,
                 &strukt.name,
                 strukt.is_api,
                 strukt.is_export,
+                "struct",
             ),
             generics: strukt.generics.clone(),
             is_export: strukt.is_export,
@@ -3668,10 +3757,12 @@ fn build_native_contract(
             name: enumeration.name.clone(),
             target_name: native_decl_target_name(
                 target,
+                ir,
                 module,
                 &enumeration.name,
                 enumeration.is_api,
                 enumeration.is_export,
+                "enum",
             ),
             generics: enumeration.generics.clone(),
             is_export: enumeration.is_export,
@@ -4028,14 +4119,27 @@ fn emit_with_native(
             }
             out.push((path, contents.into_bytes()));
         }
+        let mut native_c_sources = Vec::new();
         for (path, contents) in plugin_files {
             let key = path.to_string_lossy().replace('\\', "/");
+            if target == "c" && path.extension().and_then(|ext| ext.to_str()) == Some("c") {
+                native_c_sources.push(key.clone());
+            }
             if !all_paths.insert(key.clone()) {
                 return Err(format!(
                     "plugin output `{key}` collides with a compiler-emitted file"
                 ));
             }
             out.push((path, contents));
+        }
+        if target == "c" && !native_c_sources.is_empty() {
+            let makefile = lt_emit_c::native_makefile(ir, &native_c_sources);
+            if let Some((_, contents)) = out
+                .iter_mut()
+                .find(|(path, _)| path.as_path() == Path::new("Makefile"))
+            {
+                *contents = makefile.into_bytes();
+            }
         }
         Ok(out)
     })();

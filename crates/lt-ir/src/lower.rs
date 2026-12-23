@@ -1780,7 +1780,7 @@ impl<'a> Lowerer<'a> {
                 args: Vec::new(),
                 type_args: Vec::new(),
                 ty: info.ty.clone(),
-                impl_name: Some(native_binding_impl_name(&decl.name)),
+                impl_name: Some(native_binding_impl_name(&self.output_name, &decl.name)),
             },
         }
     }

@@ -172,9 +172,12 @@ Rules:
   invalid manifest.
 - Unknown target keys, empty argv, or non-string/empty elements are manifest
   errors.
-- A `[native]` key MUST name an existing native package in the loaded package
-  graph: missing package, non-native package, missing dependency, or malformed
-  identity is an error.
+- A `[native]` root key MUST name an existing native package in the root
+  project's `.lt` files; a dependency key MUST name a declared dependency and,
+  when that dependency's package is loaded, must name a native package. Missing
+  package, non-native package, missing dependency, or malformed identity is an
+  error. Keys for other project native packages do not block building or
+  checking a single entry.
 - Declaring only some targets is valid. A target with no configured provider is
   not a manifest error; using that target for a program that needs the package's
   implementation is a build/test error.
@@ -248,7 +251,7 @@ Failure behavior (`N9`):
 - The compiler assigns each impl-bearing item an internal `impl_name` and puts it
   in the contract. The naming scheme is fixed by the compiler (illustratively
   `__lt_native_<package>_<name>` for procedures and
-  `__lt_native_get_<NAME>` for bindings), adjusted as needed to be unique in
+  `__lt_native_get_<module_slug>_<NAME>` for bindings), adjusted as needed to be unique in
   the program/output, and is authoritative in the contract.
 - The plugin MUST define the exact impl symbols with the contract's target
   signatures. It MUST NOT define, replace, or rename compiler-owned public
@@ -370,7 +373,7 @@ fields:
   "bindings": [
     {
       "name": "MAX_PATH",
-      "impl_name": "__lt_native_get_MAX_PATH",
+      "impl_name": "__lt_native_get_fs_MAX_PATH",
       "is_export": true,
       "lt_type": "Int",
       "target_type": "number",
@@ -427,6 +430,11 @@ The compiler may include additional metadata fields later without bumping
   together with the generated C sources and need no entry import.
 - Impl-bearing packages must list at least one file; `result.json` itself is
   never copied to the final output.
+- For `ts`/`py` the skeleton file is the same generated wrapper module; plugins
+  that import wrapper types at runtime under Python should use postponed
+  annotations (`from __future__ import annotations`) or `TYPE_CHECKING`.
+  A types-only skeleton file is a follow-up. Removed/renamed plugin outputs are
+  not yet reconciled against a previous build; output cleanup is a follow-up.
 
 ### 6.4 Plugin output and `result.json`
 
@@ -530,5 +538,7 @@ Rules:
 - Dependency-declared providers with explicit root approval.
 - Generic native procedures/bindings and monomorphization contract.
 - Batch invocation across packages for performance.
+- Types-only skeleton files for plugins and cleanup of stale plugin outputs
+  after a rename.
 - Async runtime support layered on top of native packages and the runtime
   `schedule/spawn/defer/cancel` contract (separate design).

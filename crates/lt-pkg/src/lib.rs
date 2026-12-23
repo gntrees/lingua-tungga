@@ -215,10 +215,20 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self, String> {
+        Self::load_with_native(path, true)
+    }
+
+    /// Load a dependency manifest. Its `[native]` table is ignored (never
+    /// validated or executed); only the root project configures providers.
+    fn load_ignoring_native(path: &Path) -> Result<Self, String> {
+        Self::load_with_native(path, false)
+    }
+
+    fn load_with_native(path: &Path, allow_native: bool) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let manifest =
-            Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let manifest = Self::parse_with_native(&text, allow_native)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         if let Some(workspace) = &manifest.workspace {
             let base = path
                 .parent()
@@ -238,6 +248,10 @@ impl Manifest {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_with_native(text, true)
+    }
+
+    fn parse_with_native(text: &str, allow_native: bool) -> Result<Self, String> {
         let file: ManifestFile =
             toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
         let package = match file.package {
@@ -260,7 +274,11 @@ impl Manifest {
                 format!("`api.boundary` must be `convert` or `trap`, found `{raw}`")
             })?,
         };
-        let native = parse_native_providers(file.native)?;
+        let native = if allow_native {
+            parse_native_providers(file.native)?
+        } else {
+            BTreeMap::new()
+        };
         Ok(Self {
             dependencies: file.dependencies,
             native,
@@ -1630,7 +1648,7 @@ impl Manager {
             root.join("lt.toml")
         };
         let manifest = if path.is_file() {
-            Manifest::load(&path)?
+            Manifest::load_ignoring_native(&path)?
         } else if required {
             return Err(format!(
                 "`{}` has no `lt.toml`; a dependency must declare its own manifest",

@@ -140,7 +140,7 @@ pub fn native_module_slug(module_output_name: &str) -> String {
 /// Compiler-owned impl symbol name for a native declaration.
 ///
 /// Procedures use `__lt_native_<module_slug>_<name>`; bindings use
-/// `__lt_native_get_<NAME>`.
+/// `__lt_native_get_<module_slug>_<NAME>`.
 pub fn native_impl_name(module_output_name: &str, item_name: &str, kind: NativeImplKind) -> String {
     match kind {
         NativeImplKind::Function => format!(
@@ -148,7 +148,11 @@ pub fn native_impl_name(module_output_name: &str, item_name: &str, kind: NativeI
             native_module_slug(module_output_name),
             item_name
         ),
-        NativeImplKind::Binding => format!("__lt_native_get_{item_name}"),
+        NativeImplKind::Binding => format!(
+            "__lt_native_get_{}_{}",
+            native_module_slug(module_output_name),
+            item_name
+        ),
     }
 }
 
@@ -158,8 +162,8 @@ pub fn native_fn_impl_name(module_output_name: &str, function_name: &str) -> Str
 }
 
 /// Compiler-owned impl symbol name for a native binding getter.
-pub fn native_binding_impl_name(binding_name: &str) -> String {
-    native_impl_name("", binding_name, NativeImplKind::Binding)
+pub fn native_binding_impl_name(module_output_name: &str, binding_name: &str) -> String {
+    native_impl_name(module_output_name, binding_name, NativeImplKind::Binding)
 }
 
 impl IrModule {
@@ -170,7 +174,7 @@ impl IrModule {
 
     /// Compiler-owned impl symbol name for a native binding getter in this module.
     pub fn native_binding_impl_name(&self, binding_name: &str) -> String {
-        native_binding_impl_name(binding_name)
+        native_binding_impl_name(&self.name, binding_name)
     }
 }
 
