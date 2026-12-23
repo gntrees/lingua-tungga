@@ -26,6 +26,9 @@ pub struct IrModule {
     pub is_root: bool,
     /// True for `name :: native { ... }` packages.
     pub is_native: bool,
+    /// First plugin-provided file (relative to the target output root) when
+    /// emitting native wrappers; `None` while emitting the read-only skeleton.
+    pub native_impl_entry: Option<String>,
     pub structs: Vec<IrStruct>,
     pub enums: Vec<IrEnum>,
     pub handles: Vec<IrHandle>,
@@ -346,6 +349,9 @@ pub enum IrExpr {
         /// erases the type parameter (`unwrap(Some(1))`).
         type_args: Vec<Ty>,
         ty: Ty,
+        /// Compiler-owned provider symbol for a native package wrapper body.
+        /// Emitters call this exact symbol instead of resolving `module/name`.
+        impl_name: Option<String>,
     },
     /// A function used as a value: `call(inc)`.
     FnRef {

@@ -36,6 +36,7 @@ pub fn lower_with_boundary(
             program,
             types,
             module: module_id,
+            output_name: names[module_id].clone(),
             default_boundary,
             diags: Vec::new(),
             scopes: Vec::new(),
@@ -112,6 +113,7 @@ pub fn lower_with_boundary(
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
             is_native: module.is_native,
+            native_impl_entry: None,
             structs,
             enums,
             handles,
@@ -383,6 +385,8 @@ struct Lowerer<'a> {
     program: &'a Program,
     types: &'a TypeTable,
     module: ModuleId,
+    /// Output module name used to derive native provider impl symbols.
+    output_name: String,
     default_boundary: BoundaryMode,
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Ty>>,
@@ -1702,12 +1706,30 @@ impl<'a> Lowerer<'a> {
                     self.coerce_tail(lowered, &tail_actual, &info.ret)
                 }
             }
-            // A native procedure has no LT body; the provider supplies the
-            // implementation later. Keep an empty block for valid IR shape.
-            None => IrBlock {
-                stmts: Vec::new(),
-                ty: info.ret.clone(),
-            },
+            // A native procedure has no LT body; the wrapper calls the exact
+            // compiler-owned provider symbol with the parameters.
+            None => {
+                let call = IrExpr::FnCall {
+                    module: self.module,
+                    name: decl.name.clone(),
+                    args: params
+                        .iter()
+                        .map(|param| IrExpr::Var(param.name.clone()))
+                        .collect(),
+                    type_args: Vec::new(),
+                    ty: info.ret.clone(),
+                    impl_name: Some(native_fn_impl_name(&self.output_name, &decl.name)),
+                };
+                let stmts = if matches!(info.ret, Ty::Unit) {
+                    vec![IrStmt::Expr(call)]
+                } else {
+                    vec![IrStmt::Return(Some(call))]
+                };
+                IrBlock {
+                    stmts,
+                    ty: info.ret.clone(),
+                }
+            }
         };
         self.scopes.clear();
 
@@ -1745,14 +1767,21 @@ impl<'a> Lowerer<'a> {
                 value,
             };
         }
-        // Native bindings are accessors backed by the provider; the dummy
-        // value is replaced by the wrapper emitter in a later task.
+        // Native bindings are immutable accessors backed by the provider; the
+        // emitted accessor evaluates the getter (stable by contract).
         IrBinding {
             name: decl.name.clone(),
             is_export: info.is_export,
             ty: info.ty.clone(),
             is_native,
-            value: IrExpr::Int(0),
+            value: IrExpr::FnCall {
+                module: self.module,
+                name: decl.name.clone(),
+                args: Vec::new(),
+                type_args: Vec::new(),
+                ty: info.ty.clone(),
+                impl_name: Some(native_binding_impl_name(&decl.name)),
+            },
         }
     }
 
@@ -2765,6 +2794,7 @@ impl<'a> Lowerer<'a> {
             args,
             type_args,
             ty,
+            impl_name: None,
         }
     }
 
@@ -3293,6 +3323,7 @@ impl<'a> Lowerer<'a> {
                                 args: lowered,
                                 type_args,
                                 ty,
+                                impl_name: None,
                             };
                         }
                     }
@@ -3792,6 +3823,7 @@ impl<'a> Lowerer<'a> {
                 },
             ],
             ty,
+            impl_name: None,
         }
     }
 

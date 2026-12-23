@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use lt_hir::{check_entries, MapLoader};
 use lt_ir::{
     lower_program, native_binding_impl_name, native_fn_impl_name, native_module_slug, IrExpr,
+    IrStmt,
 };
 
 fn lower(files: &[(&str, &str)], entry: &str) -> lt_ir::IrProgram {
@@ -51,8 +52,16 @@ fn lowers_native_metadata_and_dummy_impl_bodies() {
         .expect("read");
     assert!(read.is_native);
     assert!(read.is_receiver);
-    assert!(read.body.stmts.is_empty());
     assert_eq!(read.params.len(), 2);
+    match &read.body.stmts[0] {
+        IrStmt::Return(Some(IrExpr::FnCall {
+            impl_name, args, ..
+        })) => {
+            assert_eq!(impl_name.as_deref(), Some("__lt_native_fs_read"));
+            assert_eq!(args.len(), 2);
+        }
+        other => panic!("expected native impl call, found {other:?}"),
+    }
     assert_eq!(read.params[1].name, "path");
 
     let close = module
@@ -61,7 +70,12 @@ fn lowers_native_metadata_and_dummy_impl_bodies() {
         .find(|function| function.name == "close")
         .expect("close");
     assert!(close.is_native);
-    assert!(close.body.stmts.is_empty());
+    match &close.body.stmts[0] {
+        IrStmt::Expr(IrExpr::FnCall { impl_name, .. }) => {
+            assert_eq!(impl_name.as_deref(), Some("__lt_native_fs_close"))
+        }
+        other => panic!("expected unit native impl call, found {other:?}"),
+    }
 
     let max = module
         .bindings
@@ -69,7 +83,11 @@ fn lowers_native_metadata_and_dummy_impl_bodies() {
         .find(|binding| binding.name == "MAX_PATH")
         .expect("MAX_PATH");
     assert!(max.is_native);
-    assert!(matches!(max.value, IrExpr::Int(0)));
+    assert!(matches!(
+        &max.value,
+        IrExpr::FnCall { impl_name: Some(name), args, .. }
+            if name == "__lt_native_get_MAX_PATH" && args.is_empty()
+    ));
 }
 
 #[test]
