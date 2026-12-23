@@ -30,6 +30,34 @@ static int lt_failures = 0;
 
 /* One arena per thread; api results stay valid until lt_arena_reset(). */
 static LT_THREAD_LOCAL LtBlock *lt_thread_blocks = NULL;
+/* Live bytes in the arena (never decreases before a reset) and its high-water
+ * mark. The limit is opt-in: 0 means unlimited. */
+static LT_THREAD_LOCAL size_t lt_arena_live = 0;
+static LT_THREAD_LOCAL size_t lt_arena_max = 0;
+static LT_THREAD_LOCAL size_t lt_arena_max_bytes = 0;
+static LT_THREAD_LOCAL bool lt_arena_limit_loaded = false;
+
+static void lt_arena_load_limit(void) {
+    if (lt_arena_limit_loaded) return;
+    lt_arena_limit_loaded = true;
+    const char *raw = getenv("LT_ARENA_LIMIT_BYTES");
+    if (raw == NULL || *raw == '\0') return;
+    char *end = NULL;
+    unsigned long long parsed = strtoull(raw, &end, 10);
+    if (end == raw || (end != NULL && *end != '\0')) return;
+    lt_arena_max_bytes = (size_t)parsed;
+}
+
+void lt_arena_set_limit(size_t bytes) {
+    lt_arena_limit_loaded = true;
+    lt_arena_max_bytes = bytes;
+}
+
+size_t lt_arena_limit(void) { return lt_arena_max_bytes; }
+
+size_t lt_arena_used(void) { return lt_arena_live; }
+
+size_t lt_arena_peak(void) { return lt_arena_max; }
 
 void *lt_alloc(size_t bytes) {
     const size_t align = 16;
@@ -37,15 +65,36 @@ void *lt_alloc(size_t bytes) {
     if (bytes == 0) {
         bytes = align;
     }
+    lt_arena_load_limit();
+    if (bytes > ((size_t)-1) - lt_arena_live) {
+        fprintf(stderr,
+                "lt: arena exhausted: allocation of %zu bytes overflows the "
+                "arena counter; call lt_arena_reset() between batches\n",
+                bytes);
+        abort();
+    }
+    if (lt_arena_max_bytes != 0 && lt_arena_live + bytes > lt_arena_max_bytes) {
+        fprintf(stderr,
+                "lt: arena limit reached: %zu live bytes + %zu requested > "
+                "LT_ARENA_LIMIT_BYTES=%zu; call lt_arena_reset() between "
+                "batches or raise the limit\n",
+                lt_arena_live, bytes, lt_arena_max_bytes);
+        abort();
+    }
     LtBlock *block = lt_thread_blocks;
     if (block == NULL || block->cap - block->used < bytes) {
         size_t cap = bytes > 65536 ? bytes : 65536;
         block = (LtBlock *)malloc(sizeof(LtBlock));
         if (block == NULL) {
+            fprintf(stderr, "lt: arena block header allocation of %zu bytes failed\n",
+                    sizeof(LtBlock));
             abort();
         }
         block->data = (unsigned char *)malloc(cap);
         if (block->data == NULL) {
+            fprintf(stderr, "lt: arena block allocation of %zu bytes failed; "
+                            "call lt_arena_reset() between batches\n",
+                    cap);
             abort();
         }
         block->used = 0;
@@ -55,6 +104,8 @@ void *lt_alloc(size_t bytes) {
     }
     void *ptr = block->data + block->used;
     block->used += bytes;
+    lt_arena_live += bytes;
+    if (lt_arena_live > lt_arena_max) lt_arena_max = lt_arena_live;
     return ptr;
 }
 
@@ -73,6 +124,7 @@ void lt_arena_reset(void) {
         block = next;
     }
     lt_thread_blocks = NULL;
+    lt_arena_live = 0;
 }
 
 /* --- UTF-8 ------------------------------------------------------------- */
@@ -402,11 +454,40 @@ lt_utf8 lt_list_disp(lt_list *list, lt_utf8 (*disp)(const void *)) {
 
 /* --- immutable maps ---------------------------------------------------- */
 
+/* Capacity policy shared by the containers: grow geometrically so an in-place
+ * insert is amortized O(1) and the arena does not receive O(n^2) garbage. */
+static size_t lt_container_next_cap(size_t cap, size_t need) {
+    size_t next = cap != 0 ? cap : 4;
+    while (next < need) {
+        if (next > ((size_t)-1) / 2) {
+            next = need;
+            break;
+        }
+        next *= 2;
+    }
+    return next;
+}
+
 lt_map lt_map_new(size_t ksize, size_t vsize,
                   bool (*eq)(const void *, const void *),
                   int (*cmp)(const void *, const void *)) {
-    lt_map map = {NULL, NULL, 0, ksize, vsize, eq, cmp};
+    lt_map map = {NULL, NULL, 0, ksize, vsize, eq, cmp, 0};
     return map;
+}
+
+/* Reserve room for `need` entries, keeping the existing ones. Growing uses a
+ * fresh arena block; the old arrays stay behind in the arena, so this only
+ * pays off when the capacity actually doubles per growth (log n blocks). */
+static void lt_map_reserve(lt_map *map, size_t need) {
+    if (map->cap >= need) return;
+    size_t cap = lt_container_next_cap(map->cap, need);
+    unsigned char *keys = (unsigned char *)lt_alloc(cap * map->ksize);
+    unsigned char *vals = (unsigned char *)lt_alloc(cap * map->vsize);
+    lt_copy_bytes(keys, map->keys, map->len * map->ksize);
+    lt_copy_bytes(vals, map->vals, map->len * map->vsize);
+    map->keys = keys;
+    map->vals = vals;
+    map->cap = cap;
 }
 
 static bool lt_map_lookup(const lt_map *map, const void *key, size_t *index) {
@@ -458,6 +539,7 @@ lt_map lt_map_insert(lt_map map, const void *key, const void *value) {
         lt_copy_bytes(vals, map.vals, map.len * vs);
         lt_copy_bytes(vals + index * vs, value, vs);
         map.vals = vals;
+        map.cap = map.len;
         return map;
     }
     size_t pos = lt_map_position(&map, key);
@@ -473,6 +555,7 @@ lt_map lt_map_insert(lt_map map, const void *key, const void *value) {
     map.keys = keys;
     map.vals = vals;
     map.len = new_len;
+    map.cap = new_len;
     return map;
 }
 
@@ -485,6 +568,7 @@ lt_map lt_map_remove(lt_map map, const void *key) {
         map.keys = NULL;
         map.vals = NULL;
         map.len = 0;
+        map.cap = 0;
         return map;
     }
     unsigned char *keys = (unsigned char *)lt_alloc(new_len * ks);
@@ -498,15 +582,46 @@ lt_map lt_map_remove(lt_map map, const void *key) {
     map.keys = keys;
     map.vals = vals;
     map.len = new_len;
+    map.cap = new_len;
     return map;
 }
 
+
+/* In-place variants: the ownership pass proved this value is the only owner, so
+ * the reserved capacity can be reused and the tail shifted in place. */
 lt_map lt_map_insert_mut(lt_map map, const void *key, const void *value) {
-    return lt_map_insert(map, key, value);
+    size_t ks = map.ksize, vs = map.vsize;
+    size_t index = 0;
+    if (lt_map_lookup(&map, key, &index)) {
+        lt_copy_bytes(map.vals + index * vs, value, vs);
+        return map;
+    }
+    size_t pos = lt_map_position(&map, key);
+    lt_map_reserve(&map, map.len + 1);
+    memmove(map.keys + (pos + 1) * ks, map.keys + pos * ks, (map.len - pos) * ks);
+    memmove(map.vals + (pos + 1) * vs, map.vals + pos * vs, (map.len - pos) * vs);
+    lt_copy_bytes(map.keys + pos * ks, key, ks);
+    lt_copy_bytes(map.vals + pos * vs, value, vs);
+    map.len += 1;
+    return map;
 }
 
 lt_map lt_map_remove_mut(lt_map map, const void *key) {
-    return lt_map_remove(map, key);
+    size_t index = 0;
+    if (!lt_map_lookup(&map, key, &index)) return map;
+    size_t ks = map.ksize, vs = map.vsize;
+    size_t new_len = map.len - 1;
+    memmove(map.keys + index * ks, map.keys + (index + 1) * ks,
+            (new_len - index) * ks);
+    memmove(map.vals + index * vs, map.vals + (index + 1) * vs,
+            (new_len - index) * vs);
+    map.len = new_len;
+    if (new_len == 0) {
+        map.cap = 0;
+        map.keys = NULL;
+        map.vals = NULL;
+    }
+    return map;
 }
 
 void *lt_map_get(lt_map *map, const void *key) {
@@ -594,8 +709,22 @@ lt_utf8 lt_map_disp(lt_map *map, lt_utf8 (*key_disp)(const void *),
 /* --- immutable dicts --------------------------------------------------- */
 
 lt_dict lt_dict_new(size_t vsize) {
-    lt_dict dict = {NULL, NULL, 0, vsize};
+    lt_dict dict = {NULL, NULL, 0, vsize, 0};
     return dict;
+}
+
+static void lt_dict_reserve(lt_dict *dict, size_t need) {
+    if (dict->cap >= need) return;
+    size_t cap = lt_container_next_cap(dict->cap, need);
+    lt_utf8 *keys = (lt_utf8 *)lt_alloc(cap * sizeof(lt_utf8));
+    unsigned char *vals = (unsigned char *)lt_alloc(cap * dict->vsize);
+    if (dict->len > 0) {
+        lt_copy_bytes(keys, dict->keys, dict->len * sizeof(lt_utf8));
+        lt_copy_bytes(vals, dict->vals, dict->len * dict->vsize);
+    }
+    dict->keys = keys;
+    dict->vals = vals;
+    dict->cap = cap;
 }
 
 static bool lt_dict_lookup(const lt_dict *dict, lt_utf8 key, size_t *index) {
@@ -616,6 +745,7 @@ lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value) {
         if (dict.len > 0) lt_copy_bytes(vals, dict.vals, dict.len * vs);
         lt_copy_bytes(vals + index * vs, value, vs);
         dict.vals = vals;
+        dict.cap = dict.len;
         return dict;
     }
     size_t new_len = dict.len + 1;
@@ -630,6 +760,7 @@ lt_dict lt_dict_insert(lt_dict dict, lt_utf8 key, const void *value) {
     dict.keys = keys;
     dict.vals = vals;
     dict.len = new_len;
+    dict.cap = new_len;
     return dict;
 }
 
@@ -642,6 +773,7 @@ lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key) {
         dict.keys = NULL;
         dict.vals = NULL;
         dict.len = 0;
+        dict.cap = 0;
         return dict;
     }
     lt_utf8 *keys = (lt_utf8 *)lt_alloc(new_len * sizeof(lt_utf8));
@@ -657,15 +789,42 @@ lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key) {
     dict.keys = keys;
     dict.vals = vals;
     dict.len = new_len;
+    dict.cap = new_len;
     return dict;
 }
 
+/* In-place variants for uniquely owned dicts: reuse capacity, keep `len` and
+ * shift the tail instead of rebuilding both arrays. */
 lt_dict lt_dict_insert_mut(lt_dict dict, lt_utf8 key, const void *value) {
-    return lt_dict_insert(dict, key, value);
+    size_t vs = dict.vsize;
+    size_t index = 0;
+    if (lt_dict_lookup(&dict, key, &index)) {
+        lt_copy_bytes(dict.vals + index * vs, value, vs);
+        return dict;
+    }
+    lt_dict_reserve(&dict, dict.len + 1);
+    dict.keys[dict.len] = key;
+    lt_copy_bytes(dict.vals + dict.len * vs, value, vs);
+    dict.len += 1;
+    return dict;
 }
 
 lt_dict lt_dict_remove_mut(lt_dict dict, lt_utf8 key) {
-    return lt_dict_remove(dict, key);
+    size_t index = 0;
+    if (!lt_dict_lookup(&dict, key, &index)) return dict;
+    size_t vs = dict.vsize;
+    size_t new_len = dict.len - 1;
+    memmove(dict.keys + index, dict.keys + index + 1,
+            (new_len - index) * sizeof(lt_utf8));
+    memmove(dict.vals + index * vs, dict.vals + (index + 1) * vs,
+            (new_len - index) * vs);
+    dict.len = new_len;
+    if (new_len == 0) {
+        dict.cap = 0;
+        dict.keys = NULL;
+        dict.vals = NULL;
+    }
+    return dict;
 }
 
 void *lt_dict_get(lt_dict *dict, lt_utf8 key) {

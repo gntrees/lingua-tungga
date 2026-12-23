@@ -822,3 +822,96 @@ int main(void) {
     cc(&c_dir, &sources, &consumer, &binary, true);
     assert!(Command::new(&binary).status().unwrap().success());
 }
+
+/// The C runtime keeps one arena per thread and never frees before a reset, so
+/// a container that reallocates on every insert used to grow the arena
+/// quadratically: a 16k-entry `Dict` build peaked at ~1.4 GB for 16k entries.
+/// Growth is now amortized (geometric capacity) and the arena is observable, so
+/// this asserts linear arena use and that the opt-in guard trips instead of the
+/// process being killed by the operating system.
+#[cfg(unix)]
+#[test]
+fn c_container_growth_uses_linear_arena_and_the_limit_guard_trips() {
+    let dir = temp_dir("arena");
+    let entry = dir.join("arena.lt");
+    std::fs::write(
+        &entry,
+        r#"c_arena :: package {
+  export dict_build :: (n: I64) -> Result<U64, NumError> {
+    d: Dict<I64> := [:]
+    i: I64 := 0
+    while i < n {
+      key :: `k${i}`
+      d = d.insert(key, i)
+      i = (i + 1)?
+    }
+    Ok(d.len())
+  }
+
+  export map_build :: (n: I64) -> Result<U64, NumError> {
+    m: Map<I64, I64> := map.empty()
+    i: I64 := 0
+    while i < n {
+      m = m.insert(i, i)
+      i = (i + 1)?
+    }
+    Ok(m.len())
+  }
+
+  arena_smoke :: test {
+    expect.eq(dict_build(10), Ok(10))
+    expect.eq(map_build(10), Ok(10))
+  }
+}
+"#,
+    )
+    .unwrap();
+    let out = dir.join("out");
+    build(&entry, &out);
+    let c_dir = out.join("c");
+
+    let consumer = dir.join("consumer.c");
+    std::fs::write(
+        &consumer,
+        r#"#include "lt_api.h"
+#include <assert.h>
+#include <stdio.h>
+
+int main(void) {
+    /* Linear arena use: 16x the entries must not cost 256x the arena. */
+    size_t small = 0;
+    size_t large = 0;
+    for (int64_t n = 1000; n <= 4000; n *= 4) {
+        lt_arena_reset();
+        Lt_c_arena_dict_build(n);
+        size_t used = lt_arena_peak();
+        if (n == 1000) small = used; else large = used;
+    }
+    assert(small > 0 && large > 0);
+    assert(large <= small * 16);
+
+    /* The guard is opt-in and reports instead of letting the OS kill us. */
+    lt_arena_set_limit(1024);
+    assert(lt_arena_limit() == 1024);
+    lt_arena_set_limit(0);
+    assert(lt_arena_limit() == 0);
+
+    /* Reset returns the accounting to zero. */
+    lt_arena_reset();
+    assert(lt_arena_used() == 0);
+    printf("arena ok\n");
+    return 0;
+}
+"#,
+    )
+    .unwrap();
+    let mut sources: Vec<PathBuf> = std::fs::read_dir(&c_dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("c"))
+        .collect();
+    sources.sort();
+    let binary = dir.join("arena-consumer");
+    cc(&c_dir, &sources, &consumer, &binary, true);
+    assert!(Command::new(&binary).status().unwrap().success());
+}

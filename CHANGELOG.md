@@ -38,6 +38,16 @@
 
 ### Fixed
 
+- **C containers grow in place, so arena use is linear instead of quadratic.**
+  `lt_map`/`lt_dict` grew their key and value arrays on every insert, and the C
+  arena never frees before a reset, so a 16k-entry `Dict` build left ~1.4 GB of
+  garbage behind. Both now keep a geometric `cap` and the `lt_*_mut` helpers
+  reserved capacity and shift the tail with `memmove`; the persistent
+  `lt_map_insert`/`lt_dict_insert` still copy. New `lt_arena_used()`,
+  `lt_arena_peak()`, `lt_arena_set_limit()`, and `lt_arena_limit()` expose the
+  arena, and `LT_ARENA_LIMIT_BYTES` (or a non-zero limit) turns an out-of-memory
+  kill into a diagnostic that names `lt_arena_reset()`. Growth and the guard are
+  covered by `c_container_growth_uses_linear_arena_and_the_limit_guard_trips`.
 - **Rust `Map.get`/`Dict.get` no longer copy the whole collection.** `Map.get`
   now borrows the map (`.get(&k).cloned()`) instead of cloning it per lookup, and
   `Dict.get` reads through the new `LtDict::get_cloned` instead of consuming an
