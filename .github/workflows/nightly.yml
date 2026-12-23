@@ -48,3 +48,41 @@ jobs:
         with:
           name: playground
           path: out/corpus.json
+
+  # The ownership pass rewrites build-up loops to in-place builtins; both forms
+  # must behave identically, and the benchmark records the speed-up.
+  ownership:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.96.0"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ownership
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: differential conformance (ownership on vs off)
+        run: set -o pipefail; bash scripts/ownership-differential.sh 2>&1 | tee ownership.log
+      - name: annotate failure
+        if: failure()
+        run: |
+          lines="$(grep -ahE 'error|FAILED|failed|assertion' ownership.log 2>/dev/null | tail -10)"
+          if [ -z "$lines" ]; then lines="$(tail -10 ownership.log 2>/dev/null)"; fi
+          printf '%s\n' "$lines" | sed 's/^/::error::/' || true
+          exit 0
+      - name: benchmark
+        run: set -o pipefail; bash scripts/bench.sh 2>&1 | tee bench.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: benchmark
+          path: bench.log

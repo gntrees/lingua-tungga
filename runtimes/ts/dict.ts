@@ -36,6 +36,23 @@ export function dictInsert<V>(
   return out;
 }
 
+export function dictInsertMut<V>(
+  value: Map<string, V>,
+  key: string,
+  item: V,
+): Map<string, V> {
+  value.set(key, item);
+  return value;
+}
+
+export function dictRemoveMut<V>(
+  value: Map<string, V>,
+  key: string,
+): Map<string, V> {
+  value.delete(key);
+  return value;
+}
+
 export function dictRemove<V>(value: Map<string, V>, key: string): Map<string, V> {
   const out = dictOf<V>([]);
   for (const [entryKey, entryValue] of value) {

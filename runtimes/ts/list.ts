@@ -25,6 +25,12 @@ export function listPush<T>(items: readonly T[], value: T): readonly T[] {
   return list([...items, value]);
 }
 
+/** In-place push; emitted only when ownership analysis proves the list is unique. */
+export function listPushMut<T>(items: readonly T[], value: T): readonly T[] {
+  (items as T[]).push(value);
+  return items;
+}
+
 export function listPop<T>(items: readonly T[]): Opt<T> {
   return items.length === 0 ? None<T>() : Some(items[items.length - 1]);
 }

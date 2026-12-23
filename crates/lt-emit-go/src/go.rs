@@ -4042,6 +4042,7 @@ impl<'a> Emitter<'a> {
             Builtin::ArrayGet => format!("lt.ArrayGet({recv}, {})", args.join(", ")),
             Builtin::ListGet => format!("lt.ListGet({recv}, {})", args.join(", ")),
             Builtin::ListPush => format!("lt.ListPush({recv}, {})", args.join(", ")),
+            Builtin::ListPushMut => format!("lt.ListPushMut({recv}, {})", args.join(", ")),
             Builtin::ListPop => format!("lt.ListPop({recv})"),
             Builtin::ListMap => {
                 let from = self.type_ref(&list_element());
@@ -4189,11 +4190,25 @@ impl<'a> Emitter<'a> {
                     format!("{recv}.Insert({})", args.join(", "))
                 }
             }
+            Builtin::MapInsertMut => {
+                if map_native {
+                    format!("lt.MapInsertMut({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.InsertMut({})", args.join(", "))
+                }
+            }
             Builtin::MapRemove => {
                 if map_native {
                     format!("lt.MapRemove({recv}, {})", args.join(", "))
                 } else {
                     format!("{recv}.Remove({})", args.join(", "))
+                }
+            }
+            Builtin::MapRemoveMut => {
+                if map_native {
+                    format!("lt.MapRemoveMut({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.RemoveMut({})", args.join(", "))
                 }
             }
             Builtin::MapKeys => {
@@ -4220,7 +4235,9 @@ impl<'a> Emitter<'a> {
             Builtin::DictLen => format!("{recv}.Len()"),
             Builtin::DictGet => method("Get"),
             Builtin::DictInsert => method("Insert"),
+            Builtin::DictInsertMut => method("InsertMut"),
             Builtin::DictRemove => method("Remove"),
+            Builtin::DictRemoveMut => method("RemoveMut"),
             Builtin::DictKeys => format!("{recv}.Keys()"),
             Builtin::DictValues => format!("{recv}.Values()"),
             Builtin::DictContainsKey => method("ContainsKey"),

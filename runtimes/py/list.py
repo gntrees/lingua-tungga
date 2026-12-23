@@ -31,6 +31,12 @@ def list_push(items: list[T], value: T) -> list[T]:
     return [*items, value]
 
 
+def list_push_mut(items: list[T], value: T) -> list[T]:
+    """Append in place; only emitted when ownership analysis proves `items` is unique."""
+    items.append(value)
+    return items
+
+
 def list_pop(items: list[T]) -> Opt[T]:
     if not items:
         return None_()
@@ -117,6 +123,7 @@ __all__ = [
     'list_map',
     'list_pop',
     'list_push',
+    'list_push_mut',
     'list_reverse',
     'list_sort',
     'list_sort_by',

@@ -3783,6 +3783,7 @@ impl<'a> Emitter<'a> {
             Builtin::ArrayGet => format!("_lt.array_get({recv}, {})", args.join(", ")),
             Builtin::ListGet => format!("_lt.list_get({recv}, {})", args.join(", ")),
             Builtin::ListPush => format!("_lt.list_push({recv}, {})", args.join(", ")),
+            Builtin::ListPushMut => format!("_lt.list_push_mut({recv}, {})", args.join(", ")),
             Builtin::ListPop => format!("_lt.list_pop({recv})"),
             Builtin::ListMap => format!("_lt.list_map({recv}, {})", args.join(", ")),
             Builtin::ListFilter => format!("_lt.list_filter({recv}, {})", args.join(", ")),
@@ -3901,11 +3902,25 @@ impl<'a> Emitter<'a> {
                     format!("{recv}.insert({})", args.join(", "))
                 }
             }
+            Builtin::MapInsertMut => {
+                if map_native {
+                    format!("_lt.map_insert_mut({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.insert_mut({})", args.join(", "))
+                }
+            }
             Builtin::MapRemove => {
                 if map_native {
                     format!("_lt.map_remove({recv}, {})", args.join(", "))
                 } else {
                     format!("{recv}.remove({})", args.join(", "))
+                }
+            }
+            Builtin::MapRemoveMut => {
+                if map_native {
+                    format!("_lt.map_remove_mut({recv}, {})", args.join(", "))
+                } else {
+                    format!("{recv}.remove_mut({})", args.join(", "))
                 }
             }
             Builtin::MapKeys => {
@@ -3932,7 +3947,9 @@ impl<'a> Emitter<'a> {
             Builtin::DictLen => format!("_lt.dict_len({recv})"),
             Builtin::DictGet => format!("_lt.dict_get({recv}, {})", args.join(", ")),
             Builtin::DictInsert => format!("_lt.dict_insert({recv}, {})", args.join(", ")),
+            Builtin::DictInsertMut => format!("_lt.dict_insert_mut({recv}, {})", args.join(", ")),
             Builtin::DictRemove => format!("_lt.dict_remove({recv}, {})", args.join(", ")),
+            Builtin::DictRemoveMut => format!("_lt.dict_remove_mut({recv}, {})", args.join(", ")),
             Builtin::DictKeys => format!("_lt.dict_keys({recv})"),
             Builtin::DictValues => format!("_lt.dict_values({recv})"),
             Builtin::DictContainsKey => {

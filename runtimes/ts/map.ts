@@ -153,6 +153,33 @@ export function mapInsert<K, V>(
   return value.insert(key, item);
 }
 
+export function mapInsertMut<K, V>(value: Map<K, V>, key: K, item: V): Map<K, V>;
+export function mapInsertMut<K, V>(value: LMap<K, V>, key: K, item: V): LMap<K, V>;
+export function mapInsertMut<K, V>(
+  value: Map<K, V> | LMap<K, V>,
+  key: K,
+  item: V,
+): Map<K, V> | LMap<K, V> {
+  if (value instanceof Map) {
+    value.set(key, item);
+    return value;
+  }
+  return value.insert(key, item);
+}
+
+export function mapRemoveMut<K, V>(value: Map<K, V>, key: K): Map<K, V>;
+export function mapRemoveMut<K, V>(value: LMap<K, V>, key: K): LMap<K, V>;
+export function mapRemoveMut<K, V>(
+  value: Map<K, V> | LMap<K, V>,
+  key: K,
+): Map<K, V> | LMap<K, V> {
+  if (value instanceof Map) {
+    value.delete(key);
+    return value;
+  }
+  return value.remove(key);
+}
+
 export function mapRemove<K, V>(value: Map<K, V>, key: K): Map<K, V>;
 export function mapRemove<K, V>(value: LMap<K, V>, key: K): LMap<K, V>;
 export function mapRemove<K, V>(

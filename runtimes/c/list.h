@@ -6,6 +6,7 @@
 
 lt_list lt_list_new(size_t elem_size);
 lt_list lt_list_push(lt_list list, const void *elem);
+lt_list lt_list_push_mut(lt_list list, const void *elem);
 void *lt_list_at(lt_list *list, size_t index);
 size_t lt_list_len(const lt_list *list);
 lt_list lt_list_copy(lt_list list);

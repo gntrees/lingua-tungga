@@ -273,6 +273,18 @@ lt_list lt_list_push(lt_list list, const void *elem) {
     return out;
 }
 
+// In-place push when the ownership pass proved `list` has a single owner:
+// reuse the existing capacity instead of allocating a fresh buffer per push.
+lt_list lt_list_push_mut(lt_list list, const void *elem) {
+    size_t es = list.elem_size;
+    if (list.cap > list.len && list.data != NULL) {
+        lt_copy_bytes(list.data + list.len * es, elem, es);
+        list.len += 1;
+        return list;
+    }
+    return lt_list_push(list, elem);
+}
+
 void *lt_list_at(lt_list *list, size_t index) {
     if (list == NULL || index >= list->len) return NULL;
     return list->data + index * list->elem_size;
@@ -489,6 +501,14 @@ lt_map lt_map_remove(lt_map map, const void *key) {
     return map;
 }
 
+lt_map lt_map_insert_mut(lt_map map, const void *key, const void *value) {
+    return lt_map_insert(map, key, value);
+}
+
+lt_map lt_map_remove_mut(lt_map map, const void *key) {
+    return lt_map_remove(map, key);
+}
+
 void *lt_map_get(lt_map *map, const void *key) {
     size_t index = 0;
     if (map == NULL || !lt_map_lookup(map, key, &index)) return NULL;
@@ -638,6 +658,14 @@ lt_dict lt_dict_remove(lt_dict dict, lt_utf8 key) {
     dict.vals = vals;
     dict.len = new_len;
     return dict;
+}
+
+lt_dict lt_dict_insert_mut(lt_dict dict, lt_utf8 key, const void *value) {
+    return lt_dict_insert(dict, key, value);
+}
+
+lt_dict lt_dict_remove_mut(lt_dict dict, lt_utf8 key) {
+    return lt_dict_remove(dict, key);
 }
 
 void *lt_dict_get(lt_dict *dict, lt_utf8 key) {

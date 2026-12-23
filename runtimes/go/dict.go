@@ -67,6 +67,47 @@ func (d Dict[V]) Insert(key Utf8, value V) Dict[V] {
 	return NewDict(append(append([]DictEntry[V]{}, d.Entries...), DictEntry[V]{Key: key, Value: value}))
 }
 
+// InsertMut updates the wrapper in place; only emitted when ownership analysis
+// proves the Dict has a single owner.
+func (d Dict[V]) InsertMut(key Utf8, value V) Dict[V] {
+	for index := range d.Entries {
+		if d.Entries[index].Key == key {
+			d.Entries[index].Value = value
+			if d.Index != nil {
+				d.Index[key] = value
+			}
+			return d
+		}
+	}
+	d.Entries = append(d.Entries, DictEntry[V]{Key: key, Value: value})
+	if d.Index == nil {
+		d.Index = make(map[Utf8]V)
+	}
+	d.Index[key] = value
+	return d
+}
+
+func (d Dict[V]) RemoveMut(key Utf8) Dict[V] {
+	position := -1
+	for index := range d.Entries {
+		if d.Entries[index].Key == key {
+			position = index
+			break
+		}
+	}
+	if position < 0 {
+		return d
+	}
+	copy(d.Entries[position:], d.Entries[position+1:])
+	var zero DictEntry[V]
+	d.Entries[len(d.Entries)-1] = zero
+	d.Entries = d.Entries[:len(d.Entries)-1]
+	if d.Index != nil {
+		delete(d.Index, key)
+	}
+	return d
+}
+
 func (d Dict[V]) Remove(key Utf8) Dict[V] {
 	kept := make([]DictEntry[V], 0, len(d.Entries))
 	for _, entry := range d.Entries {

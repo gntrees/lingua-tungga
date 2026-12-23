@@ -44,6 +44,16 @@ def dict_remove(value: dict[str, V], key: str) -> dict[str, V]:
     return {entry_key: entry_value for entry_key, entry_value in value.items() if entry_key != key}
 
 
+def dict_insert_mut(value: dict[str, V], key: str, item: V) -> dict[str, V]:
+    value[key] = item
+    return value
+
+
+def dict_remove_mut(value: dict[str, V], key: str) -> dict[str, V]:
+    value.pop(key, None)
+    return value
+
+
 def dict_entries(value: dict[str, V], make: Callable[[str, V], P]) -> list[P]:
     return [make(key, item) for key, item in value.items()]
 
@@ -66,9 +76,11 @@ __all__ = [
     'dict_entries',
     'dict_get',
     'dict_insert',
+    'dict_insert_mut',
     'dict_keys',
     'dict_len',
     'dict_of',
     'dict_remove',
+    'dict_remove_mut',
     'dict_values',
 ]

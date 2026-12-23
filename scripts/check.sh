@@ -31,6 +31,10 @@ echo "== test =="
 cargo test --workspace
 
 if [ "$full" -eq 1 ]; then
+  echo "== ownership differential =="
+  # The ownership pass rewrites build-up loops to in-place builtins. Emitting
+  # the same corpus with `--no-ownership` must behave identically.
+  bash scripts/ownership-differential.sh
   echo "== C consumer (c) =="
   bash scripts/example-c.sh
   echo "== C consumer (rs) =="

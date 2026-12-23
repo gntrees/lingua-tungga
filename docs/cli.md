@@ -8,9 +8,11 @@ lt init [dir] [--name <pkg>] [--force]                   create a package (cwd b
 lt check [--offline] <path>...                           resolve imports and type check
 lt fmt [--check] <path>...                               format in place, or check formatting
 lt ast <path>...                                         dump the AST (debugging)
-lt build -t ts|py|go|c|rs [--offline] <entry>            compile a package
+lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
+                                                          compile a package
 lt api [--offline] [--target ts|py|go|c|rs] <entry>      print the `api` manifest as JSON
-lt test -t ts|py|go|c|rs [--offline] <entry>...          emit and optionally run tests
+lt test -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>...
+                                                          emit and optionally run tests
 lt ir <entry>                                            dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]
@@ -68,6 +70,7 @@ lt build -t rs src/money.lt --offline
 | `-t`, `--target` | `ts` | `ts`, `py`, `go`, `c`, or `rs` |
 | `--out` | `[build] out`, else `out` | output root; the target name is appended |
 | `--offline` | off | forbid network access |
+| `--no-ownership` | off | disable the ownership pass, so build-up loops copy |
 
 `build` writes the library package only. Test declarations stay out of the output. It never writes `lt.lock`. With `--offline`, git and registry sources resolve only from `vendor/` or the cache.
 
@@ -101,6 +104,7 @@ lt test -t ts tests/*.lt --out out/conf --run
 | `--run` | off | run `vitest`, `pytest`, `go test`, the C test binary, or `cargo test` |
 | `--usage` | off | emit a calling example per package (all five targets) |
 | `--offline` | off | forbid network access |
+| `--no-ownership` | off | disable the ownership pass (`scripts/ownership-differential.sh` compares both forms) |
 
 Test declarations use a `snake_case` identifier name (`name :: test { ... }`, no string title) that shares the package namespace and collision rules; target test function names derive from that identifier, and TypeScript display labels humanise underscores to spaces.
 

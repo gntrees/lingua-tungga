@@ -2645,7 +2645,12 @@ impl<'a> Ctx<'a> {
                 &rendered[0],
                 &result_ty,
             ),
-            Builtin::ListPush => {
+            Builtin::ListPush | Builtin::ListPushMut => {
+                let push = if matches!(kind, Builtin::ListPushMut) {
+                    "lt_list_push_mut"
+                } else {
+                    "lt_list_push"
+                };
                 let elem_ty = match &recv_ty {
                     Ty::List(inner) => inner.as_ref().clone(),
                     _ => Ty::Error,
@@ -2653,10 +2658,7 @@ impl<'a> Ctx<'a> {
                 let elem = self.type_ref(&elem_ty);
                 let value = self.temp("pushed");
                 let arg = self.addr_temp(&mut prelude, &elem_ty, &rendered[0]);
-                prelude.push(format!(
-                    "lt_list {value} = lt_list_push({}, &{arg});",
-                    recv.code
-                ));
+                prelude.push(format!("lt_list {value} = {push}({}, &{arg});", recv.code));
                 let _ = elem;
                 Frag {
                     prelude,
@@ -2915,7 +2917,12 @@ impl<'a> Ctx<'a> {
                 let temp = self.container_temp(&mut prelude, &recv.code, &recv_ty, "dict");
                 self.dict_get(prelude, &temp, &rendered[0], &result_ty)
             }
-            Builtin::MapInsert => {
+            Builtin::MapInsert | Builtin::MapInsertMut => {
+                let insert = if matches!(kind, Builtin::MapInsertMut) {
+                    "lt_map_insert_mut"
+                } else {
+                    "lt_map_insert"
+                };
                 let (key, value) = map_types(&recv_ty);
                 let k = self.type_ref(&key);
                 let v = self.type_ref(&value);
@@ -2923,40 +2930,52 @@ impl<'a> Ctx<'a> {
                 let karg = self.addr_temp(&mut prelude, &key, &rendered[0]);
                 let varg = self.addr_temp(&mut prelude, &value, &rendered[1]);
                 prelude.push(format!(
-                    "lt_map {out} = lt_map_insert({}, &{karg}, &{varg});",
+                    "lt_map {out} = {insert}({}, &{karg}, &{varg});",
                     recv.code
                 ));
                 let _ = (k, v);
                 Frag { prelude, code: out }
             }
-            Builtin::DictInsert => {
+            Builtin::DictInsert | Builtin::DictInsertMut => {
+                let insert = if matches!(kind, Builtin::DictInsertMut) {
+                    "lt_dict_insert_mut"
+                } else {
+                    "lt_dict_insert"
+                };
                 let value_ty = dict_value(&recv_ty);
                 let v = self.type_ref(&value_ty);
                 let out = self.temp("dict");
                 let varg = self.addr_temp(&mut prelude, &value_ty, &rendered[1]);
                 prelude.push(format!(
-                    "lt_dict {out} = lt_dict_insert({}, {}, &{varg});",
+                    "lt_dict {out} = {insert}({}, {}, &{varg});",
                     recv.code, rendered[0]
                 ));
                 let _ = v;
                 Frag { prelude, code: out }
             }
-            Builtin::MapRemove => {
+            Builtin::MapRemove | Builtin::MapRemoveMut => {
+                let remove = if matches!(kind, Builtin::MapRemoveMut) {
+                    "lt_map_remove_mut"
+                } else {
+                    "lt_map_remove"
+                };
                 let (key, _) = map_types(&recv_ty);
                 let k = self.type_ref(&key);
                 let out = self.temp("map");
                 let karg = self.addr_temp(&mut prelude, &key, &rendered[0]);
-                prelude.push(format!(
-                    "lt_map {out} = lt_map_remove({}, &{karg});",
-                    recv.code
-                ));
+                prelude.push(format!("lt_map {out} = {remove}({}, &{karg});", recv.code));
                 let _ = k;
                 Frag { prelude, code: out }
             }
-            Builtin::DictRemove => {
+            Builtin::DictRemove | Builtin::DictRemoveMut => {
+                let remove = if matches!(kind, Builtin::DictRemoveMut) {
+                    "lt_dict_remove_mut"
+                } else {
+                    "lt_dict_remove"
+                };
                 let out = self.temp("dict");
                 prelude.push(format!(
-                    "lt_dict {out} = lt_dict_remove({}, {});",
+                    "lt_dict {out} = {remove}({}, {});",
                     recv.code, rendered[0]
                 ));
                 Frag { prelude, code: out }

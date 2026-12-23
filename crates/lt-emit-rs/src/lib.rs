@@ -2919,7 +2919,16 @@ impl<'a> Emitter<'a> {
         rendered: &[String],
         result_ty: &Ty,
     ) -> String {
-        let recv = self.expr(receiver);
+        // A `*Mut` builtin consumes a uniquely owned local, so the receiver is
+        // moved instead of cloned.
+        let recv = if kind.is_mut() {
+            match receiver {
+                IrExpr::Var(name) => ident(name),
+                other => self.expr(other),
+            }
+        } else {
+            self.expr(receiver)
+        };
         let arg = |index: usize| rendered.get(index).cloned().unwrap_or_default();
         self.builtin_code(kind, &recv, recv_ty, result_ty, arg)
     }
@@ -3431,6 +3440,13 @@ impl<'a> Emitter<'a> {
                 let list_value = self.helper_local("list_value");
                 format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.push({}); {list_value} }}", arg(0))
             }
+            Builtin::ListPushMut => {
+                let list_value = self.helper_local("list_value");
+                format!(
+                    "{{ let mut {list_value} = {recv}; {list_value}.push({}); {list_value} }}",
+                    arg(0)
+                )
+            }
             Builtin::ListPop => {
                 let list_value = self.helper_local("list_value");
                 format!("{{ let mut {list_value} = ({recv}).clone(); {list_value}.pop() }}")
@@ -3565,6 +3581,14 @@ impl<'a> Emitter<'a> {
                     arg(0), arg(1)
                 )
             }
+            Builtin::MapInsertMut => {
+                let map_value = self.helper_local("map_value");
+                format!(
+                    "{{ let mut {map_value} = {recv}; {map_value}.insert({}, {}); {map_value} }}",
+                    arg(0),
+                    arg(1)
+                )
+            }
             Builtin::DictInsert => {
                 let dict_value = self.helper_local("dict_value");
                 format!(
@@ -3572,13 +3596,35 @@ impl<'a> Emitter<'a> {
                     arg(0), arg(1)
                 )
             }
+            Builtin::DictInsertMut => {
+                let dict_value = self.helper_local("dict_value");
+                format!(
+                    "{{ let {dict_value} = {recv}; {dict_value}.insert({}, {}) }}",
+                    arg(0),
+                    arg(1)
+                )
+            }
             Builtin::MapRemove => {
                 let map_value = self.helper_local("map_value");
                 format!("{{ let mut {map_value} = ({recv}).clone(); {map_value}.remove(&{}); {map_value} }}", arg(0))
             }
+            Builtin::MapRemoveMut => {
+                let map_value = self.helper_local("map_value");
+                format!(
+                    "{{ let mut {map_value} = {recv}; {map_value}.remove(&{}); {map_value} }}",
+                    arg(0)
+                )
+            }
             Builtin::DictRemove => {
                 let dict_value = self.helper_local("dict_value");
                 format!("{{ let mut {dict_value} = ({recv}).clone(); {dict_value} = {dict_value}.remove(&{}); {dict_value} }}", arg(0))
+            }
+            Builtin::DictRemoveMut => {
+                let dict_value = self.helper_local("dict_value");
+                format!(
+                    "{{ let {dict_value} = {recv}; {dict_value}.remove(&{}) }}",
+                    arg(0)
+                )
             }
             Builtin::MapKeys => format!("({recv}).keys().cloned().collect::<std::vec::Vec<_>>()"),
             Builtin::MapValues => {

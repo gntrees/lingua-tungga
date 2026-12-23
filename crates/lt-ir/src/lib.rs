@@ -7,15 +7,17 @@
 pub mod domains;
 pub mod ir;
 pub mod lower;
+pub mod ownership;
 
 pub use domains::{used_domains, Domains};
 pub use ir::*;
 pub use lower::{lower, LowerOutput};
+pub use ownership::apply_ownership;
 
 use lt_hir::{ModuleId, Program, Ty, TypeTable};
 use lt_syntax::Diagnostic;
 
-/// Convenience wrapper: lower a checked program.
+/// Convenience wrapper: lower a checked program (ownership pass on).
 pub fn lower_program(
     program: &Program,
     types: &TypeTable,
@@ -31,8 +33,25 @@ pub fn lower_program_with_boundary(
     names: Vec<String>,
     default_boundary: lt_hir::BoundaryMode,
 ) -> (IrProgram, Vec<(ModuleId, Diagnostic)>) {
+    lower_program_with_ownership(program, types, names, default_boundary, true)
+}
+
+/// Lower with the project's default boundary mode and an explicit switch for
+/// the ownership pass (`x = x.push(v)` rewritten to an in-place builtin).
+/// `false` is a verification/diagnostic mode: emitted code then always copies.
+pub fn lower_program_with_ownership(
+    program: &Program,
+    types: &TypeTable,
+    names: Vec<String>,
+    default_boundary: lt_hir::BoundaryMode,
+    ownership: bool,
+) -> (IrProgram, Vec<(ModuleId, Diagnostic)>) {
     let output = lower::lower_with_boundary(program, types, names, default_boundary);
-    (output.program, output.diagnostics)
+    let mut ir = output.program;
+    if ownership {
+        apply_ownership(&mut ir);
+    }
+    (ir, output.diagnostics)
 }
 
 /// Synthesize the body of a "call this from the host language" program.

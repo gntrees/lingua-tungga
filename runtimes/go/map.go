@@ -26,6 +26,16 @@ func MapInsert[K comparable, V any](value map[K]V, key K, item V) map[K]V {
 	return out
 }
 
+func MapInsertMut[K comparable, V any](value map[K]V, key K, item V) map[K]V {
+	value[key] = item
+	return value
+}
+
+func MapRemoveMut[K comparable, V any](value map[K]V, key K) map[K]V {
+	delete(value, key)
+	return value
+}
+
 func MapRemove[K comparable, V any](value map[K]V, key K) map[K]V {
 	out := make(map[K]V, len(value))
 	for entryKey, entryValue := range value {

@@ -600,6 +600,8 @@ pub enum Builtin {
     ArrayLen,
     ArrayGet,
     ListPush,
+    /// In-place `List.push` for a uniquely owned local (ownership pass).
+    ListPushMut,
     ListPop,
     ListMap,
     ListFilter,
@@ -630,6 +632,9 @@ pub enum Builtin {
     DictGet,
     DictInsert,
     DictRemove,
+    /// In-place `Dict.insert`/`Dict.remove` for a uniquely owned local.
+    DictInsertMut,
+    DictRemoveMut,
     DictKeys,
     DictValues,
     DictContainsKey,
@@ -637,6 +642,9 @@ pub enum Builtin {
     MapGet,
     MapInsert,
     MapRemove,
+    /// In-place `Map.insert`/`Map.remove` for a uniquely owned local.
+    MapInsertMut,
+    MapRemoveMut,
     MapKeys,
     MapValues,
     MapContainsKey,
@@ -654,6 +662,20 @@ pub enum Builtin {
 }
 
 impl Builtin {
+    /// True for the in-place variants emitted by the ownership pass. Their
+    /// receiver is a uniquely owned local, so emitters may move it instead of
+    /// copying.
+    pub fn is_mut(&self) -> bool {
+        matches!(
+            self,
+            Builtin::ListPushMut
+                | Builtin::MapInsertMut
+                | Builtin::MapRemoveMut
+                | Builtin::DictInsertMut
+                | Builtin::DictRemoveMut
+        )
+    }
+
     pub fn from_method(receiver: &Ty, method: &str) -> Option<Builtin> {
         use Builtin::*;
         if let Ty::Fixed(from) = receiver {
