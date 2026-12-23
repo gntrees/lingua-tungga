@@ -33,27 +33,16 @@ def map_get(value: dict[K, V], key: K) -> Opt[V]:
     return None_()
 
 
-def _sorted_dict(value: dict[K, V]) -> dict[K, V]:
-    keys = sorted(value.keys(), key=cmp_key())
-    return {key: value[key] for key in keys}
-
-
-def cmp_key() -> Any:
-    from functools import cmp_to_key
-
-    return cmp_to_key(cmp)
-
-
 def map_insert(value: dict[K, V], key: K, item: V) -> dict[K, V]:
     out = dict(value)
     out[key] = item
-    return _sorted_dict(out)
+    return out
 
 
 def map_remove(value: dict[K, V], key: K) -> dict[K, V]:
     out = dict(value)
     out.pop(key, None)
-    return _sorted_dict(out)
+    return out
 
 
 def map_keys(value: dict[K, V]) -> list[K]:
@@ -78,7 +67,7 @@ def native_map_from(
     out: dict[K, V] = {}
     for entry in entries:
         out[key(entry)] = value(entry)
-    return _sorted_dict(out)
+    return out
 
 
 # --- Ordered-entry fallback for unhashable/composite keys -------------------

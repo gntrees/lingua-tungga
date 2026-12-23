@@ -67,4 +67,20 @@ native_collections :: package {
     xs: List<Dict<I64>> :: [["a": 1]]
     expect.eq(`${xs}`, "List(Dict(a: 1))")
   }
+
+  sorted_reads_after_lazy_updates :: test {
+    updated :: map.empty()
+      .insert(3, "c")
+      .insert(1, "a")
+      .insert(2, "b")
+      .insert(1, "A")
+      .remove(2)
+    expect.eq(updated.keys(), [1, 3])
+    expect.eq(updated.values(), ["A", "c"])
+    expect.eq(updated.entries(), [Pair(first: 1, second: "A"), Pair(first: 3, second: "c")])
+    expect.eq(`${updated}`, "Map(1: A, 3: c)")
+    expect.eq(updated, map.empty().insert(3, "c").insert(1, "A"))
+    expect.eq(ord.cmp(updated, map.empty().insert(1, "A").insert(3, "c")), Ordering.Equal)
+    expect.eq(ord.cmp(updated, map.empty().insert(1, "A").insert(4, "x")), Ordering.Less)
+  }
 }
