@@ -7,7 +7,22 @@ fn bin() -> &'static str {
     env!("CARGO_BIN_EXE_lt")
 }
 
-fn temp_project(tag: &str) -> PathBuf {
+struct TempProject(PathBuf);
+
+impl std::ops::Deref for TempProject {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempProject {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn temp_project(tag: &str) -> TempProject {
     let dir = std::env::temp_dir().join(format!(
         "lt-native-cli-{tag}-{}-{}",
         std::process::id(),
@@ -17,7 +32,7 @@ fn temp_project(tag: &str) -> PathBuf {
             .as_nanos()
     ));
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    dir
+    TempProject(dir)
 }
 
 fn write(dir: &Path, relative: &str, contents: &str) {
@@ -889,4 +904,70 @@ fn root_scan_skips_symlink_loops_and_nested_manifests() {
     assert_eq!(check.status.code(), Some(1));
     let err = stderr(&check);
     assert!(err.contains("does not name a native package"), "{err}");
+}
+
+#[test]
+fn python_plugin_can_import_wrapper_types_at_runtime() {
+    let dir = temp_project("py-circular");
+    write(
+        &dir,
+        "lt.toml",
+        "[dependencies]\n\n[native.\"fs\"]\npy = [\"python3\", \"plugin.py\"]\n",
+    );
+    write(
+        &dir,
+        "src/fs.lt",
+        r#"fs :: native {
+  export Tag :: struct {
+    name: Utf8
+  }
+
+  export echo :: (tag: Tag) -> Tag
+}
+"#,
+    );
+    write(
+        &dir,
+        "plugin.py",
+        r##"import argparse, json, pathlib
+parser = argparse.ArgumentParser()
+parser.add_argument("--contract")
+parser.add_argument("--out")
+args = parser.parse_args()
+contract = json.loads(pathlib.Path(args.contract).read_text())
+function = contract["functions"][0]
+arg = function["params"][0]["target_type"]
+ret = function["ret"]["target_type"]
+impl = function["impl_name"]
+out = pathlib.Path(args.out)
+out.joinpath("fs_impl.py").write_text(
+    "from __future__ import annotations\n"
+    f"from .fs import {arg}\n\n"
+    f"def {impl}(tag: {arg}) -> {ret}:\n"
+    "    return tag\n"
+)
+out.joinpath("result.json").write_text(
+    json.dumps({"protocol_version": 1, "files": ["fs_impl.py"]})
+)
+"##,
+    );
+    let build = run(&dir, &["build", "-t", "py", "src/fs.lt"]);
+    assert!(
+        build.status.success(),
+        "py build failed: {}",
+        stderr(&build)
+    );
+    let run_py = Command::new("python3")
+        .args([
+            "-c",
+            "import gen.fs as fs; t = fs._lt_fs_Tag(name='x'); assert fs._lt_fs_echo(t) == t",
+        ])
+        .current_dir(dir.join("out/py"))
+        .output()
+        .expect("python3");
+    assert!(
+        run_py.status.success(),
+        "python wrapper import failed: {}",
+        String::from_utf8_lossy(&run_py.stderr)
+    );
 }

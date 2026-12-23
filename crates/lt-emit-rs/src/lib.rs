@@ -2508,7 +2508,7 @@ impl<'a> Emitter<'a> {
                     .collect::<std::vec::Vec<_>>()
                     .join(", ");
                 if let Some(symbol) = impl_name {
-                    format!("{symbol}({rendered})")
+                    format!("self::{symbol}({rendered})")
                 } else {
                     let call_ty = ty.clone();
                     self.apply_callee_bounds(*module, name, type_args, &call_ty);

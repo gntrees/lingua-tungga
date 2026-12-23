@@ -490,7 +490,7 @@ fn emitted_files(
                 .into_iter()
                 .map(|file| (file.path, file.contents))
                 .collect(),
-            "c" => lt_emit_c::emit_usage_with_sources(ir, true, native_c_sources)
+            "c" => lt_emit_c::emit_usage_with_sources(ir, with_tests, native_c_sources)
                 .into_iter()
                 .map(|file| (file.path, file.contents))
                 .collect(),

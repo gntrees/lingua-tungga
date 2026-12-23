@@ -370,6 +370,18 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     for function in &module.functions {
         let target = emitter.fn_target(module.id, &function.name);
         emitter.reserved.insert(target);
+        if function.is_native {
+            emitter
+                .reserved
+                .insert(module.native_fn_impl_name(&function.name));
+        }
+    }
+    for binding in &module.bindings {
+        if binding.is_native {
+            emitter
+                .reserved
+                .insert(module.native_binding_impl_name(&binding.name));
+        }
     }
 
     let mut body = String::new();

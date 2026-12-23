@@ -432,6 +432,14 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.struct_decl(strukt));
         body.push('\n');
     }
+    // Import the plugin implementation after the compiler-emitted types so a
+    // plugin that imports those types at module import time does not observe a
+    // half-initialized wrapper module; functions/bindings follow and may call
+    // the alias.
+    if let Some(entry) = &module.native_impl_entry {
+        body.push_str(&native_impl_import(module, entry));
+        body.push('\n');
+    }
     // A binding may call a function or read another binding; emit functions
     // first and bindings in dependency order (the checker forbids cycles).
     for function in &module.functions {
@@ -667,10 +675,6 @@ impl<'a> Emitter<'a> {
             out.push_str("import builtins\n");
         }
         out.push_str("import lt_runtime as _lt\n");
-        if let Some(entry) = &self.module.native_impl_entry {
-            out.push_str(&native_impl_import(self.module, entry));
-            out.push('\n');
-        }
         out.push_str("from dataclasses import dataclass\n");
         for id in &self.used {
             out.push_str(&format!(
