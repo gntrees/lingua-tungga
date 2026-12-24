@@ -329,8 +329,6 @@ impl Manifest {
         self.native.get(package)?.command(target)
     }
 
-    /// Load the `[native]` declarations of a dependency manifest.
-    ///
     /// Load the `[native]` declarations a dependency publishes for its own
     /// packages. Dependency-prefixed entries are that project's own root
     /// provider configuration (for its dependencies), not declarations for its
@@ -5043,7 +5041,7 @@ fn collect_publish_files(
             continue;
         }
         if file_type.is_dir() {
-            if name.starts_with('.') || name == "vendor" || name == "target" || name == "out" {
+            if name.starts_with('.') || name == "vendor" || is_skipped_package_dir(name.as_ref()) {
                 continue;
             }
             let relative = path.strip_prefix(base).unwrap_or(&path);
@@ -5857,6 +5855,10 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         write_test_file(&root.join("native/target/gen.txt"), "build output");
         write_test_file(&root.join("native/out/gen.txt"), "out");
         write_test_file(&root.join("native/node_modules/pkg/index.js"), "deps");
+        write_test_file(
+            &root.join("node_modules/pkg/other.lt"),
+            "other :: package {\n}\n",
+        );
         write_test_file(&root.join("tools/plugin.py"), "print('tools')");
         let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
         let archive = build_publish_archive(&root, &manifest, "demo", "1.0.0").unwrap();
@@ -5905,6 +5907,10 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         );
         assert!(
             !entries.contains(&"native/node_modules/pkg/index.js".to_string()),
+            "{entries:?}"
+        );
+        assert!(
+            !entries.contains(&"node_modules/pkg/other.lt".to_string()),
             "{entries:?}"
         );
 
