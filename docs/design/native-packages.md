@@ -219,11 +219,12 @@ Rules:
 ### 4.2 Dependency declarations and synchronization
 
 Dependency manifests may contain `[native."<package>"]` entries for native
-packages defined in their own `.lt` files. Those entries use the same target
-keys and provider value shape as §4.1 and are passive metadata: they never
-supply provider authority until explicit root approval copies them into root
-`lt.toml`. `lt add` and `lt update` perform that synchronization; no `lt
-install` command exists.
+packages defined in their own `.lt` files. They use §4.1's target keys and argv
+shape, but may not set `cwd = "dependency"` or `managed = true`, and may not use
+dependency-prefixed keys. They are passive metadata only: they never supply
+provider authority until explicit root approval copies them into root `lt.toml`.
+`lt add` and `lt update` perform that synchronization; no `lt install` command
+exists.
 
 Rules:
 
@@ -231,7 +232,8 @@ Rules:
 - `lt update <key>` synchronizes providers only for `<key>` (the resolver still
   resolves its transitive closure as today, but those dependencies are not
   synchronized).
-- `lt update --all` synchronizes every effective direct dependency.
+- `lt update --all` synchronizes every effective direct dependency and removes
+  stale managed entries whose dependency key is no longer declared.
 - `lt remove <key>` deletes all `[native."<key>/*"]` entries for that dependency
   key, whether managed or manual.
 - In a workspace, synchronization writes providers into the workspace root
@@ -245,9 +247,10 @@ Rules:
   are removed on update. Manual entries (without `managed = true`) are never
   modified or removed by `lt add`/`lt update`, and a manual entry wins on
   conflict for the same target.
-- Malformed dependency `[native]` metadata (bad shape, target, argv, or fields)
-  or keys not naming a native package in that dependency's `.lt` files make
-  `lt add`/`lt update` fail with no partial manifest or lock changes.
+- Malformed dependency `[native]` metadata (bad shape, target, argv, or fields),
+  dependency-prefixed keys, or keys not naming a native package in that
+  dependency's `.lt` files make `lt add`/`lt update` fail with no partial
+  manifest or lock changes.
 - Transitive dependencies are not synchronized. A native impl-bearing package
   required from a transitive dependency cannot be addressed by a root
   `<dependency>/<package>` key; build/test fails with an actionable error

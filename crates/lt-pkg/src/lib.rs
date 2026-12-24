@@ -331,10 +331,10 @@ impl Manifest {
 
     /// Load the `[native]` declarations of a dependency manifest.
     ///
-    /// Only local declarations (no dependency prefix) are returned; a project's
-    /// own entries for its dependencies are ignored. Dependency declarations
-    /// must be plain argv arrays and must name native packages declared in the
-    /// dependency's `.lt` files.
+    /// Dependency manifests may only declare provider entries for their own
+    /// packages (no dependency prefix), with `cwd = "root"`/omitted and
+    /// `managed = false`/omitted, and every key must name a native package
+    /// declared in the dependency's `.lt` files.
     pub fn load_dependency_native_providers(
         path: &Path,
     ) -> Result<BTreeMap<NativePackageId, NativeProvider>, String> {
@@ -346,12 +346,15 @@ impl Manifest {
         let mut providers = BTreeMap::new();
         for (id, provider) in manifest.native {
             if id.dependency.is_some() {
-                continue;
+                return Err(format!(
+                    "`{}`: dependency `[native.\"{id}\"]` must declare only its own packages (no dependency prefix)",
+                    path.display()
+                ));
             }
             for (target, command) in provider.iter() {
                 if command.cwd != NativeCwd::Root || command.managed {
                     return Err(format!(
-                        "`{}`: dependency `[native.\"{id}\"]` target `{target}` must be a plain argv array",
+                        "`{}`: dependency `[native.\"{id}\"]` target `{target}` must not set `cwd = \"dependency\"` or `managed = true`",
                         path.display()
                     ));
                 }
@@ -1588,6 +1591,26 @@ impl Manager {
         Ok(())
     }
 
+    /// Remove managed provider entries for dependencies that are no longer in
+    /// the effective dependency table (for example after a hand edit removed a
+    /// dependency declaration). Manual entries are always preserved.
+    fn cleanup_stale_managed_providers(&mut self, active_keys: &[String]) {
+        let active: BTreeSet<&str> = active_keys.iter().map(String::as_str).collect();
+        self.root_manifest.native.retain(|id, provider| {
+            let Some(dependency) = &id.dependency else {
+                return true;
+            };
+            if active.contains(dependency.as_str()) {
+                return true;
+            }
+            provider.commands.retain(|_, command| !command.managed);
+            !provider.is_empty()
+        });
+        self.manifest.native = self.root_manifest.native.clone();
+        self.manifests
+            .insert(self.root.clone(), self.manifest.clone());
+    }
+
     fn save_root_manifest_if_native_changed(
         &mut self,
         previous_native: &BTreeMap<NativePackageId, NativeProvider>,
@@ -1653,7 +1676,11 @@ impl Manager {
         let keys: Vec<String> = self.manifest.dependencies.keys().cloned().collect();
         let synced = self
             .resolve_update(&keys, true, None)
-            .and_then(|()| self.sync_native_providers(&keys))
+            .and_then(|()| {
+                self.sync_native_providers(&keys)?;
+                self.cleanup_stale_managed_providers(&keys);
+                Ok(())
+            })
             .and_then(|()| self.save_root_manifest_if_native_changed(&previous_root.native));
         if let Err(error) = synced {
             self.manifest = previous_effective;
@@ -4844,6 +4871,10 @@ fn validate_publish_native_providers(
         return Ok(());
     }
     validate_native_provider_keys(root, manifest_path, local.iter().map(|(id, _)| *id))?;
+    let canonical_root = root.canonicalize().ok();
+    let canonical_native = canonical_root
+        .as_ref()
+        .and_then(|root| root.join("native").canonicalize().ok());
     for (id, provider) in local {
         for (target, command) in provider.iter() {
             for arg in &command.argv {
@@ -4851,10 +4882,32 @@ fn validate_publish_native_providers(
                 if arg_path.is_absolute() {
                     continue;
                 }
-                if !root.join(arg_path).is_file() {
-                    continue;
-                }
                 let normalized = normalize(arg_path.to_path_buf());
+                let full = root.join(&normalized);
+                let Ok(metadata) = std::fs::symlink_metadata(&full) else {
+                    continue;
+                };
+                // Walk every component so a symlink anywhere below the project
+                // root is rejected: symlink assets are not archived, and a link
+                // escaping `native/` would otherwise pass the lexical check.
+                let mut cursor = root.to_path_buf();
+                let mut symlink = false;
+                for component in normalized.components() {
+                    cursor.push(component.as_os_str());
+                    if std::fs::symlink_metadata(&cursor)
+                        .map(|metadata| metadata.file_type().is_symlink())
+                        .unwrap_or(false)
+                    {
+                        symlink = true;
+                        break;
+                    }
+                }
+                if symlink || metadata.file_type().is_symlink() {
+                    return Err(format!(
+                        "`{}`: native provider `{id}` target `{target}` references `{arg}`; plugin assets must be regular files under `native/` without symlinks",
+                        manifest_path.display()
+                    ));
+                }
                 let under_native = matches!(
                     normalized.components().next(),
                     Some(std::path::Component::Normal(part)) if part == "native"
@@ -4864,6 +4917,15 @@ fn validate_publish_native_providers(
                         "`{}`: native provider `{id}` target `{target}` references `{arg}`; plugin files must live under `native/`",
                         manifest_path.display()
                     ));
+                }
+                if let (Some(native), Ok(canonical_full)) = (&canonical_native, full.canonicalize())
+                {
+                    if !canonical_full.starts_with(native) {
+                        return Err(format!(
+                            "`{}`: native provider `{id}` target `{target}` references `{arg}`; plugin files must resolve under `native/`",
+                            manifest_path.display()
+                        ));
+                    }
                 }
             }
         }
@@ -5838,6 +5900,69 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         assert!(error.contains("native/"), "{error}");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&bad_root);
+    }
+
+    #[test]
+    fn dependency_declarations_reject_dependency_prefixed_keys() {
+        let root =
+            std::env::temp_dir().join(format!("lt-native-dep-prefixed-{}", temporary_name()));
+        let manifest_path = root.join("lt.toml");
+        write_test_file(
+            &manifest_path,
+            "[native.\"ghost/fs\"]\nts = [\"node\", \"native/plugin.mjs\"]\n",
+        );
+        write_test_file(
+            &root.join("src/fs.lt"),
+            "fs :: native {\n  export one :: () -> I64\n}\n",
+        );
+        let error = Manifest::load_dependency_native_providers(&manifest_path).unwrap_err();
+        assert!(error.contains("own packages"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn update_all_removes_managed_entries_for_removed_dependency() {
+        let root =
+            std::env::temp_dir().join(format!("lt-native-update-all-stale-{}", temporary_name()));
+        write_test_file(
+            &root.join("lt.toml"),
+            "[native.\"dep/fs\"]\nts = { argv = [\"node\", \"native/v1.mjs\"], cwd = \"dependency\", managed = true }\n\n[native.\"dep/manual\"]\nts = [\"manual\"]\n\n[dependencies]\n",
+        );
+        let mut manager = Manager::new(&root, Mode::Update);
+        manager.cache_dir = root.join("cache");
+        manager.update_all().unwrap();
+        let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+        assert!(!manifest
+            .native
+            .contains_key(&NativePackageId::parse("dep/fs").unwrap()));
+        assert!(manifest
+            .native
+            .contains_key(&NativePackageId::parse("dep/manual").unwrap()));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_rejects_symlink_provider_assets() {
+        let root =
+            std::env::temp_dir().join(format!("lt-native-publish-symlink-{}", temporary_name()));
+        write_test_file(
+            &root.join("lt.toml"),
+            "[package]\nname = \"demo\"\nversion = \"1.0.0\"\nlicense = \"MIT\"\n\n[native.\"fs\"]\nts = [\"python3\", \"native/plugin.py\"]\n",
+        );
+        write_test_file(
+            &root.join("src/fs.lt"),
+            "fs :: native {\n  export one :: () -> I64\n}\n",
+        );
+        write_test_file(&root.join("tools/real.py"), "print('outside')");
+        std::fs::create_dir_all(root.join("native")).unwrap();
+        std::os::unix::fs::symlink("../tools/real.py", root.join("native/plugin.py")).unwrap();
+        let manifest_path = root.join("lt.toml");
+        let manifest = Manifest::load(&manifest_path).unwrap();
+        let error =
+            validate_publish_native_providers(&root, &manifest_path, &manifest).unwrap_err();
+        assert!(error.contains("symlink"), "{error}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

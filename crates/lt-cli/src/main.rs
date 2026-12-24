@@ -1979,6 +1979,38 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
     }
 }
 
+fn backup_project_manifests(manager: &Manager) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut paths = vec![manager.root.join("lt.toml")];
+    if let Some(workspace) = &manager.manifest.workspace {
+        for member in &workspace.members {
+            paths.push(manager.root.join(member).join("lt.toml"));
+        }
+    }
+    paths.push(manager.lock_path.clone());
+    paths.sort();
+    paths.dedup();
+    paths
+        .into_iter()
+        .map(|path| {
+            let backup = std::fs::read(&path).ok();
+            (path, backup)
+        })
+        .collect()
+}
+
+fn restore_project_manifests(backups: &[(PathBuf, Option<Vec<u8>>)]) {
+    for (path, backup) in backups {
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 fn cmd_update(args: &[String]) -> i32 {
     let mut all = false;
     let mut key: Option<String> = None;
@@ -2006,16 +2038,19 @@ fn cmd_update(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     let result = if all {
         manager.update_all()
     } else {
         manager.update_key(key.as_deref().unwrap_or_default())
     };
     if let Err(error) = result {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
@@ -2199,11 +2234,14 @@ fn cmd_add(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     if let Err(error) = manager.add(&key, spec) {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
@@ -2226,11 +2264,14 @@ fn cmd_remove(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     if let Err(error) = manager.remove(key) {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
