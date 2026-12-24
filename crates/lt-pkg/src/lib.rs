@@ -331,10 +331,12 @@ impl Manifest {
 
     /// Load the `[native]` declarations of a dependency manifest.
     ///
-    /// Dependency manifests may only declare provider entries for their own
-    /// packages (no dependency prefix), with `cwd = "root"`/omitted and
-    /// `managed = false`/omitted, and every key must name a native package
-    /// declared in the dependency's `.lt` files.
+    /// Load the `[native]` declarations a dependency publishes for its own
+    /// packages. Dependency-prefixed entries are that project's own root
+    /// provider configuration (for its dependencies), not declarations for its
+    /// consumers, and are ignored. Local declarations must leave `cwd` at
+    /// `"root"`/omitted and `managed` false/omitted, and every key must name a
+    /// native package declared in the dependency's `.lt` files.
     pub fn load_dependency_native_providers(
         path: &Path,
     ) -> Result<BTreeMap<NativePackageId, NativeProvider>, String> {
@@ -346,10 +348,7 @@ impl Manifest {
         let mut providers = BTreeMap::new();
         for (id, provider) in manifest.native {
             if id.dependency.is_some() {
-                return Err(format!(
-                    "`{}`: dependency `[native.\"{id}\"]` must declare only its own packages (no dependency prefix)",
-                    path.display()
-                ));
+                continue;
             }
             for (target, command) in provider.iter() {
                 if command.cwd != NativeCwd::Root || command.managed {
@@ -3183,11 +3182,11 @@ fn walk_package_dir(
             ));
         }
         if file_type.is_dir() {
-            if in_native {
-                walk_package_dir(base, &path, files, true)?;
+            if is_skipped_package_dir(name.as_ref()) {
                 continue;
             }
-            if is_skipped_package_dir(name.as_ref()) {
+            if in_native {
+                walk_package_dir(base, &path, files, true)?;
                 continue;
             }
             let relative_dir = directory.strip_prefix(base).unwrap_or(directory);
@@ -5055,7 +5054,7 @@ fn collect_publish_files(
                 }
             }
             if relative == "native" {
-                collect_native_files(base, &path, files)?;
+                collect_native_files(base, &path, out_dir, files)?;
             } else {
                 collect_publish_files(base, &path, out_dir, files)?;
             }
@@ -5078,6 +5077,7 @@ fn collect_publish_files(
 fn collect_native_files(
     base: &Path,
     directory: &Path,
+    out_dir: Option<&str>,
     files: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<(), String> {
     let entries = std::fs::read_dir(directory)
@@ -5100,7 +5100,17 @@ fn collect_native_files(
             continue;
         }
         if file_type.is_dir() {
-            collect_native_files(base, &path, files)?;
+            if is_skipped_package_dir(name.as_ref()) {
+                continue;
+            }
+            let relative = path.strip_prefix(base).unwrap_or(&path);
+            let relative = lock_path(relative);
+            if let Some(out_dir) = out_dir {
+                if relative == out_dir || relative.starts_with(&format!("{out_dir}/")) {
+                    continue;
+                }
+            }
+            collect_native_files(base, &path, out_dir, files)?;
         } else if file_type.is_file() {
             let relative = path.strip_prefix(base).unwrap_or(&path);
             let relative = lock_path(relative);
@@ -5844,6 +5854,9 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         write_test_file(&root.join("native/sub/data.txt"), "data");
         write_test_file(&root.join("native/.secret"), "secret");
         write_test_file(&root.join("native/.hidden/file.txt"), "hidden");
+        write_test_file(&root.join("native/target/gen.txt"), "build output");
+        write_test_file(&root.join("native/out/gen.txt"), "out");
+        write_test_file(&root.join("native/node_modules/pkg/index.js"), "deps");
         write_test_file(&root.join("tools/plugin.py"), "print('tools')");
         let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
         let archive = build_publish_archive(&root, &manifest, "demo", "1.0.0").unwrap();
@@ -5882,6 +5895,18 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
             !entries.contains(&"native/.hidden/file.txt".to_string()),
             "{entries:?}"
         );
+        assert!(
+            !entries.contains(&"native/target/gen.txt".to_string()),
+            "{entries:?}"
+        );
+        assert!(
+            !entries.contains(&"native/out/gen.txt".to_string()),
+            "{entries:?}"
+        );
+        assert!(
+            !entries.contains(&"native/node_modules/pkg/index.js".to_string()),
+            "{entries:?}"
+        );
 
         let bad_root =
             std::env::temp_dir().join(format!("lt-native-publish-bad-{}", temporary_name()));
@@ -5903,20 +5928,21 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
     }
 
     #[test]
-    fn dependency_declarations_reject_dependency_prefixed_keys() {
+    fn dependency_declarations_ignore_dependency_prefixed_keys() {
         let root =
             std::env::temp_dir().join(format!("lt-native-dep-prefixed-{}", temporary_name()));
         let manifest_path = root.join("lt.toml");
         write_test_file(
             &manifest_path,
-            "[native.\"ghost/fs\"]\nts = [\"node\", \"native/plugin.mjs\"]\n",
+            "[native.\"fs\"]\nts = [\"node\", \"native/local.mjs\"]\n\n[native.\"ghost/fs\"]\nts = [\"node\", \"native/plugin.mjs\"]\n",
         );
         write_test_file(
             &root.join("src/fs.lt"),
             "fs :: native {\n  export one :: () -> I64\n}\n",
         );
-        let error = Manifest::load_dependency_native_providers(&manifest_path).unwrap_err();
-        assert!(error.contains("own packages"), "{error}");
+        let providers = Manifest::load_dependency_native_providers(&manifest_path).unwrap();
+        assert!(providers.contains_key(&NativePackageId::parse("fs").unwrap()));
+        assert!(!providers.contains_key(&NativePackageId::parse("ghost/fs").unwrap()));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -5977,6 +6003,9 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         write_test_file(&root.join("native/sub/data.txt"), "data");
         write_test_file(&root.join("native/.hidden"), "hidden");
         write_test_file(&root.join("native/.hidden_dir/file.txt"), "hidden");
+        write_test_file(&root.join("native/target/gen.txt"), "build");
+        write_test_file(&root.join("native/sub/out/gen.txt"), "out");
+        write_test_file(&root.join("native/node_modules/pkg/index.js"), "deps");
         write_test_file(&root.join("tools/notes.txt"), "notes");
         let files = hash_files(&root).unwrap();
         let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
@@ -5985,6 +6014,12 @@ py = { argv = ["python", "native/plugin.py"], managed = true }
         assert!(paths.contains(&"src/fs.lt"), "{paths:?}");
         assert!(!paths.contains(&"native/.hidden"), "{paths:?}");
         assert!(!paths.contains(&"native/.hidden_dir/file.txt"), "{paths:?}");
+        assert!(!paths.contains(&"native/target/gen.txt"), "{paths:?}");
+        assert!(!paths.contains(&"native/sub/out/gen.txt"), "{paths:?}");
+        assert!(
+            !paths.contains(&"native/node_modules/pkg/index.js"),
+            "{paths:?}"
+        );
         assert!(!paths.contains(&"tools/notes.txt"), "{paths:?}");
         let _ = std::fs::remove_dir_all(&root);
     }

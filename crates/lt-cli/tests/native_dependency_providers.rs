@@ -865,29 +865,21 @@ fn update_restores_manifest_when_lock_write_fails() {
 }
 
 #[test]
-fn add_rejects_dependency_prefixed_native_keys() {
+fn add_ignores_dependency_prefixed_native_keys_when_consuming_dependency() {
     let dir = temp_project("dep-prefixed-key");
     write(&dir, "lt.toml", "[dependencies]\n");
     write(&dir, "src/app.lt", APP_IMPORTING_FS);
     write(
         &dir,
         "dep/lt.toml",
-        "[dependencies]\n\n[native.\"ghost/fs\"]\nts = [\"python3\", \"native/plugin.py\"]\n",
+        "[dependencies]\n\n[native.\"fs\"]\nts = [\"python3\", \"native/plugin.py\"]\n\n[native.\"ghost/fs\"]\nts = [\"python3\", \"native/plugin.py\"]\n",
     );
     write(&dir, "dep/src/fs.lt", FS_NATIVE);
     write(&dir, "dep/native/plugin.py", DEP_PLUGIN);
-    let before = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
     let add = run(&dir, &["add", "dep", "--path", "dep"]);
-    assert_eq!(
-        add.status.code(),
-        Some(1),
-        "add should fail: {}",
-        stderr(&add)
-    );
-    let err = stderr(&add);
-    assert!(err.contains("own packages"), "{err}");
-    assert_eq!(
-        std::fs::read_to_string(dir.join("lt.toml")).unwrap(),
-        before
-    );
+    assert!(add.status.success(), "add failed: {}", stderr(&add));
+    let manifest = std::fs::read_to_string(dir.join("lt.toml")).unwrap();
+    assert!(manifest.contains("[native.\"dep/fs\"]"), "{manifest}");
+    assert!(!manifest.contains("ghost/fs"), "{manifest}");
+    assert!(!manifest.contains("dep/ghost"), "{manifest}");
 }
