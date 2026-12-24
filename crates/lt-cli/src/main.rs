@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
-use lt_pkg::{Manager, Mode, NativePackageId};
+use lt_pkg::{Manager, Mode, NativeCwd, NativePackageId};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -1979,6 +1979,38 @@ fn print_file_diagnostics(checked: &lt_hir::CheckOutput) {
     }
 }
 
+fn backup_project_manifests(manager: &Manager) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut paths = vec![manager.root.join("lt.toml")];
+    if let Some(workspace) = &manager.manifest.workspace {
+        for member in &workspace.members {
+            paths.push(manager.root.join(member).join("lt.toml"));
+        }
+    }
+    paths.push(manager.lock_path.clone());
+    paths.sort();
+    paths.dedup();
+    paths
+        .into_iter()
+        .map(|path| {
+            let backup = std::fs::read(&path).ok();
+            (path, backup)
+        })
+        .collect()
+}
+
+fn restore_project_manifests(backups: &[(PathBuf, Option<Vec<u8>>)]) {
+    for (path, backup) in backups {
+        match backup {
+            Some(bytes) => {
+                let _ = std::fs::write(path, bytes);
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
+    }
+}
+
 fn cmd_update(args: &[String]) -> i32 {
     let mut all = false;
     let mut key: Option<String> = None;
@@ -2006,16 +2038,19 @@ fn cmd_update(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     let result = if all {
         manager.update_all()
     } else {
         manager.update_key(key.as_deref().unwrap_or_default())
     };
     if let Err(error) = result {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
@@ -2199,11 +2234,14 @@ fn cmd_add(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     if let Err(error) = manager.add(&key, spec) {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
@@ -2226,11 +2264,14 @@ fn cmd_remove(args: &[String]) -> i32 {
         eprintln!("lt: {error}");
         return 1;
     }
+    let backups = backup_project_manifests(&manager);
     if let Err(error) = manager.remove(key) {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
     if let Err(error) = manager.save() {
+        restore_project_manifests(&backups);
         eprintln!("lt: {error}");
         return 1;
     }
@@ -3367,6 +3408,7 @@ struct NativeTask {
     module_id: usize,
     id: NativePackageId,
     argv: Vec<String>,
+    cwd: PathBuf,
 }
 
 fn native_identity(program: &lt_hir::Program, module_id: usize) -> NativePackageId {
@@ -3512,15 +3554,29 @@ fn native_tasks(
             continue;
         }
         let id = native_identity(&checked.program, module_id);
-        let Some(argv) = manager.manifest.provider(&id, target) else {
+        let Some(command) = manager.manifest.provider_command(&id, target) else {
+            if id
+                .dependency
+                .as_deref()
+                .is_some_and(|dependency| dependency.contains('/'))
+            {
+                return Err(format!(
+                    "native package `{id}` is from a transitive dependency; declare the dependency that provides it directly in the root lt.toml so its provider can be configured for target `{target}`"
+                ));
+            }
             return Err(format!(
                 "native package `{id}` has no provider for target `{target}`; add `[native.\"{id}\"] {target} = [\"...\"]` to lt.toml"
             ));
         };
+        let cwd = match command.cwd {
+            NativeCwd::Root => manager.root.clone(),
+            NativeCwd::Dependency => checked.program.dependencies[module.dependency].root.clone(),
+        };
         tasks.push(NativeTask {
             module_id,
             id,
-            argv: argv.to_vec(),
+            argv: command.argv.clone(),
+            cwd,
         });
     }
     Ok(tasks)
@@ -3970,8 +4026,6 @@ fn emit_with_native(
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
 
-        let project_root =
-            std::fs::canonicalize(&manager.root).unwrap_or_else(|_| manager.root.clone());
         let mut entries: Vec<(usize, String)> = Vec::new();
         let mut plugin_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         let mut plugin_paths: BTreeSet<String> = BTreeSet::new();
@@ -4025,7 +4079,7 @@ fn emit_with_native(
             std::fs::write(&contract_path, contract.to_json()?)
                 .map_err(|error| format!("{}: {error}", contract_path.display()))?;
 
-            run_provider(&task.argv, &contract_path, &staging_abs, &project_root)
+            run_provider(&task.argv, &contract_path, &staging_abs, &task.cwd)
                 .map_err(|error| format!("native package `{}`: {error}", task.id))?;
 
             let result_path = staging_abs.join("result.json");

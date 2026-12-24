@@ -18,7 +18,11 @@ In scope:
 
 - Syntax and semantics of `name :: native { ... }` packages.
 - The implication that a native package has no LT bodies.
-- Provider configuration in the root `lt.toml`.
+- Provider configuration in the root `lt.toml`, including dependency declarations
+  approved into root as managed provider entries.
+- Synchronization of dependency `[native]` declarations by `lt add`/`lt update`,
+  cleanup by `lt remove`, and provider working-directory selection.
+- Publishing and distribution of native plugin assets under `native/**`.
 - The per-package plugin invocation protocol (`--contract`, `--out`,
   `result.json`), staging, validation, and failure behavior.
 - Interaction with `check`, `fmt`, LSP, `api`, `build`, `test`, imports,
@@ -28,7 +32,12 @@ Out of scope for this version (explicitly deferred):
 
 - Whole-module override (plugin replacing the compiler's public module file).
 - Plugin execution during `lt check`, `lt fmt`, LSP, or `lt api`.
-- Providers declared by dependencies and executed automatically.
+- Automatic execution of dependency-declared providers without an explicit root
+  entry.
+- Provider declarations from transitive dependencies (only direct dependencies
+  are supported).
+- An `lt install` command (none exists; `lt add`/`lt update` synchronize
+  declarations and `lt remove` cleans them).
 - Cross-build plugin caches, plugin entries in `lt.lock`, or output hashes in the
   lockfile.
 - OS/WASM sandboxing of plugins; batching several packages into one plugin
@@ -46,18 +55,22 @@ Out of scope for this version (explicitly deferred):
 | N2 | A `native` package is **interface-only**: procedures (including receiver functions) have no body; `struct`/`enum`/`handle` are declared normally and emitted by the compiler; bindings are typed with no initializer and supplied by the plugin. No LT-bodied declaration may appear in a native package. Helpers live in ordinary packages. | Clear boundary between compiler-owned declarations and plugin-owned implementation. |
 | N3 | Plugin model is **impl-fill per package**: the compiler emits target types, skeleton/header, public wrappers, mangling, and `api` boundary conversion/validation. The plugin writes internal implementation symbols only. Whole-module override is deferred. | Naming, visibility, and ABI stay compiler-owned; plugins cannot drift from the contract surface. |
 | N4 | Plugins are **subprocess commands** invoked per `(package, target)`. Dynamic libraries and WASM sandboxes are deferred. | Language-agnostic, no unstable ABI, testable as a plain CLI. |
-| N5 | In v1, providers are configured only in the **root project `lt.toml`** under `[native]`, keyed by package identity. Dependency manifests' `[native]` tables are ignored. Values are argv arrays, never shell strings. | Dependencies cannot silently execute build-time code; no shell quoting hazards. |
-| N6 | `lt check`, `lt fmt`, LSP, and `lt api` never execute plugins. Build/test execute providers only for native packages in the emitted program for the selected target. A missing provider is a compile error naming package + target. | Fast, safe checking and editor support; no surprise code execution. |
+| N5 | Only the **root project `lt.toml`** is executable provider configuration, under `[native]`, keyed by package identity. Values are argv arrays or inline provider tables (`argv`, optional `cwd`, optional `managed`), never shell strings. A dependency manifest may declare `[native."<pkg>"]` only for its own native packages as passive metadata; the compiler NEVER reads or executes dependency `[native]` during `lt check`, `lt fmt`, LSP, `lt api`, `lt build`, or `lt test` resolution. | Root approval is required before dependency-declared build-time commands execute; explicit argv avoids shell quoting hazards. |
+| N6 | `lt check`, `lt fmt`, LSP, and `lt api` never execute plugins. Build/test execute providers only from explicit root entries for native packages in the emitted program for the selected target. A missing provider is a compile error naming package + target. | Fast, safe checking and editor support; no surprise code execution. |
 | N7 | If a native package has no impl-bearing items (types only), no provider is required and no plugin is invoked. | Nothing for a plugin to implement. |
 | N8 | Provider commands are trusted build commands. Compiler enforces acceptance of output only inside a staging directory; it does not OS-sandbox the process. | Honest trust model; sandboxing is a later feature. |
 | N9 | Each plugin writes into its own package-target staging directory, reports generated files and diagnostics in `result.json`; the compiler validates and commits the package output atomically. Fail-fast on the first failing package. | No partial package output; failed builds never publish half-written files. |
 | N10 | Compiler fixes every impl symbol name and exposes it in the contract. Plugins MUST define those exact symbols and MUST NOT rename them or overwrite compiler-owned skeleton/wrapper files. | Wrappers can call a deterministic contract; plugins cannot break mangling/visibility. |
 | N11 | Native bindings are emitted as immutable accessors calling a plugin-supplied zero-argument getter. The plugin guarantees the returned value is stable and side-effect-free. | Avoids cross-target static initialization/eager-order problems (Rust/C/Go) while keeping immutable LT binding semantics. |
 | N12 | Type parameters are allowed on native `struct`/`enum` (compiler-emitted) and forbidden on bodyless native procedures/bindings. Receiver functions are allowed. `export`/`api` use normal rules; the compiler wrapper owns `api` boundary conversion/validation. | Keeps v1 scope bounded while matching existing LT type and contract rules. |
-| N13 | There is no persistent plugin-output cache and no lockfile entry in v1: the provider runs on every build/test for each required `(package, target)`. | Correctness first; caching is a later optimization once measured. |
+| N13 | There is no persistent plugin-output cache and no lockfile provider/plugin-output entry in v1: the provider runs on every build/test for each required `(package, target)`. The lockfile still hashes dependency source files, including `native/**` plugin assets. | Correctness first; caching is a later optimization once measured. |
 | N14 | A native package may import ordinary and native packages normally. Emission is topological; the contract lists target module paths and the compiler skeleton exposes the exact target names of imported public declarations; plugins may call public symbols of already-emitted packages. | Same import/cycle rules; no special case beyond requiring providers for impl-bearing native imports. |
 | N15 | The contract is a versioned, fully resolved JSON model (no raw AST/source parsing required). `protocol_version` is mandatory and checked on both sides. | Plugins do not duplicate the LT front end; schema can evolve explicitly. |
 | N16 | Cross-boundary host payloads are not part of this spec; plugins emit target code directly. | Plugin protocol handles compile-time implementation; runtime async is a future layer. |
+| N17 | Root `lt add` and `lt update` synchronize valid direct-dependency `[native]` declarations into root `lt.toml` as managed provider entries (`[native."<key>/<package>"]` with `managed = true` and `cwd = "dependency"`); `lt update --all` syncs all effective direct dependencies; workspace members write providers into the workspace root `lt.toml`. Managed entries are added, updated, and removed as dependency declarations change; manual entries (`managed` absent/false) are never modified or removed and win conflicts. `lt remove <key>` deletes all `[native."<key>/*"]` entries. There is NO `lt install` command. Malformed dependency `[native]` declarations or keys not naming a native package in the dependency's `.lt` files make `lt add`/`lt update` fail with no partial manifest/lock changes; stale managed entries are removed on update. | Explicit root approval without silent execution; add/update stay the only manifest sync operations, matching the existing command surface. |
+| N18 | Only direct dependencies are supported (`<dependency>/<package>` keys). Native impl-bearing packages coming from transitive dependencies fail with an actionable error telling the user to declare that dependency directly at root. | Keeps root approval and provider identity to one explicit hop; recursive trust is deferred. |
+| N19 | A provider runs in the root project directory by default (`cwd = "root"`) or in the dependency package root when `cwd = "dependency"` is set (valid only for `<dependency>/<package>` keys). The environment is inherited unchanged; no new environment variables are introduced, and contract JSON v1 has no new fields. | Relative plugin paths resolve where the asset lives without inventing a new environment or contract surface. |
+| N20 | Registry package archives include `lt.toml`, `.lt` files, and all regular non-hidden files under `native/**` recursively (archived with mode `0644`; plugin commands should use interpreters). Lock `files` hashes include `native/**` for git/registry nodes. `lt publish` validates local `[native]` keys name native packages and rejects existing relative provider file path args located outside `native/`. Existing git locks may need `lt update` if a dependency contains `native/`. | Plugin assets ship reproducibly with the package while permissions and arbitrary-file leakage stay bounded. |
 
 ## 3. Syntax
 
@@ -147,57 +160,134 @@ native package.
 
 ### 4.1 Location and shape
 
-Only the root project's `lt.toml` is read for native providers. The table key is
-the package identity:
+Only the root project's `lt.toml` is read as executable provider configuration.
+The table key is the package identity:
 
 - root project package: `[native."<package>"]`
-- external dependency: `[native."<dependency_key>/<package>"]`
+- direct external dependency: `[native."<dependency_key>/<package>"]`
 
-Each value maps a target name to a non-empty argv array of non-empty strings:
+Each key maps target names to provider commands. A target value is either a
+plain argv array or an inline provider table:
 
 ```toml
 [native."fs"]
-ts = ["node", "tools/fs-plugin.mjs"]
-py = ["python", "tools/fs_plugin.py"]
+ts = ["node", "native/fs-plugin.mjs"]       # argv shorthand: cwd="root", managed=false
+py = { argv = ["python3", "native/fs_plugin.py"], cwd = "root", managed = false }
 
 [native."acme/fs"]
-c  = ["/usr/bin/env", "sh", "tools/fs-plugin.sh"]   # explicit argv, no shell parsing
-rs = ["cargo", "run", "--quiet", "--manifest-path", "tools/fs-plugin/Cargo.toml", "--"]
+ts = { argv = ["node", "native/fs-plugin.mjs"], cwd = "dependency", managed = true }
+rs = { argv = ["cargo", "run", "--quiet", "--manifest-path", "native/fs-plugin/Cargo.toml", "--"], cwd = "dependency", managed = false }
 ```
 
 Rules:
 
 - Target keys are exactly `ts`, `py`, `go`, `c`, `rs`.
-- A provider value MUST be an argv array (list of strings). A bare string is an
-  invalid manifest.
-- Unknown target keys, empty argv, or non-string/empty elements are manifest
-  errors.
+- A provider value is either an argv array of non-empty strings (shorthand for
+  `{ argv = [...], cwd = "root", managed = false }`) or an inline table with
+  required `argv` (non-empty array of non-empty strings), optional `cwd` equal
+  to `"root"` or `"dependency"` (default `"root"`), and optional `managed`
+  boolean (default `false`).
+- A bare string, empty argv, non-string/empty argv element, unknown target key,
+  unknown provider-table field, invalid `cwd`, or non-boolean `managed` is a
+  manifest error.
+- `cwd = "dependency"` is valid only for `[native."<dependency_key>/<package>"]`
+  keys; setting it on a `[native."<package>"]` root key is a manifest error.
+- `managed = true` marks a root entry as owned by `lt add`/`lt update`
+  synchronization (§4.2). Entries without `managed = true` are manual: they are
+  never modified or removed by add/update, and a manual entry wins on conflict.
 - A `[native]` root key MUST name an existing native package in the root
-  project's `.lt` files; a dependency key MUST name a declared dependency and,
-  when that dependency's package is loaded, must name a native package. Missing
-  package, non-native package, missing dependency, or malformed identity is an
-  error. Keys for other project native packages do not block building or
-  checking a single entry.
+  project's `.lt` files; a dependency key MUST name a declared direct dependency
+  and, when that dependency's package is loaded, must name a native package in
+  that dependency. Missing package, non-native package, missing or transitive
+  dependency, or malformed identity is an error. Keys for other project native
+  packages do not block building or checking a single entry.
 - Declaring only some targets is valid. A target with no configured provider is
   not a manifest error; using that target for a program that needs the package's
   implementation is a build/test error.
-- Dependency manifests may contain `[native]` tables; they are ignored and NEVER
-  executed.
+- Dependency manifests may declare `[native."<package>"]` for their OWN native
+  packages as passive metadata only. The compiler NEVER reads or executes
+  dependency `[native]` tables during `lt check`, `lt fmt`, LSP, `lt api`, build,
+  or test provider resolution; root `lt.toml` remains the only executable
+  provider authority. Dependency declarations are read only when explicitly
+  synchronized by `lt add`/`lt update` (§4.2).
 - The same argv may be configured for several native packages. The compiler
   still invokes it once per `(package, target)`.
-- The environment is inherited unchanged; the working directory is the root
-  project directory.
+- The environment is inherited unchanged; no new environment variables are
+  introduced. Working directory is the root project directory by default and
+  the dependency package root for `cwd = "dependency"` entries (§6.1).
 
-### 4.2 When a provider is required
+### 4.2 Dependency declarations and synchronization
+
+Dependency manifests may contain `[native."<package>"]` entries for native
+packages defined in their own `.lt` files. They use §4.1's target keys and argv
+shape, but may not set `cwd = "dependency"` or `managed = true`. They are passive
+metadata only: they never supply provider authority until explicit root approval
+copies them into root `lt.toml`. Dependency-prefixed entries in a dependency
+manifest are that project's own root provider configuration (for its
+dependencies), not declarations for its consumers, and are ignored when syncing.
+`lt add` and `lt update` perform that synchronization; no `lt install` command
+exists.
+
+Rules:
+
+- `lt add <key>` synchronizes only the newly added dependency `<key>`.
+- `lt update <key>` synchronizes providers only for `<key>` (the resolver still
+  resolves its transitive closure as today, but those dependencies are not
+  synchronized).
+- `lt update --all` synchronizes every effective direct dependency and removes
+  stale managed entries whose dependency key is no longer declared.
+- `lt remove <key>` deletes all `[native."<key>/*"]` entries for that dependency
+  key, whether managed or manual.
+- In a workspace, synchronization writes providers into the workspace root
+  `lt.toml`; member manifests never receive synchronized `[native]` entries.
+- Each synchronized dependency declaration becomes a root
+  `[native."<key>/<package>"]` entry with `managed = true` and
+  `cwd = "dependency"`, preserving the declared target names and argv. Only
+  direct dependencies are supported; root keys use `<dependency>/<package>`.
+- `managed = true` entries are owned by synchronization: they are added,
+  updated, and removed as dependency declarations change. Stale managed entries
+  are removed on update. Manual entries (without `managed = true`) are never
+  modified or removed by `lt add`/`lt update`, and a manual entry wins on
+  conflict for the same target.
+- Malformed dependency `[native]` metadata (bad shape, target, argv, or fields)
+  or local keys not naming a native package in that dependency's `.lt` files
+  make `lt add`/`lt update` fail with no partial manifest or lock changes.
+- Transitive dependencies are not synchronized. A native impl-bearing package
+  required from a transitive dependency cannot be addressed by a root
+  `<dependency>/<package>` key; build/test fails with an actionable error
+  telling the user to declare that dependency directly at root.
+
+### 4.3 When a provider is required
 
 For a selected target, let *required native packages* be the native packages in
 the program emitted for that target that contain at least one impl-bearing item
 (bodyless procedure or binding). Every such package MUST have a provider for
-that target.
+that target in root `lt.toml` (root package key or direct dependency key).
 
 Provider resolution/validation happens before target build artifacts or tests
 are generated/run. A missing provider fails the command and names the package
-and target. `lt check`/`lt fmt`/LSP/`lt api` never require or execute providers.
+and target. A required impl-bearing package coming only from a transitive
+dependency fails with the direct-dependency actionable error (§4.2).
+`lt check`/`lt fmt`/LSP/`lt api` never require or execute providers.
+
+### 4.4 Publishing and distribution
+
+- A registry package archive contains `lt.toml`, all `.lt` files, and all
+  regular non-hidden files under `native/**` recursively. Directory entries and
+  files use deterministic modes (`0755` directories, `0644` files); plugin
+  commands should invoke an interpreter (`node`, `python3`, `cargo run`, ...)
+  instead of relying on executable bits. Hidden files/directories, symlinks,
+  and skipped directories (`.git/`, `target/`, `out/`, `node_modules/`, the
+  configured build output, and top-level `vendor/`) are excluded everywhere,
+  including inside `native/**`.
+- Lock `files` hashes include regular non-hidden files under `native/**` for
+  git/registry nodes (in addition to `lt.toml` and `.lt` files), so changing
+  plugin assets invalidates lock verification. Existing git locks created before
+  this rule may need `lt update` when a dependency contains `native/`.
+- `lt publish` validates that local `[native]` keys name native packages in the
+  published `.lt` files and rejects existing relative provider file path
+  arguments whose target is located outside `native/`. Provider files outside
+  `native/` must be moved under `native/` (or the entry updated) before publish.
 
 ## 5. Compilation model
 
@@ -293,6 +383,9 @@ invoked, and the compiler emits the normal type declarations for it.
   private declarations.
 - Every imported native package with impl-bearing items still requires its own
   provider for that target; duplication or merging of providers is not implicit.
+- An impl-bearing native package imported through a transitive dependency has no
+  `<dependency>/<package>` root key; build/test fails with the actionable error
+  to declare that dependency directly at root (§4.2).
 - A plugin may call public symbols of an imported package that have been emitted
   in that target's output. It MUST NOT depend on another package's internal
   impl symbols.
@@ -308,8 +401,13 @@ arguments, in order:
 <argv...> --contract <absolute-contract-json-path> --out <absolute-staging-dir>
 ```
 
-- Working directory: root project directory.
-- Environment: inherited unchanged.
+- Working directory: the root project directory for `[native."<package>"]`
+  entries and dependency entries with `cwd = "root"` (the default); the
+  dependency package root for `cwd = "dependency"` entries (valid only for
+  `[native."<dependency_key>/<package>"]` keys).
+- Environment: inherited unchanged; no new environment variables are added.
+- Contract JSON: unchanged v1 fields (§6.2); `cwd` and `managed` are
+  manifest-only fields and do not appear in the contract.
 - stdin: closed/empty (not part of the protocol).
 - stdout/stderr: captured by the compiler; on failure, the compiler reports the
   tail of stderr and stdout for diagnosis. They are not machine-read.
@@ -478,10 +576,16 @@ Rules:
 
 ## 7. Diagnostics and failures
 
-- Manifest/provider errors (bad `[native]` shape, target key, argv, unknown
-  package identity, non-native target) are reported before any plugin runs.
+- Manifest/provider errors (bad `[native]` shape, target key, argv, `cwd`,
+  `managed`, unknown package identity, non-native target, transitive
+  dependency) are reported before any plugin runs.
+- Dependency `[native]` metadata errors (malformed declaration or key not
+  naming a native package in the dependency's `.lt` files) make `lt add`/`lt
+  update` fail before partial manifest or lock changes.
 - Missing provider for a required package-target is reported before build/test
-  artifacts or test execution, naming the package and target.
+  artifacts or test execution, naming the package and target; an impl-bearing
+  package available only through a transitive dependency reports the actionable
+  error to declare that dependency directly at root.
 - Plugin diagnostics are mapped to compiler diagnostics naming the package and,
   when `item` is known, the declaration and source span from the contract (or
   package-level if no span exists).
@@ -492,15 +596,29 @@ Rules:
 ## 8. Trust model
 
 - Providers run as trusted root-configured build commands with the user's
-  privileges and working directory; the process is not OS-sandboxed in v1 and
-  can read/access anything the user can, including the network, if it chooses.
+  privileges and the selected working directory (`cwd = "root"` or
+  `cwd = "dependency"`), with the environment inherited unchanged; the process
+  is not OS-sandboxed in v1 and can read/access anything the user can, including
+  the network, if it chooses.
 - The compiler only enforces the acceptance boundary: generated files are
   accepted solely from the staging directory through the validated `result.json`
   list. A plugin writing elsewhere violates the protocol but cannot be prevented
   by the compiler without sandboxing.
-- Dependencies cannot supply executable providers; only the root manifest does.
-- There is no persistent plugin cache or lockfile plugin hash in v1. Every
-  build/test invocation runs the provider for each required package-target.
+- Dependency `[native]` declarations are passive metadata and are NEVER executed
+  automatically. Automatic execution of dependency-declared providers without an
+  explicit root entry stays forbidden. Only `lt add`/`lt update` copy valid
+  dependencies' declarations into root `lt.toml` as managed provider entries,
+  which the user can inspect, edit, or remove; manual root entries always win.
+- Providers from transitive dependencies are unsupported: an impl-bearing native
+  package from a transitive dependency fails and requires declaring that
+  dependency directly at root.
+- There is no persistent plugin cache or lockfile plugin-output/provider entry
+  in v1. Every build/test invocation runs the provider for each required
+  package-target. The lockfile still hashes dependency source files, including
+  `native/**` plugin assets for git/registry nodes.
+- Publishing validates local `[native]` keys and provider file path arguments,
+  ships regular non-hidden `native/**` assets with mode `0644` (no executable
+  bits), and relies on archive checksums plus lock `files` hashes for integrity.
 - WASM/sandboxed plugins, plugin output caching, and lock/attestation integration
   are future work.
 
@@ -514,28 +632,39 @@ Rules:
   caller type-checking unchanged; `lt check`/LSP path never resolves providers.
 - **`lt-ir`**: lower bodyless procedures/bindings as declarations; carry native
   package metadata through to emitters; accessor lowering for bindings.
-- **`lt-pkg` / `lt-cli`**: read and validate root `[native]` table; package
-  identity lookup; provider presence/gating; command invocation, staging,
-  `result.json` validation, atomic commit, fail-fast sequencing; diagnostics
-  mapping; build/test preflight.
+- **`lt-pkg` / `lt-cli`**: read and validate root `[native]` table (argv arrays
+  and inline `{ argv, cwd, managed }` tables, `cwd="dependency"` restricted to
+  dependency keys); package identity lookup; provider presence/gating including
+  transitive-dependency actionable error; command invocation with root or
+  dependency cwd, staging, `result.json` validation, atomic commit, fail-fast
+  sequencing; diagnostics mapping; build/test preflight; passive dependency
+  `[native]` parsing and `lt add`/`lt update` managed-entry synchronization
+  (workspace root writes, stale removal, manual-wins conflicts, atomic failure)
+  and `lt remove` cleanup; `lt publish` archive inclusion/validation for
+  `native/**`; lock hashing for `native/**`.
 - **Emitters**: emit target type skeletons/headers before plugin call; contract
   target type spellings and impl symbol names; emit public wrappers after plugin
   validation, including `api` boundary conversion and immutable binding
   accessors; include plugin files in package output; keep compiler-owned
   skeleton/wrapper names unavailable to plugins.
 - **Tests**: syntax/checker tests for allowed/forbidden native forms; provider
-  manifest validation; missing-provider gating matrix; `check`/`fmt`/LSP do not
-  execute provider (assert via plugin side-effect canary); staging/path/result
-  validation; diagnostics mapping; type-only native package skip; native
-  importing native topological order; atomic commit/failure behavior; fixture
-  plugins for each target or at minimum TS plus C/Rust.
+  manifest validation (argv/inline table/cwd/managed); missing-provider gating
+  matrix; `check`/`fmt`/LSP do not execute provider (assert via plugin
+  side-effect canary); staging/path/result validation; diagnostics mapping;
+  type-only native package skip; native importing native topological order;
+  atomic commit/failure behavior; add/update sync (managed vs manual, stale
+  cleanup, workspace root, malformed dependency atomic failure), `lt remove`
+  cleanup, `cwd="dependency"` execution, transitive-dependency error, publish
+  `native/**` archive/validation and lock hash coverage; fixture plugins for
+  each target or at minimum TS plus C/Rust.
 
 ## 10. Open follow-ups
 
 - Whole-module override plugin mode.
 - Provider caching keyed by contract/argv hash and lockfile integration.
 - WASM-sandboxed plugins.
-- Dependency-declared providers with explicit root approval.
+- Providers from transitive dependencies with explicit root approval (direct
+  dependencies already sync through `lt add`/`lt update`).
 - Generic native procedures/bindings and monomorphization contract.
 - Batch invocation across packages for performance.
 - Types-only skeleton files for plugins and cleanup of stale plugin outputs
