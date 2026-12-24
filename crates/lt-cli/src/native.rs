@@ -367,6 +367,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn rejects_symlink_escape() {
         let dir = staging("symlink");
         let outside = dir.parent().unwrap().join(format!(
@@ -377,7 +378,6 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::write(&outside, "x").unwrap();
-        #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, dir.join("link.ts")).unwrap();
         let reserved = BTreeSet::new();
         let error = validate_result_json(
