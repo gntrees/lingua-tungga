@@ -53,7 +53,7 @@ Out of scope / explicitly deferred:
 | D11 | Yanked versions are excluded from fresh resolution/update, still accepted when already locked (with a warning), and rejected for new exact pins. | Matches Cargo's safety model. |
 | D12 | Registry protocol is static sparse HTTP: per-package JSON index at `<index>/<package>.json`, immutable `.tar.gz` archives at `<index>/<package>/<version>.tar.gz`, publish/yank API endpoints. | Mirrors Cargo sparse registry; easy to mirror and test. |
 | D13 | Registry packages are immutable per version; republish is rejected; no delete, only yank. Attestation/OIDC/transparency log are optional Phase 3 extensions. | Reproducible source with a clear trust boundary. |
-| D14 | One registry package version is one dependency instance containing `lt.toml` + one or more packages. Name `[a-z][a-z0-9_]*`; `[package]` requires `name`, `version`, `license`. Archive contains `lt.toml` and all `.lt` files at the package root excluding `vendor/`, `.git`, hidden dirs, and build output; no include/exclude globs. | Matches existing package model and keeps archives deterministic. |
+| D14 | One registry package version is one dependency instance containing `lt.toml` + one or more packages. Name `[a-z][a-z0-9_]*`; `[package]` requires `name`, `version`, `license`. Archive contains `lt.toml`, all `.lt` files, and all regular non-hidden files under `native/**` recursively (mode `0644`; no executable bits, so plugin commands should use interpreters) at the package root excluding `vendor/`, `.git`, hidden dirs/files, and build output; no include/exclude globs. `lt publish` validates local `[native]` keys name native packages and rejects existing relative provider file path args located outside `native/`. | Matches existing package model and keeps archives deterministic while shipping dependency plugin assets reproducibly. |
 | D15 | Published packages may only depend on registry packages (version requirements); publishing a package with `path` or `git` dependencies is rejected. Local projects may mix all source kinds. | Makes the registry graph self-contained. |
 | D16 | Named registries live in user config `[registries]` with optional default; `lt.toml` always writes the explicit registry name; lock stores the canonical index URL. Credentials come from env or a `0600` user credentials file; OS keychain is deferred. | No secrets or machine-local URLs in committed files. |
 | D17 | CLI additions: Phase 2 `lt add <key> --registry <name> --version <req>`, `lt publish`, `lt yank <pkg>@<version>`. Phase 1 adds no new command. | Minimal surface; other discovery/auth commands wait for demand. |
@@ -143,8 +143,12 @@ Rules:
   canonical index URL, package name, and version. Path nodes are live
   (`commit`/`checksum` absent, files not verified) and still appear in the
   graph for pruning.
-- `files` lists every `.lt` file under the package root (hidden dirs, `.git`,
-  `target/`, `vendor/` skipped; symlinks skipped) with SHA-256.
+- `files` lists `lt.toml`, every `.lt` file, and every regular non-hidden file
+  under `native/**` (hidden dirs/files, `.git`, `target/`, `vendor/` skipped;
+  symlinks skipped) with SHA-256 for git/registry nodes. Changing a `native/**`
+  plugin asset invalidates lock verification; existing git locks may need
+  `lt update` if a dependency contains `native/`. Path nodes stay live and store
+  no hashes.
 - `checksum` is the archive SHA-256 for registry nodes; `url` keeps the actual
   clone/download base URL; `source` is transport-independent.
 - A yanked registry version already present in the lock stays usable in
@@ -186,7 +190,9 @@ registries; plain `http://` only on loopback (`localhost`, `127.0.0.1`,
 - `GET <index>/<package>/<version>.tar.gz` — immutable gzip-compressed tar
   archive of the package source. Only regular files and directories are
   allowed (no absolute paths, `..`, symlinks, hardlinks, devices). The archive
-  root contains `lt.toml` and the `.lt` source tree.
+  root contains `lt.toml`, the `.lt` source tree, and regular non-hidden files
+  under `native/**` (files archived with mode `0644`, directories `0755`,
+  deterministic order and mtime).
 
 ### Write endpoints (authenticated)
 
@@ -216,17 +222,21 @@ transparency_log = "https://registry.example/log" # optional Phase 3
 
 - The client verifies the archive SHA-256 against the index checksum before
   extraction, rejects unsafe tar entries, and extracts into a temporary dir
-  moved atomically into the cache.
+  moved atomically into the cache. Lock verification re-hashes `lt.toml`, `.lt`
+  files, and regular non-hidden `native/**` files for git/registry nodes against
+  `files`; archive checksums cover the whole `.tar.gz`.
 - Cache layout: archive blobs at `cache/blobs/sha256/<first2>/<sha256>`
   (content-addressed); extracted registry trees at
   `cache/registry/src/<sha256>/`. Git checkouts stay at
   `cache/checkouts/<source-hash>/<commit>/`.
 - `lt vendor` copies locked git and registry sources under `vendor/`; with
   `--offline`, vendor and cache are the only allowed sources.
-- `lt publish` rejects `path`/`git` dependencies, requires `[package]`, adds
-  only `lt.toml` + `.lt` files under the package root, and sends the archive
-  only when `--publish`/`lt publish` is explicitly invoked. No `lt publish`
-  from `lt build`.
+- `lt publish` rejects `path`/`git` dependencies, requires `[package]`,
+  validates local `[native]` keys name native packages and rejects existing
+  relative provider file path args located outside `native/`, adds only
+  `lt.toml`, `.lt` files, and regular non-hidden files under `native/**` to the
+  archive, and sends the archive only when `--publish`/`lt publish` is
+  explicitly invoked. No `lt publish` from `lt build`.
 
 ## 6. Resolver and semver
 

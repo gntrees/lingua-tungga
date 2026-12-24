@@ -17,6 +17,19 @@
   staging/entry conventions, and the full plugin protocol are specified in
   `docs/design/native-packages.md`; covered by syntax, manifest, emitter, and
   end-to-end CLI fixture tests across all five targets.
+- **Dependency-declared native providers and native plugin packaging.**
+  Dependency manifests may declare `[native."<pkg>"]` for their own native
+  packages as passive metadata; the compiler never executes dependency
+  `[native]` tables. Root `lt add`/`lt update` sync direct dependency
+  declarations into root `lt.toml` as `managed = true` provider entries (with
+  `cwd = "dependency"`), manual entries are preserved and win conflicts, and
+  `lt remove` deletes all `[native."<key>/*"]` entries. Only direct dependencies
+  are supported; impl-bearing native packages from transitive dependencies fail
+  with an actionable error. Registry archives include `lt.toml`, `.lt` files,
+  and regular non-hidden `native/**` assets (mode 0644), `lt publish` validates
+  local `[native]` keys and rejects provider file args outside `native/`, and
+  git/registry lock `files` hashes include `native/**` (existing git locks may
+  need `lt update`). No `lt install` command is added.
 
 ### Changed
 
