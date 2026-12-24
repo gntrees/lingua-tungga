@@ -210,14 +210,16 @@ pub fn normalize_relative_path(raw: &str) -> Result<String, String> {
     Ok(normalized)
 }
 
-/// Run the configured provider argv with `--contract` and `--out`, cwd = root.
+/// Run the configured provider argv with `--contract` and `--out` in
+/// `working_dir` (the root project for root providers, or the dependency
+/// package root for providers marked `cwd = "dependency"`).
 /// Returns a fatal error for execution failure or non-zero exit; stdout/stderr
 /// tails are attached for diagnosis.
 pub fn run_provider(
     argv: &[String],
     contract: &Path,
     staging: &Path,
-    project_root: &Path,
+    working_dir: &Path,
 ) -> Result<(), String> {
     let Some((program, args)) = argv.split_first() else {
         return Err("native provider argv must not be empty".to_string());
@@ -228,7 +230,7 @@ pub fn run_provider(
         .arg(contract)
         .arg("--out")
         .arg(staging)
-        .current_dir(project_root)
+        .current_dir(working_dir)
         .stdin(Stdio::null())
         .output()
         .map_err(|error| format!("cannot run native provider `{program}`: {error}"))?;

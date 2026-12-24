@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use lt_hir::{check_entries_with_dependencies, normalize, FsLoader, TextType, Ty};
 use lt_ir::IrProgram;
-use lt_pkg::{Manager, Mode, NativePackageId};
+use lt_pkg::{Manager, Mode, NativeCwd, NativePackageId};
 use lt_syntax::span::line_col_at;
 use lt_syntax::{format_file_with_comments, parse, tokenize_full, Diagnostic};
 
@@ -3367,6 +3367,7 @@ struct NativeTask {
     module_id: usize,
     id: NativePackageId,
     argv: Vec<String>,
+    cwd: PathBuf,
 }
 
 fn native_identity(program: &lt_hir::Program, module_id: usize) -> NativePackageId {
@@ -3512,15 +3513,29 @@ fn native_tasks(
             continue;
         }
         let id = native_identity(&checked.program, module_id);
-        let Some(argv) = manager.manifest.provider(&id, target) else {
+        let Some(command) = manager.manifest.provider_command(&id, target) else {
+            if id
+                .dependency
+                .as_deref()
+                .is_some_and(|dependency| dependency.contains('/'))
+            {
+                return Err(format!(
+                    "native package `{id}` is from a transitive dependency; declare the dependency that provides it directly in the root lt.toml so its provider can be configured for target `{target}`"
+                ));
+            }
             return Err(format!(
                 "native package `{id}` has no provider for target `{target}`; add `[native.\"{id}\"] {target} = [\"...\"]` to lt.toml"
             ));
         };
+        let cwd = match command.cwd {
+            NativeCwd::Root => manager.root.clone(),
+            NativeCwd::Dependency => checked.program.dependencies[module.dependency].root.clone(),
+        };
         tasks.push(NativeTask {
             module_id,
             id,
-            argv: argv.to_vec(),
+            argv: command.argv.clone(),
+            cwd,
         });
     }
     Ok(tasks)
@@ -3970,8 +3985,6 @@ fn emit_with_native(
                 .map_err(|error| format!("{}: {error}", path.display()))?;
         }
 
-        let project_root =
-            std::fs::canonicalize(&manager.root).unwrap_or_else(|_| manager.root.clone());
         let mut entries: Vec<(usize, String)> = Vec::new();
         let mut plugin_files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         let mut plugin_paths: BTreeSet<String> = BTreeSet::new();
@@ -4025,7 +4038,7 @@ fn emit_with_native(
             std::fs::write(&contract_path, contract.to_json()?)
                 .map_err(|error| format!("{}: {error}", contract_path.display()))?;
 
-            run_provider(&task.argv, &contract_path, &staging_abs, &project_root)
+            run_provider(&task.argv, &contract_path, &staging_abs, &task.cwd)
                 .map_err(|error| format!("native package `{}`: {error}", task.id))?;
 
             let result_path = staging_abs.join("result.json");
