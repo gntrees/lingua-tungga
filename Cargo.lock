@@ -537,6 +537,7 @@ version = "0.17.3"
 dependencies = [
  "flate2",
  "lt-hir",
+ "lt-syntax",
  "semver",
  "serde",
  "serde_json",
