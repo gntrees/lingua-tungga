@@ -833,3 +833,108 @@ catch_all :: package {
     assert!(!module.contains("elif"), "{module}");
     assert!(!module.contains("return 3\n"), "{module}");
 }
+
+const NATIVE_FS: &str = r#"
+fs :: native {
+  export MAX_PATH: I64
+  export read :: (path: Utf8) -> Utf8
+}
+"#;
+
+fn lower_native(files: &[(&str, &str)], entry: &str) -> lt_ir::IrProgram {
+    let mut loader = MapLoader::new();
+    for (path, source) in files {
+        loader.add(path, source);
+    }
+    let checked = check_entries(&[PathBuf::from(entry)], &mut loader);
+    assert!(checked.is_ok(), "{:#?}", checked.diagnostics);
+    let names = checked
+        .program
+        .modules
+        .iter()
+        .map(|module| module.name.clone())
+        .collect();
+    let (ir, diagnostics) = lower_program(&checked.program, &checked.types, names);
+    assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+    ir
+}
+
+#[test]
+fn native_wrappers_call_impl_symbols_with_entry_import() {
+    let mut ir = lower_native(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let fs = ir
+        .modules
+        .iter_mut()
+        .find(|module| module.name == "fs")
+        .expect("fs module");
+    assert!(fs.is_native);
+    fs.native_impl_entry = Some("gen/fs_impl.py".to_string());
+
+    let files = emit_package(&ir);
+    let module = find(&files, "gen/fs.py");
+    assert!(
+        module.contains("from . import fs_impl as __lt_native_impl"),
+        "{module}"
+    );
+    assert!(
+        module.contains("__lt_native_impl.__lt_native_fs_read(path)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("_lt_fs_MAX_PATH = __lt_native_impl.__lt_native_get_fs_MAX_PATH()"),
+        "{module}"
+    );
+}
+
+#[test]
+fn native_skeleton_omits_impl_import_but_keeps_wrappers() {
+    let ir = lower_native(&[("fs.lt", NATIVE_FS)], "fs.lt");
+    let files = emit_package(&ir);
+    let module = find(&files, "gen/fs.py");
+    assert!(!module.contains("as __lt_native_impl"), "{module}");
+    assert!(
+        module.contains("__lt_native_impl.__lt_native_fs_read(path)"),
+        "{module}"
+    );
+}
+
+#[test]
+fn native_contract_type_uses_cross_module_aliases() {
+    let dep = r#"
+dep :: package {
+  export Thing :: struct {
+    x: I64
+  }
+}
+"#;
+    let fs = r#"
+fs :: native {
+  dep { Thing } :: import
+
+  export use_thing :: (t: Thing) -> I64
+}
+"#;
+    let ir = lower_native(&[("dep.lt", dep), ("fs.lt", fs)], "fs.lt");
+    let fs_module = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "fs")
+        .expect("fs module");
+    let ty = &fs_module
+        .functions
+        .iter()
+        .find(|function| function.name == "use_thing")
+        .expect("use_thing")
+        .params[0]
+        .ty;
+    let dep_id = ir
+        .modules
+        .iter()
+        .find(|module| module.name == "dep")
+        .expect("dep module")
+        .id;
+    assert_eq!(
+        lt_emit_py::native_contract_type(&ir, fs_module, ty),
+        format!("m{dep_id}._lt_dep_Thing")
+    );
+}

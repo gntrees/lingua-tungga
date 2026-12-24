@@ -879,3 +879,73 @@ a :: package {
     assert!(once.contains("=>\n      // why\n      x"), "{once}");
     assert_eq!(once, fmt_comments(&once));
 }
+
+#[test]
+fn formats_native_package_bodyless_items() {
+    let src = "\
+fs :: native {
+    export MAX_PATH:I64
+    export read :: (path:Utf8)->Result<Utf8, IoError>
+  export close :: ()
+    export low::() -> Unit
+}
+";
+    let expected = "\
+fs :: native {
+  export MAX_PATH: I64
+
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+
+  export close :: ()
+
+  export low :: () -> Unit
+}
+";
+    assert_eq!(fmt(src), expected);
+    assert_stable(src);
+}
+
+#[test]
+fn native_and_normal_packages_round_trip_together() {
+    let src = "\
+util :: package {
+  export twice :: (x: I64) -> I64 {
+    x * 2
+  }
+}
+
+fs :: native {
+  util :: import
+
+  export IoError :: enum {
+    NotFound
+  }
+
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+}
+";
+    assert_eq!(fmt(src), src);
+    assert_stable(src);
+}
+
+#[test]
+fn native_comments_are_preserved() {
+    let src = "\
+fs :: native {
+  // constant
+  export MAX_PATH: I64
+
+  // reads a file
+  export read :: (
+    // path to read
+    path: Utf8,
+  ) -> Utf8
+}
+";
+    let out = fmt_comments(src);
+    assert!(out.contains("// constant"), "{out}");
+    assert!(out.contains("// reads a file"), "{out}");
+    assert!(out.contains("// path to read"), "{out}");
+    let twice = fmt_comments(&out);
+    assert_eq!(out, twice, "comment formatting is not idempotent");
+}

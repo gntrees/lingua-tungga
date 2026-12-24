@@ -1,6 +1,6 @@
 (* =====================================================================
    Lingua Tungga — Grammar v5.0 (low-level types; breaking post-v4)
-   Scope: `name :: package { ... }` packages,
+   Scope: `name :: package { ... }` and `name :: native { ... }` packages,
    `[export] [api] Name [<Generics>] :: <declaration>` package items,
    `::` immutable bindings/definitions, `:=` mutable locals, `=`
    assignment only, and no `let`/`fn` keywords.
@@ -23,10 +23,12 @@
 Program        = { PackageDecl } , EOF ;
 
 (* A file contains only package declarations; one or more per file. There are
-   no bare declarations and no top-level imports. The package declaration is
-   `name :: package { ... }` and takes no `export`, `api`, or `:=`.
-   The package name is `lowercase_snake`: [a-z][a-z0-9_]*. *)
-PackageDecl    = Identifier , "::" , "package" , "{" , { ImportDecl } , { PackageItem } , "}" ;
+   no bare declarations and no top-level imports. A package declaration is
+   `name :: package { ... }` or the interface-only `name :: native { ... }`,
+   and takes no `export`, `api`, or `:=`. `native` is contextual after `::` in
+   a package header. The package name is `lowercase_snake`: [a-z][a-z0-9_]*. *)
+PackageDecl    = Identifier , "::" , PackageKind , "{" , { ImportDecl } , { PackageItem } , "}" ;
+PackageKind    = "package" | "native" ;
 
 (* Imports are declarations inside the package block and must precede the first
    non-import item. One import is one declaration; `import (...)` groups do not
@@ -82,6 +84,15 @@ EnumDecl       = [ "export" ] , [ "api" ] , Identifier , [ Generics ] ,
 HandleDecl     = [ "export" ] , "api" , Identifier , "::" , "handle" ;
 
 Variant        = Identifier , [ "(" , Type , { "," , Type } , ")" ] ;
+
+(* Native package items: struct/enum/handle/import declarations keep their
+   normal form, but procedures have no body, bindings require a type and have
+   no initializer, tests are rejected, and procedures/bindings take no type
+   parameters. A `native { ... }` package block cannot be nested inside
+   another package. See docs/design/native-packages.md. *)
+NativeProcDecl    = [ "export" ] , [ ApiModifier ] , Identifier ,
+                    "::" , "(" , [ ParamList ] , ")" , [ "->" , Type ] ;
+NativeBindingDecl = [ "export" ] , Identifier , ":" , Type ;
 
 (* Procedures have no `fn` keyword. Generics attach to the name:
      format_price :: (p: Price) -> Utf8 { ... }
@@ -323,7 +334,8 @@ Comment        = "//" , { any - newline } , newline
 (* Active keyword set:
    package import from export api struct enum test break continue return
    if else for in while match true false None _
-   `convert` and `trap` are contextual only inside `api(...)`. Built-in type
+   `convert` and `trap` are contextual only inside `api(...)`. `native` is
+   contextual only in a package header after `::`. Built-in type
    names (U8..U128, Ascii/Utf8/Utf16/Utf32, Decimal, Bytes, JsonNumber, ...)
    are type names, not reserved value keywords.
 *)

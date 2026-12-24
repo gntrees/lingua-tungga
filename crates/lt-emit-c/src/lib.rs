@@ -1023,25 +1023,41 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// Exact target type spelling for a contract item in the context of `module`.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &lt_hir::Ty) -> String {
+    let mut ctx = Ctx::new(program, false);
+    ctx.current_module = module.id;
+    ctx.type_ref(ty)
+}
+
 pub fn emit_package(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_package_with(program, false)
+    emit_package_with_sources(program, false, &[])
 }
 
 pub fn emit_package_with_tests(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_package_with(program, true)
+    emit_package_with_sources(program, true, &[])
 }
 
-fn emit_package_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+/// Emit package files (including the Makefile) with extra plugin `.c` files
+/// (paths relative to the target output root) compiled into `liblt.a`.
+pub fn emit_package_with_sources(
+    program: &IrProgram,
+    with_tests: bool,
+    extra_sources: &[String],
+) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
-    ctx.package_files()
+    ctx.package_files_with_sources(extra_sources)
 }
 
 impl<'a> Ctx<'a> {
     /// The library files for the built program. `emit_usage` renders its
     /// example first, so the display helpers it registers are part of this
     /// same `lt_api.h`/`lt_gen.c` pair.
-    pub(crate) fn package_files(&mut self) -> Vec<EmittedFile> {
+    pub(crate) fn package_files_with_sources(
+        &mut self,
+        extra_sources: &[String],
+    ) -> Vec<EmittedFile> {
         let json_file = self.json_file();
         let plan = self.runtime_plan();
         let mut files = vec![
@@ -1071,7 +1087,7 @@ impl<'a> Ctx<'a> {
             },
             EmittedFile {
                 path: PathBuf::from("Makefile"),
-                contents: self.makefile(),
+                contents: self.makefile_with_sources(extra_sources),
             },
         ];
         if plan.fixed {
@@ -1257,15 +1273,21 @@ fn usage_defs(aux_defs: &[String], lambda_defs: &[String], body: &str) -> HashSe
 }
 
 pub fn emit_usage(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_usage_with(program, true)
+    emit_usage_with_sources(program, true, &[])
 }
 
 /// Like [`emit_usage`], but package files omit test bodies and `tests.c`.
 pub fn emit_usage_without_tests(program: &IrProgram) -> Vec<EmittedFile> {
-    emit_usage_with(program, false)
+    emit_usage_with_sources(program, false, &[])
 }
 
-fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
+/// [`emit_usage`] with plugin `.c` sources (output-root-relative) threaded into
+/// the package files rendered from the same built context.
+pub fn emit_usage_with_sources(
+    program: &IrProgram,
+    with_tests: bool,
+    extra_sources: &[String],
+) -> Vec<EmittedFile> {
     let mut ctx = Ctx::new(program, with_tests);
     ctx.build();
 
@@ -1358,7 +1380,7 @@ fn emit_usage_with(program: &IrProgram, with_tests: bool) -> Vec<EmittedFile> {
         });
     }
 
-    let mut files = ctx.package_files();
+    let mut files = ctx.package_files_with_sources(extra_sources);
     files.extend(usage_files);
     files
 }

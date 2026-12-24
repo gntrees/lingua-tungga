@@ -46,6 +46,7 @@
   - [Dependency management v2](design/dependency-v2.md)
   - [API surface](design/api-surface.md)
   - [Native types and namespaces](design/native-types.md)
+  - [Native packages and compiler plugins](design/native-packages.md)
   - [Portability matrix](design/portability-matrix.md)
   - [Low-level types](design/low-level-types.md)
 - [Changelog](changelog.md)

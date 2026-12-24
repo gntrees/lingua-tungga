@@ -38,7 +38,12 @@ fn package_fn<'a>(package: &'a PackageDecl, name: &str) -> &'a FnDecl {
 }
 
 fn body_stmts(package: &PackageDecl, name: &str) -> Vec<Stmt> {
-    package_fn(package, name).body.stmts.clone()
+    package_fn(package, name)
+        .body
+        .as_ref()
+        .expect("expected a procedure body")
+        .stmts
+        .clone()
 }
 
 const USERS: &str = r#"
@@ -853,7 +858,8 @@ fn dict_literals_keep_their_entries() {
     );
     let package = first_package(&file);
     let function = package_fn(package, "f");
-    let Stmt::Expr(Expr::Dict { entries, .. }) = &function.body.stmts[0] else {
+    let body = function.body.as_ref().expect("expected a body");
+    let Stmt::Expr(Expr::Dict { entries, .. }) = &body.stmts[0] else {
         panic!("expected a dict literal");
     };
     assert_eq!(entries.len(), 2);
@@ -865,7 +871,8 @@ fn dict_literals_keep_their_entries() {
 fn empty_dict_is_a_colon_in_brackets() {
     let file = parse_ok("a :: package {\n  export f :: () -> Dict<I64> {\n    [:]\n  }\n}\n");
     let function = package_fn(first_package(&file), "f");
-    let Stmt::Expr(Expr::Dict { entries, .. }) = &function.body.stmts[0] else {
+    let body = function.body.as_ref().expect("expected a body");
+    let Stmt::Expr(Expr::Dict { entries, .. }) = &body.stmts[0] else {
         panic!("expected an empty dict literal");
     };
     assert!(entries.is_empty());
@@ -1167,7 +1174,7 @@ fn package_items_export_api_handle_and_bindings() {
     assert!(binding.is_export);
     assert_eq!(binding.name, "MAX_AMOUNT");
     assert!(binding.ty.is_none());
-    assert!(matches!(&binding.value, Expr::Int { raw, .. } if raw == "1_000_000"));
+    assert!(matches!(binding.value.as_ref(), Some(Expr::Int { raw, .. }) if raw == "1_000_000"));
     let PackageItem::Binding(typed) = &package.items[3] else {
         panic!("expected typed binding");
     };
@@ -1177,7 +1184,7 @@ fn package_items_export_api_handle_and_bindings() {
         panic!("expected procedure");
     };
     assert!(run.ret.is_none());
-    assert!(run.body.stmts.is_empty());
+    assert!(run.body.as_ref().expect("body").stmts.is_empty());
 }
 
 #[test]
@@ -1218,12 +1225,12 @@ fn bindings_named_like_handles_are_ordinary_bindings() {
     let PackageItem::Binding(x) = &package.items[1] else {
         panic!("expected binding");
     };
-    assert!(matches!(&x.value, Expr::Ident { name, .. } if name == "handle"));
+    assert!(matches!(x.value.as_ref(), Some(Expr::Ident { name, .. }) if name == "handle"));
     let PackageItem::Binding(exported) = &package.items[2] else {
         panic!("expected exported binding");
     };
     assert!(exported.is_export);
-    assert!(matches!(&exported.value, Expr::Ident { name, .. } if name == "handle"));
+    assert!(matches!(exported.value.as_ref(), Some(Expr::Ident { name, .. }) if name == "handle"));
     assert!(matches!(&package.items[3], PackageItem::Binding(b) if b.name == "H"));
     assert!(matches!(&package.items[4], PackageItem::Binding(b) if b.name == "J"));
 }
@@ -1342,9 +1349,9 @@ fn nested_parentheses_keep_procedure_lookahead() {
     assert_eq!(ret.path, vec!["fn".to_string()]);
     assert_eq!(ret.args.len(), 1);
     assert_eq!(ret.ret.as_ref().map(|t| t.name()), Some("I64".into()));
-    assert_eq!(make.body.stmts.len(), 1);
+    assert_eq!(make.body.as_ref().expect("make body").stmts.len(), 1);
     let run = package_fn(package, "run");
-    assert_eq!(run.body.stmts.len(), 1);
+    assert_eq!(run.body.as_ref().expect("run body").stmts.len(), 1);
 }
 
 #[test]
@@ -1360,7 +1367,7 @@ fn procedure_literals_and_block_bodies() {
     let PackageItem::Binding(handler) = &package.items[0] else {
         panic!("expected expression binding");
     };
-    let Expr::Lambda { params, body, .. } = &handler.value else {
+    let Some(Expr::Lambda { params, body, .. }) = &handler.value else {
         panic!("expected lambda, got {:?}", handler.value);
     };
     assert_eq!(params.len(), 1);
@@ -1370,7 +1377,7 @@ fn procedure_literals_and_block_bodies() {
     let PackageItem::Binding(block) = &package.items[1] else {
         panic!("expected expression binding");
     };
-    let Expr::Lambda { params, body, .. } = &block.value else {
+    let Some(Expr::Lambda { params, body, .. }) = &block.value else {
         panic!("expected lambda");
     };
     assert!(params[0].ty.is_some());
@@ -1383,7 +1390,7 @@ fn procedure_literals_and_block_bodies() {
         typed.ty.as_ref().map(|t| t.path.clone()),
         Some(vec!["fn".to_string()])
     );
-    assert!(matches!(&typed.value, Expr::Lambda { .. }));
+    assert!(matches!(typed.value, Some(Expr::Lambda { .. })));
 }
 
 #[test]
@@ -1740,5 +1747,166 @@ fn deeply_nested_control_flow_reports_a_diagnostic_instead_of_overflowing() {
             .iter()
             .any(|d| d.message.contains("nested too deeply")),
         "expected a depth diagnostic"
+    );
+}
+
+#[test]
+fn native_package_parses_interface_items() {
+    let file = parse_ok(
+        r#"fs :: native {
+  helper :: import
+
+  export IoError :: enum {
+    NotFound
+    Denied
+  }
+
+  export File<T> :: struct {
+    handle: I64
+    value: T
+  }
+
+  api Store :: handle
+
+  export MAX_PATH: I64
+  export read :: (path: Utf8) -> Result<Utf8, IoError>
+  export write :: (path: Utf8, text: Utf8) -> Result<Unit, IoError>
+  export close :: (store: Store)
+  api(convert) open :: (path: Utf8) -> I64
+}
+"#,
+    );
+    let package = first_package(&file);
+    assert_eq!(package.kind, PackageKind::Native);
+    assert!(package.is_native());
+
+    let PackageItem::Binding(binding) = package
+        .items
+        .iter()
+        .find(|item| matches!(item, PackageItem::Binding(decl) if decl.name == "MAX_PATH"))
+        .expect("expected binding")
+    else {
+        panic!("expected binding");
+    };
+    assert!(binding.is_export);
+    assert_eq!(binding.name, "MAX_PATH");
+    assert_eq!(binding.ty.as_ref().map(Type::name), Some("I64".to_string()));
+    assert!(binding.value.is_none());
+
+    let read = package_fn(package, "read");
+    assert!(read.is_export);
+    assert_eq!(read.params.len(), 1);
+    assert_eq!(
+        read.ret.as_ref().map(Type::name),
+        Some("Result".to_string())
+    );
+    assert!(read.body.is_none());
+
+    let write = package_fn(package, "write");
+    assert!(write.body.is_none());
+
+    let close = package_fn(package, "close");
+    assert!(close.ret.is_none());
+    assert!(close.body.is_none());
+
+    let open = package_fn(package, "open");
+    assert!(open.is_api);
+    assert_eq!(open.boundary, Some(ApiBoundary::Convert));
+    assert!(open.body.is_none());
+}
+
+#[test]
+fn native_is_contextual_and_mixes_with_normal_packages() {
+    let file = parse_ok(
+        r#"native :: package {
+  export value :: () -> I64 { 42 }
+}
+
+api_native :: native {
+  export get :: () -> I64
+}
+
+native_name :: package {
+  export native :: () -> I64 { 1 }
+}
+"#,
+    );
+    assert_eq!(file.packages.len(), 3);
+    assert_eq!(file.packages[0].name, "native");
+    assert_eq!(file.packages[0].kind, PackageKind::Package);
+    assert_eq!(file.packages[1].name, "api_native");
+    assert_eq!(file.packages[1].kind, PackageKind::Native);
+    assert_eq!(file.packages[2].name, "native_name");
+    assert!(package_fn(&file.packages[2], "native").body.is_some());
+}
+
+#[test]
+fn native_package_rejects_nested_packages() {
+    for src in [
+        "a :: package {\n  b :: native {\n    X: I64\n  }\n}\n",
+        "a :: native {\n  b :: native {\n    X: I64\n  }\n}\n",
+        "a :: native {\n  b :: package {\n    X: I64 :: 1\n  }\n}\n",
+        "a :: package {\n  export b :: package {\n  }\n}\n",
+    ] {
+        let out = parse(src);
+        assert!(
+            out.diagnostics
+                .iter()
+                .any(|d| d.message.contains("packages cannot be nested")),
+            "expected nesting diagnostic for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn native_package_rejects_bodies_initializers_tests_and_generics() {
+    let cases = [
+        (
+            "a :: native {\n  export f :: () -> I64 { 1 }\n}\n",
+            "native procedures cannot have a body",
+        ),
+        (
+            "a :: native {\n  export X: I64 :: 1\n}\n",
+            "native bindings have no initializer",
+        ),
+        (
+            "a :: native {\n  export X :: 1\n}\n",
+            "must have an explicit type",
+        ),
+        (
+            "a :: native {\n  export t :: test {}\n}\n",
+            "`test` declarations are not allowed in a native package",
+        ),
+        (
+            "a :: native {\n  export f<T> :: (x: T) -> T\n}\n",
+            "generic parameters are not allowed on native procedures",
+        ),
+        (
+            "a :: native {\n  export X<T>: T\n}\n",
+            "generics are only allowed",
+        ),
+    ];
+    for (src, needle) in cases {
+        let out = parse(src);
+        assert!(
+            out.diagnostics.iter().any(|d| d.message.contains(needle)),
+            "expected `{needle}` for {src:?}, got {:#?}",
+            out.diagnostics
+        );
+    }
+}
+
+#[test]
+fn normal_packages_still_require_procedure_bodies_and_initializers() {
+    let bodyless = parse("a :: package {\n  export f :: () -> I64\n}\n");
+    assert!(
+        !bodyless.diagnostics.is_empty(),
+        "ordinary procedures require bodies"
+    );
+    let uninitialized = parse("a :: package {\n  export X: I64\n}\n");
+    assert!(
+        !uninitialized.diagnostics.is_empty(),
+        "ordinary typed bindings require initializers"
     );
 }

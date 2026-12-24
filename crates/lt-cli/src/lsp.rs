@@ -1264,14 +1264,16 @@ fn completions(output: &CheckOutput, path: &str, text: &str, offset: usize) -> V
             items.push(item(name, 6, Some(ty.to_string())));
         }
         if let ast::PackageItem::Fn(decl) = &module.ast.items[function.ast_index] {
-            for statement in &decl.body.stmts {
-                if statement.span().start >= offset {
-                    continue;
-                }
-                match statement {
-                    ast::Stmt::Let { name, .. } => items.push(item(name, 6, None)),
-                    ast::Stmt::For { var, .. } => items.push(item(var, 6, None)),
-                    _ => {}
+            if let Some(body) = &decl.body {
+                for statement in &body.stmts {
+                    if statement.span().start >= offset {
+                        continue;
+                    }
+                    match statement {
+                        ast::Stmt::Let { name, .. } => items.push(item(name, 6, None)),
+                        ast::Stmt::For { var, .. } => items.push(item(var, 6, None)),
+                        _ => {}
+                    }
                 }
             }
         }

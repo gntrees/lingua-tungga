@@ -61,14 +61,41 @@ impl ImportItem {
     }
 }
 
+/// `name :: package { ... }` or `name :: native { ... }`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageKind {
+    Package,
+    Native,
+}
+
+impl PackageKind {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            PackageKind::Package => "package",
+            PackageKind::Native => "native",
+        }
+    }
+
+    pub fn is_native(self) -> bool {
+        matches!(self, PackageKind::Native)
+    }
+}
+
 /// The only declaration container in v2. A file may hold several.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackageDecl {
     pub name: String,
+    pub kind: PackageKind,
     /// v4: imports scoped to this package.
     pub imports: Vec<ImportDecl>,
     pub items: Vec<PackageItem>,
     pub span: Span,
+}
+
+impl PackageDecl {
+    pub fn is_native(&self) -> bool {
+        self.kind.is_native()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,17 +178,20 @@ pub struct FnDecl {
     pub generics: Vec<String>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
-    pub body: Block,
+    /// `None` for a bodyless native package procedure signature.
+    pub body: Option<Block>,
     pub span: Span,
 }
 
-/// Immutable package-level binding: `[export] name [: Type] :: expr`.
+/// Immutable package-level binding: `[export] name [: Type] :: expr`, or
+/// `[export] NAME: Type` in a native package (no initializer).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BindingDecl {
     pub is_export: bool,
     pub name: String,
     pub ty: Option<Type>,
-    pub value: Expr,
+    /// `None` for a native package binding with no initializer.
+    pub value: Option<Expr>,
     pub span: Span,
 }
 

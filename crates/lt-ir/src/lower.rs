@@ -36,6 +36,7 @@ pub fn lower_with_boundary(
             program,
             types,
             module: module_id,
+            output_name: names[module_id].clone(),
             default_boundary,
             diags: Vec::new(),
             scopes: Vec::new(),
@@ -111,6 +112,8 @@ pub fn lower_with_boundary(
             id: module_id,
             name: names[module_id].clone(),
             is_root: program.dependencies[module.dependency].is_root,
+            is_native: module.is_native,
+            native_impl_entry: None,
             structs,
             enums,
             handles,
@@ -382,6 +385,8 @@ struct Lowerer<'a> {
     program: &'a Program,
     types: &'a TypeTable,
     module: ModuleId,
+    /// Output module name used to derive native provider impl symbols.
+    output_name: String,
     default_boundary: BoundaryMode,
     diags: Vec<Diagnostic>,
     scopes: Vec<HashMap<String, Ty>>,
@@ -1687,15 +1692,44 @@ impl<'a> Lowerer<'a> {
         for param in &params {
             self.declare(&param.name, param.ty.clone());
         }
-        let body = self.block(&decl.body);
-        let tail_actual = match decl.body.stmts.last() {
-            Some(ast::Stmt::Expr(expr)) => self.ty_of(expr),
-            _ => Ty::Unit,
-        };
-        let body = if matches!(info.ret, Ty::Unit) {
-            body
-        } else {
-            self.coerce_tail(body, &tail_actual, &info.ret)
+        let is_native = self.program.modules[self.module].is_native;
+        let body = match &decl.body {
+            Some(body) => {
+                let lowered = self.block(body);
+                let tail_actual = match body.stmts.last() {
+                    Some(ast::Stmt::Expr(expr)) => self.ty_of(expr),
+                    _ => Ty::Unit,
+                };
+                if matches!(info.ret, Ty::Unit) {
+                    lowered
+                } else {
+                    self.coerce_tail(lowered, &tail_actual, &info.ret)
+                }
+            }
+            // A native procedure has no LT body; the wrapper calls the exact
+            // compiler-owned provider symbol with the parameters.
+            None => {
+                let call = IrExpr::FnCall {
+                    module: self.module,
+                    name: decl.name.clone(),
+                    args: params
+                        .iter()
+                        .map(|param| IrExpr::Var(param.name.clone()))
+                        .collect(),
+                    type_args: Vec::new(),
+                    ty: info.ret.clone(),
+                    impl_name: Some(native_fn_impl_name(&self.output_name, &decl.name)),
+                };
+                let stmts = if matches!(info.ret, Ty::Unit) {
+                    vec![IrStmt::Expr(call)]
+                } else {
+                    vec![IrStmt::Return(Some(call))]
+                };
+                IrBlock {
+                    stmts,
+                    ty: info.ret.clone(),
+                }
+            }
         };
         self.scopes.clear();
 
@@ -1707,6 +1741,7 @@ impl<'a> Lowerer<'a> {
             name: decl.name.clone(),
             is_export: info.is_export,
             is_api: info.is_api,
+            is_native,
             boundary: info.boundary.unwrap_or(self.default_boundary),
             generics: decl.generics.clone(),
             params,
@@ -1717,16 +1752,36 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_binding(&mut self, decl: &ast::BindingDecl, info: &BindingInfo) -> IrBinding {
-        self.scopes.clear();
-        let value = self.expr(&decl.value);
-        let actual = self.ty_of(&decl.value);
-        let value = self.coerce(value, &actual, &info.ty);
-        self.scopes.clear();
+        let is_native = self.program.modules[self.module].is_native;
+        if let Some(expr) = &decl.value {
+            self.scopes.clear();
+            let value = self.expr(expr);
+            let actual = self.ty_of(expr);
+            let value = self.coerce(value, &actual, &info.ty);
+            self.scopes.clear();
+            return IrBinding {
+                name: decl.name.clone(),
+                is_export: info.is_export,
+                ty: info.ty.clone(),
+                is_native,
+                value,
+            };
+        }
+        // Native bindings are immutable accessors backed by the provider; the
+        // emitted accessor evaluates the getter (stable by contract).
         IrBinding {
             name: decl.name.clone(),
             is_export: info.is_export,
             ty: info.ty.clone(),
-            value,
+            is_native,
+            value: IrExpr::FnCall {
+                module: self.module,
+                name: decl.name.clone(),
+                args: Vec::new(),
+                type_args: Vec::new(),
+                ty: info.ty.clone(),
+                impl_name: Some(native_binding_impl_name(&self.output_name, &decl.name)),
+            },
         }
     }
 
@@ -2739,6 +2794,7 @@ impl<'a> Lowerer<'a> {
             args,
             type_args,
             ty,
+            impl_name: None,
         }
     }
 
@@ -3267,6 +3323,7 @@ impl<'a> Lowerer<'a> {
                                 args: lowered,
                                 type_args,
                                 ty,
+                                impl_name: None,
                             };
                         }
                     }
@@ -3766,6 +3823,7 @@ impl<'a> Lowerer<'a> {
                 },
             ],
             ty,
+            impl_name: None,
         }
     }
 

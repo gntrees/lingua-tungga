@@ -203,9 +203,36 @@ fn endian_name(endian: Option<bool>) -> &'static str {
     }
 }
 
+const NATIVE_IMPL_ALIAS: &str = "__lt_native_impl";
+
 fn runtime_path(module_name: &str) -> String {
     let depth = module_name.matches('/').count();
     format!("{}_lingua_rt/index", "../".repeat(depth + 1))
+}
+
+fn native_impl_import(module: &IrModule, entry: &str) -> String {
+    let normalized = entry.replace('\\', "/");
+    let stem = normalized.strip_suffix(".ts").unwrap_or(&normalized);
+    module_import_path(&format!("src/{}", module.name), stem)
+}
+
+/// Exact target type spelling for a native package contract in `module`'s
+/// context, including cross-module `m<id>` qualifiers used by emitted wrappers.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> String {
+    let mut emitter = Emitter {
+        program,
+        module,
+        generated: BTreeSet::new(),
+        scopes: Vec::new(),
+        taken: Vec::new(),
+        reserved: BTreeSet::new(),
+        used: BTreeSet::new(),
+        tests_mode: false,
+        usage_mode: false,
+        visibility: Visibility::Package,
+        vars: std::collections::HashMap::new(),
+    };
+    emitter.type_ref(ty)
 }
 
 #[derive(Clone)]
@@ -277,6 +304,12 @@ pub fn emit_module(program: &IrProgram, module: &IrModule, visibility: Visibilit
         "import * as lt from \"{}\";\n",
         runtime_path(&module.name)
     ));
+    if let Some(entry) = &module.native_impl_entry {
+        header.push_str(&format!(
+            "import * as {NATIVE_IMPL_ALIAS} from \"{}\";\n",
+            native_impl_import(module, entry)
+        ));
+    }
     for id in used {
         header.push_str(&format!(
             "import * as m{} from \"{}\";\n",
@@ -645,6 +678,7 @@ impl<'a> Emitter<'a> {
         for handle in &module.handles {
             names.push(self.type_target(id, &handle.name));
         }
+        names.push(NATIVE_IMPL_ALIAS.to_string());
         self.reserved.extend(names);
     }
 
@@ -2850,6 +2884,7 @@ impl<'a> Emitter<'a> {
                 name,
                 args,
                 ty: _,
+                impl_name,
                 ..
             } => {
                 let mut prelude = Vec::new();
@@ -2861,14 +2896,18 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
-                let callee = self.value_target(*module, name);
-                let target = if *module == self.module.id && !self.tests_mode {
-                    callee
+                let code = if let Some(impl_name) = impl_name {
+                    format!("{NATIVE_IMPL_ALIAS}.{impl_name}({})", rendered.join(", "))
                 } else {
-                    self.use_module(*module);
-                    format!("{}.{}", self.module_qualifier(*module), callee)
+                    let callee = self.value_target(*module, name);
+                    let target = if *module == self.module.id && !self.tests_mode {
+                        callee
+                    } else {
+                        self.use_module(*module);
+                        format!("{}.{}", self.module_qualifier(*module), callee)
+                    };
+                    format!("{target}({})", rendered.join(", "))
                 };
-                let code = format!("{target}({})", rendered.join(", "));
                 Frag { prelude, code }
             }
             IrExpr::Builtin {

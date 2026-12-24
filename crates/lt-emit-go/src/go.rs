@@ -370,6 +370,18 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
     for function in &module.functions {
         let target = emitter.fn_target(module.id, &function.name);
         emitter.reserved.insert(target);
+        if function.is_native {
+            emitter
+                .reserved
+                .insert(module.native_fn_impl_name(&function.name));
+        }
+    }
+    for binding in &module.bindings {
+        if binding.is_native {
+            emitter
+                .reserved
+                .insert(module.native_binding_impl_name(&binding.name));
+        }
     }
 
     let mut body = String::new();
@@ -394,6 +406,23 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push('\n');
     }
     trim_end(emitter.header(&body))
+}
+
+/// Exact target type spelling for a contract item in the context of `module`.
+pub fn native_contract_type(program: &IrProgram, module: &IrModule, ty: &Ty) -> String {
+    let mut emitter = Emitter {
+        program,
+        module,
+        generated: BTreeSet::new(),
+        scopes: Vec::new(),
+        ty_scopes: Vec::new(),
+        taken: Vec::new(),
+        reserved: BTreeSet::new(),
+        used: BTreeSet::new(),
+        usage_mode: false,
+        bridge_names: HashMap::new(),
+    };
+    emitter.type_ref(ty)
 }
 
 pub fn emit_tests(program: &IrProgram, module: &IrModule) -> Option<String> {
@@ -692,7 +721,7 @@ struct Emitter<'a> {
 
 /// A stable label for a module: its package name, plus the module id only when
 /// two packages share a name. Helper type names must not depend on build order.
-fn module_label(program: &IrProgram, module: ModuleId) -> String {
+pub fn module_label(program: &IrProgram, module: ModuleId) -> String {
     let package = program.modules[module]
         .name
         .rsplit('/')
@@ -3172,6 +3201,7 @@ impl<'a> Emitter<'a> {
                 args,
                 type_args,
                 ty: _,
+                impl_name,
             } => {
                 let mut prelude = Vec::new();
                 let rendered: Vec<String> = args
@@ -3182,6 +3212,12 @@ impl<'a> Emitter<'a> {
                         frag.code
                     })
                     .collect();
+                if let Some(symbol) = impl_name {
+                    return Frag {
+                        prelude,
+                        code: format!("{symbol}({})", rendered.join(", ")),
+                    };
+                }
                 let callee = self.fn_target(*module, name);
                 self.use_module(*module);
                 let target = self.qualify(*module, &callee);

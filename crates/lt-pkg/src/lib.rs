@@ -94,6 +94,99 @@ struct RawWorkspace {
     members: Vec<String>,
 }
 
+/// Targets that may carry a native package provider in the root `lt.toml`.
+pub const NATIVE_TARGETS: [&str; 5] = ["ts", "py", "go", "c", "rs"];
+
+/// Identity of a native package in the root `lt.toml` `[native]` table.
+///
+/// Root project packages have no dependency prefix; dependency packages use
+/// `"<dependency_key>/<package>"`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NativePackageId {
+    pub dependency: Option<String>,
+    pub package: String,
+}
+
+impl NativePackageId {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut segments = text.split('/');
+        let first = segments.next().unwrap_or_default();
+        let second = segments.next();
+        let invalid = || {
+            format!(
+                "native package identity `{text}` must be `<package>` or `<dependency>/<package>` with segments matching [a-z][a-z0-9_]*"
+            )
+        };
+        if segments.next().is_some() {
+            return Err(invalid());
+        }
+        match second {
+            None => {
+                if !is_dependency_key(first) {
+                    return Err(invalid());
+                }
+                Ok(Self {
+                    dependency: None,
+                    package: first.to_string(),
+                })
+            }
+            Some(package) => {
+                if !is_dependency_key(first) || !is_dependency_key(package) {
+                    return Err(invalid());
+                }
+                Ok(Self {
+                    dependency: Some(first.to_string()),
+                    package: package.to_string(),
+                })
+            }
+        }
+    }
+}
+
+impl std::fmt::Display for NativePackageId {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(dependency) = &self.dependency {
+            write!(formatter, "{dependency}/{}", self.package)
+        } else {
+            formatter.write_str(&self.package)
+        }
+    }
+}
+
+impl std::str::FromStr for NativePackageId {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::parse(text)
+    }
+}
+
+/// Root-configured provider commands for one native package, keyed by target.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NativeProvider {
+    commands: BTreeMap<String, Vec<String>>,
+}
+
+impl NativeProvider {
+    pub fn get(&self, target: &str) -> Option<&[String]> {
+        self.commands.get(target).map(Vec::as_slice)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &[String])> {
+        self.commands
+            .iter()
+            .map(|(target, argv)| (target.as_str(), argv.as_slice()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct ManifestFile {
     #[serde(default)]
@@ -103,6 +196,8 @@ struct ManifestFile {
     #[serde(default)]
     dependencies: BTreeMap<String, DepSpec>,
     #[serde(default)]
+    native: Option<toml::Value>,
+    #[serde(default)]
     build: BuildConfig,
     #[serde(default)]
     api: ApiConfigFile,
@@ -111,6 +206,7 @@ struct ManifestFile {
 #[derive(Debug, Clone, Default)]
 pub struct Manifest {
     pub dependencies: BTreeMap<String, DepSpec>,
+    pub native: BTreeMap<NativePackageId, NativeProvider>,
     pub build: BuildConfig,
     pub api: ApiConfig,
     pub package: Option<PackageConfig>,
@@ -119,10 +215,20 @@ pub struct Manifest {
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Self, String> {
+        Self::load_with_native(path, true)
+    }
+
+    /// Load a dependency manifest. Its `[native]` table is ignored (never
+    /// validated or executed); only the root project configures providers.
+    fn load_ignoring_native(path: &Path) -> Result<Self, String> {
+        Self::load_with_native(path, false)
+    }
+
+    fn load_with_native(path: &Path, allow_native: bool) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
-        let manifest =
-            Self::parse(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let manifest = Self::parse_with_native(&text, allow_native)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         if let Some(workspace) = &manifest.workspace {
             let base = path
                 .parent()
@@ -142,6 +248,10 @@ impl Manifest {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_with_native(text, true)
+    }
+
+    fn parse_with_native(text: &str, allow_native: bool) -> Result<Self, String> {
         let file: ManifestFile =
             toml::from_str(text).map_err(|error| format!("invalid lt.toml: {error}"))?;
         let package = match file.package {
@@ -164,13 +274,24 @@ impl Manifest {
                 format!("`api.boundary` must be `convert` or `trap`, found `{raw}`")
             })?,
         };
+        let native = if allow_native {
+            parse_native_providers(file.native)?
+        } else {
+            BTreeMap::new()
+        };
         Ok(Self {
             dependencies: file.dependencies,
+            native,
             build: file.build,
             api: ApiConfig { boundary },
             package,
             workspace,
         })
+    }
+
+    /// Provider argv for a native package and target, if configured.
+    pub fn provider(&self, package: &NativePackageId, target: &str) -> Option<&[String]> {
+        self.native.get(package)?.get(target)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
@@ -201,6 +322,18 @@ impl Manifest {
                 self.api.boundary.name()
             ));
         }
+        for (package, provider) in &self.native {
+            out.push_str(&format!("[native.\"{}\"]\n", escape(&package.to_string())));
+            for (target, argv) in provider.iter() {
+                let rendered = argv
+                    .iter()
+                    .map(|arg| format!("\"{}\"", escape(arg)))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.push_str(&format!("{target} = [{rendered}]\n"));
+            }
+            out.push('\n');
+        }
         out.push_str("[dependencies]\n");
         for (key, spec) in &self.dependencies {
             out.push_str(&format!("{key} = {{ "));
@@ -225,6 +358,78 @@ impl Manifest {
         }
         std::fs::write(path, out).map_err(|error| format!("{}: {error}", path.display()))
     }
+}
+
+fn parse_native_providers(
+    raw: Option<toml::Value>,
+) -> Result<BTreeMap<NativePackageId, NativeProvider>, String> {
+    let Some(raw) = raw else {
+        return Ok(BTreeMap::new());
+    };
+    let table = raw
+        .as_table()
+        .ok_or_else(|| "`[native]` must be a table of package providers".to_string())?;
+    let mut providers = BTreeMap::new();
+    for (key, value) in table {
+        let id = NativePackageId::parse(key)
+            .map_err(|error| format!("invalid `[native]` package identity `{key}`: {error}"))?;
+        let entries = value
+            .as_table()
+            .ok_or_else(|| format!("`[native.\"{key}\"]` must map target names to argv arrays"))?;
+        let mut provider = NativeProvider::default();
+        for (target, argv) in entries {
+            if !NATIVE_TARGETS.contains(&target.as_str()) {
+                return Err(format!(
+                    "`[native.\"{key}\"]` has unknown target `{target}`; expected one of {}",
+                    NATIVE_TARGETS.join(", ")
+                ));
+            }
+            let argv = parse_native_argv(key, target, argv)?;
+            provider.commands.insert(target.clone(), argv);
+        }
+        if providers.insert(id.clone(), provider).is_some() {
+            return Err(format!("duplicate `[native]` provider for `{id}`"));
+        }
+    }
+    Ok(providers)
+}
+
+fn parse_native_argv(key: &str, target: &str, value: &toml::Value) -> Result<Vec<String>, String> {
+    let array = match value {
+        toml::Value::Array(array) => array,
+        toml::Value::String(_) => {
+            return Err(format!(
+                "`[native.\"{key}\"]` target `{target}` must be an argv array, not a bare string command"
+            ));
+        }
+        _ => {
+            return Err(format!(
+                "`[native.\"{key}\"]` target `{target}` must be an argv array of non-empty strings"
+            ));
+        }
+    };
+    if array.is_empty() {
+        return Err(format!(
+            "`[native.\"{key}\"]` target `{target}` argv must not be empty"
+        ));
+    }
+    let mut argv = Vec::with_capacity(array.len());
+    for (index, value) in array.iter().enumerate() {
+        match value {
+            toml::Value::String(arg) if arg.is_empty() => {
+                return Err(format!(
+                    "`[native.\"{key}\"]` target `{target}` argv[{index}] must not be empty"
+                ));
+            }
+            toml::Value::String(arg) => argv.push(arg.clone()),
+            _ => {
+                return Err(format!(
+                    "`[native.\"{key}\"]` target `{target}` argv[{index}] must be a string"
+                ));
+            }
+        }
+    }
+    Ok(argv)
 }
 
 fn validate_package(raw: RawPackage) -> Result<PackageConfig, String> {
@@ -1443,7 +1648,7 @@ impl Manager {
             root.join("lt.toml")
         };
         let manifest = if path.is_file() {
-            Manifest::load(&path)?
+            Manifest::load_ignoring_native(&path)?
         } else if required {
             return Err(format!(
                 "`{}` has no `lt.toml`; a dependency must declare its own manifest",
@@ -4282,6 +4487,315 @@ mod unit {
         assert_eq!(reloaded.build.out.as_deref(), Some("dist/packages"));
         assert!(std::fs::read_to_string(&path).unwrap().contains("[build]"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn native_argv(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_string()).collect()
+    }
+
+    #[test]
+    fn manifest_native_parses_providers_for_root_and_dependency_packages() {
+        let manifest = Manifest::parse(
+            r#"
+[native."fs"]
+ts = ["node", "tools/fs-plugin.mjs"]
+py = ["python", "tools/fs_plugin.py"]
+go = ["go", "run", "./tools/fs"]
+c = ["/usr/bin/env", "sh", "tools/fs-plugin.sh"]
+rs = ["cargo", "run", "--quiet", "--manifest-path", "tools/fs-plugin/Cargo.toml", "--"]
+
+[native."acme/fs"]
+ts = ["node", "tools/fs-plugin.mjs"]
+py = ["python", "tools/fs_plugin.py"]
+"#,
+        )
+        .unwrap();
+        let root = NativePackageId::parse("fs").unwrap();
+        assert_eq!(root.dependency, None);
+        assert_eq!(root.package, "fs");
+        assert_eq!(root.to_string(), "fs");
+        for (target, expected) in [
+            ("ts", &["node", "tools/fs-plugin.mjs"][..]),
+            ("py", &["python", "tools/fs_plugin.py"][..]),
+            ("go", &["go", "run", "./tools/fs"][..]),
+            ("c", &["/usr/bin/env", "sh", "tools/fs-plugin.sh"][..]),
+            (
+                "rs",
+                &[
+                    "cargo",
+                    "run",
+                    "--quiet",
+                    "--manifest-path",
+                    "tools/fs-plugin/Cargo.toml",
+                    "--",
+                ][..],
+            ),
+        ] {
+            let expected = native_argv(expected);
+            assert_eq!(
+                manifest.provider(&root, target),
+                Some(expected.as_slice()),
+                "target {target}"
+            );
+        }
+        let dep = NativePackageId::parse("acme/fs").unwrap();
+        assert_eq!(
+            dep,
+            NativePackageId {
+                dependency: Some("acme".to_string()),
+                package: "fs".to_string(),
+            }
+        );
+        assert_eq!(dep.to_string(), "acme/fs");
+        assert_eq!(dep.to_string().parse::<NativePackageId>().unwrap(), dep);
+        let expected = native_argv(&["node", "tools/fs-plugin.mjs"]);
+        assert_eq!(manifest.provider(&dep, "ts"), Some(expected.as_slice()));
+        let expected = native_argv(&["python", "tools/fs_plugin.py"]);
+        assert_eq!(manifest.provider(&dep, "py"), Some(expected.as_slice()));
+        assert_eq!(manifest.provider(&dep, "go"), None);
+        assert_eq!(
+            manifest.provider(&NativePackageId::parse("other").unwrap(), "ts"),
+            None
+        );
+        assert_eq!(manifest.provider(&root, "js"), None);
+    }
+
+    #[test]
+    fn native_providers_can_share_argv_and_omit_targets() {
+        let manifest = Manifest::parse(
+            r#"
+[native."one"]
+ts = ["node", "tools/plugin.mjs"]
+
+[native."two"]
+ts = ["node", "tools/plugin.mjs"]
+
+[native."acme/one"]
+ts = ["node", "tools/plugin.mjs"]
+"#,
+        )
+        .unwrap();
+        let expected = native_argv(&["node", "tools/plugin.mjs"]);
+        for key in ["one", "two", "acme/one"] {
+            let id = NativePackageId::parse(key).unwrap();
+            assert_eq!(
+                manifest.provider(&id, "ts"),
+                Some(expected.as_slice()),
+                "{key}"
+            );
+            assert_eq!(manifest.provider(&id, "py"), None, "{key}");
+            assert!(manifest.provider(&id, "c").is_none(), "{key}");
+        }
+        assert_eq!(manifest.native.len(), 3);
+        let provider = manifest
+            .native
+            .get(&NativePackageId::parse("one").unwrap())
+            .unwrap();
+        assert_eq!(provider.len(), 1);
+        assert!(!provider.is_empty());
+        assert_eq!(provider.iter().count(), 1);
+        assert_eq!(provider.get("ts"), Some(expected.as_slice()));
+        assert_eq!(provider.get("py"), None);
+    }
+
+    #[test]
+    fn manifest_native_rejects_malformed_package_identities() {
+        for key in [
+            "",
+            "/fs",
+            "fs/",
+            "acme/fs/extra",
+            "acme//fs",
+            "Fs",
+            "fs-name",
+            "_fs",
+            "1fs",
+            "acme/Fs",
+            "acme/fs-name",
+            "acme/_fs",
+            "acme/1fs",
+            "acme.fs",
+        ] {
+            let text = format!("[native.\"{key}\"]\nts = [\"node\"]\n");
+            let error = Manifest::parse(&text).unwrap_err();
+            assert!(error.contains("native package identity"), "{key}: {error}");
+        }
+        for valid in ["fs", "fs2", "fs_2", "acme/fs", "acme_2/fs_3"] {
+            assert!(NativePackageId::parse(valid).is_ok(), "{valid}");
+        }
+    }
+
+    #[test]
+    fn manifest_native_rejects_invalid_targets_and_argv() {
+        for target in ["js", "rust", "TS", "node"] {
+            let text = format!("[native.\"fs\"]\n{target} = [\"node\"]\n");
+            let error = Manifest::parse(&text).unwrap_err();
+            assert!(error.contains("unknown target"), "{target}: {error}");
+        }
+        for (body, needle) in [
+            ("ts = \"node tools/plugin.mjs\"\n", "bare string"),
+            ("ts = 1\n", "argv array"),
+            ("ts = true\n", "argv array"),
+            ("ts = { cmd = \"node\" }\n", "argv array"),
+            ("ts = []\n", "must not be empty"),
+            ("ts = [\"node\", 1]\n", "must be a string"),
+            ("ts = [\"node\", [\"x\"]]\n", "must be a string"),
+            ("ts = [\"node\", \"\"]\n", "argv[1]"),
+            ("ts = [\"\"]\n", "argv[0]"),
+        ] {
+            let text = format!("[native.\"fs\"]\n{body}");
+            let error = Manifest::parse(&text).unwrap_err();
+            assert!(error.contains(needle), "{body:?}: {error}");
+        }
+        for body in ["native = \"fs\"\n", "native = []\n"] {
+            let error = Manifest::parse(body).unwrap_err();
+            assert!(
+                error.contains("table of package providers"),
+                "{body}: {error}"
+            );
+        }
+        for body in ["[native]\nfs = [\"node\"]\n", "[native]\nfs = \"node\"\n"] {
+            let error = Manifest::parse(body).unwrap_err();
+            assert!(
+                error.contains("map target names to argv arrays"),
+                "{body}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_native_rejects_duplicate_entries() {
+        for text in [
+            "[native.\"fs\"]\nts = [\"node\"]\nts = [\"other\"]\n",
+            "[native.\"fs\"]\nts = [\"node\"]\n[native.\"fs\"]\npy = [\"python\"]\n",
+            "[native.\"acme/fs\"]\nts = [\"node\"]\n[native.\"acme/fs\"]\npy = [\"python\"]\n",
+        ] {
+            let error = Manifest::parse(text).unwrap_err();
+            assert!(error.contains("invalid lt.toml"), "{text}: {error}");
+            let lower = error.to_lowercase();
+            assert!(
+                lower.contains("duplicate") || lower.contains("already"),
+                "{text}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn manifest_native_save_round_trips_escaping() {
+        let source = r#"
+[package]
+name = "demo"
+version = "1.0.0"
+license = "MIT"
+
+[native."fs"]
+ts = ["node", "tools/fs-plugin.mjs"]
+c = ["tool \"quoted\"", "back\\slash", "line\nbreak", "tab\targ", "café"]
+rs = ["cargo", "run", "--", "--flag=hello world"]
+
+[native."acme/fs"]
+py = ["python", "tools/fs_plugin.py"]
+"#;
+        let manifest = Manifest::parse(source).unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("lt-manifest-native-{}", temporary_name()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lt.toml");
+        manifest.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("[native.\"acme/fs\"]"), "{saved}");
+        assert!(saved.contains("[native.\"fs\"]"), "{saved}");
+        assert!(saved.contains(r#""line\nbreak""#), "{saved}");
+        assert!(saved.contains(r#""tool \"quoted\"""#), "{saved}");
+        let reloaded = Manifest::load(&path).unwrap();
+        assert_eq!(reloaded.native, manifest.native);
+        let root = NativePackageId::parse("fs").unwrap();
+        let expected = native_argv(&[
+            "tool \"quoted\"",
+            "back\\slash",
+            "line\nbreak",
+            "tab\targ",
+            "café",
+        ]);
+        assert_eq!(reloaded.provider(&root, "c"), Some(expected.as_slice()));
+        let dep = NativePackageId::parse("acme/fs").unwrap();
+        let expected = native_argv(&["python", "tools/fs_plugin.py"]);
+        assert_eq!(reloaded.provider(&dep, "py"), Some(expected.as_slice()));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn manifests_without_native_are_unchanged() {
+        let manifest = Manifest::parse(
+            "[build]\nout = \"dist\"\n\n[dependencies]\nutil = { path = \"../util\" }\n",
+        )
+        .unwrap();
+        assert!(manifest.native.is_empty());
+        assert_eq!(
+            manifest.provider(&NativePackageId::parse("util").unwrap(), "ts"),
+            None
+        );
+        let directory =
+            std::env::temp_dir().join(format!("lt-manifest-no-native-{}", temporary_name()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("lt.toml");
+        manifest.save(&path).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("native"), "{saved}");
+        let reloaded = Manifest::load(&path).unwrap();
+        assert!(reloaded.native.is_empty());
+        assert_eq!(reloaded.build.out.as_deref(), Some("dist"));
+        assert!(reloaded.dependencies.contains_key("util"));
+        assert!(Manifest::parse("[native]\n[dependencies]\n")
+            .unwrap()
+            .native
+            .is_empty());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn manager_add_and_remove_preserve_native_providers() {
+        let root =
+            std::env::temp_dir().join(format!("lt-manifest-native-manager-{}", temporary_name()));
+        let dep = root.join("dep");
+        std::fs::create_dir_all(&dep).unwrap();
+        std::fs::write(
+            root.join("lt.toml"),
+            "[native.\"fs\"]\nts = [\"node\", \"tools/plugin.mjs\"]\n\n[dependencies]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dep.join("lt.toml"),
+            "[dependencies]\n\n[native.\"dep\"]\nts = [\"sh\", \"-c\", \"exit 1\"]\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dep.join("dep.lt"),
+            "dep :: package {\n  export one :: () -> I64 { 1 }\n}\n",
+        )
+        .unwrap();
+        let mut manager = Manager::new(&root, Mode::Update);
+        manager.cache_dir = root.join("cache");
+        assert!(manager.load_error.is_none(), "{:?}", manager.load_error);
+        manager
+            .add(
+                "dep",
+                DepSpec {
+                    path: Some("dep".to_string()),
+                    ..DepSpec::default()
+                },
+            )
+            .unwrap();
+        manager.save().unwrap();
+        let id = NativePackageId::parse("fs").unwrap();
+        let expected = native_argv(&["node", "tools/plugin.mjs"]);
+        let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+        assert_eq!(manifest.provider(&id, "ts"), Some(expected.as_slice()));
+        manager.remove("dep").unwrap();
+        manager.save().unwrap();
+        let manifest = Manifest::load(&root.join("lt.toml")).unwrap();
+        assert_eq!(manifest.provider(&id, "ts"), Some(expected.as_slice()));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

@@ -456,6 +456,7 @@ impl<'a> Loader<'a> {
                 dependency,
                 source: source.clone(),
                 name: package.name.clone(),
+                is_native: package.is_native(),
                 ast: package.clone(),
                 imports: Vec::new(),
                 structs: Vec::new(),

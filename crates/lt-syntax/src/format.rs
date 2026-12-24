@@ -249,9 +249,15 @@ impl<'a> Collector<'a> {
                             });
                             self.param_close.insert(decl.span.start, close);
                         }
-                        self.block(&decl.body);
+                        if let Some(body) = &decl.body {
+                            self.block(body);
+                        }
                     }
-                    PackageItem::Binding(decl) => self.expr(&decl.value),
+                    PackageItem::Binding(decl) => {
+                        if let Some(value) = &decl.value {
+                            self.expr(value);
+                        }
+                    }
                     PackageItem::Test(decl) => self.block(&decl.body),
                 }
             }
@@ -729,7 +735,7 @@ impl Formatter<'_> {
     }
 
     fn package_text(&self, package: &PackageDecl) -> String {
-        let head = format!("{} :: package", package.name);
+        let head = format!("{} :: {}", package.name, package.kind.keyword());
 
         let mut body = String::new();
         for (index, block) in ImportBlocks::scan(&package.imports).iter().enumerate() {
@@ -870,8 +876,10 @@ impl Formatter<'_> {
             out.push_str(" -> ");
             out.push_str(&type_text(ret));
         }
-        out.push(' ');
-        out.push_str(&self.block(&decl.body, indent));
+        if let Some(body) = &decl.body {
+            out.push(' ');
+            out.push_str(&self.block(body, indent));
+        }
         out
     }
 
@@ -885,8 +893,10 @@ impl Formatter<'_> {
             out.push_str(": ");
             out.push_str(&type_text(ty));
         }
-        out.push_str(" :: ");
-        out.push_str(&self.expr(&decl.value, indent));
+        if let Some(value) = &decl.value {
+            out.push_str(" :: ");
+            out.push_str(&self.expr(value, indent));
+        }
         out
     }
 

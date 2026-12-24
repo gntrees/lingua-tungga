@@ -46,6 +46,8 @@ pub struct Module {
     pub source: String,
     /// Package name as written in `package <name> { … }`.
     pub name: String,
+    /// True for `name :: native { … }` packages.
+    pub is_native: bool,
     pub ast: ast::PackageDecl,
     pub imports: Vec<ImportInfo>,
     pub structs: Vec<StructInfo>,
@@ -54,6 +56,47 @@ pub struct Module {
     pub functions: Vec<FnInfo>,
     pub bindings: Vec<BindingInfo>,
     pub tests: Vec<TestInfo>,
+}
+
+impl Module {
+    /// Native procedures whose implementation must come from a provider.
+    pub fn impl_functions(&self) -> Vec<&FnInfo> {
+        if !self.is_native {
+            return Vec::new();
+        }
+        self.functions
+            .iter()
+            .filter(|info| {
+                matches!(
+                    self.ast.items.get(info.ast_index),
+                    Some(ast::PackageItem::Fn(decl)) if decl.body.is_none()
+                )
+            })
+            .collect()
+    }
+
+    /// Native bindings whose implementation must come from a provider.
+    pub fn impl_bindings(&self) -> Vec<&BindingInfo> {
+        if !self.is_native {
+            return Vec::new();
+        }
+        self.bindings
+            .iter()
+            .filter(|info| {
+                matches!(
+                    self.ast.items.get(info.ast_index),
+                    Some(ast::PackageItem::Binding(decl)) if decl.value.is_none()
+                )
+            })
+            .collect()
+    }
+
+    /// True when the package declares impl-bearing native items (a bodyless
+    /// procedure or an initializer-less binding). Type-only native packages
+    /// need no provider.
+    pub fn needs_provider(&self) -> bool {
+        !self.impl_functions().is_empty() || !self.impl_bindings().is_empty()
+    }
 }
 
 /// `[export] import <package> [as <binding>] [{ items }] "<specifier>"`.

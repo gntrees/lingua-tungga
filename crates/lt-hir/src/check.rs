@@ -23,6 +23,7 @@ pub fn check_program(
     let mut types = TypeTable::default();
     let mut refs = Refs::default();
     collect_declarations(&mut program, &mut diagnostics);
+    check_native_items(&program, &mut diagnostics);
     resolve_declarations(&mut program, &mut diagnostics, &mut refs);
     check_display_overrides(&program, &mut diagnostics);
     check_embed_cycles(&program, &mut diagnostics);
@@ -865,6 +866,77 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         program.modules[module_id].functions = functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
+    }
+}
+
+/// Native packages are interface-only: no LT bodies, initializers, tests, or
+/// generic procedures/bindings. The parser rejects these too; the checker
+/// enforces the same rules for programs assembled from a parsed AST.
+fn check_native_items(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        if !module.is_native {
+            continue;
+        }
+        let source = &module.source;
+        let module_id = module.id;
+        let mut push = |span: Span, message: String| {
+            let loc = line_col_at(source, span.start);
+            diagnostics.push((
+                module_id,
+                Diagnostic::error(message, span, loc.line, loc.col),
+            ));
+        };
+        for item in &module.ast.items {
+            match item {
+                ast::PackageItem::Fn(decl) => {
+                    if let Some(body) = &decl.body {
+                        push(
+                            body.span,
+                            "a procedure in a native package cannot have a body; declare only its signature"
+                                .to_string(),
+                        );
+                    }
+                    if !decl.generics.is_empty() {
+                        push(
+                            decl.span,
+                            format!(
+                                "generic parameters are not allowed on native procedure `{}`",
+                                decl.name
+                            ),
+                        );
+                    }
+                }
+                ast::PackageItem::Binding(decl) => {
+                    if let Some(value) = &decl.value {
+                        push(
+                            value.span(),
+                            format!(
+                                "a binding in a native package cannot have an initializer: `{}`",
+                                decl.name
+                            ),
+                        );
+                    }
+                    if decl.ty.is_none() {
+                        push(
+                            decl.span,
+                            format!(
+                                "a binding in a native package must have an explicit type: `{}: Type`",
+                                decl.name
+                            ),
+                        );
+                    }
+                }
+                ast::PackageItem::Test(decl) => {
+                    push(
+                        decl.span,
+                        "`test` declarations are not allowed in a native package".to_string(),
+                    );
+                }
+                ast::PackageItem::Struct(_)
+                | ast::PackageItem::Enum(_)
+                | ast::PackageItem::Handle(_) => {}
+            }
+        }
     }
 }
 
@@ -2623,12 +2695,18 @@ fn check_bindings(
     let mut deps: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()]; // node -> nodes it reads
     let mut dependents: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()]; // node -> nodes reading it
     for (slot, &(module, index)) in nodes.iter().enumerate() {
+        if program.modules[module].is_native {
+            continue;
+        }
         let ast_index = program.modules[module].bindings[index].ast_index;
         let ast::PackageItem::Binding(decl) = &program.modules[module].ast.items[ast_index] else {
             continue;
         };
+        let Some(value) = decl.value.as_ref() else {
+            continue;
+        };
         let mut scan = IdentScan::new();
-        scan.expr(&decl.value);
+        scan.expr(value);
         let checker = Checker::new(program, module);
         for name in scan.found {
             let Some((dep_module, info)) = checker.binding_ref(&name) else {
@@ -2714,10 +2792,16 @@ fn check_bindings(
 
     for slot in order {
         let (module_id, index) = nodes[slot];
+        if program.modules[module_id].is_native {
+            continue;
+        }
         let ast_index = program.modules[module_id].bindings[index].ast_index;
         let decl = match &program.modules[module_id].ast.items[ast_index] {
             ast::PackageItem::Binding(decl) => decl.clone(),
             _ => continue,
+        };
+        let Some(value) = decl.value.as_ref() else {
+            continue;
         };
         let annotated = program.modules[module_id].bindings[index].ty.clone();
 
@@ -2729,9 +2813,9 @@ fn check_bindings(
             } else {
                 Some(annotated.clone())
             };
-            let value_ty = checker.check_expr(&decl.value, expected.as_ref());
+            let value_ty = checker.check_expr(value, expected.as_ref());
             if !matches!(annotated, Ty::Error) {
-                checker.expect(decl.value.span(), &annotated, &value_ty, " in this binding");
+                checker.expect(value.span(), &annotated, &value_ty, " in this binding");
             }
             let ty = if matches!(annotated, Ty::Error) {
                 checker.resolve_deep(&value_ty)
@@ -2760,6 +2844,9 @@ fn check_bodies(
     refs: &mut Refs,
 ) {
     for module_id in 0..program.modules.len() {
+        if program.modules[module_id].is_native {
+            continue;
+        }
         let source = program.modules[module_id].source.clone();
 
         // Functions.
@@ -2767,6 +2854,9 @@ fn check_bodies(
             let ast::PackageItem::Fn(decl) =
                 &program.modules[module_id].ast.items[fn_info.ast_index]
             else {
+                continue;
+            };
+            let Some(body) = decl.body.as_ref() else {
                 continue;
             };
             let decl = decl.clone();
@@ -2778,13 +2868,8 @@ fn check_bodies(
                 for (param, (_, ty, _)) in decl.params.iter().zip(fn_info.params.iter()) {
                     checker.declare(&param.name, ty.clone(), false, param.span);
                 }
-                let body_ty = checker.check_block(&decl.body, Some(&fn_info.ret));
-                checker.expect(
-                    decl.body.span,
-                    &fn_info.ret,
-                    &body_ty,
-                    " as the function result",
-                );
+                let body_ty = checker.check_block(body, Some(&fn_info.ret));
+                checker.expect(body.span, &fn_info.ret, &body_ty, " as the function result");
                 checker.scopes.pop();
                 checker.finish()
             };
