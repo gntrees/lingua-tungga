@@ -99,6 +99,7 @@ impl PackageDecl {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum PackageItem {
     Struct(StructDecl),
     Enum(EnumDecl),
@@ -106,6 +107,8 @@ pub enum PackageItem {
     Fn(FnDecl),
     Binding(BindingDecl),
     Test(TestDecl),
+    Refine(RefineDecl),
+    VerifyModel(ModelDecl),
 }
 
 impl PackageItem {
@@ -117,6 +120,8 @@ impl PackageItem {
             PackageItem::Fn(i) => i.span,
             PackageItem::Binding(i) => i.span,
             PackageItem::Test(i) => i.span,
+            PackageItem::Refine(i) => i.span,
+            PackageItem::VerifyModel(i) => i.span,
         }
     }
 }
@@ -129,6 +134,8 @@ pub struct StructDecl {
     pub name: String,
     pub generics: Vec<String>,
     pub fields: Vec<Field>,
+    /// `invariant <expr>` attached after the closing `}`.
+    pub invariant: Option<Expr>,
     pub span: Span,
 }
 
@@ -178,8 +185,66 @@ pub struct FnDecl {
     pub generics: Vec<String>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    /// `name :: spec (params) -> Ret { ... }` ghost specification helper.
+    pub ghost: bool,
+    /// Newline-separated `requires` / `ensures` / `assume` clauses.
+    pub clauses: Vec<Clause>,
+    /// Optional `decreases <expr>` measure.
+    pub decreases: Option<Expr>,
     /// `None` for a bodyless native package procedure signature.
     pub body: Option<Block>,
+    pub span: Span,
+}
+
+/// A contract clause attached to a procedure signature.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClauseKind {
+    Requires,
+    Ensures,
+    Assume,
+}
+
+impl ClauseKind {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            ClauseKind::Requires => "requires",
+            ClauseKind::Ensures => "ensures",
+            ClauseKind::Assume => "assume",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clause {
+    pub kind: ClauseKind,
+    pub expr: Expr,
+    pub span: Span,
+}
+
+/// `[export] [api] Name :: refine Base where predicate`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RefineDecl {
+    pub is_export: bool,
+    pub is_api: bool,
+    pub name: String,
+    pub base: Type,
+    pub predicate: Expr,
+    pub span: Span,
+}
+
+/// `[export] [api] Name :: verify.model { state: T … }`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelDecl {
+    pub is_export: bool,
+    pub is_api: bool,
+    pub name: String,
+    pub state: Type,
+    pub action: Type,
+    pub init: Expr,
+    pub actions: Expr,
+    pub step: Expr,
+    pub check: Expr,
+    pub limits: Option<Expr>,
     pub span: Span,
 }
 
@@ -217,6 +282,8 @@ pub struct EnumDecl {
     pub name: String,
     pub generics: Vec<String>,
     pub variants: Vec<Variant>,
+    /// `invariant <expr>` attached after the closing `}`.
+    pub invariant: Option<Expr>,
     pub span: Span,
 }
 
@@ -294,11 +361,15 @@ pub enum Stmt {
     For {
         var: String,
         iter: Expr,
+        invariant: Option<Expr>,
+        decreases: Option<Expr>,
         body: Block,
         span: Span,
     },
     While {
         cond: Expr,
+        invariant: Option<Expr>,
+        decreases: Option<Expr>,
         body: Block,
         span: Span,
     },

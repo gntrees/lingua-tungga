@@ -23,3 +23,4 @@ lt-emit-c = { path = "../lt-emit-c" }
 lt-emit-rs = { path = "../lt-emit-rs" }
 lt-pkg = { path = "../lt-pkg" }
 lt-playground = { path = "../lt-playground" }
+lt-verify = { path = "../lt-verify" }

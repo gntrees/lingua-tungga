@@ -472,6 +472,7 @@ dependencies = [
  "lt-pkg",
  "lt-playground",
  "lt-syntax",
+ "lt-verify",
  "serde",
  "serde_json",
 ]
@@ -566,6 +567,10 @@ dependencies = [
 
 [[package]]
 name = "lt-syntax"
+version = "0.17.3"
+
+[[package]]
+name = "lt-verify"
 version = "0.17.3"
 
 [[package]]

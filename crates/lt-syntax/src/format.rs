@@ -214,20 +214,30 @@ impl<'a> Collector<'a> {
             });
             for item in &package.items {
                 match item {
-                    PackageItem::Struct(decl) => self.containers.push(Container {
-                        start: decl.span.start,
-                        end: decl.span.end,
-                        children: decl.fields.iter().map(|field| field.span.start).collect(),
-                    }),
-                    PackageItem::Enum(decl) => self.containers.push(Container {
-                        start: decl.span.start,
-                        end: decl.span.end,
-                        children: decl
-                            .variants
-                            .iter()
-                            .map(|variant| variant.span.start)
-                            .collect(),
-                    }),
+                    PackageItem::Struct(decl) => {
+                        self.containers.push(Container {
+                            start: decl.span.start,
+                            end: decl.span.end,
+                            children: decl.fields.iter().map(|field| field.span.start).collect(),
+                        });
+                        if let Some(invariant) = &decl.invariant {
+                            self.expr(invariant);
+                        }
+                    }
+                    PackageItem::Enum(decl) => {
+                        self.containers.push(Container {
+                            start: decl.span.start,
+                            end: decl.span.end,
+                            children: decl
+                                .variants
+                                .iter()
+                                .map(|variant| variant.span.start)
+                                .collect(),
+                        });
+                        if let Some(invariant) = &decl.invariant {
+                            self.expr(invariant);
+                        }
+                    }
                     PackageItem::Handle(decl) => self.containers.push(Container {
                         start: decl.span.start,
                         end: decl.span.end,
@@ -249,6 +259,12 @@ impl<'a> Collector<'a> {
                             });
                             self.param_close.insert(decl.span.start, close);
                         }
+                        for clause in &decl.clauses {
+                            self.expr(&clause.expr);
+                        }
+                        if let Some(decreases) = &decl.decreases {
+                            self.expr(decreases);
+                        }
                         if let Some(body) = &decl.body {
                             self.block(body);
                         }
@@ -259,6 +275,15 @@ impl<'a> Collector<'a> {
                         }
                     }
                     PackageItem::Test(decl) => self.block(&decl.body),
+                    PackageItem::Refine(decl) => self.expr(&decl.predicate),
+                    PackageItem::VerifyModel(decl) => {
+                        for value in [&decl.init, &decl.actions, &decl.step, &decl.check] {
+                            self.expr(value);
+                        }
+                        if let Some(limits) = &decl.limits {
+                            self.expr(limits);
+                        }
+                    }
                 }
             }
         }
@@ -286,12 +311,36 @@ impl<'a> Collector<'a> {
             }
             Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::LetDestructure { value, .. } => self.expr(value),
-            Stmt::For { iter, body, .. } => {
+            Stmt::For {
+                iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
                 self.expr(iter);
+                if let Some(invariant) = invariant {
+                    self.expr(invariant);
+                }
+                if let Some(decreases) = decreases {
+                    self.expr(decreases);
+                }
                 self.block(body);
             }
-            Stmt::While { cond, body, .. } => {
+            Stmt::While {
+                cond,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
                 self.expr(cond);
+                if let Some(invariant) = invariant {
+                    self.expr(invariant);
+                }
+                if let Some(decreases) = decreases {
+                    self.expr(decreases);
+                }
                 self.block(body);
             }
             Stmt::Expr(expr) => self.expr(expr),
@@ -772,6 +821,8 @@ impl Formatter<'_> {
             PackageItem::Fn(decl) => self.fn_text(decl, indent),
             PackageItem::Binding(decl) => self.binding_text(decl, indent),
             PackageItem::Test(decl) => self.test_text(decl, indent),
+            PackageItem::Refine(decl) => self.refine_text(decl, indent),
+            PackageItem::VerifyModel(decl) => self.model_text(decl, indent),
         }
     }
 
@@ -800,10 +851,16 @@ impl Formatter<'_> {
         }
         self.trailing(&mut body, decl.span.end, inner);
 
-        if body.is_empty() {
-            return format!("{head} {{}}");
+        let mut out = if body.is_empty() {
+            format!("{head} {{}}")
+        } else {
+            format!("{head} {{\n{body}{}}}", pad(indent))
+        };
+        if let Some(invariant) = &decl.invariant {
+            out.push_str(" invariant ");
+            out.push_str(&self.expr(invariant, indent));
         }
-        format!("{head} {{\n{body}{}}}", pad(indent))
+        out
     }
 
     fn handle_text(&self, decl: &HandleDecl, indent: usize) -> String {
@@ -841,7 +898,11 @@ impl Formatter<'_> {
         }
         out.push_str(&decl.name);
         out.push_str(&generics_text(&decl.generics));
-        out.push_str(" :: (");
+        out.push_str(" :: ");
+        if decl.ghost {
+            out.push_str("spec ");
+        }
+        out.push('(');
 
         let params: Vec<String> = decl
             .params
@@ -876,6 +937,28 @@ impl Formatter<'_> {
             out.push_str(" -> ");
             out.push_str(&type_text(ret));
         }
+        let has_clauses = !decl.clauses.is_empty() || decl.decreases.is_some();
+        if has_clauses {
+            for clause in &decl.clauses {
+                out.push('\n');
+                out.push_str(&pad(indent + 1));
+                out.push_str(clause.kind.keyword());
+                out.push(' ');
+                out.push_str(&self.expr(&clause.expr, indent + 1));
+            }
+            if let Some(decreases) = &decl.decreases {
+                out.push('\n');
+                out.push_str(&pad(indent + 1));
+                out.push_str("decreases ");
+                out.push_str(&self.expr(decreases, indent + 1));
+            }
+            if let Some(body) = &decl.body {
+                out.push('\n');
+                out.push_str(&pad(indent));
+                out.push_str(&self.block(body, indent));
+            }
+            return out;
+        }
         if let Some(body) = &decl.body {
             out.push(' ');
             out.push_str(&self.block(body, indent));
@@ -902,6 +985,54 @@ impl Formatter<'_> {
 
     fn test_text(&self, decl: &TestDecl, indent: usize) -> String {
         format!("{} :: test {}", decl.name, self.block(&decl.body, indent))
+    }
+
+    fn refine_text(&self, decl: &RefineDecl, indent: usize) -> String {
+        let mut out = String::new();
+        if decl.is_export {
+            out.push_str("export ");
+        }
+        if decl.is_api {
+            out.push_str("api ");
+        }
+        out.push_str(&decl.name);
+        out.push_str(" :: refine ");
+        out.push_str(&type_text(&decl.base));
+        out.push_str(" where ");
+        out.push_str(&self.expr(&decl.predicate, indent));
+        out
+    }
+
+    fn model_text(&self, decl: &ModelDecl, indent: usize) -> String {
+        let mut out = String::new();
+        if decl.is_export {
+            out.push_str("export ");
+        }
+        if decl.is_api {
+            out.push_str("api ");
+        }
+        out.push_str(&decl.name);
+        out.push_str(" :: verify.model {\n");
+        let inner = indent + 1;
+        let field = |out: &mut String, name: &str, value: String| {
+            out.push_str(&pad(inner));
+            out.push_str(name);
+            out.push_str(": ");
+            out.push_str(&value);
+            out.push('\n');
+        };
+        field(&mut out, "state", type_text(&decl.state));
+        field(&mut out, "action", type_text(&decl.action));
+        field(&mut out, "init", self.expr(&decl.init, inner));
+        field(&mut out, "actions", self.expr(&decl.actions, inner));
+        field(&mut out, "step", self.expr(&decl.step, inner));
+        field(&mut out, "check", self.expr(&decl.check, inner));
+        if let Some(limits) = &decl.limits {
+            field(&mut out, "limits", self.expr(limits, inner));
+        }
+        out.push_str(&pad(indent));
+        out.push('}');
+        out
     }
 
     fn enum_text(&self, decl: &EnumDecl, indent: usize) -> String {
@@ -932,10 +1063,16 @@ impl Formatter<'_> {
         }
         self.trailing(&mut body, decl.span.end, inner);
 
-        if body.is_empty() {
-            return format!("{head} {{}}");
+        let mut out = if body.is_empty() {
+            format!("{head} {{}}")
+        } else {
+            format!("{head} {{\n{body}{}}}", pad(indent))
+        };
+        if let Some(invariant) = &decl.invariant {
+            out.push_str(" invariant ");
+            out.push_str(&self.expr(invariant, indent));
         }
-        format!("{head} {{\n{body}{}}}", pad(indent))
+        out
     }
 
     fn block(&self, block: &Block, indent: usize) -> String {
@@ -1038,18 +1175,45 @@ impl Formatter<'_> {
                 value: Some(value), ..
             } => format!("return {}", self.expr(value, indent)),
             Stmt::For {
-                var, iter, body, ..
-            } => format!(
-                "for {var} in {} {}",
-                self.expr(iter, indent),
-                self.block(body, indent)
-            ),
-            Stmt::While { cond, body, .. } => {
-                format!(
-                    "while {} {}",
-                    self.expr(cond, indent),
-                    self.block(body, indent)
-                )
+                var,
+                iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                let mut out = format!("for {var} in {}", self.expr(iter, indent));
+                if let Some(invariant) = invariant {
+                    out.push_str(" invariant ");
+                    out.push_str(&self.expr(invariant, indent));
+                }
+                if let Some(decreases) = decreases {
+                    out.push_str(" decreases ");
+                    out.push_str(&self.expr(decreases, indent));
+                }
+                out.push(' ');
+                out.push_str(&self.block(body, indent));
+                out
+            }
+            Stmt::While {
+                cond,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                let mut out = format!("while {}", self.expr(cond, indent));
+                if let Some(invariant) = invariant {
+                    out.push_str(" invariant ");
+                    out.push_str(&self.expr(invariant, indent));
+                }
+                if let Some(decreases) = decreases {
+                    out.push_str(" decreases ");
+                    out.push_str(&self.expr(decreases, indent));
+                }
+                out.push(' ');
+                out.push_str(&self.block(body, indent));
+                out
             }
             Stmt::Expr(expr) => self.expr(expr, indent),
         }

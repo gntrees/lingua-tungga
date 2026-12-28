@@ -79,6 +79,9 @@ pub fn lower_with_boundary(
                     }
                 }
                 ast::PackageItem::Fn(decl) => {
+                    if decl.ghost {
+                        continue;
+                    }
                     if let Some(info) = module.functions.iter().find(|f| f.name == decl.name) {
                         functions.push(lowerer.lower_fn(decl, info));
                     }
@@ -98,6 +101,8 @@ pub fn lower_with_boundary(
                         body,
                     });
                 }
+                // Ghost verification declarations are erased from codegen.
+                ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
             }
         }
 

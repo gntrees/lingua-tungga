@@ -13,6 +13,8 @@ lt build -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>
 lt api [--offline] [--target ts|py|go|c|rs] <entry>      print the `api` manifest as JSON
 lt test -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>...
                                                           emit and optionally run tests
+lt verify [--level contracts|model|smt|all] [--json] <file.lt>...
+                                                          verify contracts/models/refinements
 lt ir <entry>                                            dump the typed IR (debugging)
 lt add <key> --git <url> --version <req> [--root <dir>]
 lt add <key> --path <dir> [--root <dir>]
@@ -37,6 +39,25 @@ lt init money --force
 ```
 
 Creates `lt.toml`, `src/<package>.lt`, and `.gitignore` with `/out`. The package name is derived from the directory and normalized to `lowercase_snake`; `--name` overrides it. Existing files are not overwritten unless `--force` is given.
+
+## `lt verify`
+
+```sh
+lt verify --level contracts --seeds 200 src/money.lt
+lt verify --level model --json src/lock.lt
+lt verify --level smt --solver builtin src/refine.lt
+lt verify --emit-tests -t ts --out out/verify src/refine.lt
+```
+
+Runs the verification prototype (see `crates/lt-verify/README.md`) over files
+written in the verification subset. Default levels are `contracts` and `model`.
+`--strict` promotes `unknown`/`assumed` obligations to errors;
+`--allow-unproven` downgrades `failed` obligations to warnings; the two are
+mutually exclusive. `--level smt` requires `--solver builtin` in this build
+(external z3 wiring is not implemented yet). Exit codes: `0` no error-level
+obligation, `1` at least one error-level obligation, `2` usage/solver error.
+Receipts (`--json`) use the schema from
+`engineering/formal-verification-design.md` §6.
 
 ## `lt check`
 

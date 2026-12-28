@@ -718,6 +718,15 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
             }
 
             for (index, item) in module.ast.items.iter().enumerate() {
+                // Ghost declarations and specification metadata are erased
+                // before HIR lowering; this slice does not check them yet.
+                if matches!(
+                    item,
+                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_)
+                ) || matches!(item, ast::PackageItem::Fn(decl) if decl.ghost)
+                {
+                    continue;
+                }
                 let (name, span, description): (&str, Span, String) = match item {
                     ast::PackageItem::Struct(decl) => {
                         (&decl.name, decl.span, format!("struct `{}`", decl.name))
@@ -736,6 +745,9 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     }
                     ast::PackageItem::Test(decl) => {
                         (&decl.name, decl.span, format!("test `{}`", decl.name))
+                    }
+                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {
+                        continue;
                     }
                 };
                 if !reserve_primary_name(&mut taken, &mut local, source, span, name, description) {
@@ -855,6 +867,7 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             ast_index: index,
                         });
                     }
+                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
                 }
             }
         }
@@ -934,7 +947,9 @@ fn check_native_items(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagno
                 }
                 ast::PackageItem::Struct(_)
                 | ast::PackageItem::Enum(_)
-                | ast::PackageItem::Handle(_) => {}
+                | ast::PackageItem::Handle(_)
+                | ast::PackageItem::Refine(_)
+                | ast::PackageItem::VerifyModel(_) => {}
             }
         }
     }
@@ -3938,6 +3953,7 @@ impl<'a> Checker<'a> {
                     iter,
                     body,
                     span,
+                    ..
                 } => {
                     let iter_ty = self.check_expr(iter, None);
                     // `for` walks a List's elements, a Set's elements, a Map's keys,

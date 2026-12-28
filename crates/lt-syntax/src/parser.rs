@@ -44,6 +44,11 @@ fn is_package_kind_token(kind: &TokenKind) -> bool {
     matches!(kind, TokenKind::Package) || is_native_word(kind)
 }
 
+/// Ghost syntax keywords are contextual identifiers, never lexer keywords.
+fn is_contextual_word(kind: &TokenKind, word: &str) -> bool {
+    matches!(kind, TokenKind::Ident(name) if name == word)
+}
+
 /// Cap on parser recursion so deeply nested input reports a diagnostic instead
 /// of overflowing the stack.
 const MAX_PARSE_DEPTH: u32 = 64;
@@ -157,6 +162,9 @@ struct Parser<'a> {
     depth: u32,
     last_end: usize,
     last_end_line: u32,
+    /// Accept `(params) -> body` as a lambda inside `verify.model` fields
+    /// (the locked D9 example uses `->`), while ordinary LT keeps `=>`.
+    allow_arrow_lambda: bool,
 }
 
 impl<'a> Parser<'a> {
@@ -172,6 +180,7 @@ impl<'a> Parser<'a> {
             depth: 0,
             last_end: 0,
             last_end_line: 1,
+            allow_arrow_lambda: false,
         }
     }
 
@@ -476,15 +485,95 @@ impl<'a> Parser<'a> {
 
     /// `( … ) =>` starts a procedure literal in expression position.
     fn lambda_follows(&self) -> bool {
-        self.token_after_matching_paren()
-            .is_some_and(|token| same_kind(&token.kind, &TokenKind::FatArrow))
+        self.token_after_matching_paren().is_some_and(|token| {
+            same_kind(&token.kind, &TokenKind::FatArrow)
+                || (self.allow_arrow_lambda && same_kind(&token.kind, &TokenKind::Arrow))
+        })
     }
 
     /// `( … ) -> Ret {` or `( … ) {` is a named procedure declaration.
     fn procedure_decl_follows(&self) -> bool {
-        self.token_after_matching_paren().is_some_and(|token| {
+        self.procedure_decl_follows_at(self.pos)
+    }
+
+    fn procedure_decl_follows_at(&self, paren_index: usize) -> bool {
+        let Some(close) = self.matching_delimiters.get(paren_index).copied().flatten() else {
+            return false;
+        };
+        self.tokens.get(close + 1).is_some_and(|token| {
             same_kind(&token.kind, &TokenKind::Arrow) || same_kind(&token.kind, &TokenKind::LBrace)
         })
+    }
+
+    fn at_contextual(&self, word: &str) -> bool {
+        is_contextual_word(&self.peek().kind, word)
+    }
+
+    fn contextual_at(&self, n: usize, word: &str) -> bool {
+        is_contextual_word(&self.peek_at(n).kind, word)
+    }
+
+    /// `name :: refine Base where ...` — `refine` is contextual; a binding
+    /// whose value merely starts with an identifier named `refine` stays a
+    /// binding when the next token cannot begin a type.
+    fn refine_follows(&self) -> bool {
+        if !self.at_contextual("refine") {
+            return false;
+        }
+        let line = self.peek().line;
+        let next = self.peek_at(1);
+        if next.line != line || !is_soft_name_token(&next.kind) {
+            return false;
+        }
+        // Require `where` on the same declaration line before committing, so a
+        // package binding such as `Y :: refine(1)` stays a binding.
+        let mut n = 2usize;
+        while n <= 40 {
+            let tok = self.peek_at(n);
+            if tok.line != line || same_kind(&tok.kind, &TokenKind::Eof) {
+                return false;
+            }
+            if is_contextual_word(&tok.kind, "where") {
+                return true;
+            }
+            if same_kind(&tok.kind, &TokenKind::LBrace) {
+                return false;
+            }
+            n += 1;
+        }
+        false
+    }
+
+    /// `name :: verify.model { ... }` — all three words are contextual.
+    fn model_follows(&self) -> bool {
+        self.at_contextual("verify")
+            && same_kind(&self.peek_at(1).kind, &TokenKind::Dot)
+            && self.contextual_at(2, "model")
+            && same_kind(&self.peek_at(3).kind, &TokenKind::LBrace)
+    }
+
+    /// `name :: spec (params) -> Ret { ... }` — a ghost specification helper.
+    fn ghost_fn_follows(&self) -> bool {
+        self.at_contextual("spec")
+            && same_kind(&self.peek_at(1).kind, &TokenKind::LParen)
+            && self.procedure_decl_follows_at(self.pos + 1)
+    }
+
+    fn contextual_clause_keyword(&self) -> Option<String> {
+        let TokenKind::Ident(name) = &self.peek().kind else {
+            return None;
+        };
+        if matches!(
+            name.as_str(),
+            "requires" | "ensures" | "assume" | "decreases"
+        ) && !matches!(
+            self.peek_at(1).kind,
+            TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
+        ) {
+            Some(name.clone())
+        } else {
+            None
+        }
     }
 
     /// Name-first import: `[export] binding [{ items }] :: import …`.
@@ -892,6 +981,64 @@ impl<'a> Parser<'a> {
 
         self.expect_package_def_op();
 
+        if self.refine_follows() {
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            return self
+                .parse_refine(start, is_export, is_api, name)
+                .map(PackageItem::Refine);
+        }
+        if self.model_follows() {
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            return self
+                .parse_model(start, is_export, is_api, name)
+                .map(PackageItem::VerifyModel);
+        }
+        if self.ghost_fn_follows() {
+            if let Some(span) = boundary_span {
+                let (line, col) = self.position(span.start);
+                self.error(
+                    "`api(convert)`/`api(trap)` applies only to procedures",
+                    span,
+                    line,
+                    col,
+                );
+            }
+            if is_api {
+                let (line, col) = self.position(name_span.start);
+                self.error(
+                    "ghost specification helpers cannot be `api`".to_string(),
+                    name_span,
+                    line,
+                    col,
+                );
+            }
+            if !generics.is_empty() {
+                self.error_here("ghost specification helpers cannot take generic parameters");
+            }
+            self.bump(); // `spec`
+            return self
+                .parse_fn(
+                    start, is_export, is_api, boundary, name, generics, is_native, true,
+                )
+                .map(PackageItem::Fn);
+        }
+
         if self.at(&TokenKind::Package)
             || (is_native_word(&self.peek().kind)
                 && same_kind(&self.peek_at(1).kind, &TokenKind::LBrace))
@@ -993,7 +1140,7 @@ impl<'a> Parser<'a> {
             }
             return self
                 .parse_fn(
-                    start, is_export, is_api, boundary, name, generics, is_native,
+                    start, is_export, is_api, boundary, name, generics, is_native, false,
                 )
                 .map(PackageItem::Fn);
         }
@@ -1071,12 +1218,226 @@ impl<'a> Parser<'a> {
             }
         }
 
+        let invariant = self.parse_trailing_invariant()?;
+
         Some(StructDecl {
             is_export,
             is_api,
             name,
             generics,
             fields,
+            invariant,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    /// `invariant <expr>` directly after a struct/enum closing brace, on the
+    /// same or the next line. An item named `invariant` starts with `:`, `::`,
+    /// or `:=` and is therefore not mistaken for a clause.
+    fn parse_trailing_invariant(&mut self) -> Option<Option<Expr>> {
+        if !self.at_contextual("invariant")
+            || matches!(
+                self.peek_at(1).kind,
+                TokenKind::Colon | TokenKind::ColonColon | TokenKind::ColonEq | TokenKind::Lt
+            )
+            || self.peek().line > self.last_end_line + 1
+        {
+            return Some(None);
+        }
+        self.bump();
+        Some(Some(self.parse_expr()?))
+    }
+
+    fn parse_refine(
+        &mut self,
+        start: usize,
+        is_export: bool,
+        is_api: bool,
+        name: String,
+    ) -> Option<RefineDecl> {
+        self.bump(); // `refine`
+        let base = self.parse_type()?;
+        if !self.at_contextual("where") {
+            self.error_here("expected `where` after the base type in `refine`");
+            return None;
+        }
+        self.bump();
+        let predicate = self.parse_expr()?;
+        Some(RefineDecl {
+            is_export,
+            is_api,
+            name,
+            base,
+            predicate,
+            span: Span::new(start, self.last_end),
+        })
+    }
+
+    fn parse_model_expr(&mut self) -> Option<Expr> {
+        let previous = self.allow_arrow_lambda;
+        self.allow_arrow_lambda = true;
+        let result = self.parse_expr();
+        self.allow_arrow_lambda = previous;
+        result
+    }
+
+    fn parse_model(
+        &mut self,
+        start: usize,
+        is_export: bool,
+        is_api: bool,
+        name: String,
+    ) -> Option<ModelDecl> {
+        self.bump(); // `verify`
+        self.bump(); // `.`
+        self.bump(); // `model`
+        self.expect(TokenKind::LBrace, "to start the verify.model body")?;
+
+        let mut state: Option<Type> = None;
+        let mut action: Option<Type> = None;
+        let mut init: Option<Expr> = None;
+        let mut actions: Option<Expr> = None;
+        let mut step: Option<Expr> = None;
+        let mut check: Option<Expr> = None;
+        let mut limits: Option<Expr> = None;
+        let close_span;
+        loop {
+            if self.at(&TokenKind::RBrace) {
+                let close = self.bump();
+                close_span = Some(close.span);
+                break;
+            }
+            if self.at_eof() {
+                self.error_here("unexpected end of file, expected `}` to close verify.model");
+                return None;
+            }
+            let before = self.pos;
+            let (field, fspan) = self.expect_any_name("as a verify.model field")?;
+            self.expect(TokenKind::Colon, "after a verify.model field name")?;
+            let duplicate = match field.as_str() {
+                "state" => state.is_some(),
+                "action" => action.is_some(),
+                "init" => init.is_some(),
+                "actions" => actions.is_some(),
+                "step" => step.is_some(),
+                "check" => check.is_some(),
+                "limits" => limits.is_some(),
+                _ => false,
+            };
+            if duplicate {
+                let (line, col) = self.position(fspan.start);
+                self.error(
+                    format!("duplicate verify.model field `{field}`"),
+                    fspan,
+                    line,
+                    col,
+                );
+            }
+            match field.as_str() {
+                "state" => {
+                    let ty = self.parse_type()?;
+                    if !duplicate {
+                        state = Some(ty);
+                    }
+                }
+                "action" => {
+                    let ty = self.parse_type()?;
+                    if !duplicate {
+                        action = Some(ty);
+                    }
+                }
+                "init" => {
+                    let value = self.parse_model_expr()?;
+                    if !duplicate {
+                        init = Some(value);
+                    }
+                }
+                "actions" => {
+                    let value = self.parse_model_expr()?;
+                    if !duplicate {
+                        actions = Some(value);
+                    }
+                }
+                "step" => {
+                    let value = self.parse_model_expr()?;
+                    if !duplicate {
+                        step = Some(value);
+                    }
+                }
+                "check" => {
+                    let value = self.parse_model_expr()?;
+                    if !duplicate {
+                        check = Some(value);
+                    }
+                }
+                "limits" => {
+                    let value = self.parse_model_expr()?;
+                    if !duplicate {
+                        limits = Some(value);
+                    }
+                }
+                other => {
+                    let (line, col) = self.position(fspan.start);
+                    self.error(
+                        format!("unknown verify.model field `{other}`"),
+                        fspan,
+                        line,
+                        col,
+                    );
+                    let _ = self.parse_model_expr()?;
+                }
+            }
+            if self.pos == before {
+                self.bump();
+            }
+        }
+
+        let mut missing = Vec::new();
+        if state.is_none() {
+            missing.push("state");
+        }
+        if action.is_none() {
+            missing.push("action");
+        }
+        if init.is_none() {
+            missing.push("init");
+        }
+        if actions.is_none() {
+            missing.push("actions");
+        }
+        if step.is_none() {
+            missing.push("step");
+        }
+        if check.is_none() {
+            missing.push("check");
+        }
+        if !missing.is_empty() {
+            let span = close_span.unwrap_or_else(|| self.peek().span);
+            let (line, col) = self.position(span.start);
+            self.error(
+                format!(
+                    "verify.model is missing required field{}: {}",
+                    if missing.len() == 1 { "" } else { "s" },
+                    missing.join(", ")
+                ),
+                span,
+                line,
+                col,
+            );
+            return None;
+        }
+
+        Some(ModelDecl {
+            is_export,
+            is_api,
+            name,
+            state: state?,
+            action: action?,
+            init: init?,
+            actions: actions?,
+            step: step?,
+            check: check?,
+            limits,
             span: Span::new(start, self.last_end),
         })
     }
@@ -1111,6 +1472,7 @@ impl<'a> Parser<'a> {
         name: String,
         generics: Vec<String>,
         is_native: bool,
+        ghost: bool,
     ) -> Option<FnDecl> {
         self.expect(TokenKind::LParen, "to start parameters")?;
 
@@ -1126,6 +1488,39 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let mut clauses = Vec::new();
+        let mut decreases = None;
+        while let Some(word) = self.contextual_clause_keyword() {
+            let keyword = self.bump();
+            match word.as_str() {
+                "decreases" => {
+                    let expr = self.parse_expr()?;
+                    if decreases.is_some() {
+                        let (line, col) = self.position(keyword.span.start);
+                        self.error(
+                            "duplicate `decreases` clause".to_string(),
+                            keyword.span,
+                            line,
+                            col,
+                        );
+                    }
+                    decreases = Some(expr);
+                }
+                _ => {
+                    let kind = match word.as_str() {
+                        "requires" => ClauseKind::Requires,
+                        "ensures" => ClauseKind::Ensures,
+                        _ => ClauseKind::Assume,
+                    };
+                    let expr = self.parse_expr()?;
+                    clauses.push(Clause {
+                        kind,
+                        expr,
+                        span: Span::new(keyword.span.start, self.last_end),
+                    });
+                }
+            }
+        }
         let body = if self.at(&TokenKind::LBrace) {
             let body = self.parse_block()?;
             if is_native {
@@ -1153,6 +1548,9 @@ impl<'a> Parser<'a> {
             generics,
             params,
             ret,
+            ghost,
+            clauses,
+            decreases,
             body,
             span: Span::new(start, self.last_end),
         })
@@ -1245,12 +1643,15 @@ impl<'a> Parser<'a> {
             }
         }
 
+        let invariant = self.parse_trailing_invariant()?;
+
         Some(EnumDecl {
             is_export,
             is_api,
             name,
             generics,
             variants,
+            invariant,
             span: Span::new(start, self.last_end),
         })
     }
@@ -1654,10 +2055,13 @@ impl<'a> Parser<'a> {
         let (var, _) = self.expect_soft_name("after `for`")?;
         self.expect(TokenKind::In, "in a `for` loop")?;
         let iter = self.parse_expr()?;
+        let (invariant, decreases) = self.parse_loop_clauses()?;
         let body = self.parse_block()?;
         Some(Stmt::For {
             var,
             iter,
+            invariant,
+            decreases,
             body,
             span: Span::new(start, self.last_end),
         })
@@ -1675,12 +2079,55 @@ impl<'a> Parser<'a> {
     fn parse_while_inner(&mut self) -> Option<Stmt> {
         let start = self.bump().span.start;
         let cond = self.parse_expr()?;
+        let (invariant, decreases) = self.parse_loop_clauses()?;
         let body = self.parse_block()?;
         Some(Stmt::While {
             cond,
+            invariant,
+            decreases,
             body,
             span: Span::new(start, self.last_end),
         })
+    }
+
+    /// `invariant P` and optional `decreases M` before a loop body. Both words
+    /// are contextual; an expression stops before them because they are plain
+    /// identifiers on the same line.
+    fn parse_loop_clauses(&mut self) -> Option<(Option<Expr>, Option<Expr>)> {
+        let mut invariant = None;
+        let mut decreases = None;
+        loop {
+            if self.at_contextual("invariant") {
+                let keyword = self.bump();
+                let expr = self.parse_expr()?;
+                if invariant.is_some() {
+                    let (line, col) = self.position(keyword.span.start);
+                    self.error(
+                        "duplicate loop `invariant` clause".to_string(),
+                        keyword.span,
+                        line,
+                        col,
+                    );
+                }
+                invariant = Some(expr);
+            } else if self.at_contextual("decreases") {
+                let keyword = self.bump();
+                let expr = self.parse_expr()?;
+                if decreases.is_some() {
+                    let (line, col) = self.position(keyword.span.start);
+                    self.error(
+                        "duplicate loop `decreases` clause".to_string(),
+                        keyword.span,
+                        line,
+                        col,
+                    );
+                }
+                decreases = Some(expr);
+            } else {
+                break;
+            }
+        }
+        Some((invariant, decreases))
     }
 
     // ------------------------------------------------------- expressions
@@ -1716,7 +2163,9 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(TokenKind::RParen, "to close procedure parameters")?;
-        self.expect(TokenKind::FatArrow, "after procedure parameters")?;
+        if !(self.allow_arrow_lambda && self.eat(&TokenKind::Arrow).is_some()) {
+            self.expect(TokenKind::FatArrow, "after procedure parameters")?;
+        }
 
         let body = if self.at(&TokenKind::LBrace) {
             LambdaBody::Block(self.parse_block()?)
