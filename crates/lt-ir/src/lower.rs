@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use lt_hir::{
     builtin_enum, fixed_int_for, parse_decimal_literal, parse_decimal_literal_for,
     parse_signed_decimal_literal, types::substitute, BindingInfo, BoundaryMode, DecimalWidth,
-    EnumInfo, FixedInt, FnInfo, ModuleId, Program, StructInfo, TextType, Ty, TypeName, TypeTable,
+    EnumInfo, FixedInt, FnInfo, ModuleId, Program, RefineInfo, StructInfo, TextType, Ty, TypeName,
+    TypeTable,
 };
 use lt_syntax::ast::{self, LambdaBody, MatchBody, Pattern};
 use lt_syntax::span::line_col_at;
@@ -57,6 +58,7 @@ pub fn lower_with_boundary(
         let mut functions = Vec::new();
         let mut bindings = Vec::new();
         let mut tests = Vec::new();
+        let mut refines = Vec::new();
 
         for item in &module.ast.items {
             match item {
@@ -101,8 +103,14 @@ pub fn lower_with_boundary(
                         body,
                     });
                 }
-                // Ghost verification declarations are erased from codegen.
-                ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
+                // Refinements keep only the metadata needed for the generated
+                // runtime `check_<type>` constructor; models stay erased.
+                ast::PackageItem::Refine(decl) => {
+                    if let Some(info) = module.refines.iter().find(|r| r.name == decl.name) {
+                        refines.push(lowerer.lower_refine(decl, info));
+                    }
+                }
+                ast::PackageItem::VerifyModel(_) => {}
             }
         }
 
@@ -125,6 +133,7 @@ pub fn lower_with_boundary(
             functions,
             bindings,
             tests,
+            refines,
             capture_snapshots,
         });
     }
@@ -365,6 +374,25 @@ fn option_decimal_fixed_info(ty: &Ty) -> Option<(u8, DecimalWidth)> {
     }
 }
 
+fn predicate_construct_name(expr: &ast::Expr) -> &'static str {
+    match expr {
+        ast::Expr::Decimal { .. } => "decimal literal",
+        ast::Expr::NoneLit { .. } => "None",
+        ast::Expr::List { .. } => "list",
+        ast::Expr::Dict { .. } => "dict",
+        ast::Expr::Index { .. } => "index",
+        ast::Expr::Call { .. } => "call",
+        ast::Expr::Try { .. } => "?",
+        ast::Expr::Template { .. } => "template",
+        ast::Expr::TaggedTemplate { .. } => "tagged template",
+        ast::Expr::Jsx(_) => "JSX",
+        ast::Expr::Lambda { .. } => "lambda",
+        ast::Expr::If { .. } => "if",
+        ast::Expr::Match { .. } => "match",
+        _ => "expression",
+    }
+}
+
 fn lower_binop(op: AstBinOp) -> BinOp {
     match op {
         AstBinOp::Add => BinOp::Add,
@@ -384,6 +412,12 @@ fn lower_binop(op: AstBinOp) -> BinOp {
             BinOp::And
         }
     }
+}
+
+/// Names and types in scope for a ghost refinement/invariant predicate.
+struct PredicateContext<'a> {
+    self_ty: Ty,
+    fields: &'a [(String, Ty)],
 }
 
 struct Lowerer<'a> {
@@ -1665,6 +1699,29 @@ impl<'a> Lowerer<'a> {
     // ------------------------------------------------------------ top items
 
     fn lower_struct(&mut self, decl: &ast::StructDecl, info: &StructInfo) -> IrStruct {
+        let fields: Vec<(String, Ty)> = info
+            .fields
+            .iter()
+            .map(|field| (field.name.clone(), field.ty.clone()))
+            .collect();
+        let self_ty = Ty::Named(
+            TypeName {
+                module: self.module,
+                name: info.name.clone(),
+            },
+            decl.generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let ctx = PredicateContext {
+            self_ty,
+            fields: &fields,
+        };
+        let invariant = decl
+            .invariant
+            .as_ref()
+            .map(|expr| self.lower_predicate(expr, &ctx));
         IrStruct {
             name: decl.name.clone(),
             generics: decl.generics.clone(),
@@ -1678,6 +1735,211 @@ impl<'a> Lowerer<'a> {
                     ty: field.ty.clone(),
                 })
                 .collect(),
+            invariant,
+        }
+    }
+
+    fn lower_refine(&mut self, decl: &ast::RefineDecl, info: &RefineInfo) -> IrRefine {
+        let ctx = PredicateContext {
+            self_ty: info.base.clone(),
+            fields: &[],
+        };
+        let predicate = self.lower_predicate(&decl.predicate, &ctx);
+        IrRefine {
+            name: decl.name.clone(),
+            is_export: info.is_export,
+            is_api: info.is_api,
+            base: info.base.clone(),
+            predicate,
+        }
+    }
+
+    fn lower_predicate(&self, expr: &ast::Expr, ctx: &PredicateContext) -> IrPredicate {
+        match self.predicate_expr(expr, ctx) {
+            Ok(predicate) => predicate,
+            Err(reason) => IrPredicate::Unsupported { reason },
+        }
+    }
+
+    fn predicate_expr(
+        &self,
+        expr: &ast::Expr,
+        ctx: &PredicateContext,
+    ) -> Result<IrPredicate, String> {
+        match expr {
+            ast::Expr::Bool { value, .. } => Ok(IrPredicate::Bool(*value)),
+            ast::Expr::Int { raw, .. } => {
+                let ty = self.predicate_value_ty(expr, Ty::Fixed(FixedInt::I64));
+                Ok(IrPredicate::Int {
+                    raw: raw.replace('_', ""),
+                    ty,
+                })
+            }
+            ast::Expr::Str { value, .. } => {
+                let ty = self.predicate_value_ty(expr, Ty::Text(TextType::Utf8));
+                Ok(IrPredicate::Str {
+                    value: value.clone(),
+                    ty,
+                })
+            }
+            ast::Expr::Ident { name, .. } => {
+                let ty = if name == "self" {
+                    ctx.self_ty.clone()
+                } else if let Some((_, ty)) = ctx.fields.iter().find(|(field, _)| field == name) {
+                    ty.clone()
+                } else {
+                    return Err(format!("unsupported predicate variable `{name}`"));
+                };
+                Ok(IrPredicate::Var {
+                    name: name.clone(),
+                    ty,
+                })
+            }
+            ast::Expr::Field { base, name, .. } => {
+                let base_is_variable = matches!(
+                    base.as_ref(),
+                    ast::Expr::Ident { name: owner, .. }
+                        if owner == "self" || ctx.fields.iter().any(|(field, _)| field == owner)
+                );
+                if !base_is_variable {
+                    if let Some(variant) = self.predicate_variant(base, name) {
+                        return Ok(variant);
+                    }
+                }
+                let lowered = self.predicate_expr(base, ctx)?;
+                let fallback = match base.as_ref() {
+                    ast::Expr::Ident { name: owner, .. } if owner == "self" => ctx
+                        .fields
+                        .iter()
+                        .find(|(field, _)| field == name)
+                        .map(|(_, ty)| ty.clone())
+                        .unwrap_or(Ty::Error),
+                    _ => Ty::Error,
+                };
+                let ty = self.predicate_value_ty(expr, fallback);
+                Ok(IrPredicate::Field {
+                    base: Box::new(lowered),
+                    name: name.clone(),
+                    ty,
+                })
+            }
+            ast::Expr::Unary { op, value, .. } => {
+                let lowered = self.predicate_expr(value, ctx)?;
+                match op {
+                    AstUnOp::Not => Ok(IrPredicate::Unary {
+                        op: UnOp::Not,
+                        value: Box::new(lowered),
+                        ty: Ty::Bool,
+                    }),
+                    AstUnOp::Neg => {
+                        let fallback = lowered.ty().cloned().unwrap_or(Ty::Error);
+                        let ty = self.predicate_value_ty(expr, fallback);
+                        Ok(IrPredicate::Unary {
+                            op: UnOp::Neg,
+                            value: Box::new(lowered),
+                            ty,
+                        })
+                    }
+                    AstUnOp::BitNot => Err("unsupported unary operator `~`".to_string()),
+                }
+            }
+            ast::Expr::Binary { op, lhs, rhs, .. } => {
+                let bin = match op {
+                    AstBinOp::Add => BinOp::Add,
+                    AstBinOp::Sub => BinOp::Sub,
+                    AstBinOp::Mul => BinOp::Mul,
+                    AstBinOp::Eq => BinOp::Eq,
+                    AstBinOp::Ne => BinOp::Ne,
+                    AstBinOp::Lt => BinOp::Lt,
+                    AstBinOp::Le => BinOp::Le,
+                    AstBinOp::Gt => BinOp::Gt,
+                    AstBinOp::Ge => BinOp::Ge,
+                    AstBinOp::And => BinOp::And,
+                    AstBinOp::Or => BinOp::Or,
+                    AstBinOp::Div => return Err("unsupported operator `/`".to_string()),
+                    AstBinOp::Rem => return Err("unsupported operator `%`".to_string()),
+                    AstBinOp::BitAnd | AstBinOp::BitOr | AstBinOp::BitXor => {
+                        return Err("unsupported bitwise operator".to_string())
+                    }
+                    AstBinOp::Shl | AstBinOp::Shr => {
+                        return Err("unsupported shift operator".to_string())
+                    }
+                };
+                let left = self.predicate_expr(lhs, ctx)?;
+                let right = self.predicate_expr(rhs, ctx)?;
+                let ty = match bin {
+                    BinOp::And | BinOp::Or => Ty::Bool,
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        Ty::Bool
+                    }
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                        let fallback = left.ty().cloned().unwrap_or(Ty::Error);
+                        self.predicate_value_ty(expr, fallback)
+                    }
+                };
+                Ok(IrPredicate::Binary {
+                    op: bin,
+                    lhs: Box::new(left),
+                    rhs: Box::new(right),
+                    ty,
+                })
+            }
+            other => Err(format!(
+                "unsupported predicate construct `{}`",
+                predicate_construct_name(other)
+            )),
+        }
+    }
+
+    /// A bare enum variant such as `Color.Red` or `pkg.Color.Red` in a
+    /// predicate. Returns `None` when the expression is a field projection
+    /// instead.
+    fn predicate_variant(&self, base: &ast::Expr, variant: &str) -> Option<IrPredicate> {
+        let (decl, type_name) = match base {
+            ast::Expr::Ident { name: owner, .. } => self.enum_ref(owner)?,
+            ast::Expr::Field {
+                base: inner,
+                name: enum_name,
+                ..
+            } => {
+                let ast::Expr::Ident { name: owner, .. } = inner.as_ref() else {
+                    return None;
+                };
+                let module = self.package_ref(owner)?;
+                self.qualified_enum(module, enum_name)?
+            }
+            _ => return None,
+        };
+        if !decl
+            .variants
+            .iter()
+            .any(|candidate| candidate.name == variant)
+        {
+            return None;
+        }
+        Some(IrPredicate::Variant {
+            module: type_name.module,
+            enum_name: decl.name.clone(),
+            variant: variant.to_string(),
+            ty: Ty::Named(type_name, Vec::new()),
+        })
+    }
+
+    fn predicate_value_ty(&self, expr: &ast::Expr, fallback: Ty) -> Ty {
+        let span = expr.span();
+        let raw = self
+            .types
+            .get(self.module, (span.start, span.end))
+            .cloned()
+            .unwrap_or(Ty::Error);
+        let value = match raw {
+            Ty::Result(ok, _) => *ok,
+            other => other,
+        };
+        if value.is_error() {
+            fallback
+        } else {
+            value
         }
     }
 
@@ -1791,6 +2053,24 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_enum(&mut self, decl: &ast::EnumDecl, info: &EnumInfo) -> IrEnum {
+        let self_ty = Ty::Named(
+            TypeName {
+                module: self.module,
+                name: info.name.clone(),
+            },
+            decl.generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let ctx = PredicateContext {
+            self_ty,
+            fields: &[],
+        };
+        let invariant = decl
+            .invariant
+            .as_ref()
+            .map(|expr| self.lower_predicate(expr, &ctx));
         IrEnum {
             name: decl.name.clone(),
             generics: decl.generics.clone(),
@@ -1804,9 +2084,9 @@ impl<'a> Lowerer<'a> {
                     payload: variant.payload.clone(),
                 })
                 .collect(),
+            invariant,
         }
     }
-
     // -------------------------------------------------------------- blocks
 
     fn block(&mut self, block: &ast::Block) -> IrBlock {

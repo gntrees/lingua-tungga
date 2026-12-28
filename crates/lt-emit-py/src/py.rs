@@ -446,6 +446,22 @@ pub fn emit_module(program: &IrProgram, module: &IrModule) -> String {
         body.push_str(&emitter.fn_decl(function));
         body.push('\n');
     }
+    for refine in &module.refines {
+        body.push_str(&emitter.refine_check_decl(refine));
+        body.push('\n');
+    }
+    for strukt in &module.structs {
+        if strukt.invariant.is_some() {
+            body.push_str(&emitter.struct_invariant_check_decl(strukt));
+            body.push('\n');
+        }
+    }
+    for enumeration in &module.enums {
+        if enumeration.invariant.is_some() {
+            body.push_str(&emitter.enum_invariant_check_decl(enumeration));
+            body.push('\n');
+        }
+    }
     emitter.declared.clear();
     for binding in &module.bindings {
         body.push_str(&emitter.binding_decl(binding));
@@ -1425,6 +1441,34 @@ impl<'a> Emitter<'a> {
         for function in &module.functions {
             names.push(self.value_name(id, &function.name, function.is_export, function.is_api));
         }
+        for refine in &module.refines {
+            names.push(self.value_name(
+                id,
+                &runtime_check_name(&refine.name),
+                refine.is_export,
+                refine.is_api,
+            ));
+        }
+        for strukt in &module.structs {
+            if strukt.invariant.is_some() {
+                names.push(self.value_name(
+                    id,
+                    &runtime_check_name(&strukt.name),
+                    strukt.is_export,
+                    strukt.is_api,
+                ));
+            }
+        }
+        for enumeration in &module.enums {
+            if enumeration.invariant.is_some() {
+                names.push(self.value_name(
+                    id,
+                    &runtime_check_name(&enumeration.name),
+                    enumeration.is_export,
+                    enumeration.is_api,
+                ));
+            }
+        }
         for binding in &module.bindings {
             names.push(self.binding_name(id, &binding.name));
         }
@@ -2064,6 +2108,189 @@ impl<'a> Emitter<'a> {
                 stack.pop();
             }
         }
+    }
+
+    fn check_predicate_code(
+        &mut self,
+        predicate: &IrPredicate,
+        vars: &std::collections::HashMap<String, String>,
+    ) -> Result<String, String> {
+        match predicate {
+            IrPredicate::Bool(value) => Ok(if *value { "True" } else { "False" }.to_string()),
+            IrPredicate::Int { raw, .. } => Ok(raw.clone()),
+            IrPredicate::Str { value, .. } => Ok(quote(value)),
+            IrPredicate::Var { name, .. } => {
+                Ok(vars.get(name).cloned().unwrap_or_else(|| member(name)))
+            }
+            IrPredicate::Field { base, name, .. } => {
+                let base = self.check_predicate_code(base, vars)?;
+                Ok(format!("{base}.{}", field_member(name)))
+            }
+            IrPredicate::Variant {
+                module,
+                enum_name,
+                variant,
+                ..
+            } => Ok(self.variant_ref(*module, enum_name, variant)),
+            IrPredicate::Unary { op, value, .. } => {
+                let value = self.check_predicate_code(value, vars)?;
+                match op {
+                    UnOp::Not => Ok(format!("(not ({value}))")),
+                    UnOp::Neg => Ok(format!("(-({value}))")),
+                }
+            }
+            IrPredicate::Binary { op, lhs, rhs, ty } => {
+                let left = self.check_predicate_code(lhs, vars)?;
+                let right = self.check_predicate_code(rhs, vars)?;
+                let operand = lhs.ty().or_else(|| rhs.ty()).cloned();
+                Ok(self.binary(*op, &left, &right, ty, operand.as_ref()))
+            }
+            IrPredicate::Unsupported { reason } => Err(reason.clone()),
+        }
+    }
+
+    fn refine_check_decl(&mut self, refine: &IrRefine) -> String {
+        let name = self.value_name(
+            self.module.id,
+            &runtime_check_name(&refine.name),
+            refine.is_export,
+            refine.is_api,
+        );
+        let param_ty = self.type_ref(&refine.base);
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(refine.base.clone())));
+        let mut out = format!("def {name}(n: {param_ty}) -> {ret_ty}:\n");
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("self".to_string(), "n".to_string());
+        match self.check_predicate_code(&refine.predicate, &vars) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    if {cond}:\n        return _lt.Some(n)\n    return _lt.None_()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    # Unsupported refine predicate for `{}`: {}; refusing to construct.\n    return _lt.None_()\n",
+                    refine.name,
+                    reason.replace('\n', " ")
+                ));
+            }
+        }
+        out
+    }
+
+    fn struct_invariant_check_decl(&mut self, strukt: &IrStruct) -> String {
+        let name = self.value_name(
+            self.module.id,
+            &runtime_check_name(&strukt.name),
+            strukt.is_export,
+            strukt.is_api,
+        );
+        let named_ty = Ty::Named(
+            lt_hir::TypeName {
+                module: self.module.id,
+                name: strukt.name.clone(),
+            },
+            strukt
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let mut params = Vec::new();
+        let mut fields = Vec::new();
+        for field in &strukt.fields {
+            let ty = self.type_ref(&field.ty);
+            let local = field_member(&field.name);
+            params.push(format!("{local}: {ty}"));
+            fields.push((field.name.clone(), local));
+        }
+        let mut self_local = "self_value".to_string();
+        while fields.iter().any(|(_, local)| local == &self_local) {
+            self_local.push('_');
+        }
+        let class_ref = self.struct_ref(self.module.id, &strukt.name);
+        let constructed = format!(
+            "{class_ref}({})",
+            fields
+                .iter()
+                .map(|(_, local)| local.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let mut out = format!("def {name}({}) -> {ret_ty}:\n", params.join(", "));
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("self".to_string(), self_local.clone());
+        for (source, local) in &fields {
+            vars.insert(source.clone(), local.clone());
+        }
+        match self.check_predicate_code(
+            strukt
+                .invariant
+                .as_ref()
+                .expect("struct invariant checked by caller"),
+            &vars,
+        ) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    {self_local} = {constructed}\n    if {cond}:\n        return _lt.Some({self_local})\n    return _lt.None_()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    # Unsupported struct invariant for `{}`: {}; refusing to construct.\n    return _lt.None_()\n",
+                    strukt.name,
+                    reason.replace('\n', " ")
+                ));
+            }
+        }
+        out
+    }
+
+    fn enum_invariant_check_decl(&mut self, enumeration: &IrEnum) -> String {
+        let name = self.value_name(
+            self.module.id,
+            &runtime_check_name(&enumeration.name),
+            enumeration.is_export,
+            enumeration.is_api,
+        );
+        let named_ty = Ty::Named(
+            lt_hir::TypeName {
+                module: self.module.id,
+                name: enumeration.name.clone(),
+            },
+            enumeration
+                .generics
+                .iter()
+                .map(|generic| Ty::Generic(generic.clone()))
+                .collect(),
+        );
+        let param_ty = self.type_ref(&named_ty);
+        let ret_ty = self.type_ref(&Ty::Option(Box::new(named_ty)));
+        let mut out = format!("def {name}(value: {param_ty}) -> {ret_ty}:\n");
+        let mut vars = std::collections::HashMap::new();
+        vars.insert("self".to_string(), "value".to_string());
+        match self.check_predicate_code(
+            enumeration
+                .invariant
+                .as_ref()
+                .expect("enum invariant checked by caller"),
+            &vars,
+        ) {
+            Ok(cond) => {
+                out.push_str(&format!(
+                    "    if {cond}:\n        return _lt.Some(value)\n    return _lt.None_()\n"
+                ));
+            }
+            Err(reason) => {
+                out.push_str(&format!(
+                    "    # Unsupported enum invariant for `{}`: {}; refusing to construct.\n    return _lt.None_()\n",
+                    enumeration.name,
+                    reason.replace('\n', " ")
+                ));
+            }
+        }
+        out
     }
 
     fn fn_decl(&mut self, function: &IrFn) -> String {

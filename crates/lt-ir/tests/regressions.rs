@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
 use lt_hir::{check_entries, MapLoader, Ty};
-use lt_ir::{lower_program, prelude_is_referenced, IrBlock, IrExpr, IrProgram, IrStmt};
+use lt_ir::{
+    lower_program, prelude_is_referenced, runtime_check_name, IrBlock, IrExpr, IrPredicate,
+    IrProgram, IrStmt,
+};
 
 fn lower(source: &str) -> IrProgram {
     let mut loader = MapLoader::new();
@@ -157,4 +160,58 @@ p :: package {
         .find(|(name, _)| name == "show")
         .expect("show receiver call lowered");
     assert_eq!(show.1, vec![Ty::Fixed(lt_hir::FixedInt::I64)]);
+}
+
+#[test]
+fn lowers_refine_and_invariant_metadata_for_runtime_checks() {
+    let ir = lower(
+        r#"
+p :: package {
+  export Month :: refine U8 where self >= 1 && self <= 12
+  export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+  export api Range :: struct {
+    lo: I64
+    hi: I64
+  } invariant lo <= hi
+  export api Color :: enum {
+    Red
+    Green
+  } invariant self == Color.Red || self == Color.Green
+}
+"#,
+    );
+    let module = &ir.modules[0];
+    assert_eq!(module.refines.len(), 2);
+    assert_eq!(module.refines[0].name, "Month");
+    assert_eq!(module.refines[0].base, Ty::Fixed(lt_hir::FixedInt::U8));
+    assert!(matches!(
+        module.refines[0].predicate,
+        IrPredicate::Binary {
+            op: lt_ir::BinOp::And,
+            ..
+        }
+    ));
+    assert!(matches!(
+        module.refines[1].predicate,
+        IrPredicate::Unsupported { .. }
+    ));
+    let range = module.structs.iter().find(|s| s.name == "Range").unwrap();
+    assert!(matches!(
+        range.invariant,
+        Some(IrPredicate::Binary {
+            op: lt_ir::BinOp::Le,
+            ..
+        })
+    ));
+    let color = module.enums.iter().find(|e| e.name == "Color").unwrap();
+    assert!(matches!(
+        color.invariant,
+        Some(IrPredicate::Binary {
+            op: lt_ir::BinOp::Or,
+            ..
+        })
+    ));
+    assert_eq!(runtime_check_name("Month"), "check_month");
+    assert_eq!(runtime_check_name("Range"), "check_range");
+    assert_eq!(runtime_check_name("HTTPServer"), "check_h_t_t_p_server");
 }
