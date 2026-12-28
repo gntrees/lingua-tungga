@@ -1,0 +1,676 @@
+// Integration tests porting the 13 scenarios from spikes/verify/test/verify.test.ts.
+// Core tests are Rust-only; generated TS tests are exercised only if node exists.
+
+use lt_verify::json::Json;
+use lt_verify::obligation::{Ce, Obligation, Status};
+use lt_verify::parser::parse_program;
+use lt_verify::property::{tier1_options, verify_contracts, Tier1Options};
+use lt_verify::runtime::{canonical, int, new_ctx, none, some, Runtime, Val};
+use lt_verify::solver::Verifier;
+use lt_verify::verify::{run_verify, CliOptions, Levels, VerifyRun};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), name)
+}
+
+fn default_opts(file: &str) -> CliOptions {
+    let mut o = CliOptions::default();
+    o.files = vec![file.to_string()];
+    o
+}
+
+fn run_levels(file: &str, levels: Levels, seeds: Option<u64>, fuzz: bool) -> VerifyRun {
+    let mut o = default_opts(file);
+    o.levels = levels;
+    o.seeds = seeds;
+    o.fuzz = fuzz;
+    run_verify(&o).expect("run_verify failed")
+}
+
+fn contracts_only() -> Levels {
+    Levels {
+        contracts: true,
+        model: false,
+        smt: false,
+    }
+}
+fn model_only() -> Levels {
+    Levels {
+        contracts: false,
+        model: true,
+        smt: false,
+    }
+}
+fn smt_only() -> Levels {
+    Levels {
+        contracts: false,
+        model: false,
+        smt: true,
+    }
+}
+
+fn cli(args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+        .args(args)
+        .output()
+        .expect("spawn lt-verify")
+}
+
+fn by_id<'a>(obs: &'a [Obligation], id: &str) -> &'a Obligation {
+    obs.iter()
+        .find(|o| o.id == id)
+        .unwrap_or_else(|| panic!("missing obligation {}", id))
+}
+
+fn check_smt(src: &str) -> BTreeMap<String, Obligation> {
+    let pkg = parse_program(src).expect("parse");
+    let verifier = Verifier::new(&pkg, "inline.lt");
+    verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect()
+}
+
+fn json_field<'a>(j: &'a Json, key: &str) -> Option<&'a Json> {
+    match j {
+        Json::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
+        _ => None,
+    }
+}
+
+fn json_str(j: &Json) -> Option<&str> {
+    match j {
+        Json::Str(s) => Some(s),
+        _ => None,
+    }
+}
+
+fn json_num(j: &Json) -> Option<i64> {
+    match j {
+        Json::Num(n) => Some(*n),
+        _ => None,
+    }
+}
+
+fn cex_obj(o: &Obligation) -> &Json {
+    match &o.counterexample {
+        Ce::Value(j) => j,
+        _ => panic!("expected counterexample object for {}", o.id),
+    }
+}
+
+fn target0(o: &Obligation) -> &Json {
+    &o.targets.as_ref().expect("targets")[0]
+}
+
+fn temp_file(name: &str, content: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "lt-verify-test-{}-{}",
+        std::process::id(),
+        n
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let p = dir.join(name);
+    fs::write(&p, content).unwrap();
+    p
+}
+
+fn has_node() -> bool {
+    Command::new("node")
+        .arg("--version")
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+#[test]
+fn tier1_witnessed_pass_shrinking_failure_no_accepted_failure() {
+    let contracts = fixture("contracts.lt");
+    let run = run_levels(&contracts, contracts_only(), Some(200), false);
+    let by = |id: &str| by_id(&run.receipt.obligations, id);
+
+    for i in 0..3 {
+        let o = by(&format!("contracts.clamp#ensures[{}]", i));
+        assert_eq!(o.status, Status::Tested);
+        assert_eq!(
+            json_str(json_field(target0(o), "target").unwrap()),
+            Some("ts")
+        );
+    }
+    let witness = run
+        .receipt
+        .witness_input
+        .get("contracts.clamp")
+        .expect("witness for clamp");
+    assert!(witness.contains_key("hi"));
+
+    let broken = by("contracts.broken_clamp#ensures[0]");
+    assert_eq!(broken.status, Status::Failed);
+    assert!(matches!(broken.counterexample, Ce::Value(_)));
+    let shrunk = json_field(target0(broken), "shrunk_input").unwrap();
+    let lo: i64 = json_str(json_field(shrunk, "lo").unwrap())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(lo >= 1, "shrunk lo should be >= 1, got {}", lo);
+
+    let bad = by("contracts.bad_requires#ensures[0]");
+    assert_eq!(bad.status, Status::Failed);
+    assert_eq!(bad.reason.as_deref(), Some("no_accepted_samples"));
+    assert_eq!(
+        json_num(json_field(target0(bad), "accepted").unwrap()),
+        Some(0)
+    );
+
+    // Receipt shape basics.
+    assert_eq!(run.receipt.version, 1);
+    assert_eq!(run.receipt.sources.len(), 1);
+    assert_eq!(run.receipt.sources[0].sha256.len(), 64);
+    assert_eq!(run.receipt.sources[0].spec_sha256.len(), 64);
+    assert_eq!(run.receipt.targets, vec!["ts".to_string()]);
+
+    // CLI exit code for a failing contract.
+    let out = cli(&[
+        "--json",
+        "--level",
+        "contracts",
+        "--seeds",
+        "200",
+        &contracts,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn tier1_deterministic_seed_and_accepted_count_formula() {
+    let contracts = fixture("contracts.lt");
+    let a = cli(&[
+        "--json",
+        "--level",
+        "contracts",
+        "--seeds",
+        "50",
+        &contracts,
+    ]);
+    let b = cli(&[
+        "--json",
+        "--level",
+        "contracts",
+        "--seeds",
+        "50",
+        &contracts,
+    ]);
+    assert_eq!(a.status.code(), Some(1));
+    assert_eq!(a.stdout, b.stdout);
+    let opts = tier1_options(Some(50), false, "ts");
+    assert_eq!(opts.attempts, 50);
+    assert_eq!(opts.min_accepted, 5);
+    let fuzz = tier1_options(Some(50), true, "ts");
+    assert_eq!(fuzz.attempts, 100);
+    assert_eq!(fuzz.min_accepted, 10);
+
+    let ra = run_levels(&contracts, contracts_only(), Some(50), false);
+    let rb = run_levels(&contracts, contracts_only(), Some(50), false);
+    assert_eq!(
+        ra.receipt.to_json().to_string(),
+        rb.receipt.to_json().to_string()
+    );
+}
+
+#[test]
+fn tier2_model_checker_shortest_trace_model_only_and_real_calls() {
+    let models = fixture("models.lt");
+    let run = run_levels(&models, model_only(), None, false);
+    let by = |id: &str| by_id(&run.receipt.obligations, id);
+
+    let unsafe_ob = by("models.unsafe_airlock#model");
+    assert_eq!(unsafe_ob.status, Status::Failed);
+    let ce = cex_obj(unsafe_ob);
+    let trace = match json_field(ce, "trace").unwrap() {
+        Json::Arr(items) => items
+            .iter()
+            .map(|i| json_str(i).unwrap().to_string())
+            .collect::<Vec<_>>(),
+        _ => panic!("trace must be array"),
+    };
+    assert_eq!(trace, vec!["Action.Inner", "Action.Outer"]);
+    let state = json_field(ce, "state").unwrap();
+    assert_eq!(
+        json_str(json_field(state, "inner").unwrap()),
+        Some("Door.Open")
+    );
+    assert_eq!(
+        json_str(json_field(state, "outer").unwrap()),
+        Some("Door.Open")
+    );
+    assert_eq!(unsafe_ob.model_only, Some(false));
+    let called = unsafe_ob.called_procedures.as_ref().unwrap();
+    assert!(called.contains(&"models.step_inner".to_string()));
+    assert!(called.contains(&"models.step_outer".to_string()));
+
+    let safe = by("models.safe_airlock#model");
+    assert_eq!(safe.status, Status::Proven);
+    assert_eq!(safe.model_only, Some(false));
+
+    let pure = by("models.pure_model#model");
+    assert_eq!(pure.status, Status::Proven);
+    assert_eq!(pure.model_only, Some(true));
+    assert_eq!(pure.called_procedures.as_ref().unwrap().len(), 0);
+
+    let out = cli(&["--json", "--level", "model", &models]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn tier3_smt_proves_contracts_reports_counterexample_and_loop_invariants() {
+    let contracts = fixture("contracts.lt");
+    let run = run_levels(&contracts, smt_only(), None, false);
+    assert_eq!(run.receipt.solver.as_ref().unwrap().name, "builtin-linear");
+    let by = |id: &str| by_id(&run.receipt.obligations, id);
+
+    for i in 0..3 {
+        assert_eq!(
+            by(&format!("contracts.clamp#ensures[{}]", i)).status,
+            Status::Proven
+        );
+    }
+    let broken = by("contracts.broken_clamp#ensures[0]");
+    assert_eq!(broken.status, Status::Failed);
+    let ce = cex_obj(broken);
+    let lo: i64 = json_str(json_field(ce, "lo").unwrap())
+        .unwrap()
+        .parse()
+        .unwrap();
+    let x: i64 = json_str(json_field(ce, "x").unwrap())
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(lo > x, "expected lo > x, got lo={} x={}", lo, x);
+
+    let bad_req = by("contracts.bad_requires#requires[0]");
+    assert_eq!(bad_req.status, Status::Failed);
+    assert_eq!(bad_req.reason.as_deref(), Some("unsatisfiable_requires"));
+
+    let loop_ids: Vec<&str> = run
+        .receipt
+        .obligations
+        .iter()
+        .map(|o| o.id.as_str())
+        .filter(|id| id.contains("#loop["))
+        .collect();
+    assert_eq!(loop_ids.len(), 3);
+    assert!(loop_ids.iter().any(|id| id.ends_with(".entry")));
+    assert!(loop_ids.iter().any(|id| id.ends_with(".preserve")));
+    assert!(loop_ids.iter().any(|id| id.ends_with(".exit")));
+    for id in loop_ids {
+        assert_eq!(by(id).status, Status::Proven);
+    }
+    assert_eq!(
+        by("contracts.count_down#ensures[0]").status,
+        Status::Proven
+    );
+
+    let out = cli(&[
+        "--json",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &contracts,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn tier3_unknown_recursion_loop_and_solver_requirement() {
+    let unknowns = fixture("unknowns.lt");
+    let run = run_levels(&unknowns, smt_only(), None, false);
+    let rec = by_id(&run.receipt.obligations, "unknowns.rec_sum#ensures[0]");
+    assert_eq!(rec.status, Status::Unknown);
+    assert_eq!(rec.reason.as_deref(), Some("unknown: recursion"));
+    let no_inv = by_id(
+        &run.receipt.obligations,
+        "unknowns.no_invariant#ensures[0]",
+    );
+    assert_eq!(no_inv.status, Status::Unknown);
+    assert_eq!(no_inv.reason.as_deref(), Some("unknown: loop"));
+
+    let contracts = fixture("contracts.lt");
+    let no_solver = cli(&["--level", "smt", &contracts]);
+    assert_eq!(no_solver.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&no_solver.stderr).contains("solver"));
+}
+
+#[test]
+fn tier4_refinement_return_proof_counterexample_api_param_rejection_and_runtime_check() {
+    let refine = fixture("refine.lt");
+    let run = run_levels(&refine, smt_only(), None, false);
+    let by = |id: &str| by_id(&run.receipt.obligations, id);
+    assert_eq!(
+        by("refine_demo.mk_month#refine[ret]").status,
+        Status::Proven
+    );
+    let bad = by("refine_demo.bad_month#refine[ret]");
+    assert_eq!(bad.status, Status::Failed);
+    assert!(json_field(cex_obj(bad), "n").is_some());
+    let param = by("refine_demo.consume_month#param[m]");
+    assert_eq!(param.status, Status::Failed);
+    assert_eq!(param.reason.as_deref(), Some("refined_param_rejected"));
+
+    // Generated runtime check_<type> constructor.
+    let src = r#"
+    pkg_demo :: package {
+      export Month :: refine U8 where self >= 1 && self <= 12
+      export api check_ok :: (n: I64) -> Option<Month> { check_month(n) }
+    }"#;
+    let pkg = parse_program(src).unwrap();
+    let mut rt = Runtime::new(&pkg);
+    let fn_decl = &pkg.functions[0];
+    assert_eq!(fn_decl.name, "check_ok");
+    let mut ctx = new_ctx(200000);
+    let yes = rt
+        .call_fn("check_ok", vec![int(5)], &mut ctx)
+        .unwrap();
+    let no = rt
+        .call_fn("check_ok", vec![int(0)], &mut ctx)
+        .unwrap();
+    assert_eq!(canonical(&yes), canonical(&some(int(5))));
+    assert_eq!(canonical(&no), canonical(&none()));
+
+    // CLI exit 1 due to failed public refine obligations.
+    let out = cli(&[
+        "--json",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &refine,
+    ]);
+    assert_eq!(out.status.code(), Some(1));
+}
+
+#[test]
+fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
+    let contracts = fixture("contracts.lt");
+    let unknowns = fixture("unknowns.lt");
+    let refine = fixture("refine.lt");
+
+    let both = cli(&["--strict", "--allow-unproven", &contracts]);
+    assert_eq!(both.status.code(), Some(2));
+
+    let strict = cli(&[
+        "--strict",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &unknowns,
+    ]);
+    assert_eq!(strict.status.code(), Some(1));
+
+    let allow = cli(&[
+        "--allow-unproven",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &contracts,
+    ]);
+    assert_eq!(allow.status.code(), Some(0));
+
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "lt-verify-emit-{}-{}",
+        std::process::id(),
+        n
+    ));
+    let dir_str = dir.to_string_lossy().to_string();
+    let emit = cli(&["--emit-tests", "-t", "ts", "--out", &dir_str, &refine]);
+    assert_eq!(emit.status.code(), Some(0));
+    let generated = dir.join("verify_refine_lt.test.ts");
+    assert!(generated.exists());
+    let content = fs::read_to_string(&generated).unwrap();
+    assert!(content.contains("spawnSync"));
+    assert!(content.contains("--level"));
+    if has_node() {
+        let run = Command::new("node")
+            .arg("--test")
+            .arg(&generated)
+            .env_remove("NODE_TEST_CONTEXT")
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "generated refine test failed: {}{}",
+            String::from_utf8_lossy(&run.stderr),
+            String::from_utf8_lossy(&run.stdout)
+        );
+    }
+
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir2 = std::env::temp_dir().join(format!(
+        "lt-verify-emit-{}-{}",
+        std::process::id(),
+        n
+    ));
+    let dir2_str = dir2.to_string_lossy().to_string();
+    let emit2 = cli(&[
+        "--emit-tests",
+        "-t",
+        "ts",
+        "--out",
+        &dir2_str,
+        &contracts,
+    ]);
+    assert_eq!(emit2.status.code(), Some(0));
+    let generated2 = dir2.join("verify_contracts_lt.test.ts");
+    assert!(generated2.exists());
+    if has_node() {
+        let run2 = Command::new("node")
+            .arg("--test")
+            .arg(&generated2)
+            .env_remove("NODE_TEST_CONTEXT")
+            .output()
+            .unwrap();
+        assert!(
+            !run2.status.success(),
+            "generated contracts test should fail on broken_clamp"
+        );
+    }
+}
+
+#[test]
+fn tier3_truncating_division_not_linearized_unsoundly() {
+    let by = check_smt(
+        r#"
+    div_demo :: package {
+      export api div2 :: (x: I64) -> I64
+        ensures out == x
+      { (x / 2) * 2 }
+      export api half7 :: () -> I64
+        ensures out == 3
+      { 7 / 2 }
+      export api modconst :: () -> I64
+        ensures out == -1
+      { -7 % 2 }
+    }"#,
+    );
+    let div2 = by.get("div_demo.div2#ensures[0]").unwrap();
+    assert_eq!(div2.status, Status::Unknown);
+    assert_eq!(div2.reason.as_deref(), Some("unknown: division"));
+    assert_eq!(by.get("div_demo.half7#ensures[0]").unwrap().status, Status::Proven);
+    assert_eq!(by.get("div_demo.modconst#ensures[0]").unwrap().status, Status::Proven);
+}
+
+#[test]
+fn tier4_empty_refined_return_body_is_not_proven() {
+    let by = check_smt(
+        r#"
+    empty_demo :: package {
+      M :: refine U8 where self >= 1 && self <= 12
+      export api bad_empty :: (n: I64) -> M {}
+    }"#,
+    );
+    let ob = by.get("empty_demo.bad_empty#refine[ret]").unwrap();
+    assert_eq!(ob.status, Status::Unknown);
+    assert_eq!(ob.reason.as_deref(), Some("no_return_path"));
+}
+
+#[test]
+fn assume_clauses_and_vacuity_flags() {
+    let src = r#"
+    misc_demo :: package {
+      assumed_fn :: (x: I64) -> I64
+        assume x > 0
+        ensures out > 0
+      { x }
+      vac :: (x: I64) -> I64
+        ensures true
+      { x }
+      non_vac :: (x: I64) -> I64
+        ensures out == x
+      { x }
+    }"#;
+    let pkg = parse_program(src).unwrap();
+    let verifier = Verifier::new(&pkg, "inline.lt");
+    let smt: BTreeMap<String, Obligation> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    let assumed = smt.get("misc_demo.assumed_fn#ensures[0]").unwrap();
+    assert_eq!(assumed.status, Status::Assumed);
+    assert!(!assumed.assumptions.is_empty());
+    let vac = smt.get("misc_demo.vac#ensures[0]").unwrap();
+    assert!(vac.trivially_satisfied);
+    let non_vac = smt.get("misc_demo.non_vac#ensures[0]").unwrap();
+    assert!(!non_vac.trivially_satisfied);
+
+    let mut rt = Runtime::new(&pkg);
+    let t1opts: Tier1Options = tier1_options(Some(100), false, "ts");
+    let t1 = verify_contracts(&pkg, &mut rt, "inline.lt", &t1opts);
+    let t1_assumed = t1
+        .obligations
+        .iter()
+        .find(|o| o.id == "misc_demo.assumed_fn#ensures[0]")
+        .unwrap();
+    assert_eq!(t1_assumed.status, Status::Assumed);
+    assert!(!t1_assumed.assumptions.is_empty());
+    let t1_vac = t1
+        .obligations
+        .iter()
+        .find(|o| o.id == "misc_demo.vac#ensures[0]")
+        .unwrap();
+    assert!(t1_vac.trivially_satisfied);
+}
+
+#[test]
+fn enum_invariant_parses_rejects_api_param_and_runtime_check_validates() {
+    let src = r#"
+    enum_demo :: package {
+      export api Color :: enum { Red, Blue } invariant self == Color.Red
+      export api use_color :: (c: Color) -> I64
+        ensures out == 0
+      { 0 }
+      export api check_ok :: (c: Color) -> Option<Color> { check_color(c) }
+    }"#;
+    let pkg = parse_program(src).unwrap();
+    let en = pkg.enums.iter().find(|e| e.name == "Color").unwrap();
+    assert!(en.invariant.is_some());
+    let verifier = Verifier::new(&pkg, "inline.lt");
+    let by: BTreeMap<String, Obligation> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    let param = by.get("enum_demo.use_color#param[c]").unwrap();
+    assert_eq!(param.status, Status::Failed);
+    assert_eq!(param.reason.as_deref(), Some("refined_param_rejected"));
+
+    let mut rt = Runtime::new(&pkg);
+    let red = Val::Variant {
+        ty: "Color".to_string(),
+        variant: "Red".to_string(),
+        payload: vec![],
+    };
+    let blue = Val::Variant {
+        ty: "Color".to_string(),
+        variant: "Blue".to_string(),
+        payload: vec![],
+    };
+    let mut ctx = new_ctx(200000);
+    let yes = rt.call_fn("check_ok", vec![red.clone()], &mut ctx).unwrap();
+    let no = rt.call_fn("check_ok", vec![blue.clone()], &mut ctx).unwrap();
+    assert_eq!(canonical(&yes), canonical(&some(red)));
+    assert_eq!(canonical(&no), canonical(&none()));
+}
+
+#[test]
+fn tier4_refined_parameter_predicate_assumed_in_private_proofs() {
+    let file = temp_file(
+        "refine_test.lt",
+        r#"p :: package {
+      M :: refine U8 where self >= 1 && self <= 12
+      helper :: (m: M) -> I64
+        ensures out >= 1
+      { m }
+    }"#,
+    );
+    let path = file.to_string_lossy().to_string();
+    let run = run_levels(&path, smt_only(), None, false);
+    let ob = by_id(&run.receipt.obligations, "p.helper#ensures[0]");
+    assert_eq!(ob.status, Status::Proven);
+    let out = cli(&[
+        "--json",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &path,
+    ]);
+    assert_eq!(out.status.code(), Some(0));
+}
+
+#[test]
+fn nonlinear_refinement_or_assume_preconditions_become_unknown_not_crash() {
+    let file = temp_file(
+        "pre.lt",
+        r#"pre_demo :: package {
+      M :: refine U8 where self * self >= 1
+      export api f :: (m: M) -> I64
+        ensures out == m
+      { m }
+      export api g :: (x: I64) -> I64
+        assume x * x >= 0
+        ensures out == x
+      { x }
+    }"#,
+    );
+    let path = file.to_string_lossy().to_string();
+    let run = run_levels(&path, smt_only(), None, false);
+    let f = by_id(&run.receipt.obligations, "pre_demo.f#ensures[0]");
+    assert_eq!(f.status, Status::Unknown);
+    assert_eq!(f.reason.as_deref(), Some("unknown: nonlinear"));
+    let g = by_id(&run.receipt.obligations, "pre_demo.g#ensures[0]");
+    assert_eq!(g.status, Status::Unknown);
+    assert_eq!(g.reason.as_deref(), Some("unknown: nonlinear"));
+
+    let out = cli(&[
+        "--json",
+        "--level",
+        "smt",
+        "--solver",
+        "builtin",
+        &path,
+    ]);
+    assert_ne!(out.status.code(), Some(2));
+}
