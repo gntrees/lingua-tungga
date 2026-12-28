@@ -1,0 +1,24 @@
+refine_demo :: package {
+  export Month :: refine U8 where self >= 1 && self <= 12
+
+  export api mk_month :: (n: I64) -> Month
+    requires n >= 1 && n <= 12
+  {
+    n
+  }
+
+  export api bad_month :: (n: I64) -> Month
+  {
+    n
+  }
+
+  export api consume_month :: (m: Month) -> I64
+    ensures out == m
+  {
+    m
+  }
+
+  export check_ok :: (n: I64) -> Option<Month> {
+    check_month(n)
+  }
+}
