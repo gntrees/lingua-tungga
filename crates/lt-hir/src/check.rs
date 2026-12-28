@@ -138,17 +138,6 @@ fn gdiag(
 fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
     for module in &program.modules {
         let source = &module.source;
-        let mut refine_names: HashSet<String> = HashSet::new();
-        for r in &module.refines {
-            refine_names.insert(r.name.clone());
-        }
-        for import in &module.imports {
-            if let Some(m) = program.modules.get(import.module) {
-                for r in &m.refines {
-                    refine_names.insert(r.name.clone());
-                }
-            }
-        }
         // S6: assume only on private contracts and ghost spec helpers.
         for fn_info in &module.functions {
             if fn_info.is_api || fn_info.is_export {
@@ -197,13 +186,7 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             }
             if let Some(ast::PackageItem::Fn(decl)) = module.ast.items.get(fn_info.ast_index) {
                 for param in &decl.params {
-                    if type_mentions_refined(
-                        program,
-                        module,
-                        &param.ty,
-                        &refine_names,
-                        &mut HashSet::new(),
-                    ) {
+                    if type_mentions_refined(program, module.id, &param.ty, &mut HashSet::new()) {
                         gdiag(diagnostics, module.id, source,
                             param.span,
                             "refined or invariant-bearing types are not allowed in `api` parameter position"
@@ -217,13 +200,8 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             match item {
                 ast::PackageItem::Struct(decl) if decl.is_api => {
                     for field in &decl.fields {
-                        if type_mentions_refined(
-                            program,
-                            module,
-                            &field.ty,
-                            &refine_names,
-                            &mut HashSet::new(),
-                        ) {
+                        if type_mentions_refined(program, module.id, &field.ty, &mut HashSet::new())
+                        {
                             gdiag(diagnostics, module.id, source,
                                 field.span,
                                 "refined or invariant-bearing types are not allowed in `api` struct fields"
@@ -235,13 +213,7 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                 ast::PackageItem::Enum(decl) if decl.is_api => {
                     for variant in &decl.variants {
                         for ty in &variant.payload {
-                            if type_mentions_refined(
-                                program,
-                                module,
-                                ty,
-                                &refine_names,
-                                &mut HashSet::new(),
-                            ) {
+                            if type_mentions_refined(program, module.id, ty, &mut HashSet::new()) {
                                 gdiag(diagnostics, module.id, source,
                                     variant.span,
                                     "refined or invariant-bearing types are not allowed in `api` enum payloads"
@@ -273,57 +245,117 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
 
 fn type_mentions_refined(
     program: &Program,
-    module: &crate::program::Module,
+    module_id: ModuleId,
     ty: &ast::Type,
-    refine_names: &HashSet<String>,
-    seen: &mut HashSet<String>,
+    seen: &mut HashSet<(ModuleId, String)>,
 ) -> bool {
-    if let Some(last) = ty.path.last() {
-        if refine_names.contains(last) {
-            return true;
-        }
-        let key = format!("{}::{}", module.id, last);
-        if seen.insert(key) {
-            let mut modules: Vec<&crate::program::Module> = vec![module];
-            for import in &module.imports {
-                if let Some(m) = program.modules.get(import.module) {
-                    modules.push(m);
-                }
-            }
-            for m in modules {
-                for item in &m.ast.items {
-                    match item {
-                        ast::PackageItem::Struct(decl) if &decl.name == last => {
-                            if decl.invariant.is_some() {
-                                return true;
-                            }
-                            if decl.fields.iter().any(|f| {
-                                type_mentions_refined(program, m, &f.ty, refine_names, seen)
-                            }) {
-                                return true;
-                            }
+    if ty
+        .args
+        .iter()
+        .any(|a| type_mentions_refined(program, module_id, a, seen))
+    {
+        return true;
+    }
+    let Some(last) = ty.path.last() else {
+        return false;
+    };
+    let resolved: Option<(ModuleId, String)> =
+        if ty.path.len() >= 2 {
+            let qualifier = &ty.path[ty.path.len() - 2];
+            let module = &program.modules[module_id];
+            module
+                .imports
+                .iter()
+                .find(|imp| &imp.binding == qualifier)
+                .map(|imp| (imp.module, last.clone()))
+        } else {
+            let module = &program.modules[module_id];
+            if module.refines.iter().any(|r| &r.name == last)
+                || module.ast.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        ast::PackageItem::Struct(d) if &d.name == last
+                    ) || matches!(item, ast::PackageItem::Enum(d) if &d.name == last)
+                })
+            {
+                Some((module_id, last.clone()))
+            } else {
+                let mut found = None;
+                for imp in &module.imports {
+                    for item in &imp.items {
+                        if &item.binding == last || &item.name == last {
+                            found = Some((imp.module, item.name.clone()));
+                            break;
                         }
-                        ast::PackageItem::Enum(decl) if &decl.name == last => {
-                            if decl.invariant.is_some() {
-                                return true;
-                            }
-                            if decl.variants.iter().any(|v| {
-                                v.payload.iter().any(|t| {
-                                    type_mentions_refined(program, m, t, refine_names, seen)
-                                })
-                            }) {
-                                return true;
-                            }
-                        }
-                        _ => {}
+                    }
+                    if found.is_some() {
+                        break;
                     }
                 }
+                if found.is_none() {
+                    // Re-exported declarations: follow exported imports in the
+                    // same module by declared name.
+                    for imp in &module.imports {
+                        if !imp.is_export {
+                            continue;
+                        }
+                        if let Some(target) = program.modules.get(imp.module) {
+                            if target.refines.iter().any(|r| &r.name == last)
+                            || target.ast.items.iter().any(|item| matches!(
+                                item,
+                                ast::PackageItem::Struct(d) if &d.name == last
+                            ) || matches!(item, ast::PackageItem::Enum(d) if &d.name == last))
+                        {
+                            found = Some((imp.module, last.clone()));
+                            break;
+                        }
+                        }
+                    }
+                }
+                found
             }
+        };
+    let Some((target_module, target_name)) = resolved else {
+        return false;
+    };
+    if !seen.insert((target_module, target_name.clone())) {
+        return false;
+    }
+    let Some(m) = program.modules.get(target_module) else {
+        return false;
+    };
+    if m.refines.iter().any(|r| r.name == target_name) {
+        return true;
+    }
+    for item in &m.ast.items {
+        match item {
+            ast::PackageItem::Struct(d) if d.name == target_name => {
+                if d.invariant.is_some() {
+                    return true;
+                }
+                if d.fields
+                    .iter()
+                    .any(|f| type_mentions_refined(program, target_module, &f.ty, seen))
+                {
+                    return true;
+                }
+            }
+            ast::PackageItem::Enum(d) if d.name == target_name => {
+                if d.invariant.is_some() {
+                    return true;
+                }
+                if d.variants.iter().any(|v| {
+                    v.payload
+                        .iter()
+                        .any(|t| type_mentions_refined(program, target_module, t, seen))
+                }) {
+                    return true;
+                }
+            }
+            _ => {}
         }
     }
-    ty.args
-        .iter()
-        .any(|a| type_mentions_refined(program, module, a, refine_names, seen))
+    false
 }
 
 fn valid_limits_expr(expr: &ast::Expr) -> bool {
