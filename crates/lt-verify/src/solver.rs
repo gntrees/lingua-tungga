@@ -5,6 +5,7 @@
 // search.
 
 use crate::ast::*;
+use crate::external::{encode_formula, encode_vc, solve_external, ExternalOutcome, SolverBackend};
 use crate::obligation::{cex_from_map, Assumption, Ce, Obligation, Status};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1025,6 +1026,27 @@ pub enum VcResult {
 }
 
 pub fn check_vc(conds: &[F], post: F) -> VcResult {
+    check_vc_with(&SolverBackend::Builtin, conds, post)
+}
+
+pub fn check_vc_with(backend: &SolverBackend, conds: &[F], post: F) -> VcResult {
+    match backend {
+        SolverBackend::Builtin => check_vc_builtin(conds, post),
+        SolverBackend::External { path, .. } => {
+            let encoding = match encode_vc(conds, &post) {
+                Ok(e) => e,
+                Err(e) => return VcResult::Unknown(format!("solver-encoding: {}", e)),
+            };
+            match solve_external(path, &encoding) {
+                ExternalOutcome::Unsat => VcResult::Valid,
+                ExternalOutcome::Sat(model) => VcResult::Invalid(model),
+                ExternalOutcome::Unknown(reason) => VcResult::Unknown(reason),
+            }
+        }
+    }
+}
+
+fn check_vc_builtin(conds: &[F], post: F) -> VcResult {
     let result: Result<VcResult, SolveError> = (|| {
         let mut all = conds.to_vec();
         all.push(f_not(post));
@@ -1080,8 +1102,39 @@ pub enum SatResult {
     Unknown,
 }
 
+pub enum SatCheck {
+    Sat(BTreeMap<String, String>),
+    Unsat,
+    Unknown(String),
+}
+
 pub fn check_sat(formula: &F) -> SatResult {
-    let result: Result<SatResult, SolveError> = (|| {
+    match check_sat_with(&SolverBackend::Builtin, formula) {
+        SatCheck::Sat(m) => SatResult::Sat(m),
+        SatCheck::Unsat => SatResult::Unsat,
+        SatCheck::Unknown(_) => SatResult::Unknown,
+    }
+}
+
+pub fn check_sat_with(backend: &SolverBackend, formula: &F) -> SatCheck {
+    match backend {
+        SolverBackend::Builtin => check_sat_builtin(formula),
+        SolverBackend::External { path, .. } => {
+            let encoding = match encode_formula(formula) {
+                Ok(e) => e,
+                Err(e) => return SatCheck::Unknown(format!("solver-encoding: {}", e)),
+            };
+            match solve_external(path, &encoding) {
+                ExternalOutcome::Unsat => SatCheck::Unsat,
+                ExternalOutcome::Sat(model) => SatCheck::Sat(model),
+                ExternalOutcome::Unknown(reason) => SatCheck::Unknown(reason),
+            }
+        }
+    }
+}
+
+fn check_sat_builtin(formula: &F) -> SatCheck {
+    let result: Result<SatCheck, SolveError> = (|| {
         let nf = nnf(formula, false)?;
         let terms = dnf(&nf)?;
         let mut unknown = false;
@@ -1114,19 +1167,20 @@ pub fn check_sat(formula: &F) -> SatResult {
                 for (k, v) in asn {
                     model.insert(k, v.to_string());
                 }
-                return Ok(SatResult::Sat(model));
+                return Ok(SatCheck::Sat(model));
             }
             unknown = true;
         }
         if unknown {
-            Ok(SatResult::Unknown)
+            Ok(SatCheck::Unknown("solver-incomplete".to_string()))
         } else {
-            Ok(SatResult::Unsat)
+            Ok(SatCheck::Unsat)
         }
     })();
     match result {
         Ok(v) => v,
-        Err(_) => SatResult::Unknown,
+        Err(SolveError::TooComplex) => SatCheck::Unknown("solver-complexity".to_string()),
+        Err(SolveError::Unknown(r)) => SatCheck::Unknown(r),
     }
 }
 
@@ -1186,6 +1240,7 @@ pub fn contains_refined_or_invariant(
 pub struct Verifier<'a> {
     pub pkg: &'a Package,
     pub file: String,
+    pub backend: SolverBackend,
 }
 
 impl<'a> Verifier<'a> {
@@ -1193,6 +1248,15 @@ impl<'a> Verifier<'a> {
         Verifier {
             pkg,
             file: file.to_string(),
+            backend: SolverBackend::Builtin,
+        }
+    }
+
+    pub fn with_backend(pkg: &'a Package, file: &str, backend: SolverBackend) -> Self {
+        Verifier {
+            pkg,
+            file: file.to_string(),
+            backend,
         }
     }
 
@@ -1315,19 +1379,15 @@ impl<'a> Verifier<'a> {
                 for r in &requires {
                     all_pre.push(expr_bool_to_f(&r.e, &param_env, &mut ctx0)?);
                 }
-                let sat = check_sat(&f_and(all_pre));
+                let sat = check_sat_with(&self.backend, &f_and(all_pre));
                 Ok(match sat {
-                    SatResult::Unsat => (
+                    SatCheck::Unsat => (
                         Status::Failed,
                         Some("unsatisfiable_requires".to_string()),
                         Ce::Null,
                     ),
-                    SatResult::Unknown => (
-                        Status::Unknown,
-                        Some("solver-incomplete".to_string()),
-                        Ce::Absent,
-                    ),
-                    SatResult::Sat(_) => (Status::Proven, None, Ce::Absent),
+                    SatCheck::Unknown(reason) => (Status::Unknown, Some(reason), Ce::Absent),
+                    SatCheck::Sat(_) => (Status::Proven, None, Ce::Absent),
                 })
             })();
             match res {
@@ -1420,7 +1480,7 @@ impl<'a> Verifier<'a> {
             let id = format!("{}#ensures[{}]", qual, idx);
             let mut all_valid = true;
             let mut any_failed: Option<BTreeMap<String, String>> = None;
-            let mut any_unknown = false;
+            let mut any_unknown: Option<String> = None;
             let trivial = is_syntactically_true(&c.e);
             for (out_conds, out_val) in &outcomes {
                 let eval_post: UR<VcResult> = (|| {
@@ -1430,7 +1490,7 @@ impl<'a> Verifier<'a> {
                     }
                     env.insert("out".to_string(), out_val.clone());
                     let post = expr_bool_to_f(&c.e, &env, &mut ctx)?;
-                    Ok(check_vc(out_conds, post))
+                    Ok(check_vc_with(&self.backend, out_conds, post))
                 })();
                 match eval_post {
                     Ok(VcResult::Valid) => {}
@@ -1440,8 +1500,16 @@ impl<'a> Verifier<'a> {
                             any_failed = Some(ce);
                         }
                     }
-                    Ok(VcResult::Unknown(_)) => any_unknown = true,
-                    Err(_) => any_unknown = true,
+                    Ok(VcResult::Unknown(reason)) => {
+                        if any_unknown.is_none() {
+                            any_unknown = Some(reason);
+                        }
+                    }
+                    Err(_) => {
+                        if any_unknown.is_none() {
+                            any_unknown = Some("solver-incomplete".to_string());
+                        }
+                    }
                 }
             }
             let mut ob = Obligation::base(
@@ -1452,7 +1520,7 @@ impl<'a> Verifier<'a> {
                 Some(fn_decl.line),
                 Status::Proven,
             );
-            if all_valid && !any_unknown && !outcomes.is_empty() {
+            if all_valid && any_unknown.is_none() && !outcomes.is_empty() {
                 ob.status = mark(Status::Proven);
                 ob.trivially_satisfied = trivial;
                 ob.reason = None;
@@ -1464,7 +1532,7 @@ impl<'a> Verifier<'a> {
             } else {
                 ob.status = mark(Status::Unknown);
                 ob.trivially_satisfied = false;
-                ob.reason = Some("solver-incomplete".to_string());
+                ob.reason = Some(any_unknown.unwrap_or_else(|| "solver-incomplete".to_string()));
             }
             ob.assumptions = assumption_list.clone();
             obs.push(ob);
@@ -1483,17 +1551,21 @@ impl<'a> Verifier<'a> {
         for (suffix, vcs) in groups {
             let id = format!("{}{}", qual, suffix);
             let mut failed: Option<BTreeMap<String, String>> = None;
-            let mut unknown = false;
+            let mut unknown: Option<String> = None;
             for vc in &vcs {
-                match check_vc(&vc.conds, vc.post.clone()) {
+                match check_vc_with(&self.backend, &vc.conds, vc.post.clone()) {
                     VcResult::Valid => {}
                     VcResult::Invalid(ce) => failed = Some(ce),
-                    VcResult::Unknown(_) => unknown = true,
+                    VcResult::Unknown(reason) => {
+                        if unknown.is_none() {
+                            unknown = Some(reason);
+                        }
+                    }
                 }
             }
             let status = if failed.is_some() {
                 mark(Status::Failed)
-            } else if unknown {
+            } else if unknown.is_some() {
                 mark(Status::Unknown)
             } else {
                 mark(Status::Proven)
@@ -1510,8 +1582,8 @@ impl<'a> Verifier<'a> {
             if let Some(ce) = &failed {
                 ob.counterexample = cex_from_map(ce);
                 ob.reason = None;
-            } else if unknown {
-                ob.reason = Some("solver-incomplete".to_string());
+            } else if let Some(reason) = unknown {
+                ob.reason = Some(reason);
             } else {
                 ob.reason = None;
             }
@@ -1540,7 +1612,7 @@ impl<'a> Verifier<'a> {
                 } else {
                     let mut all_valid = true;
                     let mut failed: Option<BTreeMap<String, String>> = None;
-                    let mut unknown = false;
+                    let mut unknown: Option<String> = None;
                     for (out_conds, out_val) in &outcomes {
                         let eval_post: UR<VcResult> = (|| {
                             let mut env: BTreeMap<String, SV> = BTreeMap::new();
@@ -1549,7 +1621,7 @@ impl<'a> Verifier<'a> {
                             }
                             env.insert("self".to_string(), out_val.clone());
                             let post = expr_bool_to_f(&ref_decl.predicate, &env, &mut ctx)?;
-                            Ok(check_vc(out_conds, post))
+                            Ok(check_vc_with(&self.backend, out_conds, post))
                         })();
                         match eval_post {
                             Ok(VcResult::Valid) => {}
@@ -1559,12 +1631,21 @@ impl<'a> Verifier<'a> {
                                     failed = Some(ce);
                                 }
                             }
-                            Ok(VcResult::Unknown(_)) | Err(_) => unknown = true,
+                            Ok(VcResult::Unknown(reason)) => {
+                                if unknown.is_none() {
+                                    unknown = Some(reason);
+                                }
+                            }
+                            Err(_) => {
+                                if unknown.is_none() {
+                                    unknown = Some("solver-incomplete".to_string());
+                                }
+                            }
                         }
                     }
                     let status = if failed.is_some() {
                         mark(Status::Failed)
-                    } else if unknown || !all_valid {
+                    } else if unknown.is_some() || !all_valid {
                         mark(Status::Unknown)
                     } else {
                         mark(Status::Proven)
@@ -1584,8 +1665,8 @@ impl<'a> Verifier<'a> {
                     ob.assumptions = assumption_list.clone();
                     ob.reason = if failed.is_some() {
                         None
-                    } else if unknown || !all_valid {
-                        Some("solver-incomplete".to_string())
+                    } else if unknown.is_some() || !all_valid {
+                        Some(unknown.unwrap_or_else(|| "solver-incomplete".to_string()))
                     } else {
                         None
                     };

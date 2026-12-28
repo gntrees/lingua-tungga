@@ -463,8 +463,11 @@ impl<'a> Loader<'a> {
                 enums: Vec::new(),
                 handles: Vec::new(),
                 functions: Vec::new(),
+                ghost_functions: Vec::new(),
                 bindings: Vec::new(),
                 tests: Vec::new(),
+                refines: Vec::new(),
+                models: Vec::new(),
             });
             self.by_name.insert((dependency, package.name.clone()), id);
             registered.push(id);

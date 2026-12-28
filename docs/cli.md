@@ -53,8 +53,9 @@ Runs the verification prototype (see `crates/lt-verify/README.md`) over files
 written in the verification subset. Default levels are `contracts` and `model`.
 `--strict` promotes `unknown`/`assumed` obligations to errors;
 `--allow-unproven` downgrades `failed` obligations to warnings; the two are
-mutually exclusive. `--level smt` requires `--solver builtin` in this build
-(external z3 wiring is not implemented yet). Exit codes: `0` no error-level
+mutually exclusive. `--level smt` requires `--solver builtin|z3|PATH`: `z3`
+looks up `z3` on `PATH`, other values are executable paths, and missing or
+failing solvers exit 2 or produce `unknown`, never a silent downgrade. Exit codes: `0` no error-level
 obligation, `1` at least one error-level obligation, `2` usage/solver error.
 Receipts (`--json`) use the schema from
 `engineering/formal-verification-design.md` §6.

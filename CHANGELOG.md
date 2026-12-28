@@ -4,6 +4,16 @@
 
 ### Added
 
+- **Verification follow-ups: external z3 adapter and contract type-checking.**
+  `lt verify --solver z3|PATH` now encodes Tier 3/4 obligations to SMT-LIB2
+  (`QF_LIA`), invokes an external z3-compatible solver with a 10s timeout,
+  parses sat/unsat/models, records the solver version in the receipt, and maps
+  missing/errored solvers to exit 2 or `unknown` (never a false proof).
+  `lt check` now type-checks `requires`/`ensures`/`assume`/`decreases` clauses,
+  struct/enum `invariant`s, `refine` bases/predicates (erased to base types),
+  `verify.model` callbacks, loop invariants, and ghost `spec` procedures, with
+  span diagnostics; ghost declarations remain erased from codegen.
+
 - **Verification syntax and Rust verification engine (Tiers 1–4 prototype).**
   `lt-syntax` now parses and formats ghost forms from
   `engineering/formal-verification-design.md`: inline `requires`/`ensures`/

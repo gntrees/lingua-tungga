@@ -10,10 +10,11 @@
 )]
 
 // lt-verify: pure-Rust port of the LT verification spike (Tiers 1-4).
-// Std-only, no external crates, no z3 binary.
+// Std-only, no external crates; Tier 3/4 can optionally call an external z3.
 
 pub mod ast;
 pub mod cli;
+pub mod external;
 pub mod hash;
 pub mod json;
 pub mod lexer;

@@ -19,8 +19,8 @@ pub use loader::{
 };
 pub use program::{
     builtin_enum, BindingInfo, DeclKind, Dependency, DependencyId, EnumInfo, FieldInfo, FnInfo,
-    HandleInfo, ImportInfo, ImportItemInfo, Module, ModuleId, Program, StructInfo, TestInfo,
-    VariantInfo,
+    HandleInfo, ImportInfo, ImportItemInfo, ModelInfo, Module, ModuleId, Program, RefineInfo,
+    StructInfo, TestInfo, VariantInfo,
 };
 pub use types::{
     fixed_int_for, parse_decimal_literal, parse_decimal_literal_for, parse_endian_helper,
