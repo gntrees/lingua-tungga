@@ -1,0 +1,55 @@
+models :: package {
+  Door :: enum { Shut, Open }
+  Action :: enum { Inner, Outer }
+
+  AirlockState :: struct {
+    inner: Door
+    outer: Door
+  }
+
+  export step_inner :: (s: AirlockState) -> AirlockState {
+    if s.inner == Door.Shut {
+      AirlockState(inner: Door.Open, outer: s.outer)
+    } else {
+      AirlockState(inner: Door.Shut, outer: s.outer)
+    }
+  }
+
+  export step_outer :: (s: AirlockState) -> AirlockState {
+    if s.outer == Door.Shut {
+      AirlockState(inner: s.inner, outer: Door.Open)
+    } else {
+      AirlockState(inner: s.inner, outer: Door.Shut)
+    }
+  }
+
+  unsafe_airlock :: verify.model {
+    state: AirlockState
+    action: Action
+    init: [AirlockState(inner: Door.Shut, outer: Door.Shut)]
+    actions: (s) => [Action.Inner, Action.Outer]
+    step: (s, a) => if a == Action.Inner { Some(step_inner(s)) } else { Some(step_outer(s)) }
+    check: (s) => !(s.inner == Door.Open && s.outer == Door.Open)
+    limits: { max_states: 100 }
+  }
+
+  safe_airlock :: verify.model {
+    state: AirlockState
+    action: Action
+    init: [AirlockState(inner: Door.Shut, outer: Door.Shut)]
+    actions: (s) => [Action.Inner]
+    step: (s, a) => Some(step_inner(s))
+    check: (s) => !(s.inner == Door.Open && s.outer == Door.Open)
+    limits: { max_states: 100 }
+  }
+
+  pure_model :: verify.model {
+    state: Door
+    action: Action
+    init: [Door.Shut]
+    actions: (s) => [Action.Inner]
+    step: (s, a) => if s == Door.Shut { Some(Door.Open) } else { None }
+    check: (s) => s == Door.Open || s == Door.Shut
+    limits: { max_states: 100 }
+  }
+}
