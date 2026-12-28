@@ -54,8 +54,16 @@ pub struct Module {
     pub enums: Vec<EnumInfo>,
     pub handles: Vec<HandleInfo>,
     pub functions: Vec<FnInfo>,
+    /// Ghost `spec` helpers. Kept out of `functions` so codegen and the
+    /// runtime/API surfaces never see them, but type-checked like functions
+    /// and resolvable from spec expressions.
+    pub ghost_functions: Vec<FnInfo>,
     pub bindings: Vec<BindingInfo>,
     pub tests: Vec<TestInfo>,
+    /// Ghost refinement declarations, erased to their base `Ty` in signatures.
+    pub refines: Vec<RefineInfo>,
+    /// Ghost `verify.model` declarations (metadata only; never lowered).
+    pub models: Vec<ModelInfo>,
 }
 
 impl Module {
@@ -134,6 +142,33 @@ pub struct FieldInfo {
     /// `embed name: Type`: the struct is assignable to `ty` at call sites.
     pub is_embed: bool,
     pub span: Span,
+}
+
+/// A ghost `Name :: refine Base where predicate` declaration. The refinement
+/// is erased: signatures naming `Name` resolve to `base`.
+#[derive(Debug, Clone)]
+pub struct RefineInfo {
+    pub name: String,
+    pub is_export: bool,
+    pub is_api: bool,
+    pub base: Ty,
+    pub span: Span,
+    /// Index into `Module::ast.items`.
+    pub ast_index: usize,
+}
+
+/// A ghost `name :: verify.model { ... }` declaration. Only name and resolved
+/// state/action type metadata are retained; it is never lowered.
+#[derive(Debug, Clone)]
+pub struct ModelInfo {
+    pub name: String,
+    pub is_export: bool,
+    pub is_api: bool,
+    pub state: Ty,
+    pub action: Ty,
+    pub span: Span,
+    /// Index into `Module::ast.items`.
+    pub ast_index: usize,
 }
 
 /// A package-level function. Receiver functions are ordinary functions whose
@@ -320,6 +355,29 @@ impl Program {
     pub fn find_fn(&self, module: ModuleId, name: &str) -> Option<&FnInfo> {
         self.modules[module]
             .functions
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn find_ghost_fn(&self, module: ModuleId, name: &str) -> Option<&FnInfo> {
+        self.modules[module]
+            .ghost_functions
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn find_refine(&self, module: ModuleId, name: &str) -> Option<&RefineInfo> {
+        self.modules
+            .get(module)?
+            .refines
+            .iter()
+            .find(|decl| decl.name == name)
+    }
+
+    pub fn find_model(&self, module: ModuleId, name: &str) -> Option<&ModelInfo> {
+        self.modules
+            .get(module)?
+            .models
             .iter()
             .find(|decl| decl.name == name)
     }

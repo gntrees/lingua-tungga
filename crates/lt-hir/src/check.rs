@@ -7,8 +7,8 @@ use lt_syntax::span::line_col_at;
 use lt_syntax::{Diagnostic, Span};
 
 use crate::program::{
-    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo, ImportInfo, ModuleId,
-    Program, StructInfo, TestInfo, VariantInfo,
+    builtin_enum, BindingInfo, EnumInfo, FieldInfo, FnInfo, HandleInfo, ImportInfo, ModelInfo,
+    ModuleId, Program, RefineInfo, StructInfo, TestInfo, VariantInfo,
 };
 use crate::types::{
     contains_function, fixed_int_for, mentions_any_generic, parse_decimal_literal_for,
@@ -32,6 +32,7 @@ pub fn check_program(
     check_function_placements(&program, &mut diagnostics);
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
+    check_spec_items(&program, &mut diagnostics, &mut types, &mut refs);
     (program, diagnostics, types, refs)
 }
 
@@ -693,8 +694,11 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         let mut enums: Vec<EnumInfo> = Vec::new();
         let mut handles: Vec<HandleInfo> = Vec::new();
         let mut functions: Vec<FnInfo> = Vec::new();
+        let mut ghost_functions: Vec<FnInfo> = Vec::new();
         let mut bindings: Vec<BindingInfo> = Vec::new();
         let mut tests: Vec<TestInfo> = Vec::new();
+        let mut refines: Vec<RefineInfo> = Vec::new();
+        let mut models: Vec<ModelInfo> = Vec::new();
         let mut local = Vec::new();
         // One namespace per package, casefolded with underscores removed
         // because host target names can collide across case/underscore styles.
@@ -719,14 +723,8 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
 
             for (index, item) in module.ast.items.iter().enumerate() {
                 // Ghost declarations and specification metadata are erased
-                // before HIR lowering; this slice does not check them yet.
-                if matches!(
-                    item,
-                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_)
-                ) || matches!(item, ast::PackageItem::Fn(decl) if decl.ghost)
-                {
-                    continue;
-                }
+                // before HIR lowering, but their names still occupy this
+                // package's namespace and their expressions are type-checked.
                 let (name, span, description): (&str, Span, String) = match item {
                     ast::PackageItem::Struct(decl) => {
                         (&decl.name, decl.span, format!("struct `{}`", decl.name))
@@ -737,6 +735,11 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Handle(decl) => {
                         (&decl.name, decl.span, format!("handle `{}`", decl.name))
                     }
+                    ast::PackageItem::Fn(decl) if decl.ghost => (
+                        &decl.name,
+                        decl.span,
+                        format!("specification helper `{}`", decl.name),
+                    ),
                     ast::PackageItem::Fn(decl) => {
                         (&decl.name, decl.span, format!("function `{}`", decl.name))
                     }
@@ -746,8 +749,13 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                     ast::PackageItem::Test(decl) => {
                         (&decl.name, decl.span, format!("test `{}`", decl.name))
                     }
-                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {
-                        continue;
+                    ast::PackageItem::Refine(decl) => (
+                        &decl.name,
+                        decl.span,
+                        format!("refined type `{}`", decl.name),
+                    ),
+                    ast::PackageItem::VerifyModel(decl) => {
+                        (&decl.name, decl.span, format!("model `{}`", decl.name))
                     }
                 };
                 if !reserve_primary_name(&mut taken, &mut local, source, span, name, description) {
@@ -824,21 +832,42 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                         });
                     }
                     ast::PackageItem::Fn(decl) => {
-                        check_value_name(&mut local, source, decl.span, &decl.name, "function");
-                        functions.push(FnInfo {
-                            name: decl.name.clone(),
-                            is_export: decl.is_export,
-                            is_api: decl.is_api,
-                            boundary: decl.boundary.map(|mode| match mode {
-                                ast::ApiBoundary::Convert => crate::BoundaryMode::Convert,
-                                ast::ApiBoundary::Trap => crate::BoundaryMode::Trap,
-                            }),
-                            generics: decl.generics.clone(),
-                            params: Vec::new(),
-                            ret: Ty::Error,
-                            span: decl.span,
-                            ast_index: index,
-                        });
+                        if decl.ghost {
+                            check_value_name(
+                                &mut local,
+                                source,
+                                decl.span,
+                                &decl.name,
+                                "specification helper",
+                            );
+                            ghost_functions.push(FnInfo {
+                                name: decl.name.clone(),
+                                is_export: decl.is_export,
+                                is_api: decl.is_api,
+                                boundary: None,
+                                generics: decl.generics.clone(),
+                                params: Vec::new(),
+                                ret: Ty::Error,
+                                span: decl.span,
+                                ast_index: index,
+                            });
+                        } else {
+                            check_value_name(&mut local, source, decl.span, &decl.name, "function");
+                            functions.push(FnInfo {
+                                name: decl.name.clone(),
+                                is_export: decl.is_export,
+                                is_api: decl.is_api,
+                                boundary: decl.boundary.map(|mode| match mode {
+                                    ast::ApiBoundary::Convert => crate::BoundaryMode::Convert,
+                                    ast::ApiBoundary::Trap => crate::BoundaryMode::Trap,
+                                }),
+                                generics: decl.generics.clone(),
+                                params: Vec::new(),
+                                ret: Ty::Error,
+                                span: decl.span,
+                                ast_index: index,
+                            });
+                        }
                     }
                     ast::PackageItem::Binding(decl) => {
                         check_binding_name(&mut local, source, decl.span, &decl.name);
@@ -867,7 +896,36 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
                             ast_index: index,
                         });
                     }
-                    ast::PackageItem::Refine(_) | ast::PackageItem::VerifyModel(_) => {}
+                    ast::PackageItem::Refine(decl) => {
+                        check_type_name(
+                            &mut local,
+                            source,
+                            decl.span,
+                            &decl.name,
+                            "refined type",
+                            is_prelude,
+                        );
+                        refines.push(RefineInfo {
+                            name: decl.name.clone(),
+                            is_export: decl.is_export,
+                            is_api: decl.is_api,
+                            base: Ty::Error,
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
+                    ast::PackageItem::VerifyModel(decl) => {
+                        check_value_name(&mut local, source, decl.span, &decl.name, "model");
+                        models.push(ModelInfo {
+                            name: decl.name.clone(),
+                            is_export: decl.is_export,
+                            is_api: decl.is_api,
+                            state: Ty::Error,
+                            action: Ty::Error,
+                            span: decl.span,
+                            ast_index: index,
+                        });
+                    }
                 }
             }
         }
@@ -877,8 +935,11 @@ fn collect_declarations(program: &mut Program, diagnostics: &mut Vec<(ModuleId, 
         program.modules[module_id].enums = enums;
         program.modules[module_id].handles = handles;
         program.modules[module_id].functions = functions;
+        program.modules[module_id].ghost_functions = ghost_functions;
         program.modules[module_id].bindings = bindings;
         program.modules[module_id].tests = tests;
+        program.modules[module_id].refines = refines;
+        program.modules[module_id].models = models;
     }
 }
 
@@ -1014,11 +1075,69 @@ fn resolve_declarations(
     diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
     refs: &mut Refs,
 ) {
+    // Resolve every refinement base first so signatures in any module can
+    // name a refined type and see its erased base type.
+    for module_id in 0..program.modules.len() {
+        let mut resolved_refines = Vec::new();
+        let mut local = Vec::new();
+        {
+            let module = &program.modules[module_id];
+            let source = &module.source;
+            for refine_info in &module.refines {
+                let ast::PackageItem::Refine(decl) = &module.ast.items[refine_info.ast_index]
+                else {
+                    continue;
+                };
+                let syntactically_allowed = is_allowed_refine_base_ast(&decl.base);
+                let base = resolve_type(
+                    program,
+                    module_id,
+                    &[],
+                    &decl.base,
+                    refine_info.is_api,
+                    false,
+                    &mut local,
+                    refs,
+                );
+                let allowed = syntactically_allowed && is_allowed_refine_base_ty(&base);
+                if !allowed {
+                    // `resolve_type` already reported an unknown type; avoid a
+                    // second refinement-specific diagnostic for that case.
+                    let known =
+                        !base.is_error() || type_reference_known(program, module_id, &decl.base);
+                    if known {
+                        let shown = if base.is_error() {
+                            decl.base.name()
+                        } else {
+                            base.to_string()
+                        };
+                        diag(
+                            &mut local,
+                            source,
+                            decl.base.span,
+                            format!(
+                                "refine base `{shown}` is not allowed for `{}`; allowed bases are fixed-width integers (`U8`..`I64`, `U128`, `I128`), `Utf8`, `Ascii`, and `Bytes`",
+                                decl.name
+                            ),
+                        );
+                    }
+                }
+                let mut info = refine_info.clone();
+                info.base = base;
+                resolved_refines.push(info);
+            }
+        }
+        diagnostics.extend(local.into_iter().map(|d| (module_id, d)));
+        program.modules[module_id].refines = resolved_refines;
+    }
+
     for module_id in 0..program.modules.len() {
         let mut structs = Vec::new();
         let mut enums = Vec::new();
         let mut functions = Vec::new();
+        let mut ghost_functions = Vec::new();
         let mut bindings = Vec::new();
+        let mut models = Vec::new();
         let mut local = Vec::new();
         {
             let module = &program.modules[module_id];
@@ -1052,6 +1171,14 @@ fn resolve_declarations(
                     program, module_id, fn_info, decl, &mut local, refs,
                 ));
             }
+            for fn_info in &module.ghost_functions {
+                let ast::PackageItem::Fn(decl) = &module.ast.items[fn_info.ast_index] else {
+                    continue;
+                };
+                ghost_functions.push(resolve_fn(
+                    program, module_id, fn_info, decl, &mut local, refs,
+                ));
+            }
             for binding_info in &module.bindings {
                 let ast::PackageItem::Binding(decl) = &module.ast.items[binding_info.ast_index]
                 else {
@@ -1064,14 +1191,86 @@ fn resolve_declarations(
                 }
                 bindings.push(info);
             }
+            for model_info in &module.models {
+                let ast::PackageItem::VerifyModel(decl) = &module.ast.items[model_info.ast_index]
+                else {
+                    continue;
+                };
+                let mut info = model_info.clone();
+                info.state = resolve_type(
+                    program,
+                    module_id,
+                    &[],
+                    &decl.state,
+                    false,
+                    true,
+                    &mut local,
+                    refs,
+                );
+                info.action = resolve_type(
+                    program,
+                    module_id,
+                    &[],
+                    &decl.action,
+                    false,
+                    true,
+                    &mut local,
+                    refs,
+                );
+                models.push(info);
+            }
         }
         diagnostics.extend(local.into_iter().map(|d| (module_id, d)));
         program.modules[module_id].structs = structs;
         program.modules[module_id].enums = enums;
         program.modules[module_id].functions = functions;
+        program.modules[module_id].ghost_functions = ghost_functions;
         program.modules[module_id].bindings = bindings;
+        program.modules[module_id].models = models;
     }
     check_declared_collection_keys(program, diagnostics);
+}
+
+/// Syntactically allowed D8 refinement bases: fixed-width integers, `Utf8`,
+/// `Ascii`, and `Bytes`, with no type arguments, arrays, or optional sugar.
+fn is_allowed_refine_base_ast(ty: &ast::Type) -> bool {
+    if ty.is_fn
+        || !ty.args.is_empty()
+        || !ty.decimal_args.is_empty()
+        || !ty.array_dims.is_empty()
+        || ty.optional
+        || ty.path.len() != 1
+    {
+        return false;
+    }
+    let name = &ty.path[0];
+    FixedInt::from_name(name).is_some() || matches!(name.as_str(), "Utf8" | "Ascii" | "Bytes")
+}
+
+fn is_allowed_refine_base_ty(ty: &Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Fixed(_) | Ty::Text(TextType::Utf8 | TextType::Ascii) | Ty::Bytes
+    )
+}
+
+/// Was a disallowed refinement base at least a nameable type? Used only to
+/// distinguish "not an allowed base" from "unknown type" (already diagnosed).
+fn type_reference_known(program: &Program, module_id: ModuleId, ty: &ast::Type) -> bool {
+    if ty.is_fn {
+        return true;
+    }
+    if ty.path.len() > 2 {
+        return false;
+    }
+    let name = ty.path.last().cloned().unwrap_or_default();
+    let qualifier = (ty.path.len() == 2).then_some(ty.path[0].as_str());
+    if qualifier.is_none()
+        && (primitive_type(&name).is_some() || builtin_arity(&name).is_some() || name == "Decimal")
+    {
+        return true;
+    }
+    lookup_type(program, module_id, qualifier, &name).is_some()
 }
 
 fn check_type_collection_keys(
@@ -1767,12 +1966,25 @@ fn resolve_type(
                         .struct_of(&type_name)
                         .map(|decl| decl.span)
                         .or_else(|| program.enum_of(&type_name).map(|decl| decl.span))
-                        .or_else(|| program.handle_of(&type_name).map(|decl| decl.span));
+                        .or_else(|| program.handle_of(&type_name).map(|decl| decl.span))
+                        .or_else(|| {
+                            program
+                                .find_refine(type_name.module, &type_name.name)
+                                .map(|decl| decl.span)
+                        });
                     if let Some(decl_span) = declaration {
                         refs.insert(module_id, token, (type_name.module, decl_span));
                     }
                 }
-                if program.handle_of(&type_name).is_some() {
+                if let Some(refine) = program.find_refine(type_name.module, &type_name.name) {
+                    if args.len() != arity {
+                        arity_error(arity, diagnostics);
+                        Ty::Error
+                    } else {
+                        // Refinements are erased in signatures: `Month` is `U8`.
+                        refine.base.clone()
+                    }
+                } else if program.handle_of(&type_name).is_some() {
                     if !args.is_empty() {
                         diag(
                             diagnostics,
@@ -2014,6 +2226,51 @@ fn find_public_fn<'a>(
     find_public_fn(program, next, &target_name)
 }
 
+fn find_public_refine<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a RefineInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.refines.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_refine(program, next, &target_name)
+}
+
+fn find_public_ghost_fn<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a FnInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.ghost_functions.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_ghost_fn(program, next, &target_name)
+}
+
+fn find_public_model<'a>(
+    program: &'a Program,
+    module: ModuleId,
+    name: &str,
+) -> Option<(ModuleId, &'a ModelInfo)> {
+    let target = &program.modules[module];
+    if let Some(decl) = target.models.iter().find(|decl| decl.name == name) {
+        if decl.is_export {
+            return Some((module, decl));
+        }
+    }
+    let (next, target_name) = reexport_target(program, module, name)?;
+    find_public_model(program, next, &target_name)
+}
+
 fn find_public_binding<'a>(
     program: &'a Program,
     module: ModuleId,
@@ -2081,6 +2338,15 @@ fn lookup_type(
                 decl.generics.len(),
             ));
         }
+        if let Some((owner, decl)) = find_public_refine(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
+            ));
+        }
         return None;
     }
 
@@ -2111,6 +2377,15 @@ fn lookup_type(
             decl.generics.len(),
         ));
     }
+    if program.find_refine(module_id, name).is_some() {
+        return Some((
+            TypeName {
+                module: module_id,
+                name: name.to_string(),
+            },
+            0,
+        ));
+    }
 
     if let Some((module, target_name)) = destructured_import(program, module_id, name) {
         if let Some((owner, decl)) = find_public_struct(program, module, &target_name) {
@@ -2138,6 +2413,15 @@ fn lookup_type(
                     name: decl.name.clone(),
                 },
                 decl.generics.len(),
+            ));
+        }
+        if let Some((owner, decl)) = find_public_refine(program, module, &target_name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
             ));
         }
     }
@@ -2171,6 +2455,15 @@ fn lookup_type(
                 decl.generics.len(),
             ));
         }
+        if let Some((owner, decl)) = find_public_refine(program, module, name) {
+            return Some((
+                TypeName {
+                    module: owner,
+                    name: decl.name.clone(),
+                },
+                0,
+            ));
+        }
     }
 
     None
@@ -2199,8 +2492,11 @@ fn check_imports(
             .chain(module.enums.iter().map(|decl| decl.name.as_str()))
             .chain(module.handles.iter().map(|decl| decl.name.as_str()))
             .chain(module.functions.iter().map(|decl| decl.name.as_str()))
+            .chain(module.ghost_functions.iter().map(|decl| decl.name.as_str()))
             .chain(module.bindings.iter().map(|decl| decl.name.as_str()))
             .chain(module.tests.iter().map(|decl| decl.title.as_str()))
+            .chain(module.refines.iter().map(|decl| decl.name.as_str()))
+            .chain(module.models.iter().map(|decl| decl.name.as_str()))
             .collect();
         let declared: HashSet<String> = declared_exact.iter().copied().map(collision_key).collect();
         let mut seen: HashSet<String> = HashSet::new();
@@ -2295,10 +2591,13 @@ fn check_imports(
             for item in &import.items {
                 let is_type = find_public_struct(program, import.module, &item.name).is_some()
                     || find_public_enum(program, import.module, &item.name).is_some()
-                    || find_public_handle(program, import.module, &item.name).is_some();
+                    || find_public_handle(program, import.module, &item.name).is_some()
+                    || find_public_refine(program, import.module, &item.name).is_some();
                 let is_value = !is_type
                     && (find_public_fn(program, import.module, &item.name).is_some()
-                        || find_public_binding(program, import.module, &item.name).is_some());
+                        || find_public_ghost_fn(program, import.module, &item.name).is_some()
+                        || find_public_binding(program, import.module, &item.name).is_some()
+                        || find_public_model(program, import.module, &item.name).is_some());
 
                 if is_type || is_value {
                     let declaration = find_public_struct(program, import.module, &item.name)
@@ -2316,7 +2615,19 @@ fn check_imports(
                                 .map(|(module, decl)| (module, decl.span))
                         })
                         .or_else(|| {
+                            find_public_refine(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_ghost_fn(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
                             find_public_binding(program, import.module, &item.name)
+                                .map(|(module, decl)| (module, decl.span))
+                        })
+                        .or_else(|| {
+                            find_public_model(program, import.module, &item.name)
                                 .map(|(module, decl)| (module, decl.span))
                         });
                     if let Some((decl_module, declaration_span)) = declaration {
@@ -2362,7 +2673,13 @@ fn check_imports(
                     || target.enums.iter().any(|decl| decl.name == item.name)
                     || target.handles.iter().any(|decl| decl.name == item.name)
                     || target.functions.iter().any(|decl| decl.name == item.name)
-                    || target.bindings.iter().any(|decl| decl.name == item.name);
+                    || target
+                        .ghost_functions
+                        .iter()
+                        .any(|decl| decl.name == item.name)
+                    || target.bindings.iter().any(|decl| decl.name == item.name)
+                    || target.refines.iter().any(|decl| decl.name == item.name)
+                    || target.models.iter().any(|decl| decl.name == item.name);
 
                 let loc = line_col_at(&module.source, item.span.start);
                 let message = if private {
@@ -2927,6 +3244,289 @@ fn check_bodies(
         let _ = &source;
     }
 }
+
+/// Type-check ghost verification syntax: procedure contracts/decreases, ghost
+/// `spec` helper bodies, struct/enum invariants, refinement predicates, and
+/// model expressions. These are erased from IR/codegen; only diagnostics and
+/// the type/ref tables are produced here.
+fn check_spec_items(
+    program: &Program,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    types: &mut TypeTable,
+    refs: &mut Refs,
+) {
+    for module_id in 0..program.modules.len() {
+        let module = &program.modules[module_id];
+
+        for fn_info in &module.functions {
+            let ast::PackageItem::Fn(decl) = &module.ast.items[fn_info.ast_index] else {
+                continue;
+            };
+            check_fn_contracts(program, module_id, fn_info, decl, diagnostics, types, refs);
+        }
+
+        for fn_info in &module.ghost_functions {
+            let ast::PackageItem::Fn(decl) = &module.ast.items[fn_info.ast_index] else {
+                continue;
+            };
+            check_fn_contracts(program, module_id, fn_info, decl, diagnostics, types, refs);
+            if module.is_native {
+                continue;
+            }
+            let Some(body) = decl.body.as_ref() else {
+                continue;
+            };
+            let result = {
+                let mut checker = Checker::new(program, module_id);
+                checker.in_spec = true;
+                checker.fn_generics = fn_info.generics.clone();
+                checker.ret = fn_info.ret.clone();
+                checker.scopes.push(HashMap::new());
+                for (param, (_, ty, _)) in decl.params.iter().zip(fn_info.params.iter()) {
+                    checker.declare(&param.name, ty.clone(), false, param.span);
+                }
+                let body_ty = checker.check_block(body, Some(&fn_info.ret));
+                checker.expect(body.span, &fn_info.ret, &body_ty, " as the function result");
+                checker.scopes.pop();
+                checker.finish()
+            };
+            absorb_check_result(module_id, result, diagnostics, types, refs);
+        }
+
+        for struct_info in &module.structs {
+            let ast::PackageItem::Struct(decl) = &module.ast.items[struct_info.ast_index] else {
+                continue;
+            };
+            let Some(invariant) = decl.invariant.as_ref() else {
+                continue;
+            };
+            let result = {
+                let mut checker = Checker::new(program, module_id);
+                checker.in_spec = true;
+                checker.fn_generics = decl.generics.clone();
+                checker.scopes.push(HashMap::new());
+                let self_ty = Ty::Named(
+                    TypeName {
+                        module: module_id,
+                        name: struct_info.name.clone(),
+                    },
+                    decl.generics
+                        .iter()
+                        .map(|generic| Ty::Generic(generic.clone()))
+                        .collect(),
+                );
+                checker.declare_spec_binding("self", self_ty, invariant.span());
+                for field in &struct_info.fields {
+                    checker.declare_spec_binding(&field.name, field.ty.clone(), invariant.span());
+                }
+                checker.check_predicate(invariant, invariant.span(), " in this `invariant`");
+                checker.scopes.pop();
+                checker.finish()
+            };
+            absorb_check_result(module_id, result, diagnostics, types, refs);
+        }
+
+        for enum_info in &module.enums {
+            let ast::PackageItem::Enum(decl) = &module.ast.items[enum_info.ast_index] else {
+                continue;
+            };
+            let Some(invariant) = decl.invariant.as_ref() else {
+                continue;
+            };
+            let result = {
+                let mut checker = Checker::new(program, module_id);
+                checker.in_spec = true;
+                checker.fn_generics = decl.generics.clone();
+                checker.scopes.push(HashMap::new());
+                let self_ty = Ty::Named(
+                    TypeName {
+                        module: module_id,
+                        name: enum_info.name.clone(),
+                    },
+                    decl.generics
+                        .iter()
+                        .map(|generic| Ty::Generic(generic.clone()))
+                        .collect(),
+                );
+                checker.declare_spec_binding("self", self_ty, invariant.span());
+                checker.check_predicate(invariant, invariant.span(), " in this `invariant`");
+                checker.scopes.pop();
+                checker.finish()
+            };
+            absorb_check_result(module_id, result, diagnostics, types, refs);
+        }
+
+        for refine_info in &module.refines {
+            let ast::PackageItem::Refine(decl) = &module.ast.items[refine_info.ast_index] else {
+                continue;
+            };
+            let result = {
+                let mut checker = Checker::new(program, module_id);
+                checker.in_spec = true;
+                checker.scopes.push(HashMap::new());
+                checker.declare_spec_binding(
+                    "self",
+                    refine_info.base.clone(),
+                    decl.predicate.span(),
+                );
+                checker.check_predicate(
+                    &decl.predicate,
+                    decl.predicate.span(),
+                    " in this `refine` predicate",
+                );
+                checker.scopes.pop();
+                checker.finish()
+            };
+            absorb_check_result(module_id, result, diagnostics, types, refs);
+        }
+
+        for model_info in &module.models {
+            let ast::PackageItem::VerifyModel(decl) = &module.ast.items[model_info.ast_index]
+            else {
+                continue;
+            };
+            let result = {
+                let mut checker = Checker::new(program, module_id);
+                checker.in_spec = true;
+                checker.scopes.push(HashMap::new());
+                let state = model_info.state.clone();
+                let action = model_info.action.clone();
+
+                let init_expected = Ty::list(state.clone());
+                let context = format!(" in the `init` field of model `{}`", decl.name);
+                let before = checker.diags.len();
+                let init_ty = checker.check_expr(&decl.init, Some(&init_expected));
+                annotate_new_diags(&mut checker, before, &context);
+                checker.expect(decl.init.span(), &init_expected, &init_ty, &context);
+
+                let actions_expected = Ty::function(vec![state.clone()], Ty::list(action.clone()));
+                let context = format!(" in the `actions` field of model `{}`", decl.name);
+                let before = checker.diags.len();
+                let actions_ty = checker.check_expr(&decl.actions, Some(&actions_expected));
+                annotate_new_diags(&mut checker, before, &context);
+                checker.expect(
+                    decl.actions.span(),
+                    &actions_expected,
+                    &actions_ty,
+                    &context,
+                );
+
+                let step_expected = Ty::function(
+                    vec![state.clone(), action.clone()],
+                    Ty::option(state.clone()),
+                );
+                let context = format!(" in the `step` field of model `{}`", decl.name);
+                let before = checker.diags.len();
+                let step_ty = checker.check_expr(&decl.step, Some(&step_expected));
+                annotate_new_diags(&mut checker, before, &context);
+                checker.expect(decl.step.span(), &step_expected, &step_ty, &context);
+
+                let check_expected = Ty::function(vec![state], Ty::Bool);
+                let context = format!(" in the `check` field of model `{}`", decl.name);
+                let before = checker.diags.len();
+                let check_ty = checker.check_expr(&decl.check, Some(&check_expected));
+                annotate_new_diags(&mut checker, before, &context);
+                checker.expect(decl.check.span(), &check_expected, &check_ty, &context);
+
+                checker.scopes.pop();
+                checker.finish()
+            };
+            absorb_check_result(module_id, result, diagnostics, types, refs);
+        }
+    }
+}
+
+fn check_fn_contracts(
+    program: &Program,
+    module_id: ModuleId,
+    fn_info: &FnInfo,
+    decl: &ast::FnDecl,
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    types: &mut TypeTable,
+    refs: &mut Refs,
+) {
+    let result = {
+        let mut checker = Checker::new(program, module_id);
+        checker.in_spec = true;
+        checker.fn_generics = fn_info.generics.clone();
+        checker.ret = fn_info.ret.clone();
+        checker.scopes.push(HashMap::new());
+        for (param, (_, ty, _)) in decl.params.iter().zip(fn_info.params.iter()) {
+            checker.declare(&param.name, ty.clone(), false, param.span);
+        }
+
+        for clause in &decl.clauses {
+            let is_ensures = matches!(clause.kind, ast::ClauseKind::Ensures);
+            if is_ensures {
+                checker.scopes.push(HashMap::new());
+                checker.declare_spec_binding("out", fn_info.ret.clone(), clause.span);
+            }
+            let before = checker.diags.len();
+            checker.check_predicate(
+                &clause.expr,
+                clause.span,
+                &format!(" in this `{}` clause", clause.kind.keyword()),
+            );
+            // Contract diagnostics are reported on the clause span.
+            let loc = line_col_at(checker.source, clause.span.start);
+            for diagnostic in &mut checker.diags[before..] {
+                diagnostic.span = clause.span;
+                diagnostic.line = loc.line;
+                diagnostic.col = loc.col;
+            }
+            if is_ensures {
+                checker.scopes.pop();
+            }
+        }
+
+        if let Some(decreases) = &decl.decreases {
+            let ty = checker.check_expr(decreases, None);
+            let resolved = checker.resolve_deep(&ty);
+            if !resolved.is_error() && !is_int_like_type(&resolved) {
+                let shown = checker.display_ty(&resolved);
+                checker.diag(
+                    decreases.span(),
+                    format!("`decreases` measure must be an integer, found `{shown}`"),
+                );
+            }
+        }
+
+        checker.scopes.pop();
+        checker.finish()
+    };
+    absorb_check_result(module_id, result, diagnostics, types, refs);
+}
+
+fn annotate_new_diags(checker: &mut Checker, before: usize, context: &str) {
+    for diagnostic in &mut checker.diags[before..] {
+        diagnostic.message.push_str(context);
+    }
+}
+
+fn is_int_like_type(ty: &Ty) -> bool {
+    match ty {
+        Ty::Int | Ty::Fixed(_) => true,
+        Ty::Result(ok, _) => is_int_like_type(ok),
+        _ => false,
+    }
+}
+
+fn absorb_check_result(
+    module_id: ModuleId,
+    (local_diags, local_types, local_refs): (Vec<Diagnostic>, HashMap<(usize, usize), Ty>, Refs),
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    types: &mut TypeTable,
+    refs: &mut Refs,
+) {
+    for ((start, end), ty) in local_types {
+        types.insert(module_id, (start, end), ty);
+    }
+    for (_, from, decl_module, decl) in local_refs.iter() {
+        refs.insert(module_id, from, (decl_module, decl));
+    }
+    diagnostics.extend(local_diags.into_iter().map(|d| (module_id, d)));
+}
+
 #[derive(Clone)]
 struct VarInfo {
     ty: Ty,
@@ -2947,6 +3547,10 @@ struct Checker<'a> {
     in_test: bool,
     in_lambda: bool,
     in_package_binding: bool,
+    /// True while checking a ghost/spec expression (contracts, invariants,
+    /// refinement predicates, models, and `spec` helper bodies). Only here do
+    /// ghost `spec` helpers resolve as callable procedures.
+    in_spec: bool,
     /// Index of the innermost lambda's parameter scope, when inside one.
     lambda_floor: Option<usize>,
     loop_depth: u32,
@@ -3101,6 +3705,7 @@ impl<'a> Checker<'a> {
             in_test: false,
             in_lambda: false,
             in_package_binding: false,
+            in_spec: false,
             lambda_floor: None,
             loop_depth: 0,
             types: HashMap::new(),
@@ -3158,6 +3763,51 @@ impl<'a> Checker<'a> {
 
     fn display_ty(&self, ty: &Ty) -> String {
         self.resolve_deep(ty).to_string()
+    }
+
+    /// Declare a ghost-only binding (`out`, `self`, or a structural field in an
+    /// invariant). It is immutable and lives in the current scope; hover/ref
+    /// entries point at the token when it occurs in the checked expression.
+    fn declare_spec_binding(&mut self, name: &str, ty: Ty, search: Span) {
+        let span = self.name_span(search, name).unwrap_or(search);
+        let recorded = self.resolve_deep(&ty);
+        self.types.insert((span.start, span.end), recorded);
+        self.refs.insert(self.module, span, (self.module, span));
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(
+                name.to_string(),
+                VarInfo {
+                    ty,
+                    mutable: false,
+                    span,
+                },
+            );
+        }
+    }
+
+    fn check_predicate(&mut self, expr: &ast::Expr, span: Span, context: &str) {
+        let ty = self.check_expr(expr, Some(&Ty::Bool));
+        self.expect(span, &Ty::Bool, &ty, context);
+    }
+
+    fn check_loop_clauses(&mut self, invariant: Option<&ast::Expr>, decreases: Option<&ast::Expr>) {
+        let previous = self.in_spec;
+        self.in_spec = true;
+        if let Some(invariant) = invariant {
+            self.check_predicate(invariant, invariant.span(), " in this loop `invariant`");
+        }
+        if let Some(decreases) = decreases {
+            let ty = self.check_expr(decreases, None);
+            let resolved = self.resolve_deep(&ty);
+            if !resolved.is_error() && !is_int_like_type(&resolved) {
+                let shown = self.display_ty(&resolved);
+                self.diag(
+                    decreases.span(),
+                    format!("`decreases` measure must be an integer, found `{shown}`"),
+                );
+            }
+        }
+        self.in_spec = previous;
     }
 
     fn prelude_ty(&self, name: &str) -> Ty {
@@ -3723,6 +4373,16 @@ impl<'a> Checker<'a> {
                 return Some((owner, decl));
             }
         }
+        if self.in_spec {
+            if let Some(decl) = program.find_ghost_fn(self.module, name) {
+                return Some((self.module, decl));
+            }
+            if let Some((module, target_name)) = destructured_import(program, self.module, name) {
+                if let Some((owner, decl)) = find_public_ghost_fn(program, module, &target_name) {
+                    return Some((owner, decl));
+                }
+            }
+        }
         None
     }
 
@@ -3951,11 +4611,15 @@ impl<'a> Checker<'a> {
                 ast::Stmt::For {
                     var,
                     iter,
+                    invariant,
+                    decreases,
                     body,
                     span,
-                    ..
                 } => {
                     let iter_ty = self.check_expr(iter, None);
+                    // Loop invariants are spec expressions; `for` element
+                    // bindings are intentionally not in scope in the invariant.
+                    self.check_loop_clauses(invariant.as_ref(), decreases.as_ref());
                     // `for` walks a List's elements, a Set's elements, a Map's keys,
                     // or a Dict's keys.
                     let element = match self.resolve_deep(&iter_ty) {
@@ -3992,9 +4656,16 @@ impl<'a> Checker<'a> {
                     }
                     last = None;
                 }
-                ast::Stmt::While { cond, body, .. } => {
+                ast::Stmt::While {
+                    cond,
+                    invariant,
+                    decreases,
+                    body,
+                    ..
+                } => {
                     let cond_ty = self.check_expr(cond, Some(&Ty::Bool));
                     self.expect(cond.span(), &Ty::Bool, &cond_ty, " in a `while` condition");
+                    self.check_loop_clauses(invariant.as_ref(), decreases.as_ref());
                     self.loop_depth += 1;
                     let body_ty = self.check_block(body, None);
                     self.loop_depth -= 1;
@@ -6556,6 +7227,19 @@ impl<'a> Checker<'a> {
                 &format!("{package}.{name}"),
                 expected,
             );
+        }
+        if self.in_spec {
+            if let Some((owner, decl)) = find_public_ghost_fn(self.program, module, name) {
+                let decl = decl.clone();
+                return self.call_fn(
+                    owner,
+                    &decl,
+                    args,
+                    span,
+                    &format!("{package}.{name}"),
+                    expected,
+                );
+            }
         }
         if self.program.find_fn(module, name).is_some() {
             self.diag(
