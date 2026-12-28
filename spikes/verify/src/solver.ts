@@ -899,16 +899,65 @@ export class Verifier {
     const ctx0 = this.symCtx();
     const paramEnv = new Map<string, SV>();
     fn.params.forEach((p) => paramEnv.set(p.name, svNum(linVar(p.name))));
-    const paramPre: F[] = [];
-    for (const p of fn.params) {
-      const ref = this.pkg.refines.find((r) => r.name === p.ty.name);
-      if (ref) {
-        const envRef = new Map(paramEnv);
-        envRef.set("self", paramEnv.get(p.name)!);
-        paramPre.push(exprBoolToF(ref.predicate, envRef, ctx0));
+    let paramPre: F[] = [];
+    let assumePre: F[] = [];
+    let preReason: string | null = null;
+    try {
+      for (const p of fn.params) {
+        const ref = this.pkg.refines.find((r) => r.name === p.ty.name);
+        if (ref) {
+          const envRef = new Map(paramEnv);
+          envRef.set("self", paramEnv.get(p.name)!);
+          paramPre.push(exprBoolToF(ref.predicate, envRef, ctx0));
+        }
       }
+      assumePre = assumes.map((c) => exprBoolToF(c.e, paramEnv, ctx0));
+    } catch (e) {
+      preReason = e instanceof Unknown ? e.reason : "precondition";
     }
-    const assumePre: F[] = assumes.map((c) => exprBoolToF(c.e, paramEnv, ctx0));
+    if (preReason) {
+      const reason = `unknown: ${preReason}`;
+      requires.forEach((_, idx) => {
+        obs.push({
+          id: `${qual}#requires[${idx}]`,
+          procedure: qual,
+          kind: "requires",
+          file: this.file,
+          line: fn.line,
+          status: mark("unknown"),
+          trivially_satisfied: false,
+          assumptions: assumptionList,
+          reason,
+        });
+      });
+      ensures.forEach((_, idx) => {
+        obs.push({
+          id: `${qual}#ensures[${idx}]`,
+          procedure: qual,
+          kind: "ensures",
+          file: this.file,
+          line: fn.line,
+          status: mark("unknown"),
+          trivially_satisfied: false,
+          assumptions: assumptionList,
+          reason,
+        });
+      });
+      if (fn.ret && isRefinedTypeName(fn.ret, this.pkg)) {
+        obs.push({
+          id: `${qual}#refine[ret]`,
+          procedure: qual,
+          kind: "refine",
+          file: this.file,
+          line: fn.line,
+          status: mark("unknown"),
+          trivially_satisfied: false,
+          assumptions: assumptionList,
+          reason,
+        });
+      }
+      return obs;
+    }
     requires.forEach((c, idx) => {
       const id = `${qual}#requires[${idx}]`;
       try {

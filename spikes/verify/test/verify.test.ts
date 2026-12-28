@@ -345,3 +345,29 @@ test("Tier 4: refined parameter predicate is assumed in private proofs", () => {
   const byId = new Map(receipt.obligations.map((o: any) => [o.id, o]));
   assert.equal(byId.get("p.helper#ensures[0]").status, "proven");
 });
+
+test("nonlinear refinement/assume preconditions become unknown, not a crash", () => {
+  const dir = mkdtempSync(join(tmpdir(), "verify-pre-"));
+  const file = join(dir, "pre.lt");
+  writeFileSync(
+    file,
+    `pre_demo :: package {
+      M :: refine U8 where self * self >= 1
+      export api f :: (m: M) -> I64
+        ensures out == m
+      { m }
+      export api g :: (x: I64) -> I64
+        assume x * x >= 0
+        ensures out == x
+      { x }
+    }`,
+  );
+  const r = runCli(["--json", "--level", "smt", "--solver", "builtin", file]);
+  assert.notEqual(r.status, 2);
+  const receipt = JSON.parse(r.stdout);
+  const byId = new Map(receipt.obligations.map((o: any) => [o.id, o]));
+  assert.equal(byId.get("pre_demo.f#ensures[0]").status, "unknown");
+  assert.equal(byId.get("pre_demo.f#ensures[0]").reason, "unknown: nonlinear");
+  assert.equal(byId.get("pre_demo.g#ensures[0]").status, "unknown");
+  assert.equal(byId.get("pre_demo.g#ensures[0]").reason, "unknown: nonlinear");
+});
