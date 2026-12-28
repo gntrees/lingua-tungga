@@ -209,3 +209,14 @@ fn verify_model_accepts_arrow_lambdas_from_the_locked_example() {
     assert!(once.contains("    check: (s: St) => true\n"), "{once}");
     assert!(!once.contains("-> [Act()]"), "{once}");
 }
+
+#[test]
+fn binding_called_refine_is_not_a_refine_declaration() {
+    let src = "p :: package {\n  Y :: refine(1)\n}";
+    let file = parse_ok(src);
+    let pkg = &file.packages[0];
+    assert!(pkg
+        .items
+        .iter()
+        .any(|item| matches!(item, PackageItem::Binding(b) if b.name == "Y")));
+}

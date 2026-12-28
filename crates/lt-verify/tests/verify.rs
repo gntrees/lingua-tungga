@@ -644,3 +644,35 @@ fn nonlinear_refinement_or_assume_preconditions_become_unknown_not_crash() {
     let out = cli(&["--json", "--level", "smt", "--solver", "builtin", &path]);
     assert_ne!(out.status.code(), Some(2));
 }
+
+#[test]
+fn parser_accepts_typed_lambda_and_limits_call() {
+    let src = r#"
+model_demo :: package {
+  S :: struct { a: I64 }
+  A :: enum { One, Two }
+  m :: verify.model {
+    state: S
+    action: A
+    init: [S(a: 1)]
+    actions: (s: S) => [A.One, A.Two]
+    step: (s: S, a: A) => if a == A.One { Some(S(a: s.a)) } else { None }
+    check: (s: S) => s.a == 1
+    limits: Limits(max_states: 50, max_depth: 10)
+  }
+}
+"#;
+    let pkg = lt_verify::parse_program(src).expect("parse model");
+    assert_eq!(pkg.models.len(), 1);
+    assert_eq!(pkg.models[0].max_states, Some(50));
+    assert_eq!(pkg.models[0].max_depth, Some(10));
+}
+
+#[test]
+fn spec_hash_strips_comments_without_merging_tokens() {
+    let a = lt_verify::hash::spec_hash("a//c\nb");
+    let b = lt_verify::hash::spec_hash("a\nb");
+    let c = lt_verify::hash::spec_hash("ab");
+    assert_eq!(a, b);
+    assert_ne!(a, c);
+}

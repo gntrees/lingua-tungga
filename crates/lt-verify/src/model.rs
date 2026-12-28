@@ -140,8 +140,10 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             };
             if let Some(md) = max_depth {
                 if node.depth >= md && !act_items.is_empty() {
-                    limit_reason = Some("limit: max_depth".to_string());
-                    break;
+                    if limit_reason.is_none() {
+                        limit_reason = Some("limit: max_depth".to_string());
+                    }
+                    continue;
                 }
             }
             for a in act_items {
@@ -172,7 +174,9 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                     continue;
                 }
                 if visited.len() as i64 >= max_states {
-                    limit_reason = Some("limit: max_states".to_string());
+                    if limit_reason.is_none() {
+                        limit_reason = Some("limit: max_states".to_string());
+                    }
                     break;
                 }
                 visited.insert(key);
@@ -183,9 +187,6 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                     trace,
                     depth: node.depth + 1,
                 });
-            }
-            if limit_reason.is_some() {
-                break;
             }
         }
 

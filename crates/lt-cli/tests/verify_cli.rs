@@ -72,3 +72,45 @@ fn lt_verify_model_and_solver_usage() {
         .expect("run lt verify flags");
     assert_eq!(strict_and_allow.status.code(), Some(2));
 }
+
+#[test]
+fn lt_verify_emitted_ts_test_runs_with_lt_binary() {
+    let dir = std::env::temp_dir().join(format!("lt-verify-emit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = Command::new(bin())
+        .args([
+            "verify",
+            "--emit-tests",
+            "-t",
+            "ts",
+            "--out",
+            dir.to_str().unwrap(),
+            &fixture("refine.lt"),
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("emit tests");
+    assert!(
+        out.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let generated = dir.join("verify_refine_lt.test.ts");
+    assert!(generated.is_file());
+    let node = Command::new("node")
+        .args(["--test", generated.to_str().unwrap()])
+        .env("LT_VERIFY_BIN", bin())
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output();
+    match node {
+        Ok(n) => assert!(
+            n.status.success(),
+            "generated test failed: {} {}",
+            String::from_utf8_lossy(&n.stdout),
+            String::from_utf8_lossy(&n.stderr)
+        ),
+        Err(_) => eprintln!("node unavailable; skipping generated test execution"),
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

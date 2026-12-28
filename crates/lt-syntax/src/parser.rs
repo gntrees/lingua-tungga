@@ -520,9 +520,28 @@ impl<'a> Parser<'a> {
         if !self.at_contextual("refine") {
             return false;
         }
+        let line = self.peek().line;
         let next = self.peek_at(1);
-        next.line == self.peek().line
-            && (is_soft_name_token(&next.kind) || same_kind(&next.kind, &TokenKind::LParen))
+        if next.line != line || !is_soft_name_token(&next.kind) {
+            return false;
+        }
+        // Require `where` on the same declaration line before committing, so a
+        // package binding such as `Y :: refine(1)` stays a binding.
+        let mut n = 2usize;
+        while n <= 40 {
+            let tok = self.peek_at(n);
+            if tok.line != line || same_kind(&tok.kind, &TokenKind::Eof) {
+                return false;
+            }
+            if is_contextual_word(&tok.kind, "where") {
+                return true;
+            }
+            if same_kind(&tok.kind, &TokenKind::LBrace) {
+                return false;
+            }
+            n += 1;
+        }
+        false
     }
 
     /// `name :: verify.model { ... }` — all three words are contextual.

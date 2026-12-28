@@ -469,10 +469,11 @@ pub fn verify_contracts(
             .iter()
             .filter(|c| c.kind == ClauseKind::Assume)
             .collect();
-        let assumption_list: Vec<Assumption> = (0..assumes.len())
-            .map(|i| Assumption {
+        let assumption_list: Vec<Assumption> = assumes
+            .iter()
+            .map(|c| Assumption {
                 file: file.to_string(),
-                line: fn_decl.line + i,
+                line: c.line,
             })
             .collect();
         let seed = seed_for(file, &qual, 0);

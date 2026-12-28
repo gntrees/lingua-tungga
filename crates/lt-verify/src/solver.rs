@@ -1037,8 +1037,13 @@ pub fn check_vc(conds: &[F], post: F) -> VcResult {
                 Pruned::Unsat => continue,
                 Pruned::Cs(r) => r,
             };
-            if fm_unsat(&r)? {
-                continue;
+            match fm_unsat(&r) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(_) => {
+                    saw_complete = false;
+                    continue;
+                }
             }
             let mut vars: BTreeSet<String> = BTreeSet::new();
             for c in &r {
@@ -1213,10 +1218,11 @@ impl<'a> Verifier<'a> {
             .iter()
             .filter(|c| c.kind == ClauseKind::Assume)
             .collect();
-        let assumption_list: Vec<Assumption> = (0..assumes.len())
-            .map(|i| Assumption {
+        let assumption_list: Vec<Assumption> = assumes
+            .iter()
+            .map(|c| Assumption {
                 file: self.file.clone(),
-                line: fn_decl.line + i,
+                line: c.line,
             })
             .collect();
         let has_assumes = !assumes.is_empty();

@@ -233,7 +233,12 @@ impl Parser {
                         "assume" => ClauseKind::Assume,
                         _ => unreachable!(),
                     };
-                    clauses.push(Clause { kind, e });
+                    let clause_line = self.peek(0).line;
+                    clauses.push(Clause {
+                        kind,
+                        e,
+                        line: clause_line,
+                    });
                 }
             } else {
                 break;
@@ -375,7 +380,24 @@ impl Parser {
                     let rec = self.parse_expr(0)?;
                     let fields = match rec.kind {
                         ExprKind::Record(fields) => fields,
-                        _ => return Err(self.err("limits must be a record")),
+                        ExprKind::Call { callee, args } => {
+                            let is_limits = matches!(
+                                &callee.kind,
+                                ExprKind::Path(parts) if parts.len() == 1 && parts[0] == "Limits"
+                            );
+                            if !is_limits {
+                                return Err(self.err("limits must be a record or Limits(...)"));
+                            }
+                            let mut fields = Vec::new();
+                            for a in args {
+                                let Some(name) = a.name else {
+                                    return Err(self.err("Limits fields must be named"));
+                                };
+                                fields.push((name, a.e));
+                            }
+                            fields
+                        }
+                        _ => return Err(self.err("limits must be a record or Limits(...)")),
                     };
                     for (k, e) in fields {
                         let num = match e.kind {
@@ -666,6 +688,13 @@ impl Parser {
                     break;
                 }
                 params.push(self.next().v);
+                if self.is_p(":", 0) {
+                    self.i += 1;
+                    if self.parse_type().is_err() {
+                        ok = false;
+                        break;
+                    }
+                }
                 self.skip_nl();
                 if self.is_p(",", 0) {
                     self.i += 1;
@@ -675,7 +704,7 @@ impl Parser {
                 break;
             }
         }
-        if ok && self.is_p(")", 0) && self.is_p("=>", 1) {
+        if ok && self.is_p(")", 0) && (self.is_p("=>", 1) || self.is_p("->", 1)) {
             self.i += 1;
             self.i += 1;
             self.skip_nl();

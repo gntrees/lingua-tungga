@@ -382,8 +382,12 @@ pub fn emit_tests(opts: &CliOptions) -> Result<Vec<String>, String> {
                 }
             })
             .collect();
-        let mut arg_strings: Vec<String> =
-            vec![quote("--json"), quote("--level"), quote("contracts")];
+        let mut arg_strings: Vec<String> = vec![
+            quote("verify"),
+            quote("--json"),
+            quote("--level"),
+            quote("contracts"),
+        ];
         if let Some(seeds) = opts.seeds {
             arg_strings.push(quote("--seeds"));
             arg_strings.push(quote(&seeds.to_string()));

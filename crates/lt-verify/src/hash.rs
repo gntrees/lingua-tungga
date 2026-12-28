@@ -106,6 +106,9 @@ pub fn spec_hash(text: &str) -> String {
     for line in text.split_inclusive('\n') {
         if let Some(pos) = line.find("//") {
             no_comments.push_str(&line[..pos]);
+            if line.ends_with('\n') {
+                no_comments.push('\n');
+            }
         } else {
             no_comments.push_str(line);
         }

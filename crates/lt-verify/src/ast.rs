@@ -114,6 +114,7 @@ impl ClauseKind {
 pub struct Clause {
     pub kind: ClauseKind,
     pub e: Expr,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
