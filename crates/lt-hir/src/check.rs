@@ -259,100 +259,71 @@ fn type_mentions_refined(
     let Some(last) = ty.path.last() else {
         return false;
     };
-    let resolved: Option<(ModuleId, String)> =
-        if ty.path.len() >= 2 {
-            let qualifier = &ty.path[ty.path.len() - 2];
-            let module = &program.modules[module_id];
-            module
-                .imports
-                .iter()
-                .find(|imp| &imp.binding == qualifier)
-                .map(|imp| (imp.module, last.clone()))
-        } else {
-            let module = &program.modules[module_id];
-            if module.refines.iter().any(|r| &r.name == last)
-                || module.ast.items.iter().any(|item| {
-                    matches!(
-                        item,
-                        ast::PackageItem::Struct(d) if &d.name == last
-                    ) || matches!(item, ast::PackageItem::Enum(d) if &d.name == last)
-                })
-            {
-                Some((module_id, last.clone()))
-            } else {
-                let mut found = None;
-                for imp in &module.imports {
-                    for item in &imp.items {
-                        if &item.binding == last || &item.name == last {
-                            found = Some((imp.module, item.name.clone()));
-                            break;
-                        }
-                    }
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                if found.is_none() {
-                    // Re-exported declarations: follow exported imports in the
-                    // same module by declared name.
-                    for imp in &module.imports {
-                        if !imp.is_export {
-                            continue;
-                        }
-                        if let Some(target) = program.modules.get(imp.module) {
-                            if target.refines.iter().any(|r| &r.name == last)
-                            || target.ast.items.iter().any(|item| matches!(
-                                item,
-                                ast::PackageItem::Struct(d) if &d.name == last
-                            ) || matches!(item, ast::PackageItem::Enum(d) if &d.name == last))
-                        {
-                            found = Some((imp.module, last.clone()));
-                            break;
-                        }
-                        }
-                    }
-                }
-                found
-            }
-        };
-    let Some((target_module, target_name)) = resolved else {
-        return false;
-    };
-    if !seen.insert((target_module, target_name.clone())) {
+    let module = &program.modules[module_id];
+    if ty.path.len() >= 2 {
+        let qualifier = &ty.path[ty.path.len() - 2];
+        if let Some(imp) = module.imports.iter().find(|imp| &imp.binding == qualifier) {
+            return mentions_in_module(program, imp.module, last, seen, false);
+        }
         return false;
     }
-    let Some(m) = program.modules.get(target_module) else {
+    mentions_in_module(program, module_id, last, seen, true)
+}
+
+fn mentions_in_module(
+    program: &Program,
+    module_id: ModuleId,
+    name: &str,
+    seen: &mut HashSet<(ModuleId, String)>,
+    follow_all_imports: bool,
+) -> bool {
+    let Some(m) = program.modules.get(module_id) else {
         return false;
     };
-    if m.refines.iter().any(|r| r.name == target_name) {
+    if !seen.insert((module_id, name.to_string())) {
+        return false;
+    }
+    if m.refines.iter().any(|r| r.name == name) {
         return true;
     }
     for item in &m.ast.items {
         match item {
-            ast::PackageItem::Struct(d) if d.name == target_name => {
+            ast::PackageItem::Struct(d) if d.name == name => {
                 if d.invariant.is_some() {
                     return true;
                 }
                 if d.fields
                     .iter()
-                    .any(|f| type_mentions_refined(program, target_module, &f.ty, seen))
+                    .any(|f| type_mentions_refined(program, module_id, &f.ty, seen))
                 {
                     return true;
                 }
             }
-            ast::PackageItem::Enum(d) if d.name == target_name => {
+            ast::PackageItem::Enum(d) if d.name == name => {
                 if d.invariant.is_some() {
                     return true;
                 }
                 if d.variants.iter().any(|v| {
                     v.payload
                         .iter()
-                        .any(|t| type_mentions_refined(program, target_module, t, seen))
+                        .any(|t| type_mentions_refined(program, module_id, t, seen))
                 }) {
                     return true;
                 }
             }
             _ => {}
+        }
+    }
+    for imp in &m.imports {
+        if !follow_all_imports && !imp.is_export {
+            continue;
+        }
+        for import_item in &imp.items {
+            if import_item.binding == name
+                && mentions_in_module(program, imp.module, &import_item.name, seen, false)
+            {
+                return true;
+            }
         }
     }
     false
