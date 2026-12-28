@@ -108,12 +108,7 @@ impl Receipt {
                 ])
             })
             .collect();
-        let targets = self
-            .targets
-            .iter()
-            .cloned()
-            .map(Json::Str)
-            .collect();
+        let targets = self.targets.iter().cloned().map(Json::Str).collect();
         let solver = match &self.solver {
             Some(s) => Json::obj(vec![
                 ("name", Json::Str(s.name.clone())),
@@ -140,11 +135,7 @@ impl Receipt {
                 .map(|(proc, args)| {
                     (
                         proc.clone(),
-                        Json::Obj(
-                            args.iter()
-                                .map(|(k, v)| (k.clone(), v.clone()))
-                                .collect(),
-                        ),
+                        Json::Obj(args.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
                     )
                 })
                 .collect(),
@@ -153,10 +144,7 @@ impl Receipt {
         Json::obj(vec![
             ("version", Json::Num(self.version)),
             ("sources", Json::Arr(sources)),
-            (
-                "target_semantics",
-                Json::Str(self.target_semantics.clone()),
-            ),
+            ("target_semantics", Json::Str(self.target_semantics.clone())),
             ("targets", Json::Arr(targets)),
             ("solver", solver),
             ("model_checker", model_checker),
@@ -175,10 +163,9 @@ pub struct ParsedFile {
 pub fn parse_files(files: &[String]) -> Result<Vec<ParsedFile>, String> {
     let mut out = Vec::new();
     for file in files {
-        let text = fs::read_to_string(file)
-            .map_err(|e| format!("cannot read '{}': {}", file, e))?;
-        let pkg = parse_program(&text)
-            .map_err(|e| format!("{}: {}", file, e))?;
+        let text =
+            fs::read_to_string(file).map_err(|e| format!("cannot read '{}': {}", file, e))?;
+        let pkg = parse_program(&text).map_err(|e| format!("{}: {}", file, e))?;
         out.push(ParsedFile {
             file: file.clone(),
             pkg,
@@ -395,11 +382,8 @@ pub fn emit_tests(opts: &CliOptions) -> Result<Vec<String>, String> {
                 }
             })
             .collect();
-        let mut arg_strings: Vec<String> = vec![
-            quote("--json"),
-            quote("--level"),
-            quote("contracts"),
-        ];
+        let mut arg_strings: Vec<String> =
+            vec![quote("--json"), quote("--level"), quote("contracts")];
         if let Some(seeds) = opts.seeds {
             arg_strings.push(quote("--seeds"));
             arg_strings.push(quote(&seeds.to_string()));

@@ -99,6 +99,7 @@ impl PackageDecl {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum PackageItem {
     Struct(StructDecl),
     Enum(EnumDecl),

@@ -1,7 +1,19 @@
+#![allow(
+    clippy::get_first,
+    clippy::inherent_to_string,
+    clippy::should_implement_trait,
+    clippy::manual_clamp,
+    clippy::collapsible_if,
+    clippy::if_same_then_else,
+    clippy::type_complexity,
+    clippy::while_let_loop
+)]
+
 // lt-verify: pure-Rust port of the LT verification spike (Tiers 1-4).
 // Std-only, no external crates, no z3 binary.
 
 pub mod ast;
+pub mod cli;
 pub mod hash;
 pub mod json;
 pub mod lexer;

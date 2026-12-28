@@ -92,10 +92,7 @@ impl Obligation {
     pub fn to_json(&self) -> Json {
         let mut fields: Vec<(String, Json)> = vec![
             ("id".to_string(), Json::Str(self.id.clone())),
-            (
-                "procedure".to_string(),
-                Json::Str(self.procedure.clone()),
-            ),
+            ("procedure".to_string(), Json::Str(self.procedure.clone())),
             ("kind".to_string(), Json::Str(self.kind.clone())),
         ];
         if let Some(file) = &self.file {

@@ -531,9 +531,7 @@ impl Parser {
             }
             return Ok(Stmt::Return(Some(self.parse_expr(0)?)));
         }
-        if self.is_id(Some("assume"), 0)
-            && self.peek(1).kind != TokenKind::Nl
-            && !self.is_p("(", 1)
+        if self.is_id(Some("assume"), 0) && self.peek(1).kind != TokenKind::Nl && !self.is_p("(", 1)
         {
             self.i += 1;
             return Ok(Stmt::Assume(self.parse_expr(0)?));
@@ -607,10 +605,7 @@ impl Parser {
             let op = self.next().v;
             let e = self.parse_unary()?;
             return Ok(Expr {
-                kind: ExprKind::Un {
-                    op,
-                    e: Box::new(e),
-                },
+                kind: ExprKind::Un { op, e: Box::new(e) },
             });
         }
         self.parse_postfix()
@@ -706,10 +701,9 @@ impl Parser {
         let t = self.peek(0).clone();
         if t.kind == TokenKind::Num {
             self.i += 1;
-            let v: i64 = t
-                .v
-                .parse()
-                .map_err(|_| self.err("invalid number literal"))?;
+            let v: i64 =
+                t.v.parse()
+                    .map_err(|_| self.err("invalid number literal"))?;
             return Ok(Expr {
                 kind: ExprKind::Num(v),
             });

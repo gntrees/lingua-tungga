@@ -43,6 +43,7 @@ fn run(args: &[String]) -> i32 {
         Some("build") => cmd_build(&args[1..]),
         Some("api") => cmd_api(&args[1..]),
         Some("test") => cmd_test(&args[1..]),
+        Some("verify") => lt_verify::cli::run(&args[1..]),
         Some("ir") => cmd_ir(&args[1..]),
         Some("update") => cmd_update(&args[1..]),
         Some("vendor") => cmd_vendor(&args[1..]),
@@ -76,6 +77,8 @@ usage:
   lt test -t ts|py|go|c|rs [--offline] [--no-ownership] <entry>...
                             emit + run the conformance suite
                             (--usage also emits the calling examples)
+  lt verify [--level contracts|model|smt|all] [--json] <file.lt>...
+                            verify contracts, models, refinements (see docs)
   lt ir <entry>             lower to IR and dump it (debugging)
   lt add <key> --git <url> --version <req> [--root <dir>]
   lt add <key> --path <dir> [--root <dir>]

@@ -376,12 +376,7 @@ impl<'a> Runtime<'a> {
     }
 }
 
-pub fn eval_expr(
-    e: &Expr,
-    env: &Env,
-    rt: &mut Runtime,
-    ctx: &mut CallCtx,
-) -> EvalResult<Val> {
+pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
     match &e.kind {
         ExprKind::Num(v) => Ok(int(*v)),
         ExprKind::Bool(b) => Ok(bool_(*b)),
@@ -446,12 +441,7 @@ pub fn eval_expr(
     }
 }
 
-fn eval_path(
-    parts: &[String],
-    env: &Env,
-    rt: &mut Runtime,
-    ctx: &mut CallCtx,
-) -> EvalResult<Val> {
+fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
     if parts.len() == 1 {
         let name = &parts[0];
         if let Some(local) = env.get(name) {
@@ -595,10 +585,7 @@ fn eval_call(
                         return Err(format!("missing field '{}' in {}", fname, nm));
                     }
                 }
-                return Ok(Val::Struct {
-                    ty: nm,
-                    fields,
-                });
+                return Ok(Val::Struct { ty: nm, fields });
             }
             if nm == "abs" {
                 if args.len() != 1 {
@@ -615,7 +602,11 @@ fn eval_call(
                 }
                 match (&args[0], &args[1]) {
                     (Val::Int(a), Val::Int(b)) => {
-                        return Ok(int(if nm == "min" { (*a).min(*b) } else { (*a).max(*b) }))
+                        return Ok(int(if nm == "min" {
+                            (*a).min(*b)
+                        } else {
+                            (*a).max(*b)
+                        }))
                     }
                     _ => return Err(format!("{} expects two Ints", nm)),
                 }
@@ -910,7 +901,10 @@ pub fn eval_stmts(
             }
         }
     }
-    Ok(ExecResult { ret: false, v: last })
+    Ok(ExecResult {
+        ret: false,
+        v: last,
+    })
 }
 
 pub fn eval_block_value(

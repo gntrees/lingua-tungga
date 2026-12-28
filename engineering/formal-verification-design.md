@@ -1,6 +1,10 @@
 # Formal verification for Lingua Tungga — locked design
 
-Status: **locked design** (grilling rounds 1–4, 2026-12). Not implemented yet.
+Status: **locked design** (grilling rounds 1–4, 2026-12). Partially
+implemented (2026-12-28): syntax/erasure in `lt-syntax`/`lt-hir`/`lt-ir`, the
+Rust verification engine in `crates/lt-verify`, and `lt verify` CLI. Still
+verification-subset only: external z3, five-target test emission, fixed-width
+overflow side conditions, and compiler-side contract type checking remain.
 Target horizon: after the v5.0 low-level-types redesign, so the spec fragment
 below talks about fixed-width integers (`I64`, `U64`, …), not the removed `Int`.
 

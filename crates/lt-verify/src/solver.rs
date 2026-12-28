@@ -87,7 +87,10 @@ impl Frac {
         Frac::new(self.n * o.d, self.d * o.n)
     }
     pub fn neg(self) -> Frac {
-        Frac { n: -self.n, d: self.d }
+        Frac {
+            n: -self.n,
+            d: self.d,
+        }
     }
     pub fn sign(self) -> i32 {
         if self.n == 0 {
@@ -129,10 +132,7 @@ fn lin_num_i(n: i64) -> Lin {
 fn lin_var(name: &str) -> Lin {
     let mut t = BTreeMap::new();
     t.insert(name.to_string(), Frac::from_i64(1));
-    Lin {
-        c: Frac::zero(),
-        t,
-    }
+    Lin { c: Frac::zero(), t }
 }
 
 fn lin_const(x: &Lin) -> Option<Frac> {
@@ -149,10 +149,7 @@ fn lin_add(a: &Lin, b: &Lin) -> Lin {
         let prev = t.get(k).copied().unwrap_or_else(Frac::zero);
         t.insert(k.clone(), prev.add(*v));
     }
-    lin_clean(Lin {
-        c: a.c.add(b.c),
-        t,
-    })
+    lin_clean(Lin { c: a.c.add(b.c), t })
 }
 
 fn lin_neg(a: &Lin) -> Lin {
@@ -160,10 +157,7 @@ fn lin_neg(a: &Lin) -> Lin {
     for (k, v) in &a.t {
         t.insert(k.clone(), v.neg());
     }
-    Lin {
-        c: a.c.neg(),
-        t,
-    }
+    Lin { c: a.c.neg(), t }
 }
 
 fn lin_sub(a: &Lin, b: &Lin) -> Lin {
@@ -175,10 +169,7 @@ fn lin_scale(a: &Lin, k: Frac) -> Lin {
     for (name, v) in &a.t {
         t.insert(name.clone(), v.mul(k));
     }
-    lin_clean(Lin {
-        c: a.c.mul(k),
-        t,
-    })
+    lin_clean(Lin { c: a.c.mul(k), t })
 }
 
 // ---------- formulas ----------
@@ -266,9 +257,7 @@ fn mk_cmp(op: &str, l: &Lin, r: &Lin) -> UR<F> {
 enum SV {
     Num(Lin),
     Bool(F),
-    Struct {
-        fields: BTreeMap<String, SV>,
-    },
+    Struct { fields: BTreeMap<String, SV> },
 }
 
 fn sv_bool(f: F) -> SV {
@@ -380,9 +369,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
                     cur = match cur {
                         SV::Struct { ref fields, .. } => match fields.get(part) {
                             Some(f) => f.clone(),
-                            None => {
-                                return Err(Unknown::owned(format!("unknown_field:{}", part)))
-                            }
+                            None => return Err(Unknown::owned(format!("unknown_field:{}", part))),
                         },
                         _ => return Err(Unknown::new("non_struct_field")),
                     };
@@ -469,8 +456,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
                     }
                     let inv = Frac::new(1, 1).div(rc);
                     let scaled = lin_scale(&ll, inv);
-                    let integral = scaled.c.d == 1
-                        && scaled.t.values().all(|v| v.d == 1);
+                    let integral = scaled.c.d == 1 && scaled.t.values().all(|v| v.d == 1);
                     if !integral {
                         return Err(Unknown::new("division"));
                     }
@@ -527,10 +513,9 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<SV> {
             }
             inline_call(&fn_decl, eval_args, ctx)
         }
-        ExprKind::List(_)
-        | ExprKind::Record(_)
-        | ExprKind::Lambda { .. }
-        | ExprKind::If { .. } => Err(Unknown::new("unsupported_spec_expr")),
+        ExprKind::List(_) | ExprKind::Record(_) | ExprKind::Lambda { .. } | ExprKind::If { .. } => {
+            Err(Unknown::new("unsupported_spec_expr"))
+        }
     }
 }
 
@@ -974,10 +959,7 @@ fn eval_constraint(c: &Constraint, asn: &BTreeMap<String, i64>) -> bool {
     lhs <= c.rhs.to_f64() + 1e-9
 }
 
-fn find_assignment(
-    cs: &[Constraint],
-    vars: &[String],
-) -> Option<BTreeMap<String, i64>> {
+fn find_assignment(cs: &[Constraint], vars: &[String]) -> Option<BTreeMap<String, i64>> {
     let dom: [i64; 11] = [-8, -5, -3, -2, -1, 0, 1, 2, 3, 5, 8];
     let n = vars.len();
     let mut limit = 30000i64;
@@ -1485,10 +1467,7 @@ impl<'a> Verifier<'a> {
         // Loop obligations collected by symbolic execution.
         let mut groups: Vec<(String, Vec<VC>)> = Vec::new();
         for vc in ctx.vcs.clone() {
-            let suffix = vc
-                .id_suffix
-                .clone()
-                .unwrap_or_else(|| "#loop".to_string());
+            let suffix = vc.id_suffix.clone().unwrap_or_else(|| "#loop".to_string());
             if let Some(g) = groups.iter_mut().find(|(s, _)| *s == suffix) {
                 g.1.push(vc);
             } else {
@@ -1563,8 +1542,7 @@ impl<'a> Verifier<'a> {
                                 env.insert(pname.clone(), sv_num(lin_var(pname)));
                             }
                             env.insert("self".to_string(), out_val.clone());
-                            let post =
-                                expr_bool_to_f(&ref_decl.predicate, &env, &mut ctx)?;
+                            let post = expr_bool_to_f(&ref_decl.predicate, &env, &mut ctx)?;
                             Ok(check_vc(out_conds, post))
                         })();
                         match eval_post {

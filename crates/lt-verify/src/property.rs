@@ -122,7 +122,12 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
         return Val::Variant {
             ty: "Result".to_string(),
             variant: if okv { "Ok" } else { "Err" }.to_string(),
-            payload: vec![gen_value(if okv { &inner } else { &err_ty }, rng, pkg, depth + 1)],
+            payload: vec![gen_value(
+                if okv { &inner } else { &err_ty },
+                rng,
+                pkg,
+                depth + 1,
+            )],
         };
     }
     if name == "List" || (ty.args.len() == 1 && name == "Set") {
@@ -155,11 +160,10 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
     if let Some(en) = pkg.find_enum(name) {
         if !en.variants.is_empty() {
             let v = pick(rng, &en.variants).clone();
-            let payload = v
-                .1
-                .iter()
-                .map(|p| gen_value(p, rng, pkg, depth + 1))
-                .collect();
+            let payload =
+                v.1.iter()
+                    .map(|p| gen_value(p, rng, pkg, depth + 1))
+                    .collect();
             return Val::Variant {
                 ty: name.to_string(),
                 variant: v.0,
@@ -425,10 +429,7 @@ fn target_entry(
             "min_accepted".to_string(),
             Json::Num(opts.min_accepted as i64),
         ),
-        (
-            "status".to_string(),
-            Json::Str(status.as_str().to_string()),
-        ),
+        ("status".to_string(), Json::Str(status.as_str().to_string())),
     ];
     if let Some(sj) = shrunk_json {
         fields.push(("shrunk_input".to_string(), sj.clone()));
@@ -544,14 +545,7 @@ pub fn verify_contracts(
 
         for (idx, _) in requires.iter().enumerate() {
             let st = mark_assumed(assumption_list.len(), req_status);
-            let entry = target_entry(
-                opts,
-                seed,
-                attempts_done,
-                accepted,
-                st,
-                None,
-            );
+            let entry = target_entry(opts, seed, attempts_done, accepted, st, None);
             let mut ob = Obligation::base(
                 &format!("{}#requires[{}]", qual, idx),
                 &qual,

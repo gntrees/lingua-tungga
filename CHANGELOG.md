@@ -4,6 +4,19 @@
 
 ### Added
 
+- **Verification syntax and Rust verification engine (Tiers 1–4 prototype).**
+  `lt-syntax` now parses and formats ghost forms from
+  `engineering/formal-verification-design.md`: inline `requires`/`ensures`/
+  `assume`/`decreases`, struct/enum `invariant`, `spec` helper procedures,
+  `refine Base where predicate`, `verify.model` blocks, and loop
+  `invariant`/`decreases`; HIR/IR erase all ghost forms from codegen. New crate
+  `lt-verify` ports the verification spike engine to std-only Rust (Tier 1
+  seeded property tests + shrinking, Tier 2 BFS model checker with shortest
+  traces, Tier 3 symbolic execution + linear solver, Tier 4 refinements), and
+  `lt verify` exposes the same CLI/receipt/exit-code surface. This is still the
+  verification subset: no external z3 adapter, no five-target test emission,
+  no fixed-width overflow side conditions yet.
+
 - **Native packages and compiler plugins.** `name :: native { ... }` declares an
   interface-only package whose `struct`/`enum`/`handle` declarations are still
   emitted by the compiler, while bodyless procedures and initializer-less typed

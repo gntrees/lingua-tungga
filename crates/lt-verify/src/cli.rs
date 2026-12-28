@@ -1,0 +1,163 @@
+// Shared CLI entry point for `lt-verify` and `lt verify`.
+use crate::verify::{emit_tests, format_human, run_verify, CliOptions, Levels};
+
+fn usage() -> i32 {
+    eprintln!(
+        "lt verify [options] <file.lt>...
+
+options:
+  --level contracts|model|smt|all   default: contracts + model
+  --strict                          promote unknown/assumed to errors
+  --allow-unproven                  downgrade failed obligations to warnings
+  --solver builtin                  required for --level smt
+  --seeds N                         Tier 1 attempt budget (default 1000)
+  --fuzz                            double the Tier 1 budget
+  --json                            print the receipt JSON
+  --emit-tests -t ts --out DIR      generate a target TS property test file
+  -t ts                             target for Tier 1 (only ts supported)
+  --out DIR                         output dir (default out/verify)"
+    );
+    2
+}
+
+pub fn run(argv: &[String]) -> i32 {
+    let mut args: Vec<String> = argv.to_vec();
+    if args.first().map(String::as_str) == Some("verify") {
+        args.remove(0);
+    }
+    let mut opts = CliOptions::default();
+    let mut i = 0usize;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--help" | "-h" => return usage(),
+            "--strict" => opts.strict = true,
+            "--allow-unproven" => opts.allow_unproven = true,
+            "--json" => opts.json = true,
+            "--fuzz" => opts.fuzz = true,
+            "--emit-tests" => opts.emit_tests = true,
+            "--level" => {
+                i += 1;
+                let v = match args.get(i) {
+                    Some(v) => v.as_str(),
+                    None => return usage(),
+                };
+                let mut levels = Levels {
+                    contracts: false,
+                    model: false,
+                    smt: false,
+                };
+                if v == "all" {
+                    levels.contracts = true;
+                    levels.model = true;
+                    levels.smt = true;
+                } else {
+                    for part in v.split(',') {
+                        match part {
+                            "contracts" => levels.contracts = true,
+                            "model" => levels.model = true,
+                            "smt" => levels.smt = true,
+                            _ => return usage(),
+                        }
+                    }
+                }
+                opts.levels = levels;
+            }
+            "--solver" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => opts.solver = Some(v.clone()),
+                    None => return usage(),
+                }
+            }
+            "--seeds" => {
+                i += 1;
+                let v = match args.get(i) {
+                    Some(v) => v,
+                    None => return usage(),
+                };
+                match v.parse::<i64>() {
+                    Ok(n) if n > 0 => opts.seeds = Some(n as u64),
+                    _ => return usage(),
+                }
+            }
+            "-t" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => opts.target = v.clone(),
+                    None => return usage(),
+                }
+            }
+            "--out" => {
+                i += 1;
+                match args.get(i) {
+                    Some(v) => opts.out_dir = v.clone(),
+                    None => return usage(),
+                }
+            }
+            other if other.starts_with('-') => return usage(),
+            _ => opts.files.push(a.to_string()),
+        }
+        i += 1;
+    }
+
+    if opts.files.is_empty() {
+        return usage();
+    }
+    if opts.strict && opts.allow_unproven {
+        eprintln!("verify: --strict and --allow-unproven are mutually exclusive");
+        return 2;
+    }
+    if opts.target != "ts" {
+        eprintln!("verify: only -t ts is supported for Tier 1 in this build");
+        return 2;
+    }
+    if opts.emit_tests {
+        match emit_tests(&opts) {
+            Ok(written) => {
+                for f in written {
+                    println!("wrote {}", f);
+                }
+                return 0;
+            }
+            Err(e) => {
+                eprintln!("verify: {}", e);
+                return 2;
+            }
+        }
+    }
+    if opts.levels.smt {
+        match opts.solver.as_deref() {
+            Some("builtin") => {}
+            Some(other) => {
+                eprintln!(
+                    "verify: external solver adapter '{}' is not wired yet; use --solver builtin",
+                    other
+                );
+                return 2;
+            }
+            None => {
+                eprintln!("verify: --level smt requires --solver builtin");
+                return 2;
+            }
+        }
+    }
+    match run_verify(&opts) {
+        Ok(run) => {
+            if opts.json {
+                println!("{}", run.receipt.to_json().to_string_pretty());
+            } else {
+                println!("{}", format_human(&run.receipt));
+            }
+            if run.errors > 0 {
+                1
+            } else {
+                0
+            }
+        }
+        Err(e) => {
+            eprintln!("verify: {}", e);
+            2
+        }
+    }
+}

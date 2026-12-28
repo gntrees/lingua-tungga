@@ -1,8 +1,8 @@
 [package]
 name = "lt-verify"
-version = "0.17.3"
-edition = "2021"
-license = "MIT"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
 description = "Pure-Rust port of the LT verification spike (Tiers 1-4, std-only)"
 
 [lib]
@@ -13,4 +13,3 @@ path = "src/lib.rs"
 name = "lt-verify"
 path = "src/main.rs"
 
-[workspace]

@@ -21,9 +21,10 @@ fn fixture(name: &str) -> String {
 }
 
 fn default_opts(file: &str) -> CliOptions {
-    let mut o = CliOptions::default();
-    o.files = vec![file.to_string()];
-    o
+    CliOptions {
+        files: vec![file.to_string()],
+        ..Default::default()
+    }
 }
 
 fn run_levels(file: &str, levels: Levels, seeds: Option<u64>, fuzz: bool) -> VerifyRun {
@@ -113,11 +114,7 @@ fn target0(o: &Obligation) -> &Json {
 
 fn temp_file(name: &str, content: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "lt-verify-test-{}-{}",
-        std::process::id(),
-        n
-    ));
+    let dir = std::env::temp_dir().join(format!("lt-verify-test-{}-{}", std::process::id(), n));
     fs::create_dir_all(&dir).unwrap();
     let p = dir.join(name);
     fs::write(&p, content).unwrap();
@@ -157,11 +154,32 @@ fn tier1_witnessed_pass_shrinking_failure_no_accepted_failure() {
     assert_eq!(broken.status, Status::Failed);
     assert!(matches!(broken.counterexample, Ce::Value(_)));
     let shrunk = json_field(target0(broken), "shrunk_input").unwrap();
+    let x: i64 = json_str(json_field(shrunk, "x").unwrap())
+        .unwrap()
+        .parse()
+        .unwrap();
     let lo: i64 = json_str(json_field(shrunk, "lo").unwrap())
         .unwrap()
         .parse()
         .unwrap();
-    assert!(lo >= 1, "shrunk lo should be >= 1, got {}", lo);
+    let hi: i64 = json_str(json_field(shrunk, "hi").unwrap())
+        .unwrap()
+        .parse()
+        .unwrap();
+    // The shrunk input must still satisfy requires (lo <= hi) and break
+    // ensures (x < lo); it need not be a unique global minimum.
+    assert!(
+        lo <= hi,
+        "shrunk input must keep requires: lo={} hi={}",
+        lo,
+        hi
+    );
+    assert!(
+        x < lo,
+        "shrunk input must still fail ensures: x={} lo={}",
+        x,
+        lo
+    );
 
     let bad = by("contracts.bad_requires#ensures[0]");
     assert_eq!(bad.status, Status::Failed);
@@ -314,18 +332,10 @@ fn tier3_smt_proves_contracts_reports_counterexample_and_loop_invariants() {
     for id in loop_ids {
         assert_eq!(by(id).status, Status::Proven);
     }
-    assert_eq!(
-        by("contracts.count_down#ensures[0]").status,
-        Status::Proven
-    );
+    assert_eq!(by("contracts.count_down#ensures[0]").status, Status::Proven);
 
     let out = cli(&[
-        "--json",
-        "--level",
-        "smt",
-        "--solver",
-        "builtin",
-        &contracts,
+        "--json", "--level", "smt", "--solver", "builtin", &contracts,
     ]);
     assert_eq!(out.status.code(), Some(1));
 }
@@ -337,10 +347,7 @@ fn tier3_unknown_recursion_loop_and_solver_requirement() {
     let rec = by_id(&run.receipt.obligations, "unknowns.rec_sum#ensures[0]");
     assert_eq!(rec.status, Status::Unknown);
     assert_eq!(rec.reason.as_deref(), Some("unknown: recursion"));
-    let no_inv = by_id(
-        &run.receipt.obligations,
-        "unknowns.no_invariant#ensures[0]",
-    );
+    let no_inv = by_id(&run.receipt.obligations, "unknowns.no_invariant#ensures[0]");
     assert_eq!(no_inv.status, Status::Unknown);
     assert_eq!(no_inv.reason.as_deref(), Some("unknown: loop"));
 
@@ -377,24 +384,13 @@ fn tier4_refinement_return_proof_counterexample_api_param_rejection_and_runtime_
     let fn_decl = &pkg.functions[0];
     assert_eq!(fn_decl.name, "check_ok");
     let mut ctx = new_ctx(200000);
-    let yes = rt
-        .call_fn("check_ok", vec![int(5)], &mut ctx)
-        .unwrap();
-    let no = rt
-        .call_fn("check_ok", vec![int(0)], &mut ctx)
-        .unwrap();
+    let yes = rt.call_fn("check_ok", vec![int(5)], &mut ctx).unwrap();
+    let no = rt.call_fn("check_ok", vec![int(0)], &mut ctx).unwrap();
     assert_eq!(canonical(&yes), canonical(&some(int(5))));
     assert_eq!(canonical(&no), canonical(&none()));
 
     // CLI exit 1 due to failed public refine obligations.
-    let out = cli(&[
-        "--json",
-        "--level",
-        "smt",
-        "--solver",
-        "builtin",
-        &refine,
-    ]);
+    let out = cli(&["--json", "--level", "smt", "--solver", "builtin", &refine]);
     assert_eq!(out.status.code(), Some(1));
 }
 
@@ -408,12 +404,7 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
     assert_eq!(both.status.code(), Some(2));
 
     let strict = cli(&[
-        "--strict",
-        "--level",
-        "smt",
-        "--solver",
-        "builtin",
-        &unknowns,
+        "--strict", "--level", "smt", "--solver", "builtin", &unknowns,
     ]);
     assert_eq!(strict.status.code(), Some(1));
 
@@ -428,11 +419,7 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
     assert_eq!(allow.status.code(), Some(0));
 
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir = std::env::temp_dir().join(format!(
-        "lt-verify-emit-{}-{}",
-        std::process::id(),
-        n
-    ));
+    let dir = std::env::temp_dir().join(format!("lt-verify-emit-{}-{}", std::process::id(), n));
     let dir_str = dir.to_string_lossy().to_string();
     let emit = cli(&["--emit-tests", "-t", "ts", "--out", &dir_str, &refine]);
     assert_eq!(emit.status.code(), Some(0));
@@ -457,20 +444,9 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
     }
 
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
-    let dir2 = std::env::temp_dir().join(format!(
-        "lt-verify-emit-{}-{}",
-        std::process::id(),
-        n
-    ));
+    let dir2 = std::env::temp_dir().join(format!("lt-verify-emit-{}-{}", std::process::id(), n));
     let dir2_str = dir2.to_string_lossy().to_string();
-    let emit2 = cli(&[
-        "--emit-tests",
-        "-t",
-        "ts",
-        "--out",
-        &dir2_str,
-        &contracts,
-    ]);
+    let emit2 = cli(&["--emit-tests", "-t", "ts", "--out", &dir2_str, &contracts]);
     assert_eq!(emit2.status.code(), Some(0));
     let generated2 = dir2.join("verify_contracts_lt.test.ts");
     assert!(generated2.exists());
@@ -507,8 +483,14 @@ fn tier3_truncating_division_not_linearized_unsoundly() {
     let div2 = by.get("div_demo.div2#ensures[0]").unwrap();
     assert_eq!(div2.status, Status::Unknown);
     assert_eq!(div2.reason.as_deref(), Some("unknown: division"));
-    assert_eq!(by.get("div_demo.half7#ensures[0]").unwrap().status, Status::Proven);
-    assert_eq!(by.get("div_demo.modconst#ensures[0]").unwrap().status, Status::Proven);
+    assert_eq!(
+        by.get("div_demo.half7#ensures[0]").unwrap().status,
+        Status::Proven
+    );
+    assert_eq!(
+        by.get("div_demo.modconst#ensures[0]").unwrap().status,
+        Status::Proven
+    );
 }
 
 #[test]
@@ -609,7 +591,9 @@ fn enum_invariant_parses_rejects_api_param_and_runtime_check_validates() {
     };
     let mut ctx = new_ctx(200000);
     let yes = rt.call_fn("check_ok", vec![red.clone()], &mut ctx).unwrap();
-    let no = rt.call_fn("check_ok", vec![blue.clone()], &mut ctx).unwrap();
+    let no = rt
+        .call_fn("check_ok", vec![blue.clone()], &mut ctx)
+        .unwrap();
     assert_eq!(canonical(&yes), canonical(&some(red)));
     assert_eq!(canonical(&no), canonical(&none()));
 }
@@ -629,14 +613,7 @@ fn tier4_refined_parameter_predicate_assumed_in_private_proofs() {
     let run = run_levels(&path, smt_only(), None, false);
     let ob = by_id(&run.receipt.obligations, "p.helper#ensures[0]");
     assert_eq!(ob.status, Status::Proven);
-    let out = cli(&[
-        "--json",
-        "--level",
-        "smt",
-        "--solver",
-        "builtin",
-        &path,
-    ]);
+    let out = cli(&["--json", "--level", "smt", "--solver", "builtin", &path]);
     assert_eq!(out.status.code(), Some(0));
 }
 
@@ -664,13 +641,6 @@ fn nonlinear_refinement_or_assume_preconditions_become_unknown_not_crash() {
     assert_eq!(g.status, Status::Unknown);
     assert_eq!(g.reason.as_deref(), Some("unknown: nonlinear"));
 
-    let out = cli(&[
-        "--json",
-        "--level",
-        "smt",
-        "--solver",
-        "builtin",
-        &path,
-    ]);
+    let out = cli(&["--json", "--level", "smt", "--solver", "builtin", &path]);
     assert_ne!(out.status.code(), Some(2));
 }

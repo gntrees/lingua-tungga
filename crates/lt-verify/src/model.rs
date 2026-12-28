@@ -31,12 +31,7 @@ struct Node {
     depth: i64,
 }
 
-pub fn verify_model(
-    pkg: &Package,
-    rt: &mut Runtime,
-    model: &ModelDecl,
-    file: &str,
-) -> Obligation {
+pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &str) -> Obligation {
     let qual = format!("{}.{}", pkg.name, model.name);
     let id = format!("{}#model", qual);
     let max_states = model.max_states.unwrap_or(100000);
@@ -121,7 +116,8 @@ pub fn verify_model(
             match chk {
                 Val::Bool(true) => {}
                 Val::Bool(false) => {
-                    let trace: Vec<Json> = node.trace.iter().map(|v| Json::Str(pretty(v))).collect();
+                    let trace: Vec<Json> =
+                        node.trace.iter().map(|v| Json::Str(pretty(v))).collect();
                     let ce = Json::obj(vec![
                         ("trace", Json::Arr(trace)),
                         ("state", value_to_json(&node.state)),
@@ -150,12 +146,8 @@ pub fn verify_model(
             }
             for a in act_items {
                 let mut sctx = new_ctx(50000);
-                let nxt = call_lambda(
-                    &step_fn,
-                    vec![node.state.clone(), a.clone()],
-                    rt,
-                    &mut sctx,
-                )?;
+                let nxt =
+                    call_lambda(&step_fn, vec![node.state.clone(), a.clone()], rt, &mut sctx)?;
                 let next_state = match nxt {
                     Val::Variant {
                         ty,
