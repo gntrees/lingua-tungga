@@ -87,10 +87,13 @@ All decisions below are locked by the grilling rounds (ledger in §9).
 
 Contracts are written with the same expressions, literals, `match`, struct/
 enum constructors, `if`, and procedure calls as LT. A spec expression must
-type-check under the *spec rules* (§5) in addition to ordinary LT typing.
-Contract clauses are attached inline to the procedure signature; `invariant`
-clauses attach to `api struct`/`api enum` or a loop. No separate `.ltspec`
-files, no separate DSL, no separate `contract { }` block.
+type-check under the *spec rules* (§5), which reuse ordinary LT expression
+syntax and types but **override** partial operations: most importantly `xs[i]`
+has result type `T` with the side condition `i < len` (ordinary LT gives
+`Option<T>`), so no `?`/`match` is needed in a spec. Contract clauses are
+attached inline to the procedure signature; `invariant` clauses attach to
+`api struct`/`api enum` declarations or to a loop. No separate `.ltspec` files,
+no separate DSL, no separate `contract { }` block.
 
 Consequence: an agent already knows the syntax; no separate parser or
 pretty-printer for specs; `lt fmt` formats them like any other expression.
@@ -99,12 +102,15 @@ pretty-printer for specs; `lt fmt` formats them like any other expression.
 
 Inside `requires` / `ensures` (and, when Tier 5 arrives, proof blocks) and the
 Tier 3 SMT solver, `+ - * / %` and comparisons on integer values are **total,
-exact, unbounded integer arithmetic**, and `/` is floor division. There is no
-`Result` in spec arithmetic. Spec-only built-in names are `Z` and `Nat` (`Nat`
-is `Z` with `>= 0`); they are not runtime types and cannot appear in a procedure
-signature. When implemented they are added to the reserved built-in type names
-(`docs/spec.md` §17), so `Z :: struct` and `Nat :: enum` stop being legal user
-declarations; until then they are contextual spec names only.
+exact, unbounded integer arithmetic**. `/` truncates toward zero; `%` is the
+truncated remainder with the dividend's sign — the same sign rule as runtime
+LT (`-7 / 2 == -3`, `-7 % 2 == -1`; `docs/spec.md` §8). There is no `Result` in
+spec arithmetic. Spec-only built-in names are `Z` and `Nat` (`Nat` is `Z` with
+`>= 0`). They cannot appear in ordinary procedure signatures; only `spec`
+helper signatures and spec expressions may use them. When implemented they are
+added to the reserved built-in type names (`docs/spec.md` §17), so
+`Z :: struct` and `Nat :: enum` stop being legal user declarations; until then
+they are contextual spec names only.
 
 Model checking (Tier 2) and property tests (Tier 1) operate on the runtime
 fixed-width values as they are, not on `Z`.
@@ -115,9 +121,15 @@ The bridge back to runtime is an obligation, not a coercion:
   total (`x: I64` is an exact `Z`).
 - Writing back to a fixed-width position in the implementation creates an
   **overflow obligation**: the value is in range for the target type.
-- Runtime checked operations that the spec relates (e.g. `int.add(a, b)`)
-  are modelled as partial: their "cannot overflow" side condition is part of
-  what the verifier must prove before `Ok(r) == a + b` can be used.
+- Runtime checked operations are partial functions encoded with explicit side
+  conditions over `Z`, and the spec can use the exact mathematical result only
+  when those side conditions hold: `int.add/sub/mul(a, b) = Ok(r)` requires `r`
+  in the target fixed-width range and `r == a + b` (resp. `-`, `*`);
+  `int.neg(a) = Ok(r)` requires `a != MIN` and `r == -a`; `int.div(a, b) =
+  Ok(q)` requires `b != 0`, not `(a == MIN && b == -1)`, and `q` in range with
+  `q == a / b` (truncation toward zero); `int.rem(a, b) = Ok(m)` requires
+  `b != 0`, not `(a == MIN && b == -1)`, and `m == a % b` (dividend sign).
+  Where `MIN`/range differ per width, they are the bounds of the runtime type.
 
 This is deliberate: proving that a checked operation never returns `Err` is one
 of the highest-value properties an agent can establish.
@@ -150,35 +162,45 @@ base is:
 
 1. lexer/parser/type checker (as today),
 2. the spec-expression evaluator semantics (D2),
-3. the external SMT solver and the obligation encoder (SMT-LIB) — Tiers 3–4
+3. the compiler-side model interpreter over `lt-ir`: a pure, deterministic
+   evaluator of runtime LT value semantics (checked fixed-width ops, `Decimal`,
+   text/`Bytes`, collections, structs/enums, `match`, `Option`/`Result`) used
+   by Tier 2; it must match backend semantics (covered by the conformance
+   suite),
+4. the external SMT solver and the obligation encoder (SMT-LIB) — Tiers 3–4
    only (Tier 4 inherits Tier 3's solver trust),
-4. each backend's lowering of the *verified subset* (checked ops, `match`,
+5. each backend's lowering of the *verified subset* (checked ops, `match`,
    indexing, collection length, field/constructor layout),
-5. the test harness used for extracted tests.
+6. the test harness used for extracted tests.
 
-(4) is exactly what the existing conformance suite is for; the plan is to have
-it cover every construct in the verified subset, not to formalise the emitters.
+(3) and (5) are exactly what the existing conformance suite is for; the plan is
+to have it cover every construct in the verified subset, not to formalise the
+emitters.
 
-### D5 — Four statuses; `unknown` is not a failure, failed `api` is
+### D5 — Statuses; `tested` is not proof, failed `api` is
 
 Verification is opt-in per package: a package opts in by containing at least
 one ghost spec form (`requires`/`ensures`/`decreases`, an invariant clause,
 `refine`, `verify.model`, or a `spec` helper). `lt verify` checks every opted-in
 package in its scope and silently skips packages with no ghost spec form
-(contracts still type-check in `lt check`). Once a procedure carries a contract
-a `failed` obligation is a hard error (`api`/`export`: error; private: warning
-unless `--allow-unproven`). Every obligation reports one of:
+(contracts still type-check in `lt check`). Once a procedure carries a contract,
+a `failed` obligation is an **error-level** finding for `api`/`export` and
+model obligations (blocking unless `--allow-unproven`) and a warning-level
+finding for private procedures (`--allow-unproven` downgrades all `failed`
+obligations to warnings). `--strict` does not change `failed`. Every obligation
+reports one of:
 
 | Status | Meaning | Compiler behaviour |
 |---|---|---|
-| `proven` | Model checker or solver discharged it | pass |
-| `failed` | Solver/model checker found a counterexample; Tier 1 found zero accepted samples (`no_accepted_samples`); SMT proved `requires` unsatisfiable (`unsatisfiable_requires`) | **error** for `api`/`export` (and model obligations), warning for private, unless `--allow-unproven` |
-| `unknown` | Timeout, out of fragment, unsupported construct (`unknown: generic`, `unknown: loop`, `unknown: recursion`, `unknown: inlining`), under-sampled tests, hit model limit | warning; obligation is handed to test extraction (Tier 1); error with `--strict` |
+| `proven` | Model checker or SMT solver discharged it | pass |
+| `tested` | Tier 1 property tests passed with at least `min_accepted` accepted samples (never a universal proof) | pass; not promoted to `proven` |
+| `failed` | Solver/model checker found a counterexample; Tier 1 found zero accepted samples (`no_accepted_samples`); SMT proved `requires` unsatisfiable (`unsatisfiable_requires`) | **error** for `api`/`export` (and model obligations), warning for private; `--allow-unproven` downgrades all to warnings |
+| `unknown` | Timeout, out of fragment, unsupported construct (`unknown: generic`, `unknown: loop`, `unknown: recursion`, `unknown: inlining`, `runner-unavailable`), under-sampled tests, hit model limit | warning; obligation is handed to test extraction (Tier 1); error with `--strict` |
 | `assumed` | Explicit `assume`, including any obligation whose proof transitively relies on one | warning + listed in the receipt with the assumption location; error with `--strict` |
 
 `--strict` turns every `unknown`/`assumed` obligation into an error (and every
 `assume` anywhere, including private — see §4). `--allow-unproven` downgrades
-`failed` contract/model obligations to warnings; it does not affect
+`failed` contract/model obligations to warnings; it does not affect `tested`,
 `unknown`/`assumed`. The two flags are mutually exclusive (using both is a
 usage error, exit 2). There is no silent downgrade of `failed` to `unknown`,
 and no silent downgrade of a requested SMT level to `unknown` when the solver
@@ -199,16 +221,15 @@ The verifier itself never rewrites specs.
 
 ### D7 — Vacuity is reported
 
-`requires false` and `ensures true` are trivially proven and prove nothing. Every
-obligation carries `trivially_satisfied: bool`; an `ensures` clause that is
-trivially true (e.g. `ensures true`) is reported as `proven` with
-`trivially_satisfied: true` and a `vacuous contract` warning for `api`/`export`.
-A `requires` clause proven unsatisfiable by SMT (Tier 3) is `failed` with reason
-`unsatisfiable_requires` (error for `api`/`export`, warning for private, unless
-`--allow-unproven`). Tier 1 sampling cannot prove unsatisfiability: zero accepted
-samples is `failed` with reason `no_accepted_samples` (see Tier 1). The receipt
-includes a `witness_input` per `api` procedure where Tier 1 found an accepted
-sample.
+`ensures true` is trivially satisfied and proves nothing: it is reported as
+`proven` with `trivially_satisfied: true` and a `vacuous contract` warning for
+`api`/`export`. `requires false` is not a trivial pass; it is `failed` — as
+`unsatisfiable_requires` when SMT proves it (Tier 3), or as
+`no_accepted_samples` when Tier 1 exhausts its budget with zero accepted
+samples (see Tier 1). Both are error-level for `api`/`export` and warnings for
+private, downgradable with `--allow-unproven`. Every obligation carries
+`trivially_satisfied: bool`. The receipt includes a `witness_input` per `api`
+procedure where Tier 1 found an accepted sample.
 
 ### D8 — Refinement types are a static-only candidate (later tier)
 
@@ -221,21 +242,29 @@ export Month :: refine U8 where self >= 1 && self <= 12
 ```
 
 - **Allowed bases**: fixed-width integers (`U8…I64`, `U128`, `I128`),
-  `Decimal<S, W>`, `Utf8`, `Ascii`, `Bytes`. Not `Bool`, not collections, not
-  structs (collections and structs use invariant clauses, §4).
-- Construction cannot trap: `Month.check(n) -> Option<Month>` is the fallible
-  entry; a literal or a guarded value (`if n >= 1 && n <= 12 { …Month(n)… }`)
-  is accepted only when the compiler proves the predicate, otherwise it is a
-  compile error (`type_mismatch`-style).
+  `Utf8`, `Ascii`, `Bytes`. Not `Bool`, not `Decimal<S, W>` (Tier 3 has no
+  Decimal encoding yet), not `JsonNumber`, not collections, not structs
+  (collections and structs use invariant clauses, §4).
+- **Construction**: the fallible entry is a generated package-level procedure
+  `check_month :: (n: U8) -> Option<Month>` in the refined type's package
+  (snake_case `check_<type>`; a normal runtime function doing explicit
+  validation, not a contract assertion). LT has no `Type.procedure` call and no
+  positional `Month(n)`, so `check_month(n)` is the only public constructor.
+  Inside a branch where the prover knows `n >= 1 && n <= 12`, `check_month(n)`
+  narrows to `Some(n)`. An unproven construction is a verification error
+  reported by `lt verify --level smt` (error-level for `api`/`export`, warning
+  for private), not by `lt check`/`lt build`, which stay solver-free.
 - LT has no literal patterns (`docs/spec.md` §7), so refinement does **not**
   change `match` exhaustiveness. The benefits are prover narrowing and checked
   construction.
 - The refinement is erased (it is a `U8` at runtime, and in `Option` layout).
-  A refined type is rejected in an `api` **parameter** position in every boundary
-  mode (the host could pass an invalid value; `api(trap)` performs no user
-  predicate check and does not lift this). It may appear in `api` results, and
-  a validated constructor takes the base type and returns `Result`/`Option` of
-  the refined type.
+  A refined type is rejected in an `api` **parameter** position if the parameter
+  type is or transitively contains one through struct fields, enum payloads,
+  type arguments, or fixed arrays (all named `api` types close; hosts could pass
+  invalid values otherwise). This holds in every boundary mode: `api(trap)`
+  performs no user predicate check and does not lift it. Refined types may
+  appear in `api` results; the validated constructor takes the base type and
+  returns `Result`/`Option` of the refined type.
 - This depends on the Tier 3 static prover and narrowing; it is a candidate,
   not a Tier-1 deliverable.
 
@@ -262,10 +291,16 @@ airlock :: verify.model {
 Locked semantics:
 
 - **The model exercises real code.** `step`/`check` are procedures or lambdas
-  that may call package procedures, including `api` procedures. The receipt
-  records every non-ghost procedure called during exploration. A model that
-  calls no non-ghost procedure is labelled `model-only`: it is a valid design
-  model, but it does not count as proof of any `api` procedure.
+  that may call package procedures, including `api` procedures. Execution runs
+  in the compiler-side `lt-ir` interpreter (D4 item 3) — no target toolchain and
+  no solver — whose semantics cover pure LT values and operations (fixed-width
+  checked ops, `Decimal`, text/`Bytes`, collections, structs/enums, `match`,
+  `Option`/`Result`). Models may execute any pure LT procedure over the model
+  state/action types (recursion is allowed); each transition has a fixed step
+  (fuel) budget, and exhaustion is `unknown: fuel`. The receipt records every
+  non-ghost procedure called during exploration. A model that calls no
+  non-ghost procedure is labelled `model-only`: it is a valid design model, but
+  it does not count as proof of any `api` procedure.
 - **State and actions** are structural `Eq` values without `Handle` or
   procedures. Collections are allowed; unbounded growth simply hits a limit.
 - **A model is its own obligation**, id `<pkg>.<name>#model`; it does not mark
@@ -297,9 +332,12 @@ Locked semantics:
 - Level→tier mapping: `contracts` = Tier 1 property tests; `model` = Tier 2;
   `smt` = Tier 3 (and Tier 4 when it exists). `contracts` requires executing
   generated tests for a target: `-t <target>` (repeatable) selects targets;
-  when omitted, all five targets run. `--emit-tests` only generates the test
-  files under `out/verify/<target>` and does not run them or produce a proof
-  receipt.
+  when omitted, all five targets run. It invokes the `lt test` harness in run
+  mode (`--run`) for each selected target; if a target runner is unavailable
+  (e.g. missing `vitest`/`pytest`/`go`/`cc`/`cargo`), that target's obligations
+  are `unknown` (`runner-unavailable`, error with `--strict`), never silently
+  skipped. `--emit-tests` only generates the test files under
+  `out/verify/<target>` and does not run them or produce a proof receipt.
 - The core `lt` binary has **no solver dependency**. Tier 3 uses an external
   `z3` binary from `PATH` (`--solver PATH` overrides the path), and the receipt
   records its version.
@@ -375,15 +413,22 @@ export api sum_to :: (n: U64) -> Result<U64, NumError>
   private ones.
 - `spec` helpers are ghost procedures usable only from spec expressions:
   `helper :: spec (params) -> Ret { ... }`; they are erased, cannot be `api`,
-  and may contain `assume`.
+  and may contain `assume`. Their signatures and bodies use spec types (`Z`,
+  `Nat`, runtime types); ordinary procedures cannot name `Z`/`Nat` (D2).
 - Loop invariants: `while cond invariant P { ... }` and
-  `for x in xs invariant P { ... }`, supported in Tier 3 with three obligations
-  (holds on entry, preserved by the body, usable on exit); `decreases` is
-  optional and not discharged in Tier 3 (partial correctness). A contract-
-  bearing procedure whose body contains a loop without an `invariant` reports
-  `unknown: loop`. Procedures without contracts are not verified, and Tier 1
-  generated tests execute loops normally without needing an invariant.
-- Struct/enum invariants are an `invariant` clause on the declaration:
+  `for x in xs invariant P { ... }` (optional `decreases M` before `{`:
+  `while cond invariant P decreases M { ... }`). Supported in Tier 3 with three
+  obligations (holds on entry, preserved by the body, usable on exit);
+  `decreases` is optional and not discharged in Tier 3 (partial correctness).
+  Scope: `P` may mention `cond` locals/mutable locals in scope before the loop
+  and, for `while`, the variables read by `cond`; for `for x in xs`, `x` is
+  **not** in scope in `P` — only `xs`, mutable locals declared before the loop,
+  and the collection being iterated are. A contract-bearing procedure whose
+  body contains a loop without an `invariant` reports `unknown: loop`.
+  Procedures without contracts are not verified, and Tier 1 generated tests
+  execute loops normally without needing an invariant.
+- Struct/enum invariants are an `invariant` clause on an `api struct`/`api enum`
+  declaration (private structs/enums do not take contracts):
 
 ```lt
 export api Range :: struct {
@@ -393,12 +438,15 @@ export api Range :: struct {
 ```
 
   Every construction (named args, literal construction, procedure result, and
-  validated constructor) carries the obligation to preserve the invariant. A
-  type with an invariant is rejected in an `api` **parameter** position in
-  every boundary mode — `api(convert)` and `api(trap)` cannot check a user
-  predicate without emitting code (D3). It may appear in `api` results, and a
-  validated constructor takes the base value and returns `Result`/`Option` of
-  the invariant type.
+  validated constructor) carries the obligation to preserve the invariant.
+  A type with an invariant is rejected in an `api` **parameter** position if
+  the parameter type is or transitively contains one through struct fields,
+  enum payloads, type arguments, or fixed arrays (all named `api` types close);
+  this holds in every boundary mode — `api(convert)` and `api(trap)` cannot
+  check a user predicate without emitting code (D3). It may appear in `api`
+  results. The validated constructor (same `check_<type>` convention as D8) is
+  a generated package procedure taking the base field types and returning
+  `Option<Type>`, e.g. `check_range :: (lo: I64, hi: I64) -> Option<Range>`.
 - Contracts are allowed on procedures, and on `api struct`/`api enum` as
   above — e.g. the template invariant `parts.len() == values.len() + 1`. This is
   the single most valuable place for contracts in this repo.
@@ -441,9 +489,10 @@ explicit reason (`unknown: recursion`, `unknown: generic`, `unknown: loop`,
 ## 6. CLI and obligation model
 
 ```
-lt verify [--strict | --allow-unproven] [--level contracts|model|smt|all]
-          [--solver PATH] [--json] [pattern…]
-lt verify --emit-tests -t ts src/money.lt --out out/verify [--fuzz] [--seeds N]
+lt verify [-t <target>]... [--out DIR] [--strict | --allow-unproven]
+          [--level contracts|model|smt|all] [--solver PATH]
+          [--seeds N] [--fuzz] [--json] [pattern…]
+lt verify --emit-tests -t <target>... [--out DIR] [--seeds N] [--fuzz] [pattern…]
 lt check      # type checking only; contracts type-check but no proof warnings (D10)
 ```
 
@@ -454,36 +503,45 @@ lt check      # type checking only; contracts type-check but no proof warnings (
   (exit 0 if nothing else errors); `--strict` promotes every `unknown` and
   `assumed` obligation to an error. Using both is a usage error (exit 2).
 - Level→tier mapping: `contracts` = Tier 1, `model` = Tier 2, `smt` = Tier 3
-  (plus Tier 4 when it exists), `all` = all of them. `contracts` executes the
-  extracted property tests through the `lt test` harness for the selected `-t`
-  target(s); when `-t` is omitted, all five targets run. `--emit-tests` is
-  generation-only: it writes test files under `out/verify/<target>` and does
-  not execute them or produce a proof receipt. Generated tests live outside the
-  package and test namespaces: they do not collide with hand-written `test`
-  items and do not join the default `lt test` suite.
+  (plus Tier 4 when it exists), `all` = all of them. `contracts` invokes the
+  `lt test` harness in run mode (`--run`) for each selected `-t` target (all
+  five when `-t` is omitted); a target whose runner is unavailable makes that
+  target's obligations `unknown` (`runner-unavailable`, error with `--strict`),
+  never silently skipped. `--out DIR` sets the generation root (default
+  `out/verify`). `--emit-tests` is generation-only: it writes test files under
+  `out/verify/<target>` and does not execute them or produce a proof receipt.
+  Generated tests live outside the package and test namespaces: they do not
+  collide with hand-written `test` items and do not join the default `lt test`
+  suite.
 - Packages with no ghost spec form are skipped (not opted in, D5).
+- All selected patterns/files are checked in one invocation; the receipt has a
+  `sources` array and per-target results.
 
 Exit codes are computed **after** `--strict` / `--allow-unproven` handling:
-`0` — no error-level obligation remains (warnings and skipped packages are
-fine); `1` — at least one error-level obligation (a `failed` on `api`/`export`
-or a model, or any `unknown`/`assumed` promoted by `--strict`); `2` —
-usage/internal/solver error. A private `failed` without `--strict`/`--allow-unproven` is a warning and
-does not make the run exit 1.
+`0` — no error-level obligation remains (warnings, `tested` passes, and skipped
+packages are fine); `1` — at least one error-level obligation (a `failed` on
+`api`/`export` or a model, or any `unknown`/`assumed` promoted by `--strict`);
+`2` — usage/internal/solver error. A private `failed` without `--allow-unproven`
+is a warning and does not make the run exit 1; `--strict` does not change
+`failed`.
 
 `--json` writes one receipt:
 
 ```json
 {
   "version": 1,
-  "source": { "path": "src/money.lt", "sha256": "…" },
-  "spec_sha256": "…",
+  "sources": [
+    { "path": "src/money.lt", "sha256": "…", "spec_sha256": "…" }
+  ],
   "target_semantics": "lt-core-v5",
+  "targets": ["ts"],
   "solver": { "name": "z3", "version": "4.13.0" },
   "model_checker": { "max_states": 100000, "max_depth": null },
   "witness_input": { "money.clamp": { "x": "0", "lo": "-1", "hi": "1" } },
   "obligations": [
     {
       "id": "money.clamp#ensures[0]",
+      "file": "src/money.lt",
       "procedure": "money.clamp",
       "kind": "ensures",
       "line": 12,
@@ -494,8 +552,24 @@ does not make the run exit 1.
       "reason": null
     },
     {
-      "id": "airlock#model",
-      "procedure": "airlock",
+      "id": "money.clamp#requires[0]",
+      "file": "src/money.lt",
+      "procedure": "money.clamp",
+      "kind": "requires",
+      "line": 10,
+      "status": "tested",
+      "trivially_satisfied": false,
+      "targets": [
+        { "target": "ts", "status": "tested", "seed": 17, "attempts": 1000,
+          "accepted": 412, "min_accepted": 100 }
+      ],
+      "assumptions": [],
+      "reason": null
+    },
+    {
+      "id": "lock.airlock#model",
+      "file": "src/lock.lt",
+      "procedure": "lock.airlock",
       "kind": "model",
       "line": 40,
       "status": "failed",
@@ -503,9 +577,9 @@ does not make the run exit 1.
       "counterexample": {
         "trace": ["inner", "outer"],
         "state": { "inner": "Open", "outer": "Shut" },
-        "violated_check": "airlock.check"
+        "violated_check": "lock.airlock_check"
       },
-      "called_procedures": ["airlock.step", "airlock.check"],
+      "called_procedures": ["lock.airlock_step", "lock.airlock_check"],
       "model_only": false,
       "assumptions": [],
       "reason": null
@@ -514,29 +588,39 @@ does not make the run exit 1.
 }
 ```
 
-- Every contract clause is its own obligation (`#requires[n]`, `#ensures[n]`,
-  invariant clauses and struct invariants included); `witness_input` is recorded
-  per `api` procedure when Tier 1 found an accepted sample.
+- Ids are qualified: `<pkg>.<procedure>#requires[n]` / `#ensures[n]` /
+  `#invariant[n]` for procedure clauses, `<pkg>.<Type>#invariant` for a struct/enum
+  invariant, `<pkg>.<procedure>#constructs[line]` for a construction site,
+  `<pkg>.<procedure>#loop[line].entry|preserve|exit` for loop invariants, and
+  `<pkg>.<model>#model` for a model. `witness_input` is keyed by
+  `<pkg>.<procedure>` and recorded when Tier 1 found an accepted sample.
+- **Tier 1 aggregation** (target-dependent): each contract obligation carries a
+  `targets` array with one entry per selected target plus a top-level `status`
+  equal to the worst target result ranked `failed` > `unknown` > `tested`;
+  `tested` is a pass verdict, never `proven`. A passing Tier 1 obligation is
+  `tested` (or `assumed` if an `assume` is relied on). Model and SMT obligations
+  are target-independent (`proven`/`failed`/`unknown`/`assumed`, no `targets`).
 - A model is its own obligation `<pkg>.<model>#model`, never proof of the
   procedures it calls; `called_procedures` lists non-ghost procedures invoked
   during exploration and `model_only` is true when that list is empty.
   `counterexample` carries the shortest `trace`, the reachable `state`, and the
   `violated_check` procedure name.
-- `kind: "test"` (Tier 1) obligations record `seed`, `attempts`, `accepted`,
-  `min_accepted`, and `shrunk_input` (the failing shrunk input, when failed), or
-  `witness_input` for an accepted sample.
+- Tier 1 target entries record `seed`, `attempts`, `accepted`,
+  `min_accepted`, and `shrunk_input` (the failing shrunk input, when failed);
+  the top-level obligation's `kind` is its clause kind (`requires`, `ensures`,
+  `invariant`).
 - `assumptions` lists `{ "file", "line" }` locations of every `assume` the
   obligation's proof transitively relies on; non-empty means status `assumed`.
 - `unknown` reasons name the cause: `unknown: recursion`, `unknown: generic`,
-  `unknown: loop`, `unknown: inlining`, `under-sampled`, `limit: max_states`,
-  etc. Failure reasons include `no_accepted_samples` and
-  `unsatisfiable_requires` (Tier 3 only).
+  `unknown: loop`, `unknown: inlining`, `runner-unavailable`, `under-sampled`,
+  `limit: max_states`, `unknown: fuel`, etc. Failure reasons include
+  `no_accepted_samples` and `unsatisfiable_requires` (Tier 3 only).
 
-`spec_sha256` is D6: the hash of the canonical `lt fmt` form of every ghost
-form in the file — contract and invariant clauses, `decreases`, `refine`,
-`verify.model` blocks, `spec` helpers, and `assume` — with comments and whitespace
-removed. Any edit to those forms changes the hash and the CI `contract-change`
-label.
+`spec_sha256` is per source file (D6): the hash of the canonical `lt fmt` form of
+every ghost form in that file — contract and invariant clauses, `decreases`,
+`refine`, `verify.model` blocks, `spec` helpers, and `assume` — with comments
+and whitespace removed. Any edit to those forms changes the hash and the CI
+`contract-change` label.
 
 Receipts are the only verifier output the agent workflow depends on; human
 diagnostics render the same obligations as `file:line: requires not proved`
@@ -554,8 +638,11 @@ No solver. `lt verify --level contracts` (or default `lt verify`) turns each
 contract into a target-native test, drawing deterministic pseudo-random inputs
 (seeded per file + obligation id), filtering by `requires`, calling the
 procedure, and checking `ensures`; tests execute through the `lt test` harness
-for the selected `-t` target(s) (all five when omitted). `--emit-tests` only
-generates the files under `out/verify/<target>` and does not run them.
+in run mode (`--run`) for the selected `-t` target(s) (all five when omitted;
+missing runner → `unknown` with `runner-unavailable`). `--emit-tests` only
+generates the files under `out/verify/<target>` and does not run them. A pass
+is reported as `tested` (never `proven`), and per-target results aggregate to
+the worst status (`failed` > `unknown` > `tested`).
 
 - **Accepted-count accounting (D7)**: the test reports the number of **accepted**
   samples (inputs that satisfy `requires`), not attempts. `--seeds N` sets the
@@ -623,11 +710,16 @@ unsatisfiable is `failed` with reason `unsatisfiable_requires`.
 
 Static-only `where` refinements with guard narrowing and `Option` constructors,
 built on the Tier 3 prover (inherits its solver trust, D4). Bases: fixed-width
-integers, `Decimal<S, W>`, `Utf8`, `Ascii`, `Bytes`. Construction is proven or
-a compile error; no literal patterns, no `match` exhaustiveness change. Erased
-to the base type. Refined types are rejected in `api` parameter position in
-every boundary mode (`api(trap)` checks no user predicate); they may appear in
-`api` results, and validated constructors take the base type and return
+integers (`U8…I64`, `U128`, `I128`), `Utf8`, `Ascii`, `Bytes` (not `Decimal`
+until Tier 3 has a Decimal encoding). Construction goes through the generated
+package procedure `check_<type>` (e.g. `check_month :: (n: U8) -> Option<Month>`,
+D8); an unproven construction is a verification error from `lt verify --level
+smt`, while `lt check`/`lt build` stay solver-free and only type-check. No
+literal patterns, no `match` exhaustiveness change. Erased to the base type.
+Refined types (or types transitively containing one through fields, payloads,
+type arguments, or arrays) are rejected in `api` parameter position in every
+boundary mode (`api(trap)` checks no user predicate); they may appear in `api`
+results, and validated constructors take the base type and return
 `Result`/`Option` of the refined type.
 
 ### Tier 5 — Proof escape hatch (deferred)
@@ -661,25 +753,37 @@ live in §3 (D1–D12); the round ledger:
 
 | Round | Settled |
 |---|---|
-| 1 | User-facing feature validated in pilot first; Tier 1 spike first; contracts inline on procedures, expressions subset LT, invariant clause on `api struct`/`enum`; LT-level guarantee only, erased, no codegen change; no proof language now; opt-in per package with `failed` = error for `api`/`export` when a contract exists (warning for private unless `--allow-unproven`); `lt verify` separate. D7 vacuity is also part of the baseline: `trivially_satisfied` flag, vacuous-contract warning, `witness_input` from an accepted Tier 1 sample, and an error only when SMT proves `requires` unsatisfiable. |
-| 2 | Models execute real procedures (`model-only` label otherwise); state/action structural `Eq`, no `Handle`/procedures; defaults `max_states = 100_000`, unlimited depth, per-model override, limit = `unknown`; `Z`/`Nat` only in contracts/SMT, runtime fixed-width in models/tests; Tier 1 counts accepted samples, min 100 scaled (`min(100, max(1, floor(N/10)))`), under-sampled = `unknown`, zero accepted = `failed` (`no_accepted_samples`); one PRNG/sampler/shrink algorithm spec, same seed same sequence across five targets verified by golden conformance; core `lt` solver-free, external `z3` from PATH with `--solver`, version in receipt; CI compares normalised spec against PR base and labels `contract-change`; pilot gates (≥1 real bug or recorded zero-finding, ≥5 `api` contracts, ≥1 `verify.model` covering a validator/AST state machine, <60s Tier 1 `lt verify --level contracts -t ts` + receipt used in ≥3 loops). |
-| 3 | Struct/enum invariant clause; invariant types rejected in `api` parameter position in every boundary mode (validated wrapper/result allowed; `api(trap)` checks no user predicate); `while`/`for` `invariant` with entry/preserve/exit, optional `decreases`, loop without invariant = `unknown: loop`; refinement syntax/bases (`U8…I64`, `U128`, `I128`, `Decimal<S,W>`, `Utf8`, `Ascii`, `Bytes`), no literal patterns or `match` change, guarded construction proven or compile error, erased, parameter-position rejection; `assume` only private contracts and ghost `spec` helpers, never directly on `api`/`export`, listed in receipt, `--strict` errors everywhere, transitive reliance reported `assumed`; Tier 3 fragment non-recursive total, fixed inlining budget, bounded quantifiers, overflow side conditions; no `api(checked)` and no badge in `lt api` (deferred); return-value keyword initially chosen as `result`, corrected to `out` after fact check (see below); models are named package items `<pkg>.<name>#model`; generated tests under `out/verify/<target>` outside package/test namespaces. |
+| 1 | User-facing feature validated in pilot first; Tier 1 spike first; contracts inline on procedures, expressions subset LT, invariant clause on `api struct`/`enum`; LT-level guarantee only, erased, no codegen change; no proof language now; opt-in per package with `failed` = error-level for `api`/`export` when a contract exists (warning for private; `--allow-unproven` downgrades all to warnings); `lt verify` separate. D7 vacuity is also part of the baseline: `trivially_satisfied` flag, vacuous-contract warning for `ensures true`, `witness_input` from an accepted Tier 1 sample; `requires` unsatisfiable is error-level for `api`/`export` whether from SMT (`unsatisfiable_requires`) or Tier 1 zero-accepted (`no_accepted_samples`), and warning for private. |
+| 2 | Models execute real procedures (`model-only` label otherwise); state/action structural `Eq`, no `Handle`/procedures; defaults `max_states = 100_000`, unlimited depth, per-model override, limit = `unknown`; `Z`/`Nat` only in contracts/SMT, runtime fixed-width in models/tests; Tier 1 counts accepted samples, min 100 scaled (`min(100, max(1, floor(N/10)))`), under-sampled = `unknown`, zero accepted = `failed` (`no_accepted_samples`), passing Tier 1 = `tested`; one PRNG/sampler/shrink algorithm spec, same seed same sequence across five targets verified by golden conformance; core `lt` solver-free, external `z3` from PATH with `--solver`, version in receipt; CI compares normalised spec against PR base and labels `contract-change`; pilot gates (≥1 real bug or recorded zero-finding, ≥5 `api` contracts and/or ≥1 `verify.model` covering a validator/AST state machine, <60s Tier 1 `lt verify --level contracts -t ts` + receipt used in ≥3 loops). |
+| 3 | Struct/enum invariant clause on `api struct`/`api enum`; invariant types rejected in `api` parameter position (including types transitively containing one) in every boundary mode (validated `check_<type>` wrapper/result allowed; `api(trap)` checks no user predicate); `while`/`for` `invariant` with entry/preserve/exit and defined scope, optional `decreases`, loop without invariant = `unknown: loop`; refinement syntax/bases (`U8…I64`, `U128`, `I128`, `Utf8`, `Ascii`, `Bytes`; `Decimal` deferred), no literal patterns or `match` change, construction via `check_<type>` proven by Tier 3 or verification error, erased, parameter-position rejection; `assume` only private contracts and ghost `spec` helpers, never directly on `api`/`export`, listed in receipt, `--strict` errors everywhere, transitive reliance reported `assumed`; Tier 3 fragment non-recursive total, fixed inlining budget, bounded quantifiers, overflow side conditions; no `api(checked)` and no badge in `lt api` (deferred); return-value keyword initially chosen as `result`, corrected to `out` after fact check (see below); models are named package items `<pkg>.<name>#model`; generated tests under `out/verify/<target>` outside package/test namespaces. |
 | 4 | `lt check` type-only with no proof warnings; contracts on generic procedures type-check but verify as `unknown: generic` (Tier 1 skips with warning, revisit post-pilot); default `lt verify` runs `contracts` + `model`, `--level smt`/`all` opt-in, missing `z3` = exit 2 with no downgrade; Tier 1 spike scope: one pure procedure from SQL-builder pilot, TypeScript only, `spikes/verify/` outside compiler, invoked via `lt test` harness, fan-out after algorithm spec locks. |
 
-Post-review fact-check corrections (applied before merge, no decision reversed):
+Post-review fact-check and review corrections (applied before merge, no
+decision reversed):
 
 - Return-value keyword is `out`, not `result`: `result` is a reserved
   pseudo-package (`result.map`, `docs/spec.md` §17) and local bindings resolve
   ahead of pseudo-packages, so it would shadow those calls inside `ensures`.
-- Tier 1 zero accepted samples uses reason `no_accepted_samples` (status still
-  `failed`); `unsatisfiable_requires` is reserved for an SMT proof (Tier 3).
+- Tier 1 passing verdict is `tested`, never `proven`; zero accepted samples
+  uses reason `no_accepted_samples` (status still `failed`);
+  `unsatisfiable_requires` is reserved for an SMT proof (Tier 3).
 - Invariant/refinement types cannot cross by `api(trap)`: the erased predicate
-  cannot be checked there without emitting code (D3); parameter positions are
-  rejected in every boundary mode.
+  cannot be checked there without emitting code (D3); `api` parameter positions
+  are rejected in every boundary mode, including types transitively containing
+  one through fields/payloads/type arguments/arrays.
 - Models are obligations of their own and never mark called `api` procedures
-  `proven`.
+  `proven`; Tier 2 executes them in the compiler-side `lt-ir` interpreter
+  (D4).
+- Spec `/` and `%` use runtime truncation/dividend-sign semantics, not floor
+  division, so checked ops map exactly with explicit side conditions.
+- Refinement/invariant construction uses generated `check_<type>` package
+  procedures; refinement bases exclude `Decimal` until Tier 3 encodes it.
 - `spec` helper declarations (`name :: spec (params) -> Ret { … }`) are the
-  ghost helper form; `trusted` is not a construct, only `assume`.
+  ghost helper form and may use `Z`/`Nat`; `trusted` is not a construct, only
+  `assume`.
+- Multi-file/multi-target receipts use `sources` + `targets` and per-target
+  entries; Tier 1 runs the `lt test` harness in `--run` mode and reports a
+  missing runner as `unknown: runner-unavailable`.
 
 Remaining open items are deliberately post-pilot, not unresolved design
 blockers:
