@@ -98,15 +98,9 @@ fn query_version(path: &Path) -> Result<String, String> {
             path.display()
         ));
     }
-    let out = Command::new(path)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .output()
-        .map_err(|e| format!("solver '{}' is not executable: {}", path.display(), e))?;
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let first = stdout
+    let out = run_process_with_timeout(path, &["--version"], None, DEFAULT_SOLVER_TIMEOUT)?;
+    let first = out
+        .stdout
         .lines()
         .map(str::trim)
         .find(|l| !l.is_empty())
@@ -687,13 +681,18 @@ fn run_process_with_timeout(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("solver-spawn: {}", e))?;
-    if let Some(data) = input {
-        if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(data.as_bytes())
-                .map_err(|e| format!("solver-stdin: {}", e))?;
-        }
-    }
+    let deadline = Instant::now() + timeout;
+    let writer_thread = if let Some(data) = input {
+        let stdin = child.stdin.take();
+        let owned = data.to_string();
+        Some(std::thread::spawn(move || {
+            if let Some(mut stdin) = stdin {
+                let _ = stdin.write_all(owned.as_bytes());
+            }
+        }))
+    } else {
+        None
+    };
     let stdout_pipe = child.stdout.take();
     let stderr_pipe = child.stderr.take();
     let out_thread = std::thread::spawn(move || {
@@ -714,7 +713,6 @@ fn run_process_with_timeout(
         }
         s
     });
-    let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st,
@@ -724,6 +722,9 @@ fn run_process_with_timeout(
                     let _ = child.wait();
                     let _ = out_thread.join();
                     let _ = err_thread.join();
+                    if let Some(w) = writer_thread {
+                        let _ = w.join();
+                    }
                     return Err("solver-timeout".to_string());
                 }
                 std::thread::sleep(Duration::from_millis(10));
@@ -733,12 +734,18 @@ fn run_process_with_timeout(
                 let _ = child.wait();
                 let _ = out_thread.join();
                 let _ = err_thread.join();
+                if let Some(w) = writer_thread {
+                    let _ = w.join();
+                }
                 return Err(format!("solver-wait: {}", e));
             }
         }
     };
     let stdout = out_thread.join().unwrap_or_default();
     let stderr = err_thread.join().unwrap_or_default();
+    if let Some(w) = writer_thread {
+        let _ = w.join();
+    }
     if !status.success() {
         let code = status
             .code()

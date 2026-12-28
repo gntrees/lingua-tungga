@@ -33,6 +33,7 @@ pub fn check_program(
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_spec_items(&program, &mut diagnostics, &mut types, &mut refs);
+    check_ghost_rules(&program, &mut diagnostics);
     (program, diagnostics, types, refs)
 }
 
@@ -122,6 +123,208 @@ fn contains_error(ty: &Ty) -> bool {
 }
 
 // ----------------------------------------------------------------- api types
+
+fn gdiag(
+    diagnostics: &mut Vec<(ModuleId, Diagnostic)>,
+    id: ModuleId,
+    src: &str,
+    span: Span,
+    message: String,
+) {
+    let loc = line_col_at(src, span.start);
+    diagnostics.push((id, Diagnostic::error(message, span, loc.line, loc.col)));
+}
+
+fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnostic)>) {
+    for module in &program.modules {
+        let source = &module.source;
+        let mut refine_names: HashSet<String> = HashSet::new();
+        for m in &program.modules {
+            for r in &m.refines {
+                refine_names.insert(r.name.clone());
+            }
+        }
+        // S6: assume only on private contracts and ghost spec helpers.
+        for fn_info in &module.functions {
+            if fn_info.is_api || fn_info.is_export {
+                if let Some(ast::PackageItem::Fn(decl)) = module.ast.items.get(fn_info.ast_index) {
+                    for clause in &decl.clauses {
+                        if matches!(clause.kind, ast::ClauseKind::Assume) {
+                            gdiag(diagnostics, module.id, source,
+                                clause.span,
+                                "`assume` is only allowed on private contracts and ghost `spec` helpers"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // S8: invariants only on api struct/enum declarations.
+        for item in &module.ast.items {
+            match item {
+                ast::PackageItem::Struct(decl) if decl.invariant.is_some() && !decl.is_api => {
+                    gdiag(
+                        diagnostics,
+                        module.id,
+                        source,
+                        decl.span,
+                        "`invariant` is only allowed on `api struct` declarations".to_string(),
+                    );
+                }
+                ast::PackageItem::Enum(decl) if decl.invariant.is_some() && !decl.is_api => {
+                    gdiag(
+                        diagnostics,
+                        module.id,
+                        source,
+                        decl.span,
+                        "`invariant` is only allowed on `api enum` declarations".to_string(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        // S5: refined types (or types transitively containing one) rejected in
+        // api parameter and api struct/enum field positions.
+        for fn_info in &module.functions {
+            if !fn_info.is_api {
+                continue;
+            }
+            if let Some(ast::PackageItem::Fn(decl)) = module.ast.items.get(fn_info.ast_index) {
+                for param in &decl.params {
+                    if type_mentions_refined(module, &param.ty, &refine_names, &mut HashSet::new())
+                    {
+                        gdiag(diagnostics, module.id, source,
+                            param.span,
+                            "refined or invariant-bearing types are not allowed in `api` parameter position"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+        for item in &module.ast.items {
+            match item {
+                ast::PackageItem::Struct(decl) if decl.is_api => {
+                    for field in &decl.fields {
+                        if type_mentions_refined(
+                            module,
+                            &field.ty,
+                            &refine_names,
+                            &mut HashSet::new(),
+                        ) {
+                            gdiag(diagnostics, module.id, source,
+                                field.span,
+                                "refined or invariant-bearing types are not allowed in `api` struct fields"
+                                    .to_string(),
+                            );
+                        }
+                    }
+                }
+                ast::PackageItem::Enum(decl) if decl.is_api => {
+                    for variant in &decl.variants {
+                        for ty in &variant.payload {
+                            if type_mentions_refined(module, ty, &refine_names, &mut HashSet::new())
+                            {
+                                gdiag(diagnostics, module.id, source,
+                                    variant.span,
+                                    "refined or invariant-bearing types are not allowed in `api` enum payloads"
+                                        .to_string(),
+                                );
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // S7: verify.model limits shape and integer literal values.
+        for item in &module.ast.items {
+            if let ast::PackageItem::VerifyModel(model) = item {
+                if let Some(limits) = &model.limits {
+                    if !valid_limits_expr(limits) {
+                        gdiag(diagnostics, module.id, source,
+                            limits.span(),
+                            "`limits` must be `Limits(max_states: <int>, max_depth: <int>)` or a record of integer literals"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn type_mentions_refined(
+    module: &crate::program::Module,
+    ty: &ast::Type,
+    refine_names: &HashSet<String>,
+    seen: &mut HashSet<String>,
+) -> bool {
+    if let Some(last) = ty.path.last() {
+        if refine_names.contains(last) {
+            return true;
+        }
+        if seen.insert(last.clone()) {
+            for item in &module.ast.items {
+                match item {
+                    ast::PackageItem::Struct(decl) if &decl.name == last => {
+                        if decl.invariant.is_some() {
+                            return true;
+                        }
+                        if decl
+                            .fields
+                            .iter()
+                            .any(|f| type_mentions_refined(module, &f.ty, refine_names, seen))
+                        {
+                            return true;
+                        }
+                    }
+                    ast::PackageItem::Enum(decl) if &decl.name == last => {
+                        if decl.invariant.is_some() {
+                            return true;
+                        }
+                        if decl.variants.iter().any(|v| {
+                            v.payload
+                                .iter()
+                                .any(|t| type_mentions_refined(module, t, refine_names, seen))
+                        }) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    ty.args
+        .iter()
+        .any(|a| type_mentions_refined(module, a, refine_names, seen))
+}
+
+fn valid_limits_expr(expr: &ast::Expr) -> bool {
+    match expr {
+        ast::Expr::Call { callee, args, .. } => {
+            let name = match &**callee {
+                ast::Expr::Ident { name, .. } => Some(name.as_str()),
+                _ => None,
+            };
+            if name != Some("Limits") {
+                return false;
+            }
+            match args {
+                ast::Args::Named(fields) => fields.iter().all(|f| {
+                    (f.name == "max_states" || f.name == "max_depth")
+                        && matches!(f.value, ast::Expr::Int { .. })
+                }),
+                _ => false,
+            }
+        }
+        // Accept a record-shaped struct literal if parsed as StructInit; not
+        // required by the locked syntax, so reject with the diagnostic above.
+        _ => false,
+    }
+}
 
 /// Every `api` declaration must be expressible without the LT runtime: scalars,
 /// `Option`/`Result` of api types, fixed-size arrays of them, and non-generic
@@ -3387,7 +3590,7 @@ fn check_spec_items(
             };
             let result = {
                 let mut checker = Checker::new(program, module_id);
-                checker.in_spec = true;
+                checker.in_spec = false;
                 checker.scopes.push(HashMap::new());
                 let state = model_info.state.clone();
                 let action = model_info.action.clone();
@@ -3504,11 +3707,7 @@ fn annotate_new_diags(checker: &mut Checker, before: usize, context: &str) {
 }
 
 fn is_int_like_type(ty: &Ty) -> bool {
-    match ty {
-        Ty::Int | Ty::Fixed(_) => true,
-        Ty::Result(ok, _) => is_int_like_type(ok),
-        _ => false,
-    }
+    matches!(ty, Ty::Int | Ty::Fixed(_))
 }
 
 fn absorb_check_result(

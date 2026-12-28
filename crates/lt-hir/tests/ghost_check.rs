@@ -44,7 +44,6 @@ fn valid_contract_types_and_out_resolve() {
         r#"
 export api f :: (x: I64) -> I64
   requires x >= 0
-  assume x >= 0
   ensures out == x
   ensures out >= 0
   decreases x
@@ -124,7 +123,7 @@ fn struct_invariant_binds_self_and_fields() {
     assert_ok(
         "struct_invariant",
         r#"
-Range :: struct {
+export api Range :: struct {
   lo: I64
   hi: I64
 } invariant self.lo <= self.hi && lo <= hi
@@ -133,7 +132,7 @@ Range :: struct {
     assert_has(
         "struct_invariant_bad",
         r#"
-Range :: struct {
+export api Range :: struct {
   lo: I64
   hi: I64
 } invariant self.lo
@@ -147,7 +146,7 @@ fn enum_invariant_binds_self() {
     assert_ok(
         "enum_invariant",
         r#"
-Color :: enum {
+export api Color :: enum {
   Red
   Green
 } invariant self == Color.Red || self == Color.Green
