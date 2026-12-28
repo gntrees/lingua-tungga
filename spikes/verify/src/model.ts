@@ -51,7 +51,8 @@ export function verifyModel(
   try {
     const env = new Env();
     const ctx = newCtx(200000);
-    rt.collecting = false;
+    rt.collecting = true;
+    rt.called.clear();
     const initVal = evalExpr(model.init, env, rt, ctx);
     if (initVal.k !== "list") {
       return {
@@ -74,8 +75,6 @@ export function verifyModel(
         model_only: true,
       };
     }
-    rt.collecting = true;
-    rt.called.clear();
     type Node = { state: Val; trace: Val[]; depth: number };
     const queue: Node[] = [];
     const visited = new Set<string>();
@@ -152,10 +151,15 @@ export function verifyModel(
   } catch (e) {
     rt.collecting = false;
     const called = [...rt.called].sort();
+    const msg = e instanceof Error ? e.message : String(e);
+    const fuel =
+      msg.includes("fuel exhausted") ||
+      msg.includes("step limit") ||
+      msg.includes("depth exceeded");
     return {
       ...base,
       status: "unknown",
-      reason: e instanceof EvalError ? "model_error" : "model_error",
+      reason: fuel ? "unknown: fuel" : "model_error",
       called_procedures: called,
       model_only: called.length === 0,
     };

@@ -34,6 +34,7 @@ export type Stmt =
       invariant: Expr | null;
       decreases: Expr | null;
       body: Stmt[];
+      line: number;
     }
   | { k: "expr"; e: Expr }
   | { k: "assume"; e: Expr };
@@ -66,6 +67,7 @@ export type EnumDecl = {
   name: string;
   api: boolean;
   variants: { name: string; payload: TypeExpr[] }[];
+  invariant: Expr | null;
   line: number;
 };
 
@@ -416,7 +418,16 @@ class Parser {
       this.skipNl();
       if (this.isP(",")) this.i++;
     }
-    return { name, api, variants, line };
+    let invariant: Expr | null = null;
+    const save = this.i;
+    this.skipNl();
+    if (this.isId("invariant")) {
+      this.i++;
+      invariant = this.parseExpr();
+    } else {
+      this.i = save;
+    }
+    return { name, api, variants, invariant, line };
   }
 
   parseModel(name: string, line: number): ModelDecl {
@@ -546,6 +557,7 @@ class Parser {
       return { k: "if", cond, then: thenB, els };
     }
     if (this.isId("while")) {
+      const whileLine = t.line;
       this.i++;
       const cond = this.parseExpr();
       let invariant: Expr | null = null;
@@ -563,7 +575,7 @@ class Parser {
       }
       this.skipNl();
       const body = this.parseBlock();
-      return { k: "while", cond, invariant, decreases, body };
+      return { k: "while", cond, invariant, decreases, body, line: whileLine };
     }
     if (this.isId("return")) {
       this.i++;

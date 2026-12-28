@@ -403,6 +403,19 @@ function evalCall(e: Extract<Expr, { k: "call" }>, env: Env, rt: Runtime, ctx: C
           return rt.checkRefined(refName, args, ctx);
         }
       }
+      // Generated check_<type> constructor for invariant enums
+      for (const [en, decl] of rt.enums.entries()) {
+        if (nm === `check_${snake(en)}`) {
+          if (args.length !== 1) throw new EvalError(`check_${snake(en)} arity mismatch`);
+          const inv = rt.pkg.enums.find((e) => e.name === en)?.invariant;
+          if (!inv) return some(args[0]);
+          const env2 = new Env();
+          env2.declare("self", args[0], false);
+          const r = evalExpr(inv, env2, rt, ctx);
+          if (r.k !== "bool") throw new EvalError("enum invariant is not Bool");
+          return r.v ? some(args[0]) : none;
+        }
+      }
       // Generated check_<type> constructor for invariant structs
       for (const [sn, decl] of rt.structs.entries()) {
         if (nm === `check_${snake(sn)}`) {

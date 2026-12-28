@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { FnDecl, Package, TypeExpr } from "./lang.ts";
 import type { Obligation } from "./solver.ts";
-import { isRefinedTypeName } from "./solver.ts";
+import { isRefinedTypeName, isSyntacticallyTrue } from "./solver.ts";
 import {
   EvalError,
   Runtime,
@@ -222,8 +222,17 @@ function runCase(
   const bindings: Record<string, Val> = {};
   fn.params.forEach((p, i) => (bindings[p.name] = args[i]));
   try {
-    const reqs = fn.clauses.filter((c) => c.kind === "requires");
-    for (const c of reqs) {
+    // Refined/invariant parameter values must satisfy their predicates.
+    for (const p of fn.params) {
+      const ref = rt.refines.get(p.ty.name);
+      if (!ref) continue;
+      const refBind: Record<string, Val> = { self: bindings[p.name] };
+      if (!evalContract(ref.predicate, refBind, rt, ctx)) {
+        return { ok: true, requiresOk: false };
+      }
+    }
+    const pre = fn.clauses.filter((c) => c.kind === "requires" || c.kind === "assume");
+    for (const c of pre) {
       if (!evalContract(c.e, bindings, rt, ctx)) return { ok: true, requiresOk: false };
     }
     let out: Val;
@@ -296,6 +305,10 @@ export function verifyContracts(
     const qual = `${pkg.name}.${fn.name}`;
     // Skip generic-ish functions (none in spike parser) and refined param
     // boundary errors are handled by SMT level.
+    const assumes = fn.clauses.filter((c) => c.kind === "assume");
+    const assumptionList = assumes.map((_, i) => ({ file, line: fn.line + i }));
+    const markAssumed = (st: Obligation["status"]): Obligation["status"] =>
+      assumptionList.length > 0 && (st === "tested" || st === "proven") ? "assumed" : st;
     const seed = seedFor(file, qual, 0);
     const rng = mulberry32(seed);
     let accepted = 0;
@@ -362,32 +375,35 @@ export function verifyContracts(
           ? "under-sampled"
           : null;
     requires.forEach((_, idx) => {
+      const st = markAssumed(reqStatus);
       out.push({
         id: `${qual}#requires[${idx}]`,
         procedure: qual,
         kind: "requires",
         file,
         line: fn.line,
-        status: reqStatus,
+        status: st,
         trivially_satisfied: false,
-        assumptions: [],
+        assumptions: assumptionList,
         reason: reqReason,
-        targets: [{ ...baseTarget, status: reqStatus }],
+        targets: [{ ...baseTarget, status: st }],
       });
     });
-    ensures.forEach((_, idx) => {
+    ensures.forEach((clause, idx) => {
+      const st = markAssumed(status);
+      const entry = { ...targetEntry, status: st };
       out.push({
         id: `${qual}#ensures[${idx}]`,
         procedure: qual,
         kind: "ensures",
         file,
         line: fn.line,
-        status,
-        trivially_satisfied: false,
+        status: st,
+        trivially_satisfied: isSyntacticallyTrue(clause.e),
         counterexample: shrunkJson,
-        assumptions: [],
+        assumptions: assumptionList,
         reason,
-        targets: [targetEntry],
+        targets: [entry],
       });
     });
     if (firstAccepted && fn.api) {

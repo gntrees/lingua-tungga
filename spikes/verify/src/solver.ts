@@ -338,14 +338,32 @@ function evalSym(e: Expr, env: Map<string, SV>, ctx: SymCtx): SV {
           throw new Unknown("nonlinear");
         }
         case "/": {
+          const lc = linConst(l.lin);
           const rc = linConst(r.lin);
+          if (lc && rc) {
+            if (rc.isZero()) throw new Unknown("division_by_zero");
+            return svNum(linNum(Math.trunc(lc.toNumber() / rc.toNumber())));
+          }
           if (!rc) throw new Unknown("nonlinear");
           if (rc.isZero()) throw new Unknown("division_by_zero");
-          // Exact division only; truncating symbolic division is not linear.
-          return svNum(linScale(l.lin, Frac.from(1).div(rc)));
+          // Symbolic truncating division is only linear when every coefficient
+          // and the constant are exactly divisible by the constant divisor.
+          const scaled = linScale(l.lin, Frac.from(1).div(rc));
+          const integral =
+            scaled.c.d === 1n &&
+            [...scaled.t.values()].every((v) => v.d === 1n);
+          if (!integral) throw new Unknown("division");
+          return svNum(scaled);
         }
-        case "%":
-          throw new Unknown("unsupported: rem");
+        case "%": {
+          const lc = linConst(l.lin);
+          const rc = linConst(r.lin);
+          if (lc && rc) {
+            if (rc.isZero()) throw new Unknown("division_by_zero");
+            return svNum(linNum(lc.toNumber() % rc.toNumber()));
+          }
+          throw new Unknown("rem");
+        }
       }
       throw new Unknown(`binop:${e.op}`);
     }
@@ -478,11 +496,12 @@ function execStmt(s: Stmt, o: Outcome, ctx: SymCtx): Outcome[] {
       const inv = exprBoolToF(s.invariant, o.env, ctx);
       const cond = exprBoolToF(s.cond, o.env, ctx);
       const loopOrd = ++ctx.loopCount;
+      const loopLine = s.line;
       const entry: VC = {
         kind: "loop_entry",
         conds: o.conds,
         post: inv,
-        idSuffix: `#loop[${loopOrd}].entry`,
+        idSuffix: `#loop[${loopLine}].entry`,
       };
       ctx.vcs.push(entry);
       // Havoc variables modified in the loop body, keeping others.
@@ -490,7 +509,9 @@ function execStmt(s: Stmt, o: Outcome, ctx: SymCtx): Outcome[] {
       collectModified(s.body, modified);
       const envH = new Map(o.env);
       for (const name of modified) {
-        if (envH.has(name)) envH.set(name, svNum(linVar(`__loop_${loopOrd}_${name}`)));
+        if (envH.has(name)) {
+          envH.set(name, svNum(linVar(`__loop_${loopLine}_${loopOrd}_${name}`)));
+        }
       }
       const invH = exprBoolToF(s.invariant, envH, ctx);
       const condH = exprBoolToF(s.cond, envH, ctx);
@@ -508,11 +529,12 @@ function execStmt(s: Stmt, o: Outcome, ctx: SymCtx): Outcome[] {
           kind: "loop_preserve",
           conds: bo.conds,
           post: invAfter,
-          idSuffix: `#loop[${loopOrd}].preserve`,
+          idSuffix: `#loop[${loopLine}].preserve`,
         });
         if (bo.done) returnOuts.push(bo);
       }
-      // Exit path: havoc state, assume invariant and not condition.
+      // Exit path: havoc state, assume invariant and not condition. The exit
+      // obligation records that the invariant is the fact available on exit.
       const exit: Outcome = {
         conds: [...o.conds, invH, fNot(condH)],
         env: envH,
@@ -520,6 +542,12 @@ function execStmt(s: Stmt, o: Outcome, ctx: SymCtx): Outcome[] {
         done: false,
         ret: null,
       };
+      ctx.vcs.push({
+        kind: "loop_exit",
+        conds: exit.conds,
+        post: invH,
+        idSuffix: `#loop[${loopLine}].exit`,
+      });
       return [exit, ...returnOuts];
     }
   }
@@ -871,11 +899,23 @@ export class Verifier {
     const ctx0 = this.symCtx();
     const paramEnv = new Map<string, SV>();
     fn.params.forEach((p) => paramEnv.set(p.name, svNum(linVar(p.name))));
+    const paramPre: F[] = [];
+    for (const p of fn.params) {
+      const ref = this.pkg.refines.find((r) => r.name === p.ty.name);
+      if (ref) {
+        const envRef = new Map(paramEnv);
+        envRef.set("self", paramEnv.get(p.name)!);
+        paramPre.push(exprBoolToF(ref.predicate, envRef, ctx0));
+      }
+    }
+    const assumePre: F[] = assumes.map((c) => exprBoolToF(c.e, paramEnv, ctx0));
     requires.forEach((c, idx) => {
       const id = `${qual}#requires[${idx}]`;
       try {
         const f = exprBoolToF(c.e, paramEnv, ctx0);
-        const sat = checkSat(fAnd(requires.map((r) => exprBoolToF(r.e, paramEnv, ctx0))));
+        const sat = checkSat(
+          fAnd([...paramPre, ...assumePre, ...requires.map((r) => exprBoolToF(r.e, paramEnv, ctx0))]),
+        );
         if (sat.sat === false) {
           obs.push({
             id,
@@ -926,7 +966,11 @@ export class Verifier {
       ctx = this.symCtx();
       const env = new Map<string, SV>();
       fn.params.forEach((p) => env.set(p.name, svNum(linVar(p.name))));
-      const pre = requires.map((r) => exprBoolToF(r.e, env, ctx));
+      const pre = [
+        ...paramPre,
+        ...assumePre,
+        ...requires.map((r) => exprBoolToF(r.e, env, ctx)),
+      ];
       const outs = execBlock(fn.body, pre, env, ctx);
       outcomes = finishOutcomes(outs);
     } catch (e) {
@@ -945,6 +989,19 @@ export class Verifier {
           reason: `unknown: ${reason}`,
         });
       }
+      if (fn.ret && isRefinedTypeName(fn.ret, this.pkg)) {
+        obs.push({
+          id: `${qual}#refine[ret]`,
+          procedure: qual,
+          kind: "refine",
+          file: this.file,
+          line: fn.line,
+          status: mark("unknown"),
+          trivially_satisfied: false,
+          assumptions: assumptionList,
+          reason: `unknown: ${reason}`,
+        });
+      }
       return obs;
     }
 
@@ -953,7 +1010,7 @@ export class Verifier {
       let allValid = true;
       let anyFailed: Record<string, string> | null = null;
       let anyUnknown = false;
-      let trivial = true;
+      const trivial = isSyntacticallyTrue(c.e);
       for (const out of outcomes) {
         try {
           const env = new Map<string, SV>();
@@ -965,8 +1022,6 @@ export class Verifier {
           fn.params.forEach((p) => env.set(p.name, svNum(linVar(p.name))));
           env.set("out", out.val);
           const post = exprBoolToF(c.e, env, ctx);
-          // Trivial check: ensures always true when post is const true.
-          if (!(post.k === "const" && post.v)) trivial = false;
           const r = checkVC(out.conds, post);
           if (r.valid === false) {
             allValid = false;
@@ -1056,6 +1111,19 @@ export class Verifier {
       const refName = fn.ret.name;
       const ref = this.pkg.refines.find((r) => r.name === refName)!;
       const id = `${qual}#refine[ret]`;
+      if (outcomes.length === 0) {
+        obs.push({
+          id,
+          procedure: qual,
+          kind: "refine",
+          file: this.file,
+          line: fn.line,
+          status: mark("unknown"),
+          trivially_satisfied: false,
+          assumptions: assumptionList,
+          reason: "no_return_path",
+        });
+      } else {
       let allValid = true;
       let failed: Record<string, string> | null = null;
       let unknown = false;
@@ -1086,6 +1154,7 @@ export class Verifier {
         assumptions: assumptionList,
         reason: failed ? null : unknown ? "solver-incomplete" : null,
       });
+      }
     }
 
     return obs;
@@ -1149,6 +1218,10 @@ function unknownOb(
   };
 }
 
+export function isSyntacticallyTrue(e: Expr): boolean {
+  return e.k === "bool" && e.v === true;
+}
+
 export function isRefinedTypeName(ty: TypeExpr, pkg: Package): boolean {
   if (ty.name === "Option" || ty.name === "Result" || ty.args?.length) return false;
   return pkg.refines.some((r) => r.name === ty.name);
@@ -1169,6 +1242,7 @@ export function containsRefinedOrInvariant(
   }
   const en = pkg.enums.find((e) => e.name === ty.name);
   if (en) {
+    if (en.invariant) return true;
     if (seen.has(ty.name)) return false;
     seen.add(ty.name);
     return en.variants.some((v) => v.payload.some((p) => containsRefinedOrInvariant(p, pkg, seen)));

@@ -40,9 +40,9 @@ obligation (after `--strict` / `--allow-unproven`), `2` usage/solver error.
 | Tier | Implementation | Files |
 |---|---|---|
 | 1 — contracts → property tests with shrinking | Deterministic seed per file+procedure (sha256 → mulberry32), accepted-count accounting (`--seeds`, `--fuzz`), `min_accepted = min(100, max(1, floor(attempts/10)))`, `under-sampled` = `unknown`, zero accepted = `failed` (`no_accepted_samples`), greedy shrinker, `tested` pass status (never `proven`), `witness_input`, `--emit-tests` target TS output | `src/property.ts` |
-| 2 — model checking | Explicit-state BFS over `verify.model`, structural-equality visited set, shortest action trace, `proven` only on exhaustive exploration, limits (`max_states` default 100000, optional `max_depth`), `model_only` label, `called_procedures` from real package calls, compiler-side interpreter (`lt-ir` stand-in) | `src/model.ts`, `src/runtime.ts` |
-| 3 — SMT discharging | Symbolic execution over contracts/functions with path conditions, loop invariants (entry/preserve/exit via havoc), pure non-recursive call inlining (budget → `unknown: inlining`), recursion → `unknown: recursion`, missing loop invariant → `unknown: loop`, vacuity check (`unsatisfiable_requires`), counterexamples. `--solver builtin` uses the spike's own quantifier-free linear integer solver (DNF + Fourier–Motzkin over rationals; integer counterexample search, otherwise `unknown` — sound, incomplete) | `src/solver.ts` |
-| 4 — refinement types | `Name :: refine Base where pred`, generated `check_<type>` runtime constructor returning `Option`, return-position refinement obligation proved/disproved by Tier 3 (`#refine[ret]`), guarded narrowing through requires/path conditions, no literal-pattern/match change, `api` parameter rejection (`refined_param_rejected`, including types transitively containing a refined type) | `src/lang.ts`, `src/solver.ts`, `src/runtime.ts` |
+| 2 — model checking | Explicit-state BFS over `verify.model`, structural-equality visited set, shortest action trace, `proven` only on exhaustive exploration, limits (`max_states` default 100000, optional `max_depth`), `model_only` label, `called_procedures` from real package calls (including `init`), fuel exhaustion → `unknown: fuel`, compiler-side interpreter (`lt-ir` stand-in) | `src/model.ts`, `src/runtime.ts` |
+| 3 — SMT discharging | Symbolic execution over contracts/functions with path conditions, loop invariants (entry/preserve/exit via havoc, ids `#loop[line].*`), pure non-recursive call inlining (budget → `unknown: inlining`), recursion → `unknown: recursion`, missing loop invariant → `unknown: loop`, truncating `/`/`%` only constant-folded or exact symbolic division (other symbolic division → `unknown: division`), vacuity check (`unsatisfiable_requires`), counterexamples. `--solver builtin` uses the spike's own quantifier-free linear integer solver (DNF + Fourier–Motzkin over rationals; integer counterexample search, otherwise `unknown` — sound, incomplete) | `src/solver.ts` |
+| 4 — refinement types | `Name :: refine Base where pred`, generated `check_<type>` runtime constructor returning `Option`, return-position refinement obligation proved/disproved by Tier 3 (`#refine[ret]`; empty body → `unknown: no_return_path`), refined parameter predicates assumed for private proofs, no literal-pattern/match change, `api` parameter rejection (`refined_param_rejected`, including types transitively containing a refined or invariant-bearing type), enum/struct `invariant` parsing and runtime `check_<type>` validation. Symbolic narrowing of a `check_<type>` call itself is not modeled (only parameter predicates/path conditions) | `src/lang.ts`, `src/solver.ts`, `src/runtime.ts` |
 
 The receipt uses the design's fields: `sources[]` with `sha256`/`spec_sha256`,
 `targets[]`, `solver`, `model_checker`, `witness_input`, and obligations with
@@ -67,14 +67,18 @@ qualified ids (`#requires[n]`, `#ensures[n]`, `#loop[line].entry|preserve`,
   integration replaces it with the `lt-ir` interpreter from D4.
 - `--emit-tests` writes a TS test that invokes the spike's Tier 1 runner for
   the file; it is not yet five-target emission.
-- `assume` clauses are parsed and turn proven obligations into `assumed`
-  (listed in the receipt); private-only enforcement is not yet type-checked.
+- `assume` clauses are conjoined into proof preconditions and turn proven/
+  tested obligations into `assumed` (listed in the receipt); private-only
+  enforcement is not yet type-checked.
+- `ensures true` is reported with `trivially_satisfied: true` and counted as a
+  vacuous-contract warning; non-trivial contracts are not flagged.
 - `spec_sha256` hashes the whole file with comments and whitespace removed
   (conservative: any spec edit changes it); compiler integration narrows it to
   ghost forms.
 - Struct/enum `invariant` clauses are parsed and the generated `check_<type>`
-  constructor validates them; construction-site proof obligations are not yet
-  emitted separately.
+  constructor validates them, and `api` parameters transitively containing one
+  are rejected; construction-site proof obligations are not yet emitted
+  separately.
 
 These limits are the remaining compiler-integration work; the spike exists to
 validate the algorithms, receipt shape, and agent feedback loop end to end.

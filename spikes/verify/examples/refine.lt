@@ -18,6 +18,12 @@ refine_demo :: package {
     m
   }
 
+  helper_month :: (m: Month) -> I64
+    ensures out >= 1
+  {
+    m
+  }
+
   export check_ok :: (n: I64) -> Option<Month> {
     check_month(n)
   }
