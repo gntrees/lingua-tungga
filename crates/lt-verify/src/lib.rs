@@ -16,6 +16,7 @@ pub mod ast;
 pub mod cli;
 pub mod external;
 pub mod hash;
+pub mod int;
 pub mod json;
 pub mod lexer;
 pub mod model;

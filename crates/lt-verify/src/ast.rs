@@ -1,5 +1,7 @@
 // AST for the LT verification subset (ported from spikes/verify/src/lang.ts).
 
+use crate::int::IntLit;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeExpr {
     pub name: String,
@@ -30,11 +32,12 @@ pub enum LambdaBody {
 #[derive(Debug, Clone)]
 pub struct Expr {
     pub kind: ExprKind,
+    pub line: usize,
 }
 
 #[derive(Debug, Clone)]
 pub enum ExprKind {
-    Num(i64),
+    Num(IntLit),
     Bool(bool),
     Str(String),
     Path(Vec<String>),

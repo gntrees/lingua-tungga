@@ -85,6 +85,48 @@ crates/lt-verify/target/debug/lt-verify --emit-tests -t ts --out /tmp/vt \
 node --test /tmp/vt/verify_refine_lt.test.ts
 ```
 
+## Fixed-width integers and D2 overflow side conditions
+
+`lt-verify` models the LT fixed-width integer types `U8`, `U16`, `U32`, `U64`,
+`U128`, `I8`, `I16`, `I32`, `I64`, and `I128`:
+
+- **Value-level checked semantics** (`lt_verify::int`, re-exported from
+  `lt_verify::runtime`): `checked_add/sub/mul/div/rem/neg` operate on
+  `(IntType, IntValue)` and return `Result<IntValue, NumError>` with
+  `NumError::{DivisionByZero, Overflow}`. Division truncates toward zero,
+  remainder follows the dividend sign, `MIN / -1` is `Overflow`, and
+  `MIN % -1 == Ok(0)`. Literals use a sign-magnitude `IntLit`, so `I128::MIN`
+  and `U128::MAX` parse and run losslessly.
+- **Runtime interpreter**: parameters, typed `let`s, and returns coerce literal
+  values to their declared fixed-width type into `Val::Fixed { ty, value }`.
+  Explicit `int.add(a, b)`, `int.sub`, `int.mul`, `int.div`, `int.rem`, and
+  `int.neg` return LT `Result` values (`Ok`/`Err(NumError.*)`) and propagate
+  numeric `Result` operands left-to-right. Bare source operators `+ - * / %`
+  and unary `-` on fixed-width operands are value-level checked: on success
+  they yield the raw fixed-width value (preserving existing unannotated
+  fixtures/scripts), and on overflow/division-by-zero they fail evaluation
+  with `NumError.*` rather than wrapping or panicking. Contextual literal
+  typing is applied where a fixed-width parameter/`let`/return annotation is
+  present; an unconstrained literal defaults to legacy unbounded `Int`.
+- **Tier 3/4 symbolic obligations**: symbolic values carry their fixed-width
+  type, and implementation-body checked ops emit side-condition obligations
+  with id `<proc>#overflow[<line>]` (kind `overflow`; repeated ops on one line
+  add `.2`, `.3`, ...). Range bounds are derived from the operand type,
+  division/remainder add `divisor != 0` and the signed `MIN / -1` exclusion
+  (`MIN % -1` stays valid), and successful side conditions are assumed for
+  following operations on the path. Fixed-width parameters are constrained to
+  their type range as preconditions (except 128-bit bounds, below). Contract
+  expressions (`requires`/`ensures`/`assume`/invariants/refinements) follow D2:
+  their integer arithmetic is total mathematical `Z` with no overflow side
+  conditions; reading a fixed-width value is exact and total.
+- **Solver limits**: linear addition/subtraction, multiplication by constants,
+  constant division/remainder, and `x % ±1` are encoded; variable-divisor
+  division/remainder and nonlinear multiplication remain `unknown`. `U128`
+  (whose max exceeds the solver's i128 rational constants) and `I128`
+  (whose min/max boundary is not safe in i128 intermediate arithmetic) degrade
+  checked-op range obligations to an `unknown: ..._range` reason instead of
+  panicking; simple 128-bit contracts such as `out == x` still prove.
+
 ## Tests
 
 ```sh
@@ -102,8 +144,11 @@ available.
 ## Deliberate limits (same as the spike)
 
 - LT-shaped subset, not full LT: one package per file, no imports/generics/
-  handles/match/`?`/JSX/templates; unbounded `i64` values (fixed-width overflow
-  side conditions from D2 are not encoded).
+  handles/match/`?`/JSX/templates; legacy untyped values are unbounded `i128`
+  and fixed-width values are modeled as described above. Symbolic checked
+  side conditions cover fixed-width `+ - * / %` and unary `-`; bitwise/shift
+  operators, explicit `int.*` calls inside specs, and 128-bit extreme
+  symbolic bounds are not modeled (`unknown`).
 - `spec_sha256` hashes the whole file with `//` comments and whitespace collapsed
   (conservative, matching the spike).
 - Symbolic narrowing of `check_<type>` calls is not modeled (only parameter
