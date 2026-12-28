@@ -4,9 +4,12 @@ Status: **locked design** (grilling rounds 1–4, 2026-12). Partially
 implemented (2026-12-28): syntax/erasure in `lt-syntax`/`lt-hir`/`lt-ir`,
 compiler-side contract/invariant/refine/model type checking in `lt-hir`, the
 Rust verification engine in `crates/lt-verify`, `lt verify` CLI, and an
-external z3 SMT-LIB2 adapter. Still verification-subset only: five-target test
-emission, fixed-width overflow side conditions, and emitted runtime
-`check_<type>` helpers remain.
+external z3 SMT-LIB2 adapter. Fixed-width checked semantics + overflow side
+conditions are implemented in `crates/lt-verify`; IR preserves refinement and
+invariant metadata and TypeScript/Python emit runtime `check_<type>`
+constructors. Still incomplete: five-target Tier 1 test emission, remaining
+emitters (Go/C/Rust) for `check_<type>`, HIR resolution of generated names,
+and the pilot gates.
 Target horizon: after the v5.0 low-level-types redesign, so the spec fragment
 below talks about fixed-width integers (`I64`, `U64`, …), not the removed `Int`.
 
