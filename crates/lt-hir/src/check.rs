@@ -139,9 +139,14 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
     for module in &program.modules {
         let source = &module.source;
         let mut refine_names: HashSet<String> = HashSet::new();
-        for m in &program.modules {
-            for r in &m.refines {
-                refine_names.insert(r.name.clone());
+        for r in &module.refines {
+            refine_names.insert(r.name.clone());
+        }
+        for import in &module.imports {
+            if let Some(m) = program.modules.get(import.module) {
+                for r in &m.refines {
+                    refine_names.insert(r.name.clone());
+                }
             }
         }
         // S6: assume only on private contracts and ghost spec helpers.
@@ -192,8 +197,13 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
             }
             if let Some(ast::PackageItem::Fn(decl)) = module.ast.items.get(fn_info.ast_index) {
                 for param in &decl.params {
-                    if type_mentions_refined(module, &param.ty, &refine_names, &mut HashSet::new())
-                    {
+                    if type_mentions_refined(
+                        program,
+                        module,
+                        &param.ty,
+                        &refine_names,
+                        &mut HashSet::new(),
+                    ) {
                         gdiag(diagnostics, module.id, source,
                             param.span,
                             "refined or invariant-bearing types are not allowed in `api` parameter position"
@@ -208,6 +218,7 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                 ast::PackageItem::Struct(decl) if decl.is_api => {
                     for field in &decl.fields {
                         if type_mentions_refined(
+                            program,
                             module,
                             &field.ty,
                             &refine_names,
@@ -224,8 +235,13 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                 ast::PackageItem::Enum(decl) if decl.is_api => {
                     for variant in &decl.variants {
                         for ty in &variant.payload {
-                            if type_mentions_refined(module, ty, &refine_names, &mut HashSet::new())
-                            {
+                            if type_mentions_refined(
+                                program,
+                                module,
+                                ty,
+                                &refine_names,
+                                &mut HashSet::new(),
+                            ) {
                                 gdiag(diagnostics, module.id, source,
                                     variant.span,
                                     "refined or invariant-bearing types are not allowed in `api` enum payloads"
@@ -245,7 +261,7 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
                     if !valid_limits_expr(limits) {
                         gdiag(diagnostics, module.id, source,
                             limits.span(),
-                            "`limits` must be `Limits(max_states: <int>, max_depth: <int>)` or a record of integer literals"
+                            "`limits` must be `Limits(max_states: <int>, max_depth: <int>)` with integer literals"
                                 .to_string(),
                         );
                     }
@@ -256,6 +272,7 @@ fn check_ghost_rules(program: &Program, diagnostics: &mut Vec<(ModuleId, Diagnos
 }
 
 fn type_mentions_refined(
+    program: &Program,
     module: &crate::program::Module,
     ty: &ast::Type,
     refine_names: &HashSet<String>,
@@ -265,41 +282,48 @@ fn type_mentions_refined(
         if refine_names.contains(last) {
             return true;
         }
-        if seen.insert(last.clone()) {
-            for item in &module.ast.items {
-                match item {
-                    ast::PackageItem::Struct(decl) if &decl.name == last => {
-                        if decl.invariant.is_some() {
-                            return true;
+        let key = format!("{}::{}", module.id, last);
+        if seen.insert(key) {
+            let mut modules: Vec<&crate::program::Module> = vec![module];
+            for import in &module.imports {
+                if let Some(m) = program.modules.get(import.module) {
+                    modules.push(m);
+                }
+            }
+            for m in modules {
+                for item in &m.ast.items {
+                    match item {
+                        ast::PackageItem::Struct(decl) if &decl.name == last => {
+                            if decl.invariant.is_some() {
+                                return true;
+                            }
+                            if decl.fields.iter().any(|f| {
+                                type_mentions_refined(program, m, &f.ty, refine_names, seen)
+                            }) {
+                                return true;
+                            }
                         }
-                        if decl
-                            .fields
-                            .iter()
-                            .any(|f| type_mentions_refined(module, &f.ty, refine_names, seen))
-                        {
-                            return true;
+                        ast::PackageItem::Enum(decl) if &decl.name == last => {
+                            if decl.invariant.is_some() {
+                                return true;
+                            }
+                            if decl.variants.iter().any(|v| {
+                                v.payload.iter().any(|t| {
+                                    type_mentions_refined(program, m, t, refine_names, seen)
+                                })
+                            }) {
+                                return true;
+                            }
                         }
+                        _ => {}
                     }
-                    ast::PackageItem::Enum(decl) if &decl.name == last => {
-                        if decl.invariant.is_some() {
-                            return true;
-                        }
-                        if decl.variants.iter().any(|v| {
-                            v.payload
-                                .iter()
-                                .any(|t| type_mentions_refined(module, t, refine_names, seen))
-                        }) {
-                            return true;
-                        }
-                    }
-                    _ => {}
                 }
             }
         }
     }
     ty.args
         .iter()
-        .any(|a| type_mentions_refined(module, a, refine_names, seen))
+        .any(|a| type_mentions_refined(program, module, a, refine_names, seen))
 }
 
 fn valid_limits_expr(expr: &ast::Expr) -> bool {
@@ -313,10 +337,14 @@ fn valid_limits_expr(expr: &ast::Expr) -> bool {
                 return false;
             }
             match args {
-                ast::Args::Named(fields) => fields.iter().all(|f| {
-                    (f.name == "max_states" || f.name == "max_depth")
-                        && matches!(f.value, ast::Expr::Int { .. })
-                }),
+                ast::Args::Named(fields) => {
+                    let mut seen = HashSet::new();
+                    fields.iter().all(|f| {
+                        (f.name == "max_states" || f.name == "max_depth")
+                            && seen.insert(f.name.as_str())
+                            && matches!(f.value, ast::Expr::Int { .. })
+                    })
+                }
                 _ => false,
             }
         }
@@ -743,7 +771,7 @@ fn check_type_name(
 ) {
     if !is_prelude
         && is_reserved_builtin_type_name(name)
-        && (kind == "struct" || kind == "enum" || kind == "handle")
+        && (kind == "struct" || kind == "enum" || kind == "handle" || kind == "refined type")
     {
         diag(
             diagnostics,
