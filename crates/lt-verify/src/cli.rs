@@ -1,4 +1,5 @@
 // Shared CLI entry point for `lt-verify` and `lt verify`.
+use crate::external::resolve_backend;
 use crate::verify::{emit_tests, format_human, run_verify, CliOptions, Levels};
 
 fn usage() -> i32 {
@@ -9,7 +10,7 @@ options:
   --level contracts|model|smt|all   default: contracts + model
   --strict                          promote unknown/assumed to errors
   --allow-unproven                  downgrade failed obligations to warnings
-  --solver builtin                  required for --level smt
+  --solver builtin|z3|PATH          required for --level smt
   --seeds N                         Tier 1 attempt budget (default 1000)
   --fuzz                            double the Tier 1 budget
   --json                            print the receipt JSON
@@ -112,6 +113,21 @@ pub fn run(argv: &[String]) -> i32 {
         eprintln!("verify: only -t ts is supported for Tier 1 in this build");
         return 2;
     }
+    if opts.levels.smt {
+        match opts.solver.as_deref() {
+            Some("builtin") => {}
+            Some(spec) => {
+                if let Err(e) = resolve_backend(Some(spec)) {
+                    eprintln!("verify: {}", e);
+                    return 2;
+                }
+            }
+            None => {
+                eprintln!("verify: --level smt requires --solver builtin|z3|PATH");
+                return 2;
+            }
+        }
+    }
     if opts.emit_tests {
         match emit_tests(&opts) {
             Ok(written) => {
@@ -122,22 +138,6 @@ pub fn run(argv: &[String]) -> i32 {
             }
             Err(e) => {
                 eprintln!("verify: {}", e);
-                return 2;
-            }
-        }
-    }
-    if opts.levels.smt {
-        match opts.solver.as_deref() {
-            Some("builtin") => {}
-            Some(other) => {
-                eprintln!(
-                    "verify: external solver adapter '{}' is not wired yet; use --solver builtin",
-                    other
-                );
-                return 2;
-            }
-            None => {
-                eprintln!("verify: --level smt requires --solver builtin");
                 return 2;
             }
         }

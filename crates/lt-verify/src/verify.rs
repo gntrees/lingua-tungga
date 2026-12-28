@@ -2,6 +2,7 @@
 // Ported from spikes/verify/src/verify.ts.
 
 use crate::ast::Package;
+use crate::external::{resolve_backend, SolverBackend};
 use crate::hash::{sha256_hex, spec_hash};
 use crate::json::{quote, Json};
 use crate::model::verify_model;
@@ -182,6 +183,11 @@ pub struct VerifyRun {
 }
 
 pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
+    let solver_backend: Option<SolverBackend> = if opts.levels.smt {
+        Some(resolve_backend(opts.solver.as_deref())?)
+    } else {
+        None
+    };
     let parsed = parse_files(&opts.files)?;
     let mut all_obs: Vec<Obligation> = Vec::new();
     let mut witnesses: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
@@ -206,7 +212,8 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
             }
         }
         if opts.levels.smt {
-            let v = Verifier::new(&pf.pkg, &pf.file);
+            let backend = solver_backend.clone().unwrap_or(SolverBackend::Builtin);
+            let v = Verifier::with_backend(&pf.pkg, &pf.file, backend);
             all_obs.extend(v.verify_all_smts());
         }
     }
@@ -238,9 +245,10 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
             Vec::new()
         },
         solver: if opts.levels.smt {
+            let b = solver_backend.unwrap_or(SolverBackend::Builtin);
             Some(SolverInfo {
-                name: "builtin-linear".to_string(),
-                version: "0.1".to_string(),
+                name: b.name().to_string(),
+                version: b.version().to_string(),
             })
         } else {
             None
