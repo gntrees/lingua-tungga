@@ -128,7 +128,8 @@ The bridge back to runtime is an obligation, not a coercion:
   `int.neg(a) = Ok(r)` requires `a != MIN` and `r == -a`; `int.div(a, b) =
   Ok(q)` requires `b != 0`, not `(a == MIN && b == -1)`, and `q` in range with
   `q == a / b` (truncation toward zero); `int.rem(a, b) = Ok(m)` requires
-  `b != 0`, not `(a == MIN && b == -1)`, and `m == a % b` (dividend sign).
+  `b != 0` and `m == a % b` (dividend sign; `MIN % -1 == 0` is a valid
+  remainder and is not an error).
   Where `MIN`/range differ per width, they are the bounds of the runtime type.
 
 This is deliberate: proving that a checked operation never returns `Err` is one
