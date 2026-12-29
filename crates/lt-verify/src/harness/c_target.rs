@@ -408,9 +408,14 @@ static LVal ltvMapFrom(LVal items) {
         bool hasKey = false, hasValue = false;
         if (item.k == LTV_K_STRUCT) {
             for (int j = 0; j < item.fields.len; j++) {
-                if ((strcmp(item.fields.names[j], "key") == 0 || (strcmp(item.fields.names[j], "first") == 0 && !hasKey)) && !hasKey) {
+                if (strcmp(item.fields.names[j], "key") == 0) {
                     key = item.fields.vals[j]; hasKey = true;
-                } else if (strcmp(item.fields.names[j], "value") == 0 || (strcmp(item.fields.names[j], "second") == 0 && !hasValue)) {
+                } else if (strcmp(item.fields.names[j], "first") == 0 && !hasKey) {
+                    key = item.fields.vals[j]; hasKey = true;
+                }
+                if (strcmp(item.fields.names[j], "value") == 0) {
+                    value = item.fields.vals[j]; hasValue = true;
+                } else if (strcmp(item.fields.names[j], "second") == 0 && !hasValue) {
                     value = item.fields.vals[j]; hasValue = true;
                 }
             }
@@ -1102,11 +1107,11 @@ static LValList ltvShrinkValue(LVal v, const LtvDesc *d) {
         case 2:
             if (v.k == LTV_K_STR && v.slen > 0) {
                 ltvListAdd(&out, ltvStr(""));
-                size_t len = v.slen;
-                while (len > 1 && ((unsigned char)v.s[len - 1] & 0xC0) == 0x80) len--;
-                if (len > 1) len--;
-                if (len > 0 && len < v.slen) {
-                    ltvListAdd(&out, ltvStrLen(v.s, len));
+                size_t start = v.slen;
+                while (start > 0 && ((unsigned char)v.s[start - 1] & 0xC0) == 0x80) start--;
+                if (start > 0) start--;
+                if (start > 0 && start < v.slen) {
+                    ltvListAdd(&out, ltvStrLen(v.s, start));
                 }
             }
             break;
@@ -2200,4 +2205,122 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("}\n");
     body.push_str("int main(void) {\n    const char *dump = getenv(\"LT_VERIFY_DUMP_CANDIDATES\");\n    if (dump != NULL && dump[0] != '\\0') {\n        if (ltvDumpCandidates(atoi(dump))) return 0;\n    }\n    ltvRunAll();\n    return ltvFailedCount > 0 ? 1 : 0;\n}\n");
     Ok(body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn c_helpers_shrink_utf8_and_resolve_map_from_fields_by_precedence() {
+        if !Command::new("cc")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+        {
+            eprintln!("cc unavailable; skipping C helper unit test");
+            return;
+        }
+        let source = format!(
+            r#"#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <setjmp.h>
+#include <string.h>
+
+typedef struct {{ uint64_t hi; uint64_t lo; }} lt_i128;
+typedef lt_i128 lt_u128;
+typedef struct {{ const uint8_t *data; size_t len; }} lt_utf8;
+typedef lt_utf8 lt_ascii;
+static int ltvEnumOrder(const char *name, const char *tag) {{ (void)name; (void)tag; return -1; }}
+{lib}
+int main(void) {{
+    LtvDesc strdesc = {{0}};
+    strdesc.kind = 2;
+    LVal e_acute = ltvStrLen("\xC3\xA9", 2);
+    LValList shr = ltvShrinkValue(e_acute, &strdesc);
+    if (shr.len != 1 || shr.items[0].k != LTV_K_STR || shr.items[0].slen != 0) return 10;
+    LVal a_e_acute = ltvStrLen("a\xC3\xA9", 3);
+    shr = ltvShrinkValue(a_e_acute, &strdesc);
+    bool saw_empty = false, saw_a = false;
+    for (int i = 0; i < shr.len; i++) {{
+        if (shr.items[i].k != LTV_K_STR) return 11;
+        if (shr.items[i].slen == 0) saw_empty = true;
+        if (shr.items[i].slen == 1 && shr.items[i].s[0] == 'a') saw_a = true;
+        if (shr.items[i].slen == 1 && (unsigned char)shr.items[i].s[0] >= 0x80) return 12;
+    }}
+    if (!saw_empty || !saw_a) return 13;
+
+    LVal one = ltvIntN(1), two = ltvIntN(2);
+    LVal e1 = ltvStruct("Entry");
+    ltvFieldsAdd(&e1.fields, "first", one);
+    ltvFieldsAdd(&e1.fields, "key", two);
+    ltvFieldsAdd(&e1.fields, "second", ltvStr("first-val"));
+    ltvFieldsAdd(&e1.fields, "value", ltvStr("key-val"));
+    LVal entries = ltvList();
+    ltvListAdd(&entries.items, e1);
+    LVal map = ltvMapFrom(entries);
+    if (map.k != LTV_K_MAP || map.keys.len != 1) return 20;
+    if (ltvIntAsI128(map.keys.items[0].n) != 2) return 21;
+    if (strcmp(ltvStrVal(&map.vals.items[0]), "key-val") != 0) return 22;
+
+    LVal e2 = ltvStruct("Entry");
+    ltvFieldsAdd(&e2.fields, "key", two);
+    ltvFieldsAdd(&e2.fields, "first", one);
+    ltvFieldsAdd(&e2.fields, "value", ltvStr("key-val"));
+    ltvFieldsAdd(&e2.fields, "second", ltvStr("first-val"));
+    entries = ltvList();
+    ltvListAdd(&entries.items, e2);
+    map = ltvMapFrom(entries);
+    if (map.keys.len != 1 || ltvIntAsI128(map.keys.items[0].n) != 2) return 30;
+    if (strcmp(ltvStrVal(&map.vals.items[0]), "key-val") != 0) return 31;
+
+    LVal e3 = ltvStruct("Entry");
+    ltvFieldsAdd(&e3.fields, "first", one);
+    ltvFieldsAdd(&e3.fields, "second", ltvStr("first-val"));
+    entries = ltvList();
+    ltvListAdd(&entries.items, e3);
+    map = ltvMapFrom(entries);
+    if (map.keys.len != 1 || ltvIntAsI128(map.keys.items[0].n) != 1) return 40;
+    if (strcmp(ltvStrVal(&map.vals.items[0]), "first-val") != 0) return 41;
+    return 0;
+}}
+"#,
+            lib = LIB
+        );
+        let dir = std::env::temp_dir().join(format!(
+            "lt-verify-c-helper-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let c_path = dir.join("helper_test.c");
+        let exe_path = dir.join("helper_test");
+        std::fs::write(&c_path, source).unwrap();
+        let compile = Command::new("cc")
+            .args(["-std=c11", "-O0", "-o"])
+            .arg(&exe_path)
+            .arg(&c_path)
+            .output()
+            .unwrap();
+        assert!(
+            compile.status.success(),
+            "C helper compile failed: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+        let run = Command::new(&exe_path).output().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "C helper assertions failed: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 }

@@ -695,7 +695,6 @@ fn single_expr_stmt(body: &[crate::ast::Stmt]) -> Option<&Expr> {
     }
     match &body[0] {
         crate::ast::Stmt::Expr(e) => Some(e),
-        crate::ast::Stmt::Return(Some(e)) => Some(e),
         _ => None,
     }
 }

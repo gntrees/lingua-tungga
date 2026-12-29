@@ -2845,3 +2845,76 @@ fn verify_contracts_stages_native_contract_expressions_instead_of_fallback() {
         "contract expressions and C Ascii must not stay on the Rust fallback: {out}"
     );
 }
+
+#[test]
+fn contract_block_returns_match_fallback_and_native_harness_gap() {
+    let src = r#"block_return_harness :: package {
+  export api match_return :: (o: Option<I64>) -> Bool
+    requires true
+    ensures (match o {
+      Some(v) => { return true }
+      None => true
+    })
+  { true }
+
+  export api if_return :: (b: Bool) -> Bool
+    requires true
+    ensures (if b { return true } else { false })
+  { true }
+
+  export api match_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+    requires true
+    ensures (match r {
+      Ok(_) => { return Ok(r? > 0) }
+      Err(_) => true
+    })
+  { Ok(true) }
+
+  export api if_return_try :: (r: Result<I64, NumError>) -> Result<Bool, NumError>
+    requires true
+    ensures (if true { return Ok(r? > 0) } else { false })
+  { Ok(true) }
+}
+"#;
+    let file = temp_file("block-return-harness.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let pkg = parse_program(src).expect("parse block-return harness fixture");
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&file_s))
+        .expect("compile block-return harness fixture");
+    let procs = [
+        "match_return",
+        "if_return",
+        "match_return_try",
+        "if_return_try",
+    ];
+    let run = run_levels(&file_s, contracts_only(), Some(30), false);
+    for proc in procs {
+        let id = format!("block_return_harness.{proc}#ensures[0]");
+        let ob = by_id(&run.receipt.obligations, &id);
+        assert_eq!(ob.status, Status::Unknown, "{id}: {:?}", ob.reason);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{id}"
+        );
+        for target in ["ts", "py", "go", "c", "rs"] {
+            let spec = lt_verify::harness::build_harness_spec(target, &pkg, &file_s, &ir, 10, 1);
+            assert!(
+                spec.skipped_ids.contains(&id),
+                "{target} must reject block return for {id}; supported={:?} skipped={:?}",
+                spec.supported_ids,
+                spec.skipped_ids
+            );
+            assert!(
+                !spec.supported_ids.contains(&id),
+                "{target} must not stage block return natively for {id}"
+            );
+            let rendered =
+                lt_verify::harness::render_harness(&spec, &pkg).expect("render rejected harness");
+            assert!(
+                !rendered.content.contains(&id),
+                "{target} harness must not contain {id}"
+            );
+        }
+    }
+}

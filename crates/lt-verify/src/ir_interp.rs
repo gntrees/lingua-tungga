@@ -767,7 +767,7 @@ pub(crate) fn call_ir_fn(
     let value = match result {
         Ok(v) => Ok(v),
         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
-            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Return(v)) | Some(Flow::Propagate(v)) => Ok(v),
             Some(Flow::Break) | Some(Flow::Continue) => {
                 Err("break/continue outside loop".to_string())
             }
@@ -838,7 +838,7 @@ pub(crate) fn call_ir_fn_val(
     let value = match result {
         Ok(v) => Ok(v),
         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
-            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Return(v)) | Some(Flow::Propagate(v)) => Ok(v),
             Some(Flow::Break) | Some(Flow::Continue) => {
                 Err("break/continue outside loop".to_string())
             }
@@ -942,6 +942,10 @@ fn eval_ir_stmts(
                                 ctx.flow = Some(Flow::Return(v));
                                 return flow_error();
                             }
+                            Some(Flow::Propagate(v)) => {
+                                ctx.flow = Some(Flow::Propagate(v));
+                                return flow_error();
+                            }
                             Some(Flow::Break) => break,
                             Some(Flow::Continue) => continue,
                             None => return Err("internal control-flow error".to_string()),
@@ -974,6 +978,10 @@ fn eval_ir_stmts(
                         Err(e) if is_flow_error(&e) => match ctx.flow.take() {
                             Some(Flow::Return(v)) => {
                                 ctx.flow = Some(Flow::Return(v));
+                                return flow_error();
+                            }
+                            Some(Flow::Propagate(v)) => {
+                                ctx.flow = Some(Flow::Propagate(v));
                                 return flow_error();
                             }
                             Some(Flow::Break) => break,
@@ -1279,7 +1287,7 @@ fn eval_ir_expr(
                     variant,
                     payload,
                 } if ty == "Option" && variant == "None" => {
-                    ctx.flow = Some(Flow::Return(Val::Variant {
+                    ctx.flow = Some(Flow::Propagate(Val::Variant {
                         ty,
                         variant,
                         payload,
@@ -1298,7 +1306,7 @@ fn eval_ir_expr(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
-                    ctx.flow = Some(Flow::Return(Val::Variant {
+                    ctx.flow = Some(Flow::Propagate(Val::Variant {
                         ty,
                         variant,
                         payload,
