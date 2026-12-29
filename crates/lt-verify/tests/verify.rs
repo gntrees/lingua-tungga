@@ -1530,3 +1530,47 @@ fn emit_tests_tolerates_predicate_support_diagnostics_in_mixed_file() {
         );
     }
 }
+
+#[test]
+fn emit_tests_drops_generic_public_invariants_when_tolerating_diagnostics() {
+    let src = r#"generic_mixed :: package {
+  export api Box<T> :: struct { value: T } invariant self.value == self.value
+
+  export api good :: (x: I64) -> I64
+    ensures out == x
+  { x }
+}
+"#;
+    let file = temp_file("generic-mixed.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-generic-mixed-emit");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "rs",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "generic invariant mixed file should still emit: {}{}",
+        String::from_utf8_lossy(&emit.stdout),
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let target_dir = dir.join("rs");
+    let lib = fs::read_to_string(target_dir.join("src/lib.rs")).unwrap();
+    assert!(
+        !lib.contains("check_box"),
+        "generic invariant must not emit check_box<T>: {lib}"
+    );
+    let harness = find_harness(&target_dir, "rs");
+    let content = fs::read_to_string(&harness).unwrap();
+    assert!(
+        content.contains("generic_mixed.good#ensures[0]"),
+        "{content}"
+    );
+}
