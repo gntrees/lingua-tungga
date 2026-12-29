@@ -121,11 +121,11 @@ impl LtvRng {
 #[derive(Clone)]
 struct LtvDesc {
     kind: &'static str,
-    edges: &'static [i64],
+    edges: &'static [i128],
     special: bool,
     unsigned: bool,
-    min: i64,
-    max: i64,
+    min: i128,
+    max: i128,
 }
 
 fn ltvPick<T: Clone>(rng: &mut LtvRng, xs: &[T]) -> T {
@@ -136,17 +136,17 @@ fn ltvPick<T: Clone>(rng: &mut LtvRng, xs: &[T]) -> T {
 fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
     if d.kind == "num" {
         if rng.next() < 0.55 {
-            let edges: Vec<LVal> = d.edges.iter().map(|e| LVal::Int(*e as i128)).collect();
+            let edges: Vec<LVal> = d.edges.iter().map(|e| LVal::Int(*e)).collect();
             return ltvPick(rng, &edges);
         }
-        let mut v = (rng.next() * 21.0).floor() as i64 - 10;
+        let mut v = (rng.next() * 21.0).floor() as i128 - 10;
         if d.unsigned {
             if v < 0 { v = -v; }
         } else if !d.special {
             if v < d.min { v = d.min; }
             if v > d.max { v = d.max; }
         }
-        return LVal::Int(v as i128);
+        return LVal::Int(v);
     }
     if d.kind == "bool" { return ltvBool(rng.next() < 0.5); }
     if d.kind == "str" {
@@ -163,7 +163,7 @@ fn ltvShrinkValue(v: &LVal, d: &LtvDesc) -> Vec<LVal> {
         let mut add = |x: i128| {
             if x == n { return; }
             if d.unsigned && x < 0 { return; }
-            if !d.special && (x < d.min as i128 || x > d.max as i128) { return; }
+            if !d.special && (x < d.min || x > d.max) { return; }
             let cand = LVal::Int(x);
             if out.contains(&cand) { return; }
             out.push(cand);
@@ -270,11 +270,11 @@ fn desc_lit(d: &Desc) -> String {
         } => {
             let edges = edges
                 .iter()
-                .map(|e| format!("{}", e))
+                .map(|e| format!("{}i128", e))
                 .collect::<Vec<_>>()
                 .join(", ");
             format!(
-                "LtvDesc {{ kind: \"num\", edges: &[{}], special: {}, unsigned: {}, min: {}, max: {} }}",
+                "LtvDesc {{ kind: \"num\", edges: &[{}], special: {}, unsigned: {}, min: {}i128, max: {}i128 }}",
                 edges,
                 if *special { "true" } else { "false" },
                 if *unsigned { "true" } else { "false" },

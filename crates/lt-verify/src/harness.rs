@@ -29,11 +29,11 @@ pub const CANDIDATE_PREFIX: &str = "LT_VERIFY_CANDIDATE ";
 #[derive(Debug, Clone)]
 pub enum Desc {
     Num {
-        edges: Vec<i64>,
+        edges: Vec<i128>,
         special: bool,
         unsigned: bool,
-        min: i64,
-        max: i64,
+        min: i128,
+        max: i128,
     },
     Bool,
     Str,
@@ -208,11 +208,7 @@ fn single_expr_stmt(body: &[crate::ast::Stmt]) -> Option<&Expr> {
 
 fn const_expr_value(e: &Expr, pkg: &Package) -> Option<ConstVal> {
     match &e.kind {
-        ExprKind::Num(n) => {
-            let v = n.to_i128()?;
-            let v = i64::try_from(v).ok()?;
-            Some(ConstVal::Int(v))
-        }
+        ExprKind::Num(n) => Some(ConstVal::Int(n.to_i128()?)),
         ExprKind::Bool(b) => Some(ConstVal::Bool(*b)),
         ExprKind::Str(s) => Some(ConstVal::Str(s.clone())),
         ExprKind::Un { op, e } if op == "-" => match const_expr_value(e, pkg)? {
@@ -228,7 +224,7 @@ fn const_expr_value(e: &Expr, pkg: &Package) -> Option<ConstVal> {
 }
 
 enum ConstVal {
-    Int(i64),
+    Int(i128),
     Bool(bool),
     Str(String),
 }
@@ -245,8 +241,8 @@ fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
                 vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
                 true,
                 false,
-                i64::MIN,
-                i64::MAX,
+                i64::MIN as i128,
+                i64::MAX as i128,
             )
         } else {
             let base_edges: Vec<i128> = if ft.is_signed() {
@@ -259,34 +255,20 @@ fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
                 .filter(|v| ft.contains_i128(*v))
                 .collect();
             if let Some((mn, mx)) = ft.symbolic_bounds() {
-                if !edges.contains(&mn) && ft.bits() <= 32 {
+                if !edges.contains(&mn) {
                     edges.push(mn);
                 }
-                if !edges.contains(&mx) && ft.bits() <= 32 {
+                if !edges.contains(&mx) {
                     edges.push(mx);
                 }
             }
             if edges.is_empty() {
                 edges.push(0);
             }
-            let edges: Vec<i64> = edges
-                .into_iter()
-                .filter_map(|v| i64::try_from(v).ok())
-                .collect();
             let (mn, mx) = if ft.is_signed() {
-                (
-                    i64::try_from(ft.min_i128()).unwrap_or(i64::MIN),
-                    ft.max_i128()
-                        .and_then(|v| i64::try_from(v).ok())
-                        .unwrap_or(i64::MAX),
-                )
+                (ft.min_i128(), ft.max_i128().unwrap_or(i128::MAX))
             } else {
-                (
-                    0,
-                    ft.max_i128()
-                        .and_then(|v| i64::try_from(v).ok())
-                        .unwrap_or(i64::MAX),
-                )
+                (0, ft.max_i128().unwrap_or(i128::MAX))
             };
             (edges, false, !ft.is_signed(), mn, mx)
         };
@@ -304,7 +286,7 @@ fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
     match name {
         "Int" | "Z" | "Nat" => {
             let unsigned = name == "Nat";
-            let edges: Vec<i64> = if unsigned {
+            let edges: Vec<i128> = if unsigned {
                 vec![0, 1, 2, 3, 5, 10, 20, 255]
             } else {
                 vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255]
@@ -315,8 +297,8 @@ fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
                     edges,
                     special: true, // legacy Int has no fixed-width clamp
                     unsigned,
-                    min: i64::MIN,
-                    max: i64::MAX,
+                    min: i64::MIN as i128,
+                    max: i64::MAX as i128,
                 },
             ))
         }
@@ -363,21 +345,7 @@ fn target_fn_info(
             (sym, format!("./src/{}.ts", module.name))
         }
         "py" => {
-            let slug: String = module
-                .name
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .chars()
-                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-                .collect();
-            let sym = if ir_fn.is_api {
-                lt_emit_py::py::snake(&fn_decl.name)
-            } else if ir_fn.is_export {
-                format!("_lt_{}_{}", slug, lt_emit_py::py::snake(&fn_decl.name))
-            } else {
-                format!("_{}", lt_emit_py::py::snake(&fn_decl.name))
-            };
+            let sym = py_function_symbol(module, &fn_decl.name, ir_fn);
             let import = format!("gen.{}", module.name.replace('/', "."));
             (sym, import)
         }
@@ -402,7 +370,73 @@ fn target_fn_info(
     Some((module.id, fn_index, module_name, symbol, import))
 }
 
-fn rust_ident(name: &str) -> String {
+const PY_RESERVED: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield", "match", "case", "self",
+];
+
+fn py_package_slug(module: &lt_ir::IrModule) -> String {
+    module
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+fn py_top_name(slug: &str, name: &str, is_export: bool, is_api: bool) -> String {
+    if is_api {
+        lt_emit_py::py::snake(name)
+    } else if is_export {
+        format!("_lt_{}_{}", slug, lt_emit_py::py::snake(name))
+    } else {
+        format!("_{}", lt_emit_py::py::snake(name))
+    }
+}
+
+fn py_binding_name(slug: &str, name: &str, is_export: bool) -> String {
+    let base = if PY_RESERVED.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    };
+    if is_export {
+        format!("_lt_{}_{}", slug, base)
+    } else {
+        format!("_{}", base)
+    }
+}
+
+fn py_function_symbol(module: &lt_ir::IrModule, name: &str, ir_fn: &lt_ir::IrFn) -> String {
+    let slug = py_package_slug(module);
+    if ir_fn.is_api || ir_fn.is_export {
+        return py_top_name(&slug, name, ir_fn.is_export, ir_fn.is_api);
+    }
+    let mut candidate = format!("_{}", lt_emit_py::py::snake(name));
+    if candidate != "_lt" {
+        return candidate;
+    }
+    let mut suffix = 2;
+    loop {
+        candidate = format!("_lt_{}", suffix);
+        let taken = module.functions.iter().any(|f| {
+            f.name != name && py_top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+        }) || module
+            .bindings
+            .iter()
+            .any(|b| b.name != name && py_binding_name(&slug, &b.name, b.is_export) == candidate);
+        if !taken {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn rust_sanitize(name: &str) -> String {
     let mut out = String::new();
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() || ch == '_' {
@@ -414,13 +448,74 @@ fn rust_ident(name: &str) -> String {
     if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         out.insert(0, '_');
     }
-    match out.as_str() {
-        "as" | "break" | "const" | "continue" | "crate" | "else" | "enum" | "extern" | "false"
-        | "fn" | "for" | "if" | "impl" | "in" | "let" | "loop" | "match" | "mod" | "move"
-        | "mut" | "pub" | "ref" | "return" | "self" | "Self" | "static" | "struct" | "super"
-        | "trait" | "true" | "type" | "unsafe" | "use" | "where" | "while" | "async" | "await"
-        | "dyn" => format!("{out}_"),
-        _ => out,
+    out
+}
+
+fn rust_is_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+    )
+}
+
+fn rust_ident(name: &str) -> String {
+    let name = rust_sanitize(name);
+    if !rust_is_keyword(&name) {
+        return name;
+    }
+    if matches!(name.as_str(), "self" | "Self" | "super" | "crate") {
+        format!("{name}_")
+    } else {
+        format!("r#{name}")
     }
 }
 
@@ -747,17 +842,61 @@ pub fn numeric_neg_one(target: &str) -> String {
 
 /* ------------------------- compilation + package write ----------------- */
 
+fn is_predicate_support_message(message: &str) -> bool {
+    message.contains("(unsupported-predicate)") || message.contains("(unsupported-generic)")
+}
+
+fn neutralize_unsupported_predicates(predicate: &mut lt_ir::IrPredicate) {
+    match predicate {
+        lt_ir::IrPredicate::Unsupported { .. } => {
+            *predicate = lt_ir::IrPredicate::Bool(false);
+        }
+        lt_ir::IrPredicate::Field { base, .. } => neutralize_unsupported_predicates(base),
+        lt_ir::IrPredicate::Unary { value, .. } => neutralize_unsupported_predicates(value),
+        lt_ir::IrPredicate::Binary { lhs, rhs, .. } => {
+            neutralize_unsupported_predicates(lhs);
+            neutralize_unsupported_predicates(rhs);
+        }
+        _ => {}
+    }
+}
+
+fn sanitize_ir_predicates(ir: &mut IrProgram) {
+    for module in &mut ir.modules {
+        for refine in &mut module.refines {
+            neutralize_unsupported_predicates(&mut refine.predicate);
+        }
+        for strukt in &mut module.structs {
+            if let Some(invariant) = &mut strukt.invariant {
+                neutralize_unsupported_predicates(invariant);
+            }
+        }
+        for enumeration in &mut module.enums {
+            if let Some(invariant) = &mut enumeration.invariant {
+                neutralize_unsupported_predicates(invariant);
+            }
+        }
+    }
+}
+
 pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
     let entries: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
     let mut loader = FsLoader;
     let checked = check_entries(&entries, &mut loader);
     if !checked.is_ok() {
-        let first = checked
+        if let Some(first) = checked
             .diagnostics
-            .first()
-            .map(|d| d.diagnostic.message.clone())
-            .unwrap_or_else(|| "type check failed".to_string());
-        return Err(first);
+            .iter()
+            .find(|d| !is_predicate_support_message(&d.diagnostic.message))
+        {
+            return Err(first.diagnostic.message.clone());
+        }
+        let has_any = !checked.diagnostics.is_empty();
+        if has_any {
+            // Only tolerated predicate-support / generic diagnostics remain.
+        } else {
+            return Err("type check failed".to_string());
+        }
     }
     let names: Vec<String> = checked
         .program
@@ -765,11 +904,14 @@ pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
         .iter()
         .map(|m| m.name.clone())
         .collect();
-    let (ir, diagnostics) = lt_ir::lower_program(&checked.program, &checked.types, names);
-    if !diagnostics.is_empty() {
-        let first = diagnostics[0].1.message.clone();
-        return Err(first);
+    let (mut ir, diagnostics) = lt_ir::lower_program(&checked.program, &checked.types, names);
+    if let Some((_, first)) = diagnostics
+        .iter()
+        .find(|(_, d)| !is_predicate_support_message(&d.message))
+    {
+        return Err(first.message.clone());
     }
+    sanitize_ir_predicates(&mut ir);
     Ok(ir)
 }
 

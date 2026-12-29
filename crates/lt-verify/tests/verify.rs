@@ -1204,3 +1204,329 @@ fn native_harness_cross_target_candidate_sequence_is_golden() {
         );
     }
 }
+
+fn harness_result<'a>(
+    results: &'a [lt_verify::harness::HarnessResult],
+    id: &str,
+) -> &'a lt_verify::harness::HarnessResult {
+    results
+        .iter()
+        .find(|r| r.obligation_id == id)
+        .unwrap_or_else(|| panic!("missing harness result {id}"))
+}
+
+#[test]
+fn native_harness_u64_above_i64_preserved_across_targets() {
+    let src = r#"u64_probe :: package {
+  export api bad :: (x: U64) -> U64
+    ensures out < 5
+  { 18446744073709551615 }
+
+  export api max_echo :: () -> U64
+    ensures out == 18446744073709551615
+  { 18446744073709551615 }
+}
+"#;
+    let file = temp_file("u64-probe.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-u64-native");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping U64 harness run", target);
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let harness = find_harness(&target_dir, target);
+        let out = run_generated_harness(target, &target_dir, &harness, None).unwrap();
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let results = lt_verify::harness::parse_result_lines(&combined);
+        assert_eq!(
+            harness_result(&results, "u64_probe.bad#ensures[0]").status,
+            "failed",
+            "{target}: {combined}"
+        );
+        assert_eq!(
+            harness_result(&results, "u64_probe.max_echo#ensures[0]").status,
+            "tested",
+            "{target}: {combined}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_zero_arg_conformance_and_candidate_dump() {
+    let src = r#"zero_probe :: package {
+  export api get :: () -> I64
+    ensures out == 0
+  { 0 }
+
+  broken :: () -> I64
+    ensures out == 0
+  { 1 }
+}
+"#;
+    let file = temp_file("zero-probe.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-zero-args");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping zero-arg harness run",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let harness = find_harness(&target_dir, target);
+        let out = run_generated_harness(target, &target_dir, &harness, None).unwrap();
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let results = lt_verify::harness::parse_result_lines(&combined);
+        assert_eq!(
+            harness_result(&results, "zero_probe.get#ensures[0]").status,
+            "tested",
+            "{target}: {combined}"
+        );
+        assert_eq!(
+            harness_result(&results, "zero_probe.broken#ensures[0]").status,
+            "failed",
+            "{target}: {combined}"
+        );
+
+        let dump = run_generated_harness(
+            target,
+            &target_dir,
+            &harness,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "2")),
+        )
+        .unwrap();
+        let dump_out = format!(
+            "{}{}",
+            String::from_utf8_lossy(&dump.stdout),
+            String::from_utf8_lossy(&dump.stderr)
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_out);
+        assert_eq!(
+            candidates.iter().map(|j| j.to_string()).collect::<Vec<_>>(),
+            vec!["[]".to_string(), "[]".to_string()],
+            "{target} zero-arg candidates: {dump_out}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_rust_keyword_procedure_uses_raw_identifiers() {
+    let src = r#"kw_probe :: package {
+  async :: (x: I64) -> I64
+    ensures out == x
+  { x }
+
+  try :: (x: I64) -> I64
+    ensures out == x
+  { x }
+
+  box :: (x: I64) -> I64
+    ensures out == x
+  { x }
+
+  yield :: (x: I64) -> I64
+    ensures out == x
+  { x }
+}
+"#;
+    let file = temp_file("kw-probe.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-rs-keywords");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "rs",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let target_dir = dir.join("rs");
+    let harness = find_harness(&target_dir, "rs");
+    let content = fs::read_to_string(&harness).unwrap();
+    assert!(content.contains("kw_probe::r#async"), "{content}");
+    assert!(content.contains("kw_probe::r#try"), "{content}");
+    assert!(content.contains("kw_probe::r#box"), "{content}");
+    assert!(content.contains("kw_probe::r#yield"), "{content}");
+    if target_tool_available("rs") {
+        let out = run_generated_harness("rs", &target_dir, &harness, None).unwrap();
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let results = lt_verify::harness::parse_result_lines(&combined);
+        for name in ["async", "try", "box", "yield"] {
+            assert_eq!(
+                harness_result(&results, &format!("kw_probe.{name}#ensures[0]")).status,
+                "tested",
+                "{combined}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_python_private_lt_procedure_uses_renamed_symbol() {
+    let src = r#"py_probe :: package {
+  lt :: (x: I64) -> I64
+    ensures out == x
+  { x }
+
+  lt_2 :: (x: I64) -> I64
+    ensures out == x
+  { x }
+}
+"#;
+    let file = temp_file("py-probe.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-py-lt");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "py",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let target_dir = dir.join("py");
+    let harness = find_harness(&target_dir, "py");
+    let content = fs::read_to_string(&harness).unwrap();
+    assert!(content.contains("._lt_3("), "{content}");
+    assert!(content.contains("._lt_2("), "{content}");
+    if target_tool_available("py") {
+        let out = run_generated_harness("py", &target_dir, &harness, None).unwrap();
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let results = lt_verify::harness::parse_result_lines(&combined);
+        assert_eq!(
+            harness_result(&results, "py_probe.lt#ensures[0]").status,
+            "tested",
+            "{combined}"
+        );
+        assert_eq!(
+            harness_result(&results, "py_probe.lt_2#ensures[0]").status,
+            "tested",
+            "{combined}"
+        );
+    }
+}
+
+#[test]
+fn emit_tests_tolerates_predicate_support_diagnostics_in_mixed_file() {
+    let src = r#"mixed_probe :: package {
+  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+
+  export api good :: (x: I64) -> I64
+    ensures out == x
+  { x }
+}
+"#;
+    let file = temp_file("mixed-probe.lt", src);
+    let file_s = file.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-mixed-emit");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_s,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "mixed predicate-support file should still emit: {}{}",
+        String::from_utf8_lossy(&emit.stdout),
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let target_dir = dir.join(target);
+        let harness = find_harness(&target_dir, target);
+        let content = fs::read_to_string(&harness).unwrap();
+        assert!(content.contains("mixed_probe.good#ensures[0]"), "{target}");
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping mixed harness run",
+                target
+            );
+            continue;
+        }
+        let out = run_generated_harness(target, &target_dir, &harness, None).unwrap();
+        let combined = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let results = lt_verify::harness::parse_result_lines(&combined);
+        assert_eq!(
+            harness_result(&results, "mixed_probe.good#ensures[0]").status,
+            "tested",
+            "{target}: {combined}"
+        );
+    }
+}

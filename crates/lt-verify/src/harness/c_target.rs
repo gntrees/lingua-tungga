@@ -25,9 +25,12 @@ impl Syntax for CSyntax {
 }
 
 const LIB: &str = r#"
+typedef __int128 ltv_i128;
+typedef unsigned __int128 ltv_u128;
+
 typedef struct {
     int k;
-    int64_t n;
+    ltv_i128 n;
     bool b;
     char s[256];
 } LVal;
@@ -37,7 +40,39 @@ typedef struct {
 #define LTV_K_STR 2
 #define LTV_K_UNIT 3
 
-static LVal ltvIntN(int64_t n) {
+static ltv_i128 ltvParseI128(const char *s) {
+    bool neg = false;
+    if (*s == '-') { neg = true; s++; }
+    else if (*s == '+') { s++; }
+    ltv_u128 acc = 0;
+    while (*s) {
+        if (*s >= '0' && *s <= '9') {
+            acc = acc * 10 + (ltv_u128)(*s - '0');
+        }
+        s++;
+    }
+    if (neg) return -(ltv_i128)acc;
+    return (ltv_i128)acc;
+}
+static void ltvFormatI128(ltv_i128 v, char *buf, size_t cap) {
+    char tmp[64];
+    int i = 0;
+    ltv_u128 mag;
+    bool neg = v < 0;
+    if (neg) mag = (ltv_u128)(-(v + 1)) + 1;
+    else mag = (ltv_u128)v;
+    if (mag == 0) tmp[i++] = '0';
+    while (mag > 0) {
+        tmp[i++] = (char)('0' + (int)(mag % 10));
+        mag /= 10;
+    }
+    size_t j = 0;
+    if (cap == 0) return;
+    if (neg && j + 1 < cap) buf[j++] = '-';
+    while (i > 0 && j + 1 < cap) buf[j++] = tmp[--i];
+    buf[j] = '\0';
+}
+static LVal ltvIntN(ltv_i128 n) {
     LVal v;
     memset(&v, 0, sizeof(v));
     v.k = LTV_K_INT;
@@ -45,7 +80,7 @@ static LVal ltvIntN(int64_t n) {
     return v;
 }
 static LVal ltvIntS(const char *s) {
-    return ltvIntN(strtoll(s, NULL, 10));
+    return ltvIntN(ltvParseI128(s));
 }
 static LVal ltvBool(bool b) {
     LVal v;
@@ -68,7 +103,7 @@ static LVal ltvUnit(void) {
     v.k = LTV_K_UNIT;
     return v;
 }
-static int64_t ltvNum(LVal v) {
+static ltv_i128 ltvNum(LVal v) {
     if (v.k != LTV_K_INT) {
         fprintf(stderr, "expected int LVal\n");
         exit(2);
@@ -97,7 +132,7 @@ static LVal ltvLen(LVal v) {
             if ((*p & 0xC0) != 0x80) n++;
             p++;
         }
-        return ltvIntN((int64_t)n);
+        return ltvIntN((ltv_i128)n);
     }
     fprintf(stderr, "len unsupported on this value\n");
     exit(2);
@@ -134,12 +169,12 @@ static LVal ltvAdd(LVal a, LVal b) { return ltvIntN(ltvNum(a) + ltvNum(b)); }
 static LVal ltvSub(LVal a, LVal b) { return ltvIntN(ltvNum(a) - ltvNum(b)); }
 static LVal ltvMul(LVal a, LVal b) { return ltvIntN(ltvNum(a) * ltvNum(b)); }
 static LVal ltvDiv(LVal a, LVal b) {
-    int64_t x = ltvNum(a), y = ltvNum(b);
+    ltv_i128 x = ltvNum(a), y = ltvNum(b);
     if (y == 0) { fprintf(stderr, "division by zero\n"); exit(2); }
     return ltvIntN(x / y);
 }
 static LVal ltvRem(LVal a, LVal b) {
-    int64_t x = ltvNum(a), y = ltvNum(b);
+    ltv_i128 x = ltvNum(a), y = ltvNum(b);
     if (y == 0) { fprintf(stderr, "division by zero\n"); exit(2); }
     return ltvIntN(x % y);
 }
@@ -158,12 +193,12 @@ static double ltvNext(LtvRng *r) {
 
 typedef struct {
     int kind; /* 0 num, 1 bool, 2 str, 3 unit */
-    int64_t edges[16];
+    ltv_i128 edges[16];
     int edge_count;
     bool special;
     bool unsigned_;
-    int64_t min;
-    int64_t max;
+    ltv_i128 min;
+    ltv_i128 max;
 } LtvDesc;
 
 static LVal ltvPickVal(LtvRng *r, const LVal *xs, int n) {
@@ -184,7 +219,7 @@ static LVal ltvGen(LtvRng *r, LtvDesc d) {
             for (i = 0; i < d.edge_count; i++) edges[i] = ltvIntN(d.edges[i]);
             return ltvPickVal(r, edges, d.edge_count > 0 ? d.edge_count : 1);
         }
-        int64_t v = (int64_t)(ltvNext(r) * 21.0) - 10;
+        ltv_i128 v = (ltv_i128)(ltvNext(r) * 21.0) - 10;
         if (d.unsigned_) {
             if (v < 0) v = -v;
         } else if (!d.special) {
@@ -213,8 +248,8 @@ static LValList ltvShrinkValue(LVal v, LtvDesc d) {
     LValList out;
     out.len = 0;
     if (d.kind == 0) {
-        int64_t n = ltvNum(v);
-        int64_t cand[4];
+        ltv_i128 n = ltvNum(v);
+        ltv_i128 cand[4];
         int nc = 0;
         if (0 != n) cand[nc++] = 0;
         if (d.unsigned_) {
@@ -225,7 +260,7 @@ static LValList ltvShrinkValue(LVal v, LtvDesc d) {
         }
         int i;
         for (i = 0; i < nc; i++) {
-            int64_t x = cand[i];
+            ltv_i128 x = cand[i];
             if (x == n) continue;
             if (d.unsigned_ && x < 0) continue;
             if (!d.special && (x < d.min || x > d.max)) continue;
@@ -283,7 +318,7 @@ static void ltvJsonVal(LVal v, char *out, size_t cap) {
     out[0] = '\0';
     if (v.k == LTV_K_INT) {
         char num[64];
-        snprintf(num, sizeof(num), "%lld", (long long)v.n);
+        ltvFormatI128(v.n, num, sizeof(num));
         ltvJsonQuote(out, cap, &len, num);
     } else if (v.k == LTV_K_BOOL) {
         ltvBufAppend(out, cap, &len, v.b ? "true" : "false");
@@ -339,6 +374,14 @@ static void ltvEmitResult(const char *id, const char *status, int64_t seed, int6
 static int64_t ltvFailedCount = 0;
 "#;
 
+fn c_i128_lit(v: i128) -> String {
+    if v < 0 {
+        format!("(-((ltv_i128){}ULL))", v.unsigned_abs())
+    } else {
+        format!("((ltv_i128){}ULL)", v as u128)
+    }
+}
+
 fn desc_lit(d: &Desc) -> String {
     match d {
         Desc::Num {
@@ -348,45 +391,26 @@ fn desc_lit(d: &Desc) -> String {
             min,
             max,
         } => {
+            let edge_count = edges.len();
             let edges = edges
                 .iter()
-                .map(|e| format!("{}", e))
+                .map(|e| c_i128_lit(*e))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let min_s = if *min == i64::MIN {
-                "INT64_MIN".to_string()
-            } else {
-                format!("INT64_C({})", min)
-            };
-            let max_s = if *max == i64::MAX {
-                "INT64_MAX".to_string()
-            } else {
-                format!("INT64_C({})", max)
-            };
             format!(
                 "(LtvDesc){{ .kind = 0, .edges = {{{}}}, .edge_count = {}, .special = {}, .unsigned_ = {}, .min = {}, .max = {} }}",
                 edges,
-                edges_count(edges_str_len(d)),
+                edge_count,
                 if *special { "true" } else { "false" },
                 if *unsigned { "true" } else { "false" },
-                min_s,
-                max_s
+                c_i128_lit(*min),
+                c_i128_lit(*max)
             )
         }
         Desc::Bool => "(LtvDesc){ .kind = 1 }".to_string(),
         Desc::Str => "(LtvDesc){ .kind = 2 }".to_string(),
         Desc::Unit => "(LtvDesc){ .kind = 3 }".to_string(),
     }
-}
-
-fn edges_str_len(d: &Desc) -> usize {
-    match d {
-        Desc::Num { edges, .. } => edges.len(),
-        _ => 0,
-    }
-}
-fn edges_count(n: usize) -> usize {
-    n
 }
 
 fn c_type(ft: IntType) -> &'static str {
@@ -422,7 +446,7 @@ fn to_target(ty: &str, expr: &str) -> String {
 fn from_target(ty: &str, expr: &str) -> String {
     match scalar_kind(ty) {
         Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => {
-            format!("ltvIntN((int64_t)({}))", expr)
+            format!("ltvIntN((ltv_i128)({}))", expr)
         }
         Some(ScalarKind::Bool) => format!("ltvBool({})", expr),
         Some(ScalarKind::Str) => {
@@ -442,7 +466,6 @@ fn render_proc(
     proc: &ProcSpec,
     pkg: &Package,
     idx: usize,
-    argc: usize,
     c_sym: &str,
 ) -> Result<String, String> {
     let mut out = String::new();
@@ -519,7 +542,8 @@ fn render_proc(
         out.push_str(&format!("    *okOut = {}; *reqOut = true;\n}}\n", expr));
     }
 
-    let n = argc.max(1);
+    let n = proc.params.len();
+    let slots = n.max(1);
     out.push_str(&format!(
         "static void ltvShrink_{}(const LVal *args, LVal *out, int n) {{\n",
         idx
@@ -527,8 +551,8 @@ fn render_proc(
     // need array size n compile-time? use VLA? use fixed max args based on proc
     // n is known caller but use VLA for C11:
     out.push_str(&format!(
-        "    LVal best[{}];\n    LVal trial[{}];\n    memcpy(best, args, sizeof(LVal) * n);\n",
-        n, n
+        "    LVal best[{}];\n    LVal trial[{}];\n    if (n > 0) memcpy(best, args, sizeof(LVal) * (size_t)n);\n",
+        slots, slots
     ));
     out.push_str("    LtvDesc descs[] = {");
     out.push_str(
@@ -552,7 +576,7 @@ fn render_proc(
     ));
     out.push_str("                if (req && !ok) {\n                    memcpy(best, trial, sizeof(LVal) * n);\n                    improved = true;\n                    break;\n                }\n");
     out.push_str("            }\n            if (improved) break;\n        }\n        if (!improved) break;\n    }\n");
-    out.push_str("    memcpy(out, best, sizeof(LVal) * n);\n}\n");
+    out.push_str("    if (n > 0) memcpy(out, best, sizeof(LVal) * (size_t)n);\n}\n");
 
     out.push_str(&format!("static void ltvObligation_{}() {{\n", idx));
     out.push_str(&format!(
@@ -574,7 +598,7 @@ fn render_proc(
     out.push_str("};\n");
     out.push_str(&format!(
         "    int n = {};\n    (void)n;\n    LVal args[{}];\n    LVal first[{}];\n    LVal shrunk[{}];\n    bool hasFirst = false;\n    bool hasShrunk = false;\n",
-        proc.params.len().max(1), n, n, n
+        n, slots, slots, slots
     ));
     out.push_str("    int64_t accepted = 0, attemptsDone = 0;\n    bool failed = false;\n");
     out.push_str(&format!(
@@ -589,7 +613,7 @@ fn render_proc(
     ));
     out.push_str("        if (!req) continue;\n        accepted += 1;\n");
     out.push_str(
-        "        if (!hasFirst) { memcpy(first, args, sizeof(LVal) * n); hasFirst = true; }\n",
+        "        if (!hasFirst) { if (n > 0) memcpy(first, args, sizeof(LVal) * (size_t)n); hasFirst = true; }\n",
     );
     out.push_str(&format!("        if (!ok) {{ failed = true; ltvShrink_{}(args, shrunk, n); hasShrunk = true; break; }}\n", idx));
     out.push_str("    }\n");
@@ -616,9 +640,9 @@ fn render_proc(
             names.join(", ")
         }
     ));
-    out.push_str("    char shrunkJson[4096] = \"\";\n    if (hasShrunk) ltvJsonObjN(names, shrunk, n, shrunkJson, sizeof(shrunkJson));\n");
+    out.push_str("    char shrunkJson[4096] = \"{}\";\n    if (hasShrunk && n > 0) ltvJsonObjN(names, shrunk, n, shrunkJson, sizeof(shrunkJson));\n");
     if proc.api {
-        out.push_str("    char witnessJson[4096] = \"\";\n    bool hasWitness = false;\n    if (hasFirst) { ltvJsonObjN(names, first, n, witnessJson, sizeof(witnessJson)); hasWitness = true; }\n");
+        out.push_str("    char witnessJson[4096] = \"{}\";\n    bool hasWitness = false;\n    if (hasFirst) { if (n > 0) ltvJsonObjN(names, first, n, witnessJson, sizeof(witnessJson)); hasWitness = true; }\n");
     } else {
         out.push_str("    char witnessJson[1] = \"\";\n    bool hasWitness = false;\n");
     }
@@ -653,19 +677,12 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&header);
     body.push_str("#define _POSIX_C_SOURCE 200809L\n#include <stdbool.h>\n#include <stdint.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include \"lt_api.h\"\n\n");
     body.push_str(LIB);
-    let argc = spec
-        .procs
-        .iter()
-        .map(|p| p.params.len())
-        .max()
-        .unwrap_or(0)
-        .max(1);
     let mut c_syms = Vec::new();
     for (idx, proc) in spec.procs.iter().enumerate() {
         // target_symbol already is C symbol from lt_emit_c::function_base.
         let c_sym = proc.target_symbol.clone();
         c_syms.push(c_sym.clone());
-        body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, argc, &c_sym)?);
+        body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &c_sym)?);
     }
     body.push_str("static bool ltvDumpCandidates(int n) {\n");
     if let Some(first) = spec.procs.first() {
@@ -687,7 +704,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         }
         body.push_str("};\n");
         body.push_str("    int np = ");
-        body.push_str(&first.params.len().max(1).to_string());
+        body.push_str(&first.params.len().to_string());
         body.push_str(";\n    for (int k = 0; k < n; k++) {\n        LVal args[16];\n        for (int i = 0; i < np; i++) args[i] = ltvGen(&rng, descs[i]);\n");
         body.push_str("        printf(\"LT_VERIFY_CANDIDATE [\");\n        for (int i = 0; i < np; i++) {\n            char buf[512];\n            if (i > 0) printf(\",\");\n            ltvJsonVal(args[i], buf, sizeof(buf));\n            fputs(buf, stdout);\n        }\n        printf(\"]\\n\");\n    }\n    return true;\n}\n");
     } else {

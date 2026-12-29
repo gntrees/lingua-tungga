@@ -30,7 +30,7 @@ impl Syntax for GoSyntax {
 const LIB: &str = r#"
 type LVal struct {
 	K int
-	N int64
+	N *big.Int
 	B bool
 	S string
 }
@@ -42,23 +42,25 @@ const (
 	ltvKUnit = 3
 )
 
-func ltvIntN(n int64) LVal { return LVal{K: ltvKInt, N: n} }
-func ltvIntS(s string) LVal {
-	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil {
-		panic(err)
+func ltvBig(s string) *big.Int {
+	n, ok := new(big.Int).SetString(s, 10)
+	if !ok {
+		panic("invalid integer literal: " + s)
 	}
-	return LVal{K: ltvKInt, N: n}
+	return n
 }
+func ltvIntN(n *big.Int) LVal { return LVal{K: ltvKInt, N: new(big.Int).Set(n)} }
+func ltvInt64(n int64) LVal { return LVal{K: ltvKInt, N: big.NewInt(n)} }
+func ltvIntS(s string) LVal { return ltvIntN(ltvBig(s)) }
 func ltvBool(b bool) LVal { return LVal{K: ltvKBool, B: b} }
 func ltvStr(s string) LVal { return LVal{K: ltvKStr, S: s} }
 func ltvUnit() LVal { return LVal{K: ltvKUnit} }
 
-func ltvNum(v LVal) int64 {
+func ltvNum(v LVal) *big.Int {
 	if v.K != ltvKInt {
 		panic("expected int LVal")
 	}
-	return v.N
+	return new(big.Int).Set(v.N)
 }
 func ltvTruth(v LVal) bool {
 	if v.K != ltvKBool {
@@ -74,7 +76,7 @@ func ltvStrVal(v LVal) string {
 }
 func ltvLen(v LVal) LVal {
 	if v.K == ltvKStr {
-		return ltvIntN(int64(len([]rune(v.S))))
+		return ltvInt64(int64(len([]rune(v.S))))
 	}
 	panic("len unsupported on this value")
 }
@@ -84,7 +86,7 @@ func ltvEq(a, b LVal) LVal {
 	}
 	switch a.K {
 	case ltvKInt:
-		return ltvBool(a.N == b.N)
+		return ltvBool(a.N.Cmp(b.N) == 0)
 	case ltvKBool:
 		return ltvBool(a.B == b.B)
 	case ltvKStr:
@@ -95,8 +97,7 @@ func ltvEq(a, b LVal) LVal {
 func ltvNe(a, b LVal) LVal { return ltvNot(ltvEq(a, b)) }
 func ltvCmp(a, b LVal) int64 {
 	if a.K == ltvKInt && b.K == ltvKInt {
-		if a.N < b.N { return -1 } else if a.N > b.N { return 1 }
-		return 0
+		return int64(a.N.Cmp(b.N))
 	}
 	if a.K == ltvKStr && b.K == ltvKStr {
 		if a.S < b.S { return -1 } else if a.S > b.S { return 1 }
@@ -112,24 +113,33 @@ func ltvLt(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) < 0) }
 func ltvLe(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) <= 0) }
 func ltvGt(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) > 0) }
 func ltvGe(a, b LVal) LVal { return ltvBool(ltvCmp(a, b) >= 0) }
-func ltvAdd(a, b LVal) LVal { return ltvIntN(ltvNum(a) + ltvNum(b)) }
-func ltvSub(a, b LVal) LVal { return ltvIntN(ltvNum(a) - ltvNum(b)) }
-func ltvMul(a, b LVal) LVal { return ltvIntN(ltvNum(a) * ltvNum(b)) }
+func ltvAdd(a, b LVal) LVal {
+	x, y := ltvNum(a), ltvNum(b)
+	return ltvIntN(new(big.Int).Add(x, y))
+}
+func ltvSub(a, b LVal) LVal {
+	x, y := ltvNum(a), ltvNum(b)
+	return ltvIntN(new(big.Int).Sub(x, y))
+}
+func ltvMul(a, b LVal) LVal {
+	x, y := ltvNum(a), ltvNum(b)
+	return ltvIntN(new(big.Int).Mul(x, y))
+}
 func ltvDiv(a, b LVal) LVal {
 	x, y := ltvNum(a), ltvNum(b)
-	if y == 0 {
+	if y.Sign() == 0 {
 		panic("division by zero")
 	}
-	return ltvIntN(x / y)
+	return ltvIntN(new(big.Int).Quo(x, y))
 }
 func ltvRem(a, b LVal) LVal {
 	x, y := ltvNum(a), ltvNum(b)
-	if y == 0 {
+	if y.Sign() == 0 {
 		panic("division by zero")
 	}
-	return ltvIntN(x % y)
+	return ltvIntN(new(big.Int).Rem(x, y))
 }
-func ltvNeg(a LVal) LVal { return ltvIntN(-ltvNum(a)) }
+func ltvNeg(a LVal) LVal { return ltvIntN(new(big.Int).Neg(ltvNum(a))) }
 func ltvNot(a LVal) LVal { return ltvBool(!ltvTruth(a)) }
 func ltvAndFn(l bool, r func() LVal) LVal {
 	if !l {
@@ -162,19 +172,19 @@ func (r *LtvRng) Next() float64 {
 
 type LtvDesc struct {
 	Kind     string
-	Edges    []int64
+	Edges    []*big.Int
 	Special  bool
 	Unsigned bool
-	Min      int64
-	Max      int64
+	Min      *big.Int
+	Max      *big.Int
 }
 
-func ltvPickInt(rng *LtvRng, xs []int64) int64 {
+func ltvPickInt(rng *LtvRng, xs []*big.Int) *big.Int {
 	idx := int(rng.Next() * float64(len(xs)))
 	if idx >= len(xs) {
 		idx = len(xs) - 1
 	}
-	return xs[idx]
+	return new(big.Int).Set(xs[idx])
 }
 func ltvPickStr(rng *LtvRng, xs []string) string {
 	idx := int(rng.Next() * float64(len(xs)))
@@ -190,17 +200,17 @@ func ltvGen(rng *LtvRng, d LtvDesc) LVal {
 		if rng.Next() < 0.55 {
 			return ltvIntN(ltvPickInt(rng, d.Edges))
 		}
-		v := int64(rng.Next()*21.0) - 10
+		v := big.NewInt(int64(rng.Next()*21.0) - 10)
 		if d.Unsigned {
-			if v < 0 {
-				v = -v
+			if v.Sign() < 0 {
+				v.Neg(v)
 			}
 		} else if !d.Special {
-			if v < d.Min {
-				v = d.Min
+			if v.Cmp(d.Min) < 0 {
+				v.Set(d.Min)
 			}
-			if v > d.Max {
-				v = d.Max
+			if v.Cmp(d.Max) > 0 {
+				v.Set(d.Max)
 			}
 		}
 		return ltvIntN(v)
@@ -217,38 +227,40 @@ func ltvShrinkValue(v LVal, d LtvDesc) []LVal {
 	switch d.Kind {
 	case "num":
 		n := ltvNum(v)
-		add := func(x int64) {
-			if x == n {
+		one := big.NewInt(1)
+		add := func(x *big.Int) {
+			if x.Cmp(n) == 0 {
 				return
 			}
-			if d.Unsigned && x < 0 {
+			if d.Unsigned && x.Sign() < 0 {
 				return
 			}
-			if !d.Special && (x < d.Min || x > d.Max) {
+			if !d.Special && (x.Cmp(d.Min) < 0 || x.Cmp(d.Max) > 0) {
 				return
 			}
 			for _, o := range out {
-				if o.K == ltvKInt && o.N == x {
+				if o.K == ltvKInt && o.N.Cmp(x) == 0 {
 					return
 				}
 			}
 			out = append(out, ltvIntN(x))
 		}
-		add(0)
+		add(big.NewInt(0))
 		if d.Unsigned {
-			if n > 1 {
-				add(n / 2)
-				add(n - 1)
+			if n.Cmp(one) > 0 {
+				add(new(big.Int).Quo(n, big.NewInt(2)))
+				add(new(big.Int).Sub(n, one))
 			}
 		} else {
-			if n != 1 && n != -1 {
-				add(n / 2)
+			negOne := big.NewInt(-1)
+			if n.Cmp(one) != 0 && n.Cmp(negOne) != 0 {
+				add(new(big.Int).Quo(n, big.NewInt(2)))
 			}
-			if n > 1 || n < -1 {
-				if n > 0 {
-					add(n - 1)
+			if n.Cmp(one) > 0 || n.Cmp(negOne) < 0 {
+				if n.Sign() > 0 {
+					add(new(big.Int).Sub(n, one))
 				} else {
-					add(n + 1)
+					add(new(big.Int).Add(n, one))
 				}
 			}
 		}
@@ -271,7 +283,7 @@ func ltvShrinkValue(v LVal, d LtvDesc) []LVal {
 func ltvJsonVal(v LVal) string {
 	switch v.K {
 	case ltvKInt:
-		return strconv.Quote(strconv.FormatInt(v.N, 10))
+		return strconv.Quote(v.N.String())
 	case ltvKBool:
 		if v.B {
 			return "true"
@@ -338,6 +350,10 @@ var ltvFailedCount int64
 var _ = lt.Utf8("")
 "#;
 
+fn go_big_lit(v: i128) -> String {
+    format!("ltvBig(\"{}\")", v)
+}
+
 fn desc_lit(d: &Desc) -> String {
     match d {
         Desc::Num {
@@ -347,16 +363,16 @@ fn desc_lit(d: &Desc) -> String {
             min,
             max,
         } => format!(
-            "LtvDesc{{Kind: \"num\", Edges: []int64{{{}}}, Special: {}, Unsigned: {}, Min: {}, Max: {}}}",
+            "LtvDesc{{Kind: \"num\", Edges: []*big.Int{{{}}}, Special: {}, Unsigned: {}, Min: {}, Max: {}}}",
             edges
                 .iter()
-                .map(|e| e.to_string())
+                .map(|e| go_big_lit(*e))
                 .collect::<Vec<_>>()
                 .join(", "),
             if *special { "true" } else { "false" },
             if *unsigned { "true" } else { "false" },
-            min,
-            max
+            go_big_lit(*min),
+            go_big_lit(*max)
         ),
         Desc::Bool => "LtvDesc{Kind: \"bool\"}".to_string(),
         Desc::Str => "LtvDesc{Kind: \"str\"}".to_string(),
@@ -378,9 +394,13 @@ fn to_target(ty: &str, expr: &str) -> String {
                 IntType::I64 => "int64",
                 _ => "int64",
             };
-            format!("{}(ltvNum({}))", cast, expr)
+            if ft.is_signed() {
+                format!("{}(ltvNum({}).Int64())", cast, expr)
+            } else {
+                format!("{}(ltvNum({}).Uint64())", cast, expr)
+            }
         }
-        Some(ScalarKind::Int) => format!("ltvNum({})", expr),
+        Some(ScalarKind::Int) => format!("ltvNum({}).Int64()", expr),
         Some(ScalarKind::Bool) => format!("ltvTruth({})", expr),
         Some(ScalarKind::Str) => {
             if ty == "Utf8" {
@@ -397,8 +417,11 @@ fn to_target(ty: &str, expr: &str) -> String {
 
 fn from_target(ty: &str, expr: &str) -> String {
     match scalar_kind(ty) {
+        Some(ScalarKind::Fixed(ft)) if !ft.is_signed() => {
+            format!("ltvIntN(new(big.Int).SetUint64(uint64({})))", expr)
+        }
         Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => {
-            format!("ltvIntN(int64({}))", expr)
+            format!("ltvInt64(int64({}))", expr)
         }
         Some(ScalarKind::Bool) => format!("ltvBool({})", expr),
         Some(ScalarKind::Str) => {
@@ -635,7 +658,9 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&header);
     body.push_str("package verifytests\n\n");
     body.push_str("import (\n");
-    body.push_str("\t\"fmt\"\n\t\"os\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n");
+    body.push_str(
+        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
+    );
     body.push_str("\tlt \"linguatungga/lt\"\n");
     body.push_str(&imports);
     body.push_str(")\n\n");
