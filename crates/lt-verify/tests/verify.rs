@@ -13,8 +13,10 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 static COUNTER: AtomicUsize = AtomicUsize::new(0);
+static HARNESS_LOCK: Mutex<()> = Mutex::new(());
 
 fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), name)
@@ -174,6 +176,7 @@ fn run_generated_harness(
     generated: &std::path::Path,
     extra_env: Option<(&str, &str)>,
 ) -> Option<std::process::Output> {
+    let _harness_guard = HARNESS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let build_cmd = |cmd: &mut Command| {
         if let Some((k, v)) = extra_env {
             cmd.env(k, v);
@@ -242,7 +245,11 @@ fn run_generated_harness(
                 .and_then(|s| s.to_str())
                 .unwrap_or("verify_test");
             let mut cmd = Command::new("cargo");
-            cmd.arg("test")
+            cmd.env("CARGO_BUILD_JOBS", "1")
+                .env("CARGO_INCREMENTAL", "0")
+                .env("CARGO_PROFILE_TEST_DEBUG", "0")
+                .env("CARGO_PROFILE_DEV_DEBUG", "0")
+                .arg("test")
                 .arg("--manifest-path")
                 .arg(target_dir.join("Cargo.toml"))
                 .arg("--test")

@@ -3094,6 +3094,29 @@ pub fn target_filename(target: &str, base: &str, single: bool) -> String {
     }
 }
 
+struct HarnessLock(PathBuf);
+impl Drop for HarnessLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir(&self.0);
+    }
+}
+fn acquire_harness_lock() -> Option<HarnessLock> {
+    let path = std::env::temp_dir().join("lt-verify-rust-harness.lock");
+    let start = std::time::Instant::now();
+    loop {
+        match fs::create_dir(&path) {
+            Ok(()) => return Some(HarnessLock(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if start.elapsed() > std::time::Duration::from_secs(180) {
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 pub fn run_harness(
     target: &str,
     workspace: &Path,
@@ -3185,12 +3208,17 @@ pub fn run_harness(
             }
         }
         "rs" => {
+            let _lock = acquire_harness_lock();
             let stem = Path::new(harness_filename)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("verify_test");
             let mut cmd = std::process::Command::new("cargo");
-            cmd.arg("test")
+            cmd.env("CARGO_BUILD_JOBS", "1")
+                .env("CARGO_INCREMENTAL", "0")
+                .env("CARGO_PROFILE_TEST_DEBUG", "0")
+                .env("CARGO_PROFILE_DEV_DEBUG", "0")
+                .arg("test")
                 .arg("--manifest-path")
                 .arg(workspace.join("Cargo.toml"))
                 .arg("--test")
