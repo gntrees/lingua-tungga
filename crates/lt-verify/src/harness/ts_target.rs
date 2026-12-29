@@ -70,15 +70,15 @@ const ltvField = (v: LVal, name: string): LVal => {
   throw new Error("field unsupported on this value: " + name);
 };
 const ltvIndex = (v: LVal, idx: LVal): LVal => {
-  const n = Number(ltvNum(idx));
+  const n = ltvNum(idx);
   if (v.k === "list") {
-    if (n < 0 || n >= v.items.length) throw new Error("list index out of range");
-    return v.items[n];
+    if (n < 0n || n >= BigInt(v.items.length)) return ltvNone();
+    return ltvSome(v.items[Number(n)]);
   }
   if (v.k === "str") {
     const chars = [...v.s];
-    if (n < 0 || n >= chars.length) throw new Error("string index out of range");
-    return ltvStr(chars[n]);
+    if (n < 0n || n >= BigInt(chars.length)) return ltvNone();
+    return ltvSome(ltvStr(chars[Number(n)]));
   }
   throw new Error("index unsupported on this value");
 };
@@ -545,9 +545,9 @@ fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             is_export,
             variants,
         } => {
-            let num_error = name == "NumError";
-            let target = if num_error {
-                "ltvrt.NumError".to_string()
+            let builtin_enum = name == "NumError" || name == "Rounding";
+            let target = if builtin_enum {
+                format!("ltvrt.{}", name)
             } else {
                 format!(
                     "{alias}.{}",

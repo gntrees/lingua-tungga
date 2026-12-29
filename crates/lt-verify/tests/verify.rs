@@ -1917,3 +1917,235 @@ fn verify_contracts_stages_native_composite_harness_instead_of_fallback() {
     assert!(out.contains("composites.combo#ensures[0]"), "{out}");
     assert!(out.contains("\"target\": \"py\""), "{out}");
 }
+
+fn emit_fixture_all_targets(fixture_name: &str, seeds: &str) -> PathBuf {
+    let dir = temp_dir(&format!("lt-verify-{}", fixture_name));
+    let rel = format!("tests/fixtures/{}", fixture_name);
+    let out = Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+        .args([
+            "--emit-tests",
+            "-t",
+            "all",
+            "--seeds",
+            seeds,
+            "--out",
+            &dir.to_string_lossy(),
+            &rel,
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "emit failed for {}: {}{}",
+        fixture_name,
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    dir
+}
+
+fn run_target_harness_text(
+    target: &str,
+    target_dir: &std::path::Path,
+    extra_env: Option<(&str, &str)>,
+) -> (String, std::process::Output) {
+    let harness = find_harness(target_dir, target);
+    let out = run_generated_harness(target, target_dir, &harness, extra_env).unwrap();
+    let combined = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (combined, out)
+}
+
+#[test]
+fn native_harness_indexing_contracts_are_option_across_targets() {
+    let dir = emit_fixture_all_targets("tier1_indexing.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping indexing harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "20")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} index dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text);
+        let has_empty = candidates.iter().any(|j| {
+            matches!(j, Json::Arr(args) if args.len() == 1 && matches!(&args[0], Json::Arr(xs) if xs.is_empty()))
+        });
+        let has_nonempty = candidates.iter().any(|j| {
+            matches!(j, Json::Arr(args) if args.len() == 1 && matches!(&args[0], Json::Arr(xs) if !xs.is_empty()))
+        });
+        assert!(
+            has_empty && has_nonempty,
+            "{target} indexing candidates must cover empty and non-empty lists: {dump_text}"
+        );
+
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for suffix in ["#ensures[0]", "#ensures[1]", "#ensures[2]"] {
+            let id = format!("indexing_probe.index_contracts{suffix}");
+            assert_eq!(
+                harness_result(&results, &id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+        // Option semantics must not make `Some(7) != Some(7)` evaluate true.
+        assert_eq!(
+            harness_result(&results, "indexing_probe.index_negative#ensures[0]").status,
+            "failed",
+            "{target} negative indexing contract: {text}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_rounding_enums_convert_across_targets() {
+    let dir = emit_fixture_all_targets("tier1_rounding.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping rounding harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        if target == "ts" || target == "py" {
+            let harness = find_harness(&target_dir, target);
+            let content = fs::read_to_string(&harness).unwrap();
+            assert!(
+                content.contains("ltvrt.Rounding"),
+                "{target} harness must resolve Rounding through the runtime: {content}"
+            );
+            assert!(
+                !content.contains("mod0.Rounding"),
+                "{target} harness must not reference the generated module for Rounding"
+            );
+        }
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in ["rounding_echo", "rounding_const", "rounding_result"] {
+            let id = format!("rounding_probe.{proc}#ensures[0]");
+            assert_eq!(
+                harness_result(&results, &id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_supports_path_len_on_params_and_fields_across_targets() {
+    let rel = "tests/fixtures/tier1_len.lt";
+    let src = fs::read_to_string(fixture("tier1_len.lt")).unwrap();
+    let pkg = parse_program(&src).expect("parse len fixture");
+    let ir =
+        lt_verify::harness::compile_ir(&[fixture("tier1_len.lt")]).expect("compile len fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, rel, &ir, 20, 2);
+        assert!(
+            spec.supported_ids
+                .iter()
+                .any(|id| id.contains("len_probe.xs_len#ensures[0]")),
+            "{target} must natively support xs.len(): skipped {:?}",
+            spec.skipped_ids
+        );
+        assert!(
+            spec.supported_ids
+                .iter()
+                .any(|id| id.contains("len_probe.bag_len#ensures[0]")),
+            "{target} must natively support p.xs.len(): skipped {:?}",
+            spec.skipped_ids
+        );
+        assert!(
+            !spec.skipped_ids.iter().any(|id| id.contains("len_probe.")),
+            "{target} unexpectedly skipped len fixture: {:?}",
+            spec.skipped_ids
+        );
+    }
+
+    let dir = emit_fixture_all_targets("tier1_len.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping len harness", target);
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in ["xs_len", "bag_len"] {
+            let id = format!("len_probe.{proc}#ensures[0]");
+            assert_eq!(
+                harness_result(&results, &id).status,
+                "tested",
+                "{target} {id}: {text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn native_harness_u64_candidate_sequence_is_golden() {
+    let rel = "tests/fixtures/tier1_u64.lt";
+    let expected = ["[\"5\"]", "[\"20\"]", "[\"8\"]", "[\"20\"]"];
+    let src = fs::read_to_string(fixture("tier1_u64.lt")).unwrap();
+    let pkg = parse_program(&src).expect("parse u64 fixture");
+    let golden = lt_verify::property::candidate_sequence(&pkg, "sample", rel, 4)
+        .expect("rust candidate sequence");
+    let golden = golden
+        .into_iter()
+        .map(|args| {
+            let vals: Vec<String> = args
+                .iter()
+                .map(|v| lt_verify::runtime::value_to_json(v).to_string())
+                .collect();
+            format!("[{}]", vals.join(","))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        golden,
+        expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        "golden U64 candidate sequence drifted"
+    );
+
+    let dir = emit_fixture_all_targets("tier1_u64.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping U64 candidate harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (text, _out) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "4")),
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} U64 candidates diverged: {text}"
+        );
+    }
+}

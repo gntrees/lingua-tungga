@@ -97,13 +97,13 @@ def ltvIndex(v, idx):
     n = ltvNum(idx)
     if v[0] == "list":
         if n < 0 or n >= len(v[1]):
-            raise ValueError("list index out of range")
-        return v[1][n]
+            return ltvNone()
+        return ltvSome(v[1][n])
     if v[0] == "str":
         chars = list(v[1])
         if n < 0 or n >= len(chars):
-            raise ValueError("string index out of range")
-        return ("str", chars[n])
+            return ltvNone()
+        return ltvSome(ltvStr(chars[n]))
     raise ValueError("index unsupported on this value")
 
 def ltvEq(a, b):
@@ -545,9 +545,9 @@ fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             is_export,
             variants,
         } => {
-            let num_error = name == "NumError";
-            let target = if num_error {
-                "ltvrt.NumError".to_string()
+            let builtin_enum = name == "NumError" || name == "Rounding";
+            let target = if builtin_enum {
+                format!("ltvrt.{}", name)
             } else {
                 format!(
                     "{alias}.{}",

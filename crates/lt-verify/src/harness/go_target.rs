@@ -130,22 +130,21 @@ func ltvField(v LVal, name string) LVal {
 }
 func ltvIndex(v LVal, idx LVal) LVal {
 	n := ltvNum(idx)
-	if !n.IsInt64() {
-		panic("index out of range")
+	if n.Sign() < 0 {
+		return ltvNone()
 	}
-	i := int(n.Int64())
 	if v.K == ltvKList {
-		if i < 0 || i >= len(v.Items) {
-			panic("list index out of range")
+		if !n.IsInt64() || n.Int64() >= int64(len(v.Items)) {
+			return ltvNone()
 		}
-		return v.Items[i]
+		return ltvSome(v.Items[int(n.Int64())])
 	}
 	if v.K == ltvKStr {
 		runes := []rune(v.S)
-		if i < 0 || i >= len(runes) {
-			panic("string index out of range")
+		if !n.IsInt64() || n.Int64() >= int64(len(runes)) {
+			return ltvNone()
 		}
-		return ltvStr(string(runes[i]))
+		return ltvSome(ltvStr(string(runes[int(n.Int64())])))
 	}
 	panic("index unsupported on this value")
 }
@@ -896,8 +895,8 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             variants,
             ..
         } => {
-            let (type_name, package_name) = if name == "NumError" {
-                ("NumError".to_string(), "value".to_string())
+            let (type_name, package_name) = if name == "NumError" || name == "Rounding" {
+                (name.clone(), "value".to_string())
             } else {
                 (name.clone(), package_last(module_name).to_string())
             };

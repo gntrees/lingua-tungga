@@ -204,20 +204,20 @@ fn ltvField(v: LVal, name: &str) -> LVal {
     panic!("field unsupported on this value: {}", name);
 }
 fn ltvIndex(v: LVal, idx: LVal) -> LVal {
-    let n = ltvNum(idx).as_i128();
+    let n = ltvNum(idx);
     match v {
         LVal::List(items) => {
-            if n < 0 || n as usize >= items.len() {
-                panic!("list index out of range");
+            if n.neg || n.mag >= items.len() as u128 {
+                return ltvNone();
             }
-            items[n as usize].clone()
+            ltvSome(items[n.mag as usize].clone())
         }
         LVal::Str(s) => {
             let chars: Vec<char> = s.chars().collect();
-            if n < 0 || n as usize >= chars.len() {
-                panic!("string index out of range");
+            if n.neg || n.mag >= chars.len() as u128 {
+                return ltvNone();
             }
-            ltvStr(chars[n as usize].to_string())
+            ltvSome(ltvStr(chars[n.mag as usize].to_string()))
         }
         _ => panic!("index unsupported on this value"),
     }

@@ -234,11 +234,13 @@ fn num_desc_from_ft(ft: IntType) -> Desc {
         .filter(|v| ft.contains_i128(*v))
         .collect();
     if let Some((mn, mx)) = ft.symbolic_bounds() {
-        if !edges.contains(&mn) {
-            edges.push(mn);
-        }
-        if !edges.contains(&mx) {
-            edges.push(mx);
+        if ft.bits() <= 32 {
+            if !edges.contains(&mn) {
+                edges.push(mn);
+            }
+            if !edges.contains(&mx) {
+                edges.push(mx);
+            }
         }
     }
     if edges.is_empty() {
@@ -464,6 +466,13 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                 }
             }
             if let ExprKind::Path(parts) = &callee.kind {
+                if parts.len() >= 2 && parts.last().is_some_and(|p| p == "len") && args.is_empty() {
+                    let base = Expr {
+                        kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
+                        line: callee.line,
+                    };
+                    return expr_supported(&base, names, pkg);
+                }
                 if args.iter().all(|a| expr_supported(&a.e, names, pkg)) {
                     if let Some(last) = parts.last() {
                         if parts.len() == 1
@@ -1082,6 +1091,14 @@ fn render_expr(
                 }
             }
             if let ExprKind::Path(parts) = &callee.kind {
+                if parts.len() >= 2 && parts.last().is_some_and(|p| p == "len") && args.is_empty() {
+                    let base = Expr {
+                        kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
+                        line: callee.line,
+                    };
+                    let b = render_expr(syntax, &base, bindings, pkg)?;
+                    return Ok(format!("ltvLen({})", b));
+                }
                 let rendered: Vec<String> = args
                     .iter()
                     .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))

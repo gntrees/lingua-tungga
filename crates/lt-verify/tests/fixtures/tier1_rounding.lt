@@ -1,0 +1,13 @@
+rounding_probe :: package {
+  export api rounding_echo :: (r: Rounding) -> Rounding
+    ensures out == r
+  { r }
+
+  export api rounding_const :: () -> Rounding
+    ensures out == Rounding.HalfEven
+  { Rounding.HalfEven }
+
+  export api rounding_result :: (r: Result<I64, Rounding>) -> Result<I64, Rounding>
+    ensures true
+  { r }
+}

@@ -282,30 +282,32 @@ static LVal ltvField(LVal v, const char *name) {
     fprintf(stderr, "field unsupported on this value: %s\n", name); exit(2);
 }
 static LVal ltvIndex(LVal v, LVal idx) {
-    ltv_i128 raw = ltvIntAsI128(ltvNum(idx));
-    int n = (int)raw;
+    LtvInt raw = ltvNum(idx);
+    if (raw.neg) return ltvNone();
     if (v.k == LTV_K_LIST) {
-        if (n < 0 || n >= v.items.len) { fprintf(stderr, "list index out of range\n"); exit(2); }
-        return v.items.items[n];
+        if (raw.mag >= (ltv_u128)v.items.len) return ltvNone();
+        return ltvSome(v.items.items[(size_t)raw.mag]);
     }
     if (v.k == LTV_K_STR) {
         const unsigned char *p = (const unsigned char *)v.s;
-        int count = 0;
-        while (*p && count < n) {
+        ltv_u128 count = 0;
+        while (*p) {
+            if (count == raw.mag) {
+                const unsigned char *start = p;
+                p++;
+                while ((*p & 0xC0) == 0x80) p++;
+                size_t len = (size_t)(p - start);
+                char buf[8];
+                if (len >= sizeof(buf)) len = sizeof(buf) - 1;
+                memcpy(buf, start, len);
+                buf[len] = '\0';
+                return ltvSome(ltvStr(buf));
+            }
             p++;
             while ((*p & 0xC0) == 0x80) p++;
             count++;
         }
-        if (*p == '\0' || n < 0) { fprintf(stderr, "string index out of range\n"); exit(2); }
-        const unsigned char *start = p;
-        p++;
-        while ((*p & 0xC0) == 0x80) p++;
-        size_t len = (size_t)(p - start);
-        char buf[8];
-        if (len >= sizeof(buf)) len = sizeof(buf) - 1;
-        memcpy(buf, start, len);
-        buf[len] = '\0';
-        return ltvStr(buf);
+        return ltvNone();
     }
     fprintf(stderr, "index unsupported on this value\n"); exit(2);
 }
