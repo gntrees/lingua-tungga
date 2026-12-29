@@ -26,7 +26,7 @@ mod ts_target;
 pub const RESULT_PREFIX: &str = "LT_VERIFY_RESULT ";
 pub const CANDIDATE_PREFIX: &str = "LT_VERIFY_CANDIDATE ";
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Desc {
     Num {
         edges: Vec<i128>,
@@ -38,14 +38,40 @@ pub enum Desc {
     Bool,
     Str,
     Unit,
+    Option(Box<DescNode>),
+    Result(Box<DescNode>, Box<DescNode>),
+    List(Box<DescNode>),
+    Struct {
+        name: String,
+        module_name: String,
+        is_api: bool,
+        is_export: bool,
+        fields: Vec<(String, DescNode)>,
+    },
+    Enum {
+        name: String,
+        module_name: String,
+        is_api: bool,
+        is_export: bool,
+        variants: Vec<(String, Vec<DescNode>)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DescNode {
+    pub desc: Desc,
+    pub ty: lt_hir::Ty,
+    /// Exact target type spelling in the declaring module context.
+    pub target_ty: String,
+    pub module_id: usize,
 }
 
 #[derive(Debug, Clone)]
 pub struct ParamSpec {
     pub name: String,
-    /// Resolved (refinement-erased) scalar type name.
+    /// Resolved (refinement-erased) scalar/composite type display name.
     pub base_type: String,
-    pub desc: Desc,
+    pub node: DescNode,
     pub refine_pred: Option<Expr>,
 }
 
@@ -62,6 +88,7 @@ pub struct ProcSpec {
     pub api: bool,
     pub params: Vec<ParamSpec>,
     pub ret_type: Option<String>,
+    pub ret_node: DescNode,
     pub requires: Vec<ClauseSpec>,
     pub guard_clauses: Vec<ClauseSpec>,
     pub ensures: Vec<ClauseSpec>,
@@ -104,9 +131,6 @@ fn base_type(ty0: &TypeExpr, pkg: &Package) -> TypeExpr {
 
 fn scalar_kind(name: &str) -> Option<ScalarKind> {
     if let Some(ft) = IntType::from_name(name) {
-        if ft.bits() > 64 {
-            return None;
-        }
         return Some(ScalarKind::Fixed(ft));
     }
     match name {
@@ -127,34 +151,300 @@ pub enum ScalarKind {
     Unit,
 }
 
-pub fn type_supported(target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
-    let base = base_type(ty, pkg);
-    let Some(k) = scalar_kind(&base.name) else {
-        return false;
-    };
-    // The C emitter has no host string conversion helper for `Ascii`; keep
-    // Ascii on the Rust engine fallback for C only.
-    if target == "c" && base.name == "Ascii" {
+fn ty_supported_ast(target: &str, ty: &TypeExpr, pkg: &Package, depth: usize) -> bool {
+    if depth > 8 {
         return false;
     }
-    // C/Rust/Go emitters only implement fixed-width integers reliably; legacy
-    // `Int` values are still accepted where the target emits int64.
-    let _ = k;
-    true
+    let base = base_type(ty, pkg);
+    if scalar_kind(&base.name).is_some() {
+        if target == "c" && base.name == "Ascii" {
+            return false;
+        }
+        return true;
+    }
+    match base.name.as_str() {
+        "Option" | "List" if base.args.len() == 1 => {
+            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
+        }
+        "Result" if base.args.len() == 2 => {
+            ty_supported_ast(target, &base.args[0], pkg, depth + 1)
+                && ty_supported_ast(target, &base.args[1], pkg, depth + 1)
+        }
+        _ => {
+            if let Some(st) = pkg.find_struct(&base.name) {
+                if st.generic {
+                    return false;
+                }
+                st.fields
+                    .iter()
+                    .all(|(_, fty)| ty_supported_ast(target, fty, pkg, depth + 1))
+            } else if let Some(en) = pkg.find_enum(&base.name) {
+                if en.generic {
+                    return false;
+                }
+                en.variants.iter().all(|(_, payload)| {
+                    payload
+                        .iter()
+                        .all(|pty| ty_supported_ast(target, pty, pkg, depth + 1))
+                })
+            } else {
+                false
+            }
+        }
+    }
+}
+
+pub fn type_supported(target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
+    ty_supported_ast(target, ty, pkg, 0)
+}
+
+fn target_type_string(
+    target: &str,
+    ir: &IrProgram,
+    module: &lt_ir::IrModule,
+    ty: &lt_hir::Ty,
+) -> Option<String> {
+    Some(match target {
+        "ts" => lt_emit_ts::native_contract_type(ir, module, ty),
+        "py" => lt_emit_py::native_contract_type(ir, module, ty),
+        "go" => lt_emit_go::native_contract_type(ir, module, ty),
+        "c" => lt_emit_c::native_contract_type(ir, module, ty),
+        "rs" => lt_emit_rs::native_contract_type(ir, module, ty),
+        _ => return None,
+    })
+}
+
+fn num_desc_from_ft(ft: IntType) -> Desc {
+    if ft == IntType::I64 {
+        return Desc::Num {
+            edges: vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
+            special: true,
+            unsigned: false,
+            min: i64::MIN as i128,
+            max: i64::MAX as i128,
+        };
+    }
+    let base_edges: Vec<i128> = if ft.is_signed() {
+        vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 127]
+    } else {
+        vec![0, 1, 2, 3, 5, 10, 20, 255]
+    };
+    let mut edges: Vec<i128> = base_edges
+        .into_iter()
+        .filter(|v| ft.contains_i128(*v))
+        .collect();
+    if let Some((mn, mx)) = ft.symbolic_bounds() {
+        if !edges.contains(&mn) {
+            edges.push(mn);
+        }
+        if !edges.contains(&mx) {
+            edges.push(mx);
+        }
+    }
+    if edges.is_empty() {
+        edges.push(0);
+    }
+    let (mn, mx) = if ft.is_signed() {
+        (ft.min_i128(), ft.max_i128().unwrap_or(i128::MAX))
+    } else {
+        (0, ft.max_i128().unwrap_or(i128::MAX))
+    };
+    Desc::Num {
+        edges,
+        special: false,
+        unsigned: !ft.is_signed(),
+        min: mn,
+        max: mx,
+    }
+}
+
+fn desc_from_ty(
+    target: &str,
+    ir: &IrProgram,
+    module: &lt_ir::IrModule,
+    ty: &lt_hir::Ty,
+    depth: usize,
+    stack: &mut Vec<(usize, String)>,
+) -> Result<DescNode, String> {
+    if depth > 8 {
+        return Err("unsupported recursive/too-deep composite type".to_string());
+    }
+    let target_ty = target_type_string(target, ir, module, ty)
+        .ok_or_else(|| format!("unknown target {}", target))?;
+    let desc = match ty {
+        lt_hir::Ty::Int => Desc::Num {
+            edges: vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
+            special: true,
+            unsigned: false,
+            min: i64::MIN as i128,
+            max: i64::MAX as i128,
+        },
+        lt_hir::Ty::Fixed(ft) => {
+            let int_ty = IntType::from_name(ft.name())
+                .ok_or_else(|| format!("unsupported fixed integer {}", ft.name()))?;
+            num_desc_from_ft(int_ty)
+        }
+        lt_hir::Ty::Bool => Desc::Bool,
+        lt_hir::Ty::Str | lt_hir::Ty::Text(lt_hir::TextType::Utf8) => Desc::Str,
+        lt_hir::Ty::Text(lt_hir::TextType::Ascii) => {
+            if target == "c" {
+                return Err("Ascii unsupported on C".to_string());
+            }
+            Desc::Str
+        }
+        lt_hir::Ty::Unit => Desc::Unit,
+        lt_hir::Ty::Option(inner) => {
+            let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            Desc::Option(Box::new(child))
+        }
+        lt_hir::Ty::Result(ok, err) => {
+            let ok_node = desc_from_ty(target, ir, module, ok, depth + 1, stack)?;
+            let err_node = desc_from_ty(target, ir, module, err, depth + 1, stack)?;
+            Desc::Result(Box::new(ok_node), Box::new(err_node))
+        }
+        lt_hir::Ty::List(inner) => {
+            let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            Desc::List(Box::new(child))
+        }
+        lt_hir::Ty::Named(name, args) => {
+            if !args.is_empty() {
+                return Err(format!("unsupported generic named type {}", name.name));
+            }
+            if name.name == "NumError" || name.name == "Rounding" {
+                let (variants, module_name) = if name.name == "NumError" {
+                    (
+                        vec![
+                            "DivisionByZero".to_string(),
+                            "Overflow".to_string(),
+                            "ScaleOverflow".to_string(),
+                            "NonTerminating".to_string(),
+                        ],
+                        "value".to_string(),
+                    )
+                } else {
+                    (
+                        vec![
+                            "HalfEven".to_string(),
+                            "HalfUp".to_string(),
+                            "Trunc".to_string(),
+                            "Floor".to_string(),
+                            "Ceil".to_string(),
+                        ],
+                        "value".to_string(),
+                    )
+                };
+                Desc::Enum {
+                    name: name.name.clone(),
+                    module_name,
+                    is_api: false,
+                    is_export: false,
+                    variants: variants.into_iter().map(|v| (v, Vec::new())).collect(),
+                }
+            } else if name.module != module.id {
+                return Err(format!("unsupported cross-module named type {}", name.name));
+            } else if let Some(st) = ir
+                .modules
+                .get(name.module)
+                .and_then(|m| m.structs.iter().find(|s| s.name == name.name))
+            {
+                if !st.generics.is_empty() {
+                    return Err(format!("unsupported generic struct {}", st.name));
+                }
+                let key = (name.module, name.name.clone());
+                if stack.contains(&key) {
+                    return Err(format!("recursive struct {}", st.name));
+                }
+                stack.push(key);
+                let mut fields = Vec::new();
+                for field in &st.fields {
+                    let child = desc_from_ty(target, ir, module, &field.ty, depth + 1, stack)?;
+                    fields.push((field.name.clone(), child));
+                }
+                stack.pop();
+                Desc::Struct {
+                    name: st.name.clone(),
+                    module_name: module.name.clone(),
+                    is_api: st.is_api,
+                    is_export: st.is_export,
+                    fields,
+                }
+            } else if let Some(en) = ir
+                .modules
+                .get(name.module)
+                .and_then(|m| m.enums.iter().find(|e| e.name == name.name))
+            {
+                if !en.generics.is_empty() {
+                    return Err(format!("unsupported generic enum {}", en.name));
+                }
+                let key = (name.module, name.name.clone());
+                if stack.contains(&key) {
+                    return Err(format!("recursive enum {}", en.name));
+                }
+                stack.push(key);
+                let mut variants = Vec::new();
+                for variant in &en.variants {
+                    let mut payload = Vec::new();
+                    for pty in &variant.payload {
+                        payload.push(desc_from_ty(target, ir, module, pty, depth + 1, stack)?);
+                    }
+                    variants.push((variant.name.clone(), payload));
+                }
+                stack.pop();
+                Desc::Enum {
+                    name: en.name.clone(),
+                    module_name: module.name.clone(),
+                    is_api: en.is_api,
+                    is_export: en.is_export,
+                    variants,
+                }
+            } else {
+                return Err(format!("unsupported named type {}", name.name));
+            }
+        }
+        other => return Err(format!("unsupported native parameter type {other}")),
+    };
+    Ok(DescNode {
+        desc,
+        ty: ty.clone(),
+        target_ty,
+        module_id: module.id,
+    })
 }
 
 fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
         ExprKind::Path(parts) => {
-            if parts.len() == 1 && names.contains(&parts[0]) {
+            if !parts.is_empty() && names.contains(&parts[0]) {
                 return true;
             }
             if parts.len() == 1 {
+                if parts[0] == "None" {
+                    return true;
+                }
                 if let Some(b) = pkg.find_binding(&parts[0]) {
                     if let Some(v) = &b.value {
                         return const_expr_value(v, pkg).is_some();
                     }
+                }
+            }
+            if parts.len() == 2 {
+                let ty = parts[0].as_str();
+                let variant = parts[1].as_str();
+                if ty == "NumError" {
+                    return matches!(
+                        variant,
+                        "DivisionByZero" | "Overflow" | "ScaleOverflow" | "NonTerminating"
+                    );
+                }
+                if ty == "Rounding" {
+                    return matches!(variant, "HalfEven" | "HalfUp" | "Trunc" | "Floor" | "Ceil");
+                }
+                if let Some(en) = pkg.find_enum(ty) {
+                    return en
+                        .variants
+                        .iter()
+                        .any(|(v, p)| v == variant && p.is_empty());
                 }
             }
             false
@@ -173,8 +463,35 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                     return expr_supported(base, names, pkg);
                 }
             }
+            if let ExprKind::Path(parts) = &callee.kind {
+                if args.iter().all(|a| expr_supported(&a.e, names, pkg)) {
+                    if let Some(last) = parts.last() {
+                        if parts.len() == 1
+                            && matches!(last.as_str(), "Some" | "Ok" | "Err")
+                            && args.len() == 1
+                        {
+                            return true;
+                        }
+                    }
+                    if parts.len() == 2 {
+                        let ty = parts[0].as_str();
+                        let variant = parts[1].as_str();
+                        if let Some(en) = pkg.find_enum(ty) {
+                            return en
+                                .variants
+                                .iter()
+                                .any(|(v, p)| v == variant && p.len() == args.len());
+                        }
+                    }
+                }
+            }
             false
         }
+        ExprKind::Field { base, .. } => expr_supported(base, names, pkg),
+        ExprKind::Index { base, index } => {
+            expr_supported(base, names, pkg) && expr_supported(index, names, pkg)
+        }
+        ExprKind::List(items) => items.iter().all(|item| expr_supported(item, names, pkg)),
         ExprKind::If {
             cond,
             then_body,
@@ -227,86 +544,6 @@ enum ConstVal {
     Int(i128),
     Bool(bool),
     Str(String),
-}
-
-fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
-    let base = base_type(ty, pkg);
-    let name = base.name.as_str();
-    if let Some(ft) = IntType::from_name(name) {
-        if ft.bits() > 64 {
-            return Err(format!("unsupported native integer type {}", name));
-        }
-        let (edges, special, unsigned, min, max) = if name == "I64" {
-            (
-                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
-                true,
-                false,
-                i64::MIN as i128,
-                i64::MAX as i128,
-            )
-        } else {
-            let base_edges: Vec<i128> = if ft.is_signed() {
-                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 127]
-            } else {
-                vec![0, 1, 2, 3, 5, 10, 20, 255]
-            };
-            let mut edges: Vec<i128> = base_edges
-                .into_iter()
-                .filter(|v| ft.contains_i128(*v))
-                .collect();
-            if let Some((mn, mx)) = ft.symbolic_bounds() {
-                if !edges.contains(&mn) {
-                    edges.push(mn);
-                }
-                if !edges.contains(&mx) {
-                    edges.push(mx);
-                }
-            }
-            if edges.is_empty() {
-                edges.push(0);
-            }
-            let (mn, mx) = if ft.is_signed() {
-                (ft.min_i128(), ft.max_i128().unwrap_or(i128::MAX))
-            } else {
-                (0, ft.max_i128().unwrap_or(i128::MAX))
-            };
-            (edges, false, !ft.is_signed(), mn, mx)
-        };
-        return Ok((
-            base.name.clone(),
-            Desc::Num {
-                edges,
-                special,
-                unsigned,
-                min,
-                max,
-            },
-        ));
-    }
-    match name {
-        "Int" | "Z" | "Nat" => {
-            let unsigned = name == "Nat";
-            let edges: Vec<i128> = if unsigned {
-                vec![0, 1, 2, 3, 5, 10, 20, 255]
-            } else {
-                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255]
-            };
-            Ok((
-                base.name.clone(),
-                Desc::Num {
-                    edges,
-                    special: true, // legacy Int has no fixed-width clamp
-                    unsigned,
-                    min: i64::MIN as i128,
-                    max: i64::MAX as i128,
-                },
-            ))
-        }
-        "Bool" => Ok((base.name.clone(), Desc::Bool)),
-        "Utf8" | "Str" | "Ascii" => Ok((base.name.clone(), Desc::Str)),
-        "Unit" => Ok((base.name.clone(), Desc::Unit)),
-        _ => Err(format!("unsupported native parameter type {}", base.name)),
-    }
 }
 
 fn target_fn_info(
@@ -530,6 +767,7 @@ pub fn build_harness_spec(
     let mut procs = Vec::new();
     let mut supported_ids = Vec::new();
     let mut skipped_ids = Vec::new();
+    let module = ir.modules.iter().find(|m| m.name == pkg.name);
     for fn_decl in &pkg.functions {
         if fn_decl.ghost {
             continue;
@@ -565,15 +803,30 @@ pub fn build_harness_spec(
             names.insert(p.clone());
         }
         names.insert("out".to_string());
+        let Some(module) = module else {
+            skipped_ids.extend(all_ids);
+            continue;
+        };
+        let Some((_fn_index, ir_fn)) = module
+            .functions
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.name == fn_decl.name)
+        else {
+            skipped_ids.extend(all_ids);
+            continue;
+        };
+        if !ir_fn.generics.is_empty() || ir_fn.params.len() != fn_decl.params.len() {
+            skipped_ids.extend(all_ids);
+            continue;
+        }
         let mut supported = true;
         let mut params = Vec::new();
-        for (pname, pty) in &fn_decl.params {
-            if !type_supported(target, pty, pkg) {
-                supported = false;
-                break;
-            }
-            let (base_name, desc) = match param_desc(pty, pkg) {
-                Ok(v) => v,
+        for (idx, (pname, pty)) in fn_decl.params.iter().enumerate() {
+            let mut stack = Vec::new();
+            let node = match desc_from_ty(target, ir, module, &ir_fn.params[idx].ty, 0, &mut stack)
+            {
+                Ok(n) => n,
                 Err(_) => {
                     supported = false;
                     break;
@@ -591,18 +844,24 @@ pub fn build_harness_spec(
             }
             params.push(ParamSpec {
                 name: pname.clone(),
-                base_type: base_name,
-                desc,
+                base_type: node.ty.to_string(),
+                node,
                 refine_pred,
             });
         }
-        if supported {
-            if let Some(rty) = &fn_decl.ret {
-                if !type_supported(target, rty, pkg) {
-                    supported = false;
+        let mut stack = Vec::new();
+        let ret_node = match desc_from_ty(target, ir, module, &ir_fn.ret, 0, &mut stack) {
+            Ok(n) => n,
+            Err(_) => {
+                supported = false;
+                DescNode {
+                    desc: Desc::Unit,
+                    ty: lt_hir::Ty::Unit,
+                    target_ty: String::new(),
+                    module_id: module.id,
                 }
             }
-        }
+        };
         if supported {
             for c in &fn_decl.clauses {
                 if !matches!(
@@ -665,6 +924,7 @@ pub fn build_harness_spec(
             api: fn_decl.api,
             params,
             ret_type,
+            ret_node,
             requires: requires_spec,
             guard_clauses,
             ensures: ensures_spec,
@@ -719,6 +979,17 @@ pub trait Syntax {
     fn var_ref(&self, v: &str) -> String {
         v.to_string()
     }
+    fn list_lit(&self, items: &[String]) -> String {
+        format!("ltvList([{}])", items.join(", "))
+    }
+    fn variant_lit(&self, name: &str, tag: &str, payload: &[String]) -> String {
+        format!(
+            "ltvVariant({}, {}, [{}])",
+            self.quote(name),
+            self.quote(tag),
+            payload.join(", ")
+        )
+    }
 }
 
 fn render_expr(
@@ -732,9 +1003,18 @@ fn render_expr(
         ExprKind::Bool(b) => Ok(format!("ltvBool({})", syntax.bool_lit(*b))),
         ExprKind::Str(s) => Ok(format!("ltvStr({})", syntax.quote(s))),
         ExprKind::Path(parts) => {
-            if parts.len() == 1 {
+            if !parts.is_empty() {
                 if let Some(v) = bindings.get(&parts[0]) {
-                    return Ok(syntax.var_ref(v));
+                    let mut out = syntax.var_ref(v);
+                    for field in &parts[1..] {
+                        out = format!("ltvField({}, {})", out, syntax.quote(field));
+                    }
+                    return Ok(out);
+                }
+            }
+            if parts.len() == 1 {
+                if parts[0] == "None" {
+                    return Ok("ltvNone()".to_string());
                 }
                 if let Some(b) = pkg.find_binding(&parts[0]) {
                     if let Some(v) = &b.value {
@@ -749,6 +1029,14 @@ fn render_expr(
                         }
                     }
                 }
+            }
+            if parts.len() == 2 {
+                let name = parts[0].as_str();
+                let variant = parts[1].as_str();
+                if name == "Option" && variant == "None" {
+                    return Ok("ltvNone()".to_string());
+                }
+                return Ok(syntax.variant_lit(name, variant, &[]));
             }
             Err(format!("unsupported path in contract: {:?}", parts))
         }
@@ -793,7 +1081,52 @@ fn render_expr(
                     return Ok(format!("ltvLen({})", b));
                 }
             }
+            if let ExprKind::Path(parts) = &callee.kind {
+                let rendered: Vec<String> = args
+                    .iter()
+                    .map(|arg| render_expr(syntax, &arg.e, bindings, pkg))
+                    .collect::<Result<_, _>>()?;
+                if parts.len() == 1 {
+                    if args.len() == 1 {
+                        match parts[0].as_str() {
+                            "Some" => return Ok(format!("ltvSome({})", rendered[0])),
+                            "Ok" => return Ok(format!("ltvOk({})", rendered[0])),
+                            "Err" => return Ok(format!("ltvErr({})", rendered[0])),
+                            _ => {}
+                        }
+                    }
+                } else if parts.len() == 2 {
+                    let ename = parts[0].as_str();
+                    let variant = parts[1].as_str();
+                    if ename == "Option" && variant == "Some" && rendered.len() == 1 {
+                        return Ok(format!("ltvSome({})", rendered[0]));
+                    }
+                    if ename == "Result" && variant == "Ok" && rendered.len() == 1 {
+                        return Ok(format!("ltvOk({})", rendered[0]));
+                    }
+                    if ename == "Result" && variant == "Err" && rendered.len() == 1 {
+                        return Ok(format!("ltvErr({})", rendered[0]));
+                    }
+                    return Ok(syntax.variant_lit(ename, variant, &rendered));
+                }
+            }
             Err("unsupported call in contract".to_string())
+        }
+        ExprKind::Field { base, name } => {
+            let b = render_expr(syntax, base, bindings, pkg)?;
+            Ok(format!("ltvField({}, {})", b, syntax.quote(name)))
+        }
+        ExprKind::Index { base, index } => {
+            let b = render_expr(syntax, base, bindings, pkg)?;
+            let i = render_expr(syntax, index, bindings, pkg)?;
+            Ok(format!("ltvIndex({}, {})", b, i))
+        }
+        ExprKind::List(items) => {
+            let rendered: Vec<String> = items
+                .iter()
+                .map(|item| render_expr(syntax, item, bindings, pkg))
+                .collect::<Result<_, _>>()?;
+            Ok(syntax.list_lit(&rendered))
         }
         ExprKind::If {
             cond,

@@ -25,6 +25,17 @@ impl Syntax for GoSyntax {
             c, t, f
         )
     }
+    fn list_lit(&self, items: &[String]) -> String {
+        format!("ltvList([]LVal{{{}}})", items.join(", "))
+    }
+    fn variant_lit(&self, name: &str, tag: &str, payload: &[String]) -> String {
+        format!(
+            "ltvVariant({}, {}, []LVal{{{}}})",
+            self.quote(name),
+            self.quote(tag),
+            payload.join(", ")
+        )
+    }
 }
 
 const LIB: &str = r#"
@@ -33,6 +44,11 @@ type LVal struct {
 	N *big.Int
 	B bool
 	S string
+	Items []LVal
+	Name string
+	Fields []LtvPair
+	Tag string
+	Payload []LVal
 }
 
 const (
@@ -40,7 +56,17 @@ const (
 	ltvKBool = 1
 	ltvKStr = 2
 	ltvKUnit = 3
+	ltvKList = 4
+	ltvKStruct = 5
+	ltvKVariant = 6
 )
+
+type LtvPair struct {
+	Name string
+	Val  LVal
+}
+
+func ltvPair(name string, v LVal) LtvPair { return LtvPair{Name: name, Val: v} }
 
 func ltvBig(s string) *big.Int {
 	n, ok := new(big.Int).SetString(s, 10)
@@ -55,6 +81,15 @@ func ltvIntS(s string) LVal { return ltvIntN(ltvBig(s)) }
 func ltvBool(b bool) LVal { return LVal{K: ltvKBool, B: b} }
 func ltvStr(s string) LVal { return LVal{K: ltvKStr, S: s} }
 func ltvUnit() LVal { return LVal{K: ltvKUnit} }
+func ltvList(items []LVal) LVal { return LVal{K: ltvKList, Items: items} }
+func ltvStruct(name string, fields []LtvPair) LVal { return LVal{K: ltvKStruct, Name: name, Fields: fields} }
+func ltvVariant(name, tag string, payload []LVal) LVal {
+	return LVal{K: ltvKVariant, Name: name, Tag: tag, Payload: payload}
+}
+func ltvSome(v LVal) LVal { return ltvVariant("Option", "Some", []LVal{v}) }
+func ltvNone() LVal { return ltvVariant("Option", "None", nil) }
+func ltvOk(v LVal) LVal { return ltvVariant("Result", "Ok", []LVal{v}) }
+func ltvErr(v LVal) LVal { return ltvVariant("Result", "Err", []LVal{v}) }
 
 func ltvNum(v LVal) *big.Int {
 	if v.K != ltvKInt {
@@ -78,22 +113,88 @@ func ltvLen(v LVal) LVal {
 	if v.K == ltvKStr {
 		return ltvInt64(int64(len([]rune(v.S))))
 	}
+	if v.K == ltvKList {
+		return ltvInt64(int64(len(v.Items)))
+	}
 	panic("len unsupported on this value")
 }
-func ltvEq(a, b LVal) LVal {
+func ltvField(v LVal, name string) LVal {
+	if v.K == ltvKStruct {
+		for _, f := range v.Fields {
+			if f.Name == name {
+				return f.Val
+			}
+		}
+	}
+	panic("field unsupported on this value: " + name)
+}
+func ltvIndex(v LVal, idx LVal) LVal {
+	n := ltvNum(idx)
+	if !n.IsInt64() {
+		panic("index out of range")
+	}
+	i := int(n.Int64())
+	if v.K == ltvKList {
+		if i < 0 || i >= len(v.Items) {
+			panic("list index out of range")
+		}
+		return v.Items[i]
+	}
+	if v.K == ltvKStr {
+		runes := []rune(v.S)
+		if i < 0 || i >= len(runes) {
+			panic("string index out of range")
+		}
+		return ltvStr(string(runes[i]))
+	}
+	panic("index unsupported on this value")
+}
+func ltvEqRaw(a, b LVal) bool {
 	if a.K != b.K {
-		return ltvBool(false)
+		return false
 	}
 	switch a.K {
 	case ltvKInt:
-		return ltvBool(a.N.Cmp(b.N) == 0)
+		return a.N.Cmp(b.N) == 0
 	case ltvKBool:
-		return ltvBool(a.B == b.B)
+		return a.B == b.B
 	case ltvKStr:
-		return ltvBool(a.S == b.S)
+		return a.S == b.S
+	case ltvKUnit:
+		return true
+	case ltvKList:
+		if len(a.Items) != len(b.Items) {
+			return false
+		}
+		for i := range a.Items {
+			if !ltvEqRaw(a.Items[i], b.Items[i]) {
+				return false
+			}
+		}
+		return true
+	case ltvKStruct:
+		if a.Name != b.Name || len(a.Fields) != len(b.Fields) {
+			return false
+		}
+		for i := range a.Fields {
+			if a.Fields[i].Name != b.Fields[i].Name || !ltvEqRaw(a.Fields[i].Val, b.Fields[i].Val) {
+				return false
+			}
+		}
+		return true
+	default:
+		if a.Name != b.Name || a.Tag != b.Tag || len(a.Payload) != len(b.Payload) {
+			return false
+		}
+		for i := range a.Payload {
+			if !ltvEqRaw(a.Payload[i], b.Payload[i]) {
+				return false
+			}
+		}
+		return true
 	}
-	return ltvBool(true)
 }
+func ltvEq(a, b LVal) LVal { return ltvBool(ltvEqRaw(a, b)) }
 func ltvNe(a, b LVal) LVal { return ltvNot(ltvEq(a, b)) }
 func ltvCmp(a, b LVal) int64 {
 	if a.K == ltvKInt && b.K == ltvKInt {
@@ -160,6 +261,42 @@ func ltvIfFn(c bool, t func() LVal, f func() LVal) LVal {
 	return f()
 }
 
+func ltvBigToU128(n *big.Int) lt.U128 {
+	u := new(big.Int).Set(n)
+	mask := new(big.Int).Lsh(big.NewInt(1), 128)
+	u.Mod(u, mask)
+	if u.Sign() < 0 {
+		u.Add(u, mask)
+	}
+	lo := u.Uint64()
+	hi := new(big.Int).Rsh(u, 64).Uint64()
+	return lt.U128FromBits(hi, lo)
+}
+func ltvBigToI128(n *big.Int) lt.I128 {
+	u := new(big.Int).Set(n)
+	mask := new(big.Int).Lsh(big.NewInt(1), 128)
+	u.Mod(u, mask)
+	if u.Sign() < 0 {
+		u.Add(u, mask)
+	}
+	lo := u.Uint64()
+	hi := new(big.Int).Rsh(u, 64).Uint64()
+	return lt.I128FromBits(hi, lo)
+}
+func ltvBigFromU128(v lt.U128) *big.Int {
+	r := new(big.Int).SetUint64(v.Hi)
+	r.Lsh(r, 64)
+	r.Or(r, new(big.Int).SetUint64(v.Lo))
+	return r
+}
+func ltvBigFromI128(v lt.I128) *big.Int {
+	r := ltvBigFromU128(lt.U128{Hi: v.Hi, Lo: v.Lo})
+	if v.Hi>>63 == 1 {
+		r.Sub(r, new(big.Int).Lsh(big.NewInt(1), 128))
+	}
+	return r
+}
+
 type LtvRng struct{ A uint32 }
 func ltvNewRng(seed uint32) *LtvRng { return &LtvRng{A: seed} }
 func (r *LtvRng) Next() float64 {
@@ -170,31 +307,44 @@ func (r *LtvRng) Next() float64 {
 	return float64(t^(t>>14)) / 4294967296.0
 }
 
+type LtvFieldDesc struct {
+	Name string
+	Desc *LtvDesc
+}
+type LtvVariantDesc struct {
+	Name string
+	Payload []*LtvDesc
+}
 type LtvDesc struct {
-	Kind     string
-	Edges    []*big.Int
-	Special  bool
+	Kind string
+	Edges []*big.Int
+	Special bool
 	Unsigned bool
-	Min      *big.Int
-	Max      *big.Int
+	Min *big.Int
+	Max *big.Int
+	Item *LtvDesc
+	Ok *LtvDesc
+	Err *LtvDesc
+	Name string
+	Fields []LtvFieldDesc
+	Variants []LtvVariantDesc
 }
 
-func ltvPickInt(rng *LtvRng, xs []*big.Int) *big.Int {
-	idx := int(rng.Next() * float64(len(xs)))
-	if idx >= len(xs) {
-		idx = len(xs) - 1
+func ltvPickIndex(rng *LtvRng, n int) int {
+	idx := int(rng.Next() * float64(n))
+	if idx >= n {
+		idx = n - 1
 	}
-	return new(big.Int).Set(xs[idx])
+	return idx
+}
+func ltvPickInt(rng *LtvRng, xs []*big.Int) *big.Int {
+	return new(big.Int).Set(xs[ltvPickIndex(rng, len(xs))])
 }
 func ltvPickStr(rng *LtvRng, xs []string) string {
-	idx := int(rng.Next() * float64(len(xs)))
-	if idx >= len(xs) {
-		idx = len(xs) - 1
-	}
-	return xs[idx]
+	return xs[ltvPickIndex(rng, len(xs))]
 }
 
-func ltvGen(rng *LtvRng, d LtvDesc) LVal {
+func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 	switch d.Kind {
 	case "num":
 		if rng.Next() < 0.55 {
@@ -218,11 +368,53 @@ func ltvGen(rng *LtvRng, d LtvDesc) LVal {
 		return ltvBool(rng.Next() < 0.5)
 	case "str":
 		return ltvStr(ltvPickStr(rng, []string{"", "a", "ab", "abc", "hello"}))
+	case "unit":
+		return ltvUnit()
+	case "option":
+		if rng.Next() < 0.25 {
+			return ltvNone()
+		}
+		return ltvSome(ltvGen(rng, d.Item))
+	case "result":
+		if rng.Next() < 0.6 {
+			return ltvOk(ltvGen(rng, d.Ok))
+		}
+		return ltvErr(ltvGen(rng, d.Err))
+	case "list":
+		n := 0
+		if rng.Next() >= 0.25 {
+			n = int(rng.Next()*3.0) + 1
+		}
+		items := make([]LVal, 0, n)
+		for i := 0; i < n; i++ {
+			items = append(items, ltvGen(rng, d.Item))
+		}
+		return ltvList(items)
+	case "struct":
+		fields := make([]LtvPair, 0, len(d.Fields))
+		for _, f := range d.Fields {
+			fields = append(fields, ltvPair(f.Name, ltvGen(rng, f.Desc)))
+		}
+		return ltvStruct(d.Name, fields)
+	case "enum":
+		if d.Name == "NumError" && len(d.Variants) == 4 {
+			tag := "DivisionByZero"
+			if rng.Next() < 0.5 {
+				tag = "Overflow"
+			}
+			return ltvVariant(d.Name, tag, nil)
+		}
+		v := d.Variants[ltvPickIndex(rng, len(d.Variants))]
+		payload := make([]LVal, 0, len(v.Payload))
+		for _, pd := range v.Payload {
+			payload = append(payload, ltvGen(rng, pd))
+		}
+		return ltvVariant(d.Name, v.Name, payload)
 	}
 	return ltvUnit()
 }
 
-func ltvShrinkValue(v LVal, d LtvDesc) []LVal {
+func ltvShrinkDesc(v LVal, d *LtvDesc) []LVal {
 	out := []LVal{}
 	switch d.Kind {
 	case "num":
@@ -276,50 +468,153 @@ func ltvShrinkValue(v LVal, d LtvDesc) []LVal {
 				out = append(out, ltvStr(string(chars[:len(chars)-1])))
 			}
 		}
+	case "option":
+		if v.K == ltvKVariant && v.Tag == "Some" {
+			out = append(out, ltvNone())
+			for _, cand := range ltvShrinkDesc(v.Payload[0], d.Item) {
+				out = append(out, ltvSome(cand))
+			}
+		}
+	case "result":
+		if v.K == ltvKVariant {
+			pd := d.Ok
+			if v.Tag != "Ok" {
+				pd = d.Err
+			}
+			for _, cand := range ltvShrinkDesc(v.Payload[0], pd) {
+				out = append(out, ltvVariant("Result", v.Tag, []LVal{cand}))
+			}
+		}
+	case "enum":
+		if v.K == ltvKVariant {
+			var pdescs []*LtvDesc
+			found := false
+			for _, vd := range d.Variants {
+				if vd.Name == v.Tag {
+					pdescs = vd.Payload
+					found = true
+					break
+				}
+			}
+			if found {
+				for i := range v.Payload {
+					for _, cand := range ltvShrinkDesc(v.Payload[i], pdescs[i]) {
+						next := append([]LVal{}, v.Payload...)
+						next[i] = cand
+						out = append(out, ltvVariant(v.Name, v.Tag, next))
+					}
+				}
+			}
+		}
+	case "list":
+		if v.K == ltvKList && len(v.Items) > 0 {
+			out = append(out, ltvList(nil))
+			out = append(out, ltvList(append([]LVal{}, v.Items[:len(v.Items)-1]...)))
+			for i := range v.Items {
+				for _, cand := range ltvShrinkDesc(v.Items[i], d.Item) {
+					next := append([]LVal{}, v.Items...)
+					next[i] = cand
+					out = append(out, ltvList(next))
+				}
+			}
+		}
+	case "struct":
+		if v.K == ltvKStruct {
+			for i := range v.Fields {
+				for _, cand := range ltvShrinkDesc(v.Fields[i].Val, d.Fields[i].Desc) {
+					next := append([]LtvPair{}, v.Fields...)
+					next[i] = ltvPair(v.Fields[i].Name, cand)
+					out = append(out, ltvStruct(v.Name, next))
+				}
+			}
+		}
 	}
 	return out
 }
 
-func ltvJsonVal(v LVal) string {
-	switch v.K {
-	case ltvKInt:
-		return strconv.Quote(v.N.String())
-	case ltvKBool:
-		if v.B {
-			return "true"
-		}
+func ltvShrinkValue(v LVal, d *LtvDesc) []LVal { return ltvShrinkDesc(v, d) }
+
+func ltvJsonVal(v LVal, d *LtvDesc) string {
+	switch d.Kind {
+	case "num":
+		return strconv.Quote(ltvNum(v).String())
+	case "bool":
+		if ltvTruth(v) { return "true" }
 		return "false"
-	case ltvKStr:
-		return strconv.Quote(v.S)
+	case "str":
+		return strconv.Quote(ltvStrVal(v))
+	case "unit":
+		return "null"
+	case "list":
+		parts := make([]string, 0, len(v.Items))
+		for _, item := range v.Items {
+			parts = append(parts, ltvJsonVal(item, d.Item))
+		}
+		return "[" + strings.Join(parts, ",") + "]"
+	case "option":
+		if v.Tag == "None" {
+			return "null"
+		}
+		return ltvJsonVal(v.Payload[0], d.Item)
+	case "result":
+		if v.Tag == "Ok" {
+			return ltvJsonVal(v.Payload[0], d.Ok)
+		}
+		return "{\"Err\":" + ltvJsonVal(v.Payload[0], d.Err) + "}"
+	case "struct":
+		parts := make([]string, 0, len(d.Fields))
+		for i := range d.Fields {
+			if i >= len(v.Fields) {
+				break
+			}
+			parts = append(parts, strconv.Quote(d.Fields[i].Name)+":"+ltvJsonVal(v.Fields[i].Val, d.Fields[i].Desc))
+		}
+		return "{" + strings.Join(parts, ",") + "}"
+	default:
+		if len(v.Payload) == 0 {
+			return strconv.Quote(d.Name + "." + v.Tag)
+		}
+		var pdescs []*LtvDesc
+		for _, vd := range d.Variants {
+			if vd.Name == v.Tag {
+				pdescs = vd.Payload
+				break
+			}
+		}
+		parts := make([]string, 0, len(v.Payload))
+		for i := range v.Payload {
+			parts = append(parts, ltvJsonVal(v.Payload[i], pdescs[i]))
+		}
+		return "{" + strconv.Quote(v.Tag) + ":[" + strings.Join(parts, ",") + "]}"
 	}
-	return "null"
 }
 
-type LtvPair struct {
+type LtvNamedDesc struct {
 	Name string
-	Val  LVal
+	Val LVal
+	Desc *LtvDesc
 }
 
-func ltvPair(name string, v LVal) LtvPair { return LtvPair{Name: name, Val: v} }
-
-func ltvJsonObj(pairs []LtvPair) string {
+func ltvNamed(name string, val LVal, desc *LtvDesc) LtvNamedDesc {
+	return LtvNamedDesc{Name: name, Val: val, Desc: desc}
+}
+func ltvJsonObjN(pairs []LtvNamedDesc) string {
 	out := "{"
 	for i, p := range pairs {
 		if i > 0 {
 			out += ","
 		}
-		out += strconv.Quote(p.Name) + ":" + ltvJsonVal(p.Val)
+		out += strconv.Quote(p.Name) + ":" + ltvJsonVal(p.Val, p.Desc)
 	}
 	return out + "}"
 }
-
-func ltvJsonArr(vals []LVal) string {
+func ltvJsonArr(vals []LVal, descs []*LtvDesc) string {
 	out := "["
 	for i, v := range vals {
 		if i > 0 {
 			out += ","
 		}
-		out += ltvJsonVal(v)
+		out += ltvJsonVal(v, descs[i])
 	}
 	return out + "]"
 }
@@ -354,84 +649,387 @@ fn go_big_lit(v: i128) -> String {
     format!("ltvBig(\"{}\")", v)
 }
 
-fn desc_lit(d: &Desc) -> String {
-    match d {
-        Desc::Num {
-            edges,
-            special,
-            unsigned,
-            min,
-            max,
-        } => format!(
-            "LtvDesc{{Kind: \"num\", Edges: []*big.Int{{{}}}, Special: {}, Unsigned: {}, Min: {}, Max: {}}}",
-            edges
-                .iter()
-                .map(|e| go_big_lit(*e))
-                .collect::<Vec<_>>()
-                .join(", "),
+fn go_desc_lit(n: &DescNode) -> String {
+    match &n.desc {
+        Desc::Num { edges, special, unsigned, min, max } => format!(
+            "&LtvDesc{{Kind: \"num\", Edges: []*big.Int{{{}}}, Special: {}, Unsigned: {}, Min: {}, Max: {}}}",
+            edges.iter().map(|e| go_big_lit(*e)).collect::<Vec<_>>().join(", "),
             if *special { "true" } else { "false" },
             if *unsigned { "true" } else { "false" },
             go_big_lit(*min),
             go_big_lit(*max)
         ),
-        Desc::Bool => "LtvDesc{Kind: \"bool\"}".to_string(),
-        Desc::Str => "LtvDesc{Kind: \"str\"}".to_string(),
-        Desc::Unit => "LtvDesc{Kind: \"unit\"}".to_string(),
+        Desc::Bool => "&LtvDesc{Kind: \"bool\"}".to_string(),
+        Desc::Str => "&LtvDesc{Kind: \"str\"}".to_string(),
+        Desc::Unit => "&LtvDesc{Kind: \"unit\"}".to_string(),
+        Desc::Option(inner) => format!("&LtvDesc{{Kind: \"option\", Item: {}}}", go_desc_lit(inner)),
+        Desc::Result(ok, err) => format!(
+            "&LtvDesc{{Kind: \"result\", Ok: {}, Err: {}}}",
+            go_desc_lit(ok),
+            go_desc_lit(err)
+        ),
+        Desc::List(inner) => format!("&LtvDesc{{Kind: \"list\", Item: {}}}", go_desc_lit(inner)),
+        Desc::Struct { name, fields, .. } => {
+            let fields = fields
+                .iter()
+                .map(|(fname, fdesc)| format!("{{Name: {}, Desc: {}}}", double_quote(fname), go_desc_lit(fdesc)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("&LtvDesc{{Kind: \"struct\", Name: {}, Fields: []LtvFieldDesc{{{}}}}}", double_quote(name), fields)
+        }
+        Desc::Enum { name, variants, .. } => {
+            let variants = variants
+                .iter()
+                .map(|(vname, payload)| {
+                    let payload = payload.iter().map(go_desc_lit).collect::<Vec<_>>().join(", ");
+                    format!("{{Name: {}, Payload: []*LtvDesc{{{}}}}}", double_quote(vname), payload)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("&LtvDesc{{Kind: \"enum\", Name: {}, Variants: []LtvVariantDesc{{{}}}}}", double_quote(name), variants)
+        }
     }
 }
 
-fn to_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(ft)) => {
-            let cast = match ft {
-                IntType::U8 => "uint8",
-                IntType::U16 => "uint16",
-                IntType::U32 => "uint32",
-                IntType::U64 => "uint64",
-                IntType::I8 => "int8",
-                IntType::I16 => "int16",
-                IntType::I32 => "int32",
-                IntType::I64 => "int64",
-                _ => "int64",
+fn go_export_name(name: &str) -> String {
+    let mut out = String::new();
+    let mut upper = true;
+    for ch in name.chars() {
+        if ch == '_' {
+            upper = true;
+        } else if upper {
+            out.extend(ch.to_uppercase());
+            upper = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    if out.is_empty() {
+        out.push('X');
+    }
+    out
+}
+
+fn package_last(module_name: &str) -> &str {
+    module_name.rsplit('/').next().unwrap_or(module_name)
+}
+
+fn go_struct_name(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
+    if is_api {
+        go_export_name(name)
+    } else if is_export {
+        format!(
+            "Lt_{}{}",
+            go_export_name(package_last(module_name)),
+            go_export_name(name)
+        )
+    } else {
+        name.to_string()
+    }
+}
+
+fn go_ty(node: &DescNode, alias: &str) -> String {
+    match &node.desc {
+        Desc::Num { .. } => match &node.ty {
+            lt_hir::Ty::Fixed(ft) => match ft.name() {
+                "U8" => "uint8".to_string(),
+                "U16" => "uint16".to_string(),
+                "U32" => "uint32".to_string(),
+                "U64" => "uint64".to_string(),
+                "U128" => "lt.U128".to_string(),
+                "I8" => "int8".to_string(),
+                "I16" => "int16".to_string(),
+                "I32" => "int32".to_string(),
+                "I64" => "int64".to_string(),
+                "I128" => "lt.I128".to_string(),
+                _ => "int64".to_string(),
+            },
+            _ => "int64".to_string(),
+        },
+        Desc::Bool => "bool".to_string(),
+        Desc::Str => match &node.ty {
+            lt_hir::Ty::Text(lt_hir::TextType::Utf8) => "lt.Utf8".to_string(),
+            lt_hir::Ty::Text(lt_hir::TextType::Ascii) => "lt.Ascii".to_string(),
+            _ => "string".to_string(),
+        },
+        Desc::Unit => "struct{}".to_string(),
+        Desc::List(inner) => format!("[]{}", go_ty(inner, alias)),
+        Desc::Option(_) | Desc::Result(_, _) => "lt.Variant".to_string(),
+        Desc::Struct {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            ..
+        } => {
+            let target = go_struct_name(name, module_name, *is_api, *is_export);
+            if target.starts_with(|c: char| c.is_uppercase()) {
+                format!("{alias}.{target}")
+            } else {
+                target
+            }
+        }
+        Desc::Enum { .. } => "lt.Variant".to_string(),
+    }
+}
+
+fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
+    if let Some(i) = nodes.iter().position(|n| n == node) {
+        return i;
+    }
+    let id = nodes.len();
+    nodes.push(node.clone());
+    match &node.desc {
+        Desc::Option(inner) | Desc::List(inner) => {
+            collect_nodes(inner, nodes);
+        }
+        Desc::Result(ok, err) => {
+            collect_nodes(ok, nodes);
+            collect_nodes(err, nodes);
+        }
+        Desc::Struct { fields, .. } => {
+            for (_, f) in fields {
+                collect_nodes(f, nodes);
+            }
+        }
+        Desc::Enum { variants, .. } => {
+            for (_, ps) in variants {
+                for p in ps {
+                    collect_nodes(p, nodes);
+                }
+            }
+        }
+        _ => {}
+    }
+    id
+}
+
+fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
+    nodes
+        .iter()
+        .position(|n| n == child)
+        .expect("interned child")
+}
+
+fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+    let node = &nodes[id];
+    let v = "v";
+    match &node.desc {
+        Desc::Num { .. } => match &node.ty {
+            lt_hir::Ty::Fixed(ft) if ft.bits() <= 64 => {
+                let signed = ft.signed();
+                let target = go_ty(node, alias);
+                if signed {
+                    format!("return {}(ltvNum({}).Int64())", target, v)
+                } else {
+                    format!("return {}(ltvNum({}).Uint64())", target, v)
+                }
+            }
+            lt_hir::Ty::Fixed(ft) if ft.name() == "U128" => {
+                format!("return ltvBigToU128(ltvNum({}))", v)
+            }
+            lt_hir::Ty::Fixed(_) => format!("return ltvBigToI128(ltvNum({}))", v),
+            _ => format!("return ltvNum({}).Int64()", v),
+        },
+        Desc::Bool => format!("return ltvTruth({})", v),
+        Desc::Str => {
+            let ty = go_ty(node, alias);
+            if ty == "lt.Utf8" || ty == "lt.Ascii" {
+                format!("return {}(ltvStrVal({}))", ty, v)
+            } else {
+                format!("return ltvStrVal({})", v)
+            }
+        }
+        Desc::Unit => "return struct{}{}".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            let child_ty = go_ty(inner, alias);
+            format!(
+                "if {v}.K != ltvKList {{ panic(\"expected list\") }}\n\tout := make([]{child_ty}, 0, len({v}.Items))\n\tfor _, item := range {v}.Items {{\n\t\tout = append(out, {prefix}{cid}(item))\n\t}}\n\treturn out"
+            )
+        }
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            format!(
+                "if {v}.K != ltvKVariant {{ panic(\"expected option\") }}\n\tif {v}.Tag == \"Some\" {{\n\t\treturn lt.Some({prefix}{cid}({v}.Payload[0]))\n\t}}\n\treturn lt.None()"
+            )
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            format!(
+                "if {v}.K != ltvKVariant {{ panic(\"expected result\") }}\n\tif {v}.Tag == \"Ok\" {{\n\t\treturn lt.Ok({prefix}{oid}({v}.Payload[0]))\n\t}}\n\treturn lt.Err({prefix}{eid}({v}.Payload[0]))"
+            )
+        }
+        Desc::Struct {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            fields,
+        } => {
+            let target = go_struct_name(name, module_name, *is_api, *is_export);
+            let qual = if target.starts_with(|c: char| c.is_uppercase()) {
+                format!("{alias}.{target}")
+            } else {
+                target
             };
-            if ft.is_signed() {
-                format!("{}(ltvNum({}).Int64())", cast, expr)
-            } else {
-                format!("{}(ltvNum({}).Uint64())", cast, expr)
-            }
+            let parts: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, (fname, fdesc))| {
+                    let cid = child_id(nodes, fdesc);
+                    format!(
+                        "{}: {prefix}{cid}({v}.Fields[{i}].Val)",
+                        lt_emit_go::go::field_name(fname)
+                    )
+                })
+                .collect();
+            format!(
+                "if {v}.K != ltvKStruct {{ panic(\"expected struct\") }}\n\treturn {qual}{{ {} }}",
+                parts.join(", ")
+            )
         }
-        Some(ScalarKind::Int) => format!("ltvNum({}).Int64()", expr),
-        Some(ScalarKind::Bool) => format!("ltvTruth({})", expr),
-        Some(ScalarKind::Str) => {
-            if ty == "Utf8" {
-                format!("lt.Utf8(ltvStrVal({}))", expr)
-            } else if ty == "Ascii" {
-                format!("lt.Ascii(ltvStrVal({}))", expr)
+        Desc::Enum {
+            name,
+            module_name,
+            variants,
+            ..
+        } => {
+            let (type_name, package_name) = if name == "NumError" {
+                ("NumError".to_string(), "value".to_string())
             } else {
-                format!("ltvStrVal({})", expr)
+                (name.clone(), package_last(module_name).to_string())
+            };
+            let mut arms = String::new();
+            for (idx, (vname, payload)) in variants.iter().enumerate() {
+                let values = if payload.is_empty() {
+                    "nil".to_string()
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            format!("{prefix}{cid}({v}.Payload[{i}])")
+                        })
+                        .collect();
+                    format!("[]any{{{}}}", args.join(", "))
+                };
+                arms.push_str(&format!(
+                    "\tif {v}.Tag == {} {{\n\t\treturn lt.Variant{{Tag: {}, Order: {}, Type: {}, Package: {}, Values: {}}}\n\t}}\n",
+                    double_quote(vname),
+                    double_quote(vname),
+                    idx,
+                    double_quote(&type_name),
+                    double_quote(&package_name),
+                    values
+                ));
             }
+            format!(
+                "if {v}.K != ltvKVariant {{ panic(\"expected variant\") }}\n{arms}\tpanic(\"unknown variant \" + {v}.Tag)"
+            )
         }
-        _ => "struct{}{}".to_string(),
     }
 }
 
-fn from_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(ft)) if !ft.is_signed() => {
-            format!("ltvIntN(new(big.Int).SetUint64(uint64({})))", expr)
-        }
-        Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => {
-            format!("ltvInt64(int64({}))", expr)
-        }
-        Some(ScalarKind::Bool) => format!("ltvBool({})", expr),
-        Some(ScalarKind::Str) => {
-            if ty == "Utf8" || ty == "Ascii" {
-                format!("ltvStr(string({}))", expr)
-            } else {
-                format!("ltvStr({})", expr)
+fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+    let node = &nodes[id];
+    let x = "x";
+    match &node.desc {
+        Desc::Num { .. } => match &node.ty {
+            lt_hir::Ty::Fixed(ft) if ft.bits() <= 64 && ft.signed() => {
+                format!("return ltvInt64(int64({}))", x)
             }
+            lt_hir::Ty::Fixed(ft) if ft.bits() <= 64 => {
+                format!("return ltvIntN(new(big.Int).SetUint64(uint64({})))", x)
+            }
+            lt_hir::Ty::Fixed(ft) if ft.name() == "U128" => {
+                format!("return ltvIntN(ltvBigFromU128({}))", x)
+            }
+            lt_hir::Ty::Fixed(_) => format!("return ltvIntN(ltvBigFromI128({}))", x),
+            _ => format!("return ltvInt64(int64({}))", x),
+        },
+        Desc::Bool => format!("return ltvBool({})", x),
+        Desc::Str => match &node.ty {
+            lt_hir::Ty::Text(lt_hir::TextType::Utf8)
+            | lt_hir::Ty::Text(lt_hir::TextType::Ascii) => {
+                format!("return ltvStr(string({}))", x)
+            }
+            _ => format!("return ltvStr({})", x),
+        },
+        Desc::Unit => "return ltvUnit()".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            format!(
+                "out := make([]LVal, 0, len({x}))\n\tfor _, item := range {x} {{\n\t\tout = append(out, {prefix}{cid}(item))\n\t}}\n\treturn ltvList(out)"
+            )
         }
-        _ => "ltvUnit()".to_string(),
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            let cty = go_ty(inner, alias);
+            format!(
+                "if {x}.Tag == \"some\" {{\n\t\treturn ltvSome({prefix}{cid}({x}.Values[0].({cty})))\n\t}}\n\treturn ltvNone()"
+            )
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            let oty = go_ty(ok, alias);
+            let ety = go_ty(err, alias);
+            format!(
+                "if {x}.Tag == \"ok\" {{\n\t\treturn ltvOk({prefix}{oid}({x}.Values[0].({oty})))\n\t}}\n\treturn ltvErr({prefix}{eid}({x}.Values[0].({ety})))"
+            )
+        }
+        Desc::Struct { name, fields, .. } => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(fname, fdesc)| {
+                    let cid = child_id(nodes, fdesc);
+                    format!(
+                        "ltvPair({}, {prefix}{cid}({x}.{}))",
+                        double_quote(fname),
+                        lt_emit_go::go::field_name(fname)
+                    )
+                })
+                .collect();
+            format!(
+                "return ltvStruct({}, []LtvPair{{{}}})",
+                double_quote(name),
+                parts.join(", ")
+            )
+        }
+        Desc::Enum { name, variants, .. } => {
+            let mut arms = String::new();
+            for (vname, payload) in variants {
+                if payload.is_empty() {
+                    arms.push_str(&format!(
+                        "\tif {x}.Tag == {} {{\n\t\treturn ltvVariant({}, {}, nil)\n\t}}\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname)
+                    ));
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            let cty = go_ty(p, alias);
+                            format!("{prefix}{cid}({x}.Values[{i}].({cty}))")
+                        })
+                        .collect();
+                    arms.push_str(&format!(
+                        "\tif {x}.Tag == {} {{\n\t\treturn ltvVariant({}, {}, []LVal{{{}}})\n\t}}\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname),
+                        args.join(", ")
+                    ));
+                }
+            }
+            format!("{arms}\tpanic(\"unknown variant \" + {x}.Tag)")
+        }
     }
 }
 
@@ -450,6 +1048,24 @@ fn render_proc(
     }
     let mut ensure_bindings = bindings.clone();
     ensure_bindings.insert("out".to_string(), "outv".to_string());
+
+    let mut nodes: Vec<DescNode> = Vec::new();
+    for p in &proc.params {
+        collect_nodes(&p.node, &mut nodes);
+    }
+    collect_nodes(&proc.ret_node, &mut nodes);
+    for nid in 0..nodes.len() {
+        out.push_str(&format!(
+            "func ltvTo_{idx}_{nid}(v LVal) {} {{\n\t{}\n}}\n",
+            go_ty(&nodes[nid], alias),
+            go_to_body(&nodes, nid, alias, &format!("ltvTo_{idx}_"))
+        ));
+        out.push_str(&format!(
+            "func ltvFrom_{idx}_{nid}(x {}) LVal {{\n\t{}\n}}\n",
+            go_ty(&nodes[nid], alias),
+            go_from_body(&nodes, nid, alias, &format!("ltvFrom_{idx}_"))
+        ));
+    }
 
     out.push_str(&format!(
         "func ltvRun_{}(args []LVal) (bool, bool) {{\n",
@@ -479,18 +1095,17 @@ fn render_proc(
     }
     let mut arg_exprs = Vec::new();
     for (i, p) in proc.params.iter().enumerate() {
-        arg_exprs.push(to_target(&p.base_type, &format!("a{}", i)));
+        let nid = child_id(&nodes, &p.node);
+        arg_exprs.push(format!("ltvTo_{idx}_{nid}(a{})", i));
     }
     let call = format!("{}.{}({})", alias, proc.target_symbol, arg_exprs.join(", "));
-    let is_unit = proc.ret_type.as_deref() == Some("Unit");
+    let is_unit = matches!(proc.ret_node.desc, Desc::Unit);
     if is_unit {
         out.push_str(&format!("\t{}\n\toutv := ltvUnit()\n\t_ = outv\n", call));
     } else {
+        let rid = child_id(&nodes, &proc.ret_node);
         out.push_str(&format!("\tres := {}\n", call));
-        out.push_str(&format!(
-            "\toutv := {}\n\t_ = outv\n",
-            from_target(proc.ret_type.as_deref().unwrap_or("Unit"), "res")
-        ));
+        out.push_str(&format!("\toutv := ltvFrom_{idx}_{rid}(res)\n\t_ = outv\n"));
     }
     if proc.ensures.is_empty() {
         out.push_str("\treturn true, true\n}\n");
@@ -508,18 +1123,15 @@ fn render_proc(
         out.push_str(&format!("\treturn {}, true\n}}\n", expr));
     }
 
+    let descs_lit = proc
+        .params
+        .iter()
+        .map(|p| go_desc_lit(&p.node))
+        .collect::<Vec<_>>()
+        .join(", ");
     out.push_str(&format!("func ltvShrink_{}(args []LVal) []LVal {{\n", idx));
     out.push_str("\tbest := append([]LVal{}, args...)\n");
-    out.push_str("\tdescs := []LtvDesc{");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("}\n");
+    out.push_str(&format!("\tdescs := []*LtvDesc{{{}}}\n", descs_lit));
     out.push_str("\tfor iter := 0; iter < 50; iter++ {\n");
     out.push_str("\t\timproved := false\n");
     out.push_str("\t\tfor i := 0; i < len(args); i++ {\n");
@@ -536,16 +1148,7 @@ fn render_proc(
 
     out.push_str(&format!("func ltvObligation_{}() {{\n", idx));
     out.push_str(&format!("\trng := ltvNewRng({})\n", proc.seed));
-    out.push_str("\tdescs := []LtvDesc{");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("}\n");
+    out.push_str(&format!("\tdescs := []*LtvDesc{{{}}}\n", descs_lit));
     out.push_str("\taccepted := int64(0)\n\tattemptsDone := int64(0)\n\tfailed := false\n\tvar shrunk []LVal\n\tvar first []LVal\n");
     out.push_str(&format!(
         "\tfor attempt := int64(0); attempt < {}; attempt++ {{\n",
@@ -577,23 +1180,37 @@ fn render_proc(
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("ltvPair({}, shrunk[{}])", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "ltvNamed({}, shrunk[{}], {})",
+                double_quote(&p.name),
+                i,
+                go_desc_lit(&p.node)
+            )
+        })
         .collect();
     let first_pairs: Vec<String> = proc
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("ltvPair({}, first[{}])", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "ltvNamed({}, first[{}], {})",
+                double_quote(&p.name),
+                i,
+                go_desc_lit(&p.node)
+            )
+        })
         .collect();
     out.push_str("\tshrunkJson := \"\"\n\tif shrunk != nil {\n");
     out.push_str(&format!(
-        "\t\tshrunkJson = ltvJsonObj([]LtvPair{{{}}})\n\t}}\n",
+        "\t\tshrunkJson = ltvJsonObjN([]LtvNamedDesc{{{}}})\n\t}}\n",
         param_pairs.join(", ")
     ));
     if proc.api {
         out.push_str("\twitnessJson := \"\"\n\thasWitness := false\n\tif first != nil {\n");
         out.push_str(&format!(
-            "\t\twitnessJson = ltvJsonObj([]LtvPair{{{}}})\n\t\thasWitness = true\n\t}}\n",
+            "\t\twitnessJson = ltvJsonObjN([]LtvNamedDesc{{{}}})\n\t\thasWitness = true\n\t}}\n",
             first_pairs.join(", ")
         ));
     } else {
@@ -675,19 +1292,17 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("func ltvDumpCandidates(n int) bool {\n");
     if let Some(first) = spec.procs.first() {
         body.push_str(&format!("\trng := ltvNewRng({})\n", first.seed));
-        body.push_str("\tdescs := []LtvDesc{");
+        let descs = first
+            .params
+            .iter()
+            .map(|p| go_desc_lit(&p.node))
+            .collect::<Vec<_>>()
+            .join(", ");
+        body.push_str(&format!("\tdescs := []*LtvDesc{{{}}}\n", descs));
+        body.push_str("\tfor k := 0; k < n; k++ {\n");
+        body.push_str("\t\targs := make([]LVal, 0, len(descs))\n\t\tfor _, d := range descs {\n\t\t\targs = append(args, ltvGen(rng, d))\n\t\t}\n");
         body.push_str(
-            &first
-                .params
-                .iter()
-                .map(|p| desc_lit(&p.desc))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        body.push_str("}\n\tfor k := 0; k < n; k++ {\n");
-        body.push_str("\t\targs := []LVal{}\n\t\tfor _, d := range descs {\n\t\t\targs = append(args, ltvGen(rng, d))\n\t\t}\n");
-        body.push_str(
-            "\t\tfmt.Println(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args))\n\t}\n\treturn true\n",
+            "\t\tfmt.Println(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args, descs))\n\t}\n\treturn true\n",
         );
     } else {
         body.push_str("\treturn false\n");
@@ -703,7 +1318,6 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         "func {}_test(t *testing.T) {{\n\tif ltvRunAll() != 0 {{\n\t\tt.Fatalf(\"failed obligations for target go\")\n\t}}\n}}\n",
         test_name
     ));
-    // Ensure the function name starts with Test and has a valid suffix.
     let body = body.replace(
         &format!("func {}_test(", test_name),
         &format!("func {}(", test_name),
