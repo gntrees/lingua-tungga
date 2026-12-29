@@ -472,9 +472,13 @@ fn emit_div_safety(
     let mut parts: Vec<F> = Vec::new();
     parts.push(mk_cmp("!=", b, &lin_num_i128(0))?);
     if ty.is_signed() {
-        let is_min = mk_cmp("==", a, &lin_num_i128(ty.min_i128()))?;
-        let is_neg1 = mk_cmp("==", b, &lin_num_i128(-1))?;
-        parts.push(f_not(f_and(vec![is_min, is_neg1])));
+        if ty.symbolic_bounds().is_some() {
+            let is_min = mk_cmp("==", a, &lin_num_i128(ty.min_i128()))?;
+            let is_neg1 = mk_cmp("==", b, &lin_num_i128(-1))?;
+            parts.push(f_not(f_and(vec![is_min, is_neg1])));
+        } else {
+            emit_unknown_vc(ctx, mode, line, "i128_range");
+        }
     }
     if let Some(r) = result {
         match range_condition(ty, r) {
@@ -919,7 +923,16 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
         }
         Stmt::Assign { name, e } => {
             let mut mode = EvalMode::with_checked(checked, o.conds.clone());
-            let v = eval_sym(e, &o.env, ctx, &mut mode)?;
+            let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
+            if checked {
+                if let Some(SV::Num { ty: Some(ft), .. }) = o.env.get(name) {
+                    if let SV::Num { lin, .. } = &v {
+                        let ft = *ft;
+                        emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
+                        v = sv_num_typed(lin.clone(), Some(ft));
+                    }
+                }
+            }
             let mut o = o;
             o.conds = mode.conds;
             o.env.insert(name.clone(), v.clone());
