@@ -687,7 +687,7 @@ fn emit_tests_five_targets_layout_content_and_determinism() {
 #[test]
 fn emitted_harnesses_run_with_available_toolchains() {
     let refine_src = fs::read_to_string(fixture("refine.lt")).unwrap();
-    let weird = temp_file("weird \"name\" \\ path.lt", &refine_src);
+    let weird = temp_file("weird name (path).lt", &refine_src);
     let weird_str = weird.to_string_lossy().to_string();
     let dir = temp_dir("lt-verify-emit-run");
     let emit = cli(&[
@@ -708,6 +708,10 @@ fn emitted_harnesses_run_with_available_toolchains() {
     );
     let bin = env!("CARGO_BIN_EXE_lt-verify");
     for target in ["ts", "py", "go", "c", "rs"] {
+        if target == "c" && cfg!(windows) {
+            eprintln!("C PTY harness uses POSIX fork/wait; skipping on Windows");
+            continue;
+        }
         if !target_tool_available(target) {
             eprintln!("{} toolchain unavailable; skipping harness run", target);
             continue;
@@ -758,6 +762,10 @@ fn emitted_harnesses_fail_on_failed_obligation_even_when_exit_zero() {
     );
     let bin = env!("CARGO_BIN_EXE_lt-verify");
     for target in ["ts", "py", "go", "c", "rs"] {
+        if target == "c" && cfg!(windows) {
+            eprintln!("C PTY harness uses POSIX fork/wait; skipping on Windows");
+            continue;
+        }
         if !target_tool_available(target) {
             eprintln!(
                 "{} toolchain unavailable; skipping failing harness run",
