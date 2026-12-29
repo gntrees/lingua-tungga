@@ -14,6 +14,7 @@
 
 pub mod ast;
 pub mod cli;
+pub mod emit;
 pub mod external;
 pub mod hash;
 pub mod int;

@@ -129,6 +129,122 @@ fn has_node() -> bool {
         .unwrap_or(false)
 }
 
+fn has_tool(name: &str, version_arg: &str) -> bool {
+    Command::new(name)
+        .arg(version_arg)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn temp_dir(prefix: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!("{}-{}-{}", prefix, std::process::id(), n));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn only_file(dir: &std::path::Path) -> PathBuf {
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.is_file())
+        .collect();
+    files.sort();
+    assert_eq!(files.len(), 1, "expected one file in {}", dir.display());
+    files.remove(0)
+}
+
+fn run_harness(
+    target: &str,
+    generated: &std::path::Path,
+    workdir: &std::path::Path,
+    bin: &str,
+) -> Option<std::process::Output> {
+    let output = match target {
+        "ts" => Command::new("node")
+            .arg("--test")
+            .arg(generated)
+            .env_remove("NODE_TEST_CONTEXT")
+            .env("LT_VERIFY_BIN", bin)
+            .current_dir(workdir)
+            .output(),
+        "py" => Command::new("python3")
+            .arg(generated)
+            .env("LT_VERIFY_BIN", bin)
+            .current_dir(workdir)
+            .output(),
+        "go" => Command::new("go")
+            .arg("test")
+            .arg(generated.file_name().unwrap())
+            .env("LT_VERIFY_BIN", bin)
+            .current_dir(generated.parent().unwrap())
+            .output(),
+        "c" => {
+            let exe = workdir.join("verify_c_harness");
+            let compile = Command::new("cc")
+                .args(["-std=c99", "-Wall", "-Wextra", "-o"])
+                .arg(&exe)
+                .arg(generated)
+                .output()
+                .unwrap();
+            if !compile.status.success() {
+                panic!(
+                    "cc compile failed: {}{}",
+                    String::from_utf8_lossy(&compile.stdout),
+                    String::from_utf8_lossy(&compile.stderr)
+                );
+            }
+            Command::new(&exe)
+                .env("LT_VERIFY_BIN", bin)
+                .current_dir(workdir)
+                .output()
+        }
+        "rs" => {
+            let exe = workdir.join("verify_rs_harness");
+            let compile = Command::new("rustc")
+                .arg("--test")
+                .arg(generated)
+                .arg("-o")
+                .arg(&exe)
+                .output()
+                .unwrap();
+            if !compile.status.success() {
+                panic!(
+                    "rustc compile failed: {}{}",
+                    String::from_utf8_lossy(&compile.stdout),
+                    String::from_utf8_lossy(&compile.stderr)
+                );
+            }
+            Command::new(&exe)
+                .env("LT_VERIFY_BIN", bin)
+                .current_dir(workdir)
+                .output()
+        }
+        _ => panic!("unknown target {}", target),
+    };
+    match output {
+        Ok(out) => Some(out),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!("{} unavailable; skipping {}", target, target);
+            None
+        }
+        Err(e) => panic!("failed to run {} harness: {}", target, e),
+    }
+}
+
+fn target_tool_available(target: &str) -> bool {
+    match target {
+        "ts" => has_node(),
+        "py" => has_tool("python3", "--version"),
+        "go" => has_tool("go", "version"),
+        "c" => has_tool("cc", "--version"),
+        "rs" => has_tool("rustc", "--version"),
+        _ => false,
+    }
+}
+
 #[test]
 fn tier1_witnessed_pass_shrinking_failure_no_accepted_failure() {
     let contracts = fixture("contracts.lt");
@@ -423,7 +539,7 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
     let dir_str = dir.to_string_lossy().to_string();
     let emit = cli(&["--emit-tests", "-t", "ts", "--out", &dir_str, &refine]);
     assert_eq!(emit.status.code(), Some(0));
-    let generated = dir.join("verify_refine_lt.test.ts");
+    let generated = dir.join("ts").join("verify_refine_lt.test.ts");
     assert!(generated.exists());
     let content = fs::read_to_string(&generated).unwrap();
     assert!(content.contains("spawnSync"));
@@ -448,7 +564,7 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
     let dir2_str = dir2.to_string_lossy().to_string();
     let emit2 = cli(&["--emit-tests", "-t", "ts", "--out", &dir2_str, &contracts]);
     assert_eq!(emit2.status.code(), Some(0));
-    let generated2 = dir2.join("verify_contracts_lt.test.ts");
+    let generated2 = dir2.join("ts").join("verify_contracts_lt.test.ts");
     assert!(generated2.exists());
     if has_node() {
         let run2 = Command::new("node")
@@ -460,6 +576,201 @@ fn cli_strict_allow_unproven_emit_tests_and_exit_codes() {
         assert!(
             !run2.status.success(),
             "generated contracts test should fail on broken_clamp"
+        );
+    }
+}
+
+#[test]
+fn emit_tests_five_targets_layout_content_and_determinism() {
+    let refine = fixture("refine.lt");
+    let dir = temp_dir("lt-verify-emit-all");
+    let dir_str = dir.to_string_lossy().to_string();
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "ts",
+        "-t",
+        "py",
+        "-t",
+        "go",
+        "-t",
+        "c",
+        "-t",
+        "rs",
+        "--seeds",
+        "25",
+        "--out",
+        &dir_str,
+        &refine,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+
+    let expected = [
+        (
+            "ts",
+            "verify_refine_lt.test.ts",
+            "import { test } from \"node:test\";",
+        ),
+        ("py", "test_verify_refine_lt.py", "import unittest"),
+        ("go", "verify_refine_lt_test.go", "func TestVerify_"),
+        ("c", "verify_test.c", "int main(void)"),
+        ("rs", "verify_test.rs", "#[test]"),
+    ];
+    for (target, filename, marker) in expected {
+        let path = dir.join(target).join(filename);
+        assert!(path.is_file(), "missing {}", path.display());
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains(&format!("target: {}", target)));
+        assert!(content.contains("deterministic-seed"));
+        assert!(content.contains("--json"));
+        assert!(content.contains("--level"));
+        assert!(content.contains("contracts"));
+        assert!(content.contains("--seeds"));
+        assert!(content.contains("25"));
+        assert!(content.contains("LT_VERIFY_BIN"));
+        assert!(content.contains("failed"));
+        assert!(content.contains(marker), "{} missing {}", filename, marker);
+    }
+
+    // `-t all` selects the same five targets under the canonical directories.
+    let dir_all = temp_dir("lt-verify-emit-all-flag");
+    let dir_all_str = dir_all.to_string_lossy().to_string();
+    let emit_all = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "25",
+        "--out",
+        &dir_all_str,
+        &refine,
+    ]);
+    assert_eq!(
+        emit_all.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit_all.stderr)
+    );
+    for (target, filename, _) in expected {
+        let path = dir_all.join(target).join(filename);
+        assert!(path.is_file(), "missing {}", path.display());
+        let content = fs::read_to_string(&path).unwrap();
+        let original = fs::read_to_string(dir.join(target).join(filename)).unwrap();
+        assert_eq!(content, original, "non-deterministic {} emission", target);
+    }
+
+    // Unknown targets and non-ts runtime verification are rejected clearly.
+    let bad_dir = temp_dir("lt-verify-emit-bad");
+    let bad = cli(&[
+        "--emit-tests",
+        "-t",
+        "wasm",
+        "--out",
+        &bad_dir.to_string_lossy(),
+        &refine,
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("unknown target"));
+
+    let runtime_bad = cli(&["-t", "py", "--level", "contracts", &refine]);
+    assert_eq!(runtime_bad.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&runtime_bad.stderr);
+    assert!(stderr.contains("runtime Tier 1"));
+    assert!(stderr.contains("--emit-tests"));
+}
+
+#[test]
+fn emitted_harnesses_run_with_available_toolchains() {
+    let refine_src = fs::read_to_string(fixture("refine.lt")).unwrap();
+    let weird = temp_file("weird \"name\" \\ path.lt", &refine_src);
+    let weird_str = weird.to_string_lossy().to_string();
+    let dir = temp_dir("lt-verify-emit-run");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "100",
+        "--out",
+        &dir.to_string_lossy(),
+        &weird_str,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let bin = env!("CARGO_BIN_EXE_lt-verify");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping harness run", target);
+            continue;
+        }
+        let generated = only_file(&dir.join(target));
+        let out = run_harness(target, &generated, &dir, bin).unwrap();
+        assert!(
+            out.status.success(),
+            "{} harness failed on weird source path: {}{}",
+            target,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}
+
+#[test]
+fn emitted_harnesses_fail_on_failed_obligation_even_when_exit_zero() {
+    let src =
+        "private_fail :: package {\n  broken :: (x: I64) -> I64\n    ensures out > x\n  { x }\n}\n";
+    let file = temp_file("private_fail.lt", src);
+    let file_str = file.to_string_lossy().to_string();
+    let check = cli(&["--json", "--level", "contracts", "--seeds", "20", &file_str]);
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "private failed obligation should be a warning exit 0"
+    );
+    let receipt = String::from_utf8_lossy(&check.stdout);
+    assert!(receipt.contains("\"status\": \"failed\""));
+
+    let dir = temp_dir("lt-verify-emit-fail");
+    let emit = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &dir.to_string_lossy(),
+        &file_str,
+    ]);
+    assert_eq!(
+        emit.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&emit.stderr)
+    );
+    let bin = env!("CARGO_BIN_EXE_lt-verify");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping failing harness run",
+                target
+            );
+            continue;
+        }
+        let generated = only_file(&dir.join(target));
+        let out = run_harness(target, &generated, &dir, bin).unwrap();
+        assert!(
+            !out.status.success(),
+            "{} harness should fail on failed obligations",
+            target
         );
     }
 }
