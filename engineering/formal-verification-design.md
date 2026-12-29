@@ -925,10 +925,11 @@ Implemented:
       does not satisfy native Tier 1 and does not check this box.
 
 Open before D12 pilot:
-- [ ] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`
+- [x] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`
       (`lt-verify` depends on them; `lt-hir` never depends on `lt-verify`;
       `lt-cli` is the only entry point); subset parser deleted; existing tests
-      migrated.
+      migrated (#230 follow-up). Note: A7 constructs not yet lowered (`match`,
+      `?`, package bindings) still map to `unknown: unsupported-construct`.
 - [ ] Minimum language scope A7 supported; unsupported constructs map to
       `unknown: unsupported-construct` (not parse error).
 - [ ] Single Rust interpreter over compiler IR with full D2 semantics (A8).

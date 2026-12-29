@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Verification unified front-end.** `crates/lt-verify` now parses and
+  type-checks real `.lt` files through `lt-syntax`/`lt-hir`; its old subset
+  lexer/parser was deleted. The adapter lowers declarations, contracts,
+  models, refines, fixed-width ints, Option/Result/List/Map, lambdas,
+  control flow and imports into the existing verifier engine; constructs not
+  yet lowered surface as `unknown: unsupported-construct` rather than parse
+  failures. Existing tests migrated + new frontend tests added.
+
 - **Verification completion: five-target Tier 1 harness emission and all-target
   runtime checks.** `lt verify --emit-tests` now accepts repeatable `-t
   ts|py|go|c|rs` / `-t all` and writes per-target harnesses under
