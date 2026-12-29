@@ -429,3 +429,32 @@ coerce_demo :: package {
         "{obs:#?}"
     );
 }
+
+#[test]
+fn fixed_width_assign_and_return_coercions_are_distinct_obligations() {
+    let src = r#"
+coerce_demo2 :: package {
+  assign_case :: (x: I64) -> U8
+    ensures out == 0
+  {
+    v: U8 := 0
+    v = x
+    v
+  }
+  return_case :: (x: I64) -> U8
+    ensures out == 0
+  { return x }
+  mixed_return :: (x: I64) -> U8
+  {
+    if x > 0 { return x }
+    x
+  }
+}
+"#;
+    let obs = check_smt(src);
+    assert!(
+        obs.iter()
+            .any(|o| o.kind == "overflow" && o.status == Status::Failed),
+        "{obs:#?}"
+    );
+}
