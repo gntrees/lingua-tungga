@@ -949,10 +949,14 @@ Open before D12 pilot:
       calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
       golden cross-target candidate-sequence conformance; `runner-error` /
       `runner-unavailable` handling (A2).
-- [ ] Tier 4 full activation: symbolic `check_<type>` narrowing + construction
-      obligations on let/assign/return/arg/return/field/constructor paths (A5).
-- [ ] Diagnostic reason codes wired consistently in receipt/CLI/human output
-      (A9).
+- [x] Tier 4 full activation: symbolic `check_<type>` narrowing (match/if
+      is_some/is_none/==None) + construction obligations on
+      let/assign/return/arg/return/field/constructor/enum payload paths (A5);
+      complex match shapes degrade to `unknown`.
+- [x] Diagnostic reason codes wired consistently in receipt/CLI/human output
+      (A9): unsupported-predicate/unsupported-generic/refined_param_rejected
+      error-level for api/export; unsupported-construct/runner-error/
+      runner-unavailable unknown; no duplicate `unknown:` prefixes.
 - [ ] Large-report/test matrix for all five targets; workspace clippy/fmt.
 - [ ] Tune default Tier 1 sample / Tier 2 model limits and D12 gate threshold
       numbers after the first run/spike, recorded in the PR (D7, D9, D12,

@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Verification Tier 4 narrowing/construction obligations and reason
+  contract.** `lt-verify` symbolically narrows `check_<type>` calls
+  (match/if is_some/is_none/==None) with refined predicate assumptions and
+  emits `#constructs[line]` obligations for let/assign/return/args/returns/
+  fields/constructors; structured reason codes (unsupported-predicate,
+  unsupported-generic, refined_param_rejected, unsupported-construct,
+  runner-error, runner-unavailable) render consistently with scoped
+  error/unknown statuses and strict/allow exit behavior.
+
 - **Verification A7 constructs, ghost-only spec hash, and visible predicate
   errors.** `lt-verify` now lowers/executes `match`, `?`, package bindings,
   `for`/`break`/`continue`, indexing and destructuring, degrades unmodeled
