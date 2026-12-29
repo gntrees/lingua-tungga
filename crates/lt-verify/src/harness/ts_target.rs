@@ -75,6 +75,10 @@ const ltvVariant = (name: string, tag: string, payload: LVal[]): LVal => ({ k: "
 const ltvClosure = (fn: (args: LVal[], env: LVal[]) => LVal, env: LVal[]): LVal => ({ k: "closure", fn, env });
 const ltvArg = (args: LVal[], index: number): LVal => args[index];
 const ltvEnv = (env: LVal[], index: number): LVal => env[index];
+const ltvEnumShort = (name: string): string => {
+  const i = name.lastIndexOf("::");
+  return i >= 0 ? name.slice(i + 2) : name;
+};
 const ltvCall = (f: LVal, args: LVal[]): LVal => {
   if (f.k !== "closure") throw new Error("expected closure");
   return f.fn(args, f.env);
@@ -516,9 +520,13 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
     if (name === "trim" && args.length === 0) return ltvStr(base.s.trim());
     if (name === "trim_indent" && args.length === 0) {
       const lines = base.s.split("\n");
-      const indents = lines.filter((l) => l.trim().length > 0).map((l) => (l.match(/^ */) ?? [""])[0].length);
+      if (lines.length > 0 && lines[0] === "") lines.shift();
+      while (lines.length > 0 && lines[lines.length - 1].trim().length === 0) lines.pop();
+      const indents = lines
+        .filter((l) => l.trim().length > 0)
+        .map((l) => Array.from(l).length - Array.from(l.trimStart()).length);
       const cut = indents.length === 0 ? 0 : Math.min(...indents);
-      return ltvStr(lines.map((l) => l.slice(cut)).join("\n").trim());
+      return ltvStr(lines.map((l) => Array.from(l).slice(cut).join("")).join("\n"));
     }
     if (name === "lower" && args.length === 0) return ltvStr(base.s.toLowerCase());
     if (name === "upper" && args.length === 0) return ltvStr(base.s.toUpperCase());
@@ -662,7 +670,7 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
     const fields: [string, LVal][] = d.fields.map(([name, fd]) => [name, ltvGen(rng, fd)]);
     return ltvStruct(d.name, fields);
   }
-  if (d.name === "NumError" && d.variants.length === 4) {
+  if (ltvEnumShort(d.name) === "NumError" && d.variants.length === 4) {
     const tag = rng.next() < 0.5 ? "Overflow" : "DivisionByZero";
     return ltvVariant(d.name, tag, []);
   }
@@ -866,7 +874,7 @@ const ltvJsonVal = (v: LVal, d: LtvDesc): string => {
     return "{" + pairs.map(([name, val]) => JSON.stringify(name) + ":" + val).join(",") + "}";
   }
   if (v.k !== "variant") throw new Error("expected variant LVal");
-  if (v.payload.length === 0) return JSON.stringify(d.name + "." + v.tag);
+  if (v.payload.length === 0) return JSON.stringify(ltvEnumShort(d.name) + "." + v.tag);
   let pdescs: LtvDesc[] | null = null;
   for (const [tag, descs] of d.variants) if (tag === v.tag) pdescs = descs;
   if (pdescs === null) throw new Error("unknown variant " + v.tag);
@@ -958,7 +966,11 @@ fn desc_lit(n: &DescNode) -> String {
                 fields
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -969,7 +981,7 @@ fn desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!(
                 "{{ kind: \"enum\", name: {}, variants: [{}] }}",
-                double_quote(name),
+                double_quote(qualified_name),
                 variants
             )
         }
@@ -1216,14 +1228,18 @@ fn ts_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (vname, payload) in variants {
                 if payload.is_empty() {
                     arms.push_str(&format!(
                         "  if ({x}.tag === {}) return ltvVariant({}, {}, []);\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1238,7 +1254,7 @@ fn ts_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     arms.push_str(&format!(
                         "  if ({x}.tag === {}) return ltvVariant({}, {}, [{}]);\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));

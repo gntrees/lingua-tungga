@@ -95,6 +95,9 @@ def ltvArg(args, index):
 def ltvEnv(env, index):
     return env[index]
 
+def ltvEnumShort(name):
+    return name.rsplit("::", 1)[-1]
+
 def ltvCall(f, args):
     if f[0] != "closure":
         raise ValueError("expected closure")
@@ -570,9 +573,13 @@ def ltvMethod(base, name, arg_list):
             return ltvStr(text.strip())
         if name == "trim_indent" and len(args) == 0:
             lines = text.split("\n")
-            indents = [len(line) - len(line.lstrip(" ")) for line in lines if line.strip()]
+            if lines and lines[0] == "":
+                lines.pop(0)
+            while lines and lines[-1].strip() == "":
+                lines.pop()
+            indents = [len(line) - len(line.lstrip()) for line in lines if line.strip() != ""]
             cut = min(indents) if indents else 0
-            return ltvStr("\n".join(line[cut:] for line in lines).strip())
+            return ltvStr("\n".join(line[cut:] for line in lines))
         if name == "lower" and len(args) == 0:
             return ltvStr(text.lower())
         if name == "upper" and len(args) == 0:
@@ -711,7 +718,7 @@ def ltvGen(rng, d):
         return ltvSetOf([ltvGen(rng, d[1]) for _ in range(n)])
     if kind == "struct":
         return ltvStruct(d[1], [(fname, ltvGen(rng, fd)) for fname, fd in d[2]])
-    if d[1] == "NumError" and len(d[2]) == 4:
+    if ltvEnumShort(d[1]) == "NumError" and len(d[2]) == 4:
         tag = "Overflow" if rng.next() < 0.5 else "DivisionByZero"
         return ltvVariant(d[1], tag, [])
     idx = ltvPickIndex(rng, len(d[2]))
@@ -895,7 +902,7 @@ def ltvJsonVal(v, d):
         pairs.sort(key=lambda item: item[0])
         return "{" + ",".join(json.dumps(fname) + ":" + val for fname, val in pairs) + "}"
     if len(v[3]) == 0:
-        return json.dumps(d[1] + "." + v[2])
+        return json.dumps(ltvEnumShort(d[1]) + "." + v[2])
     pdescs = None
     for tag, descs in d[2]:
         if tag == v[2]:
@@ -969,7 +976,11 @@ fn py_desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!("(\"struct\", {}, [{}])", double_quote(name), fields)
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -982,7 +993,11 @@ fn py_desc_lit(n: &DescNode) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("(\"enum\", {}, [{}])", double_quote(name), variants)
+            format!(
+                "(\"enum\", {}, [{}])",
+                double_quote(qualified_name),
+                variants
+            )
         }
 
         Desc::Stop => "(\"stop\",)".to_string(),
@@ -1199,7 +1214,11 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (idx, (vname, payload)) in variants.iter().enumerate() {
                 let lead = if idx == 0 { "" } else { "    " };
@@ -1207,7 +1226,7 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     arms.push_str(&format!(
                         "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [])\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1222,7 +1241,7 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     arms.push_str(&format!(
                         "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [{}])\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));

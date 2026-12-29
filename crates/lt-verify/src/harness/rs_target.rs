@@ -220,6 +220,7 @@ fn ltvCall(closure: &LVal, args: &[LVal]) -> LVal {
 }
 fn ltvArg(args: &[LVal], index: usize) -> LVal { args[index].clone() }
 fn ltvEnv(env: &[LVal], index: usize) -> LVal { env[index].clone() }
+fn ltvEnumShort(name: &str) -> &str { name.rsplit("::").next().unwrap_or(name) }
 fn ltvSome(v: LVal) -> LVal { ltvVariant("Option", "Some", vec![v]) }
 fn ltvNone() -> LVal { ltvVariant("Option", "None", Vec::new()) }
 fn ltvOk(v: LVal) -> LVal { ltvVariant("Result", "Ok", vec![v]) }
@@ -766,14 +767,20 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
                 match name {
                     "trim" => return ltvStr(text.trim().to_string()),
                     "trim_indent" => {
-                        let lines: Vec<&str> = text.split('\n').collect();
+                        let mut lines: Vec<&str> = text.split('\n').collect();
+                        if lines.first().is_some_and(|line| line.is_empty()) {
+                            lines.remove(0);
+                        }
+                        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+                            lines.pop();
+                        }
                         let cut = lines.iter().filter(|line| !line.trim().is_empty())
-                            .map(|line| line.chars().take_while(|c| *c == ' ').count())
+                            .map(|line| line.chars().count().saturating_sub(line.trim_start().chars().count()))
                             .min().unwrap_or(0);
-                        let joined = lines.into_iter()
-                            .map(|line| line.chars().skip(cut).collect::<String>())
-                            .collect::<Vec<_>>().join("\n");
-                        return ltvStr(joined.trim().to_string());
+                        let out: Vec<String> = lines.into_iter()
+                            .map(|line| line.chars().skip(cut).collect())
+                            .collect();
+                        return ltvStr(out.join("\n"));
                     }
                     "lower" => return ltvStr(text.to_lowercase()),
                     "upper" => return ltvStr(text.to_uppercase()),
@@ -975,7 +982,7 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             LVal::Struct { name: name.clone(), fields: out }
         }
         LtvDesc::Enum { name, variants } => {
-            if name == "NumError" && variants.len() == 4 {
+            if ltvEnumShort(name) == "NumError" && variants.len() == 4 {
                 let tag = if rng.next() < 0.5 { "Overflow" } else { "DivisionByZero" };
                 return ltvVariant(name, tag, Vec::new());
             }
@@ -1238,7 +1245,7 @@ fn ltvJsonVal(v: &LVal, d: &LtvDesc) -> String {
         LtvDesc::Enum { name, variants } => {
             if let LVal::Variant { tag, payload, .. } = v {
                 if payload.is_empty() {
-                    ltvJsonQuote(&format!("{}.{}", name, tag))
+                    ltvJsonQuote(&format!("{}.{}", ltvEnumShort(name), tag))
                 } else {
                     let pdescs = variants.iter().find(|(t, _)| t == tag).map(|(_, p)| p).expect("variant");
                     let mut parts = Vec::new();
@@ -1346,7 +1353,11 @@ fn rs_desc_lit(n: &DescNode) -> String {
                 fields
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -1361,7 +1372,7 @@ fn rs_desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!(
                 "LtvDesc::Enum {{ name: {}.to_string(), variants: vec![{}] }}",
-                double_quote(name),
+                double_quote(qualified_name),
                 variants
             )
         }
@@ -1677,7 +1688,12 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            name,
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (vname, payload) in variants {
                 let enum_path = if name == "NumError" || name == "Rounding" {
@@ -1689,7 +1705,7 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                     arms.push_str(&format!(
                         "{}::{vname} => ltvVariant({}, {}, Vec::new()),\n",
                         enum_path,
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1707,7 +1723,7 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                         "{}::{vname}({}) => ltvVariant({}, {}, vec![{}]),\n",
                         enum_path,
                         binders.join(", "),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));

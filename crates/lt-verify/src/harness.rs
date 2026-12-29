@@ -56,6 +56,10 @@ pub enum Desc {
     },
     Enum {
         name: String,
+        /// Runtime/value identity qualified by the declaring module
+        /// (`<module-key>::<Enum>`), so same-named enums from different
+        /// modules do not share ordering or equality metadata.
+        qualified_name: String,
         module_name: String,
         module_id: usize,
         is_api: bool,
@@ -247,6 +251,21 @@ fn module_by_id(ir: &IrProgram, id: usize) -> Option<&lt_ir::IrModule> {
         .or_else(|| ir.modules.get(id))
 }
 
+/// Mirror the frontend package key for an IR module: package names are unique
+/// per dependency, but duplicate module names get a `#<index>` suffix.
+fn ir_module_key(ir: &IrProgram, module: &lt_ir::IrModule) -> String {
+    if ir.modules.iter().filter(|m| m.name == module.name).count() > 1 {
+        let index = ir
+            .modules
+            .iter()
+            .position(|m| m.id == module.id)
+            .unwrap_or(module.id);
+        format!("{}#{}", module.name, index)
+    } else {
+        module.name.clone()
+    }
+}
+
 fn type_module_id(ty: &lt_hir::Ty, fallback: &lt_ir::IrModule) -> usize {
     match ty {
         lt_hir::Ty::Named(name, _) => name.module,
@@ -423,6 +442,7 @@ fn desc_from_ty(
                 };
                 Desc::Enum {
                     name: name.name.clone(),
+                    qualified_name: format!("value::{}", name.name),
                     module_name,
                     module_id: module.id,
                     is_api: false,
@@ -528,6 +548,7 @@ fn desc_from_ty(
                     }
                     Desc::Enum {
                         name: en.name.clone(),
+                        qualified_name: format!("{}::{}", ir_module_key(ir, decl_module), en.name),
                         module_name: decl_module.name.clone(),
                         module_id: decl_module.id,
                         is_api: en.is_api,
@@ -569,12 +590,17 @@ fn collection_method_arity(method: &str) -> Option<&'static [usize]> {
     }
 }
 
-fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
+fn coll_method_args_supported(
+    e: &Expr,
+    names: &BTreeSet<String>,
+    pkg: &Package,
+    call_depth: usize,
+) -> bool {
     match &e.kind {
         ExprKind::Call { callee, args } => {
             let method = match &callee.kind {
                 ExprKind::Field { base, name } => {
-                    if !expr_supported(base, names, pkg) {
+                    if !expr_supported_depth(base, names, pkg, call_depth) {
                         return false;
                     }
                     name.as_str()
@@ -589,7 +615,7 @@ fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package)
                         kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                         line: callee.line,
                     };
-                    if !expr_supported(&base, names, pkg) {
+                    if !expr_supported_depth(&base, names, pkg, call_depth) {
                         return false;
                     }
                     parts.last().map(|s| s.as_str()).unwrap_or("")
@@ -599,7 +625,10 @@ fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package)
             let Some(arities) = collection_method_arity(method) else {
                 return false;
             };
-            arities.contains(&args.len()) && args.iter().all(|a| expr_supported(&a.e, names, pkg))
+            arities.contains(&args.len())
+                && args
+                    .iter()
+                    .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth))
         }
         _ => false,
     }
@@ -621,7 +650,10 @@ fn struct_fields_for_path(parts: &[String], pkg: &Package) -> Option<(String, Ve
     })
 }
 
-fn enum_variant_for_path(parts: &[String], pkg: &Package) -> Option<(String, String)> {
+/// Resolve an enum variant path into `(qualified identity, local enum name,
+/// variant name)`. The qualified identity matches descriptor/LVal enum names
+/// and keeps same-named enums from different modules distinct.
+fn enum_variant_for_path(parts: &[String], pkg: &Package) -> Option<(String, String, String)> {
     if parts.len() < 2 {
         return None;
     }
@@ -633,7 +665,11 @@ fn enum_variant_for_path(parts: &[String], pkg: &Package) -> Option<(String, Str
             "DivisionByZero" | "Overflow" | "ScaleOverflow" | "NonTerminating"
         )
     {
-        return Some(("NumError".to_string(), variant));
+        return Some((
+            "value::NumError".to_string(),
+            "NumError".to_string(),
+            variant,
+        ));
     }
     if prefix == "Rounding"
         && matches!(
@@ -641,17 +677,21 @@ fn enum_variant_for_path(parts: &[String], pkg: &Package) -> Option<(String, Str
             "HalfEven" | "HalfUp" | "Trunc" | "Floor" | "Ceil"
         )
     {
-        return Some(("Rounding".to_string(), variant));
+        return Some((
+            "value::Rounding".to_string(),
+            "Rounding".to_string(),
+            variant,
+        ));
     }
     if prefix == "Option" && matches!(variant.as_str(), "Some" | "None") {
-        return Some(("Option".to_string(), variant));
+        return Some(("Option".to_string(), "Option".to_string(), variant));
     }
     if prefix == "Result" && matches!(variant.as_str(), "Ok" | "Err") {
-        return Some(("Result".to_string(), variant));
+        return Some(("Result".to_string(), "Result".to_string(), variant));
     }
-    let en = pkg.find_enum(&prefix)?;
+    let (owner, en) = pkg.find_enum_owner(&prefix)?;
     if en.variants.iter().any(|(v, _)| v == &variant) {
-        Some((en.name.clone(), variant))
+        Some((owner.canonical_name(&en.name), en.name.clone(), variant))
     } else {
         None
     }
@@ -869,7 +909,7 @@ fn expr_supported_depth(
                 }
                 return false;
             }
-            if let Some((enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+            if let Some((_enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
                 if matches!(enum_name.as_str(), "NumError" | "Rounding") {
                     return true;
                 }
@@ -895,7 +935,7 @@ fn expr_supported_depth(
         ExprKind::Call { callee, args } => {
             if let ExprKind::Field { base: _, name } = &callee.kind {
                 if collection_method_arity(name).is_some() {
-                    return coll_method_args_supported(e, names, pkg);
+                    return coll_method_args_supported(e, names, pkg, call_depth);
                 }
                 return false;
             }
@@ -915,7 +955,7 @@ fn expr_supported_depth(
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
                         .is_some()
                 {
-                    return coll_method_args_supported(e, names, pkg);
+                    return coll_method_args_supported(e, names, pkg, call_depth);
                 }
                 // `Some`/`Ok`/`Err` constructors.
                 if parts.len() == 1
@@ -937,7 +977,9 @@ fn expr_supported_depth(
                             .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth));
                 }
                 // User enum variant constructors.
-                if let Some((enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+                if let Some((_enum_identity, enum_name, variant)) =
+                    enum_variant_for_path(parts, pkg)
+                {
                     if let Some(en) = pkg.find_enum(&enum_name) {
                         if en
                             .variants
@@ -1256,21 +1298,47 @@ pub fn target_native_key(target: &str, ty: &lt_hir::Ty) -> bool {
 /// type descriptor used by a harness, contracts (including enums only named in
 /// requires/ensures), and the built-in enums.
 pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<String>)> {
-    fn add_enum(name: &str, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
-        if let Some(en) = pkg.find_enum(name) {
-            if !out.iter().any(|(n, _)| n == &en.name) {
-                out.push((
-                    en.name.clone(),
-                    en.variants.iter().map(|(v, _)| v.clone()).collect(),
-                ));
-            }
+    fn add_enum(
+        identity: &str,
+        local_name: &str,
+        pkg: &Package,
+        out: &mut Vec<(String, Vec<String>)>,
+    ) {
+        if out.iter().any(|(n, _)| n == identity) {
+            return;
         }
+        let tags: Vec<String> = match local_name {
+            "Option" => vec!["None".to_string(), "Some".to_string()],
+            "Result" => vec!["Ok".to_string(), "Err".to_string()],
+            "NumError" => [
+                "DivisionByZero",
+                "Overflow",
+                "ScaleOverflow",
+                "NonTerminating",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            "Rounding" => ["HalfEven", "HalfUp", "Trunc", "Floor", "Ceil"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            _ => match pkg.find_enum(local_name) {
+                Some(en) => en.variants.iter().map(|(v, _)| v.clone()).collect(),
+                None => return,
+            },
+        };
+        out.push((identity.to_string(), tags));
     }
     fn walk_expr(e: &Expr, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
         match &e.kind {
             ExprKind::Path(parts) => {
                 if parts.len() >= 2 {
-                    add_enum(&parts[0], pkg, out);
+                    if let Some((identity, local_name, _variant)) =
+                        enum_variant_for_path(parts, pkg)
+                    {
+                        add_enum(&identity, &local_name, pkg, out);
+                    }
                 }
             }
             ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
@@ -1398,10 +1466,14 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
                     walk(f, out);
                 }
             }
-            Desc::Enum { name, variants, .. } => {
+            Desc::Enum {
+                qualified_name,
+                variants,
+                ..
+            } => {
                 let tags: Vec<String> = variants.iter().map(|(v, _)| v.clone()).collect();
-                if !out.iter().any(|(n, _)| n == name) {
-                    out.push((name.clone(), tags));
+                if !out.iter().any(|(n, _)| n == qualified_name) {
+                    out.push((qualified_name.clone(), tags));
                 }
                 for (_, ps) in variants {
                     for p in ps {
@@ -1434,7 +1506,7 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
         ("Option", vec!["None", "Some"]),
         ("Result", vec!["Ok", "Err"]),
         (
-            "NumError",
+            "value::NumError",
             vec![
                 "DivisionByZero",
                 "Overflow",
@@ -1443,7 +1515,7 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
             ],
         ),
         (
-            "Rounding",
+            "value::Rounding",
             vec!["HalfEven", "HalfUp", "Trunc", "Floor", "Ceil"],
         ),
     ] {
@@ -2066,11 +2138,11 @@ fn render_expr_inner(
                     }
                 }
             }
-            if let Some((enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+            if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
                 if enum_name == "Option" && variant == "None" {
                     return Ok("ltvNone()".to_string());
                 }
-                return Ok(syntax.variant_lit(&enum_name, &variant, &[]));
+                return Ok(syntax.variant_lit(&enum_identity, &variant, &[]));
             }
             Err(format!("unsupported path in contract: {:?}", parts))
         }
@@ -2229,7 +2301,8 @@ fn render_expr_inner(
                         _ => {}
                     }
                 }
-                if let Some((enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+                if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg)
+                {
                     if enum_name == "Option" && variant == "Some" && rendered.len() == 1 {
                         return Ok(format!("ltvSome({})", rendered[0]));
                     }
@@ -2239,7 +2312,7 @@ fn render_expr_inner(
                     if enum_name == "Result" && variant == "Err" && rendered.len() == 1 {
                         return Ok(format!("ltvErr({})", rendered[0]));
                     }
-                    return Ok(syntax.variant_lit(&enum_name, &variant, &rendered));
+                    return Ok(syntax.variant_lit(&enum_identity, &variant, &rendered));
                 }
                 // Inline pure user/spec helper procedure bodies.
                 let full = parts.join(".");
@@ -2679,6 +2752,20 @@ pub fn write_compiled_package(target: &str, ir: &IrProgram, out_dir: &Path) -> R
         }
     }
     if target == "go" {
+        // The generated harness's shared LVal JSON/128-bit helpers reference
+        // lt.U128/lt.I128 even when the input package itself uses no fixed
+        // numeric domain, so make sure those runtime files are staged.
+        for (name, source) in [
+            ("fixed.go", lt_emit_go::RUNTIME_FIXED),
+            ("num_error.go", lt_emit_go::RUNTIME_NUM_ERROR),
+            ("option.go", lt_emit_go::RUNTIME_OPTION),
+            ("result.go", lt_emit_go::RUNTIME_RESULT),
+        ] {
+            let path = out_dir.join("lt").join(name);
+            if !path.exists() {
+                write_file(&path, source)?;
+            }
+        }
         write_go_bridges(out_dir, ir)?;
     }
     Ok(())
@@ -3094,27 +3181,141 @@ pub fn target_filename(target: &str, base: &str, single: bool) -> String {
     }
 }
 
-struct HarnessLock(PathBuf);
+pub struct HarnessLock {
+    path: PathBuf,
+}
 impl Drop for HarnessLock {
     fn drop(&mut self) {
-        let _ = fs::remove_dir(&self.0);
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
-fn acquire_harness_lock() -> Option<HarnessLock> {
-    let path = std::env::temp_dir().join("lt-verify-rust-harness.lock");
+
+static LOCK_RECLAIM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn default_harness_lock_path() -> PathBuf {
+    std::env::temp_dir().join("lt-verify-rust-harness.lock")
+}
+
+fn default_harness_lock_timeout() -> std::time::Duration {
+    std::env::var("LT_VERIFY_HARNESS_LOCK_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or_else(|| std::time::Duration::from_secs(180))
+}
+
+fn lock_owner_pid(path: &Path) -> Option<u32> {
+    let text = fs::read_to_string(path.join("owner")).ok()?;
+    text.lines().next()?.trim().parse::<u32>().ok()
+}
+
+fn process_is_alive(pid: u32) -> Option<bool> {
+    if pid == std::process::id() {
+        return Some(true);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let proc_root = Path::new("/proc");
+        if proc_root.exists() {
+            let proc_dir = proc_root.join(pid.to_string());
+            if !proc_dir.exists() {
+                return Some(false);
+            }
+            if let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) {
+                if let Some(idx) = stat.rfind(')') {
+                    let rest = stat[idx + 1..].trim_start();
+                    if rest.starts_with('Z') || rest.starts_with('X') {
+                        return Some(false);
+                    }
+                }
+            }
+            return Some(true);
+        }
+    }
+    None
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    if let Some(pid) = lock_owner_pid(path) {
+        match process_is_alive(pid) {
+            Some(alive) => return !alive,
+            None => {
+                // Cannot probe process liveness here; fall back to age.
+                let owner = path.join("owner");
+                return fs::metadata(&owner)
+                    .or_else(|_| fs::metadata(path))
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(300));
+            }
+        }
+    }
+    // Owner file may still be being written by a live winner; only reclaim a
+    // corrupt/empty lock directory after a generous grace period.
+    fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > std::time::Duration::from_secs(30))
+}
+
+fn try_reclaim_stale_lock(path: &Path) -> bool {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("lock");
+    let seq = LOCK_RECLAIM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stale = parent.join(format!(".{}.stale-{}-{}", name, std::process::id(), seq));
+    if fs::rename(path, &stale).is_err() {
+        return false;
+    }
+    let _ = fs::remove_dir_all(&stale);
+    true
+}
+
+pub fn acquire_harness_lock_at(
+    path: &Path,
+    timeout: std::time::Duration,
+) -> Result<HarnessLock, String> {
     let start = std::time::Instant::now();
     loop {
-        match fs::create_dir(&path) {
-            Ok(()) => return Some(HarnessLock(path)),
+        match fs::create_dir(path) {
+            Ok(()) => {
+                if let Err(e) = fs::write(path.join("owner"), format!("{}\n", std::process::id())) {
+                    let _ = fs::remove_dir_all(path);
+                    return Err(format!(
+                        "failed to write harness lock owner {}: {e}",
+                        path.display()
+                    ));
+                }
+                return Ok(HarnessLock {
+                    path: path.to_path_buf(),
+                });
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if start.elapsed() > std::time::Duration::from_secs(180) {
-                    return None;
+                if lock_is_stale(path) && try_reclaim_stale_lock(path) {
+                    continue;
+                }
+                if start.elapsed() >= timeout {
+                    return Err(format!(
+                        "timed out after {:?} waiting for harness lock {}",
+                        timeout,
+                        path.display()
+                    ));
                 }
                 std::thread::sleep(std::time::Duration::from_millis(50));
             }
-            Err(_) => return None,
+            Err(e) => {
+                return Err(format!(
+                    "failed to create harness lock {}: {e}",
+                    path.display()
+                ))
+            }
         }
     }
+}
+
+pub fn acquire_harness_lock() -> Result<HarnessLock, String> {
+    acquire_harness_lock_at(&default_harness_lock_path(), default_harness_lock_timeout())
 }
 
 pub fn run_harness(
@@ -3122,6 +3323,24 @@ pub fn run_harness(
     workspace: &Path,
     harness_path: &Path,
     harness_filename: &str,
+) -> RunnerOutcome {
+    run_harness_with_lock(
+        target,
+        workspace,
+        harness_path,
+        harness_filename,
+        &default_harness_lock_path(),
+        default_harness_lock_timeout(),
+    )
+}
+
+fn run_harness_with_lock(
+    target: &str,
+    workspace: &Path,
+    harness_path: &Path,
+    harness_filename: &str,
+    lock_path: &Path,
+    lock_timeout: std::time::Duration,
 ) -> RunnerOutcome {
     match target {
         "ts" => {
@@ -3208,7 +3427,16 @@ pub fn run_harness(
             }
         }
         "rs" => {
-            let _lock = acquire_harness_lock();
+            let _lock = match acquire_harness_lock_at(lock_path, lock_timeout) {
+                Ok(lock) => lock,
+                Err(err) => {
+                    return RunnerOutcome {
+                        output: String::new(),
+                        unavailable: false,
+                        error: Some(err),
+                    };
+                }
+            };
             let stem = Path::new(harness_filename)
                 .file_stem()
                 .and_then(|s| s.to_str())
@@ -3239,5 +3467,90 @@ pub fn run_harness(
             unavailable: false,
             error: Some(format!("unknown target {}", other)),
         },
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_lock_path(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "lt-verify-harness-lock-{}-{}-{}",
+            tag,
+            std::process::id(),
+            n
+        ))
+    }
+
+    #[test]
+    fn stale_lock_with_dead_owner_is_reclaimed() {
+        let path = temp_lock_path("stale");
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        // No live process owns this PID on Linux (/proc/<max> is absent).
+        fs::write(path.join("owner"), "4294967295\n").unwrap();
+        let start = Instant::now();
+        let lock = acquire_harness_lock_at(&path, Duration::from_secs(5))
+            .expect("stale lock must be reclaimed");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "stale reclaim took too long: {:?}",
+            start.elapsed()
+        );
+        assert!(path.join("owner").exists());
+        drop(lock);
+        assert!(!path.exists(), "lock directory must be removed on drop");
+    }
+
+    #[test]
+    fn live_lock_times_out_instead_of_unlocking() {
+        let path = temp_lock_path("timeout");
+        let _ = fs::remove_dir_all(&path);
+        let first = acquire_harness_lock_at(&path, Duration::from_secs(1)).unwrap();
+        let start = Instant::now();
+        let err = acquire_harness_lock_at(&path, Duration::from_millis(120))
+            .err()
+            .expect("second acquisition must time out");
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "timeout was not bounded: {:?}",
+            start.elapsed()
+        );
+        drop(first);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn run_harness_lock_timeout_returns_error_not_unlocked_run() {
+        let path = temp_lock_path("run_harness");
+        let _ = fs::remove_dir_all(&path);
+        let _held = acquire_harness_lock_at(&path, Duration::from_secs(1)).unwrap();
+        let workspace = std::env::temp_dir();
+        let harness = workspace.join("missing_harness.rs");
+        let outcome = run_harness_with_lock(
+            "rs",
+            &workspace,
+            &harness,
+            "missing_harness.rs",
+            &path,
+            Duration::from_millis(80),
+        );
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("timed out")),
+            "expected lock timeout error, got error={:?} output={:?}",
+            outcome.error,
+            outcome.output
+        );
+        assert!(outcome.output.is_empty());
     }
 }

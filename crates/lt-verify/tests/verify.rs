@@ -177,6 +177,11 @@ fn run_generated_harness(
     extra_env: Option<(&str, &str)>,
 ) -> Option<std::process::Output> {
     let _harness_guard = HARNESS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _file_lock = if target == "rs" {
+        Some(lt_verify::harness::acquire_harness_lock().expect("acquire rust harness file lock"))
+    } else {
+        None
+    };
     let build_cmd = |cmd: &mut Command| {
         if let Some((k, v)) = extra_env {
             cmd.env(k, v);
@@ -2554,10 +2559,171 @@ fn native_harness_wave11_qualified_enum_insert_constructor_contract() {
         assert!(
             rendered
                 .content
-                .contains("ltvVariant(\"Grade\", \"insert\""),
+                .contains("ltvVariant(\"wave11_ctor::Grade\", \"insert\""),
             "{target} must render Grade.insert as an enum variant constructor"
         );
     }
+}
+
+#[test]
+fn native_harness_wave13_trim_indent_and_parse_int_match_runtime_across_targets() {
+    let src = r#"wave13_std :: package {
+  export api trim_tab :: () -> Bool
+    requires true
+    ensures "\ta\n\tb".trim_indent() == "a\nb"
+  { true }
+
+  export api trim_spaces_leading_line :: () -> Bool
+    requires true
+    ensures "  \n  a".trim_indent() == "\na"
+  { true }
+
+  export api trim_keeps_whitespace_remainder :: () -> Bool
+    requires true
+    ensures "   \n  a".trim_indent() == " \na"
+  { true }
+
+  export api trim_keeps_final_trailing_spaces :: () -> Bool
+    requires true
+    ensures "a\nb  ".trim_indent() == "a\nb  "
+  { true }
+
+  export api trim_unicode_indent :: () -> Bool
+    requires true
+    ensures "\u{3000}a\n\u{3000}  b".trim_indent() == "a\n  b"
+  { true }
+
+  export api trim_drops_blank_edges :: () -> Bool
+    requires true
+    ensures "\n    a\n      b\n".trim_indent() == "a\n  b"
+  { true }
+
+  export api parse_int_nul :: () -> Bool
+    requires true
+    ensures "1\u{0}a".parse_int() == None
+    ensures "1\u{0}".parse_int() == None
+    ensures "-2\u{0}3".parse_int() == None
+    ensures " 42 ".parse_int() == Some(42)
+    ensures "9223372036854775808".parse_int() == None
+  { true }
+}"#;
+    let dir = emit_inline_all_targets("wave13-stdio", src, "20");
+    assert_obligations_tested_across_targets(
+        &dir,
+        "wave13 trim_indent/parse_int contracts",
+        &[
+            "wave13_std.trim_tab#ensures[0]",
+            "wave13_std.trim_spaces_leading_line#ensures[0]",
+            "wave13_std.trim_keeps_whitespace_remainder#ensures[0]",
+            "wave13_std.trim_keeps_final_trailing_spaces#ensures[0]",
+            "wave13_std.trim_unicode_indent#ensures[0]",
+            "wave13_std.trim_drops_blank_edges#ensures[0]",
+            "wave13_std.parse_int_nul#ensures[0]",
+            "wave13_std.parse_int_nul#ensures[1]",
+            "wave13_std.parse_int_nul#ensures[2]",
+            "wave13_std.parse_int_nul#ensures[3]",
+            "wave13_std.parse_int_nul#ensures[4]",
+        ],
+    );
+}
+
+#[test]
+fn native_harness_wave13_same_named_enums_use_distinct_qualified_identities() {
+    let base = temp_dir("lt-verify-wave13-same-enum");
+    let src_dir = base.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("pkg_a.lt"),
+        "pkg_a :: package {\n  export api Tag :: enum {\n    A\n    B\n  }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("pkg_b.lt"),
+        "pkg_b :: package {\n  export api Tag :: enum {\n    B\n    A\n  }\n}\n",
+    )
+    .unwrap();
+    let entry_src = r#"pkg_entry :: package {
+  a :: import pkg_a
+  b :: import pkg_b
+
+  export api echo_a :: (t: a.Tag) -> a.Tag
+    requires true
+    ensures out == t
+  { t }
+
+  export api echo_b :: (t: b.Tag) -> b.Tag
+    requires true
+    ensures out == t
+  { t }
+
+  export api order_a :: () -> Bool
+    requires true
+    ensures map.empty().insert(a.Tag.B, 0).insert(a.Tag.A, 0).keys() == [a.Tag.A, a.Tag.B]
+  { true }
+
+  export api order_b :: () -> Bool
+    requires true
+    ensures map.empty().insert(b.Tag.A, 0).insert(b.Tag.B, 0).keys() == [b.Tag.B, b.Tag.A]
+  { true }
+}"#;
+    let entry = src_dir.join("pkg_entry.lt");
+    fs::write(&entry, entry_src).unwrap();
+    let files = vec![entry.to_string_lossy().to_string()];
+    let loaded = lt_verify::frontend::parse_files(&files).expect("parse same-named-enum packages");
+    let pkg = &loaded[0].pkg;
+    let ir = lt_verify::harness::compile_ir(&files).expect("compile same-named-enum packages");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, pkg, "pkg_entry.lt", &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must stage same-named enum contracts: {:?}",
+            spec.skipped_ids
+        );
+        let table = lt_verify::harness::enum_order_table(&spec, pkg);
+        assert!(
+            table.contains(&(
+                "pkg_a::Tag".to_string(),
+                vec!["A".to_string(), "B".to_string()]
+            )),
+            "{target} missing qualified pkg_a::Tag order: {table:?}"
+        );
+        assert!(
+            table.contains(&(
+                "pkg_b::Tag".to_string(),
+                vec!["B".to_string(), "A".to_string()]
+            )),
+            "{target} missing qualified pkg_b::Tag order: {table:?}"
+        );
+    }
+
+    let out_dir = temp_dir("lt-verify-wave13-same-enum-out");
+    let out = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &out_dir.to_string_lossy(),
+        &files[0],
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "emit failed for same-named enums: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_obligations_tested_across_targets(
+        &out_dir,
+        "wave13 same-named enums",
+        &[
+            "pkg_entry.echo_a#ensures[0]",
+            "pkg_entry.echo_b#ensures[0]",
+            "pkg_entry.order_a#ensures[0]",
+            "pkg_entry.order_b#ensures[0]",
+        ],
+    );
 }
 
 #[test]

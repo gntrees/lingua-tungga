@@ -6,7 +6,7 @@
 //! - external imports are `<key>/<path>` and resolved through `lt.toml`;
 //! - package names are unique per dependency, not per build.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use lt_syntax::ast;
@@ -25,7 +25,13 @@ pub trait SourceLoader {
 pub struct FsLoader;
 
 impl FsLoader {
-    fn collect(root: &Path, out: &mut Vec<PathBuf>) {
+    fn collect(root: &Path, out: &mut Vec<PathBuf>, visited: &mut HashSet<PathBuf>) {
+        let Ok(canonical) = std::fs::canonicalize(root) else {
+            return;
+        };
+        if !visited.insert(canonical) {
+            return;
+        }
         let Ok(entries) = std::fs::read_dir(root) else {
             return;
         };
@@ -36,9 +42,10 @@ impl FsLoader {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            // Use symlink_metadata so directory symlinks are never followed:
-            // a symlink loop in a source root must not recurse forever.
-            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            // Follow symlinks for files and acyclic directories, but track the
+            // canonical directory paths already visited so symlink loops are
+            // skipped instead of recursing forever.
+            let Ok(meta) = std::fs::metadata(&path) else {
                 continue;
             };
             let ft = meta.file_type();
@@ -46,7 +53,7 @@ impl FsLoader {
                 if matches!(name, ".git" | "target" | "out" | "node_modules") {
                     continue;
                 }
-                Self::collect(&path, out);
+                Self::collect(&path, out, visited);
             } else if ft.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
                 out.push(normalize(path));
             }
@@ -61,7 +68,8 @@ impl SourceLoader for FsLoader {
 
     fn list(&mut self, root: &Path) -> Vec<PathBuf> {
         let mut out = Vec::new();
-        Self::collect(&normalize(root.to_path_buf()), &mut out);
+        let mut visited = HashSet::new();
+        Self::collect(&normalize(root.to_path_buf()), &mut out, &mut visited);
         out
     }
 }
@@ -756,16 +764,73 @@ pub fn normalize(path: PathBuf) -> PathBuf {
 #[cfg(all(test, unix))]
 mod symlink_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static SEQ: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        let dir =
+            std::env::temp_dir().join(format!("lt-loader-{}-{}-{}", tag, std::process::id(), n));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn fs_loader_list_does_not_follow_directory_symlink_loops() {
-        let dir = std::env::temp_dir().join(format!("lt-loader-loop-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = temp_root("loop");
         std::fs::write(dir.join("pkg.lt"), "p :: package {}\n").unwrap();
         std::os::unix::fs::symlink(".", dir.join("loop")).unwrap();
+        std::os::unix::fs::symlink(&dir, dir.join("self_loop")).unwrap();
         let listed = FsLoader.list(&dir);
         assert_eq!(listed, vec![normalize(dir.join("pkg.lt"))]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fs_loader_list_includes_symlinked_files_and_acyclic_dirs() {
+        let base = temp_root("acyclic");
+        let root = base.join("root");
+        let external = base.join("external");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(external.join("sub")).unwrap();
+        std::fs::write(root.join("main.lt"), "main :: package {}\n").unwrap();
+        std::fs::write(external.join("linked.lt"), "linked :: package {}\n").unwrap();
+        std::fs::write(
+            external.join("sub").join("nested.lt"),
+            "nested :: package {}\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(external.join("linked.lt"), root.join("file_link.lt")).unwrap();
+        std::os::unix::fs::symlink(&external, root.join("dir_link")).unwrap();
+        std::os::unix::fs::symlink(".", root.join("loop")).unwrap();
+
+        let listed = FsLoader.list(&root);
+        assert!(
+            listed.contains(&normalize(root.join("main.lt"))),
+            "plain file missing: {listed:?}"
+        );
+        assert!(
+            listed.contains(&normalize(root.join("file_link.lt"))),
+            "symlinked .lt file missing: {listed:?}"
+        );
+        assert!(
+            listed.contains(&normalize(root.join("dir_link").join("linked.lt"))),
+            "file through acyclic dir symlink missing: {listed:?}"
+        );
+        assert!(
+            listed.contains(&normalize(
+                root.join("dir_link").join("sub").join("nested.lt")
+            )),
+            "nested file through acyclic dir symlink missing: {listed:?}"
+        );
+        assert!(
+            !listed
+                .iter()
+                .any(|path| path.to_string_lossy().contains("loop")),
+            "symlink loop entries must be skipped: {listed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
