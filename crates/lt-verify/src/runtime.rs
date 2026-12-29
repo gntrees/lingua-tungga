@@ -2961,12 +2961,6 @@ pub fn eval_stmts(
                 last = v;
             }
             Stmt::Return(e) => {
-                if rt.spec_mode {
-                    return Err(format!(
-                        "{}: control flow is not supported in contract expressions",
-                        UNSUPPORTED_CONSTRUCT
-                    ));
-                }
                 let v = match e {
                     Some(expr) => eval_expr(expr, env, rt, ctx)?,
                     None => unit(),
@@ -2974,22 +2968,10 @@ pub fn eval_stmts(
                 return Ok(ExecResult { ret: true, v });
             }
             Stmt::Break => {
-                if rt.spec_mode {
-                    return Err(format!(
-                        "{}: control flow is not supported in contract expressions",
-                        UNSUPPORTED_CONSTRUCT
-                    ));
-                }
                 ctx.flow = Some(Flow::Break);
                 return flow_error();
             }
             Stmt::Continue => {
-                if rt.spec_mode {
-                    return Err(format!(
-                        "{}: control flow is not supported in contract expressions",
-                        UNSUPPORTED_CONSTRUCT
-                    ));
-                }
                 ctx.flow = Some(Flow::Continue);
                 return flow_error();
             }

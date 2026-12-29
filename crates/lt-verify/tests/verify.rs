@@ -2918,3 +2918,23 @@ fn contract_block_returns_match_fallback_and_native_harness_gap() {
         }
     }
 }
+
+#[test]
+fn contract_helper_with_explicit_return_is_not_rejected() {
+    let src = r#"p :: package {
+  helper :: (x: I64) -> Bool
+    ensures out == (x > 0)
+  { return x > 0 }
+  export api foo :: (x: I64) -> Bool
+    requires true
+    ensures out == helper(x)
+  { x > 0 }
+}
+"#;
+    let file = temp_file("helper-return.lt", src);
+    let run = run_levels(&file.to_string_lossy(), contracts_only(), Some(50), false);
+    let ensures = by_id(&run.receipt.obligations, "p.foo#ensures[0]");
+    assert_eq!(ensures.status, Status::Tested, "{:?}", ensures.reason);
+    let requires = by_id(&run.receipt.obligations, "p.foo#requires[0]");
+    assert_eq!(requires.status, Status::Tested, "{:?}", requires.reason);
+}
