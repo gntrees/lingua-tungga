@@ -262,6 +262,8 @@ pub struct Package {
     pub name: String,
     /// Stable unique identity for this package within the loaded program.
     pub key: String,
+    /// Source path recorded by the frontend (used for imported obligations).
+    pub source_file: String,
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,

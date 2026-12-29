@@ -1,4 +1,4 @@
-use lt_verify::frontend::parse_program_lenient;
+use lt_verify::frontend::{parse_files, parse_program, parse_program_lenient};
 use lt_verify::json::Json;
 use lt_verify::obligation::{reason, Ce, Obligation, Status};
 use lt_verify::solver::Verifier;
@@ -453,4 +453,251 @@ fn run_verify_receipt_keeps_old_valid_contracts_green() {
         .obligations
         .iter()
         .any(|o| o.status == Status::Proven));
+}
+
+#[test]
+fn a9_public_predicate_failures_emit_on_all_levels_and_strict_parse_rejects() {
+    let src = r#"reason_all :: package {
+  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+  export api Gen<T> :: refine U8 where self >= 1 && self <= 12
+  export api Box<T> :: struct {
+    value: T
+  } invariant true
+  export api Color :: enum {
+    Red
+  } invariant if self == Color.Red { true } else { false }
+}"#;
+    let err = parse_program(src).expect_err("strict parse must reject public bad predicates");
+    assert!(err.contains("unsupported-predicate"), "{err}");
+    assert!(err.contains("unsupported-generic"), "{err}");
+    assert!(parse_program_lenient(src).is_ok());
+
+    let path = temp_file("all-levels", "all_levels.lt", src);
+    let path_s = path.to_string_lossy().to_string();
+    assert!(
+        parse_files(std::slice::from_ref(&path_s)).is_err(),
+        "strict parse_files rejects predicate support diagnostics"
+    );
+
+    let levels = [
+        ("default", Levels::default()),
+        (
+            "contracts",
+            Levels {
+                contracts: true,
+                model: false,
+                smt: false,
+            },
+        ),
+        (
+            "model",
+            Levels {
+                contracts: false,
+                model: true,
+                smt: false,
+            },
+        ),
+        (
+            "smt",
+            Levels {
+                contracts: false,
+                model: false,
+                smt: true,
+            },
+        ),
+    ];
+    for (name, level) in levels {
+        let opts = CliOptions {
+            files: vec![path_s.clone()],
+            levels: level,
+            solver: if level.smt {
+                Some("builtin".to_string())
+            } else {
+                None
+            },
+            ..Default::default()
+        };
+        let run = run_verify(&opts).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let by = |id: &str| {
+            run.receipt
+                .obligations
+                .iter()
+                .find(|o| o.id == id)
+                .unwrap_or_else(|| panic!("{name}: missing {id}"))
+        };
+        for (id, code) in [
+            ("reason_all.Bad#refine", "unsupported-predicate"),
+            ("reason_all.Gen#refine", "unsupported-generic"),
+            ("reason_all.Box#invariant", "unsupported-generic"),
+            ("reason_all.Color#invariant", "unsupported-predicate"),
+        ] {
+            let ob = by(id);
+            assert_eq!(ob.status, Status::Failed, "{name} {id}");
+            assert_eq!(ob.reason.as_deref(), Some(code), "{name} {id}");
+        }
+        assert!(run.errors >= 4, "{name}: expected error-level obligations");
+    }
+
+    let default_cli = cli(&[&path_s]);
+    assert_eq!(default_cli.status.code(), Some(1));
+    let default_out = String::from_utf8_lossy(&default_cli.stdout);
+    assert!(
+        default_out.contains("(unsupported-predicate)"),
+        "{default_out}"
+    );
+    assert!(
+        default_out.contains("(unsupported-generic)"),
+        "{default_out}"
+    );
+
+    let contracts_cli = cli(&["--level", "contracts", "--json", &path_s]);
+    assert_eq!(contracts_cli.status.code(), Some(1));
+    let contracts_out = String::from_utf8_lossy(&contracts_cli.stdout);
+    assert!(
+        contracts_out.contains("\"unsupported-predicate\""),
+        "{contracts_out}"
+    );
+    assert!(
+        contracts_out.contains("\"unsupported-generic\""),
+        "{contracts_out}"
+    );
+}
+
+#[test]
+fn a9_imported_public_bad_predicate_obligation_and_function_reason_mapping() {
+    let base_src = r#"base :: package {
+  export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+  export api Gen<T> :: refine U8 where self >= 1 && self <= 12
+}"#;
+    let base_path = temp_file("imported-bad", "base.lt", base_src);
+    let app_path = base_path.parent().unwrap().join("app.lt");
+    fs::write(
+        &app_path,
+        r#"app :: package {
+  b :: import base
+
+  take :: (m: b.Bad) -> U8
+    ensures true
+  { 1 }
+
+  export api mk :: (n: U8) -> b.Bad
+    ensures true
+  { n }
+}
+"#,
+    )
+    .unwrap();
+    let app_s = app_path.to_string_lossy().to_string();
+
+    // Default level: imported public declarations are error-level failed
+    // obligations.
+    let run = run_verify(&CliOptions {
+        files: vec![app_s.clone()],
+        ..Default::default()
+    })
+    .expect("verify imported default");
+    let by = |id: &str| {
+        run.receipt
+            .obligations
+            .iter()
+            .find(|o| o.id == id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+    };
+    let bad = by("base.Bad#refine");
+    assert_eq!(bad.status, Status::Failed);
+    assert_eq!(bad.reason.as_deref(), Some("unsupported-predicate"));
+    assert_eq!(
+        bad.file.as_deref(),
+        Some(base_path.to_string_lossy().as_ref())
+    );
+    let gen = by("base.Gen#refine");
+    assert_eq!(gen.status, Status::Failed);
+    assert_eq!(gen.reason.as_deref(), Some("unsupported-generic"));
+    assert!(
+        run.errors >= 2,
+        "imported declaration errors must be error-level"
+    );
+
+    let contracts_cli = cli(&["--level", "contracts", "--json", &app_s]);
+    assert_eq!(contracts_cli.status.code(), Some(1));
+    let contracts_out = String::from_utf8_lossy(&contracts_cli.stdout);
+    assert!(contracts_out.contains("base.Bad#refine"), "{contracts_out}");
+    assert!(
+        contracts_out.contains("\"unsupported-predicate\""),
+        "{contracts_out}"
+    );
+
+    // SMT level: function obligations evaluating the imported predicate map
+    // the internal unsupported_spec_expr path to unsupported-predicate.
+    let smt = run_verify(&CliOptions {
+        files: vec![app_s],
+        levels: Levels {
+            contracts: false,
+            model: false,
+            smt: true,
+        },
+        solver: Some("builtin".to_string()),
+        ..Default::default()
+    })
+    .expect("verify imported smt");
+    for ob in &smt.receipt.obligations {
+        if let Some(reason) = ob.reason.as_deref() {
+            assert!(
+                !reason.contains("unsupported_spec_expr"),
+                "internal reason leaked on {}: {reason}",
+                ob.id
+            );
+        }
+    }
+    let take = smt
+        .receipt
+        .obligations
+        .iter()
+        .find(|o| o.id == "app.take#ensures[0]")
+        .expect("imported take obligation");
+    assert_eq!(take.status, Status::Failed);
+    assert_eq!(
+        take.reason.as_deref(),
+        Some("unknown: unsupported-predicate")
+    );
+    let mk_refine = smt
+        .receipt
+        .obligations
+        .iter()
+        .find(|o| o.id == "app.mk#refine[ret]")
+        .expect("imported refine return obligation");
+    assert_eq!(mk_refine.status, Status::Failed);
+    assert_eq!(
+        mk_refine.reason.as_deref(),
+        Some("unknown: unsupported-predicate")
+    );
+}
+
+#[test]
+fn a9_generic_unsupported_spec_expr_normalizes_to_unsupported_construct() {
+    let src = r#"s2_demo :: package {
+  export api pick :: (x: I64) -> I64
+    ensures true
+  {
+    y := if x > 0 { 1 } else { 0 }
+    y
+  }
+}"#;
+    let pkg = parse_program(src).expect("strict s2 package");
+    let obs: BTreeMap<String, Obligation> = Verifier::new(&pkg, "inline.lt")
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    let ob = obs.get("s2_demo.pick#ensures[0]").expect("pick ensures");
+    assert_eq!(ob.status, Status::Unknown);
+    assert_eq!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+    assert_eq!(
+        reason::normalize_solver_reason("unknown: unsupported_spec_expr"),
+        "unknown: unsupported-construct"
+    );
+    assert_eq!(
+        reason::normalize_solver_reason("unsupported_spec_expr"),
+        "unsupported-construct"
+    );
 }

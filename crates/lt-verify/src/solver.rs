@@ -26,6 +26,15 @@ impl Unknown {
     }
 }
 
+fn unknown_reason(raw: &str) -> String {
+    let prefixed = if raw.trim().starts_with("unknown:") {
+        raw.to_string()
+    } else {
+        format!("unknown: {}", raw)
+    };
+    crate::obligation::reason::normalize_solver_reason(&prefixed)
+}
+
 type UR<T> = Result<T, Unknown>;
 
 // ---------- exact fractions ----------
@@ -469,7 +478,7 @@ fn emit_unknown_vc(ctx: &mut SymCtx, mode: &EvalMode, line: usize, reason: &str)
         conds: mode.conds.clone(),
         post: f_const(true),
         id_suffix: Some(suffix),
-        unknown_reason: Some(format!("unknown: {}", reason)),
+        unknown_reason: Some(unknown_reason(reason)),
     });
 }
 
@@ -496,6 +505,18 @@ fn push_construct_vc(
     });
 }
 
+fn map_predicate_unknown(mut e: Unknown) -> Unknown {
+    let code = crate::obligation::reason::code(&e.reason);
+    if code == "unsupported_spec_expr" {
+        e.reason = crate::obligation::reason::UNSUPPORTED_PREDICATE.to_string();
+    }
+    e
+}
+
+fn eval_predicate_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<F> {
+    eval_spec_bool(e, env, ctx).map_err(map_predicate_unknown)
+}
+
 fn eval_refine_predicate<'a>(
     owner: &'a Package,
     decl: &RefineDecl,
@@ -506,7 +527,7 @@ fn eval_refine_predicate<'a>(
     env.insert("self".to_string(), value);
     let previous = ctx.pkg;
     ctx.pkg = owner;
-    let res = eval_spec_bool(&decl.predicate, &env, ctx);
+    let res = eval_predicate_bool(&decl.predicate, &env, ctx);
     ctx.pkg = previous;
     res
 }
@@ -526,7 +547,7 @@ fn eval_struct_invariant<'a>(
     env.insert("self".to_string(), self_val);
     let previous = ctx.pkg;
     ctx.pkg = owner;
-    let res = eval_spec_bool(inv, &env, ctx);
+    let res = eval_predicate_bool(inv, &env, ctx);
     ctx.pkg = previous;
     res
 }
@@ -545,7 +566,7 @@ fn eval_enum_invariant<'a>(
     env.insert("self".to_string(), self_val);
     let previous = ctx.pkg;
     ctx.pkg = owner;
-    let res = eval_spec_bool(inv, &env, ctx);
+    let res = eval_predicate_bool(inv, &env, ctx);
     ctx.pkg = previous;
     res
 }
@@ -614,11 +635,7 @@ fn emit_type_construction(
             }
         }
         Err(e) => {
-            let reason = if e.reason.starts_with("unknown:") {
-                e.reason
-            } else {
-                format!("unknown: {}", e.reason)
-            };
+            let reason = unknown_reason(&e.reason);
             push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
         }
     }
@@ -651,11 +668,7 @@ fn emit_struct_constructor_constraints<'a>(
                 mode.conds.push(pred);
             }
             Err(e) => {
-                let reason = if e.reason.starts_with("unknown:") {
-                    e.reason
-                } else {
-                    format!("unknown: {}", e.reason)
-                };
+                let reason = unknown_reason(&e.reason);
                 push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
             }
         }
@@ -692,11 +705,7 @@ fn emit_enum_constructor_constraints<'a>(
                 mode.conds.push(pred);
             }
             Err(e) => {
-                let reason = if e.reason.starts_with("unknown:") {
-                    e.reason
-                } else {
-                    format!("unknown: {}", e.reason)
-                };
+                let reason = unknown_reason(&e.reason);
                 push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
             }
         }
@@ -2738,6 +2747,123 @@ fn predicate_expr_supported(e: &Expr) -> bool {
     }
 }
 
+/// Collect A4/A9 declaration-support obligations for `pkg` and every imported
+/// dependency, deduplicating packages through `seen`.
+pub fn collect_declaration_support_obligations(
+    pkg: &Package,
+    file: &str,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<Obligation>,
+) {
+    let key = if pkg.key.is_empty() {
+        format!("name:{}", pkg.name)
+    } else {
+        pkg.key.clone()
+    };
+    if !seen.insert(key) {
+        return;
+    }
+    let decl_file = if file.is_empty() {
+        pkg.source_file.as_str()
+    } else {
+        file
+    };
+    for refine in &pkg.refines {
+        if !(refine.api || refine.exported) {
+            continue;
+        }
+        let qual = format!("{}.{}", pkg.name, refine.name);
+        let reason_code = if refine.generic {
+            Some("unsupported-generic")
+        } else if refine.predicate_unsupported.is_some()
+            || !predicate_expr_supported(&refine.predicate)
+        {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#refine", qual),
+                &qual,
+                "refine",
+                Some(decl_file),
+                Some(refine.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for sd in &pkg.structs {
+        if !(sd.api || sd.exported) {
+            continue;
+        }
+        let Some(inv) = &sd.invariant else {
+            continue;
+        };
+        let qual = format!("{}.{}", pkg.name, sd.name);
+        let reason_code = if sd.generic {
+            Some("unsupported-generic")
+        } else if sd.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#invariant", qual),
+                &qual,
+                "invariant",
+                Some(decl_file),
+                Some(sd.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for ed in &pkg.enums {
+        if !(ed.api || ed.exported) {
+            continue;
+        }
+        let Some(inv) = &ed.invariant else {
+            continue;
+        };
+        let qual = format!("{}.{}", pkg.name, ed.name);
+        let reason_code = if ed.generic {
+            Some("unsupported-generic")
+        } else if ed.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#invariant", qual),
+                &qual,
+                "invariant",
+                Some(decl_file),
+                Some(ed.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for (_, dep) in &pkg.imports {
+        let dep_file = if dep.source_file.is_empty() {
+            decl_file
+        } else {
+            dep.source_file.as_str()
+        };
+        collect_declaration_support_obligations(dep, dep_file, seen, out);
+    }
+}
+
 pub fn is_refined_type_name(ty: &TypeExpr, pkg: &Package) -> bool {
     if ty.name == "Option" || ty.name == "Result" || !ty.args.is_empty() {
         return false;
@@ -2876,7 +3002,7 @@ impl<'a> Verifier<'a> {
                     env_ref.insert("self".to_string(), self_val);
                     let previous_pkg = ctx0.pkg;
                     ctx0.pkg = ref_owner;
-                    let f_res = eval_spec_bool(&ref_decl.predicate, &env_ref, &mut ctx0);
+                    let f_res = eval_predicate_bool(&ref_decl.predicate, &env_ref, &mut ctx0);
                     ctx0.pkg = previous_pkg;
                     param_pre.push(f_res?);
                 }
@@ -2887,7 +3013,7 @@ impl<'a> Verifier<'a> {
             Ok(())
         })();
         if let Err(e) = pre_setup {
-            let reason = format!("unknown: {}", e.reason);
+            let reason = unknown_reason(&e.reason);
             for (idx, _) in requires.iter().enumerate() {
                 let mut ob = Obligation::base(
                     &format!("{}#requires[{}]", qual, idx),
@@ -2981,7 +3107,7 @@ impl<'a> Verifier<'a> {
                         mark(Status::Unknown),
                     );
                     ob.assumptions = assumption_list.clone();
-                    ob.reason = Some(format!("unknown: {}", e.reason));
+                    ob.reason = Some(unknown_reason(&e.reason));
                     obs.push(ob);
                 }
             }
@@ -3015,7 +3141,7 @@ impl<'a> Verifier<'a> {
         })();
         let (outcomes, body_error) = match body_run {
             Ok(outs) => (outs, None),
-            Err(e) => (Vec::new(), Some(format!("unknown: {}", e.reason))),
+            Err(e) => (Vec::new(), Some(unknown_reason(&e.reason))),
         };
 
         for (idx, c) in ensures.iter().enumerate() {
@@ -3065,7 +3191,7 @@ impl<'a> Verifier<'a> {
                     }
                     Err(e) => {
                         if any_unknown.is_none() {
-                            any_unknown = Some(format!("unknown: {}", e.reason));
+                            any_unknown = Some(unknown_reason(&e.reason));
                         }
                     }
                 }
@@ -3204,7 +3330,7 @@ impl<'a> Verifier<'a> {
                             env.insert("self".to_string(), out_val.clone());
                             let previous_pkg = ctx.pkg;
                             ctx.pkg = ref_owner;
-                            let post_res = eval_spec_bool(&ref_decl.predicate, &env, &mut ctx);
+                            let post_res = eval_predicate_bool(&ref_decl.predicate, &env, &mut ctx);
                             ctx.pkg = previous_pkg;
                             let post = post_res?;
                             Ok(check_vc_with(&self.backend, out_conds, post))
@@ -3224,7 +3350,7 @@ impl<'a> Verifier<'a> {
                             }
                             Err(e) => {
                                 if unknown.is_none() {
-                                    unknown = Some(format!("unknown: {}", e.reason));
+                                    unknown = Some(unknown_reason(&e.reason));
                                 }
                             }
                         }
@@ -3337,7 +3463,7 @@ impl<'a> Verifier<'a> {
                                         let mut senv = fields.clone();
                                         senv.insert("self".to_string(), out_val.clone());
                                         let inv = sd.invariant.as_ref().unwrap();
-                                        let res = eval_spec_bool(inv, &senv, &mut ctx);
+                                        let res = eval_predicate_bool(inv, &senv, &mut ctx);
                                         ctx.pkg = previous_pkg;
                                         res?
                                     }
@@ -3345,7 +3471,7 @@ impl<'a> Verifier<'a> {
                                         ctx.pkg = owner;
                                         env.insert("self".to_string(), out_val.clone());
                                         let inv = ed.invariant.as_ref().unwrap();
-                                        let res = eval_spec_bool(inv, &env, &mut ctx);
+                                        let res = eval_predicate_bool(inv, &env, &mut ctx);
                                         ctx.pkg = previous_pkg;
                                         res?
                                     }
@@ -3367,7 +3493,7 @@ impl<'a> Verifier<'a> {
                                 }
                                 Err(e) => {
                                     if unknown.is_none() {
-                                        unknown = Some(format!("unknown: {}", e.reason));
+                                        unknown = Some(unknown_reason(&e.reason));
                                     }
                                 }
                             }
@@ -3409,96 +3535,19 @@ impl<'a> Verifier<'a> {
     }
 
     pub fn verify_all_smts(&self) -> Vec<Obligation> {
+        let mut seen = BTreeSet::new();
+        self.verify_all_smts_with_seen(&mut seen)
+    }
+
+    pub(crate) fn verify_all_smts_with_seen(
+        &self,
+        decl_seen: &mut BTreeSet<String>,
+    ) -> Vec<Obligation> {
         let mut out: Vec<Obligation> = Vec::new();
         // A4/A9: public refined/invariant declarations with unsupported or
         // generic predicates are visible failed obligations with structured
-        // reasons (error-level for api/export).
-        for refine in &self.pkg.refines {
-            if !(refine.api || refine.exported) {
-                continue;
-            }
-            let qual = format!("{}.{}", self.pkg.name, refine.name);
-            let reason_code = if refine.generic {
-                Some("unsupported-generic")
-            } else if refine.predicate_unsupported.is_some()
-                || !predicate_expr_supported(&refine.predicate)
-            {
-                Some("unsupported-predicate")
-            } else {
-                None
-            };
-            if let Some(code) = reason_code {
-                let mut ob = Obligation::base(
-                    &format!("{}#refine", qual),
-                    &qual,
-                    "refine",
-                    Some(&self.file),
-                    Some(refine.line),
-                    Status::Failed,
-                );
-                ob.trivially_satisfied = false;
-                ob.reason = Some(code.to_string());
-                out.push(ob);
-            }
-        }
-        for sd in &self.pkg.structs {
-            if !(sd.api || sd.exported) {
-                continue;
-            }
-            let Some(inv) = &sd.invariant else {
-                continue;
-            };
-            let qual = format!("{}.{}", self.pkg.name, sd.name);
-            let reason_code = if sd.generic {
-                Some("unsupported-generic")
-            } else if sd.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
-                Some("unsupported-predicate")
-            } else {
-                None
-            };
-            if let Some(code) = reason_code {
-                let mut ob = Obligation::base(
-                    &format!("{}#invariant", qual),
-                    &qual,
-                    "invariant",
-                    Some(&self.file),
-                    Some(sd.line),
-                    Status::Failed,
-                );
-                ob.trivially_satisfied = false;
-                ob.reason = Some(code.to_string());
-                out.push(ob);
-            }
-        }
-        for ed in &self.pkg.enums {
-            if !(ed.api || ed.exported) {
-                continue;
-            }
-            let Some(inv) = &ed.invariant else {
-                continue;
-            };
-            let qual = format!("{}.{}", self.pkg.name, ed.name);
-            let reason_code = if ed.generic {
-                Some("unsupported-generic")
-            } else if ed.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
-                Some("unsupported-predicate")
-            } else {
-                None
-            };
-            if let Some(code) = reason_code {
-                let mut ob = Obligation::base(
-                    &format!("{}#invariant", qual),
-                    &qual,
-                    "invariant",
-                    Some(&self.file),
-                    Some(ed.line),
-                    Status::Failed,
-                );
-                ob.trivially_satisfied = false;
-                ob.reason = Some(code.to_string());
-                out.push(ob);
-            }
-        }
+        // reasons (error-level for api/export), including imported packages.
+        collect_declaration_support_obligations(self.pkg, &self.file, decl_seen, &mut out);
         // Refined/invariant parameter rejection on api boundary.
         for fn_decl in &self.pkg.functions {
             if !fn_decl.api {

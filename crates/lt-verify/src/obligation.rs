@@ -43,6 +43,21 @@ pub mod reason {
         }
     }
 
+    /// Normalize solver-internal unknown reasons into A9 structured codes.
+    pub fn normalize_solver_reason(raw: &str) -> String {
+        let core = code(raw);
+        let mapped = match core {
+            "unsupported_spec_expr" | "unsupported-spec-expr" => UNSUPPORTED_CONSTRUCT,
+            other => other,
+        };
+        let had_prefix = raw.trim().starts_with("unknown:");
+        if had_prefix && !mapped.is_empty() {
+            format!("unknown: {}", mapped)
+        } else {
+            mapped.to_string()
+        }
+    }
+
     /// Allowed status scope for the A9 structured reasons.
     pub fn allowed_status(raw: &str) -> Option<Status> {
         match code(raw) {

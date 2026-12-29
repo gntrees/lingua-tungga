@@ -447,6 +447,12 @@ impl<'a> LowerCtx<'a> {
         let mut pkg = Package {
             name: pkg_decl.name.clone(),
             key: self.key(self.module_id).to_string(),
+            source_file: self
+                .program
+                .modules
+                .get(self.module_id)
+                .map(|m| m.path.to_string_lossy().to_string())
+                .unwrap_or_default(),
             functions: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
@@ -1095,6 +1101,20 @@ fn convert_binop(op: sast::BinOp) -> Option<&'static str> {
 /// Strict adapter for CLI verification: parse and type-check through
 /// `lt-syntax`/`lt-hir`, returning diagnostics as errors.
 pub fn parse_files(files: &[String]) -> Result<Vec<FrontendFile>, String> {
+    parse_files_impl(files, false)
+}
+
+/// Parse files for verification: public predicate-support diagnostics are
+/// retained as declaration obligations in the receipt rather than aborting
+/// parsing. All other HIR diagnostics still fail.
+pub(crate) fn parse_files_for_verify(files: &[String]) -> Result<Vec<FrontendFile>, String> {
+    parse_files_impl(files, true)
+}
+
+fn parse_files_impl(
+    files: &[String],
+    tolerate_predicate_support: bool,
+) -> Result<Vec<FrontendFile>, String> {
     if files.is_empty() {
         return Ok(Vec::new());
     }
@@ -1110,7 +1130,7 @@ pub fn parse_files(files: &[String]) -> Result<Vec<FrontendFile>, String> {
     let remaining: Vec<_> = out
         .diagnostics
         .iter()
-        .filter(|fd| !is_predicate_support_diagnostic(fd))
+        .filter(|fd| !(tolerate_predicate_support && is_predicate_support_diagnostic(fd)))
         .cloned()
         .collect();
     if !remaining.is_empty() {
@@ -1156,19 +1176,13 @@ fn load_source(src: &str, strict: bool) -> Result<Package, String> {
     loader.add("inline.lt", src);
     let entry = PathBuf::from("inline.lt");
     let out = check_entries(&[entry], &mut loader);
-    let remaining: Vec<_> = out
-        .diagnostics
-        .iter()
-        .filter(|fd| !is_predicate_support_diagnostic(fd))
-        .cloned()
-        .collect();
-    if strict && !remaining.is_empty() {
+    if strict && !out.diagnostics.is_empty() {
         let mut sources = HashMap::new();
         sources.insert(
             lt_hir::normalize(PathBuf::from("inline.lt")),
             src.to_string(),
         );
-        return Err(format_diagnostics(&remaining, &sources));
+        return Err(format_diagnostics(&out.diagnostics, &sources));
     }
     if !out.diagnostics.is_empty() && !strict {
         // Reject syntax errors even in lenient mode; type-check diagnostics are
