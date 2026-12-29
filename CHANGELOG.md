@@ -4,6 +4,15 @@
 
 ### Added
 
+- **Verification A7 constructs, ghost-only spec hash, and visible predicate
+  errors.** `lt-verify` now lowers/executes `match`, `?`, package bindings,
+  `for`/`break`/`continue`, indexing and destructuring, degrades unmodeled
+  symbolic constructs to `unknown: unsupported-construct`, and hashes only
+  ghost spec forms into `spec_sha256`. `lt-hir`/`lt-ir` reject public
+  (`api`/export) refine/invariant predicates outside the emitter subset with
+  `unsupported-predicate`, reject public generic refine/invariants with
+  `unsupported-generic`, and keep the private defensive stub only.
+
 - **Verification unified front-end.** `crates/lt-verify` now parses and
   type-checks real `.lt` files through `lt-syntax`/`lt-hir`; its old subset
   lexer/parser was deleted. The adapter lowers declarations, contracts,
