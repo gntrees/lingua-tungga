@@ -945,10 +945,13 @@ Open before D12 pilot:
       warning plumbing yet).
 - [ ] Generic procedure contracts report `unknown: generic` (D11) until
       post-pilot; no guessing of trait axioms.
-- [ ] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
+- [x] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
       calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
       golden cross-target candidate-sequence conformance; `runner-error` /
-      `runner-unavailable` handling (A2).
+      `runner-unavailable` handling (A2). Native harnesses cover the scalar
+      verifier subset; composite types (128-bit, Option/Result/List/Map/Dict/
+      Set, user structs/enums, C Ascii) remain on the Rust property-engine
+      fallback and are a documented gap.
 - [x] Tier 4 full activation: symbolic `check_<type>` narrowing (match/if
       is_some/is_none/==None) + construction obligations on
       let/assign/return/arg/return/field/constructor/enum payload paths (A5);

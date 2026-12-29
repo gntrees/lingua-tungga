@@ -18,9 +18,7 @@ options:
   --emit-tests --out DIR            generate Tier 1 property test harnesses
                                     under DIR/<target>/ (one of ts|py|go|c|rs)
   -t ts|py|go|c|rs                  Tier 1 target (repeatable; default ts;
-      |all                         all five; runtime contracts execution
-                                    currently supports only ts, while
-                                    --emit-tests supports all five)
+      |all                         all five; runs native target harnesses)
   --out DIR                         output dir (default out/verify)"
     );
     2
@@ -140,13 +138,6 @@ pub fn run(argv: &[String]) -> i32 {
     }
     if !explicit_targets.is_empty() {
         opts.targets = explicit_targets;
-    }
-    if !opts.emit_tests && opts.targets.iter().any(|t| t != "ts") {
-        eprintln!(
-            "verify: runtime Tier 1 execution currently supports only -t ts; \
-use --emit-tests for py/go/c/rs harness generation"
-        );
-        return 2;
     }
     if opts.levels.smt {
         match opts.solver.as_deref() {

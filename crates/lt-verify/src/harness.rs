@@ -1,0 +1,1614 @@
+//! Native Tier 1 harness generation (design amendment A2).
+//!
+//! Each target harness contains the shared mulberry32 PRNG, type-directed
+//! sampler, greedy shrinker and accepted-count accounting, imports the compiled
+//! LT package for the input, calls the real target procedures, evaluates the
+//! `requires`/`ensures` contracts, and prints one `LT_VERIFY_RESULT {...}` line
+//! per obligation. `lt verify --level contracts` runs these harnesses and
+//! parses those lines into the receipt.
+
+use crate::ast::{ClauseKind, Expr, ExprKind, FnDecl, Package, TypeExpr};
+use crate::hash::seed_for;
+use crate::int::{IntLit, IntType};
+use crate::json::Json;
+use lt_hir::{check_entries, FsLoader};
+use lt_ir::IrProgram;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+mod c_target;
+mod go_target;
+mod py_target;
+mod rs_target;
+mod ts_target;
+
+pub const RESULT_PREFIX: &str = "LT_VERIFY_RESULT ";
+pub const CANDIDATE_PREFIX: &str = "LT_VERIFY_CANDIDATE ";
+
+#[derive(Debug, Clone)]
+pub enum Desc {
+    Num {
+        edges: Vec<i128>,
+        special: bool,
+        unsigned: bool,
+        min: i128,
+        max: i128,
+    },
+    Bool,
+    Str,
+    Unit,
+}
+
+#[derive(Debug, Clone)]
+pub struct ParamSpec {
+    pub name: String,
+    /// Resolved (refinement-erased) scalar type name.
+    pub base_type: String,
+    pub desc: Desc,
+    pub refine_pred: Option<Expr>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ClauseSpec {
+    pub id: String,
+    pub expr: Expr,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProcSpec {
+    pub qual: String,
+    pub seed: u32,
+    pub api: bool,
+    pub params: Vec<ParamSpec>,
+    pub ret_type: Option<String>,
+    pub requires: Vec<ClauseSpec>,
+    pub guard_clauses: Vec<ClauseSpec>,
+    pub ensures: Vec<ClauseSpec>,
+    pub assumption_count: usize,
+    pub module_id: usize,
+    pub fn_index: usize,
+    pub module_name: String,
+    pub fn_name: String,
+    pub target_symbol: String,
+    pub target_import: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct HarnessSpec {
+    pub target: String,
+    pub file: String,
+    pub attempts: u64,
+    pub min_accepted: u64,
+    pub procs: Vec<ProcSpec>,
+    pub supported_ids: Vec<String>,
+    pub skipped_ids: Vec<String>,
+}
+
+pub struct RenderedHarness {
+    pub content: String,
+    pub supported_ids: BTreeSet<String>,
+    pub skipped_ids: BTreeSet<String>,
+}
+
+fn base_type(ty0: &TypeExpr, pkg: &Package) -> TypeExpr {
+    let mut ty = ty0.clone();
+    loop {
+        if let Some(r) = pkg.find_refine(&ty.name) {
+            ty = r.base.clone();
+        } else {
+            return ty;
+        }
+    }
+}
+
+fn scalar_kind(name: &str) -> Option<ScalarKind> {
+    if let Some(ft) = IntType::from_name(name) {
+        if ft.bits() > 64 {
+            return None;
+        }
+        return Some(ScalarKind::Fixed(ft));
+    }
+    match name {
+        "Int" | "Z" | "Nat" => Some(ScalarKind::Int),
+        "Bool" => Some(ScalarKind::Bool),
+        "Utf8" | "Str" | "Ascii" => Some(ScalarKind::Str),
+        "Unit" => Some(ScalarKind::Unit),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScalarKind {
+    Fixed(IntType),
+    Int,
+    Bool,
+    Str,
+    Unit,
+}
+
+pub fn type_supported(target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
+    let base = base_type(ty, pkg);
+    let Some(k) = scalar_kind(&base.name) else {
+        return false;
+    };
+    // The C emitter has no host string conversion helper for `Ascii`; keep
+    // Ascii on the Rust engine fallback for C only.
+    if target == "c" && base.name == "Ascii" {
+        return false;
+    }
+    // C/Rust/Go emitters only implement fixed-width integers reliably; legacy
+    // `Int` values are still accepted where the target emits int64.
+    let _ = k;
+    true
+}
+
+fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
+        ExprKind::Path(parts) => {
+            if parts.len() == 1 && names.contains(&parts[0]) {
+                return true;
+            }
+            if parts.len() == 1 {
+                if let Some(b) = pkg.find_binding(&parts[0]) {
+                    if let Some(v) = &b.value {
+                        return const_expr_value(v, pkg).is_some();
+                    }
+                }
+            }
+            false
+        }
+        ExprKind::Un { op, e } => matches!(op.as_str(), "-" | "!") && expr_supported(e, names, pkg),
+        ExprKind::Bin { op, l, r } => {
+            matches!(
+                op.as_str(),
+                "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||"
+            ) && expr_supported(l, names, pkg)
+                && expr_supported(r, names, pkg)
+        }
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Field { base, name } = &callee.kind {
+                if name == "len" && args.is_empty() {
+                    return expr_supported(base, names, pkg);
+                }
+            }
+            false
+        }
+        ExprKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            let then_expr = single_expr_stmt(then_body);
+            let else_expr = else_body.as_deref().and_then(single_expr_stmt);
+            match (then_expr, else_expr) {
+                (Some(t), Some(f)) => {
+                    expr_supported(cond, names, pkg)
+                        && expr_supported(t, names, pkg)
+                        && expr_supported(f, names, pkg)
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+fn single_expr_stmt(body: &[crate::ast::Stmt]) -> Option<&Expr> {
+    if body.len() != 1 {
+        return None;
+    }
+    match &body[0] {
+        crate::ast::Stmt::Expr(e) => Some(e),
+        crate::ast::Stmt::Return(Some(e)) => Some(e),
+        _ => None,
+    }
+}
+
+fn const_expr_value(e: &Expr, pkg: &Package) -> Option<ConstVal> {
+    match &e.kind {
+        ExprKind::Num(n) => Some(ConstVal::Int(n.to_i128()?)),
+        ExprKind::Bool(b) => Some(ConstVal::Bool(*b)),
+        ExprKind::Str(s) => Some(ConstVal::Str(s.clone())),
+        ExprKind::Un { op, e } if op == "-" => match const_expr_value(e, pkg)? {
+            ConstVal::Int(v) => Some(ConstVal::Int(v.checked_neg()?)),
+            _ => None,
+        },
+        ExprKind::Path(parts) if parts.len() == 1 => {
+            let b = pkg.find_binding(&parts[0])?;
+            const_expr_value(b.value.as_ref()?, pkg)
+        }
+        _ => None,
+    }
+}
+
+enum ConstVal {
+    Int(i128),
+    Bool(bool),
+    Str(String),
+}
+
+fn param_desc(ty: &TypeExpr, pkg: &Package) -> Result<(String, Desc), String> {
+    let base = base_type(ty, pkg);
+    let name = base.name.as_str();
+    if let Some(ft) = IntType::from_name(name) {
+        if ft.bits() > 64 {
+            return Err(format!("unsupported native integer type {}", name));
+        }
+        let (edges, special, unsigned, min, max) = if name == "I64" {
+            (
+                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
+                true,
+                false,
+                i64::MIN as i128,
+                i64::MAX as i128,
+            )
+        } else {
+            let base_edges: Vec<i128> = if ft.is_signed() {
+                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 127]
+            } else {
+                vec![0, 1, 2, 3, 5, 10, 20, 255]
+            };
+            let mut edges: Vec<i128> = base_edges
+                .into_iter()
+                .filter(|v| ft.contains_i128(*v))
+                .collect();
+            if let Some((mn, mx)) = ft.symbolic_bounds() {
+                if !edges.contains(&mn) {
+                    edges.push(mn);
+                }
+                if !edges.contains(&mx) {
+                    edges.push(mx);
+                }
+            }
+            if edges.is_empty() {
+                edges.push(0);
+            }
+            let (mn, mx) = if ft.is_signed() {
+                (ft.min_i128(), ft.max_i128().unwrap_or(i128::MAX))
+            } else {
+                (0, ft.max_i128().unwrap_or(i128::MAX))
+            };
+            (edges, false, !ft.is_signed(), mn, mx)
+        };
+        return Ok((
+            base.name.clone(),
+            Desc::Num {
+                edges,
+                special,
+                unsigned,
+                min,
+                max,
+            },
+        ));
+    }
+    match name {
+        "Int" | "Z" | "Nat" => {
+            let unsigned = name == "Nat";
+            let edges: Vec<i128> = if unsigned {
+                vec![0, 1, 2, 3, 5, 10, 20, 255]
+            } else {
+                vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255]
+            };
+            Ok((
+                base.name.clone(),
+                Desc::Num {
+                    edges,
+                    special: true, // legacy Int has no fixed-width clamp
+                    unsigned,
+                    min: i64::MIN as i128,
+                    max: i64::MAX as i128,
+                },
+            ))
+        }
+        "Bool" => Ok((base.name.clone(), Desc::Bool)),
+        "Utf8" | "Str" | "Ascii" => Ok((base.name.clone(), Desc::Str)),
+        "Unit" => Ok((base.name.clone(), Desc::Unit)),
+        _ => Err(format!("unsupported native parameter type {}", base.name)),
+    }
+}
+
+fn target_fn_info(
+    target: &str,
+    pkg: &Package,
+    ir: &IrProgram,
+    fn_decl: &FnDecl,
+) -> Option<(usize, usize, String, String, String)> {
+    let module = ir.modules.iter().find(|m| m.name == pkg.name)?;
+    let (fn_index, ir_fn) = module
+        .functions
+        .iter()
+        .enumerate()
+        .find(|(_, f)| f.name == fn_decl.name)?;
+    if !ir_fn.generics.is_empty() {
+        return None;
+    }
+    let module_name = module.name.clone();
+    let (symbol, import) = match target {
+        "ts" => {
+            let slug: String = module
+                .name
+                .rsplit('/')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+                .collect();
+            let sym = if ir_fn.is_api {
+                lt_emit_ts::ts::camel(&fn_decl.name)
+            } else if ir_fn.is_export {
+                format!("_lt_{}_{}", slug, lt_emit_ts::ts::camel(&fn_decl.name))
+            } else {
+                format!("_{}", lt_emit_ts::ts::camel(&fn_decl.name))
+            };
+            (sym, format!("./src/{}.ts", module.name))
+        }
+        "py" => {
+            let sym = py_function_symbol(module, &fn_decl.name, ir_fn);
+            let import = format!("gen.{}", module.name.replace('/', "."));
+            (sym, import)
+        }
+        "go" => {
+            let sym = format!("LtVerifyM{}F{}", module.id, fn_index);
+            let import = format!("linguatungga/gen/{}", module.name);
+            (sym, import)
+        }
+        "c" => {
+            let package = module.name.rsplit('/').next().unwrap_or(&module.name);
+            let sym = lt_emit_c::function_base(package, &fn_decl.name, ir_fn.is_api);
+            (sym, "lt_api.h".to_string())
+        }
+        "rs" => {
+            let package = module.name.rsplit('/').next().unwrap_or(&module.name);
+            let module_ident = rust_ident(package);
+            let sym = format!("{}::{}", module_ident, rust_ident(&fn_decl.name));
+            (sym, "lingua_tungga_out".to_string())
+        }
+        _ => return None,
+    };
+    Some((module.id, fn_index, module_name, symbol, import))
+}
+
+const PY_RESERVED: &[&str] = &[
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue",
+    "def", "del", "elif", "else", "except", "finally", "for", "from", "global", "if", "import",
+    "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return", "try", "while",
+    "with", "yield", "match", "case", "self",
+];
+
+fn py_package_slug(module: &lt_ir::IrModule) -> String {
+    module
+        .name
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+fn py_top_name(slug: &str, name: &str, is_export: bool, is_api: bool) -> String {
+    if is_api {
+        lt_emit_py::py::snake(name)
+    } else if is_export {
+        format!("_lt_{}_{}", slug, lt_emit_py::py::snake(name))
+    } else {
+        format!("_{}", lt_emit_py::py::snake(name))
+    }
+}
+
+fn py_binding_name(slug: &str, name: &str, is_export: bool) -> String {
+    let base = if PY_RESERVED.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.to_string()
+    };
+    if is_export {
+        format!("_lt_{}_{}", slug, base)
+    } else {
+        format!("_{}", base)
+    }
+}
+
+fn py_function_symbol(module: &lt_ir::IrModule, name: &str, ir_fn: &lt_ir::IrFn) -> String {
+    let slug = py_package_slug(module);
+    if ir_fn.is_api || ir_fn.is_export {
+        return py_top_name(&slug, name, ir_fn.is_export, ir_fn.is_api);
+    }
+    let mut candidate = format!("_{}", lt_emit_py::py::snake(name));
+    if candidate != "_lt" {
+        return candidate;
+    }
+    let mut suffix = 2;
+    loop {
+        candidate = format!("_lt_{}", suffix);
+        let taken = module.functions.iter().any(|f| {
+            f.name != name && py_top_name(&slug, &f.name, f.is_export, f.is_api) == candidate
+        }) || module
+            .bindings
+            .iter()
+            .any(|b| b.name != name && py_binding_name(&slug, &b.name, b.is_export) == candidate);
+        if !taken {
+            return candidate;
+        }
+        suffix += 1;
+    }
+}
+
+fn rust_sanitize(name: &str) -> String {
+    let mut out = String::new();
+    for ch in name.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch);
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        out.insert(0, '_');
+    }
+    out
+}
+
+fn rust_is_keyword(name: &str) -> bool {
+    matches!(
+        name,
+        "as" | "break"
+            | "const"
+            | "continue"
+            | "crate"
+            | "else"
+            | "enum"
+            | "extern"
+            | "false"
+            | "fn"
+            | "for"
+            | "if"
+            | "impl"
+            | "in"
+            | "let"
+            | "loop"
+            | "match"
+            | "mod"
+            | "move"
+            | "mut"
+            | "pub"
+            | "ref"
+            | "return"
+            | "self"
+            | "Self"
+            | "static"
+            | "struct"
+            | "super"
+            | "trait"
+            | "true"
+            | "type"
+            | "unsafe"
+            | "use"
+            | "where"
+            | "while"
+            | "async"
+            | "await"
+            | "dyn"
+            | "abstract"
+            | "become"
+            | "box"
+            | "do"
+            | "final"
+            | "macro"
+            | "override"
+            | "priv"
+            | "typeof"
+            | "unsized"
+            | "virtual"
+            | "yield"
+            | "try"
+    )
+}
+
+fn rust_ident(name: &str) -> String {
+    let name = rust_sanitize(name);
+    if !rust_is_keyword(&name) {
+        return name;
+    }
+    if matches!(name.as_str(), "self" | "Self" | "super" | "crate") {
+        format!("{name}_")
+    } else {
+        format!("r#{name}")
+    }
+}
+
+pub fn build_harness_spec(
+    target: &str,
+    pkg: &Package,
+    file: &str,
+    ir: &IrProgram,
+    attempts: u64,
+    min_accepted: u64,
+) -> HarnessSpec {
+    let mut procs = Vec::new();
+    let mut supported_ids = Vec::new();
+    let mut skipped_ids = Vec::new();
+    for fn_decl in &pkg.functions {
+        if fn_decl.ghost {
+            continue;
+        }
+        let requires: Vec<_> = fn_decl
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Requires)
+            .collect();
+        let ensures: Vec<_> = fn_decl
+            .clauses
+            .iter()
+            .filter(|c| c.kind == ClauseKind::Ensures)
+            .collect();
+        if requires.is_empty() && ensures.is_empty() {
+            continue;
+        }
+        let qual = format!("{}.{}", pkg.name, fn_decl.name);
+        let all_ids: Vec<String> = requires
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("{}#requires[{}]", qual, i))
+            .chain(
+                ensures
+                    .iter()
+                    .enumerate()
+                    .map(|(i, _)| format!("{}#ensures[{}]", qual, i)),
+            )
+            .collect();
+
+        let mut names = BTreeSet::new();
+        for (p, _) in &fn_decl.params {
+            names.insert(p.clone());
+        }
+        names.insert("out".to_string());
+        let mut supported = true;
+        let mut params = Vec::new();
+        for (pname, pty) in &fn_decl.params {
+            if !type_supported(target, pty, pkg) {
+                supported = false;
+                break;
+            }
+            let (base_name, desc) = match param_desc(pty, pkg) {
+                Ok(v) => v,
+                Err(_) => {
+                    supported = false;
+                    break;
+                }
+            };
+            let mut refine_pred = None;
+            if let Some((_, r)) = pkg.find_refine_owner(&pty.name) {
+                let mut rnames = BTreeSet::new();
+                rnames.insert("self".to_string());
+                if !expr_supported(&r.predicate, &rnames, pkg) {
+                    supported = false;
+                    break;
+                }
+                refine_pred = Some(r.predicate.clone());
+            }
+            params.push(ParamSpec {
+                name: pname.clone(),
+                base_type: base_name,
+                desc,
+                refine_pred,
+            });
+        }
+        if supported {
+            if let Some(rty) = &fn_decl.ret {
+                if !type_supported(target, rty, pkg) {
+                    supported = false;
+                }
+            }
+        }
+        if supported {
+            for c in &fn_decl.clauses {
+                if !matches!(
+                    c.kind,
+                    ClauseKind::Requires | ClauseKind::Ensures | ClauseKind::Assume
+                ) {
+                    continue;
+                }
+                if !expr_supported(&c.e, &names, pkg) {
+                    supported = false;
+                    break;
+                }
+            }
+        }
+        if !supported {
+            skipped_ids.extend(all_ids);
+            continue;
+        }
+        let Some((module_id, fn_index, module_name, symbol, import)) =
+            target_fn_info(target, pkg, ir, fn_decl)
+        else {
+            skipped_ids.extend(all_ids);
+            continue;
+        };
+        let mut requires_spec = Vec::new();
+        for (i, c) in requires.iter().enumerate() {
+            let id = format!("{}#requires[{}]", qual, i);
+            supported_ids.push(id.clone());
+            requires_spec.push(ClauseSpec {
+                id,
+                expr: c.e.clone(),
+            });
+        }
+        let guard_clauses: Vec<ClauseSpec> = fn_decl
+            .clauses
+            .iter()
+            .filter(|c| matches!(c.kind, ClauseKind::Requires | ClauseKind::Assume))
+            .enumerate()
+            .map(|(i, c)| ClauseSpec {
+                id: format!("{}#guard[{}]", qual, i),
+                expr: c.e.clone(),
+            })
+            .collect();
+        let mut ensures_spec = Vec::new();
+        for (i, c) in ensures.iter().enumerate() {
+            let id = format!("{}#ensures[{}]", qual, i);
+            supported_ids.push(id.clone());
+            ensures_spec.push(ClauseSpec {
+                id,
+                expr: c.e.clone(),
+            });
+        }
+        let ret_type = match &fn_decl.ret {
+            Some(rty) => Some(base_type(rty, pkg).name),
+            None => Some("Unit".to_string()),
+        };
+        procs.push(ProcSpec {
+            qual,
+            seed: seed_for(file, &format!("{}.{}", pkg.name, fn_decl.name), 0),
+            api: fn_decl.api,
+            params,
+            ret_type,
+            requires: requires_spec,
+            guard_clauses,
+            ensures: ensures_spec,
+            assumption_count: fn_decl
+                .clauses
+                .iter()
+                .filter(|c| c.kind == ClauseKind::Assume)
+                .count(),
+            module_id,
+            fn_index,
+            module_name,
+            fn_name: fn_decl.name.clone(),
+            target_symbol: symbol,
+            target_import: import,
+        });
+    }
+    HarnessSpec {
+        target: target.to_string(),
+        file: file.to_string(),
+        attempts,
+        min_accepted,
+        procs,
+        supported_ids,
+        skipped_ids,
+    }
+}
+
+pub fn render_harness(spec: &HarnessSpec, pkg: &Package) -> Result<RenderedHarness, String> {
+    let content = match spec.target.as_str() {
+        "ts" => ts_target::render(spec, pkg)?,
+        "py" => py_target::render(spec, pkg)?,
+        "go" => go_target::render(spec, pkg)?,
+        "c" => c_target::render(spec, pkg)?,
+        "rs" => rs_target::render(spec, pkg)?,
+        other => return Err(format!("unknown target {}", other)),
+    };
+    Ok(RenderedHarness {
+        content,
+        supported_ids: spec.supported_ids.iter().cloned().collect(),
+        skipped_ids: spec.skipped_ids.iter().cloned().collect(),
+    })
+}
+
+/* ------------------------- shared expression rendering ------------------ */
+
+pub trait Syntax {
+    fn quote(&self, s: &str) -> String;
+    fn bool_lit(&self, b: bool) -> String;
+    fn and_expr(&self, l: &str, r: &str) -> String;
+    fn or_expr(&self, l: &str, r: &str) -> String;
+    fn if_expr(&self, c: &str, t: &str, f: &str) -> String;
+    fn var_ref(&self, v: &str) -> String {
+        v.to_string()
+    }
+}
+
+fn render_expr(
+    syntax: &dyn Syntax,
+    e: &Expr,
+    bindings: &BTreeMap<String, String>,
+    pkg: &Package,
+) -> Result<String, String> {
+    match &e.kind {
+        ExprKind::Num(n) => Ok(format!("ltvIntS({})", syntax.quote(&n.to_string()))),
+        ExprKind::Bool(b) => Ok(format!("ltvBool({})", syntax.bool_lit(*b))),
+        ExprKind::Str(s) => Ok(format!("ltvStr({})", syntax.quote(s))),
+        ExprKind::Path(parts) => {
+            if parts.len() == 1 {
+                if let Some(v) = bindings.get(&parts[0]) {
+                    return Ok(syntax.var_ref(v));
+                }
+                if let Some(b) = pkg.find_binding(&parts[0]) {
+                    if let Some(v) = &b.value {
+                        if let Some(c) = const_expr_value(v, pkg) {
+                            return match c {
+                                ConstVal::Int(i) => {
+                                    Ok(format!("ltvIntS({})", syntax.quote(&i.to_string())))
+                                }
+                                ConstVal::Bool(b) => Ok(format!("ltvBool({})", syntax.bool_lit(b))),
+                                ConstVal::Str(s) => Ok(format!("ltvStr({})", syntax.quote(&s))),
+                            };
+                        }
+                    }
+                }
+            }
+            Err(format!("unsupported path in contract: {:?}", parts))
+        }
+        ExprKind::Un { op, e } => {
+            let inner = render_expr(syntax, e, bindings, pkg)?;
+            match op.as_str() {
+                "-" => Ok(format!("ltvNeg({})", inner)),
+                "!" => Ok(format!("ltvNot({})", inner)),
+                _ => Err(format!("unsupported unary op {}", op)),
+            }
+        }
+        ExprKind::Bin { op, l, r } => {
+            let left = render_expr(syntax, l, bindings, pkg)?;
+            let right = render_expr(syntax, r, bindings, pkg)?;
+            match op.as_str() {
+                "+" => Ok(format!("ltvAdd({}, {})", left, right)),
+                "-" => Ok(format!("ltvSub({}, {})", left, right)),
+                "*" => Ok(format!("ltvMul({}, {})", left, right)),
+                "/" => Ok(format!("ltvDiv({}, {})", left, right)),
+                "%" => Ok(format!("ltvRem({}, {})", left, right)),
+                "==" => Ok(format!("ltvEq({}, {})", left, right)),
+                "!=" => Ok(format!("ltvNe({}, {})", left, right)),
+                "<" => Ok(format!("ltvLt({}, {})", left, right)),
+                "<=" => Ok(format!("ltvLe({}, {})", left, right)),
+                ">" => Ok(format!("ltvGt({}, {})", left, right)),
+                ">=" => Ok(format!("ltvGe({}, {})", left, right)),
+                "&&" => {
+                    let lcond = format!("ltvTruth({})", left);
+                    Ok(syntax.and_expr(&lcond, &right))
+                }
+                "||" => {
+                    let lcond = format!("ltvTruth({})", left);
+                    Ok(syntax.or_expr(&lcond, &right))
+                }
+                _ => Err(format!("unsupported binary op {}", op)),
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Field { base, name } = &callee.kind {
+                if name == "len" && args.is_empty() {
+                    let b = render_expr(syntax, base, bindings, pkg)?;
+                    return Ok(format!("ltvLen({})", b));
+                }
+            }
+            Err("unsupported call in contract".to_string())
+        }
+        ExprKind::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            let c = render_expr(syntax, cond, bindings, pkg)?;
+            let t = single_expr_stmt(then_body)
+                .ok_or_else(|| "unsupported if branch in contract".to_string())?;
+            let f = else_body
+                .as_deref()
+                .and_then(single_expr_stmt)
+                .ok_or_else(|| "unsupported if branch in contract".to_string())?;
+            let te = render_expr(syntax, t, bindings, pkg)?;
+            let fe = render_expr(syntax, f, bindings, pkg)?;
+            Ok(syntax.if_expr(&format!("ltvTruth({})", c), &te, &fe))
+        }
+        _ => Err("unsupported expression in contract".to_string()),
+    }
+}
+
+/* --------------------------- generated code helpers --------------------- */
+
+pub fn numeric_lit(target: &str, v: i64) -> String {
+    match target {
+        "ts" => format!("{}n", v),
+        "py" => v.to_string(),
+        "go" => format!("int64({})", v),
+        "c" => format!("INT64_C({})", v),
+        "rs" => format!("{}i128", v),
+        _ => v.to_string(),
+    }
+}
+
+pub fn numeric_zero(target: &str) -> String {
+    numeric_lit(target, 0)
+}
+
+pub fn numeric_one(target: &str) -> String {
+    numeric_lit(target, 1)
+}
+
+pub fn numeric_neg_one(target: &str) -> String {
+    numeric_lit(target, -1)
+}
+
+/* ------------------------- compilation + package write ----------------- */
+
+fn is_predicate_support_message(message: &str) -> bool {
+    message.contains("(unsupported-predicate)") || message.contains("(unsupported-generic)")
+}
+
+fn neutralize_unsupported_predicates(predicate: &mut lt_ir::IrPredicate) {
+    match predicate {
+        lt_ir::IrPredicate::Unsupported { .. } => {
+            *predicate = lt_ir::IrPredicate::Bool(false);
+        }
+        lt_ir::IrPredicate::Field { base, .. } => neutralize_unsupported_predicates(base),
+        lt_ir::IrPredicate::Unary { value, .. } => neutralize_unsupported_predicates(value),
+        lt_ir::IrPredicate::Binary { lhs, rhs, .. } => {
+            neutralize_unsupported_predicates(lhs);
+            neutralize_unsupported_predicates(rhs);
+        }
+        _ => {}
+    }
+}
+
+fn sanitize_ir_predicates(ir: &mut IrProgram) {
+    for module in &mut ir.modules {
+        for refine in &mut module.refines {
+            neutralize_unsupported_predicates(&mut refine.predicate);
+        }
+        for strukt in &mut module.structs {
+            if !strukt.generics.is_empty() {
+                // Generic public invariants are rejected by HIR; when emission
+                // tolerates that diagnostic, drop the invariant rather than
+                // emitting a check function with unsatisfied trait bounds.
+                strukt.invariant = None;
+                continue;
+            }
+            if let Some(invariant) = &mut strukt.invariant {
+                neutralize_unsupported_predicates(invariant);
+            }
+        }
+        for enumeration in &mut module.enums {
+            if !enumeration.generics.is_empty() {
+                enumeration.invariant = None;
+                continue;
+            }
+            if let Some(invariant) = &mut enumeration.invariant {
+                neutralize_unsupported_predicates(invariant);
+            }
+        }
+    }
+}
+
+pub fn compile_ir(files: &[String]) -> Result<IrProgram, String> {
+    let entries: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
+    let mut loader = FsLoader;
+    let checked = check_entries(&entries, &mut loader);
+    if !checked.is_ok() {
+        if let Some(first) = checked
+            .diagnostics
+            .iter()
+            .find(|d| !is_predicate_support_message(&d.diagnostic.message))
+        {
+            return Err(first.diagnostic.message.clone());
+        }
+        let has_any = !checked.diagnostics.is_empty();
+        if has_any {
+            // Only tolerated predicate-support / generic diagnostics remain.
+        } else {
+            return Err("type check failed".to_string());
+        }
+    }
+    let names: Vec<String> = checked
+        .program
+        .modules
+        .iter()
+        .map(|m| m.name.clone())
+        .collect();
+    let (mut ir, diagnostics) = lt_ir::lower_program(&checked.program, &checked.types, names);
+    if let Some((_, first)) = diagnostics
+        .iter()
+        .find(|(_, d)| !is_predicate_support_message(&d.message))
+    {
+        return Err(first.message.clone());
+    }
+    sanitize_ir_predicates(&mut ir);
+    Ok(ir)
+}
+
+fn patch_ts_imports(content: &str) -> String {
+    let mut out = String::new();
+    for line in content.lines() {
+        let mut changed = line.to_string();
+        for marker in ["from \"", "import \""] {
+            if let Some(pos) = changed.find(marker) {
+                let start = pos + marker.len();
+                if let Some(end_rel) = changed[start..].find('"') {
+                    let end = start + end_rel;
+                    let spec = &changed[start..end];
+                    if spec.starts_with('.') && !spec.ends_with(".ts") && !spec.ends_with(".json") {
+                        let last = spec.rsplit('/').next().unwrap_or(spec);
+                        if !last.contains('.') {
+                            changed.replace_range(end..end, ".ts");
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str(&changed);
+        out.push('\n');
+    }
+    out
+}
+
+fn write_file(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create '{}': {}", parent.display(), e))?;
+    }
+    fs::write(path, content).map_err(|e| format!("cannot write '{}': {}", path.display(), e))
+}
+
+fn go_package_name(module_name: &str) -> String {
+    let base = module_name.rsplit('/').next().unwrap_or(module_name);
+    let mut out = String::new();
+    for ch in base.chars() {
+        if ch.is_ascii_alphanumeric() || ch == '_' {
+            out.push(ch.to_ascii_lowercase());
+        } else {
+            out.push('_');
+        }
+    }
+    if out.is_empty() || out.chars().next().is_some_and(|c| c.is_ascii_digit()) {
+        out.insert(0, 'p');
+    }
+    out
+}
+
+fn write_go_bridges(out_dir: &Path, ir: &IrProgram) -> Result<(), String> {
+    for module in &ir.modules {
+        let mut out = String::new();
+        out.push_str("// Generated by lt-verify: exported wrappers for native Tier 1 harnesses.\n");
+        out.push_str(&format!("package {}\n\n", go_package_name(&module.name)));
+        if module.functions.is_empty() {
+            continue;
+        }
+        out.push_str("import lt \"linguatungga/lt\"\n\n");
+        out.push_str("var _ = lt.Boundary[any]\n\n");
+        for (index, function) in module.functions.iter().enumerate() {
+            if !function.generics.is_empty() {
+                continue;
+            }
+            let params: Vec<String> = function
+                .params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    format!(
+                        "p{i} {}",
+                        lt_emit_go::native_contract_type(ir, module, &p.ty)
+                    )
+                })
+                .collect();
+            let ret_ty = lt_emit_go::native_contract_type(ir, module, &function.ret);
+            let is_unit = matches!(function.ret, lt_hir::Ty::Unit);
+            let target = if function.is_api {
+                lt_emit_go::go::export_name(&function.name)
+            } else if function.is_export {
+                format!(
+                    "Lt_{}{}",
+                    lt_emit_go::go::module_label(ir, module.id),
+                    lt_emit_go::go::export_name(&function.name)
+                )
+            } else {
+                lt_emit_go::go::local_name(&function.name)
+            };
+            let args: Vec<String> = (0..function.params.len())
+                .map(|i| format!("p{i}"))
+                .collect();
+            let sig = if is_unit {
+                format!(
+                    "func LtVerifyM{}F{}({}) {{",
+                    module.id,
+                    index,
+                    params.join(", ")
+                )
+            } else {
+                format!(
+                    "func LtVerifyM{}F{}({}) {} {{",
+                    module.id,
+                    index,
+                    params.join(", "),
+                    ret_ty
+                )
+            };
+            out.push_str(&sig);
+            if is_unit {
+                out.push_str(&format!("\n\t{}({})\n", target, args.join(", ")));
+            } else {
+                out.push_str(&format!("\n\treturn {}({})\n", target, args.join(", ")));
+            }
+            out.push_str("}\n\n");
+        }
+        let path = out_dir
+            .join("gen")
+            .join(&module.name)
+            .join("verify_bridge.go");
+        write_file(&path, &out)?;
+    }
+    Ok(())
+}
+
+/// Write the compiled LT package for `target` under `out_dir` (`<out>/<target>`).
+pub fn write_compiled_package(target: &str, ir: &IrProgram, out_dir: &Path) -> Result<(), String> {
+    let files: Vec<(PathBuf, String)> = match target {
+        "ts" => lt_emit_ts::emit_package_with_tests(ir)
+            .into_iter()
+            .map(|f| (f.path, patch_ts_imports(&f.contents)))
+            .collect(),
+        "py" => lt_emit_py::emit_package(ir)
+            .into_iter()
+            .map(|f| (f.path, f.contents))
+            .collect(),
+        "go" => lt_emit_go::emit_package(ir)
+            .into_iter()
+            .map(|f| (f.path, f.contents))
+            .collect(),
+        "c" => lt_emit_c::emit_package(ir)
+            .into_iter()
+            .map(|f| (f.path, f.contents))
+            .collect(),
+        "rs" => lt_emit_rs::emit_package(ir)
+            .into_iter()
+            .map(|f| (f.path, f.contents))
+            .collect(),
+        _ => return Err(format!("unknown target {}", target)),
+    };
+    for (rel, content) in files {
+        write_file(&out_dir.join(rel), &content)?;
+    }
+    if target == "go" {
+        write_go_bridges(out_dir, ir)?;
+    }
+    Ok(())
+}
+
+/// Append one `[[test]]` entry per Rust harness file to the emitted Cargo.toml.
+pub fn add_rust_test_entries(out_dir: &Path, harness_files: &[String]) -> Result<(), String> {
+    if harness_files.is_empty() {
+        return Ok(());
+    }
+    let cargo = out_dir.join("Cargo.toml");
+    let mut content = fs::read_to_string(&cargo)
+        .map_err(|e| format!("cannot read '{}': {}", cargo.display(), e))?;
+    for file in harness_files {
+        let stem = Path::new(file)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("verify_test");
+        if content.contains(&format!("name = \"{}\"", stem)) {
+            continue;
+        }
+        content.push_str(&format!(
+            "\n[[test]]\nname = \"{}\"\npath = \"{}\"\n",
+            stem, file
+        ));
+    }
+    fs::write(&cargo, content).map_err(|e| format!("cannot write '{}': {}", cargo.display(), e))
+}
+
+/* ------------------------------ JSON parsing --------------------------- */
+
+pub fn parse_json(input: &str) -> Result<Json, String> {
+    let bytes = input.as_bytes();
+    let mut pos = 0usize;
+    let value = parse_value(bytes, &mut pos)?;
+    skip_ws(bytes, &mut pos);
+    if pos != bytes.len() {
+        return Err("trailing characters in JSON".to_string());
+    }
+    Ok(value)
+}
+
+fn skip_ws(b: &[u8], p: &mut usize) {
+    while *p < b.len() && matches!(b[*p], b' ' | b'\t' | b'\r' | b'\n') {
+        *p += 1;
+    }
+}
+
+fn parse_value(b: &[u8], p: &mut usize) -> Result<Json, String> {
+    skip_ws(b, p);
+    let c = *b
+        .get(*p)
+        .ok_or_else(|| "unexpected end of JSON".to_string())?;
+    match c {
+        b'{' => {
+            *p += 1;
+            let mut fields = Vec::new();
+            skip_ws(b, p);
+            if b.get(*p) == Some(&b'}') {
+                *p += 1;
+                return Ok(Json::Obj(fields));
+            }
+            loop {
+                skip_ws(b, p);
+                let key = parse_string(b, p)?;
+                skip_ws(b, p);
+                if b.get(*p) != Some(&b':') {
+                    return Err("expected ':' in JSON object".to_string());
+                }
+                *p += 1;
+                let value = parse_value(b, p)?;
+                fields.push((key, value));
+                skip_ws(b, p);
+                match b.get(*p) {
+                    Some(b',') => *p += 1,
+                    Some(b'}') => {
+                        *p += 1;
+                        break;
+                    }
+                    _ => return Err("expected ',' or '}' in JSON object".to_string()),
+                }
+            }
+            Ok(Json::Obj(fields))
+        }
+        b'[' => {
+            *p += 1;
+            let mut items = Vec::new();
+            skip_ws(b, p);
+            if b.get(*p) == Some(&b']') {
+                *p += 1;
+                return Ok(Json::Arr(items));
+            }
+            loop {
+                let value = parse_value(b, p)?;
+                items.push(value);
+                skip_ws(b, p);
+                match b.get(*p) {
+                    Some(b',') => *p += 1,
+                    Some(b']') => {
+                        *p += 1;
+                        break;
+                    }
+                    _ => return Err("expected ',' or ']' in JSON array".to_string()),
+                }
+            }
+            Ok(Json::Arr(items))
+        }
+        b'"' => Ok(Json::Str(parse_string(b, p)?)),
+        b't' => {
+            if b[*p..].starts_with(b"true") {
+                *p += 4;
+                Ok(Json::Bool(true))
+            } else {
+                Err("invalid JSON token".to_string())
+            }
+        }
+        b'f' => {
+            if b[*p..].starts_with(b"false") {
+                *p += 5;
+                Ok(Json::Bool(false))
+            } else {
+                Err("invalid JSON token".to_string())
+            }
+        }
+        b'n' => {
+            if b[*p..].starts_with(b"null") {
+                *p += 4;
+                Ok(Json::Null)
+            } else {
+                Err("invalid JSON token".to_string())
+            }
+        }
+        b'-' | b'0'..=b'9' => {
+            let start = *p;
+            if b[*p] == b'-' {
+                *p += 1;
+            }
+            while *p < b.len() && b[*p].is_ascii_digit() {
+                *p += 1;
+            }
+            let s = std::str::from_utf8(&b[start..*p]).map_err(|e| e.to_string())?;
+            let n = s
+                .parse::<i64>()
+                .map_err(|e| format!("invalid JSON number: {}", e))?;
+            Ok(Json::Num(n))
+        }
+        _ => Err(format!("unexpected JSON character '{}'", c as char)),
+    }
+}
+
+fn parse_string(b: &[u8], p: &mut usize) -> Result<String, String> {
+    if b.get(*p) != Some(&b'"') {
+        return Err("expected JSON string".to_string());
+    }
+    *p += 1;
+    let mut out = String::new();
+    while *p < b.len() {
+        let c = b[*p];
+        *p += 1;
+        match c {
+            b'"' => return Ok(out),
+            b'\\' => {
+                let esc = *b.get(*p).ok_or_else(|| "bad escape".to_string())?;
+                *p += 1;
+                match esc {
+                    b'"' => out.push('"'),
+                    b'\\' => out.push('\\'),
+                    b'/' => out.push('/'),
+                    b'b' => out.push('\u{08}'),
+                    b'f' => out.push('\u{0c}'),
+                    b'n' => out.push('\n'),
+                    b'r' => out.push('\r'),
+                    b't' => out.push('\t'),
+                    b'u' => {
+                        let hex = std::str::from_utf8(
+                            b.get(*p..*p + 4)
+                                .ok_or_else(|| "bad unicode escape".to_string())?,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        let code = u32::from_str_radix(hex, 16)
+                            .map_err(|e| format!("bad unicode escape: {e}"))?;
+                        *p += 4;
+                        if let Some(ch) = char::from_u32(code) {
+                            out.push(ch);
+                        }
+                    }
+                    _ => return Err("unknown JSON escape".to_string()),
+                }
+            }
+            _ => {
+                let rest = std::str::from_utf8(&b[*p - 1..]).map_err(|e| e.to_string())?;
+                let ch = rest.chars().next().ok_or_else(|| "bad utf8".to_string())?;
+                out.push(ch);
+                *p += ch.len_utf8() - 1;
+            }
+        }
+    }
+    Err("unterminated JSON string".to_string())
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HarnessResult {
+    pub obligation_id: String,
+    pub target: String,
+    pub status: String,
+    pub seed: i64,
+    pub attempts: i64,
+    pub accepted: i64,
+    pub min_accepted: i64,
+    pub shrunk_input: Option<Json>,
+    pub witness_input: Option<Json>,
+    pub reason: Option<String>,
+}
+
+pub fn parse_result_lines(output: &str) -> Vec<HarnessResult> {
+    let mut results = Vec::new();
+    for raw in output.lines() {
+        let mut line = raw.trim();
+        if let Some(rest) = line.strip_prefix('#') {
+            line = rest.trim_start();
+        }
+        // Rust test harnesses / Node TAP may prefix diagnostics with `test ...`.
+        let Some(idx) = line.find(RESULT_PREFIX) else {
+            continue;
+        };
+        let payload_raw = line[idx + RESULT_PREFIX.len()..].trim();
+        // Node's TAP reporter escapes `#` inside diagnostic comments as `\#`;
+        // undo that before parsing the JSON result line.
+        let payload_unescaped = payload_raw.replace("\\#", "#");
+        let payload = payload_unescaped.as_str();
+        let Ok(json) = parse_json(payload) else {
+            continue;
+        };
+        let Json::Obj(fields) = json else {
+            continue;
+        };
+        let get =
+            |key: &str| -> Option<&Json> { fields.iter().find(|(k, _)| k == key).map(|(_, v)| v) };
+        let str_field = |key: &str| -> Option<String> {
+            match get(key) {
+                Some(Json::Str(s)) => Some(s.clone()),
+                _ => None,
+            }
+        };
+        let num_field = |key: &str| -> Option<i64> {
+            match get(key) {
+                Some(Json::Num(n)) => Some(*n),
+                _ => None,
+            }
+        };
+        let Some(obligation_id) = str_field("obligation_id") else {
+            continue;
+        };
+        let Some(target) = str_field("target") else {
+            continue;
+        };
+        let Some(status) = str_field("status") else {
+            continue;
+        };
+        let Some(seed) = num_field("seed") else {
+            continue;
+        };
+        let Some(attempts) = num_field("attempts") else {
+            continue;
+        };
+        let Some(accepted) = num_field("accepted") else {
+            continue;
+        };
+        let Some(min_accepted) = num_field("min_accepted") else {
+            continue;
+        };
+        let shrunk_input = match get("shrunk_input") {
+            Some(Json::Null) | None => None,
+            Some(v) => Some(v.clone()),
+        };
+        let witness_input = match get("witness_input") {
+            Some(Json::Null) | None => None,
+            Some(v) => Some(v.clone()),
+        };
+        let reason = match get("reason") {
+            Some(Json::Str(s)) if !s.is_empty() => Some(s.clone()),
+            _ => None,
+        };
+        results.push(HarnessResult {
+            obligation_id,
+            target,
+            status,
+            seed,
+            attempts,
+            accepted,
+            min_accepted,
+            shrunk_input,
+            witness_input,
+            reason,
+        });
+    }
+    results
+}
+
+pub fn parse_candidate_lines(output: &str) -> Vec<Json> {
+    let mut results = Vec::new();
+    for raw in output.lines() {
+        let mut line = raw.trim();
+        if let Some(rest) = line.strip_prefix('#') {
+            line = rest.trim_start();
+        }
+        let Some(idx) = line.find(CANDIDATE_PREFIX) else {
+            continue;
+        };
+        let payload = line[idx + CANDIDATE_PREFIX.len()..].trim();
+        if let Ok(json) = parse_json(payload) {
+            results.push(json);
+        }
+    }
+    results
+}
+
+pub fn harness_expected_ids(spec: &HarnessSpec) -> BTreeSet<String> {
+    spec.supported_ids.iter().cloned().collect()
+}
+
+pub fn json_to_string(value: &Json) -> String {
+    value.to_string()
+}
+
+/// Escape a string as a target-language string literal (shared helper for
+/// target modules that need a double-quoted literal).
+pub fn double_quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in s.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+pub fn int_lit_to_i64(lit: &IntLit) -> Option<i64> {
+    lit.to_i128().and_then(|v| i64::try_from(v).ok())
+}
+
+/* ------------------------------ runner --------------------------------- */
+
+pub struct RunnerOutcome {
+    pub output: String,
+    pub unavailable: bool,
+    pub error: Option<String>,
+}
+
+impl RunnerOutcome {
+    pub fn results(&self) -> Vec<HarnessResult> {
+        parse_result_lines(&self.output)
+    }
+}
+
+fn combine_output(out: &std::process::Output) -> String {
+    let mut s = String::new();
+    s.push_str(&String::from_utf8_lossy(&out.stdout));
+    if !out.stderr.is_empty() {
+        s.push('\n');
+        s.push_str(&String::from_utf8_lossy(&out.stderr));
+    }
+    s
+}
+
+fn spawn_outcome(
+    cmd: &mut std::process::Command,
+    cwd: &Path,
+) -> Result<std::process::Output, RunnerOutcome> {
+    cmd.current_dir(cwd);
+    match cmd.output() {
+        Ok(out) => Ok(out),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(RunnerOutcome {
+            output: String::new(),
+            unavailable: true,
+            error: None,
+        }),
+        Err(e) => Err(RunnerOutcome {
+            output: String::new(),
+            unavailable: false,
+            error: Some(format!("failed to run harness: {e}")),
+        }),
+    }
+}
+
+pub fn target_filename(target: &str, base: &str, single: bool) -> String {
+    match target {
+        "ts" => format!("verify_{}.test.ts", base),
+        "py" => format!("test_verify_{}.py", base),
+        "go" => format!("verify_{}_test.go", base),
+        "c" => {
+            if single {
+                "verify_test.c".to_string()
+            } else {
+                format!("verify_{}_test.c", base)
+            }
+        }
+        "rs" => {
+            if single {
+                "verify_test.rs".to_string()
+            } else {
+                format!("verify_{}_test.rs", base)
+            }
+        }
+        _ => format!("verify_{}_test.txt", base),
+    }
+}
+
+pub fn run_harness(
+    target: &str,
+    workspace: &Path,
+    harness_path: &Path,
+    harness_filename: &str,
+) -> RunnerOutcome {
+    match target {
+        "ts" => {
+            let mut cmd = std::process::Command::new("node");
+            cmd.arg("--test").arg(harness_path);
+            cmd.env_remove("NODE_TEST_CONTEXT");
+            match spawn_outcome(&mut cmd, workspace) {
+                Ok(out) => RunnerOutcome {
+                    output: combine_output(&out),
+                    unavailable: false,
+                    error: None,
+                },
+                Err(o) => o,
+            }
+        }
+        "py" => {
+            let mut cmd = std::process::Command::new("python3");
+            cmd.arg(harness_path);
+            match spawn_outcome(&mut cmd, workspace) {
+                Ok(out) => RunnerOutcome {
+                    output: combine_output(&out),
+                    unavailable: false,
+                    error: None,
+                },
+                Err(o) => o,
+            }
+        }
+        "go" => {
+            let mut cmd = std::process::Command::new("go");
+            cmd.arg("test").arg("-v").arg(harness_filename);
+            match spawn_outcome(&mut cmd, workspace) {
+                Ok(out) => RunnerOutcome {
+                    output: combine_output(&out),
+                    unavailable: false,
+                    error: None,
+                },
+                Err(o) => o,
+            }
+        }
+        "c" => {
+            let mut sources: Vec<PathBuf> = Vec::new();
+            if let Ok(entries) = fs::read_dir(workspace) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().and_then(|s| s.to_str()) == Some("c")
+                        && p.file_name().and_then(|s| s.to_str()) != Some(harness_filename)
+                    {
+                        sources.push(p);
+                    }
+                }
+            }
+            sources.sort();
+            let exe = workspace.join("lt_verify_harness_bin");
+            let mut compile = std::process::Command::new("cc");
+            compile
+                .arg("-std=c11")
+                .arg("-I")
+                .arg(workspace)
+                .arg(harness_path)
+                .args(&sources)
+                .arg("-lm")
+                .arg("-o")
+                .arg(&exe);
+            match spawn_outcome(&mut compile, workspace) {
+                Ok(out) => {
+                    if !out.status.success() {
+                        return RunnerOutcome {
+                            output: combine_output(&out),
+                            unavailable: false,
+                            error: Some("C harness compilation failed".to_string()),
+                        };
+                    }
+                }
+                Err(o) => return o,
+            }
+            let mut run = std::process::Command::new(&exe);
+            match spawn_outcome(&mut run, workspace) {
+                Ok(out) => RunnerOutcome {
+                    output: combine_output(&out),
+                    unavailable: false,
+                    error: None,
+                },
+                Err(o) => o,
+            }
+        }
+        "rs" => {
+            let stem = Path::new(harness_filename)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("verify_test");
+            let mut cmd = std::process::Command::new("cargo");
+            cmd.arg("test")
+                .arg("--manifest-path")
+                .arg(workspace.join("Cargo.toml"))
+                .arg("--test")
+                .arg(stem)
+                .arg("--")
+                .arg("--nocapture");
+            match spawn_outcome(&mut cmd, workspace) {
+                Ok(out) => RunnerOutcome {
+                    output: combine_output(&out),
+                    unavailable: false,
+                    error: None,
+                },
+                Err(o) => o,
+            }
+        }
+        other => RunnerOutcome {
+            output: String::new(),
+            unavailable: false,
+            error: Some(format!("unknown target {}", other)),
+        },
+    }
+}

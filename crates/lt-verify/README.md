@@ -7,7 +7,15 @@ Tiers 1–4 of `engineering/formal-verification-design.md`:
   seed (`SHA-256(file|procedure|idx)` → low 32 bits LE → mulberry32), type-directed
   sampling, accepted-count accounting (`--seeds`, `--fuzz`, default budget 1000),
   greedy shrinking, `tested`/`failed`/`unknown` statuses (`no_accepted_samples`,
-  `under-sampled`), and `witness_input` for `api` procedures.
+  `under-sampled`), and `witness_input` for `api` procedures. Tier 1 harnesses
+  are emitted natively for `ts`, `py`, `go`, `c`, and `rs`: each contains the
+  same PRNG/sampler/shrinker algorithm, calls the compiled LT package output
+  (via the workspace emitters), evaluates contracts in-target, and emits
+  `LT_VERIFY_RESULT {...}` JSON lines parsed by `lt verify --level contracts`. Tier 1 harnesses
+  are emitted natively for `ts`, `py`, `go`, `c`, and `rs`: each contains the
+  same PRNG/sampler/shrinker algorithm, calls the compiled LT package output
+  (via the workspace emitters), evaluates contracts in-target, and emits
+  `LT_VERIFY_RESULT {...}` JSON lines parsed by `lt verify --level contracts`.
 - **Tier 2 — explicit-state model checking**: BFS over `verify.model`, canonical
   state deduplication, shortest action trace, `max_states`/`max_depth` limits,
   `called_procedures` / `model_only`, fuel exhaustion (`unknown: fuel`), and
@@ -53,9 +61,9 @@ cargo run --manifest-path crates/lt-verify/Cargo.toml -- [verify] \
 ```
 
 Defaults: `--level` runs `contracts` + `model`; `-t` defaults to `ts`
-(repeatable, `all` selects all five; runtime `contracts` execution currently
-supports `ts` only while `--emit-tests` emits harnesses for all five); Tier 1
-attempts = 1000;
+(repeatable, `all` selects all five; runtime `contracts` execution runs the
+native harnesses for every selected target and records one target entry per
+target); Tier 1 attempts = 1000;
 `min_accepted = min(100, max(1, floor(attempts/10)))`. `--level smt`/`all`
 requires `--solver`: `builtin` picks the pure-Rust linear solver, `z3` looks up
 `z3` on `PATH`, and any other value is treated as a path to an executable
@@ -78,42 +86,71 @@ per-target entries (`seed`, `attempts`, `accepted`, `min_accepted`,
 `{name: "z3", version: <first line of `solver --version`, or "unknown">}` for an
 external solver.
 
-### `--emit-tests`
+### `--emit-tests` and native Tier 1 harnesses
 
 Writes one target-native harness per input file under `<out>/<target>/` for
 the selected targets (default `ts`; `-t` is repeatable or `-t all`; all five
-`ts|py|go|c|rs` are accepted). Each harness invokes the built verifier binary
-with `verify --json --level contracts` plus any `--seeds`/`--fuzz` flags used
-at emit time, and fails both on a non-zero exit code and when the JSON receipt
-contains any `failed` obligation (including private warnings that exit 0).
-Harnesses default to the emitting binary's absolute path; override with
-`LT_VERIFY_BIN=/path/to/lt-verify` (or `lt`). Generated files include
-deterministic target/seed comments (`SHA-256(file|procedure|idx)` low 32 bits
-LE → `mulberry32`) and escaped source paths and identifiers.
+`ts|py|go|c|rs` are accepted) together with the compiled LT package files for
+that input (the same layout `lt build -t <target>` produces): TypeScript
+`_lingua_rt/` + `src/<module>.ts`, Python `lt_runtime/` + `gen/<module>.py`,
+Go `go.mod` + `lt/` + `gen/<module>/<module>.go`, C `lt_api.h`/`lt_gen.c`/runtime
+sources, and Rust `Cargo.toml` + `src/lib.rs`. The harness imports/calls the
+compiled procedures directly; it never spawns `lt-verify`.
 
-| target | filename (single input) | runner |
+Each harness contains the shared mulberry32 PRNG, type-directed sampler, greedy
+shrinker, accepted-count accounting, and per-obligation JSON output protocol:
+one `LT_VERIFY_RESULT ` line per `requires`/`ensures` obligation (passing lines
+included) with
+`{obligation_id, target, status, seed, attempts, accepted, min_accepted,
+shrunk_input?, witness_input?, reason?}`. Shrinking runs in-target. A golden
+conformance hook prints the first `N` candidates when
+`LT_VERIFY_DUMP_CANDIDATES=N` is set (`LT_VERIFY_CANDIDATE <json>` lines); the
+cross-target test compares those sequences across all five targets against the
+Rust sampler reference (`tests/fixtures/tier1_conformance.lt`).
+
+`lt verify --level contracts` (without `--emit-tests`) stages each selected
+target's compiled package and harnesses in a temporary directory, runs them,
+and parses the result lines into receipt `targets[]` entries. A missing line,
+crash, compile failure, or other runner failure maps to
+`unknown: runner-error`; a missing target toolchain (`node`, `python3`, `go`,
+`cc`, or `cargo`) maps to `unknown: runner-unavailable` (A9). Generated files
+include deterministic target/seed comments and escaped paths/identifiers.
+
+| target | harness filename (single input) | runner (from `<out>/<target>`) |
 | --- | --- | --- |
-| `ts` | `verify_<base>.test.ts` | `node --test` |
-| `py` | `test_verify_<base>.py` | `python3` or `pytest` (`unittest` module) |
-| `go` | `verify_<base>_test.go` | `go test <file>` (package `verifytests`) |
-| `c` | `verify_test.c` | `cc verify_test.c -o verify_test && ./verify_test` |
-| `rs` | `verify_test.rs` | `rustc --test verify_test.rs -o verify_test && ./verify_test` |
+| `ts` | `verify_<base>.test.ts` | `node --test verify_<base>.test.ts` |
+| `py` | `test_verify_<base>.py` | `python3 test_verify_<base>.py` |
+| `go` | `verify_<base>_test.go` | `go test -v verify_<base>_test.go` |
+| `c` | `verify_test.c` | `cc -std=c11 -I . verify_test.c lt_gen.c lt_runtime.c lt_fixed.c -lm -o verify_test && ./verify_test` (compile the emitted package `.c` files) |
+| `rs` | `verify_test.rs` | `cargo test --test verify_test -- --nocapture` |
 
 With multiple input files, `py`/`go` always include the sanitized base and
 `c`/`rs` use `verify_<base>_test.c` / `verify_<base>_test.rs` to avoid
-collisions. Runtime `--level contracts` execution (without `--emit-tests`) is
-still Rust-side only and rejects non-`ts` targets with exit code 2.
+collisions. `--emit-tests` also appends `[[test]]` entries for each Rust harness
+to the emitted `Cargo.toml`.
 
 ```sh
 cargo build --manifest-path crates/lt-verify/Cargo.toml
 crates/lt-verify/target/debug/lt-verify --emit-tests -t all --out /tmp/vt \
-  spikes/verify/examples/refine.lt
-node --test /tmp/vt/ts/verify_refine_lt.test.ts
-python3 /tmp/vt/py/test_verify_refine_lt.py
-(cd /tmp/vt/go && go test verify_refine_lt_test.go)
-cc /tmp/vt/c/verify_test.c -o /tmp/vt/c/verify_test && /tmp/vt/c/verify_test
-rustc --test /tmp/vt/rs/verify_test.rs -o /tmp/vt/rs/verify_test && /tmp/vt/rs/verify_test
+  crates/lt-verify/tests/fixtures/refine.lt
+(cd /tmp/vt/ts && node --test verify_refine_lt.test.ts)
+(cd /tmp/vt/py && python3 test_verify_refine_lt.py)
+(cd /tmp/vt/go && go test -v verify_refine_lt_test.go)
+(cd /tmp/vt/c && cc -std=c11 -I . verify_test.c lt_gen.c lt_runtime.c lt_fixed.c -lm -o verify_test && ./verify_test)
+(cd /tmp/vt/rs && cargo test --test verify_test -- --nocapture)
 ```
+
+Native target harnesses currently cover the scalar verifier subset used by the
+Tier 1 pilot fixtures: fixed-width integers up to 64 bits, legacy `Int`/`Z`/
+`Nat`, `Bool`, `Utf8`/`Str` (and `Ascii` outside C), `Unit`, scalar contract
+expressions (arithmetic/comparison/boolean/`if`/`.len()`), scalar refined
+parameter predicates, and scalar returns. Procedures with 128-bit integers,
+`Option`/`Result`/`List`/`Map`/`Dict`/`Set`, user structs/enums, `Ascii` on C,
+or unsupported contract expressions are intentionally left on the Rust engine
+fallback in runtime `--level contracts` receipts (their target entry is cloned
+from the Rust result rather than turned into a spurious runner error); their
+in-target sampling/shrinking remains a documented gap. `--emit-tests` still
+emits the harness with only the supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 
@@ -167,9 +204,12 @@ cargo test --manifest-path crates/lt-verify/Cargo.toml
 `spikes/verify/test/verify.test.ts` using fixtures copied into
 `tests/fixtures/`; core tests are pure Rust. `tests/external_solver.rs` uses
 temporary executable shell scripts as fake solvers (responding to `--version`
-and reading SMT-LIB from stdin), so those tests need no real `z3` binary. The
-emitted harness tests exercise `ts`/`py`/`go`/`c`/`rs` under their toolchains
-only when the corresponding executable is available.
+and reading SMT-LIB from stdin), so those tests need no real `z3` binary. Native
+harness tests cover result-line protocol parsing (including Node TAP `\#`
+escaping), `runner-error` / `runner-unavailable` mapping (via a fake/empty
+`PATH`), emitted `ts`/`py`/`go`/`c`/`rs` harness execution, and the golden
+cross-target candidate sequence (`tests/fixtures/tier1_conformance.lt`), using
+each toolchain only when it is installed.
 
 ## Deliberate limits (same as the spike)
 
@@ -212,10 +252,13 @@ only when the corresponding executable is available.
   `assumed`; private-only enforcement is not type-checked.
 - `decreases` is accepted syntax but not discharged; recursion is
   `unknown: recursion`.
-- Tier 1 runtime execution inside `lt-verify` remains Rust-side and `ts`-only
-  in the receipt; `--emit-tests` emits all five target harnesses, each invoking
-  the built verifier binary rather than reimplementing the sampler/shrinker in
-  the target language.
+- Native Tier 1 harnesses cover the scalar subset described under
+  `--emit-tests`; complex parameter/return types (`Option`/`Result`/collections/
+  named structs and enums, 128-bit integers, `Ascii` on C) and unsupported
+  contract expression forms still use the Rust property engine fallback in
+  runtime `--level contracts` receipts. Their in-target sampler/shrinker
+  support is the remaining Tier 1 gap. Harness result lines from Node's TAP
+  reporter are escaped (`\#`) and are normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a
