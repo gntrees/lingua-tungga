@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Native five-target Tier 1 verification harnesses.** `lt-verify` now emits
+  native ts/py/go/c/rs harnesses containing the shared PRNG/sampler/shrinker
+  logic and calling compiled LT package output directly; harnesses emit
+  `LT_VERIFY_RESULT` JSON lines parsed into receipts, support golden
+  cross-target candidate-sequence conformance, and map missing toolchain/crash
+  to `unknown: runner-unavailable`/`runner-error`. Native coverage is scalar;
+  composite-type procedures fall back to the Rust property engine.
+
 - **Verification Tier 4 narrowing/construction obligations and reason
   contract.** `lt-verify` symbolically narrows `check_<type>` calls
   (match/if is_some/is_none/==None) with refined predicate assumptions and
