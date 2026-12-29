@@ -36,12 +36,18 @@ impl FsLoader {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or_default();
-            if path.is_dir() {
+            // Use symlink_metadata so directory symlinks are never followed:
+            // a symlink loop in a source root must not recurse forever.
+            let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let ft = meta.file_type();
+            if ft.is_dir() {
                 if matches!(name, ".git" | "target" | "out" | "node_modules") {
                     continue;
                 }
                 Self::collect(&path, out);
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
+            } else if ft.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("lt") {
                 out.push(normalize(path));
             }
         }
@@ -744,5 +750,22 @@ pub fn normalize(path: PathBuf) -> PathBuf {
         PathBuf::from(".")
     } else {
         out
+    }
+}
+
+#[cfg(all(test, unix))]
+mod symlink_tests {
+    use super::*;
+
+    #[test]
+    fn fs_loader_list_does_not_follow_directory_symlink_loops() {
+        let dir = std::env::temp_dir().join(format!("lt-loader-loop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("pkg.lt"), "p :: package {}\n").unwrap();
+        std::os::unix::fs::symlink(".", dir.join("loop")).unwrap();
+        let listed = FsLoader.list(&dir);
+        assert_eq!(listed, vec![normalize(dir.join("pkg.lt"))]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
