@@ -8,7 +8,7 @@ use crate::frontend;
 use crate::hash::sha256_hex;
 use crate::json::Json;
 use crate::model::verify_model;
-use crate::obligation::{Ce, Obligation, Status};
+use crate::obligation::{reason, Ce, Obligation, Status};
 use crate::property::{tier1_options, verify_contracts};
 use crate::runtime::{value_to_json, Runtime};
 use crate::solver::Verifier;
@@ -215,6 +215,21 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
         }
     }
 
+    // A9: enforce the structured reason/status contract before counting and
+    // writing the receipt.
+    for o in &mut all_obs {
+        if let Some(raw) = o.reason.as_deref() {
+            if let Some(allowed) = reason::allowed_status(raw) {
+                if o.status != allowed {
+                    o.status = allowed;
+                    if allowed == Status::Unknown {
+                        o.counterexample = Ce::Absent;
+                    }
+                }
+            }
+        }
+    }
+
     let mut errors = 0usize;
     let mut warnings = 0usize;
     for o in &all_obs {
@@ -287,8 +302,27 @@ fn severity(o: &Obligation, parsed: &[ParsedFile], opts: &CliOptions) -> Severit
             if let Some(f) = p.pkg.find_fn(proc_name) {
                 is_public = f.api || f.exported;
             }
+            if o.reason
+                .as_deref()
+                .map(reason::is_error_level_reason)
+                .unwrap_or(false)
+            {
+                if let Some(d) = p.pkg.find_refine(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+                if let Some(d) = p.pkg.find_struct(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+                if let Some(d) = p.pkg.find_enum(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+            }
         }
-        if o.kind == "refine" && o.reason.as_deref() == Some("refined_param_rejected") {
+        if o.reason
+            .as_deref()
+            .map(|r| reason::code(r) == reason::REFINED_PARAM_REJECTED)
+            .unwrap_or(false)
+        {
             is_public = true;
         }
     }
@@ -316,8 +350,8 @@ fn severity(o: &Obligation, parsed: &[ParsedFile], opts: &CliOptions) -> Severit
 pub fn format_human(r: &Receipt) -> String {
     let mut lines: Vec<String> = Vec::new();
     for o in &r.obligations {
-        let extra = if let Some(reason) = &o.reason {
-            format!(" ({})", reason)
+        let extra = if let Some(raw) = &o.reason {
+            format!(" ({})", reason::normalize(raw))
         } else if o.trivially_satisfied {
             " (vacuous contract)".to_string()
         } else {

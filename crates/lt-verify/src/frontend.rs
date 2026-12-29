@@ -8,7 +8,7 @@
 
 use crate::ast::*;
 use crate::int::IntLit;
-use lt_hir::{check_entries, FsLoader, MapLoader, Program};
+use lt_hir::{check_entries, FsLoader, MapLoader, Program, TypeTable};
 use lt_syntax::ast as sast;
 use lt_syntax::span::line_col_at;
 use std::collections::{BTreeSet, HashMap};
@@ -69,11 +69,19 @@ fn format_diagnostics(
     lines.join("\n")
 }
 
+fn is_predicate_support_diagnostic(fd: &lt_hir::FileDiagnostic) -> bool {
+    let msg = &fd.diagnostic.message;
+    msg.contains("(unsupported-predicate)") || msg.contains("(unsupported-generic)")
+}
+
 fn package_error(message: impl Into<String>) -> String {
     message.into()
 }
 
-fn convert_program(program: &Program) -> Result<HashMap<usize, Rc<Package>>, String> {
+fn convert_program(
+    program: &Program,
+    types: &TypeTable,
+) -> Result<HashMap<usize, Rc<Package>>, String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for module in &program.modules {
         *counts.entry(module.name.clone()).or_insert(0) += 1;
@@ -90,13 +98,14 @@ fn convert_program(program: &Program) -> Result<HashMap<usize, Rc<Package>>, Str
     let mut memo: HashMap<usize, Rc<Package>> = HashMap::new();
     for id in 0..program.modules.len() {
         let mut stack = Vec::new();
-        convert_module(program, &keys, id, &mut memo, &mut stack)?;
+        convert_module(program, types, &keys, id, &mut memo, &mut stack)?;
     }
     Ok(memo)
 }
 
 fn convert_module(
     program: &Program,
+    types: &TypeTable,
     keys: &HashMap<usize, String>,
     id: usize,
     memo: &mut HashMap<usize, Rc<Package>>,
@@ -116,7 +125,7 @@ fn convert_module(
     let mut imports: Vec<(String, Rc<Package>)> = Vec::new();
     let mut imported_bindings: Vec<(String, Rc<Package>, String)> = Vec::new();
     for imp in &module.imports {
-        let dep = convert_module(program, keys, imp.module, memo, stack)?;
+        let dep = convert_module(program, types, keys, imp.module, memo, stack)?;
         for item in &imp.items {
             imported_bindings.push((item.binding.clone(), dep.clone(), item.name.clone()));
         }
@@ -125,6 +134,7 @@ fn convert_module(
     stack.pop();
     let ctx = LowerCtx {
         program,
+        types,
         keys,
         module_id: id,
         src: &module.source,
@@ -145,9 +155,28 @@ enum DeclKind {
 
 struct LowerCtx<'a> {
     program: &'a Program,
+    types: &'a TypeTable,
     keys: &'a HashMap<usize, String>,
     module_id: usize,
     src: &'a str,
+}
+
+impl<'a> LowerCtx<'a> {
+    fn predicate_unsupported(
+        &self,
+        expr: &sast::Expr,
+        self_ty: lt_hir::Ty,
+        fields: &[(String, lt_hir::Ty)],
+    ) -> Option<String> {
+        let ctx = lt_hir::predicate::PredicateSupportContext {
+            program: self.program,
+            types: self.types,
+            module: self.module_id,
+            self_ty,
+            fields,
+        };
+        lt_hir::predicate::unsupported_predicate_reason(&ctx, expr)
+    }
 }
 
 impl<'a> LowerCtx<'a> {
@@ -436,9 +465,35 @@ impl<'a> LowerCtx<'a> {
                         fields.push((field.name.clone(), ty));
                     }
                     let invariant = decl.invariant.as_ref().map(|e| self.convert_expr(e));
+                    let hir_fields: Vec<(String, lt_hir::Ty)> = self
+                        .program
+                        .modules
+                        .get(self.module_id)
+                        .and_then(|m| m.structs.iter().find(|s| s.name == decl.name))
+                        .map(|s| {
+                            s.fields
+                                .iter()
+                                .map(|f| (f.name.clone(), f.ty.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let self_ty = lt_hir::Ty::Named(
+                        lt_hir::TypeName {
+                            module: self.module_id,
+                            name: decl.name.clone(),
+                        },
+                        Vec::new(),
+                    );
+                    let predicate_unsupported = decl
+                        .invariant
+                        .as_ref()
+                        .and_then(|inv| self.predicate_unsupported(inv, self_ty, &hir_fields));
                     pkg.structs.push(StructDecl {
                         name: decl.name.clone(),
                         api: decl.is_api,
+                        exported: decl.is_export,
+                        generic: !decl.generics.is_empty(),
+                        predicate_unsupported,
                         fields,
                         invariant,
                         line: line_of(self.src, decl.span.start),
@@ -455,9 +510,23 @@ impl<'a> LowerCtx<'a> {
                         variants.push((variant.name.clone(), payload));
                     }
                     let invariant = decl.invariant.as_ref().map(|e| self.convert_expr(e));
+                    let self_ty = lt_hir::Ty::Named(
+                        lt_hir::TypeName {
+                            module: self.module_id,
+                            name: decl.name.clone(),
+                        },
+                        Vec::new(),
+                    );
+                    let predicate_unsupported = decl
+                        .invariant
+                        .as_ref()
+                        .and_then(|inv| self.predicate_unsupported(inv, self_ty, &[]));
                     pkg.enums.push(EnumDecl {
                         name: decl.name.clone(),
                         api: decl.is_api,
+                        exported: decl.is_export,
+                        generic: !decl.generics.is_empty(),
+                        predicate_unsupported,
                         variants,
                         invariant,
                         line: line_of(self.src, decl.span.start),
@@ -506,8 +575,20 @@ impl<'a> LowerCtx<'a> {
                     let (base, _unsupported_base) = self.convert_type(&decl.base);
                     let line = line_of(self.src, decl.span.start);
                     let predicate = self.convert_expr(&decl.predicate);
+                    let base_ty = self
+                        .program
+                        .modules
+                        .get(self.module_id)
+                        .and_then(|m| m.refines.iter().find(|r| r.name == decl.name))
+                        .map(|r| r.base.clone());
+                    let predicate_unsupported =
+                        base_ty.and_then(|ty| self.predicate_unsupported(&decl.predicate, ty, &[]));
                     pkg.refines.push(RefineDecl {
                         name: decl.name.clone(),
+                        api: decl.is_api,
+                        exported: decl.is_export,
+                        generic: !decl.generics.is_empty(),
+                        predicate_unsupported,
                         base,
                         predicate,
                         line,
@@ -1026,10 +1107,16 @@ pub fn parse_files(files: &[String]) -> Result<Vec<FrontendFile>, String> {
     }
     let mut loader = FsLoader;
     let out = check_entries(&entries, &mut loader);
-    if !out.diagnostics.is_empty() {
-        return Err(format_diagnostics(&out.diagnostics, &sources));
+    let remaining: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|fd| !is_predicate_support_diagnostic(fd))
+        .cloned()
+        .collect();
+    if !remaining.is_empty() {
+        return Err(format_diagnostics(&remaining, &sources));
     }
-    let packages = convert_program(&out.program)?;
+    let packages = convert_program(&out.program, &out.types)?;
     let mut result = Vec::new();
     for file in files {
         let normalized = lt_hir::normalize(PathBuf::from(file));
@@ -1069,13 +1156,19 @@ fn load_source(src: &str, strict: bool) -> Result<Package, String> {
     loader.add("inline.lt", src);
     let entry = PathBuf::from("inline.lt");
     let out = check_entries(&[entry], &mut loader);
-    if strict && !out.diagnostics.is_empty() {
+    let remaining: Vec<_> = out
+        .diagnostics
+        .iter()
+        .filter(|fd| !is_predicate_support_diagnostic(fd))
+        .cloned()
+        .collect();
+    if strict && !remaining.is_empty() {
         let mut sources = HashMap::new();
         sources.insert(
             lt_hir::normalize(PathBuf::from("inline.lt")),
             src.to_string(),
         );
-        return Err(format_diagnostics(&out.diagnostics, &sources));
+        return Err(format_diagnostics(&remaining, &sources));
     }
     if !out.diagnostics.is_empty() && !strict {
         // Reject syntax errors even in lenient mode; type-check diagnostics are
@@ -1089,7 +1182,7 @@ fn load_source(src: &str, strict: bool) -> Result<Package, String> {
             return Err(messages.join("\n"));
         }
     }
-    let packages = convert_program(&out.program)?;
+    let packages = convert_program(&out.program, &out.types)?;
     let normalized = lt_hir::normalize(PathBuf::from("inline.lt"));
     for (id, module) in out.program.modules.iter().enumerate() {
         if module.path == normalized && module.path != Path::new(lt_hir::PRELUDE_PATH) {

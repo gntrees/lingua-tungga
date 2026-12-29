@@ -26,10 +26,14 @@ Tiers 1–4 of `engineering/formal-verification-design.md`:
   (`unsatisfiable_requires`), and `assume` propagation (`assumed` + locations).
 - **Tier 4 — refinement types**: `refine Base where pred`, runtime-generated
   `check_<type>` constructors returning `Option` (also for struct/enum
-  invariants), return refinement obligations (`#refine[ret]`, empty body →
-  `no_return_path`), refined parameter predicates assumed in proofs, and `api`
-  parameter rejection (`refined_param_rejected`) for refined/invariant-bearing
-  types transitively.
+  invariants), symbolic narrowing of `check_<type>` results (`match` `Some`/`None`,
+  `if check_<type>(...).is_some()`, `.is_none()`, `== None`, `!= None`) that assumes
+  the predicate on the refined/base value, return refinement obligations
+  (`#refine[ret]`, empty body → `no_return_path`), construction obligations
+  (`#constructs[line]`) for let/assign/return/call-argument/call-return/struct
+  field/enum payload/constructor paths, refined parameter predicates assumed in
+  proofs, and `api` parameter rejection (`refined_param_rejected`) for
+  refined/invariant-bearing types transitively.
 
 `lt-verify` consumes real `.lt` files through the workspace front-end:
 `lt-syntax` parses and `lt-hir` resolves imports and type-checks, then
@@ -195,9 +199,15 @@ only when the corresponding executable is available.
   excluded; changes inside ghost forms (including unsupported literals,
   templates, and type text) change the hash. The receipt's `sha256` remains the
   whole-file hash.
-- Symbolic narrowing of `check_<type>` calls is not modeled (only parameter
-  predicates and path conditions); struct/enum construction-site obligations are
-  not emitted separately.
+- Symbolic narrowing is implemented for the common `check_<type>` patterns
+  (`match` on `Some`/`None`, `.is_some()`/`.is_none()`, `== None`/`!= None`);
+  other `match` shapes and unsupported method calls degrade to `unknown`
+  rather than unsound proof/failure. Construction obligations cover the paths
+  listed above; later mutations/reassignments of nested struct fields remain out
+  of the fragment. Structured A9 reasons (`unsupported-predicate`,
+  `unsupported-generic`, `refined_param_rejected`, `unsupported-construct`,
+  `runner-error`, `runner-unavailable`) are normalized in receipt JSON and
+  human output without duplicated `unknown:` prefixes.
 - `assume` is conjoined into preconditions and marks passing obligations
   `assumed`; private-only enforcement is not type-checked.
 - `decreases` is accepted syntax but not discharged; recursion is

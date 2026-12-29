@@ -2,6 +2,73 @@
 
 use crate::json::Json;
 
+/// Structured diagnostic reason contract (design amendment A9).
+pub mod reason {
+    use super::Status;
+
+    pub const UNSUPPORTED_PREDICATE: &str = "unsupported-predicate";
+    pub const UNSUPPORTED_GENERIC: &str = "unsupported-generic";
+    pub const REFINED_PARAM_REJECTED: &str = "refined_param_rejected";
+    pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
+    pub const RUNNER_ERROR: &str = "runner-error";
+    pub const RUNNER_UNAVAILABLE: &str = "runner-unavailable";
+
+    /// Existing solver-style unknown reasons retain their documented
+    /// `unknown:` prefix in the receipt.
+    pub const UNKNOWN_UNSUPPORTED_CONSTRUCT: &str = "unknown: unsupported-construct";
+
+    /// Return the structured reason code, stripping any repeated `unknown:`
+    /// display prefix.
+    pub fn code(raw: &str) -> &str {
+        let mut s = raw.trim();
+        loop {
+            if let Some(rest) = s.strip_prefix("unknown:") {
+                s = rest.trim_start();
+            } else {
+                break;
+            }
+        }
+        s
+    }
+
+    /// Collapse repeated `unknown:` prefixes without adding one where the
+    /// stored reason did not have one.
+    pub fn normalize(raw: &str) -> String {
+        let core = code(raw);
+        let had_prefix = raw.trim().starts_with("unknown:");
+        if had_prefix && !core.is_empty() {
+            format!("unknown: {}", core)
+        } else {
+            core.to_string()
+        }
+    }
+
+    /// Allowed status scope for the A9 structured reasons.
+    pub fn allowed_status(raw: &str) -> Option<Status> {
+        match code(raw) {
+            UNSUPPORTED_PREDICATE | UNSUPPORTED_GENERIC | REFINED_PARAM_REJECTED => {
+                Some(Status::Failed)
+            }
+            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE => Some(Status::Unknown),
+            _ => None,
+        }
+    }
+
+    pub fn is_error_level_reason(raw: &str) -> bool {
+        matches!(
+            code(raw),
+            UNSUPPORTED_PREDICATE | UNSUPPORTED_GENERIC | REFINED_PARAM_REJECTED
+        )
+    }
+
+    pub fn is_unknown_reason(raw: &str) -> bool {
+        matches!(
+            code(raw),
+            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
     Proven,
@@ -89,6 +156,10 @@ impl Obligation {
         }
     }
 
+    pub fn reason_code(&self) -> Option<&str> {
+        self.reason.as_deref().map(reason::code)
+    }
+
     pub fn to_json(&self) -> Json {
         let mut fields: Vec<(String, Json)> = vec![
             ("id".to_string(), Json::Str(self.id.clone())),
@@ -129,7 +200,7 @@ impl Obligation {
         fields.push((
             "reason".to_string(),
             match &self.reason {
-                Some(r) => Json::Str(r.clone()),
+                Some(r) => Json::Str(reason::normalize(r)),
                 None => Json::Null,
             },
         ));

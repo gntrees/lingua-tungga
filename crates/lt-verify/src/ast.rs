@@ -202,6 +202,9 @@ pub struct FnDecl {
 pub struct StructDecl {
     pub name: String,
     pub api: bool,
+    pub exported: bool,
+    pub generic: bool,
+    pub predicate_unsupported: Option<String>,
     pub fields: Vec<(String, TypeExpr)>,
     pub invariant: Option<Expr>,
     pub line: usize,
@@ -211,6 +214,9 @@ pub struct StructDecl {
 pub struct EnumDecl {
     pub name: String,
     pub api: bool,
+    pub exported: bool,
+    pub generic: bool,
+    pub predicate_unsupported: Option<String>,
     pub variants: Vec<(String, Vec<TypeExpr>)>,
     pub invariant: Option<Expr>,
     pub line: usize,
@@ -219,6 +225,10 @@ pub struct EnumDecl {
 #[derive(Debug, Clone)]
 pub struct RefineDecl {
     pub name: String,
+    pub api: bool,
+    pub exported: bool,
+    pub generic: bool,
+    pub predicate_unsupported: Option<String>,
     pub base: TypeExpr,
     pub predicate: Expr,
     pub line: usize,
