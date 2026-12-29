@@ -957,12 +957,15 @@ Open before D12 pilot:
       five targets, plus Map/Dict/Set with declaration-order Ord/insertion
       order and collection contract expressions, plus match/?, map.from,
       struct constructors/enum variants, and C Ascii with NUL-aware strings;
-      remaining documented fallback gaps are generic/cross-module
-      named/recursive types, unsupported IR types
-      (Decimal/JsonNumber/Bytes/Utf16/Utf32/arrays/functions/handles), and
-      contract expressions outside the supported subset (multi-statement
-      if/match blocks, lambdas, user/spec-procedure calls, text/list methods
-      beyond the listed collection subset).
+      native coverage now includes monomorphized generic type instantiations,
+      cross-module named types, depth-bounded recursive types, multi-statement
+      if/match contract blocks, lambdas, pure/spec helper inlining, and
+      text/list methods. Remaining documented fallback gaps: generic procedure
+      contracts (`unknown: generic`), explicit return/break/continue inside
+      contract blocks/helpers, unsupported IR types
+      (Decimal/JsonNumber/Bytes/Utf16/Utf32/arrays/callbacks/handles), and
+      depth>8 artificial recursive values; C non-ASCII lower/upper in harness
+      closures and GNU nested-function lambda warning remain target notes.
 - [x] Tier 4 full activation: symbolic `check_<type>` narrowing (match/if
       is_some/is_none/==None) + construction obligations on
       let/assign/return/arg/return/field/constructor/enum payload paths (A5);

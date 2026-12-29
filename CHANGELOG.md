@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Native Tier 1 generics, cross-module, recursive types and contract
+  blocks.** Five-target harness generators now support monomorphized generic
+  type instantiations, imported cross-module named types/refines, depth-bounded
+  recursive/nested types, multi-statement if/match value blocks, lambdas with
+  captured bindings, pure/spec helper inlining, and text/list callbacks;
+  fixtures cover golden candidate sequences, shrinking and native staging
+  across all five toolchains with remaining gaps documented in README.
+
 - **Native Tier 1 contract expressions and C Ascii.** All five target
   harnesses now evaluate `match` (guards/bindings/nested/or patterns), `?`
   Option/Result propagation in contracts, `map.from`, struct constructors,
