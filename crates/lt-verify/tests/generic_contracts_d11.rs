@@ -2,7 +2,7 @@
 // obligations on every verification level and are never tested or guessed.
 
 use lt_verify::emit::emit_tests;
-use lt_verify::frontend::parse_program;
+use lt_verify::frontend::{parse_files, parse_program};
 use lt_verify::obligation::Status;
 use lt_verify::verify::{run_verify, CliOptions, Levels};
 use std::collections::BTreeMap;
@@ -269,4 +269,48 @@ fn helper_decreases_calling_generic_procedure_is_conservatively_generic() {
         .unwrap();
     assert_eq!(requires.status, Status::Unknown);
     assert_eq!(requires.reason.as_deref(), Some("unknown: generic"));
+}
+
+#[test]
+fn imported_helper_owner_context_detects_generic_with_shadowing_package() {
+    let dir = temp_dir("xmod-shadow");
+    let apkg = dir.join("apkg.lt");
+    let app = dir.join("app.lt");
+    fs::write(
+        &apkg,
+        r#"apkg :: package {
+  export gen<T> :: (x: T) -> I64 { 0 }
+  export wrap :: (x: I64) -> I64
+    requires gen(x) == 0
+    ensures out == x
+  { x }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &app,
+        r#"app :: package {
+  a :: import apkg
+
+  export gen :: (x: I64) -> I64 { 0 }
+  export api f :: (x: I64) -> I64
+    requires a.wrap(x) == x
+    ensures out == x
+  { x }
+}
+"#,
+    )
+    .unwrap();
+    let loaded = parse_files(&[app.to_string_lossy().to_string()]).expect("parse imports");
+    let app_pkg = loaded
+        .iter()
+        .find(|f| f.pkg.name == "app")
+        .map(|f| &f.pkg)
+        .expect("app package");
+    let f = app_pkg.find_fn("f").unwrap();
+    assert!(
+        app_pkg.has_generic_contract_context(f),
+        "imported helper must be walked in owner package, not shadowed by app.gen"
+    );
 }
