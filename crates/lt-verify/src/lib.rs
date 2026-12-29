@@ -16,16 +16,15 @@ pub mod ast;
 pub mod cli;
 pub mod emit;
 pub mod external;
+pub mod frontend;
 pub mod hash;
 pub mod int;
 pub mod json;
-pub mod lexer;
 pub mod model;
 pub mod obligation;
-pub mod parser;
 pub mod property;
 pub mod runtime;
 pub mod solver;
 pub mod verify;
 
-pub use parser::parse_program;
+pub use frontend::{parse_program, parse_program_lenient};

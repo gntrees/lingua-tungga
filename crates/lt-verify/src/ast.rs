@@ -55,7 +55,18 @@ pub enum ExprKind {
         args: Vec<CallArg>,
     },
     List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
+    Dict(Vec<(Expr, Expr)>),
     Record(Vec<(String, Expr)>),
+    Field {
+        base: Box<Expr>,
+        name: String,
+    },
+    /// A real-LT construct that the verifier cannot model yet. Evaluating or
+    /// encoding it produces a visible `unknown: unsupported-construct` result.
+    Unsupported {
+        what: String,
+    },
     Lambda {
         params: Vec<String>,
         body: LambdaBody,
@@ -177,24 +188,199 @@ pub struct ModelDecl {
 #[derive(Debug, Clone)]
 pub struct Package {
     pub name: String,
+    /// Stable unique identity for this package within the loaded program.
+    pub key: String,
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
     pub refines: Vec<RefineDecl>,
     pub models: Vec<ModelDecl>,
+    /// Resolved package imports (`import binding`) as (local binding, package).
+    pub imports: Vec<(String, std::rc::Rc<Package>)>,
 }
 
 impl Package {
+    /// Canonical type identity for a local declaration in this package.
+    pub fn canonical_name(&self, local: &str) -> String {
+        format!("{}::{}", self.key, local)
+    }
+
+    fn resolve_fn_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a FnDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(f) = self.functions.iter().find(|f| f.name == rest) {
+                    return Some((self, f));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_fn_owner(name) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_fn_owner(rest);
+            }
+            return None;
+        }
+        if let Some(f) = self.functions.iter().find(|f| f.name == name) {
+            return Some((self, f));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_fn_owner(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn resolve_struct_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a StructDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(s) = self.structs.iter().find(|s| s.name == rest) {
+                    return Some((self, s));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_struct_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_struct_owner(name) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_struct_owner(rest);
+            }
+            return None;
+        }
+        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            return Some((self, s));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_struct_owner(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn resolve_enum_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a EnumDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(e) = self.enums.iter().find(|e| e.name == rest) {
+                    return Some((self, e));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_enum_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_enum_owner(name) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_enum_owner(rest);
+            }
+            return None;
+        }
+        if let Some(e) = self.enums.iter().find(|e| e.name == name) {
+            return Some((self, e));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_enum_owner(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    fn resolve_refine_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a RefineDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(r) = self.refines.iter().find(|r| r.name == rest) {
+                    return Some((self, r));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_refine_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_refine_owner(name) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_refine_owner(rest);
+            }
+            return None;
+        }
+        if let Some(r) = self.refines.iter().find(|r| r.name == name) {
+            return Some((self, r));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_refine_owner(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     pub fn find_fn(&self, name: &str) -> Option<&FnDecl> {
-        self.functions.iter().find(|f| f.name == name)
+        self.resolve_fn_owner(name).map(|(_, f)| f)
+    }
+    pub fn find_fn_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a FnDecl)> {
+        self.resolve_fn_owner(name)
     }
     pub fn find_struct(&self, name: &str) -> Option<&StructDecl> {
-        self.structs.iter().find(|s| s.name == name)
+        self.resolve_struct_owner(name).map(|(_, s)| s)
+    }
+    pub fn find_struct_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a StructDecl)> {
+        self.resolve_struct_owner(name)
     }
     pub fn find_enum(&self, name: &str) -> Option<&EnumDecl> {
-        self.enums.iter().find(|e| e.name == name)
+        self.resolve_enum_owner(name).map(|(_, e)| e)
+    }
+    pub fn find_enum_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a EnumDecl)> {
+        self.resolve_enum_owner(name)
     }
     pub fn find_refine(&self, name: &str) -> Option<&RefineDecl> {
-        self.refines.iter().find(|r| r.name == name)
+        self.resolve_refine_owner(name).map(|(_, r)| r)
+    }
+    pub fn find_refine_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a RefineDecl)> {
+        self.resolve_refine_owner(name)
+    }
+
+    pub fn enum_tag(&self, name: &str) -> Option<String> {
+        self.resolve_enum_owner(name)
+            .map(|(pkg, decl)| pkg.canonical_name(&decl.name))
+    }
+    pub fn struct_tag(&self, name: &str) -> Option<String> {
+        self.resolve_struct_owner(name)
+            .map(|(pkg, decl)| pkg.canonical_name(&decl.name))
     }
 }

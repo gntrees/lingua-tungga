@@ -62,10 +62,17 @@ fn base_type(ty0: &TypeExpr, pkg: &Package) -> TypeExpr {
     }
 }
 
-fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val {
+fn unsupported_generation(ty: &TypeExpr) -> String {
+    format!(
+        "{}: unsupported parameter type {}",
+        UNSUPPORTED_CONSTRUCT, ty.name
+    )
+}
+
+fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Result<Val, String> {
     let ty = base_type(ty0, pkg);
-    if depth > 4 {
-        return int(0);
+    if depth > 8 {
+        return Err(unsupported_generation(&ty));
     }
     let name = ty.name.as_str();
     if let Some(ft) = IntType::from_name(name) {
@@ -74,10 +81,10 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
             // Keep the original I64 edge/random sequence stable.
             let edges: &[i64] = &[-10, -5, -1, 0, 1, 2, 3, 5, 10, 255];
             if rng.next() < 0.55 {
-                return fixed(ft, IntValue::Signed(*pick(rng, edges) as i128));
+                return Ok(fixed(ft, IntValue::Signed(*pick(rng, edges) as i128)));
             }
             let v = (rng.next() * 21.0).floor() as i64 - 10;
-            return fixed(ft, IntValue::Signed(v as i128));
+            return Ok(fixed(ft, IntValue::Signed(v as i128)));
         }
         let base_edges: &[i128] = if unsigned {
             &[0, 1, 2, 3, 5, 10, 20, 255]
@@ -110,12 +117,12 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
                 v as i128
             }
         };
-        return if unsigned {
+        return Ok(if unsigned {
             fixed(ft, IntValue::Unsigned(value.max(0) as u128))
         } else {
             let max = ft.max_i128().unwrap_or(i128::MAX);
             fixed(ft, IntValue::Signed(value.clamp(ft.min_i128(), max)))
-        };
+        });
     }
     if matches!(name, "Int" | "Z" | "Nat") {
         let unsigned = name == "Nat" || name == "U64";
@@ -125,23 +132,38 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
             &[-10, -5, -1, 0, 1, 2, 3, 5, 10, 255]
         };
         if rng.next() < 0.55 {
-            return int(*pick(rng, edges));
+            return Ok(int(*pick(rng, edges)));
         }
         let v = (rng.next() * 21.0).floor() as i64 - 10;
-        return int(if unsigned { v.abs() } else { v });
+        return Ok(int(if unsigned { v.abs() } else { v }));
     }
     if name == "Bool" {
-        return bool_(rng.next() < 0.5);
+        return Ok(bool_(rng.next() < 0.5));
+    }
+    if name == "NumError" {
+        let variant = if rng.next() < 0.5 {
+            "Overflow"
+        } else {
+            "DivisionByZero"
+        };
+        return Ok(Val::Variant {
+            ty: "NumError".to_string(),
+            variant: variant.to_string(),
+            payload: Vec::new(),
+        });
     }
     if matches!(name, "Utf8" | "Ascii" | "Str") {
         let opts = ["", "a", "ab", "abc", "hello"];
-        return str_(pick(rng, &opts));
+        return Ok(str_(pick(rng, &opts)));
+    }
+    if name == "Unit" {
+        return Ok(unit());
     }
     if name == "Option" {
         if rng.next() < 0.25 || ty.args.is_empty() {
-            return none();
+            return Ok(none());
         }
-        return some(gen_value(&ty.args[0], rng, pkg, depth + 1));
+        return Ok(some(gen_value(&ty.args[0], rng, pkg, depth + 1)?));
     }
     if name == "Result" {
         let inner = ty
@@ -155,7 +177,7 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
             .cloned()
             .unwrap_or_else(|| TypeExpr::simple("I64"));
         let okv = rng.next() < 0.6;
-        return Val::Variant {
+        return Ok(Val::Variant {
             ty: "Result".to_string(),
             variant: if okv { "Ok" } else { "Err" }.to_string(),
             payload: vec![gen_value(
@@ -163,10 +185,10 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
                 rng,
                 pkg,
                 depth + 1,
-            )],
-        };
+            )?],
+        });
     }
-    if name == "List" || (ty.args.len() == 1 && name == "Set") {
+    if name == "List" {
         let inner = ty
             .args
             .get(0)
@@ -179,35 +201,96 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Val 
         };
         let mut items = Vec::with_capacity(n);
         for _ in 0..n {
-            items.push(gen_value(&inner, rng, pkg, depth + 1));
+            items.push(gen_value(&inner, rng, pkg, depth + 1)?);
         }
-        return Val::List(items);
+        return Ok(Val::List(items));
+    }
+    if name == "Map" {
+        let key_ty = ty
+            .args
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| TypeExpr::simple("I64"));
+        let value_ty = ty
+            .args
+            .get(1)
+            .cloned()
+            .unwrap_or_else(|| TypeExpr::simple("I64"));
+        let n = if rng.next() < 0.25 {
+            0
+        } else {
+            (rng.next() * 3.0).floor() as usize + 1
+        };
+        let mut entries = Vec::new();
+        for _ in 0..n {
+            let k = gen_value(&key_ty, rng, pkg, depth + 1)?;
+            let v = gen_value(&value_ty, rng, pkg, depth + 1)?;
+            map_insert(&mut entries, k, v);
+        }
+        return Ok(Val::Map(entries));
+    }
+    if name == "Dict" {
+        let value_ty = ty
+            .args
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| TypeExpr::simple("I64"));
+        let n = if rng.next() < 0.25 {
+            0
+        } else {
+            (rng.next() * 3.0).floor() as usize + 1
+        };
+        let mut entries = Vec::new();
+        for i in 0..n {
+            let k = str_(&format!("k{}", i));
+            let v = gen_value(&value_ty, rng, pkg, depth + 1)?;
+            dict_insert(&mut entries, k, v);
+        }
+        return Ok(Val::Dict(entries));
+    }
+    if name == "Set" {
+        let inner = ty
+            .args
+            .get(0)
+            .cloned()
+            .unwrap_or_else(|| TypeExpr::simple("I64"));
+        let n = if rng.next() < 0.25 {
+            0
+        } else {
+            (rng.next() * 3.0).floor() as usize + 1
+        };
+        let mut items: Vec<Val> = Vec::new();
+        for _ in 0..n {
+            let item = gen_value(&inner, rng, pkg, depth + 1)?;
+            set_insert(&mut items, item);
+        }
+        return Ok(Val::Set(items));
     }
     if let Some(st) = pkg.find_struct(name) {
         let mut fields = BTreeMap::new();
         for (fname, fty) in &st.fields {
-            fields.insert(fname.clone(), gen_value(fty, rng, pkg, depth + 1));
+            fields.insert(fname.clone(), gen_value(fty, rng, pkg, depth + 1)?);
         }
-        return Val::Struct {
+        return Ok(Val::Struct {
             ty: name.to_string(),
             fields,
-        };
+        });
     }
     if let Some(en) = pkg.find_enum(name) {
         if !en.variants.is_empty() {
             let v = pick(rng, &en.variants).clone();
-            let payload =
-                v.1.iter()
-                    .map(|p| gen_value(p, rng, pkg, depth + 1))
-                    .collect();
-            return Val::Variant {
+            let mut payload = Vec::new();
+            for p in &v.1 {
+                payload.push(gen_value(p, rng, pkg, depth + 1)?);
+            }
+            return Ok(Val::Variant {
                 ty: name.to_string(),
                 variant: v.0,
                 payload,
-            };
+            });
         }
     }
-    int(0)
+    Err(unsupported_generation(&ty))
 }
 
 fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
@@ -311,6 +394,107 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
             }
             out
         }
+        Val::Map(entries) => {
+            let mut out = Vec::new();
+            if entries.is_empty() {
+                return out;
+            }
+            out.push(Val::Map(Vec::new()));
+            let key_ty = ty
+                .args
+                .get(0)
+                .cloned()
+                .unwrap_or_else(|| TypeExpr::simple("I64"));
+            let value_ty = ty
+                .args
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| TypeExpr::simple("I64"));
+            for i in 0..entries.len() {
+                let mut removed = entries.clone();
+                removed.remove(i);
+                out.push(Val::Map(removed));
+                for sk in simple_shrink(&entries[i].0, &key_ty, pkg) {
+                    let mut next = Vec::new();
+                    for (j, (k, val)) in entries.iter().enumerate() {
+                        if j == i {
+                            map_insert(&mut next, sk.clone(), val.clone());
+                        } else {
+                            map_insert(&mut next, k.clone(), val.clone());
+                        }
+                    }
+                    out.push(Val::Map(next));
+                }
+                for sv in simple_shrink(&entries[i].1, &value_ty, pkg) {
+                    let mut next = entries.clone();
+                    next[i].1 = sv;
+                    let mut sorted = Vec::new();
+                    for (k, val) in next {
+                        map_insert(&mut sorted, k, val);
+                    }
+                    out.push(Val::Map(sorted));
+                }
+            }
+            out
+        }
+        Val::Dict(entries) => {
+            let mut out = Vec::new();
+            if entries.is_empty() {
+                return out;
+            }
+            out.push(Val::Dict(Vec::new()));
+            let key_ty = TypeExpr::simple("Utf8");
+            let value_ty = ty
+                .args
+                .get(0)
+                .cloned()
+                .unwrap_or_else(|| TypeExpr::simple("I64"));
+            for i in 0..entries.len() {
+                let mut removed = entries.clone();
+                removed.remove(i);
+                out.push(Val::Dict(removed));
+                for sk in simple_shrink(&entries[i].0, &key_ty, pkg) {
+                    let mut next = entries.clone();
+                    next[i].0 = sk;
+                    out.push(Val::Dict(next));
+                }
+                for sv in simple_shrink(&entries[i].1, &value_ty, pkg) {
+                    let mut next = entries.clone();
+                    next[i].1 = sv;
+                    out.push(Val::Dict(next));
+                }
+            }
+            out
+        }
+        Val::Set(items) => {
+            let mut out = Vec::new();
+            if items.is_empty() {
+                return out;
+            }
+            out.push(Val::Set(Vec::new()));
+            let inner = ty
+                .args
+                .get(0)
+                .cloned()
+                .unwrap_or_else(|| TypeExpr::simple("I64"));
+            for i in 0..items.len() {
+                let mut removed = items.clone();
+                removed.remove(i);
+                out.push(Val::Set(removed));
+                for s in simple_shrink(&items[i], &inner, pkg) {
+                    let mut next: Vec<Val> = Vec::new();
+                    for (j, item) in items.iter().enumerate() {
+                        if j == i {
+                            set_insert(&mut next, s.clone());
+                        } else {
+                            set_insert(&mut next, item.clone());
+                        }
+                    }
+                    out.push(Val::Set(next));
+                }
+            }
+            out
+        }
         Val::Struct { ty: vty, fields } => {
             let st = match pkg.find_struct(vty) {
                 Some(s) => s.clone(),
@@ -343,11 +527,17 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
                 out.push(none());
             }
             for i in 0..payload.len() {
-                let arg_ty = ty
-                    .args
-                    .get(i)
-                    .cloned()
-                    .unwrap_or_else(|| TypeExpr::simple("I64"));
+                let arg_ty = if vty == "Result" && variant == "Err" {
+                    ty.args
+                        .get(1)
+                        .cloned()
+                        .unwrap_or_else(|| TypeExpr::simple("I64"))
+                } else {
+                    ty.args
+                        .get(i)
+                        .cloned()
+                        .unwrap_or_else(|| TypeExpr::simple("I64"))
+                };
                 for s in simple_shrink(&payload[i], &arg_ty, pkg) {
                     let mut np = payload.clone();
                     np[i] = s;
@@ -367,6 +557,7 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
 struct RunResult {
     ok: bool,
     requires_ok: bool,
+    unsupported: Option<String>,
     #[allow(dead_code)]
     error: Option<String>,
 }
@@ -382,7 +573,8 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
     let inner = (|| -> Result<RunResult, String> {
         // Refined/invariant parameter values must satisfy their predicates.
         for (pname, pty) in &fn_decl.params {
-            if let Some(ref_decl) = rt.pkg.find_refine(&pty.name).cloned() {
+            if let Some((ref_owner, ref_decl)) = rt.pkg.find_refine_owner(&pty.name) {
+                let ref_decl = ref_decl.clone();
                 let ref_bind = vec![(
                     "self".to_string(),
                     bindings
@@ -391,10 +583,15 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                         .map(|(_, v)| v.clone())
                         .unwrap(),
                 )];
-                if !eval_contract(&ref_decl.predicate, &ref_bind, rt, &mut ctx)? {
+                let previous_pkg = rt.pkg;
+                rt.pkg = ref_owner;
+                let pred_res = eval_contract(&ref_decl.predicate, &ref_bind, rt, &mut ctx);
+                rt.pkg = previous_pkg;
+                if !pred_res? {
                     return Ok(RunResult {
                         ok: true,
                         requires_ok: false,
+                        unsupported: None,
                         error: None,
                     });
                 }
@@ -406,6 +603,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                     return Ok(RunResult {
                         ok: true,
                         requires_ok: false,
+                        unsupported: None,
                         error: None,
                     });
                 }
@@ -414,9 +612,15 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         let out = match rt.call_fn(&fn_decl.name, args.to_vec(), &mut ctx) {
             Ok(v) => v,
             Err(e) => {
+                let unsupported = if e.starts_with(UNSUPPORTED_CONSTRUCT) {
+                    Some(e.clone())
+                } else {
+                    None
+                };
                 return Ok(RunResult {
-                    ok: false,
+                    ok: unsupported.is_some(),
                     requires_ok: true,
+                    unsupported,
                     error: Some(e),
                 });
             }
@@ -431,6 +635,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 return Ok(RunResult {
                     ok: false,
                     requires_ok: true,
+                    unsupported: None,
                     error: None,
                 });
             }
@@ -438,16 +643,25 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         Ok(RunResult {
             ok: true,
             requires_ok: true,
+            unsupported: None,
             error: None,
         })
     })();
     match inner {
         Ok(r) => r,
-        Err(e) => RunResult {
-            ok: false,
-            requires_ok: true,
-            error: Some(e),
-        },
+        Err(e) => {
+            let unsupported = if e.starts_with(UNSUPPORTED_CONSTRUCT) {
+                Some(e.clone())
+            } else {
+                None
+            };
+            RunResult {
+                ok: unsupported.is_some(),
+                requires_ok: true,
+                unsupported,
+                error: Some(e),
+            }
+        }
     }
 }
 
@@ -560,16 +774,31 @@ pub fn verify_contracts(
         let mut accepted = 0u64;
         let mut attempts_done = 0u64;
         let mut failed = false;
+        let mut unsupported = false;
         let mut shrunk: Option<Vec<Val>> = None;
         let mut first_accepted: Option<Vec<Val>> = None;
         for _ in 0..opts.attempts {
             attempts_done += 1;
-            let args: Vec<Val> = fn_decl
-                .params
-                .iter()
-                .map(|(_, ty)| gen_value(ty, &mut rng, pkg, 0))
-                .collect();
+            let mut args: Vec<Val> = Vec::with_capacity(fn_decl.params.len());
+            let mut generation_failed = false;
+            for (_, ty) in &fn_decl.params {
+                match gen_value(ty, &mut rng, pkg, 0) {
+                    Ok(value) => args.push(value),
+                    Err(_) => {
+                        generation_failed = true;
+                        break;
+                    }
+                }
+            }
+            if generation_failed {
+                unsupported = true;
+                break;
+            }
             let r = run_case(rt, fn_decl, &args);
+            if r.unsupported.is_some() {
+                unsupported = true;
+                break;
+            }
             if !r.requires_ok {
                 continue;
             }
@@ -584,7 +813,9 @@ pub fn verify_contracts(
                 break;
             }
         }
-        let status = if failed && shrunk.is_some() {
+        let status = if unsupported {
+            Status::Unknown
+        } else if failed && shrunk.is_some() {
             Status::Failed
         } else if accepted == 0 {
             Status::Failed
@@ -593,7 +824,9 @@ pub fn verify_contracts(
         } else {
             Status::Tested
         };
-        let reason: Option<String> = if !(failed && shrunk.is_some()) && accepted == 0 {
+        let reason: Option<String> = if unsupported {
+            Some("unknown: unsupported-construct".to_string())
+        } else if !(failed && shrunk.is_some()) && accepted == 0 {
             Some("no_accepted_samples".to_string())
         } else if !(failed && shrunk.is_some()) && accepted < opts.min_accepted {
             Some("under-sampled".to_string())
@@ -608,14 +841,18 @@ pub fn verify_contracts(
             Json::Obj(fields)
         });
 
-        let req_status = if accepted == 0 {
+        let req_status = if unsupported {
+            Status::Unknown
+        } else if accepted == 0 {
             Status::Failed
         } else if accepted < opts.min_accepted {
             Status::Unknown
         } else {
             Status::Tested
         };
-        let req_reason: Option<String> = if accepted == 0 {
+        let req_reason: Option<String> = if unsupported {
+            Some("unknown: unsupported-construct".to_string())
+        } else if accepted == 0 {
             Some("no_accepted_samples".to_string())
         } else if accepted < opts.min_accepted {
             Some("under-sampled".to_string())
