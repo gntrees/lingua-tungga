@@ -2938,3 +2938,435 @@ fn contract_helper_with_explicit_return_is_not_rejected() {
     let requires = by_id(&run.receipt.obligations, "p.foo#requires[0]");
     assert_eq!(requires.status, Status::Tested, "{:?}", requires.reason);
 }
+
+#[test]
+fn native_harness_generic_instantiations_conformance_shrinking() {
+    let rel = "tests/fixtures/tier1_generics.lt";
+    let path = fixture("tier1_generics.lt");
+    let src = fs::read_to_string(&path).unwrap();
+    let pkg = parse_program(&src).expect("parse generic fixture");
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&path))
+        .expect("compile generic fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, rel, &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must support generic instantiations natively: {:?}",
+            spec.skipped_ids
+        );
+        assert!(
+            spec.supported_ids
+                .iter()
+                .any(|id| id == "tier1_generics.box_echo#ensures[0]"),
+            "{target} missing generic box_echo support"
+        );
+    }
+    let expected = [
+        r#"[{"value":"-1"},{"Item":["3"]},{"boxed":{"value":"-10"},"maybe":{"Item":["255"]}}]"#,
+        r#"[{"value":"0"},"Maybe.Empty",{"boxed":{"value":"-1"},"maybe":{"Item":["1"]}}]"#,
+        r#"[{"value":"9"},"Maybe.Empty",{"boxed":{"value":"1"},"maybe":"Maybe.Empty"}]"#,
+        r#"[{"value":"-1"},{"Item":["1"]},{"boxed":{"value":"2"},"maybe":{"Item":["5"]}}]"#,
+    ];
+    let dir = emit_fixture_all_targets("tier1_generics.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!("{} toolchain unavailable; skipping generic harness", target);
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "4")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} generic dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} generic candidates diverged: {dump_text}"
+        );
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in [
+            "sample",
+            "box_echo",
+            "maybe_echo",
+            "nested_echo",
+            "box_ctor",
+            "maybe_ctor",
+        ] {
+            let ids: Vec<String> = results
+                .iter()
+                .filter(|r| {
+                    r.obligation_id
+                        .starts_with(&format!("tier1_generics.{proc}#"))
+                })
+                .map(|r| r.obligation_id.clone())
+                .collect();
+            assert!(!ids.is_empty(), "{target} missing {proc}: {text}");
+            for id in ids {
+                assert_eq!(
+                    harness_result(&results, &id).status,
+                    "tested",
+                    "{target} {id}: {text}"
+                );
+            }
+        }
+        let bad_box = harness_result(&results, "tier1_generics.bad_box#ensures[0]");
+        assert_eq!(bad_box.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_box
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"b":{"value":"0"}}"#),
+            "{target} bad_box shrink: {text}"
+        );
+        let bad_maybe = harness_result(&results, "tier1_generics.bad_maybe#ensures[0]");
+        assert_eq!(bad_maybe.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_maybe
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"m":"Maybe.Empty"}"#),
+            "{target} bad_maybe shrink: {text}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_cross_module_types_conformance_shrinking() {
+    let rel = "tests/fixtures/tier1_cross_module.lt";
+    let path = fixture("tier1_cross_module.lt");
+    let loaded = lt_verify::frontend::parse_files(std::slice::from_ref(&path))
+        .expect("parse cross-module fixture");
+    let pkg = &loaded[0].pkg;
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&path))
+        .expect("compile cross-module fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, pkg, rel, &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must support cross-module named types natively: {:?}",
+            spec.skipped_ids
+        );
+    }
+    let expected = [
+        r#"[{"x":"2","y":"1"},{"point":{"x":"8","y":"-5"},"tag":"Tag.A"},{"B":["10"]}]"#,
+        r#"[{"x":"-1","y":"5"},{"point":{"x":"1","y":"-10"},"tag":"Tag.A"},"Tag.A"]"#,
+        r#"[{"x":"-9","y":"-5"},{"point":{"x":"255","y":"255"},"tag":{"B":["3"]}},{"B":["10"]}]"#,
+        r#"[{"x":"-6","y":"-1"},{"point":{"x":"5","y":"3"},"tag":{"B":["-8"]}},{"B":["5"]}]"#,
+    ];
+    let dir = emit_fixture_all_targets("tier1_cross_module.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping cross-module harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "4")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} cross-module dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} cross-module candidates diverged: {dump_text}"
+        );
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in ["sample", "use_point", "wrap_echo", "tag_echo", "make_point"] {
+            let ids: Vec<String> = results
+                .iter()
+                .filter(|r| r.obligation_id.starts_with(&format!("xmod_probe.{proc}#")))
+                .map(|r| r.obligation_id.clone())
+                .collect();
+            assert!(!ids.is_empty(), "{target} missing {proc}: {text}");
+            for id in ids {
+                assert_eq!(
+                    harness_result(&results, &id).status,
+                    "tested",
+                    "{target} {id}: {text}"
+                );
+            }
+        }
+        let bad_point = harness_result(&results, "xmod_probe.bad_point#ensures[0]");
+        assert_eq!(bad_point.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_point
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"p":{"x":"0","y":"0"}}"#),
+            "{target} bad_point shrink: {text}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_recursive_types_bounded_conformance_shrinking() {
+    let rel = "tests/fixtures/tier1_recursive.lt";
+    let path = fixture("tier1_recursive.lt");
+    let src = fs::read_to_string(&path).unwrap();
+    let pkg = parse_program(&src).expect("parse recursive fixture");
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&path))
+        .expect("compile recursive fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, rel, &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must support recursive types natively: {:?}",
+            spec.skipped_ids
+        );
+    }
+    let expected = [
+        r#"[{"children":[],"value":"-5"}]"#,
+        r#"[{"children":[{"children":[{"children":[{"children":[],"value":"0"},{"children":[],"value":"-9"},{"children":[],"value":"-5"}],"value":"1"},{"children":[{"children":[],"value":"10"},{"children":[],"value":"7"}],"value":"-8"},{"children":[{"children":[],"value":"3"},{"children":[],"value":"10"}],"value":"10"}],"value":"-10"},{"children":[{"children":[{"children":[],"value":"8"},{"children":[],"value":"1"},{"children":[],"value":"7"}],"value":"3"},{"children":[{"children":[],"value":"-5"},{"children":[],"value":"5"}],"value":"3"}],"value":"1"},{"children":[{"children":[{"children":[],"value":"-5"}],"value":"5"},{"children":[],"value":"255"}],"value":"-5"}],"value":"0"}]"#,
+        r#"[{"children":[{"children":[{"children":[{"children":[],"value":"4"}],"value":"-3"}],"value":"8"},{"children":[{"children":[],"value":"3"}],"value":"3"}],"value":"10"}]"#,
+    ];
+    let dir = emit_fixture_all_targets("tier1_recursive.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping recursive harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "3")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} recursive dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} recursive candidates diverged: {dump_text}"
+        );
+        assert!(
+            candidates.iter().all(|c| c.len() < 4096),
+            "{target} recursive candidates must stay depth-bounded"
+        );
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in ["node_echo", "tree_echo", "holder_echo", "sample"] {
+            let ids: Vec<String> = results
+                .iter()
+                .filter(|r| {
+                    r.obligation_id
+                        .starts_with(&format!("tier1_recursive.{proc}#"))
+                })
+                .map(|r| r.obligation_id.clone())
+                .collect();
+            assert!(!ids.is_empty(), "{target} missing {proc}: {text}");
+            for id in ids {
+                assert_eq!(
+                    harness_result(&results, &id).status,
+                    "tested",
+                    "{target} {id}: {text}"
+                );
+            }
+        }
+        let bad_node = harness_result(&results, "tier1_recursive.bad_node#ensures[0]");
+        assert_eq!(bad_node.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_node
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"n":{"children":[],"value":"0"}}"#),
+            "{target} bad_node shrink: {text}"
+        );
+        let bad_tree = harness_result(&results, "tier1_recursive.bad_tree#ensures[0]");
+        assert_eq!(bad_tree.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_tree
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"t":{"Branch":[[]]}}"#),
+            "{target} bad_tree shrink: {text}"
+        );
+    }
+}
+
+#[test]
+fn native_harness_contract_blocks_lambdas_helpers_and_methods() {
+    let rel = "tests/fixtures/tier1_contract_blocks_methods.lt";
+    let path = fixture("tier1_contract_blocks_methods.lt");
+    let src = fs::read_to_string(&path).unwrap();
+    let pkg = parse_program(&src).expect("parse contract methods fixture");
+    let ir = lt_verify::harness::compile_ir(std::slice::from_ref(&path))
+        .expect("compile contract methods fixture");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, rel, &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must support blocks/lambdas/helpers/methods natively: {:?}",
+            spec.skipped_ids
+        );
+    }
+    let expected = [
+        r#"[["-5","0","0"],"abc"]"#,
+        r#"[["-1","-9"],"a"]"#,
+        r#"[["-10","-2","-10"],"ab"]"#,
+    ];
+    let dir = emit_fixture_all_targets("tier1_contract_blocks_methods.lt", "20");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        if !target_tool_available(target) {
+            eprintln!(
+                "{} toolchain unavailable; skipping contract methods harness",
+                target
+            );
+            continue;
+        }
+        let target_dir = dir.join(target);
+        let (dump_text, dump) = run_target_harness_text(
+            target,
+            &target_dir,
+            Some(("LT_VERIFY_DUMP_CANDIDATES", "3")),
+        );
+        assert!(
+            dump.status.success(),
+            "{target} methods dump failed: {dump_text}"
+        );
+        let candidates = lt_verify::harness::parse_candidate_lines(&dump_text)
+            .into_iter()
+            .map(|j| j.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            candidates,
+            expected.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            "{target} methods candidates diverged: {dump_text}"
+        );
+        let (text, _out) = run_target_harness_text(target, &target_dir, None);
+        let results = lt_verify::harness::parse_result_lines(&text);
+        for proc in [
+            "sample",
+            "blocks",
+            "match_block",
+            "helpers",
+            "text_methods",
+            "list_methods",
+        ] {
+            let ids: Vec<String> = results
+                .iter()
+                .filter(|r| {
+                    r.obligation_id
+                        .starts_with(&format!("contract_methods.{proc}#"))
+                })
+                .map(|r| r.obligation_id.clone())
+                .collect();
+            assert!(!ids.is_empty(), "{target} missing {proc}: {text}");
+            for id in ids {
+                assert_eq!(
+                    harness_result(&results, &id).status,
+                    "tested",
+                    "{target} {id}: {text}"
+                );
+            }
+        }
+        let bad_methods = harness_result(&results, "contract_methods.bad_methods#ensures[0]");
+        assert_eq!(bad_methods.status, "failed", "{target}: {text}");
+        assert_eq!(
+            bad_methods
+                .shrunk_input
+                .as_ref()
+                .map(|j| j.to_string())
+                .as_deref(),
+            Some(r#"{"xs":["0"]}"#),
+            "{target} bad_methods shrink: {text}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn verify_contracts_stages_new_tier1_fixtures_instead_of_fallback() {
+    let empty = temp_dir("lt-verify-new-fixtures-no-tools");
+    let cases = [
+        (
+            "tests/fixtures/tier1_generics.lt",
+            "tier1_generics.box_echo#ensures[0]",
+        ),
+        (
+            "tests/fixtures/tier1_cross_module.lt",
+            "xmod_probe.wrap_echo#ensures[0]",
+        ),
+        (
+            "tests/fixtures/tier1_recursive.lt",
+            "tier1_recursive.tree_echo#ensures[0]",
+        ),
+        (
+            "tests/fixtures/tier1_contract_blocks_methods.lt",
+            "contract_methods.list_methods#ensures[0]",
+        ),
+    ];
+    for (rel, id) in cases {
+        let out = Command::new(env!("CARGO_BIN_EXE_lt-verify"))
+            .args([
+                "--json",
+                "--level",
+                "contracts",
+                "--seeds",
+                "10",
+                "-t",
+                "py",
+                "-t",
+                "c",
+                rel,
+            ])
+            .current_dir(env!("CARGO_MANIFEST_DIR"))
+            .env("PATH", &empty)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("\"status\": \"unknown\""),
+            "{rel}: {stdout}"
+        );
+        assert!(
+            stdout.contains("unknown: runner-unavailable"),
+            "{rel}: {stdout}"
+        );
+        assert!(stdout.contains(id), "{rel}: {stdout}");
+        assert!(
+            !stdout.contains("unknown: unsupported-construct"),
+            "{rel} must be staged natively, not left on the Rust fallback: {stdout}"
+        );
+    }
+}

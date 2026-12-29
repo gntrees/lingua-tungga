@@ -36,6 +36,19 @@ impl Syntax for TsSyntax {
     fn clause_eval(&self, code: &str) -> String {
         format!("ltvClause(() => ({code}))")
     }
+    fn lambda_expr(&self, _id: usize, body: &str, captures: &[String]) -> String {
+        format!(
+            "ltvClosure((args: LVal[], env: LVal[]): LVal => ({}), [{}])",
+            body,
+            captures.join(", ")
+        )
+    }
+    fn lambda_arg_ref(&self, index: usize) -> String {
+        format!("ltvArg(args, {index})")
+    }
+    fn lambda_env_ref(&self, index: usize) -> String {
+        format!("ltvEnv(env, {index})")
+    }
 }
 
 const LIB: &str = r#"
@@ -49,7 +62,8 @@ type LVal =
   | { k: "dict"; entries: [LVal, LVal][] }
   | { k: "set"; items: LVal[] }
   | { k: "struct"; name: string; fields: [string, LVal][] }
-  | { k: "variant"; name: string; tag: string; payload: LVal[] };
+  | { k: "variant"; name: string; tag: string; payload: LVal[] }
+  | { k: "closure"; fn: (args: LVal[], env: LVal[]) => LVal; env: LVal[] };
 
 const ltvIntS = (s: string): LVal => ({ k: "int", n: BigInt(s) });
 const ltvBool = (b: boolean): LVal => ({ k: "bool", b });
@@ -58,6 +72,13 @@ const ltvUnit = (): LVal => ({ k: "unit" });
 const ltvList = (items: LVal[]): LVal => ({ k: "list", items });
 const ltvStruct = (name: string, fields: [string, LVal][]): LVal => ({ k: "struct", name, fields });
 const ltvVariant = (name: string, tag: string, payload: LVal[]): LVal => ({ k: "variant", name, tag, payload });
+const ltvClosure = (fn: (args: LVal[], env: LVal[]) => LVal, env: LVal[]): LVal => ({ k: "closure", fn, env });
+const ltvArg = (args: LVal[], index: number): LVal => args[index];
+const ltvEnv = (env: LVal[], index: number): LVal => env[index];
+const ltvCall = (f: LVal, args: LVal[]): LVal => {
+  if (f.k !== "closure") throw new Error("expected closure");
+  return f.fn(args, f.env);
+};
 const ltvSome = (v: LVal): LVal => ltvVariant("Option", "Some", [v]);
 const ltvNone = (): LVal => ltvVariant("Option", "None", []);
 const ltvOk = (v: LVal): LVal => ltvVariant("Result", "Ok", [v]);
@@ -430,6 +451,109 @@ const ltvMethod = (base: LVal, name: string, argList: LVal): LVal => {
     if (base.name === "Option") return base.tag === "Some" ? base.payload[0] : args[0];
     if (base.name === "Result") return base.tag === "Ok" ? base.payload[0] : args[0];
   }
+  if (name === "push" && args.length === 1 && base.k === "list") return ltvList([...base.items, args[0]]);
+  if (name === "pop" && args.length === 0 && base.k === "list") return base.items.length === 0 ? ltvNone() : ltvSome(base.items[base.items.length - 1]);
+  if (name === "reverse" && args.length === 0 && base.k === "list") return ltvList([...base.items].reverse());
+  if (name === "concat" && args.length === 1 && base.k === "list" && args[0].k === "list") return ltvList([...base.items, ...args[0].items]);
+  if (name === "index_of" && args.length === 1 && base.k === "list") {
+    const idx = base.items.findIndex((item) => ltvEqRaw(item, args[0]));
+    return idx < 0 ? ltvNone() : ltvSome(ltvIntS(String(idx)));
+  }
+  if (name === "join" && args.length === 1 && base.k === "list" && args[0].k === "str") {
+    const parts = base.items.map((item) => ltvStrVal(item));
+    return ltvStr(parts.join(args[0].s));
+  }
+  if (name === "map" && args.length === 1) {
+    const f = args[0];
+    if (base.k === "list") return ltvList(base.items.map((item) => ltvCall(f, [item])));
+    if (base.k === "variant" && base.name === "Option") return base.tag === "Some" ? ltvSome(ltvCall(f, [base.payload[0]])) : ltvNone();
+    if (base.k === "variant" && base.name === "Result") return base.tag === "Ok" ? ltvOk(ltvCall(f, [base.payload[0]])) : base;
+  }
+  if (name === "filter" && args.length === 1 && base.k === "list") {
+    return ltvList(base.items.filter((item) => ltvTruth(ltvCall(args[0], [item]))));
+  }
+  if (name === "fold" && args.length === 2 && base.k === "list") {
+    let acc = args[0];
+    for (const item of base.items) acc = ltvCall(args[1], [acc, item]);
+    return acc;
+  }
+  if ((name === "any" || name === "all") && args.length === 1 && base.k === "list") {
+    let result = name === "all";
+    for (const item of base.items) {
+      const ok = ltvTruth(ltvCall(args[0], [item]));
+      if (name === "any" && ok) { result = true; break; }
+      if (name === "all" && !ok) { result = false; break; }
+    }
+    return ltvBool(result);
+  }
+  if (name === "sort" && args.length === 0 && base.k === "list") {
+    return ltvList([...base.items].sort(ltvCmp));
+  }
+  if (name === "sort_by" && args.length === 1 && base.k === "list") {
+    const keyed = base.items.map((item) => [ltvCall(args[0], [item]), item] as [LVal, LVal]);
+    keyed.sort((a, b) => ltvCmp(a[0], b[0]));
+    return ltvList(keyed.map((x) => x[1]));
+  }
+  if (name === "enumerate" && args.length === 0 && base.k === "list") {
+    return ltvList(base.items.map((item, i) => ltvStruct("Pair", [["first", ltvIntS(String(i))], ["second", item]])));
+  }
+  if (name === "zip" && args.length === 1 && base.k === "list" && args[0].k === "list") {
+    const n = Math.min(base.items.length, args[0].items.length);
+    const out: LVal[] = [];
+    for (let i = 0; i < n; i++) out.push(ltvStruct("Pair", [["first", base.items[i]], ["second", args[0].items[i]]]));
+    return ltvList(out);
+  }
+  if (name === "and_then" && args.length === 1 && base.k === "variant") {
+    const f = args[0];
+    if (base.name === "Option") return base.tag === "Some" ? ltvCall(f, [base.payload[0]]) : ltvNone();
+    if (base.name === "Result") return base.tag === "Ok" ? ltvCall(f, [base.payload[0]]) : base;
+  }
+  if (name === "map_err" && args.length === 1 && base.k === "variant" && base.name === "Result") {
+    return base.tag === "Err" ? ltvErr(ltvCall(args[0], [base.payload[0]])) : base;
+  }
+  if (base.k === "str" && base.s !== undefined) {
+    const chars = [...base.s];
+    if (name === "trim" && args.length === 0) return ltvStr(base.s.trim());
+    if (name === "trim_indent" && args.length === 0) {
+      const lines = base.s.split("\n");
+      const indents = lines.filter((l) => l.trim().length > 0).map((l) => (l.match(/^ */) ?? [""])[0].length);
+      const cut = indents.length === 0 ? 0 : Math.min(...indents);
+      return ltvStr(lines.map((l) => l.slice(cut)).join("\n").trim());
+    }
+    if (name === "lower" && args.length === 0) return ltvStr(base.s.toLowerCase());
+    if (name === "upper" && args.length === 0) return ltvStr(base.s.toUpperCase());
+    if (name === "chars" && args.length === 0) return ltvList(chars.map((ch) => ltvStr(ch)));
+    if (name === "split" && args.length === 1 && args[0].k === "str") {
+      return ltvList(args[0].s.length === 0 ? chars.map((ch) => ltvStr(ch)) : base.s.split(args[0].s).map((part) => ltvStr(part)));
+    }
+    if ((name === "starts_with" || name === "ends_with") && args.length === 1 && args[0].k === "str") {
+      return ltvBool(name === "starts_with" ? base.s.startsWith(args[0].s) : base.s.endsWith(args[0].s));
+    }
+    if (name === "replace" && args.length === 2 && args[0].k === "str" && args[1].k === "str") {
+      return ltvStr(args[0].s.length === 0 ? base.s : base.s.split(args[0].s).join(args[1].s));
+    }
+    if (name === "slice" && args.length === 2) {
+      let from = Number(ltvNum(args[0]));
+      let to = Number(ltvNum(args[1]));
+      if (from < 0) from += chars.length;
+      if (to < 0) to += chars.length;
+      from = Math.max(0, Math.min(chars.length, from));
+      to = Math.max(0, Math.min(chars.length, to));
+      if (from > to) from = to;
+      return ltvStr(chars.slice(from, to).join(""));
+    }
+    if (name === "parse_int" && args.length === 0) {
+      const trimmed = base.s.trim();
+      if (!/^[+-]?[0-9]+$/.test(trimmed)) return ltvNone();
+      const n = BigInt(trimmed);
+      if (n < -9223372036854775808n || n > 9223372036854775807n) return ltvNone();
+      return ltvSome({ k: "int", n });
+    }
+    if ((name === "to_ascii" || name === "to_utf8" || name === "to_utf16" || name === "to_utf32") && args.length === 0) {
+      if (name === "to_ascii" && chars.some((ch) => (ch.codePointAt(0) as number) > 0x7f)) return ltvNone();
+      return ltvSome(ltvStr(base.s));
+    }
+  }
   throw new Error("unsupported method " + name);
 };
 
@@ -461,9 +585,11 @@ type LtvDesc =
   | { kind: "dict"; value: LtvDesc }
   | { kind: "set"; item: LtvDesc }
   | { kind: "struct"; name: string; fields: [string, LtvDesc][] }
-  | { kind: "enum"; name: string; variants: [string, LtvDesc[]][] };
+  | { kind: "enum"; name: string; variants: [string, LtvDesc[]][] }
+  | { kind: "stop" };
 
 const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
+  if (d.kind === "stop") throw new Error("recursive descriptor cutoff sampled directly");
   if (d.kind === "num") {
     if (rng.next() < 0.55) return ltvIntS(ltvPick(rng, d.edges).toString());
     let v = BigInt(Math.floor(rng.next() * 21) - 10);
@@ -479,14 +605,21 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
   if (d.kind === "str") return ltvStr(ltvPick(rng, ["", "a", "ab", "abc", "hello"]));
   if (d.kind === "unit") return ltvUnit();
   if (d.kind === "option") {
+    if (d.item.kind === "stop") return ltvNone();
     if (rng.next() < 0.25) return ltvNone();
     return ltvSome(ltvGen(rng, d.item));
   }
   if (d.kind === "result") {
+    if (d.ok.kind === "stop") {
+      if (d.err.kind === "stop") throw new Error("recursive descriptor cutoff sampled directly");
+      return ltvErr(ltvGen(rng, d.err));
+    }
+    if (d.err.kind === "stop") return ltvOk(ltvGen(rng, d.ok));
     const isOk = rng.next() < 0.6;
     return isOk ? ltvOk(ltvGen(rng, d.ok)) : ltvErr(ltvGen(rng, d.err));
   }
   if (d.kind === "list") {
+    if (d.item.kind === "stop") return ltvList([]);
     let n = 0;
     if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
     const items: LVal[] = [];
@@ -494,6 +627,7 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
     return ltvList(items);
   }
   if (d.kind === "map") {
+    if (d.key.kind === "stop" || d.value.kind === "stop") return ltvMapOf([]);
     let n = 0;
     if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
     const entries: [LVal, LVal][] = [];
@@ -505,6 +639,7 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
     return ltvMapOf(entries);
   }
   if (d.kind === "dict") {
+    if (d.value.kind === "stop") return ltvDictOf([]);
     let n = 0;
     if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
     const entries: [LVal, LVal][] = [];
@@ -516,6 +651,7 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
     return ltvDictOf(entries);
   }
   if (d.kind === "set") {
+    if (d.item.kind === "stop") return ltvSetOf([]);
     let n = 0;
     if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
     const items: LVal[] = [];
@@ -535,6 +671,7 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
 };
 
 const ltvShrinkDesc = (v: LVal, d: LtvDesc): LVal[] => {
+  if (d.kind === "stop") return [];
   if (d.kind === "num") {
     const n = ltvNum(v);
     const out: LVal[] = [];
@@ -689,6 +826,7 @@ const ltvShrinkDesc = (v: LVal, d: LtvDesc): LVal[] => {
 const ltvShrinkValue = (v: LVal, d: LtvDesc): LVal[] => ltvShrinkDesc(v, d);
 
 const ltvJsonVal = (v: LVal, d: LtvDesc): string => {
+  if (d.kind === "stop") throw new Error("recursive descriptor cutoff in JSON");
   if (d.kind === "num") return JSON.stringify(ltvNum(v).toString());
   if (d.kind === "bool") return ltvTruth(v) ? "true" : "false";
   if (d.kind === "str") return JSON.stringify(ltvStrVal(v));
@@ -761,6 +899,13 @@ const ltvEmitResult = (
 let ltvFailedCount = 0;
 "#;
 
+fn strip_generic_suffix(ty: &str) -> &str {
+    match ty.find('<') {
+        Some(pos) => &ty[..pos],
+        None => ty,
+    }
+}
+
 fn desc_lit(n: &DescNode) -> String {
     match &n.desc {
         Desc::Num {
@@ -828,29 +973,13 @@ fn desc_lit(n: &DescNode) -> String {
                 variants
             )
         }
+
+        Desc::Stop => "{ kind: \"stop\" }".to_string(),
     }
 }
 
 fn node_is_32bit(node: &DescNode) -> bool {
     matches!(node.ty, lt_hir::Ty::Fixed(ft) if ft.bits() <= 32)
-}
-
-fn slug_of(module_name: &str) -> String {
-    module_name
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-        .collect()
-}
-
-fn ts_named_target(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
-    if is_api || !is_export {
-        name.to_string()
-    } else {
-        format!("_lt_{}_{}", slug_of(module_name), name)
-    }
 }
 
 fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
@@ -891,7 +1020,7 @@ fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
         .expect("interned child")
 }
 
-fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+fn ts_to_body(nodes: &[DescNode], id: usize, _alias: &str, prefix: &str) -> String {
     let node = &nodes[id];
     let v = "v";
     match &node.desc {
@@ -955,14 +1084,8 @@ fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 "if ({v}.k !== \"variant\") throw new Error(\"expected result\");\n  if ({v}.tag === \"Ok\") return ltvrt.Ok({prefix}{oid}({v}.payload[0]));\n  return ltvrt.Err({prefix}{eid}({v}.payload[0]));"
             )
         }
-        Desc::Struct {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            fields,
-        } => {
-            let target = ts_named_target(name, module_name, *is_api, *is_export);
+        Desc::Struct { fields, .. } => {
+            let target = strip_generic_suffix(&node.target_ty);
             let parts: Vec<String> = fields
                 .iter()
                 .enumerate()
@@ -975,25 +1098,16 @@ fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 })
                 .collect();
             format!(
-                "if ({v}.k !== \"struct\") throw new Error(\"expected struct\");\n  return new {alias}.{target}({{ {} }});",
+                "if ({v}.k !== \"struct\") throw new Error(\"expected struct\");\n  return new {target}({{ {} }});",
                 parts.join(", ")
             )
         }
-        Desc::Enum {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            variants,
-        } => {
+        Desc::Enum { name, variants, .. } => {
             let builtin_enum = name == "NumError" || name == "Rounding";
             let target = if builtin_enum {
                 format!("ltvrt.{}", name)
             } else {
-                format!(
-                    "{alias}.{}",
-                    ts_named_target(name, module_name, *is_api, *is_export)
-                )
+                strip_generic_suffix(&node.target_ty).to_string()
             };
             let mut arms = String::new();
             for (vname, payload) in variants {
@@ -1022,6 +1136,7 @@ fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 "if ({v}.k !== \"variant\") throw new Error(\"expected variant\");\n{arms}  throw new Error(\"unknown variant \" + {v}.tag);"
             )
         }
+        Desc::Stop => "throw new Error(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1131,6 +1246,7 @@ fn ts_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             }
             format!("{arms}  throw new Error(\"unknown variant \" + {x}.tag);")
         }
+        Desc::Stop => "throw new Error(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1378,19 +1494,12 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         spec.attempts, spec.file
     );
     let mut imports = String::new();
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
-    let mut next_alias = 0usize;
-    for proc in &spec.procs {
-        if !aliases.contains_key(&proc.target_import) {
-            let alias = format!("mod{}", next_alias);
-            next_alias += 1;
-            aliases.insert(proc.target_import.clone(), alias.clone());
-            imports.push_str(&format!(
-                "import * as {} from {};\n",
-                alias,
-                double_quote(&proc.target_import)
-            ));
-        }
+    for (id, path) in &spec.module_imports {
+        imports.push_str(&format!(
+            "import * as m{} from {};\n",
+            id,
+            double_quote(path)
+        ));
     }
     let mut body = String::new();
     body.push_str(&header);
@@ -1416,10 +1525,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     ));
     body.push_str("function ltvEnumOrder(name: string, tag: string): number {\n  for (const [n, tags] of ltvEnumOrders) {\n    if (n === name) { const idx = tags.indexOf(tag); if (idx >= 0) return idx; }\n  }\n  return -1;\n}\n");
     for (idx, proc) in spec.procs.iter().enumerate() {
-        let alias = aliases
-            .get(&proc.target_import)
-            .cloned()
-            .unwrap_or_else(|| "mod0".to_string());
+        let alias = format!("m{}", proc.module_id);
         body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &alias)?);
     }
     body.push_str("function ltvDumpCandidates(n: number): boolean {\n");

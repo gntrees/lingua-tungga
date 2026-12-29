@@ -205,15 +205,24 @@ composite subset used by the conformance fixtures:
   (including length-prefixed C `lt_ascii` values with preserved NUL and
   `0x00..=0x7F` validation), and `Unit`;
 - `Option<T>`, `Result<T, E>`, `List<T>`, `Map<K, V>`, `Dict<V>`, `Set<T>`,
-  concrete non-generic user structs and enums, built-in `NumError`/`Rounding`
-  enums, and nested combinations of these (e.g. `Option<List<I64>>`,
+  concrete user structs and enums (including monomorphized generic
+  instantiations such as `Box<I64>`/`Maybe<U8>` with substituted fields,
+  payloads, sampling, shrinking and JSON; cross-module named types from
+  imported packages, including struct fields/enum payloads that reference
+  imported types; and recursive named types through containers/enums with
+  bounded-depth sampling and shrinking), built-in `NumError`/`Rounding` enums,
+  and nested combinations of these (e.g. `Option<List<I64>>`,
   `List<Option<I64>>`, `Map<I64, List<U8>>`, `Dict<Set<I64>>`, struct fields
-  with `Option`/`List`/`Map`/`Dict`/`Set`/enums), including same-package calls
-  with composite parameters and returns. `Map`/`Set` are ordered by LT
-  declaration-order `Ord` (enum variants and struct fields compare in source
-  declaration order, matching runtime `val_cmp_with_ir` metadata) and `Dict`
-  preserves insertion order; structural equality/canonical JSON follow the
-  runtime value semantics;
+  with `Option`/`List`/`Map`/`Dict`/`Set`/enums), including same-package and
+  cross-module calls with composite parameters and returns. `Map`/`Set` are
+  ordered by LT declaration-order `Ord` (enum variants and struct fields
+  compare in source declaration order, matching runtime `val_cmp_with_ir`
+  metadata) and `Dict` preserves insertion order; structural
+  equality/canonical JSON follow the runtime value semantics. Recursive type
+  descriptors cut off expansion with a stop marker that forces enclosing
+  `Option`/containers to `None`/empty and drops recursive-only enum variants
+  at the depth limit; API recursive types remain rejected by the compiler's
+  by-value layout check, so recursive harness coverage uses non-`api` types;
 - type-directed sampling (identical mulberry32 candidate sequence across all
   five targets and the Rust reference), greedy shrinking (including nested
   list/option/result/struct/enum/map/dict/set values), structural equality,
@@ -223,25 +232,38 @@ composite subset used by the conformance fixtures:
 - contract expressions over composites: arithmetic/comparison/boolean/`if`,
   equality/inequality, field projections, indexing (including `Option`-typed
   `Map`/`Dict` indexing), `.len()`, list and dict literals, `Some`/`None`,
-  `Ok`/`Err`, user-enum variant constructors/constants, struct constructors
-  with named or positional fields, `map.from` over empty and `Entry`/pair
-  lists, `match` expressions (Option/Result/enum/struct patterns, pattern
-  bindings, or-patterns, and guards) returning values, `?` Option/Result
-  propagation (Some/Ok unwraps; None/Err propagates a false clause), and
-  collection methods `.get`, `.contains`/`.contains_key`, `.keys`, `.values`,
-  `.entries`, `.insert`, `.remove`, set `union`/`intersect`/`difference`, and
-  Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`.
+  `Ok`/`Err`, user-enum variant constructors/constants (including qualified
+  cross-module paths), struct constructors with named or positional fields
+  (including cross-module/qualified paths), `map.from` over empty and
+  `Entry`/pair lists, `match` and `if` expressions returning values
+  (Option/Result/enum/struct patterns, pattern bindings, or-patterns, guards,
+  and multi-statement arm/branch blocks whose final expression is the value;
+  `let`/`::` bindings and sequential assignments are substituted/let-bound),
+  `?` Option/Result propagation (Some/Ok unwraps; None/Err propagates a false
+  clause), and inlineable pure user/`spec` helper calls (expression or
+  block-bodied, including explicit single-expression `return` helpers;
+  recursion is bounded and loops/mutation forms outside the block subset stay
+  unsupported);
+- lambdas with captured bindings (captured by value into a closure payload,
+  including in nested closures) passed to list/Option/Result callback methods;
+- collection methods `.get`, `.contains`/`.contains_key`, `.keys`, `.values`,
+  `.entries`, `.insert`, `.remove`, `.push`, `.pop`, `.reverse`, `.concat`,
+  `.index_of`, `.join`, `.map`, `.filter`, `.fold`, `.any`, `.all`, `.sort`,
+  `.sort_by`, `.enumerate`, `.zip`, set `union`/`intersect`/`difference`,
+  Option/Result `is_some`/`is_none`/`is_ok`/`is_err`/`unwrap_or`/`map`/
+  `map_err`/`and_then`, and text methods `.trim`/`.trim_indent`/`.lower`/
+  `.upper`/`.chars`/`.slice`/`.split`/`.starts_with`/`.ends_with`/`.replace`/
+  `.parse_int`/`.to_ascii`/`.to_utf8`/`.to_utf16`/`.to_utf32`.
 
 Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned
-from the Rust result rather than turned into a spurious runner error):
-generic instantiations, cross-module named types, recursive types, other
-unsupported non-contract types (`Decimal`, `JsonNumber`, `Bytes`,
-`Utf16`/`Utf32`, arrays, functions/handles), and contract expression forms
-outside the subset above (for example multi-statement `if`/`match` arm blocks,
-lambdas, user/spec-procedure calls, and text/list methods beyond the listed
-collection methods). `--emit-tests` still emits the harness with only the
-supported procedures' obligations.
+from the Rust result rather than turned into a spurious runner error): generic
+procedures themselves (`unknown: generic` per D11), other unsupported
+non-contract types (`Decimal`, `JsonNumber`, `Bytes`, `Utf16`/`Utf32`, arrays,
+functions/handles), and contract expression forms outside the subset above
+(explicit `return`/`break`/`continue` inside contract blocks, loops, and
+unsupported helpers/lambdas). `--emit-tests` still emits the harness with only
+the supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 
@@ -345,13 +367,15 @@ each toolchain only when it is installed.
   `unknown: recursion`.
 - Native Tier 1 harnesses cover the composite subset described under
   `--emit-tests` (128-bit integers, `Option`/`Result`/`List`/`Map`/`Dict`/`Set`,
-  `Ascii` on all five targets including C `lt_ascii`, concrete user
-  structs/enums, built-in `NumError`/`Rounding`, nested combinations, `match`,
-  `?`, `map.from`, and struct constructors in contracts). Generic/cross-module/
-  recursive named types, other unsupported types, and unsupported contract
-  expression forms still use the Rust property engine fallback in runtime
-  `--level contracts` receipts. Harness result lines from Node's TAP reporter
-  are escaped (`\#`) and are normalized by the parser.
+  `Ascii` on all five targets including C `lt_ascii`, concrete and
+  monomorphized generic user structs/enums, cross-module named types,
+  bounded-depth recursive types, built-in `NumError`/`Rounding`, nested
+  combinations, `match`/`if` value blocks, lambdas, inlined pure helpers,
+  `?`, `map.from`, struct/variant constructors, and the listed text/list
+  methods in contracts). Generic procedures, other unsupported types, and
+  unsupported contract expression forms still use the Rust property engine
+  fallback in runtime `--level contracts` receipts. Harness result lines from
+  Node's TAP reporter are escaped (`\#`) and are normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a

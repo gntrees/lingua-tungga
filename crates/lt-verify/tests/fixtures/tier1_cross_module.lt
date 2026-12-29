@@ -1,0 +1,35 @@
+xmod_probe :: package {
+  dep :: import xmod_base
+
+  export api Wrap :: struct {
+    point: dep.Point
+    tag: dep.Tag
+  }
+
+  export api sample :: (p: dep.Point, w: Wrap, t: dep.Tag) -> I64
+    requires p.x >= -100
+    ensures true
+  { 0 }
+
+  export api use_point :: (p: dep.Point) -> dep.Point
+    requires p.x >= -100
+    ensures out == p
+  { dep.id_point(p) }
+
+  export api wrap_echo :: (w: Wrap) -> Wrap
+    ensures out == w
+  { w }
+
+  export api tag_echo :: (t: dep.Tag) -> dep.Tag
+    ensures out == t
+  { t }
+
+  export api make_point :: (x: I64, y: I64) -> dep.Point
+    ensures out.x == x && out.y == y
+  { dep.Point(x: x, y: y) }
+
+  export api bad_point :: (p: dep.Point) -> I64
+    requires p.x >= 0
+    ensures out == 99
+  { 0 }
+}
