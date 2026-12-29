@@ -909,11 +909,11 @@ fn expr_supported_depth(
                 }
                 return false;
             }
-            if let Some((_enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+            if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
                 if matches!(enum_name.as_str(), "NumError" | "Rounding") {
                     return true;
                 }
-                if let Some(en) = pkg.find_enum(&enum_name) {
+                if let Some((_, en)) = pkg.find_enum_owner(&enum_identity) {
                     return en
                         .variants
                         .iter()
@@ -977,10 +977,10 @@ fn expr_supported_depth(
                             .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth));
                 }
                 // User enum variant constructors.
-                if let Some((_enum_identity, enum_name, variant)) =
+                if let Some((enum_identity, _enum_name, variant)) =
                     enum_variant_for_path(parts, pkg)
                 {
-                    if let Some(en) = pkg.find_enum(&enum_name) {
+                    if let Some((_, en)) = pkg.find_enum_owner(&enum_identity) {
                         if en
                             .variants
                             .iter()
@@ -1323,8 +1323,11 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
                 .into_iter()
                 .map(String::from)
                 .collect(),
-            _ => match pkg.find_enum(local_name) {
-                Some(en) => en.variants.iter().map(|(v, _)| v.clone()).collect(),
+            _ => match pkg
+                .find_enum_owner(identity)
+                .or_else(|| pkg.find_enum_owner(local_name))
+            {
+                Some((_, en)) => en.variants.iter().map(|(v, _)| v.clone()).collect(),
                 None => return,
             },
         };
