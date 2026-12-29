@@ -1,6 +1,7 @@
 // AST for the LT verification subset (ported from spikes/verify/src/lang.ts).
 
 use crate::int::IntLit;
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeExpr {
@@ -190,6 +191,8 @@ pub struct FnDecl {
     pub api: bool,
     pub exported: bool,
     pub ghost: bool,
+    /// The procedure declares generic type parameters (`fn<T> :: ...`).
+    pub generic: bool,
     pub params: Vec<(String, TypeExpr)>,
     pub ret: Option<TypeExpr>,
     pub clauses: Vec<Clause>,
@@ -511,5 +514,190 @@ impl Package {
     pub fn struct_tag(&self, name: &str) -> Option<String> {
         self.resolve_struct_owner(name)
             .map(|(pkg, decl)| pkg.canonical_name(&decl.name))
+    }
+
+    /// True when `fn_decl` is generic itself, or when one of its contract
+    /// contexts (`requires`/`ensures`/`assume`/`decreases`) references a
+    /// generic procedure directly or through a helper body. Such contracts are
+    /// reported as `unknown: generic` instead of being tested or inlined.
+    pub fn has_generic_contract_context(&self, fn_decl: &FnDecl) -> bool {
+        if fn_decl.generic {
+            return true;
+        }
+        let mut seen = BTreeSet::new();
+        fn_decl
+            .clauses
+            .iter()
+            .any(|c| self.expr_walk(self, &c.e, &mut seen, 0))
+            || fn_decl
+                .decreases
+                .as_ref()
+                .is_some_and(|e| self.expr_walk(self, e, &mut seen, 0))
+    }
+
+    pub fn expr_references_generic_procedure(&self, e: &Expr) -> bool {
+        let mut seen = BTreeSet::new();
+        self.expr_walk(self, e, &mut seen, 0)
+    }
+
+    fn expr_walk(
+        &self,
+        pkg: &Package,
+        e: &Expr,
+        seen: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match &e.kind {
+            ExprKind::Num(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Str(_)
+            | ExprKind::Path(_)
+            | ExprKind::Unsupported { .. } => false,
+            ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
+                self.expr_walk(pkg, e, seen, depth + 1)
+            }
+            ExprKind::Bin { l, r, .. } => {
+                self.expr_walk(pkg, l, seen, depth + 1) || self.expr_walk(pkg, r, seen, depth + 1)
+            }
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Path(parts) = &callee.kind {
+                    let name = parts.join(".");
+                    if let Some((owner, fn_decl)) = pkg.find_fn_owner(&name) {
+                        if fn_decl.generic {
+                            return true;
+                        }
+                        let key = format!("{}::{}", owner.key, fn_decl.name);
+                        if seen.insert(key.clone()) {
+                            let body_has_generic = fn_decl
+                                .body
+                                .iter()
+                                .any(|stmt| self.stmt_walk(owner, stmt, seen, depth + 1))
+                                || fn_decl
+                                    .clauses
+                                    .iter()
+                                    .any(|c| self.expr_walk(owner, &c.e, seen, depth + 1))
+                                || fn_decl
+                                    .decreases
+                                    .as_ref()
+                                    .is_some_and(|e| self.expr_walk(owner, e, seen, depth + 1));
+                            seen.remove(&key);
+                            if body_has_generic {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                self.expr_walk(pkg, callee, seen, depth + 1)
+                    || args
+                        .iter()
+                        .any(|a| self.expr_walk(pkg, &a.e, seen, depth + 1))
+            }
+            ExprKind::Index { base, index } => {
+                self.expr_walk(pkg, base, seen, depth + 1)
+                    || self.expr_walk(pkg, index, seen, depth + 1)
+            }
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr_walk(pkg, scrutinee, seen, depth + 1)
+                    || arms.iter().any(|arm| {
+                        arm.guard
+                            .as_ref()
+                            .is_some_and(|g| self.expr_walk(pkg, g, seen, depth + 1))
+                            || match &arm.body {
+                                MatchBody::Expr(e) => self.expr_walk(pkg, e, seen, depth + 1),
+                                MatchBody::Block(stmts) => stmts
+                                    .iter()
+                                    .any(|s| self.stmt_walk(pkg, s, seen, depth + 1)),
+                            }
+                    })
+            }
+            ExprKind::List(items) => items
+                .iter()
+                .any(|item| self.expr_walk(pkg, item, seen, depth + 1)),
+            ExprKind::Map(entries) | ExprKind::Dict(entries) => entries.iter().any(|(k, v)| {
+                self.expr_walk(pkg, k, seen, depth + 1) || self.expr_walk(pkg, v, seen, depth + 1)
+            }),
+            ExprKind::Record(fields) => fields
+                .iter()
+                .any(|(_, v)| self.expr_walk(pkg, v, seen, depth + 1)),
+            ExprKind::Lambda { body, .. } => match body {
+                LambdaBody::Expr(e) => self.expr_walk(pkg, e, seen, depth + 1),
+                LambdaBody::Block(stmts) => stmts
+                    .iter()
+                    .any(|s| self.stmt_walk(pkg, s, seen, depth + 1)),
+            },
+            ExprKind::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                self.expr_walk(pkg, cond, seen, depth + 1)
+                    || then_body
+                        .iter()
+                        .any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
+                    || else_body.as_ref().is_some_and(|body| {
+                        body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
+                    })
+            }
+        }
+    }
+
+    fn stmt_walk(
+        &self,
+        pkg: &Package,
+        stmt: &Stmt,
+        seen: &mut BTreeSet<String>,
+        depth: usize,
+    ) -> bool {
+        if depth > 16 {
+            return false;
+        }
+        match stmt {
+            Stmt::Let { e, .. }
+            | Stmt::LetDestructure { e, .. }
+            | Stmt::Assign { e, .. }
+            | Stmt::Expr(e)
+            | Stmt::Assume(e) => self.expr_walk(pkg, e, seen, depth + 1),
+            Stmt::Return(Some(e)) => self.expr_walk(pkg, e, seen, depth + 1),
+            Stmt::Return(None) | Stmt::Break | Stmt::Continue => false,
+            Stmt::For {
+                iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            }
+            | Stmt::While {
+                cond: iter,
+                invariant,
+                decreases,
+                body,
+                ..
+            } => {
+                self.expr_walk(pkg, iter, seen, depth + 1)
+                    || invariant
+                        .as_ref()
+                        .is_some_and(|e| self.expr_walk(pkg, e, seen, depth + 1))
+                    || decreases
+                        .as_ref()
+                        .is_some_and(|e| self.expr_walk(pkg, e, seen, depth + 1))
+                    || body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
+            }
+            Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                self.expr_walk(pkg, cond, seen, depth + 1)
+                    || then_body
+                        .iter()
+                        .any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
+                    || else_body.as_ref().is_some_and(|body| {
+                        body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
+                    })
+            }
+        }
     }
 }

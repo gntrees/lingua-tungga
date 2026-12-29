@@ -1488,6 +1488,9 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                     return Err(Unknown::owned(format!("unknown_fn:{}", name)));
                 }
             };
+            if fn_decl.generic {
+                return Err(Unknown::new(crate::obligation::reason::GENERIC));
+            }
             let mut eval_args = Vec::with_capacity(args.len());
             for a in args {
                 eval_args.push(eval_sym(&a.e, env, ctx, mode)?);
@@ -1573,6 +1576,9 @@ fn inline_call<'a>(
     mode: &mut EvalMode,
     _call_line: usize,
 ) -> UR<SV> {
+    if fn_decl.generic {
+        return Err(Unknown::new(crate::obligation::reason::GENERIC));
+    }
     let stack_id = format!("{}::{}", owner.key, fn_decl.name);
     if ctx.stack.iter().any(|s| s == &stack_id) {
         return Err(Unknown::new("recursion"));
@@ -2747,6 +2753,72 @@ fn predicate_expr_supported(e: &Expr) -> bool {
     }
 }
 
+/// D11: report one `unknown: generic` obligation for every `requires` and
+/// `ensures` clause on a generic procedure (or a procedure whose contract
+/// context invokes a generic procedure). Assumption metadata is preserved.
+pub fn generic_procedure_obligations(
+    pkg: &Package,
+    file: &str,
+    fn_decl: &FnDecl,
+) -> Vec<Obligation> {
+    let qual = format!("{}.{}", pkg.name, fn_decl.name);
+    let assumption_list: Vec<Assumption> = fn_decl
+        .clauses
+        .iter()
+        .filter(|c| c.kind == ClauseKind::Assume)
+        .map(|c| Assumption {
+            file: file.to_string(),
+            line: c.line,
+        })
+        .collect();
+    let mut out = Vec::new();
+    let mut req_idx = 0usize;
+    let mut ens_idx = 0usize;
+    for clause in &fn_decl.clauses {
+        let (kind, idx) = match clause.kind {
+            ClauseKind::Requires => {
+                let idx = req_idx;
+                req_idx += 1;
+                ("requires", idx)
+            }
+            ClauseKind::Ensures => {
+                let idx = ens_idx;
+                ens_idx += 1;
+                ("ensures", idx)
+            }
+            ClauseKind::Assume => continue,
+        };
+        let mut ob = Obligation::base(
+            &format!("{}#{}[{}]", qual, kind, idx),
+            &qual,
+            kind,
+            Some(file),
+            Some(fn_decl.line),
+            Status::Unknown,
+        );
+        ob.trivially_satisfied = false;
+        ob.assumptions = assumption_list.clone();
+        ob.reason = Some(crate::obligation::reason::UNKNOWN_GENERIC.to_string());
+        out.push(ob);
+    }
+    out
+}
+
+/// Collect D11 generic-contract obligations for every function in `pkg`.
+pub fn generic_contract_obligations(pkg: &Package, file: &str) -> Vec<Obligation> {
+    let mut out = Vec::new();
+    for fn_decl in &pkg.functions {
+        if fn_decl.ghost {
+            continue;
+        }
+        if !pkg.has_generic_contract_context(fn_decl) {
+            continue;
+        }
+        out.extend(generic_procedure_obligations(pkg, file, fn_decl));
+    }
+    out
+}
+
 /// Collect A4/A9 declaration-support obligations for `pkg` and every imported
 /// dependency, deduplicating packages through `seen`.
 pub fn collect_declaration_support_obligations(
@@ -2854,6 +2926,7 @@ pub fn collect_declaration_support_obligations(
             out.push(ob);
         }
     }
+    out.extend(generic_contract_obligations(pkg, decl_file));
     for (_, dep) in &pkg.imports {
         let dep_file = if dep.source_file.is_empty() {
             decl_file
@@ -2939,6 +3012,9 @@ impl<'a> Verifier<'a> {
     }
 
     pub fn verify_smt_procedure(&self, fn_decl: &FnDecl) -> Vec<Obligation> {
+        if self.pkg.has_generic_contract_context(fn_decl) {
+            return generic_procedure_obligations(self.pkg, &self.file, fn_decl);
+        }
         let qual = format!("{}.{}", self.pkg.name, fn_decl.name);
         let mut obs: Vec<Obligation> = Vec::new();
         let requires: Vec<&Clause> = fn_decl
@@ -3574,6 +3650,12 @@ impl<'a> Verifier<'a> {
         }
         for fn_decl in &self.pkg.functions {
             if fn_decl.ghost {
+                continue;
+            }
+            // D11: generic procedures and procedures whose contract contexts
+            // reference generic procedures stay `unknown: generic`; their
+            // obligations are emitted once by declaration-support collection.
+            if self.pkg.has_generic_contract_context(fn_decl) {
                 continue;
             }
             // Verify all implementation procedures so checked-op overflow

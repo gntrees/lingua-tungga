@@ -947,8 +947,10 @@ Open before D12 pilot:
       errors; no silent `None` stubs (A4); generic refine/invariant rejected
       for `api`. Private items keep the documented defensive stub (no private
       warning plumbing yet).
-- [ ] Generic procedure contracts report `unknown: generic` (D11) until
-      post-pilot; no guessing of trait axioms.
+- [x] Generic procedure contracts report `unknown: generic` (D11) on all
+      levels; Tier 1/SMT/native harness generation skips them without guessing
+      trait axioms; `--strict` escalates as unknown. Generic calls outside
+      contract contexts retain runtime behavior.
 - [x] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
       calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
       golden cross-target candidate-sequence conformance; `runner-error` /

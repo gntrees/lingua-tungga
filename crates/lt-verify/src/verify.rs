@@ -533,6 +533,18 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
         }
     }
 
+    // D11: generic contract obligations may be emitted by declaration support
+    // collection and by contracts-level verification; keep one entry per id.
+    let mut generic_ids: BTreeSet<String> = BTreeSet::new();
+    all_obs.retain(|o| {
+        let is_generic = o
+            .reason
+            .as_deref()
+            .map(|r| reason::code(r) == reason::GENERIC)
+            .unwrap_or(false);
+        !is_generic || generic_ids.insert(o.id.clone())
+    });
+
     // A9: enforce the structured reason/status contract before counting and
     // writing the receipt.
     for o in &mut all_obs {

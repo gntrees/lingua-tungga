@@ -774,8 +774,15 @@ pub fn verify_contracts(
     let mut out: Vec<Obligation> = Vec::new();
     let mut witnesses: BTreeMap<String, BTreeMap<String, Val>> = BTreeMap::new();
 
+    // D11: generic contracts (and contracts that invoke generic procedures)
+    // are explicit `unknown: generic` obligations, never sampled or shrunk.
+    out.extend(crate::solver::generic_contract_obligations(pkg, file));
+
     for fn_decl in &pkg.functions {
         if fn_decl.ghost {
+            continue;
+        }
+        if pkg.has_generic_contract_context(fn_decl) {
             continue;
         }
         let ensures: Vec<&Clause> = fn_decl

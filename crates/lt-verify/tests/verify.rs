@@ -2727,6 +2727,139 @@ fn native_harness_wave13_same_named_enums_use_distinct_qualified_identities() {
 }
 
 #[test]
+fn native_harness_wave13_same_named_enums_different_variants_and_payload_arities() {
+    let base = temp_dir("lt-verify-wave13-enum-arities");
+    let src_dir = base.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(
+        src_dir.join("pkg_a.lt"),
+        r#"pkg_a :: package {
+  export api Tag :: enum {
+    Alpha
+    Pair(I64, I64)
+  }
+  export api wrap_a :: (x: I64) -> Tag
+    ensures true
+  { Tag.Pair(x, x) }
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        src_dir.join("pkg_b.lt"),
+        r#"pkg_b :: package {
+  export api Tag :: enum {
+    Beta
+    Pair(I64)
+    Triple(I64, I64, I64)
+  }
+  export api wrap_b :: (x: I64) -> Tag
+    ensures true
+  { Tag.Pair(x) }
+}
+"#,
+    )
+    .unwrap();
+    let entry_src = r#"pkg_entry :: package {
+  a :: import pkg_a
+  b :: import pkg_b
+
+  export api check_a :: (x: I64, y: I64) -> Bool
+    requires (match a.Tag.Pair(x, y) {
+      a.Tag.Pair(l, r) => l <= r
+      _ => false
+    })
+    ensures out
+  { true }
+
+  export api check_b :: (x: I64) -> Bool
+    requires (match b.Tag.Pair(x) {
+      b.Tag.Pair(v) => v == x
+      _ => false
+    })
+    ensures out
+  { true }
+}
+"#;
+    let entry = src_dir.join("pkg_entry.lt");
+    fs::write(&entry, entry_src).unwrap();
+    let files = vec![entry.to_string_lossy().to_string()];
+    let loaded =
+        lt_verify::frontend::parse_files(&files).expect("parse same-named enum arity packages");
+    let pkg = &loaded[0].pkg;
+    let ir =
+        lt_verify::harness::compile_ir(&files).expect("compile same-named enum arity packages");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, pkg, "pkg_entry.lt", &ir, 20, 2);
+        assert!(
+            spec.skipped_ids.is_empty(),
+            "{target} must support both same-named enum payload arities: {:?}",
+            spec.skipped_ids
+        );
+        for id in [
+            "pkg_entry.check_a#requires[0]",
+            "pkg_entry.check_a#ensures[0]",
+            "pkg_entry.check_b#requires[0]",
+            "pkg_entry.check_b#ensures[0]",
+        ] {
+            assert!(
+                spec.supported_ids.iter().any(|supported| supported == id),
+                "{target} missing supported contract {id}: {:?}",
+                spec.supported_ids
+            );
+        }
+        let table = lt_verify::harness::enum_order_table(&spec, pkg);
+        assert!(
+            table.contains(&(
+                "pkg_a::Tag".to_string(),
+                vec!["Alpha".to_string(), "Pair".to_string()]
+            )),
+            "{target} wrong pkg_a::Tag order metadata: {table:?}"
+        );
+        assert!(
+            table.contains(&(
+                "pkg_b::Tag".to_string(),
+                vec!["Beta".to_string(), "Pair".to_string(), "Triple".to_string()]
+            )),
+            "{target} wrong pkg_b::Tag order metadata: {table:?}"
+        );
+        assert!(
+            !table.iter().any(|(name, _)| name == "Tag"),
+            "{target} must keep same-named enum metadata owner-qualified: {table:?}"
+        );
+    }
+
+    let out_dir = temp_dir("lt-verify-wave13-enum-arities-out");
+    let out = cli(&[
+        "--emit-tests",
+        "-t",
+        "all",
+        "--seeds",
+        "20",
+        "--out",
+        &out_dir.to_string_lossy(),
+        &files[0],
+    ]);
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "emit failed for same-named enum arities: {}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_obligations_tested_across_targets(
+        &out_dir,
+        "wave13 same-named enum arities",
+        &[
+            "pkg_entry.check_a#requires[0]",
+            "pkg_entry.check_a#ensures[0]",
+            "pkg_entry.check_b#requires[0]",
+            "pkg_entry.check_b#ensures[0]",
+        ],
+    );
+}
+
+#[test]
 fn native_harness_contract_expression_conformance_candidates_and_statuses() {
     let rel = "tests/fixtures/tier1_contract_exprs.lt";
     let expected = [
