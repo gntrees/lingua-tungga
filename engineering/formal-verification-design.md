@@ -851,9 +851,10 @@ rejected for `api` (`unsupported-generic`); generic procedure contracts remain
 
 Tier 4 is active only with (a) symbolic narrowing of `check_<type>` calls and
 (b) construction obligations on every path: `let`, assignment, return, call
-argument, call return, struct field/constructor, plus `api` parameter/field
-rejection (already locked). `Decimal`/`JsonNumber` refinements stay deferred
-until the solver encodes them.
+argument, call return, struct field/constructor. `api` parameter-position
+rejection is locked in D8/§4; `api` field-position rejection is additionally
+implemented in #226. `Decimal`/`JsonNumber` refinements stay deferred until
+the solver encodes them.
 
 ### A6 — Deferred items stay locked until after the pilot
 
@@ -881,8 +882,12 @@ ops, truncating division, dividend-sign remainder, `MIN / -1` overflow,
 
 Structured reasons are part of the receipt contract:
 `unsupported-predicate`, `unsupported-generic`, `refined_param_rejected`,
-`unsupported-construct`, `runner-error`, `runner-unavailable`. `api`/export
-are error-level `failed`; private cases may be warnings or `unknown` per D5.
+`unsupported-construct`, `runner-error`, `runner-unavailable`.
+`unsupported-predicate`, `unsupported-generic`, and `refined_param_rejected`
+are error-level `failed` for `api`/export (private cases may be warnings or
+`unknown` per D5). `unsupported-construct`, `runner-error`, and
+`runner-unavailable` remain `unknown` (warning, or error only with `--strict`
+per D5), never `failed` on their own.
 
 ### A10 — Pilot gate measurement definitions
 
@@ -915,12 +920,15 @@ Implemented:
 - [x] Runtime `check_<type>` constructors in TS/Py/Go/C/Rust emitters + HIR
       resolution of generated check calls + target symbol resolution (#227,
       #228).
-- [x] Five-target Tier 1 harness emission layout/CLI as temporary bridge
-      (harnesses invoke `lt-verify` binary; see native item below) (#228).
+- [ ] Tier 1 five-target harness emission: temporary bridge exists (#228:
+      per-target layout/CLI harnesses invoking the `lt-verify` binary) but it
+      does not satisfy native Tier 1 and does not check this box.
 
 Open before D12 pilot:
-- [ ] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`;
-      subset parser deleted; existing tests migrated.
+- [ ] Unified front-end: `lt-verify` adapter consumes `lt-syntax`/`lt-hir`
+      (`lt-verify` depends on them; `lt-hir` never depends on `lt-verify`;
+      `lt-cli` is the only entry point); subset parser deleted; existing tests
+      migrated.
 - [ ] Minimum language scope A7 supported; unsupported constructs map to
       `unknown: unsupported-construct` (not parse error).
 - [ ] Single Rust interpreter over compiler IR with full D2 semantics (A8).
@@ -928,6 +936,8 @@ Open before D12 pilot:
 - [ ] `unsupported-predicate` / `unsupported-generic` are visible `api`/export
       errors; no silent `None` stubs (A4); generic refine/invariant rejected
       for `api`.
+- [ ] Generic procedure contracts report `unknown: generic` (D11) until
+      post-pilot; no guessing of trait axioms.
 - [ ] Tier 1 native five-target PRNG/sampler/shrinker in emitted harnesses
       calling compiled library output; `LT_VERIFY_RESULT ` JSON line protocol;
       golden cross-target candidate-sequence conformance; `runner-error` /
@@ -937,6 +947,9 @@ Open before D12 pilot:
 - [ ] Diagnostic reason codes wired consistently in receipt/CLI/human output
       (A9).
 - [ ] Large-report/test matrix for all five targets; workspace clippy/fmt.
+- [ ] Tune default Tier 1 sample / Tier 2 model limits and D12 gate threshold
+      numbers after the first run/spike, recorded in the PR (D7, D9, D12,
+      A10); measurement definitions stay fixed.
 - [ ] D12 pilot gate evidence in `gntrees-sql-builder` using A10 measurement
       definitions: ≥1 real bug or recorded zero-finding, ≥5 contracts and/or
       ≥1 `verify.model`, <60s Tier 1, receipt in ≥3 loops.
@@ -945,5 +958,4 @@ Locked deferred until after pilot:
 - [ ] `api(checked)` boundary checks + `verified` badge in `lt api`.
 - [ ] Tier 5 proof escape hatch (`decreases`/induction).
 - [ ] Full generic procedure verification.
-- [ ] Decimal/JsonNumber refinement encoding; tuning default sample/model
-      limits and gate threshold numbers (A6/A10).
+- [ ] Decimal/JsonNumber refinement encoding (A6).
