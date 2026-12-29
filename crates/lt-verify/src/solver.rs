@@ -312,6 +312,7 @@ struct VC {
     conds: Vec<F>,
     post: F,
     id_suffix: Option<String>,
+    unknown_reason: Option<String>,
 }
 
 struct SymCtx<'a> {
@@ -370,7 +371,7 @@ fn apply_sv_type(v: SV, ty: &TypeExpr, pkg: &Package) -> SV {
     v
 }
 
-fn merge_int_type(a: Option<IntType>, b: Option<IntType>, checked: bool) -> UR<Option<IntType>> {
+fn merge_int_type(a: Option<IntType>, b: Option<IntType>, _checked: bool) -> UR<Option<IntType>> {
     match (a, b) {
         (Some(x), Some(y)) if x != y => Err(Unknown::new("mixed_fixed_width")),
         (Some(x), _) | (_, Some(x)) => Ok(Some(x)),
@@ -418,10 +419,45 @@ fn emit_checked_vc(ctx: &mut SymCtx, mode: &mut EvalMode, line: usize, safety: F
         conds: mode.conds.clone(),
         post: safety.clone(),
         id_suffix: Some(suffix),
+        unknown_reason: None,
     });
     // Subsequent operations on this path only happen if this operation
     // returned Ok, so the safety side condition is assumed from here on.
     mode.conds.push(safety);
+}
+
+fn emit_unknown_vc(ctx: &mut SymCtx, mode: &EvalMode, line: usize, reason: &str) {
+    let count = ctx.overflow_counts.entry(line).or_insert(0);
+    *count += 1;
+    let suffix = if *count == 1 {
+        format!("#overflow[{}]", line)
+    } else {
+        format!("#overflow[{}].{}", line, *count)
+    };
+    ctx.vcs.push(VC {
+        kind: "overflow".to_string(),
+        conds: mode.conds.clone(),
+        post: f_const(true),
+        id_suffix: Some(suffix),
+        unknown_reason: Some(format!("unknown: {}", reason)),
+    });
+}
+
+fn emit_range_safety(
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+    line: usize,
+    ty: IntType,
+    lin: &Lin,
+) -> UR<()> {
+    match range_condition(ty, lin) {
+        Ok(safety) => emit_checked_vc(ctx, mode, line, safety),
+        Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+            emit_unknown_vc(ctx, mode, line, &reason);
+        }
+        Err(e) => return Err(e),
+    }
+    Ok(())
 }
 
 fn emit_div_safety(
@@ -436,15 +472,18 @@ fn emit_div_safety(
     let mut parts: Vec<F> = Vec::new();
     parts.push(mk_cmp("!=", b, &lin_num_i128(0))?);
     if ty.is_signed() {
-        if ty.symbolic_bounds().is_none() {
-            return Err(Unknown::new("i128_range"));
-        }
         let is_min = mk_cmp("==", a, &lin_num_i128(ty.min_i128()))?;
         let is_neg1 = mk_cmp("==", b, &lin_num_i128(-1))?;
         parts.push(f_not(f_and(vec![is_min, is_neg1])));
     }
     if let Some(r) = result {
-        parts.push(range_condition(ty, r)?);
+        match range_condition(ty, r) {
+            Ok(f) => parts.push(f),
+            Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+                emit_unknown_vc(ctx, mode, line, &reason);
+            }
+            Err(e) => return Err(e),
+        }
     }
     let safety = f_and(parts);
     emit_checked_vc(ctx, mode, line, safety);
@@ -462,7 +501,13 @@ fn emit_rem_safety(
     let mut parts: Vec<F> = Vec::new();
     parts.push(mk_cmp("!=", b, &lin_num_i128(0))?);
     if let Some(r) = result {
-        parts.push(range_condition(ty, r)?);
+        match range_condition(ty, r) {
+            Ok(f) => parts.push(f),
+            Err(Unknown { reason }) if reason == "i128_range" || reason == "u128_range" => {
+                emit_unknown_vc(ctx, mode, line, &reason);
+            }
+            Err(e) => return Err(e),
+        }
     }
     let safety = f_and(parts);
     emit_checked_vc(ctx, mode, line, safety);
@@ -607,8 +652,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                         let res = lin_neg(&lin);
                         if mode.checked {
                             if let Some(t) = ty {
-                                let safety = range_condition(t, &res)?;
-                                emit_checked_vc(ctx, mode, line, safety);
+                                emit_range_safety(ctx, mode, line, t, &res)?;
                             }
                         }
                         Ok(sv_num_typed(res, ty))
@@ -683,8 +727,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                     };
                     if mode.checked {
                         if let Some(t) = ty {
-                            let safety = range_condition(t, &res)?;
-                            emit_checked_vc(ctx, mode, line, safety);
+                            emit_range_safety(ctx, mode, line, t, &res)?;
                         }
                     }
                     Ok(sv_num_typed(res, ty))
@@ -701,8 +744,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                     };
                     if mode.checked {
                         if let Some(t) = ty {
-                            let safety = range_condition(t, &res)?;
-                            emit_checked_vc(ctx, mode, line, safety);
+                            emit_range_safety(ctx, mode, line, t, &res)?;
                         }
                     }
                     Ok(sv_num_typed(res, ty))
@@ -860,6 +902,13 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             let mut mode = EvalMode::with_checked(checked, line_conds);
             let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
             if let Some(t) = ty {
+                if let SV::Num { lin, .. } = &v {
+                    if let Some(ft) = fixed_int_type(t, ctx.pkg) {
+                        if checked {
+                            emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
+                        }
+                    }
+                }
                 v = apply_sv_type(v, t, ctx.pkg);
             }
             let mut o = o;
@@ -961,6 +1010,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
                 conds: o.conds.clone(),
                 post: inv.clone(),
                 id_suffix: Some(format!("#loop[{}].entry", loop_line)),
+                unknown_reason: None,
             });
             let mut modified = BTreeSet::new();
             collect_modified(body, &mut modified);
@@ -992,6 +1042,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
                     conds: bo.conds.clone(),
                     post: inv_after,
                     id_suffix: Some(format!("#loop[{}].preserve", loop_line)),
+                    unknown_reason: None,
                 });
                 if bo.done {
                     return_outs.push(bo);
@@ -1012,6 +1063,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
                 conds: exit_conds,
                 post: inv_h,
                 id_suffix: Some(format!("#loop[{}].exit", loop_line)),
+                unknown_reason: None,
             });
             let mut result = vec![exit];
             result.extend(return_outs);
@@ -1934,6 +1986,12 @@ impl<'a> Verifier<'a> {
             let mut failed: Option<BTreeMap<String, String>> = None;
             let mut unknown: Option<String> = None;
             for vc in &vcs {
+                if let Some(reason) = &vc.unknown_reason {
+                    if unknown.is_none() {
+                        unknown = Some(reason.clone());
+                    }
+                    continue;
+                }
                 match check_vc_with(&self.backend, &vc.conds, vc.post.clone()) {
                     VcResult::Valid => {}
                     VcResult::Invalid(ce) => failed = Some(ce),
