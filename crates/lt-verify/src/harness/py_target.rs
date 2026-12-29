@@ -43,6 +43,27 @@ def ltvStr(s):
 def ltvUnit():
     return ("unit",)
 
+def ltvList(items):
+    return ("list", list(items))
+
+def ltvStruct(name, fields):
+    return ("struct", name, list(fields))
+
+def ltvVariant(name, tag, payload):
+    return ("variant", name, tag, list(payload))
+
+def ltvSome(v):
+    return ltvVariant("Option", "Some", [v])
+
+def ltvNone():
+    return ltvVariant("Option", "None", [])
+
+def ltvOk(v):
+    return ltvVariant("Result", "Ok", [v])
+
+def ltvErr(v):
+    return ltvVariant("Result", "Err", [v])
+
 def ltvNum(v):
     if v[0] != "int":
         raise ValueError("expected int LVal")
@@ -61,14 +82,45 @@ def ltvStrVal(v):
 def ltvLen(v):
     if v[0] == "str":
         return ("int", len(v[1]))
+    if v[0] == "list":
+        return ("int", len(v[1]))
     raise ValueError("len unsupported on this value")
+
+def ltvField(v, name):
+    if v[0] == "struct":
+        for fname, fval in v[2]:
+            if fname == name:
+                return fval
+    raise ValueError("field unsupported on this value: " + name)
+
+def ltvIndex(v, idx):
+    n = ltvNum(idx)
+    if v[0] == "list":
+        if n < 0 or n >= len(v[1]):
+            return ltvNone()
+        return ltvSome(v[1][n])
+    if v[0] == "str":
+        chars = list(v[1])
+        if n < 0 or n >= len(chars):
+            return ltvNone()
+        return ltvSome(ltvStr(chars[n]))
+    raise ValueError("index unsupported on this value")
 
 def ltvEq(a, b):
     if a[0] != b[0]:
         return ("bool", False)
-    if a[0] == "unit":
+    kind = a[0]
+    if kind == "unit":
         return ("bool", True)
-    return ("bool", a[1] == b[1])
+    if kind == "int" or kind == "bool" or kind == "str":
+        return ("bool", a[1] == b[1])
+    if kind == "list":
+        return ("bool", len(a[1]) == len(b[1]) and all(ltvEq(x, y)[1] for x, y in zip(a[1], b[1])))
+    if kind == "struct":
+        return ("bool", a[1] == b[1] and len(a[2]) == len(b[2]) and all(
+            an == bn and ltvEq(av, bv)[1] for (an, av), (bn, bv) in zip(a[2], b[2])))
+    return ("bool", a[1] == b[1] and a[2] == b[2] and len(a[3]) == len(b[3]) and all(
+        ltvEq(x, y)[1] for x, y in zip(a[3], b[3])))
 
 def ltvNe(a, b):
     return ltvNot(ltvEq(a, b))
@@ -136,14 +188,16 @@ class LtvRng:
         t = (t ^ ((t + (((t ^ (t >> 7)) * (t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF)) & 0xFFFFFFFF
         return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296.0
 
-def ltvPick(rng, xs):
-    idx = min(int(math.floor(rng.next() * len(xs))), len(xs) - 1)
-    return xs[idx]
+def ltvPickIndex(rng, n):
+    return min(int(math.floor(rng.next() * n)), n - 1)
 
-def ltvGen(rng, desc):
-    kind = desc[0]
+def ltvPick(rng, xs):
+    return xs[ltvPickIndex(rng, len(xs))]
+
+def ltvGen(rng, d):
+    kind = d[0]
     if kind == "num":
-        _, edges, special, unsigned, lo, hi = desc
+        _, edges, special, unsigned, lo, hi = d
         if rng.next() < 0.55:
             return ("int", ltvPick(rng, edges))
         v = int(math.floor(rng.next() * 21)) - 10
@@ -160,12 +214,33 @@ def ltvGen(rng, desc):
         return ("bool", rng.next() < 0.5)
     if kind == "str":
         return ("str", ltvPick(rng, ["", "a", "ab", "abc", "hello"]))
-    return ("unit",)
+    if kind == "unit":
+        return ("unit",)
+    if kind == "option":
+        if rng.next() < 0.25:
+            return ltvNone()
+        return ltvSome(ltvGen(rng, d[1]))
+    if kind == "result":
+        is_ok = rng.next() < 0.6
+        return ltvOk(ltvGen(rng, d[1])) if is_ok else ltvErr(ltvGen(rng, d[2]))
+    if kind == "list":
+        n = 0
+        if rng.next() >= 0.25:
+            n = int(math.floor(rng.next() * 3)) + 1
+        return ltvList([ltvGen(rng, d[1]) for _ in range(n)])
+    if kind == "struct":
+        return ltvStruct(d[1], [(fname, ltvGen(rng, fd)) for fname, fd in d[2]])
+    if d[1] == "NumError" and len(d[2]) == 4:
+        tag = "Overflow" if rng.next() < 0.5 else "DivisionByZero"
+        return ltvVariant(d[1], tag, [])
+    idx = ltvPickIndex(rng, len(d[2]))
+    tag, pdescs = d[2][idx]
+    return ltvVariant(d[1], tag, [ltvGen(rng, pd) for pd in pdescs])
 
-def ltvShrinkValue(v, desc):
-    kind = desc[0]
+def ltvShrinkDesc(v, d):
+    kind = d[0]
     if kind == "num":
-        _, _, special, unsigned, lo, hi = desc
+        _, _, special, unsigned, lo, hi = d
         n = ltvNum(v)
         out = []
         def add(x):
@@ -199,22 +274,96 @@ def ltvShrinkValue(v, desc):
         if len(chars) > 1:
             out.append(("str", "".join(chars[:-1])))
         return out
+    if kind == "option":
+        if v[0] != "variant" or v[2] != "Some":
+            return []
+        return [ltvNone()] + [ltvSome(c) for c in ltvShrinkDesc(v[3][0], d[1])]
+    if kind == "result":
+        if v[0] != "variant":
+            return []
+        pd = d[1] if v[2] == "Ok" else d[2]
+        return [ltvVariant("Result", v[2], [c]) for c in ltvShrinkDesc(v[3][0], pd)]
+    if kind == "enum":
+        if v[0] != "variant":
+            return []
+        pdescs = None
+        for tag, descs in d[2]:
+            if tag == v[2]:
+                pdescs = descs
+        if pdescs is None:
+            return []
+        out = []
+        for i in range(len(v[3])):
+            for cand in ltvShrinkDesc(v[3][i], pdescs[i]):
+                nxt = list(v[3])
+                nxt[i] = cand
+                out.append(ltvVariant(v[1], v[2], nxt))
+        return out
+    if kind == "list":
+        if v[0] != "list" or len(v[1]) == 0:
+            return []
+        out = [ltvList([]), ltvList(v[1][:-1])]
+        for i in range(len(v[1])):
+            for cand in ltvShrinkDesc(v[1][i], d[1]):
+                nxt = list(v[1])
+                nxt[i] = cand
+                out.append(ltvList(nxt))
+        return out
+    if kind == "struct":
+        if v[0] != "struct":
+            return []
+        out = []
+        for i in range(len(v[2])):
+            for cand in ltvShrinkDesc(v[2][i][1], d[2][i][1]):
+                nxt = [(n, x) for n, x in v[2]]
+                nxt[i] = (v[2][i][0], cand)
+                out.append(ltvStruct(v[1], nxt))
+        return out
     return []
 
-def ltvJsonVal(v):
-    if v[0] == "int":
-        return json.dumps(str(v[1]))
-    if v[0] == "bool":
-        return "true" if v[1] else "false"
-    if v[0] == "str":
-        return json.dumps(v[1])
-    return "null"
+def ltvShrinkValue(v, d):
+    return ltvShrinkDesc(v, d)
+
+def ltvJsonVal(v, d):
+    kind = d[0]
+    if kind == "num":
+        return json.dumps(str(ltvNum(v)))
+    if kind == "bool":
+        return "true" if ltvTruth(v) else "false"
+    if kind == "str":
+        return json.dumps(ltvStrVal(v))
+    if kind == "unit":
+        return "null"
+    if kind == "list":
+        return "[" + ",".join(ltvJsonVal(item, d[1]) for item in v[1]) + "]"
+    if kind == "option":
+        return "null" if v[2] == "None" else ltvJsonVal(v[3][0], d[1])
+    if kind == "result":
+        if v[2] == "Ok":
+            return ltvJsonVal(v[3][0], d[1])
+        return "{\"Err\":" + ltvJsonVal(v[3][0], d[2]) + "}"
+    if kind == "struct":
+        parts = []
+        for i in range(min(len(d[2]), len(v[2]))):
+            fname = d[2][i][0]
+            parts.append(json.dumps(fname) + ":" + ltvJsonVal(v[2][i][1], d[2][i][1]))
+        return "{" + ",".join(parts) + "}"
+    if len(v[3]) == 0:
+        return json.dumps(d[1] + "." + v[2])
+    pdescs = None
+    for tag, descs in d[2]:
+        if tag == v[2]:
+            pdescs = descs
+    if pdescs is None:
+        raise ValueError("unknown variant " + v[2])
+    return "{" + json.dumps(v[2]) + ":[" + ",".join(
+        ltvJsonVal(item, pdescs[i]) for i, item in enumerate(v[3])) + "]}"
 
 def ltvJsonObj(pairs):
-    return "{" + ",".join(json.dumps(k) + ":" + ltvJsonVal(v) for k, v in pairs) + "}"
+    return "{" + ",".join(json.dumps(k) + ":" + ltvJsonVal(v, d) for k, v, d in pairs) + "}"
 
-def ltvJsonArr(vals):
-    return "[" + ",".join(ltvJsonVal(v) for v in vals) + "]"
+def ltvJsonArr(vals, descs):
+    return "[" + ",".join(ltvJsonVal(v, descs[i]) for i, v in enumerate(vals)) + "]"
 
 def ltvEmitResult(obligation_id, target, status, seed, attempts, accepted, min_accepted, shrunk=None, witness=None, reason=None):
     parts = [
@@ -237,8 +386,8 @@ def ltvEmitResult(obligation_id, target, status, seed, attempts, accepted, min_a
 ltvFailedCount = 0
 "#;
 
-fn desc_lit(d: &Desc) -> String {
-    match d {
+fn py_desc_lit(n: &DescNode) -> String {
+    match &n.desc {
         Desc::Num {
             edges,
             special,
@@ -260,24 +409,252 @@ fn desc_lit(d: &Desc) -> String {
         Desc::Bool => "(\"bool\",)".to_string(),
         Desc::Str => "(\"str\",)".to_string(),
         Desc::Unit => "(\"unit\",)".to_string(),
+        Desc::Option(inner) => format!("(\"option\", {})", py_desc_lit(inner)),
+        Desc::Result(ok, err) => format!("(\"result\", {}, {})", py_desc_lit(ok), py_desc_lit(err)),
+        Desc::List(inner) => format!("(\"list\", {})", py_desc_lit(inner)),
+        Desc::Struct { name, fields, .. } => {
+            let fields = fields
+                .iter()
+                .map(|(fname, fdesc)| format!("({}, {})", double_quote(fname), py_desc_lit(fdesc)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("(\"struct\", {}, [{}])", double_quote(name), fields)
+        }
+        Desc::Enum { name, variants, .. } => {
+            let variants = variants
+                .iter()
+                .map(|(vname, payload)| {
+                    let payload = payload
+                        .iter()
+                        .map(py_desc_lit)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("({}, [{}])", double_quote(vname), payload)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("(\"enum\", {}, [{}])", double_quote(name), variants)
+        }
     }
 }
 
-fn to_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => format!("ltvNum({})", expr),
-        Some(ScalarKind::Bool) => format!("ltvTruth({})", expr),
-        Some(ScalarKind::Str) => format!("ltvStrVal({})", expr),
-        _ => "None".to_string(),
+fn slug_of(module_name: &str) -> String {
+    module_name
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+fn py_named_target(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
+    if is_api || !is_export {
+        name.to_string()
+    } else {
+        format!("_lt_{}_{}", slug_of(module_name), name)
     }
 }
 
-fn from_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => format!("(\"int\", int({}))", expr),
-        Some(ScalarKind::Bool) => format!("(\"bool\", bool({}))", expr),
-        Some(ScalarKind::Str) => format!("(\"str\", str({}))", expr),
-        _ => "ltvUnit()".to_string(),
+fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
+    if let Some(i) = nodes.iter().position(|n| n == node) {
+        return i;
+    }
+    let id = nodes.len();
+    nodes.push(node.clone());
+    match &node.desc {
+        Desc::Option(inner) | Desc::List(inner) => {
+            collect_nodes(inner, nodes);
+        }
+        Desc::Result(ok, err) => {
+            collect_nodes(ok, nodes);
+            collect_nodes(err, nodes);
+        }
+        Desc::Struct { fields, .. } => {
+            for (_, f) in fields {
+                collect_nodes(f, nodes);
+            }
+        }
+        Desc::Enum { variants, .. } => {
+            for (_, ps) in variants {
+                for p in ps {
+                    collect_nodes(p, nodes);
+                }
+            }
+        }
+        _ => {}
+    }
+    id
+}
+
+fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
+    nodes
+        .iter()
+        .position(|n| n == child)
+        .expect("interned child")
+}
+
+fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+    let node = &nodes[id];
+    let v = "v";
+    match &node.desc {
+        Desc::Num { .. } | Desc::Bool | Desc::Str => match &node.desc {
+            Desc::Num { .. } => format!("return ltvNum({v})"),
+            Desc::Bool => format!("return ltvTruth({v})"),
+            _ => format!("return ltvStrVal({v})"),
+        },
+        Desc::Unit => "return None".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            format!("if {v}[0] != \"list\":\n        raise ValueError(\"expected list\")\n    return [{prefix}{cid}(item) for item in {v}[1]]")
+        }
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            format!("if {v}[0] != \"variant\":\n        raise ValueError(\"expected option\")\n    if {v}[2] == \"Some\":\n        return ltvrt.Some({prefix}{cid}({v}[3][0]))\n    return ltvrt.None_()")
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            format!("if {v}[0] != \"variant\":\n        raise ValueError(\"expected result\")\n    if {v}[2] == \"Ok\":\n        return ltvrt.Ok({prefix}{oid}({v}[3][0]))\n    return ltvrt.Err({prefix}{eid}({v}[3][0]))")
+        }
+        Desc::Struct {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            fields,
+        } => {
+            let target = py_named_target(name, module_name, *is_api, *is_export);
+            let args: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, (_, fdesc))| {
+                    let cid = child_id(nodes, fdesc);
+                    format!("{prefix}{cid}({v}[2][{i}][1])")
+                })
+                .collect();
+            format!(
+                "if {v}[0] != \"struct\":\n        raise ValueError(\"expected struct\")\n    return {alias}.{target}({})",
+                args.join(", ")
+            )
+        }
+        Desc::Enum {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            variants,
+        } => {
+            let builtin_enum = name == "NumError" || name == "Rounding";
+            let target = if builtin_enum {
+                format!("ltvrt.{}", name)
+            } else {
+                format!(
+                    "{alias}.{}",
+                    py_named_target(name, module_name, *is_api, *is_export)
+                )
+            };
+            let mut arms = String::new();
+            for (vname, payload) in variants {
+                let attr = lt_emit_py::py::variant_member(vname);
+                if payload.is_empty() {
+                    arms.push_str(&format!(
+                        "    if {v}[2] == {}:\n        return {target}.{attr}\n",
+                        double_quote(vname)
+                    ));
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            format!("{prefix}{cid}({v}[3][{i}])")
+                        })
+                        .collect();
+                    arms.push_str(&format!(
+                        "    if {v}[2] == {}:\n        return {target}.{attr}({})\n",
+                        double_quote(vname),
+                        args.join(", ")
+                    ));
+                }
+            }
+            format!(
+                "if {v}[0] != \"variant\":\n        raise ValueError(\"expected variant\")\n{arms}    raise ValueError(\"unknown variant \" + {v}[2])"
+            )
+        }
+    }
+}
+
+fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
+    let node = &nodes[id];
+    let x = "x";
+    match &node.desc {
+        Desc::Num { .. } => format!("return (\"int\", int({x}))"),
+        Desc::Bool => format!("return (\"bool\", bool({x}))"),
+        Desc::Str => format!("return (\"str\", str({x}))"),
+        Desc::Unit => "return ltvUnit()".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            format!("return ltvList([{prefix}{cid}(item) for item in {x}])")
+        }
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            format!("if {x}.tag == \"some\":\n        return ltvSome({prefix}{cid}({x}.values[0]))\n    return ltvNone()")
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            format!("if {x}.tag == \"ok\":\n        return ltvOk({prefix}{oid}({x}.values[0]))\n    return ltvErr({prefix}{eid}({x}.values[0]))")
+        }
+        Desc::Struct { name, fields, .. } => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(fname, fdesc)| {
+                    let cid = child_id(nodes, fdesc);
+                    format!(
+                        "({}, {prefix}{cid}(getattr({x}, {})))",
+                        double_quote(fname),
+                        double_quote(&lt_emit_py::py::field_member(fname))
+                    )
+                })
+                .collect();
+            format!(
+                "return ltvStruct({}, [{}])",
+                double_quote(name),
+                parts.join(", ")
+            )
+        }
+        Desc::Enum { name, variants, .. } => {
+            let mut arms = String::new();
+            for (idx, (vname, payload)) in variants.iter().enumerate() {
+                let lead = if idx == 0 { "" } else { "    " };
+                if payload.is_empty() {
+                    arms.push_str(&format!(
+                        "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [])\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname)
+                    ));
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            format!("{prefix}{cid}({x}.values[{i}])")
+                        })
+                        .collect();
+                    arms.push_str(&format!(
+                        "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [{}])\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname),
+                        args.join(", ")
+                    ));
+                }
+            }
+            format!("{arms}    raise ValueError(\"unknown variant \" + {x}.tag)")
+        }
     }
 }
 
@@ -296,6 +673,22 @@ fn render_proc(
     }
     let mut ensure_bindings = bindings.clone();
     ensure_bindings.insert("out".to_string(), "outv".to_string());
+
+    let mut nodes: Vec<DescNode> = Vec::new();
+    for p in &proc.params {
+        collect_nodes(&p.node, &mut nodes);
+    }
+    collect_nodes(&proc.ret_node, &mut nodes);
+    for nid in 0..nodes.len() {
+        out.push_str(&format!(
+            "def ltvTo_{idx}_{nid}(v):\n    {}\n",
+            py_to_body(&nodes, nid, alias, &format!("ltvTo_{idx}_"))
+        ));
+        out.push_str(&format!(
+            "def ltvFrom_{idx}_{nid}(x):\n    {}\n",
+            py_from_body(&nodes, nid, &format!("ltvFrom_{idx}_"))
+        ));
+    }
 
     out.push_str(&format!("def ltvRun_{}(args):\n", idx));
     for (i, _) in proc.params.iter().enumerate() {
@@ -321,18 +714,17 @@ fn render_proc(
     }
     let mut arg_exprs = Vec::new();
     for (i, p) in proc.params.iter().enumerate() {
-        arg_exprs.push(to_target(&p.base_type, &format!("a{}", i)));
+        let nid = child_id(&nodes, &p.node);
+        arg_exprs.push(format!("ltvTo_{idx}_{nid}(a{})", i));
     }
     let call = format!("{}.{}({})", alias, proc.target_symbol, arg_exprs.join(", "));
-    let is_unit = proc.ret_type.as_deref() == Some("Unit");
+    let is_unit = matches!(proc.ret_node.desc, Desc::Unit);
     if is_unit {
         out.push_str(&format!("    {}\n    outv = ltvUnit()\n", call));
     } else {
+        let rid = child_id(&nodes, &proc.ret_node);
         out.push_str(&format!("    res = {}\n", call));
-        out.push_str(&format!(
-            "    outv = {}\n",
-            from_target(proc.ret_type.as_deref().unwrap_or("Unit"), "res")
-        ));
+        out.push_str(&format!("    outv = ltvFrom_{idx}_{rid}(res)\n"));
     }
     if proc.ensures.is_empty() {
         out.push_str("    return (True, True)\n");
@@ -350,18 +742,15 @@ fn render_proc(
         out.push_str(&format!("    return ({}, True)\n", expr));
     }
 
+    let descs_lit = proc
+        .params
+        .iter()
+        .map(|p| py_desc_lit(&p.node))
+        .collect::<Vec<_>>()
+        .join(", ");
     out.push_str(&format!("def ltvShrink_{}(args):\n", idx));
     out.push_str("    best = list(args)\n");
-    out.push_str("    descs = [");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("]\n");
+    out.push_str(&format!("    descs = [{}]\n", descs_lit));
     out.push_str("    for _ in range(50):\n");
     out.push_str("        improved = False\n");
     out.push_str("        for i in range(len(args)):\n");
@@ -382,16 +771,7 @@ fn render_proc(
     out.push_str(&format!("def ltvObligation_{}():\n", idx));
     out.push_str("    global ltvFailedCount\n");
     out.push_str(&format!("    rng = LtvRng({})\n", proc.seed));
-    out.push_str("    descs = [");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("]\n");
+    out.push_str(&format!("    descs = [{}]\n", descs_lit));
     out.push_str("    accepted = 0\n    attemptsDone = 0\n    failed = False\n    shrunk = None\n    first = None\n");
     out.push_str(&format!("    for _ in range({}):\n", spec.attempts));
     out.push_str("        attemptsDone += 1\n");
@@ -422,13 +802,27 @@ fn render_proc(
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("({}, shrunk[{}])", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "({}, shrunk[{}], {})",
+                double_quote(&p.name),
+                i,
+                py_desc_lit(&p.node)
+            )
+        })
         .collect();
     let first_pairs: Vec<String> = proc
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("({}, first[{}])", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "({}, first[{}], {})",
+                double_quote(&p.name),
+                i,
+                py_desc_lit(&p.node)
+            )
+        })
         .collect();
     out.push_str(&format!(
         "    shrunkJson = ltvJsonObj([{}]) if shrunk is not None else None\n",
@@ -481,7 +875,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     let mut body = String::new();
     body.push_str(&header);
     body.push_str(
-        "import os\nimport sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\n",
+        "import os\nimport sys\nsys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))\nimport lt_runtime as ltvrt\n",
     );
     body.push_str(&imports);
     body.push_str(LIB);
@@ -495,18 +889,18 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("def ltvDumpCandidates(n):\n");
     if let Some(first) = spec.procs.first() {
         body.push_str(&format!("    rng = LtvRng({})\n", first.seed));
-        body.push_str("    descs = [");
-        body.push_str(
-            &first
-                .params
-                .iter()
-                .map(|p| desc_lit(&p.desc))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        body.push_str("]\n    for _ in range(n):\n");
+        let descs = first
+            .params
+            .iter()
+            .map(|p| py_desc_lit(&p.node))
+            .collect::<Vec<_>>()
+            .join(", ");
+        body.push_str(&format!(
+            "    descs = [{}]\n    for _ in range(n):\n",
+            descs
+        ));
         body.push_str("        args = [ltvGen(rng, d) for d in descs]\n");
-        body.push_str("        print(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args))\n");
+        body.push_str("        print(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args, descs))\n");
         body.push_str("    return True\n");
     } else {
         body.push_str("    return False\n");

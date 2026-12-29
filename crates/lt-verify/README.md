@@ -200,17 +200,37 @@ crates/lt-verify/target/debug/lt-verify --emit-tests -t all --out /tmp/vt \
 (cd /tmp/vt/rs && cargo test --test verify_test -- --nocapture)
 ```
 
-Native target harnesses currently cover the scalar verifier subset used by the
-Tier 1 pilot fixtures: fixed-width integers up to 64 bits, legacy `Int`/`Z`/
-`Nat`, `Bool`, `Utf8`/`Str` (and `Ascii` outside C), `Unit`, scalar contract
-expressions (arithmetic/comparison/boolean/`if`/`.len()`), scalar refined
-parameter predicates, and scalar returns. Procedures with 128-bit integers,
-`Option`/`Result`/`List`/`Map`/`Dict`/`Set`, user structs/enums, `Ascii` on C,
-or unsupported contract expressions are intentionally left on the Rust engine
+Native target harnesses (`ts`, `py`, `go`, `c`, `rs`) cover the Tier 1
+composite subset used by the conformance fixtures:
+
+- fixed-width integers `U8`..`U128` and `I8`..`I128` (including decimal
+  equality/comparison of full-range `I128`/`U128` values without narrowing
+  through `i64`), legacy `Int`/`Z`/`Nat`, `Bool`, `Utf8`/`Str`, `Ascii`
+  outside C, and `Unit`;
+- `Option<T>`, `Result<T, E>`, `List<T>`, concrete non-generic user structs and
+  enums, built-in `NumError`/`Rounding` enums, and nested combinations of these
+  (e.g. `Option<List<I64>>`, `List<Option<I64>>`, struct fields with
+  `Option`/`List`/enums), including same-package calls with composite
+  parameters and returns;
+- type-directed sampling (identical mulberry32 candidate sequence across all
+  five targets and the Rust reference), greedy shrinking (including nested
+  list/option/result/struct/enum values), structural equality, canonical JSON
+  in `shrunk_input`/`witness_input` and candidate dumps, and refined scalar
+  parameter predicates plus `assume` gating for procedures with composite
+  arguments;
+- contract expressions over composites: arithmetic/comparison/boolean/`if`,
+  equality/inequality, field projections, indexing, `.len()`, list literals,
+  `Some`/`None`, `Ok`/`Err`, and user-enum variant constructors/constants.
+
+Remaining native harness gaps are intentional and stay on the Rust engine
 fallback in runtime `--level contracts` receipts (their target entry is cloned
-from the Rust result rather than turned into a spurious runner error); their
-in-target sampling/shrinking remains a documented gap. `--emit-tests` still
-emits the harness with only the supported procedures' obligations.
+from the Rust result rather than turned into a spurious runner error):
+`Map`/`Dict`/`Set`, `Ascii` on C, generic instantiations, cross-module named
+types, recursive types, other unsupported non-contract types (`Decimal`,
+`JsonNumber`, `Bytes`, `Utf16`/`Utf32`, arrays, functions/handles), and
+contract expression forms outside the subset above (for example `match`, `?`,
+or method calls other than `.len()`). `--emit-tests` still emits the harness
+with only the supported procedures' obligations.
 
 ## Fixed-width integers and D2 overflow side conditions
 
@@ -313,13 +333,14 @@ each toolchain only when it is installed.
   `assumed`; private-only enforcement is not type-checked.
 - `decreases` is accepted syntax but not discharged; recursion is
   `unknown: recursion`.
-- Native Tier 1 harnesses cover the scalar subset described under
-  `--emit-tests`; complex parameter/return types (`Option`/`Result`/collections/
-  named structs and enums, 128-bit integers, `Ascii` on C) and unsupported
-  contract expression forms still use the Rust property engine fallback in
-  runtime `--level contracts` receipts. Their in-target sampler/shrinker
-  support is the remaining Tier 1 gap. Harness result lines from Node's TAP
-  reporter are escaped (`\#`) and are normalized by the parser.
+- Native Tier 1 harnesses cover the composite subset described under
+  `--emit-tests` (128-bit integers, `Option`/`Result`/`List`, concrete user
+  structs/enums, built-in `NumError`/`Rounding`, and nested combinations).
+  `Map`/`Dict`/`Set`, `Ascii` on C, generic/cross-module/recursive named types,
+  other unsupported types, and unsupported contract expression forms still use
+  the Rust property engine fallback in runtime `--level contracts` receipts.
+  Harness result lines from Node's TAP reporter are escaped (`\#`) and are
+  normalized by the parser.
 - External solver support targets z3-compatible SMT-LIB2 `QF_LIA` with no
   incrementality: each vacuity/VC query starts a fresh process, `get-model` only
   decodes simple integer constant assignments, and the per-query timeout is a

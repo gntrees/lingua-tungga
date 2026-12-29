@@ -29,12 +29,23 @@ type LVal =
   | { k: "int"; n: bigint }
   | { k: "bool"; b: boolean }
   | { k: "str"; s: string }
-  | { k: "unit" };
+  | { k: "unit" }
+  | { k: "list"; items: LVal[] }
+  | { k: "struct"; name: string; fields: [string, LVal][] }
+  | { k: "variant"; name: string; tag: string; payload: LVal[] };
 
 const ltvIntS = (s: string): LVal => ({ k: "int", n: BigInt(s) });
 const ltvBool = (b: boolean): LVal => ({ k: "bool", b });
 const ltvStr = (s: string): LVal => ({ k: "str", s });
 const ltvUnit = (): LVal => ({ k: "unit" });
+const ltvList = (items: LVal[]): LVal => ({ k: "list", items });
+const ltvStruct = (name: string, fields: [string, LVal][]): LVal => ({ k: "struct", name, fields });
+const ltvVariant = (name: string, tag: string, payload: LVal[]): LVal => ({ k: "variant", name, tag, payload });
+const ltvSome = (v: LVal): LVal => ltvVariant("Option", "Some", [v]);
+const ltvNone = (): LVal => ltvVariant("Option", "None", []);
+const ltvOk = (v: LVal): LVal => ltvVariant("Result", "Ok", [v]);
+const ltvErr = (v: LVal): LVal => ltvVariant("Result", "Err", [v]);
+
 const ltvNum = (v: LVal): bigint => {
   if (v.k !== "int") throw new Error("expected int LVal");
   return v.n;
@@ -49,15 +60,49 @@ const ltvStrVal = (v: LVal): string => {
 };
 const ltvLen = (v: LVal): LVal => {
   if (v.k === "str") return ltvIntS(String([...v.s].length));
+  if (v.k === "list") return ltvIntS(String(v.items.length));
   throw new Error("len unsupported on this value");
 };
-const ltvEq = (a: LVal, b: LVal): LVal => {
-  if (a.k !== b.k) return ltvBool(false);
-  if (a.k === "int") return ltvBool(a.n === (b as any).n);
-  if (a.k === "bool") return ltvBool(a.b === (b as any).b);
-  if (a.k === "str") return ltvBool(a.s === (b as any).s);
-  return ltvBool(true);
+const ltvField = (v: LVal, name: string): LVal => {
+  if (v.k === "struct") {
+    for (const [fname, fval] of v.fields) if (fname === name) return fval;
+  }
+  throw new Error("field unsupported on this value: " + name);
 };
+const ltvIndex = (v: LVal, idx: LVal): LVal => {
+  const n = ltvNum(idx);
+  if (v.k === "list") {
+    if (n < 0n || n >= BigInt(v.items.length)) return ltvNone();
+    return ltvSome(v.items[Number(n)]);
+  }
+  if (v.k === "str") {
+    const chars = [...v.s];
+    if (n < 0n || n >= BigInt(chars.length)) return ltvNone();
+    return ltvSome(ltvStr(chars[Number(n)]));
+  }
+  throw new Error("index unsupported on this value");
+};
+const ltvEqRaw = (a: LVal, b: LVal): boolean => {
+  if (a.k !== b.k) return false;
+  if (a.k === "int") return a.n === (b as any).n;
+  if (a.k === "bool") return a.b === (b as any).b;
+  if (a.k === "str") return a.s === (b as any).s;
+  if (a.k === "unit") return true;
+  if (a.k === "list") {
+    const y = b as any;
+    if (a.items.length !== y.items.length) return false;
+    return a.items.every((item, i) => ltvEqRaw(item, y.items[i]));
+  }
+  if (a.k === "struct") {
+    const y = b as any;
+    if (a.name !== y.name || a.fields.length !== y.fields.length) return false;
+    return a.fields.every(([n, v], i) => y.fields[i][0] === n && ltvEqRaw(v, y.fields[i][1]));
+  }
+  const y = b as any;
+  return a.name === y.name && a.tag === y.tag && a.payload.length === y.payload.length
+    && a.payload.every((item, i) => ltvEqRaw(item, y.payload[i]));
+};
+const ltvEq = (a: LVal, b: LVal): LVal => ltvBool(ltvEqRaw(a, b));
 const ltvNe = (a: LVal, b: LVal): LVal => ltvNot(ltvEq(a, b));
 const ltvCmp = (a: LVal, b: LVal): number => {
   if (a.k === "int" && b.k === "int") {
@@ -107,7 +152,12 @@ type LtvDesc =
   | { kind: "num"; edges: bigint[]; special: boolean; unsigned: boolean; min: bigint; max: bigint }
   | { kind: "bool" }
   | { kind: "str" }
-  | { kind: "unit" };
+  | { kind: "unit" }
+  | { kind: "option"; item: LtvDesc }
+  | { kind: "result"; ok: LtvDesc; err: LtvDesc }
+  | { kind: "list"; item: LtvDesc }
+  | { kind: "struct"; name: string; fields: [string, LtvDesc][] }
+  | { kind: "enum"; name: string; variants: [string, LtvDesc[]][] };
 
 const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
   if (d.kind === "num") {
@@ -123,10 +173,35 @@ const ltvGen = (rng: LtvRng, d: LtvDesc): LVal => {
   }
   if (d.kind === "bool") return ltvBool(rng.next() < 0.5);
   if (d.kind === "str") return ltvStr(ltvPick(rng, ["", "a", "ab", "abc", "hello"]));
-  return ltvUnit();
+  if (d.kind === "unit") return ltvUnit();
+  if (d.kind === "option") {
+    if (rng.next() < 0.25) return ltvNone();
+    return ltvSome(ltvGen(rng, d.item));
+  }
+  if (d.kind === "result") {
+    const isOk = rng.next() < 0.6;
+    return isOk ? ltvOk(ltvGen(rng, d.ok)) : ltvErr(ltvGen(rng, d.err));
+  }
+  if (d.kind === "list") {
+    let n = 0;
+    if (rng.next() >= 0.25) n = Math.floor(rng.next() * 3) + 1;
+    const items: LVal[] = [];
+    for (let i = 0; i < n; i++) items.push(ltvGen(rng, d.item));
+    return ltvList(items);
+  }
+  if (d.kind === "struct") {
+    const fields: [string, LVal][] = d.fields.map(([name, fd]) => [name, ltvGen(rng, fd)]);
+    return ltvStruct(d.name, fields);
+  }
+  if (d.name === "NumError" && d.variants.length === 4) {
+    const tag = rng.next() < 0.5 ? "Overflow" : "DivisionByZero";
+    return ltvVariant(d.name, tag, []);
+  }
+  const [tag, pdescs] = ltvPick(rng, d.variants);
+  return ltvVariant(d.name, tag, pdescs.map((pd) => ltvGen(rng, pd)));
 };
 
-const ltvShrinkValue = (v: LVal, d: LtvDesc): LVal[] => {
+const ltvShrinkDesc = (v: LVal, d: LtvDesc): LVal[] => {
   if (d.kind === "num") {
     const n = ltvNum(v);
     const out: LVal[] = [];
@@ -159,18 +234,107 @@ const ltvShrinkValue = (v: LVal, d: LtvDesc): LVal[] => {
     if (chars.length > 1) out.push(ltvStr(chars.slice(0, chars.length - 1).join("")));
     return out;
   }
+  if (d.kind === "option") {
+    if (v.k !== "variant" || v.tag !== "Some") return [];
+    const out = [ltvNone()];
+    for (const cand of ltvShrinkDesc(v.payload[0], d.item)) out.push(ltvSome(cand));
+    return out;
+  }
+  if (d.kind === "result") {
+    if (v.k !== "variant") return [];
+    const isOk = v.tag === "Ok";
+    const pd = isOk ? d.ok : d.err;
+    const out: LVal[] = [];
+    for (const cand of ltvShrinkDesc(v.payload[0], pd)) {
+      out.push(ltvVariant("Result", v.tag, [cand]));
+    }
+    return out;
+  }
+  if (d.kind === "enum") {
+    if (v.k !== "variant") return [];
+    let pdescs: LtvDesc[] | null = null;
+    for (const [tag, descs] of d.variants) if (tag === v.tag) pdescs = descs;
+    if (pdescs === null) return [];
+    const out: LVal[] = [];
+    for (let i = 0; i < v.payload.length; i++) {
+      for (const cand of ltvShrinkDesc(v.payload[i], pdescs[i])) {
+        const next = v.payload.slice();
+        next[i] = cand;
+        out.push(ltvVariant(v.name, v.tag, next));
+      }
+    }
+    return out;
+  }
+  if (d.kind === "list") {
+    if (v.k !== "list" || v.items.length === 0) return [];
+    const out: LVal[] = [];
+    out.push(ltvList([]));
+    out.push(ltvList(v.items.slice(0, v.items.length - 1)));
+    for (let i = 0; i < v.items.length; i++) {
+      for (const cand of ltvShrinkDesc(v.items[i], d.item)) {
+        const next = v.items.slice();
+        next[i] = cand;
+        out.push(ltvList(next));
+      }
+    }
+    return out;
+  }
+  if (d.kind === "struct") {
+    if (v.k !== "struct") return [];
+    const out: LVal[] = [];
+    for (let i = 0; i < v.fields.length; i++) {
+      for (const cand of ltvShrinkDesc(v.fields[i][1], d.fields[i][1])) {
+        const next: [string, LVal][] = v.fields.map((x) => [x[0], x[1]]);
+        next[i] = [v.fields[i][0], cand];
+        out.push(ltvStruct(v.name, next));
+      }
+    }
+    return out;
+  }
   return [];
 };
+const ltvShrinkValue = (v: LVal, d: LtvDesc): LVal[] => ltvShrinkDesc(v, d);
 
-const ltvJsonVal = (v: LVal): string => {
-  if (v.k === "int") return JSON.stringify(v.n.toString());
-  if (v.k === "bool") return v.b ? "true" : "false";
-  if (v.k === "str") return JSON.stringify(v.s);
-  return "null";
+const ltvJsonVal = (v: LVal, d: LtvDesc): string => {
+  if (d.kind === "num") return JSON.stringify(ltvNum(v).toString());
+  if (d.kind === "bool") return ltvTruth(v) ? "true" : "false";
+  if (d.kind === "str") return JSON.stringify(ltvStrVal(v));
+  if (d.kind === "unit") return "null";
+  if (d.kind === "list") {
+    if (v.k !== "list") throw new Error("expected list LVal");
+    return "[" + v.items.map((item) => ltvJsonVal(item, d.item)).join(",") + "]";
+  }
+  if (d.kind === "option") {
+    if (v.k !== "variant") throw new Error("expected option LVal");
+    if (v.tag === "None") return "null";
+    return ltvJsonVal(v.payload[0], d.item);
+  }
+  if (d.kind === "result") {
+    if (v.k !== "variant") throw new Error("expected result LVal");
+    if (v.tag === "Ok") return ltvJsonVal(v.payload[0], d.ok);
+    return "{\"Err\":" + ltvJsonVal(v.payload[0], d.err) + "}";
+  }
+  if (d.kind === "struct") {
+    if (v.k !== "struct") throw new Error("expected struct LVal");
+    const parts: string[] = [];
+    for (let i = 0; i < Math.min(d.fields.length, v.fields.length); i++) {
+      const fname = d.fields[i][0];
+      const fval = v.fields[i][1];
+      parts.push(JSON.stringify(fname) + ":" + ltvJsonVal(fval, d.fields[i][1]));
+    }
+    return "{" + parts.join(",") + "}";
+  }
+  if (v.k !== "variant") throw new Error("expected variant LVal");
+  if (v.payload.length === 0) return JSON.stringify(d.name + "." + v.tag);
+  let pdescs: LtvDesc[] | null = null;
+  for (const [tag, descs] of d.variants) if (tag === v.tag) pdescs = descs;
+  if (pdescs === null) throw new Error("unknown variant " + v.tag);
+  return "{" + JSON.stringify(v.tag) + ":[" + v.payload.map((item, i) => ltvJsonVal(item, pdescs![i])).join(",") + "]}";
 };
-const ltvJsonObj = (pairs: [string, LVal][]): string =>
-  "{" + pairs.map(([k, v]) => JSON.stringify(k) + ":" + ltvJsonVal(v)).join(",") + "}";
-const ltvJsonArr = (vals: LVal[]): string => "[" + vals.map(ltvJsonVal).join(",") + "]";
+const ltvJsonObj = (pairs: [string, LVal, LtvDesc][]): string =>
+  "{" + pairs.map(([k, v, d]) => JSON.stringify(k) + ":" + ltvJsonVal(v, d)).join(",") + "}";
+const ltvJsonArr = (vals: LVal[], descs: LtvDesc[]): string =>
+  "[" + vals.map((v, i) => ltvJsonVal(v, descs[i])).join(",") + "]";
 
 const ltvEmitResult = (
   id: string, target: string, status: string, seed: number, attempts: number,
@@ -194,8 +358,8 @@ const ltvEmitResult = (
 let ltvFailedCount = 0;
 "#;
 
-fn desc_lit(d: &Desc) -> String {
-    match d {
+fn desc_lit(n: &DescNode) -> String {
+    match &n.desc {
         Desc::Num {
             edges,
             special,
@@ -220,30 +384,285 @@ fn desc_lit(d: &Desc) -> String {
         Desc::Bool => "{ kind: \"bool\" }".to_string(),
         Desc::Str => "{ kind: \"str\" }".to_string(),
         Desc::Unit => "{ kind: \"unit\" }".to_string(),
+        Desc::Option(inner) => format!("{{ kind: \"option\", item: {} }}", desc_lit(inner)),
+        Desc::Result(ok, err) => format!(
+            "{{ kind: \"result\", ok: {}, err: {} }}",
+            desc_lit(ok),
+            desc_lit(err)
+        ),
+        Desc::List(inner) => format!("{{ kind: \"list\", item: {} }}", desc_lit(inner)),
+        Desc::Struct { name, fields, .. } => {
+            let fields = fields
+                .iter()
+                .map(|(fname, fdesc)| format!("[{} , {}]", double_quote(fname), desc_lit(fdesc)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{{ kind: \"struct\", name: {}, fields: [{}] }}",
+                double_quote(name),
+                fields
+            )
+        }
+        Desc::Enum { name, variants, .. } => {
+            let variants = variants
+                .iter()
+                .map(|(vname, payload)| {
+                    let payload = payload.iter().map(desc_lit).collect::<Vec<_>>().join(", ");
+                    format!("[{} , [{}]]", double_quote(vname), payload)
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "{{ kind: \"enum\", name: {}, variants: [{}] }}",
+                double_quote(name),
+                variants
+            )
+        }
     }
 }
 
-fn to_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(ft)) if ft.bits() <= 32 => format!("Number(ltvNum({}))", expr),
-        Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => format!("ltvNum({})", expr),
-        Some(ScalarKind::Bool) => format!("ltvTruth({})", expr),
-        Some(ScalarKind::Str) => format!("ltvStrVal({})", expr),
-        _ => "undefined".to_string(),
+fn node_is_32bit(node: &DescNode) -> bool {
+    matches!(node.ty, lt_hir::Ty::Fixed(ft) if ft.bits() <= 32)
+}
+
+fn slug_of(module_name: &str) -> String {
+    module_name
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
+        .collect()
+}
+
+fn ts_named_target(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
+    if is_api || !is_export {
+        name.to_string()
+    } else {
+        format!("_lt_{}_{}", slug_of(module_name), name)
     }
 }
 
-fn from_target(ty: &str, expr: &str) -> String {
-    match scalar_kind(ty) {
-        Some(ScalarKind::Fixed(ft)) if ft.bits() <= 32 => {
-            format!("ltvIntS(String(Math.trunc({})))", expr)
+fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
+    if let Some(i) = nodes.iter().position(|n| n == node) {
+        return i;
+    }
+    let id = nodes.len();
+    nodes.push(node.clone());
+    match &node.desc {
+        Desc::Option(inner) | Desc::List(inner) => {
+            collect_nodes(inner, nodes);
         }
-        Some(ScalarKind::Fixed(_)) | Some(ScalarKind::Int) => {
-            format!("ltvIntS(({}).toString())", expr)
+        Desc::Result(ok, err) => {
+            collect_nodes(ok, nodes);
+            collect_nodes(err, nodes);
         }
-        Some(ScalarKind::Bool) => format!("ltvBool({})", expr),
-        Some(ScalarKind::Str) => format!("ltvStr({})", expr),
-        _ => "ltvUnit()".to_string(),
+        Desc::Struct { fields, .. } => {
+            for (_, f) in fields {
+                collect_nodes(f, nodes);
+            }
+        }
+        Desc::Enum { variants, .. } => {
+            for (_, ps) in variants {
+                for p in ps {
+                    collect_nodes(p, nodes);
+                }
+            }
+        }
+        _ => {}
+    }
+    id
+}
+
+fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
+    nodes
+        .iter()
+        .position(|n| n == child)
+        .expect("interned child")
+}
+
+fn ts_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+    let node = &nodes[id];
+    let v = "v";
+    match &node.desc {
+        Desc::Num { .. } => {
+            if node_is_32bit(node) {
+                format!("return Number(ltvNum({v}));")
+            } else {
+                format!("return ltvNum({v});")
+            }
+        }
+        Desc::Bool => format!("return ltvTruth({v});"),
+        Desc::Str => format!("return ltvStrVal({v});"),
+        Desc::Unit => "return undefined;".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            format!(
+                "if ({v}.k !== \"list\") throw new Error(\"expected list\");\n  return {v}.items.map((item) => {prefix}{cid}(item));"
+            )
+        }
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            format!(
+                "if ({v}.k !== \"variant\") throw new Error(\"expected option\");\n  if ({v}.tag === \"Some\") return ltvrt.Some({prefix}{cid}({v}.payload[0]));\n  return ltvrt.None();"
+            )
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            format!(
+                "if ({v}.k !== \"variant\") throw new Error(\"expected result\");\n  if ({v}.tag === \"Ok\") return ltvrt.Ok({prefix}{oid}({v}.payload[0]));\n  return ltvrt.Err({prefix}{eid}({v}.payload[0]));"
+            )
+        }
+        Desc::Struct {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            fields,
+        } => {
+            let target = ts_named_target(name, module_name, *is_api, *is_export);
+            let parts: Vec<String> = fields
+                .iter()
+                .enumerate()
+                .map(|(i, (fname, fdesc))| {
+                    let cid = child_id(nodes, fdesc);
+                    format!(
+                        "{}: {prefix}{cid}({v}.fields[{i}][1])",
+                        lt_emit_ts::ts::camel(fname)
+                    )
+                })
+                .collect();
+            format!(
+                "if ({v}.k !== \"struct\") throw new Error(\"expected struct\");\n  return new {alias}.{target}({{ {} }});",
+                parts.join(", ")
+            )
+        }
+        Desc::Enum {
+            name,
+            module_name,
+            is_api,
+            is_export,
+            variants,
+        } => {
+            let builtin_enum = name == "NumError" || name == "Rounding";
+            let target = if builtin_enum {
+                format!("ltvrt.{}", name)
+            } else {
+                format!(
+                    "{alias}.{}",
+                    ts_named_target(name, module_name, *is_api, *is_export)
+                )
+            };
+            let mut arms = String::new();
+            for (vname, payload) in variants {
+                if payload.is_empty() {
+                    arms.push_str(&format!(
+                        "  if ({v}.tag === {}) return {target}.{vname};\n",
+                        double_quote(vname)
+                    ));
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            format!("{prefix}{cid}({v}.payload[{i}])")
+                        })
+                        .collect();
+                    arms.push_str(&format!(
+                        "  if ({v}.tag === {}) return {target}.{vname}({});\n",
+                        double_quote(vname),
+                        args.join(", ")
+                    ));
+                }
+            }
+            format!(
+                "if ({v}.k !== \"variant\") throw new Error(\"expected variant\");\n{arms}  throw new Error(\"unknown variant \" + {v}.tag);"
+            )
+        }
+    }
+}
+
+fn ts_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
+    let node = &nodes[id];
+    let x = "x";
+    match &node.desc {
+        Desc::Num { .. } => {
+            if node_is_32bit(node) {
+                format!("return ltvIntS(String(Math.trunc({x})));")
+            } else {
+                format!("return ltvIntS(({x}).toString());")
+            }
+        }
+        Desc::Bool => format!("return ltvBool({x});"),
+        Desc::Str => format!("return ltvStr({x});"),
+        Desc::Unit => "return ltvUnit();".to_string(),
+        Desc::List(inner) => {
+            let cid = child_id(nodes, inner);
+            format!("return ltvList({x}.map((item) => {prefix}{cid}(item)));")
+        }
+        Desc::Option(inner) => {
+            let cid = child_id(nodes, inner);
+            format!(
+                "if ({x}.tag === \"some\") return ltvSome({prefix}{cid}({x}.values[0]));\n  return ltvNone();"
+            )
+        }
+        Desc::Result(ok, err) => {
+            let oid = child_id(nodes, ok);
+            let eid = child_id(nodes, err);
+            format!(
+                "if ({x}.tag === \"ok\") return ltvOk({prefix}{oid}({x}.values[0]));\n  return ltvErr({prefix}{eid}({x}.values[0]));"
+            )
+        }
+        Desc::Struct { name, fields, .. } => {
+            let parts: Vec<String> = fields
+                .iter()
+                .map(|(fname, fdesc)| {
+                    let cid = child_id(nodes, fdesc);
+                    format!(
+                        "[{}, {prefix}{cid}({x}.{})]",
+                        double_quote(fname),
+                        lt_emit_ts::ts::camel(fname)
+                    )
+                })
+                .collect();
+            format!(
+                "return ltvStruct({}, [{}]);",
+                double_quote(name),
+                parts.join(", ")
+            )
+        }
+        Desc::Enum { name, variants, .. } => {
+            let mut arms = String::new();
+            for (vname, payload) in variants {
+                if payload.is_empty() {
+                    arms.push_str(&format!(
+                        "  if ({x}.tag === {}) return ltvVariant({}, {}, []);\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname)
+                    ));
+                } else {
+                    let args: Vec<String> = payload
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            let cid = child_id(nodes, p);
+                            format!("{prefix}{cid}({x}.values[{i}])")
+                        })
+                        .collect();
+                    arms.push_str(&format!(
+                        "  if ({x}.tag === {}) return ltvVariant({}, {}, [{}]);\n",
+                        double_quote(vname),
+                        double_quote(name),
+                        double_quote(vname),
+                        args.join(", ")
+                    ));
+                }
+            }
+            format!("{arms}  throw new Error(\"unknown variant \" + {x}.tag);")
+        }
     }
 }
 
@@ -263,6 +682,35 @@ fn render_proc(
     let mut ensure_bindings = bindings.clone();
     ensure_bindings.insert("out".to_string(), "outv".to_string());
 
+    let mut nodes: Vec<DescNode> = Vec::new();
+    for p in &proc.params {
+        collect_nodes(&p.node, &mut nodes);
+    }
+    collect_nodes(&proc.ret_node, &mut nodes);
+    for nid in 0..nodes.len() {
+        let ty = &nodes[nid].ty;
+        let to_type = match ty {
+            lt_hir::Ty::Fixed(ft) if ft.bits() <= 32 => "number".to_string(),
+            lt_hir::Ty::Fixed(_) | lt_hir::Ty::Int => "bigint".to_string(),
+            lt_hir::Ty::Bool => "boolean".to_string(),
+            lt_hir::Ty::Str | lt_hir::Ty::Text(_) => "string".to_string(),
+            lt_hir::Ty::Unit => "void".to_string(),
+            lt_hir::Ty::List(_)
+            | lt_hir::Ty::Option(_)
+            | lt_hir::Ty::Result(_, _)
+            | lt_hir::Ty::Named(..) => "any".to_string(),
+            _ => "any".to_string(),
+        };
+        out.push_str(&format!(
+            "function ltvTo_{idx}_{nid}(v: LVal): {to_type} {{\n  {}\n}}\n",
+            ts_to_body(&nodes, nid, alias, &format!("ltvTo_{idx}_"))
+        ));
+        out.push_str(&format!(
+            "function ltvFrom_{idx}_{nid}(x: any): LVal {{\n  {}\n}}\n",
+            ts_from_body(&nodes, nid, &format!("ltvFrom_{idx}_"))
+        ));
+    }
+
     out.push_str(&format!(
         "function ltvRun_{}(args: LVal[]): {{ ok: boolean; req: boolean }} {{\n",
         idx
@@ -270,7 +718,6 @@ fn render_proc(
     for (i, _) in proc.params.iter().enumerate() {
         out.push_str(&format!("  const a{} = args[{}];\n", i, i));
     }
-    // Refined parameter predicates.
     for (i, p) in proc.params.iter().enumerate() {
         if let Some(pred) = &p.refine_pred {
             let mut pb = BTreeMap::new();
@@ -282,7 +729,6 @@ fn render_proc(
             ));
         }
     }
-    // Requires and assume clauses in declaration order.
     for c in &proc.guard_clauses {
         let code = render_expr(syntax, &c.expr, &bindings, pkg)?;
         out.push_str(&format!(
@@ -292,18 +738,17 @@ fn render_proc(
     }
     let mut arg_exprs = Vec::new();
     for (i, p) in proc.params.iter().enumerate() {
-        arg_exprs.push(to_target(&p.base_type, &format!("a{}", i)));
+        let nid = child_id(&nodes, &p.node);
+        arg_exprs.push(format!("ltvTo_{idx}_{nid}(a{})", i));
     }
     let call = format!("{}.{}({})", alias, proc.target_symbol, arg_exprs.join(", "));
-    let is_unit = proc.ret_type.as_deref() == Some("Unit");
+    let is_unit = matches!(proc.ret_node.desc, Desc::Unit);
     if is_unit {
         out.push_str(&format!("  {};\n  const outv: LVal = ltvUnit();\n", call));
     } else {
+        let rid = child_id(&nodes, &proc.ret_node);
         out.push_str(&format!("  const res = {};\n", call));
-        out.push_str(&format!(
-            "  const outv: LVal = {};\n",
-            from_target(proc.ret_type.as_deref().unwrap_or("Unit"), "res")
-        ));
+        out.push_str(&format!("  const outv: LVal = ltvFrom_{idx}_{rid}(res);\n"));
     }
     if proc.ensures.is_empty() {
         out.push_str("  return { ok: true, req: true };\n}\n");
@@ -321,6 +766,12 @@ fn render_proc(
         out.push_str(&format!("  return {{ ok: {}, req: true }};\n}}\n", expr));
     }
 
+    let descs_lit = proc
+        .params
+        .iter()
+        .map(|p| desc_lit(&p.node))
+        .collect::<Vec<_>>()
+        .join(", ");
     out.push_str(&format!(
         "function ltvShrink_{}(args: LVal[]): LVal[] {{\n",
         idx
@@ -329,16 +780,10 @@ fn render_proc(
     out.push_str("  for (let iter = 0; iter < 50; iter++) {\n");
     out.push_str("    let improved = false;\n");
     out.push_str("    for (let i = 0; i < args.length; i++) {\n");
-    out.push_str("      const descs: LtvDesc[] = [");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("];\n");
+    out.push_str(&format!(
+        "      const descs: LtvDesc[] = [{}];\n",
+        descs_lit
+    ));
     out.push_str("      const cands = ltvShrinkValue(best[i], descs[i]);\n");
     out.push_str("      for (const cand of cands) {\n");
     out.push_str("        const trial = best.slice();\n");
@@ -361,16 +806,7 @@ fn render_proc(
 
     out.push_str(&format!("function ltvObligation_{}(): void {{\n", idx));
     out.push_str(&format!("  const rng = new LtvRng({});\n", proc.seed));
-    out.push_str("  const descs: LtvDesc[] = [");
-    out.push_str(
-        &proc
-            .params
-            .iter()
-            .map(|p| desc_lit(&p.desc))
-            .collect::<Vec<_>>()
-            .join(", "),
-    );
-    out.push_str("];\n");
+    out.push_str(&format!("  const descs: LtvDesc[] = [{}];\n", descs_lit));
     out.push_str("  let accepted = 0;\n  let attemptsDone = 0;\n  let failed = false;\n");
     out.push_str("  let shrunk: LVal[] | null = null;\n  let first: LVal[] | null = null;\n");
     out.push_str(&format!(
@@ -413,13 +849,27 @@ fn render_proc(
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("[{} , shrunk[{}]]", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "[{} , shrunk[{}], {}]",
+                double_quote(&p.name),
+                i,
+                desc_lit(&p.node)
+            )
+        })
         .collect();
     let first_pairs: Vec<String> = proc
         .params
         .iter()
         .enumerate()
-        .map(|(i, p)| format!("[{} , first[{}]]", double_quote(&p.name), i))
+        .map(|(i, p)| {
+            format!(
+                "[{} , first[{}], {}]",
+                double_quote(&p.name),
+                i,
+                desc_lit(&p.node)
+            )
+        })
         .collect();
     out.push_str(&format!(
         "  const shrunkJson = shrunk !== null ? ltvJsonObj([{}]) : null;\n",
@@ -478,6 +928,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str(&header);
     body.push_str("import { test } from \"node:test\";\n");
     body.push_str("import assert from \"node:assert/strict\";\n");
+    body.push_str("import * as ltvrt from \"./_lingua_rt/index.ts\";\n");
     body.push_str(&imports);
     body.push_str(LIB);
     for (idx, proc) in spec.procs.iter().enumerate() {
@@ -490,18 +941,18 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("function ltvDumpCandidates(n: number): boolean {\n");
     if let Some(first) = spec.procs.first() {
         body.push_str(&format!("  const rng = new LtvRng({});\n", first.seed));
-        body.push_str("  const descs: LtvDesc[] = [");
-        body.push_str(
-            &first
-                .params
-                .iter()
-                .map(|p| desc_lit(&p.desc))
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
-        body.push_str("];\n  for (let k = 0; k < n; k++) {\n");
+        let descs = first
+            .params
+            .iter()
+            .map(|p| desc_lit(&p.node))
+            .collect::<Vec<_>>()
+            .join(", ");
+        body.push_str(&format!(
+            "  const descs: LtvDesc[] = [{}];\n  for (let k = 0; k < n; k++) {{\n",
+            descs
+        ));
         body.push_str("    const args = descs.map((d) => ltvGen(rng, d));\n");
-        body.push_str("    console.log(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args));\n");
+        body.push_str("    console.log(\"LT_VERIFY_CANDIDATE \" + ltvJsonArr(args, descs));\n");
         body.push_str("  }\n  return true;\n");
     } else {
         body.push_str("  return false;\n");
