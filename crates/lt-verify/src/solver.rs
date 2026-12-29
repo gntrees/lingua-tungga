@@ -664,6 +664,63 @@ fn eval_spec_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<
     eval_bool(e, env, ctx, &mut mode)
 }
 
+fn is_unimplemented_builtin_call(parts: &[String]) -> bool {
+    if parts.len() < 2 {
+        return false;
+    }
+    let first = parts[0].as_str();
+    let last = parts[parts.len() - 1].as_str();
+    if matches!(
+        first,
+        "utf8"
+            | "ascii"
+            | "utf16"
+            | "utf32"
+            | "bytes"
+            | "json"
+            | "decimal"
+            | "ord"
+            | "eq"
+            | "expect"
+            | "display"
+    ) {
+        return true;
+    }
+    matches!(
+        last,
+        "any"
+            | "all"
+            | "sort"
+            | "sort_by"
+            | "enumerate"
+            | "zip"
+            | "join"
+            | "lower"
+            | "upper"
+            | "trim"
+            | "trim_indent"
+            | "split"
+            | "starts_with"
+            | "ends_with"
+            | "replace"
+            | "slice"
+            | "chars"
+            | "parse_int"
+            | "parse_decimal"
+            | "to_ascii"
+            | "to_utf8"
+            | "to_utf16"
+            | "to_utf32"
+            | "to_bytes"
+            | "to_bytes_le"
+            | "to_bytes_be"
+            | "union"
+            | "intersect"
+            | "difference"
+            | "from"
+    )
+}
+
 fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
     let line = e.line;
     match &e.kind {
@@ -855,7 +912,12 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             }
             let fn_decl = match ctx.fns.get(&name) {
                 Some(f) => (*f).clone(),
-                None => return Err(Unknown::owned(format!("unknown_fn:{}", name))),
+                None => {
+                    if is_unimplemented_builtin_call(parts) {
+                        return Err(Unknown::new("unsupported-construct"));
+                    }
+                    return Err(Unknown::owned(format!("unknown_fn:{}", name)));
+                }
             };
             let mut eval_args = Vec::with_capacity(args.len());
             for a in args {
@@ -865,6 +927,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         }
         ExprKind::Unsupported { .. } => Err(Unknown::new("unsupported-construct")),
         ExprKind::Map(_)
+        | ExprKind::Dict(_)
         | ExprKind::Field { .. }
         | ExprKind::List(_)
         | ExprKind::Record(_)
@@ -1735,7 +1798,7 @@ pub fn is_refined_type_name(ty: &TypeExpr, pkg: &Package) -> bool {
     if ty.name == "Option" || ty.name == "Result" || !ty.args.is_empty() {
         return false;
     }
-    pkg.refines.iter().any(|r| r.name == ty.name)
+    pkg.find_refine(&ty.name).is_some()
 }
 
 pub fn contains_refined_or_invariant(
@@ -1743,7 +1806,7 @@ pub fn contains_refined_or_invariant(
     pkg: &Package,
     seen: &mut BTreeSet<String>,
 ) -> bool {
-    if pkg.refines.iter().any(|r| r.name == ty.name) {
+    if pkg.find_refine(&ty.name).is_some() {
         return true;
     }
     if let Some(st) = pkg.find_struct(&ty.name) {
@@ -2050,9 +2113,9 @@ impl<'a> Verifier<'a> {
                             any_unknown = Some(reason);
                         }
                     }
-                    Err(_) => {
+                    Err(e) => {
                         if any_unknown.is_none() {
-                            any_unknown = Some("solver-incomplete".to_string());
+                            any_unknown = Some(format!("unknown: {}", e.reason));
                         }
                     }
                 }
@@ -2201,9 +2264,9 @@ impl<'a> Verifier<'a> {
                                     unknown = Some(reason);
                                 }
                             }
-                            Err(_) => {
+                            Err(e) => {
                                 if unknown.is_none() {
-                                    unknown = Some("solver-incomplete".to_string());
+                                    unknown = Some(format!("unknown: {}", e.reason));
                                 }
                             }
                         }

@@ -11,7 +11,10 @@ fn has_fn(v: &Val) -> bool {
     match v {
         Val::Fn(_) => true,
         Val::List(items) => items.iter().any(has_fn),
-        Val::Map(entries) => entries.values().any(|(k, v)| has_fn(k) || has_fn(v)),
+        Val::Map(entries) | Val::Dict(entries) => {
+            entries.iter().any(|(k, v)| has_fn(k) || has_fn(v))
+        }
+        Val::Set(items) => items.iter().any(has_fn),
         Val::Struct { fields, .. } => fields.values().any(has_fn),
         Val::Variant { payload, .. } => payload.iter().any(has_fn),
         _ => false,

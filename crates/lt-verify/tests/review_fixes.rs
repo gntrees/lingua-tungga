@@ -1,0 +1,527 @@
+use lt_verify::ast::TypeExpr;
+use lt_verify::frontend::{parse_files, parse_program, parse_program_lenient};
+use lt_verify::int::{IntType, IntValue, NumError};
+use lt_verify::obligation::Status;
+use lt_verify::property::{tier1_options, verify_contracts};
+use lt_verify::runtime::{
+    canonical, err, fixed, int, new_ctx, none, num_error, ok, some, Runtime, Val,
+};
+use lt_verify::solver::Verifier;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_dir(tag: &str) -> PathBuf {
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "lt-verify-review-{}-{}-{}",
+        tag,
+        std::process::id(),
+        n
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn write(dir: &std::path::Path, name: &str, body: &str) -> String {
+    let path = dir.join(name);
+    fs::write(&path, body).unwrap();
+    path.to_string_lossy().to_string()
+}
+
+fn call(src: &str, name: &str, args: Vec<Val>) -> Result<Val, String> {
+    let pkg = parse_program(src).expect("strict parse");
+    let mut rt = Runtime::new(&pkg);
+    let mut ctx = new_ctx(200000);
+    rt.call_fn(name, args, &mut ctx)
+}
+
+#[test]
+fn map_keys_use_typed_ord_and_dict_preserves_insertion_order() {
+    let src = r#"mapdict :: package {
+  map_keys :: () -> List<I64>
+    ensures true
+  {
+    m: Map<I64, Utf8> := map.empty()
+    m = m.insert(10, "ten")
+    m = m.insert(2, "two")
+    m = m.insert(-3, "neg")
+    m.keys()
+  }
+
+  map_values :: () -> List<Utf8>
+    ensures true
+  {
+    m: Map<I64, Utf8> := map.empty()
+    m = m.insert(10, "ten")
+    m = m.insert(2, "two")
+    m.values()
+  }
+
+  dict_keys :: () -> List<Utf8>
+    ensures true
+  {
+    d := ["z": 1, "a": 2, "m": 3]
+    d.keys()
+  }
+
+  dict_values :: () -> List<I64>
+    ensures true
+  {
+    d := ["z": 1, "a": 2, "m": 3]
+    d.values()
+  }
+
+  dict_lookup :: () -> Option<I64>
+    ensures true
+  {
+    d := ["z": 1, "a": 2, "m": 3]
+    d.get("a")
+  }
+}"#;
+    assert_eq!(
+        canonical(&call(src, "map_keys", vec![]).unwrap()),
+        canonical(&Val::List(vec![int(-3), int(2), int(10)]))
+    );
+    assert_eq!(
+        canonical(&call(src, "map_values", vec![]).unwrap()),
+        canonical(&Val::List(vec![
+            Val::Str("two".to_string()),
+            Val::Str("ten".to_string())
+        ]))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_keys", vec![]).unwrap()),
+        canonical(&Val::List(vec![
+            Val::Str("z".to_string()),
+            Val::Str("a".to_string()),
+            Val::Str("m".to_string())
+        ]))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_values", vec![]).unwrap()),
+        canonical(&Val::List(vec![int(1), int(2), int(3)]))
+    );
+    assert_eq!(
+        canonical(&call(src, "dict_lookup", vec![]).unwrap()),
+        canonical(&some(int(2)))
+    );
+}
+
+#[test]
+fn property_generation_supports_map_parameters_and_rejects_unknown_types() {
+    let map_src = r#"prop_map :: package {
+  use_map :: (m: Map<Utf8, I64>) -> Map<Utf8, I64>
+    ensures true
+  { m }
+}"#;
+    let pkg = parse_program(map_src).expect("strict map package");
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(100), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "map.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "prop_map.use_map#ensures[0]")
+        .expect("map ensures obligation");
+    assert_eq!(ob.status, Status::Tested, "reason={:?}", ob.reason);
+    assert_ne!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+
+    let unknown_src = r#"prop_unknown :: package {
+  use_ordering :: (o: Ordering) -> I64
+    ensures true
+  { 0 }
+}"#;
+    let pkg = parse_program(unknown_src).expect("strict ordering package");
+    let mut rt = Runtime::new(&pkg);
+    let outcome = verify_contracts(&pkg, &mut rt, "unknown.lt", &opts);
+    let ob = outcome
+        .obligations
+        .iter()
+        .find(|o| o.id == "prop_unknown.use_ordering#ensures[0]")
+        .expect("ordering ensures obligation");
+    assert_eq!(ob.status, Status::Unknown);
+    assert_eq!(ob.reason.as_deref(), Some("unknown: unsupported-construct"));
+}
+
+#[test]
+fn result_map_and_option_result_and_then_execute_and_unimplemented_builtins_unknown() {
+    let src = r#"stdlib :: package {
+  result_map :: (r: Result<U64, NumError>) -> Result<U64, NumError>
+    ensures true
+  { r.map((x) => x) }
+
+  result_map_ns :: (r: Result<U64, NumError>) -> Result<U64, NumError>
+    ensures true
+  { result.map(r, (x) => x) }
+
+  option_and_then :: (o: Option<U64>) -> Option<U64>
+    ensures true
+  { o.and_then((x) => if x > 0 { Some(x) } else { None }) }
+
+  result_and_then :: (r: Result<U64, NumError>) -> Result<U64, NumError>
+    ensures true
+  { r.and_then((x) => if x > 0 { Ok(x) } else { Err(NumError.Overflow) }) }
+
+  unsupported_sort_by :: (xs: List<U64>) -> List<U64>
+    ensures true
+  { xs.sort_by((x) => x) }
+
+  unsupported_utf8_lower :: (s: Utf8) -> Utf8
+    ensures true
+  { s.lower() }
+}"#;
+    let u64v = |n: u128| fixed(IntType::U64, IntValue::Unsigned(n));
+    assert_eq!(
+        canonical(&call(src, "result_map", vec![ok(u64v(7))]).unwrap()),
+        canonical(&ok(u64v(7)))
+    );
+    assert_eq!(
+        canonical(&call(src, "result_map", vec![err(num_error(NumError::Overflow))]).unwrap()),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+    assert_eq!(
+        canonical(&call(src, "result_map_ns", vec![ok(u64v(9))]).unwrap()),
+        canonical(&ok(u64v(9)))
+    );
+    assert_eq!(
+        canonical(&call(src, "option_and_then", vec![some(u64v(5))]).unwrap()),
+        canonical(&some(u64v(5)))
+    );
+    assert_eq!(
+        canonical(&call(src, "option_and_then", vec![none()]).unwrap()),
+        canonical(&none())
+    );
+    assert_eq!(
+        canonical(&call(src, "result_and_then", vec![ok(u64v(5))]).unwrap()),
+        canonical(&ok(u64v(5)))
+    );
+    assert_eq!(
+        canonical(&call(src, "result_and_then", vec![ok(u64v(0))]).unwrap()),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+
+    let pkg = parse_program(src).expect("strict stdlib package");
+    let mut rt = Runtime::new(&pkg);
+    let opts = tier1_options(Some(100), false, "ts");
+    let outcome = verify_contracts(&pkg, &mut rt, "stdlib.lt", &opts);
+    let by = |suffix: &str| {
+        outcome
+            .obligations
+            .iter()
+            .find(|o| o.id == suffix)
+            .unwrap_or_else(|| panic!("missing {}", suffix))
+    };
+    for id in [
+        "stdlib.unsupported_sort_by#ensures[0]",
+        "stdlib.unsupported_utf8_lower#ensures[0]",
+    ] {
+        let ob = by(id);
+        assert_eq!(ob.status, Status::Unknown, "{}", id);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            id
+        );
+    }
+    let result_map_ob = by("stdlib.result_map#ensures[0]");
+    assert_eq!(
+        result_map_ob.status,
+        Status::Tested,
+        "reason={:?}",
+        result_map_ob.reason
+    );
+}
+
+#[test]
+fn solver_propagates_postcondition_unsupported_reason_and_refines() {
+    let src = r#"unsup_post :: package {
+  export api bits :: (x: I64) -> I64
+    ensures out == (x ^ 1)
+  { x }
+
+  export api shift :: (x: I64) -> I64
+    ensures out == (x << 1)
+  { x }
+
+  M :: refine U8 where self == (self << 0)
+
+  export api bad_refine :: (n: U8) -> M
+  { n }
+}"#;
+    let pkg = parse_program(src).expect("strict unsupported post package");
+    let verifier = Verifier::new(&pkg, "inline.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    for id in [
+        "unsup_post.bits#ensures[0]",
+        "unsup_post.shift#ensures[0]",
+        "unsup_post.bad_refine#refine[ret]",
+    ] {
+        let ob = obs
+            .get(id)
+            .unwrap_or_else(|| panic!("missing obligation {}", id));
+        assert_eq!(ob.status, Status::Unknown, "{}", id);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            id
+        );
+    }
+}
+
+#[test]
+fn frontend_marks_unsupported_types_unknown_not_failed() {
+    let src = r#"unsup_types :: package {
+  export api Store :: handle
+  export Box<T> :: struct {
+    value: T
+  }
+  export Maybe<T> :: enum {
+    Nil
+    Just(T)
+  }
+  export Wrap :: struct {
+    n: JsonNumber
+  }
+  export Blob :: refine Bytes where true
+
+  use_json :: (n: JsonNumber) -> I64
+    ensures true
+  { 0 }
+
+  use_bytes :: (b: Bytes) -> I64
+    ensures true
+  { 0 }
+
+  use_handle :: (s: Store) -> I64
+    ensures true
+  { 0 }
+
+  use_generic_struct :: (b: Box<I64>) -> I64
+    ensures true
+  { 0 }
+
+  use_generic_enum :: (m: Maybe<I64>) -> I64
+    ensures true
+  { 0 }
+
+  use_transitive :: (w: Wrap) -> I64
+    ensures true
+  { 0 }
+
+  use_refine_bytes :: (b: Blob) -> I64
+    ensures true
+  { 0 }
+}"#;
+    let pkg = parse_program(src).expect("strict unsupported types package");
+    let verifier = Verifier::new(&pkg, "inline.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    for name in [
+        "use_json",
+        "use_bytes",
+        "use_handle",
+        "use_generic_struct",
+        "use_generic_enum",
+        "use_transitive",
+        "use_refine_bytes",
+    ] {
+        let id = format!("unsup_types.{}#ensures[0]", name);
+        let ob = obs
+            .get(&id)
+            .unwrap_or_else(|| panic!("missing obligation {}", id));
+        assert_eq!(ob.status, Status::Unknown, "{}", id);
+        assert_eq!(
+            ob.reason.as_deref(),
+            Some("unknown: unsupported-construct"),
+            "{}",
+            id
+        );
+    }
+}
+
+#[test]
+fn imported_types_canonicalize_and_functions_run_in_owning_package() {
+    let dir = temp_dir("canonical");
+    let base = write(
+        &dir,
+        "base.lt",
+        r#"base :: package {
+  export Color :: enum {
+    Red
+    Blue
+  }
+  export is_red :: (c: Color) -> Bool
+    ensures true
+  { c == Color.Red }
+
+  helper :: () -> I64 { 1 }
+  export call_helper :: () -> I64
+    ensures true
+  { helper() }
+}
+"#,
+    );
+    let app = write(
+        &dir,
+        "app.lt",
+        r#"app :: package {
+  b :: import base
+
+  helper :: () -> I64 { 2 }
+
+  export imported_is_red :: () -> Bool
+    ensures true
+  { b.is_red(b.Color.Red) }
+
+  export call_base_helper :: () -> I64
+    ensures true
+  { b.call_helper() }
+
+  export call_local_helper :: () -> I64
+    ensures true
+  { helper() }
+
+  export imported_red :: () -> b.Color
+    ensures true
+  { b.Color.Red }
+}
+"#,
+    );
+    let files = parse_files(&[base, app]).expect("strict multi-package parse");
+    let app_pkg = files.iter().find(|f| f.pkg.name == "app").unwrap();
+    let mut rt = Runtime::new(&app_pkg.pkg);
+    let mut ctx = new_ctx(200000);
+    assert_eq!(
+        canonical(&rt.call_fn("imported_is_red", vec![], &mut ctx).unwrap()),
+        canonical(&Val::Bool(true))
+    );
+    assert_eq!(
+        canonical(&rt.call_fn("call_base_helper", vec![], &mut ctx).unwrap()),
+        canonical(&int(1))
+    );
+    assert_eq!(
+        canonical(&rt.call_fn("call_local_helper", vec![], &mut ctx).unwrap()),
+        canonical(&int(2))
+    );
+    let imported_red = rt.call_fn("imported_red", vec![], &mut ctx).unwrap();
+    assert!(matches!(imported_red, Val::Variant { .. }));
+
+    // A second package with the same unqualified enum name has distinct
+    // canonical identity.
+    let other = write(
+        &dir,
+        "other.lt",
+        r#"other :: package {
+  export Color :: enum {
+    Red
+    Blue
+  }
+  export red :: () -> Color
+    ensures true
+  { Color.Red }
+}
+"#,
+    );
+    let files = parse_files(&[other]).expect("strict other package parse");
+    let other_pkg = &files[0].pkg;
+    let mut other_rt = Runtime::new(other_pkg);
+    let mut other_ctx = new_ctx(200000);
+    let other_red = other_rt.call_fn("red", vec![], &mut other_ctx).unwrap();
+    assert!(!lt_verify::runtime::val_eq(&imported_red, &other_red));
+}
+
+#[test]
+fn imported_refined_return_and_api_param_obligations() {
+    let refine_file = write(
+        &temp_dir("imported-refine"),
+        "base_refine.lt",
+        r#"base_refine :: package {
+  export Month :: refine U8 where self >= 1 && self <= 12
+}
+"#,
+    );
+    let base_pkg = parse_files(std::slice::from_ref(&refine_file))
+        .expect("strict base refine parse")
+        .remove(0)
+        .pkg;
+
+    let app_path = write(
+        std::path::Path::new(&refine_file).parent().unwrap(),
+        "app_refine.lt",
+        r#"app_refine :: package {
+  b :: import base_refine
+
+  export api mk_good :: (n: U8) -> b.Month
+    requires n >= 1 && n <= 12
+  { n }
+
+  export api mk_bad :: (n: U8) -> b.Month
+  { n }
+}
+"#,
+    );
+    let app = parse_files(&[app_path]).expect("strict imported refine app parse");
+    let app_pkg = &app[0].pkg;
+    let verifier = Verifier::new(app_pkg, "app_refine.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    assert_eq!(
+        obs.get("app_refine.mk_good#refine[ret]")
+            .expect("imported refined return obligation")
+            .status,
+        Status::Proven
+    );
+    assert_eq!(
+        obs.get("app_refine.mk_bad#refine[ret]")
+            .expect("imported refined return bad obligation")
+            .status,
+        Status::Failed
+    );
+
+    // Engine-level imported refined api parameter rejection. The HIR checker
+    // also reports this separately; the solver obligation must still exist.
+    let mut param_app = parse_program_lenient(
+        r#"app_param :: package {
+  export api take_month :: (m: U8) -> U8
+    ensures true
+  { m }
+}
+"#,
+    )
+    .expect("param app parse");
+    param_app.key = "app_param".to_string();
+    param_app
+        .imports
+        .push(("b".to_string(), Rc::new(base_pkg.clone())));
+    let imported_month = TypeExpr::simple(&format!("{}::Month", base_pkg.key));
+    param_app.functions[0].params[0].1 = imported_month;
+    let verifier = Verifier::new(&param_app, "param.lt");
+    let obs: BTreeMap<String, _> = verifier
+        .verify_all_smts()
+        .into_iter()
+        .map(|o| (o.id.clone(), o))
+        .collect();
+    let param = obs
+        .get("app_param.take_month#param[m]")
+        .expect("imported refined param obligation");
+    assert_eq!(param.status, Status::Failed);
+    assert_eq!(param.reason.as_deref(), Some("refined_param_rejected"));
+}

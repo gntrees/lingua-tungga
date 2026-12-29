@@ -1,4 +1,4 @@
-use lt_verify::frontend::parse_program_lenient as parse_program;
+use lt_verify::frontend::{parse_program, parse_program_lenient};
 use lt_verify::int::*;
 use lt_verify::json::Json;
 use lt_verify::obligation::{Ce, Obligation, Status};
@@ -6,7 +6,7 @@ use lt_verify::runtime::{canonical, err, fixed, int, new_ctx, num_error, ok, Run
 use lt_verify::solver::Verifier;
 
 fn call(src: &str, name: &str, args: Vec<Val>) -> Result<Val, String> {
-    let pkg = parse_program(src).expect("parse");
+    let pkg = parse_program(src).expect("strict parse");
     let mut rt = Runtime::new(&pkg);
     let mut ctx = new_ctx(200000);
     rt.call_fn(name, args, &mut ctx)
@@ -29,12 +29,17 @@ rt_demo :: package {
   div_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.div(a, b) }
   rem_i8 :: (a: I8, b: I8) -> Result<I8, NumError> { int.rem(a, b) }
   neg_i8 :: (a: I8) -> Result<I8, NumError> { int.neg(a) }
-  bare_add8 :: (a: U8, b: U8) -> U8 { a + b }
-  bare_ub :: (a: U8) -> U8 { -a }
-  propagate :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(Ok(a), b) }
+  bare_add8 :: (a: U8, b: U8) -> Result<U8, NumError> { a + b }
+  bare_neg8 :: (a: U8) -> Result<U8, NumError> { -a }
+  bare_or_zero :: (a: U8, b: U8) -> U8 { (a + b).unwrap_or(0) }
+  id_res :: (a: U8) -> Result<U8, NumError> { Ok(a) }
+  fail_res :: (a: U8) -> Result<U8, NumError> { Err(NumError.Overflow) }
+  propagate :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(id_res(a), b) }
   propagate_err :: (a: U8) -> Result<U8, NumError> {
-    int.add(Err(NumError.Overflow), a)
+    int.add(fail_res(a), a)
   }
+  bare_propagate :: (a: U8, b: U8) -> Result<U8, NumError> { a + id_res(b) }
+  bare_propagate_err :: (a: U8) -> Result<U8, NumError> { a + fail_res(a) }
   big_u128 :: (a: U128) -> Result<U128, NumError> {
     int.add(a, 340282366920938463463374607431768211455)
   }
@@ -105,27 +110,57 @@ fn runtime_checked_fixed_width_builtins_and_bare_operations() {
         canonical(&ok(i8v(-5)))
     );
 
-    // Bare source operators on fixed-width operands use a value-level checked
-    // path (existing fixtures expect raw values): Ok values stay raw, failure
-    // is an evaluation error until wrapped with int.*.
+    // Bare source operators on fixed-width operands follow lt-hir's
+    // `Result<T, NumError>` typing, matching int.*.
     assert_eq!(
         canonical(&call(RT_SRC, "bare_add8", vec![int(1), int(2)]).unwrap()),
-        canonical(&u8v(3))
+        canonical(&ok(u8v(3)))
     );
-    assert!(call(RT_SRC, "bare_add8", vec![int(255), int(1)]).is_err());
     assert_eq!(
-        canonical(&call(RT_SRC, "bare_ub", vec![int(0)]).unwrap()),
+        canonical(&call(RT_SRC, "bare_add8", vec![int(255), int(1)]).unwrap()),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_add8", vec![int(7), int(0)]).unwrap()),
+        canonical(&ok(u8v(7)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_add8", vec![int(0), int(0)]).unwrap()),
+        canonical(&ok(u8v(0)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_neg8", vec![int(0)]).unwrap()),
+        canonical(&ok(u8v(0)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_neg8", vec![int(1)]).unwrap()),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+    // Direct Result use and .unwrap_or(0).
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_or_zero", vec![int(3), int(4)]).unwrap()),
+        canonical(&u8v(7))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_or_zero", vec![int(255), int(1)]).unwrap()),
         canonical(&u8v(0))
     );
-    assert!(call(RT_SRC, "bare_ub", vec![int(1)]).is_err());
 
-    // Result operand auto-propagation.
+    // Result operand auto-propagation (both int.* and bare operators).
     assert_eq!(
         canonical(&call(RT_SRC, "propagate", vec![int(1), int(2)]).unwrap()),
         canonical(&ok(u8v(3)))
     );
     assert_eq!(
         canonical(&call(RT_SRC, "propagate_err", vec![int(1)]).unwrap()),
+        canonical(&err(num_error(NumError::Overflow)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_propagate", vec![int(1), int(2)]).unwrap()),
+        canonical(&ok(u8v(3)))
+    );
+    assert_eq!(
+        canonical(&call(RT_SRC, "bare_propagate_err", vec![int(1)]).unwrap()),
         canonical(&err(num_error(NumError::Overflow)))
     );
 
@@ -195,7 +230,7 @@ fn fixed_width_value_level_checked_operations() {
 }
 
 fn check_smt(src: &str) -> Vec<Obligation> {
-    let pkg = parse_program(src).expect("parse");
+    let pkg = parse_program_lenient(src).expect("parse");
     let verifier = Verifier::new(&pkg, "inline.lt");
     verifier.verify_all_smts()
 }

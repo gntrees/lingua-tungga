@@ -1,7 +1,7 @@
 // Integration tests porting the 13 scenarios from spikes/verify/test/verify.test.ts.
 // Core tests are Rust-only; generated TS tests are exercised only if node exists.
 
-use lt_verify::frontend::parse_program_lenient as parse_program;
+use lt_verify::frontend::{parse_program, parse_program_lenient};
 use lt_verify::json::Json;
 use lt_verify::obligation::{Ce, Obligation, Status};
 use lt_verify::property::{tier1_options, verify_contracts, Tier1Options};
@@ -71,7 +71,7 @@ fn by_id<'a>(obs: &'a [Obligation], id: &str) -> &'a Obligation {
 }
 
 fn check_smt(src: &str) -> BTreeMap<String, Obligation> {
-    let pkg = parse_program(src).expect("parse");
+    let pkg = parse_program_lenient(src).expect("parse");
     let verifier = Verifier::new(&pkg, "inline.lt");
     verifier
         .verify_all_smts()
@@ -494,7 +494,7 @@ fn tier4_refinement_return_proof_counterexample_api_param_rejection_and_runtime_
       export Month :: refine U8 where self >= 1 && self <= 12
       export api check_ok :: (n: U8) -> Option<Month> { check_month(n) }
     }"#;
-    let pkg = parse_program(src).unwrap();
+    let pkg = parse_program(src).expect("strict parse");
     let mut rt = Runtime::new(&pkg);
     let fn_decl = &pkg.functions[0];
     assert_eq!(fn_decl.name, "check_ok");
@@ -840,7 +840,7 @@ fn assume_clauses_and_vacuity_flags() {
         ensures out == x
       { x }
     }"#;
-    let pkg = parse_program(src).unwrap();
+    let pkg = parse_program(src).expect("strict parse");
     let verifier = Verifier::new(&pkg, "inline.lt");
     let smt: BTreeMap<String, Obligation> = verifier
         .verify_all_smts()
@@ -886,7 +886,7 @@ fn enum_invariant_parses_rejects_api_param_and_runtime_check_validates() {
       { 0 }
       export api check_ok :: (c: Color) -> Option<Color> { check_color(c) }
     }"#;
-    let pkg = parse_program(src).unwrap();
+    let pkg = parse_program_lenient(src).expect("engine fragment parse");
     let en = pkg.enums.iter().find(|e| e.name == "Color").unwrap();
     assert!(en.invariant.is_some());
     let verifier = Verifier::new(&pkg, "inline.lt");
@@ -900,13 +900,14 @@ fn enum_invariant_parses_rejects_api_param_and_runtime_check_validates() {
     assert_eq!(param.reason.as_deref(), Some("refined_param_rejected"));
 
     let mut rt = Runtime::new(&pkg);
+    let color_tag = pkg.enum_tag("Color").expect("canonical enum tag");
     let red = Val::Variant {
-        ty: "Color".to_string(),
+        ty: color_tag.clone(),
         variant: "Red".to_string(),
         payload: vec![],
     };
     let blue = Val::Variant {
-        ty: "Color".to_string(),
+        ty: color_tag,
         variant: "Blue".to_string(),
         payload: vec![],
     };
@@ -950,7 +951,7 @@ fn nonlinear_refinement_or_assume_preconditions_become_unknown_not_crash() {
         ensures out == x
       { x }
     }"#;
-    let pkg = parse_program(src).expect("lenient parse");
+    let pkg = parse_program_lenient(src).expect("lenient parse");
     let verifier = Verifier::new(&pkg, "pre.lt");
     let obs: BTreeMap<String, Obligation> = verifier
         .verify_all_smts()

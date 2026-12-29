@@ -56,6 +56,7 @@ pub enum ExprKind {
     },
     List(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
+    Dict(Vec<(Expr, Expr)>),
     Record(Vec<(String, Expr)>),
     Field {
         base: Box<Expr>,
@@ -187,6 +188,8 @@ pub struct ModelDecl {
 #[derive(Debug, Clone)]
 pub struct Package {
     pub name: String,
+    /// Stable unique identity for this package within the loaded program.
+    pub key: String,
     pub functions: Vec<FnDecl>,
     pub structs: Vec<StructDecl>,
     pub enums: Vec<EnumDecl>,
@@ -197,116 +200,187 @@ pub struct Package {
 }
 
 impl Package {
-    fn find_dotted_fn(&self, name: &str) -> Option<&FnDecl> {
-        if let Some((binding, rest)) = name.split_once('.') {
-            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
-                if let Some(found) = pkg.find_fn(rest) {
+    /// Canonical type identity for a local declaration in this package.
+    pub fn canonical_name(&self, local: &str) -> String {
+        format!("{}::{}", self.key, local)
+    }
+
+    fn resolve_fn_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a FnDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(f) = self.functions.iter().find(|f| f.name == rest) {
+                    return Some((self, f));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_fn_owner(name) {
                     return Some(found);
                 }
             }
             return None;
         }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_fn_owner(rest);
+            }
+            return None;
+        }
+        if let Some(f) = self.functions.iter().find(|f| f.name == name) {
+            return Some((self, f));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_fn_owner(name) {
+                return Some(found);
+            }
+        }
         None
     }
 
-    fn find_dotted_struct(&self, name: &str) -> Option<&StructDecl> {
-        if let Some((binding, rest)) = name.split_once('.') {
-            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
-                if let Some(found) = pkg.find_struct(rest) {
+    fn resolve_struct_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a StructDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(s) = self.structs.iter().find(|s| s.name == rest) {
+                    return Some((self, s));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_struct_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_struct_owner(name) {
                     return Some(found);
                 }
             }
             return None;
         }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_struct_owner(rest);
+            }
+            return None;
+        }
+        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            return Some((self, s));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_struct_owner(name) {
+                return Some(found);
+            }
+        }
         None
     }
 
-    fn find_dotted_enum(&self, name: &str) -> Option<&EnumDecl> {
-        if let Some((binding, rest)) = name.split_once('.') {
-            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
-                if let Some(found) = pkg.find_enum(rest) {
+    fn resolve_enum_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a EnumDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(e) = self.enums.iter().find(|e| e.name == rest) {
+                    return Some((self, e));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_enum_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_enum_owner(name) {
                     return Some(found);
                 }
             }
             return None;
         }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_enum_owner(rest);
+            }
+            return None;
+        }
+        if let Some(e) = self.enums.iter().find(|e| e.name == name) {
+            return Some((self, e));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_enum_owner(name) {
+                return Some(found);
+            }
+        }
         None
     }
 
-    fn find_dotted_refine(&self, name: &str) -> Option<&RefineDecl> {
-        if let Some((binding, rest)) = name.split_once('.') {
-            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
-                if let Some(found) = pkg.find_refine(rest) {
+    fn resolve_refine_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a RefineDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(r) = self.refines.iter().find(|r| r.name == rest) {
+                    return Some((self, r));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if dep.key == prefix {
+                    if let Some(found) = dep.resolve_refine_owner(rest) {
+                        return Some(found);
+                    }
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_refine_owner(name) {
                     return Some(found);
                 }
             }
             return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_refine_owner(rest);
+            }
+            return None;
+        }
+        if let Some(r) = self.refines.iter().find(|r| r.name == name) {
+            return Some((self, r));
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_refine_owner(name) {
+                return Some(found);
+            }
         }
         None
     }
 
     pub fn find_fn(&self, name: &str) -> Option<&FnDecl> {
-        if let Some(f) = self.functions.iter().find(|f| f.name == name) {
-            return Some(f);
-        }
-        if let Some(f) = self.find_dotted_fn(name) {
-            return Some(f);
-        }
-        if !name.contains('.') {
-            for (_, pkg) in &self.imports {
-                if let Some(f) = pkg.find_fn(name) {
-                    return Some(f);
-                }
-            }
-        }
-        None
+        self.resolve_fn_owner(name).map(|(_, f)| f)
+    }
+    pub fn find_fn_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a FnDecl)> {
+        self.resolve_fn_owner(name)
     }
     pub fn find_struct(&self, name: &str) -> Option<&StructDecl> {
-        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
-            return Some(s);
-        }
-        if let Some(s) = self.find_dotted_struct(name) {
-            return Some(s);
-        }
-        if !name.contains('.') {
-            for (_, pkg) in &self.imports {
-                if let Some(s) = pkg.find_struct(name) {
-                    return Some(s);
-                }
-            }
-        }
-        None
+        self.resolve_struct_owner(name).map(|(_, s)| s)
+    }
+    pub fn find_struct_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a StructDecl)> {
+        self.resolve_struct_owner(name)
     }
     pub fn find_enum(&self, name: &str) -> Option<&EnumDecl> {
-        if let Some(e) = self.enums.iter().find(|e| e.name == name) {
-            return Some(e);
-        }
-        if let Some(e) = self.find_dotted_enum(name) {
-            return Some(e);
-        }
-        if !name.contains('.') {
-            for (_, pkg) in &self.imports {
-                if let Some(e) = pkg.find_enum(name) {
-                    return Some(e);
-                }
-            }
-        }
-        None
+        self.resolve_enum_owner(name).map(|(_, e)| e)
+    }
+    pub fn find_enum_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a EnumDecl)> {
+        self.resolve_enum_owner(name)
     }
     pub fn find_refine(&self, name: &str) -> Option<&RefineDecl> {
-        if let Some(r) = self.refines.iter().find(|r| r.name == name) {
-            return Some(r);
-        }
-        if let Some(r) = self.find_dotted_refine(name) {
-            return Some(r);
-        }
-        if !name.contains('.') {
-            for (_, pkg) in &self.imports {
-                if let Some(r) = pkg.find_refine(name) {
-                    return Some(r);
-                }
-            }
-        }
-        None
+        self.resolve_refine_owner(name).map(|(_, r)| r)
+    }
+    pub fn find_refine_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a RefineDecl)> {
+        self.resolve_refine_owner(name)
+    }
+
+    pub fn enum_tag(&self, name: &str) -> Option<String> {
+        self.resolve_enum_owner(name)
+            .map(|(pkg, decl)| pkg.canonical_name(&decl.name))
+    }
+    pub fn struct_tag(&self, name: &str) -> Option<String> {
+        self.resolve_struct_owner(name)
+            .map(|(pkg, decl)| pkg.canonical_name(&decl.name))
     }
 }
