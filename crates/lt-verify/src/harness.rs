@@ -13,7 +13,7 @@ use crate::int::{IntLit, IntType};
 use crate::json::Json;
 use lt_hir::{check_entries, FsLoader};
 use lt_ir::IrProgram;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -47,17 +47,30 @@ pub enum Desc {
     Struct {
         name: String,
         module_name: String,
+        module_id: usize,
         is_api: bool,
         is_export: bool,
         fields: Vec<(String, DescNode)>,
+        /// Target type arguments of a monomorphized generic instantiation.
+        type_args: Vec<String>,
     },
     Enum {
         name: String,
+        /// Runtime/value identity qualified by the declaring module
+        /// (`<module-key>::<Enum>`), so same-named enums from different
+        /// modules do not share ordering or equality metadata.
+        qualified_name: String,
         module_name: String,
+        module_id: usize,
         is_api: bool,
         is_export: bool,
         variants: Vec<(String, Vec<DescNode>)>,
+        /// Target type arguments of a monomorphized generic instantiation.
+        type_args: Vec<String>,
     },
+    /// Cutoff marker for recursive type expansion. Never sampled directly:
+    /// enclosing containers treat it as an empty/None base case.
+    Stop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +126,9 @@ pub struct HarnessSpec {
     pub procs: Vec<ProcSpec>,
     pub supported_ids: Vec<String>,
     pub skipped_ids: Vec<String>,
+    /// Module imports needed by this harness's type descriptors:
+    /// `(module id, target import path)`.
+    pub module_imports: Vec<(usize, String)>,
 }
 
 pub struct RenderedHarness {
@@ -202,20 +218,103 @@ pub fn type_supported(_target: &str, ty: &TypeExpr, pkg: &Package) -> bool {
     ty_supported_ast(ty, pkg, 0)
 }
 
+/// Compile-time target spelling for `ty` evaluated in a module context that
+/// never matches a real declaration. Every user named type is therefore
+/// qualified absolutely (`m<id>.Name` for TS/Py/Go, `crate::pkg::Name` for
+/// Rust, and the package-mangled name for C), which keeps generated harness
+/// conversion code independent of the caller module's local import aliases.
 fn target_type_string(
     target: &str,
     ir: &IrProgram,
     module: &lt_ir::IrModule,
     ty: &lt_hir::Ty,
 ) -> Option<String> {
+    let mut fake = module.clone();
+    fake.id = usize::MAX - 7;
+    fake.name.clear();
     Some(match target {
-        "ts" => lt_emit_ts::native_contract_type(ir, module, ty),
-        "py" => lt_emit_py::native_contract_type(ir, module, ty),
-        "go" => lt_emit_go::native_contract_type(ir, module, ty),
-        "c" => lt_emit_c::native_contract_type(ir, module, ty),
-        "rs" => lt_emit_rs::native_contract_type(ir, module, ty),
+        "ts" => lt_emit_ts::native_contract_type(ir, &fake, ty),
+        "py" => lt_emit_py::native_contract_type(ir, &fake, ty),
+        "go" => lt_emit_go::native_contract_type(ir, &fake, ty),
+        "c" => lt_emit_c::native_contract_type(ir, &fake, ty),
+        "rs" => lt_emit_rs::native_contract_type(ir, &fake, ty),
         _ => return None,
     })
+}
+
+const MAX_TYPE_DEPTH: usize = 8;
+
+fn module_by_id(ir: &IrProgram, id: usize) -> Option<&lt_ir::IrModule> {
+    ir.modules
+        .iter()
+        .find(|m| m.id == id)
+        .or_else(|| ir.modules.get(id))
+}
+
+/// Mirror the frontend package key for an IR module: package names are unique
+/// per dependency, but duplicate module names get a `#<index>` suffix.
+fn ir_module_key(ir: &IrProgram, module: &lt_ir::IrModule) -> String {
+    if ir.modules.iter().filter(|m| m.name == module.name).count() > 1 {
+        let index = ir
+            .modules
+            .iter()
+            .position(|m| m.id == module.id)
+            .unwrap_or(module.id);
+        format!("{}#{}", module.name, index)
+    } else {
+        module.name.clone()
+    }
+}
+
+fn type_module_id(ty: &lt_hir::Ty, fallback: &lt_ir::IrModule) -> usize {
+    match ty {
+        lt_hir::Ty::Named(name, _) => name.module,
+        _ => fallback.id,
+    }
+}
+
+fn is_unsafe_stop(desc: &Desc) -> bool {
+    matches!(desc, Desc::Stop)
+}
+
+fn contains_unsafe_stop(desc: &Desc) -> bool {
+    match desc {
+        Desc::Stop => true,
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
+            // A container directly wrapping Stop is safe: sampling forces its
+            // empty/None base case instead of invoking the cutoff child.
+            !is_unsafe_stop(&inner.desc) && contains_unsafe_stop(&inner.desc)
+        }
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
+            (!is_unsafe_stop(&ok.desc) && contains_unsafe_stop(&ok.desc))
+                || (!is_unsafe_stop(&err.desc) && contains_unsafe_stop(&err.desc))
+        }
+        Desc::Struct { fields, .. } => fields.iter().any(|(_, f)| contains_unsafe_stop(&f.desc)),
+        Desc::Enum { variants, .. } => variants.iter().any(|(_, ps)| {
+            ps.iter()
+                .any(|p| !is_unsafe_stop(&p.desc) && contains_unsafe_stop(&p.desc))
+        }),
+        Desc::Num { .. } | Desc::Bool | Desc::Str | Desc::Unit => false,
+    }
+}
+
+fn has_unresolved_generic(ty: &lt_hir::Ty) -> bool {
+    match ty {
+        lt_hir::Ty::Generic(_) | lt_hir::Ty::Var(_) | lt_hir::Ty::Error => true,
+        lt_hir::Ty::List(inner)
+        | lt_hir::Ty::Set(inner)
+        | lt_hir::Ty::Option(inner)
+        | lt_hir::Ty::Dict(inner) => has_unresolved_generic(inner),
+        lt_hir::Ty::Map(key, value) | lt_hir::Ty::Result(key, value) => {
+            has_unresolved_generic(key) || has_unresolved_generic(value)
+        }
+        lt_hir::Ty::Array(inner, _) => has_unresolved_generic(inner),
+        lt_hir::Ty::Fn(params, ret) | lt_hir::Ty::FnPtr(params, ret) => {
+            params.iter().any(has_unresolved_generic) || has_unresolved_generic(ret)
+        }
+        lt_hir::Ty::Named(_, args) => args.iter().any(has_unresolved_generic),
+        _ => false,
+    }
 }
 
 fn num_desc_from_ft(ft: IntType) -> Desc {
@@ -270,13 +369,10 @@ fn desc_from_ty(
     module: &lt_ir::IrModule,
     ty: &lt_hir::Ty,
     depth: usize,
-    stack: &mut Vec<(usize, String)>,
 ) -> Result<DescNode, String> {
-    if depth > 8 {
-        return Err("unsupported recursive/too-deep composite type".to_string());
-    }
     let target_ty = target_type_string(target, ir, module, ty)
         .ok_or_else(|| format!("unknown target {}", target))?;
+    let module_id = type_module_id(ty, module);
     let desc = match ty {
         lt_hir::Ty::Int => Desc::Num {
             edges: vec![-10, -5, -1, 0, 1, 2, 3, 5, 10, 255],
@@ -295,35 +391,32 @@ fn desc_from_ty(
         lt_hir::Ty::Text(lt_hir::TextType::Ascii) => Desc::Str,
         lt_hir::Ty::Unit => Desc::Unit,
         lt_hir::Ty::Option(inner) => {
-            let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            let child = desc_from_ty(target, ir, module, inner, depth + 1)?;
             Desc::Option(Box::new(child))
         }
         lt_hir::Ty::Result(ok, err) => {
-            let ok_node = desc_from_ty(target, ir, module, ok, depth + 1, stack)?;
-            let err_node = desc_from_ty(target, ir, module, err, depth + 1, stack)?;
+            let ok_node = desc_from_ty(target, ir, module, ok, depth + 1)?;
+            let err_node = desc_from_ty(target, ir, module, err, depth + 1)?;
             Desc::Result(Box::new(ok_node), Box::new(err_node))
         }
         lt_hir::Ty::List(inner) => {
-            let child = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            let child = desc_from_ty(target, ir, module, inner, depth + 1)?;
             Desc::List(Box::new(child))
         }
         lt_hir::Ty::Map(key, value) => {
-            let key_node = desc_from_ty(target, ir, module, key, depth + 1, stack)?;
-            let value_node = desc_from_ty(target, ir, module, value, depth + 1, stack)?;
+            let key_node = desc_from_ty(target, ir, module, key, depth + 1)?;
+            let value_node = desc_from_ty(target, ir, module, value, depth + 1)?;
             Desc::Map(Box::new(key_node), Box::new(value_node))
         }
         lt_hir::Ty::Dict(value) => {
-            let value_node = desc_from_ty(target, ir, module, value, depth + 1, stack)?;
+            let value_node = desc_from_ty(target, ir, module, value, depth + 1)?;
             Desc::Dict(Box::new(value_node))
         }
         lt_hir::Ty::Set(inner) => {
-            let item_node = desc_from_ty(target, ir, module, inner, depth + 1, stack)?;
+            let item_node = desc_from_ty(target, ir, module, inner, depth + 1)?;
             Desc::Set(Box::new(item_node))
         }
         lt_hir::Ty::Named(name, args) => {
-            if !args.is_empty() {
-                return Err(format!("unsupported generic named type {}", name.name));
-            }
             if name.name == "NumError" || name.name == "Rounding" {
                 let (variants, module_name) = if name.name == "NumError" {
                     (
@@ -349,100 +442,165 @@ fn desc_from_ty(
                 };
                 Desc::Enum {
                     name: name.name.clone(),
+                    qualified_name: format!("value::{}", name.name),
                     module_name,
+                    module_id: module.id,
                     is_api: false,
                     is_export: false,
                     variants: variants.into_iter().map(|v| (v, Vec::new())).collect(),
-                }
-            } else if name.module != module.id {
-                return Err(format!("unsupported cross-module named type {}", name.name));
-            } else if let Some(st) = ir
-                .modules
-                .get(name.module)
-                .and_then(|m| m.structs.iter().find(|s| s.name == name.name))
-            {
-                if !st.generics.is_empty() {
-                    return Err(format!("unsupported generic struct {}", st.name));
-                }
-                let key = (name.module, name.name.clone());
-                if stack.contains(&key) {
-                    return Err(format!("recursive struct {}", st.name));
-                }
-                stack.push(key);
-                let mut fields = Vec::new();
-                for field in &st.fields {
-                    let child = desc_from_ty(target, ir, module, &field.ty, depth + 1, stack)?;
-                    fields.push((field.name.clone(), child));
-                }
-                stack.pop();
-                Desc::Struct {
-                    name: st.name.clone(),
-                    module_name: module.name.clone(),
-                    is_api: st.is_api,
-                    is_export: st.is_export,
-                    fields,
-                }
-            } else if let Some(en) = ir
-                .modules
-                .get(name.module)
-                .and_then(|m| m.enums.iter().find(|e| e.name == name.name))
-            {
-                if !en.generics.is_empty() {
-                    return Err(format!("unsupported generic enum {}", en.name));
-                }
-                let key = (name.module, name.name.clone());
-                if stack.contains(&key) {
-                    return Err(format!("recursive enum {}", en.name));
-                }
-                stack.push(key);
-                let mut variants = Vec::new();
-                for variant in &en.variants {
-                    let mut payload = Vec::new();
-                    for pty in &variant.payload {
-                        payload.push(desc_from_ty(target, ir, module, pty, depth + 1, stack)?);
-                    }
-                    variants.push((variant.name.clone(), payload));
-                }
-                stack.pop();
-                Desc::Enum {
-                    name: en.name.clone(),
-                    module_name: module.name.clone(),
-                    is_api: en.is_api,
-                    is_export: en.is_export,
-                    variants,
+                    type_args: Vec::new(),
                 }
             } else {
-                return Err(format!("unsupported named type {}", name.name));
+                if depth >= MAX_TYPE_DEPTH {
+                    return Ok(DescNode {
+                        desc: Desc::Stop,
+                        ty: ty.clone(),
+                        target_ty,
+                        module_id,
+                    });
+                }
+                if args.iter().any(has_unresolved_generic) {
+                    return Err(format!(
+                        "unsupported unresolved generic named type {}",
+                        name.name
+                    ));
+                }
+                let decl_module = module_by_id(ir, name.module)
+                    .ok_or_else(|| format!("unknown module for named type {}", name.name))?;
+                let type_args: Vec<String> = args
+                    .iter()
+                    .map(|arg| {
+                        target_type_string(target, ir, decl_module, arg)
+                            .ok_or_else(|| format!("unknown target {}", target))
+                    })
+                    .collect::<Result<_, _>>()?;
+                if let Some(st) = decl_module.structs.iter().find(|s| s.name == name.name) {
+                    if st.generics.len() != args.len() {
+                        return Err(format!(
+                            "unsupported generic struct {} with {} arguments",
+                            st.name,
+                            args.len()
+                        ));
+                    }
+                    let subst: HashMap<String, lt_hir::Ty> = st
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let mut fields = Vec::new();
+                    for field in &st.fields {
+                        let field_ty = lt_hir::types::substitute(&field.ty, &subst);
+                        let child = desc_from_ty(target, ir, decl_module, &field_ty, depth + 1)?;
+                        if child.desc == Desc::Stop {
+                            return Err(format!(
+                                "unsupported recursive struct {} at bounded depth",
+                                st.name
+                            ));
+                        }
+                        fields.push((field.name.clone(), child));
+                    }
+                    Desc::Struct {
+                        name: st.name.clone(),
+                        module_name: decl_module.name.clone(),
+                        module_id: decl_module.id,
+                        is_api: st.is_api,
+                        is_export: st.is_export,
+                        fields,
+                        type_args,
+                    }
+                } else if let Some(en) = decl_module.enums.iter().find(|e| e.name == name.name) {
+                    if en.generics.len() != args.len() {
+                        return Err(format!(
+                            "unsupported generic enum {} with {} arguments",
+                            en.name,
+                            args.len()
+                        ));
+                    }
+                    let subst: HashMap<String, lt_hir::Ty> = en
+                        .generics
+                        .iter()
+                        .cloned()
+                        .zip(args.iter().cloned())
+                        .collect();
+                    let mut variants = Vec::new();
+                    for variant in &en.variants {
+                        let mut payload = Vec::new();
+                        let mut usable = true;
+                        for pty in &variant.payload {
+                            let pty = lt_hir::types::substitute(pty, &subst);
+                            let child = desc_from_ty(target, ir, decl_module, &pty, depth + 1)?;
+                            if child.desc == Desc::Stop {
+                                usable = false;
+                                break;
+                            }
+                            payload.push(child);
+                        }
+                        if usable {
+                            variants.push((variant.name.clone(), payload));
+                        }
+                    }
+                    if variants.is_empty() {
+                        return Err(format!(
+                            "unsupported recursive enum {} without a base variant",
+                            en.name
+                        ));
+                    }
+                    Desc::Enum {
+                        name: en.name.clone(),
+                        qualified_name: format!("{}::{}", ir_module_key(ir, decl_module), en.name),
+                        module_name: decl_module.name.clone(),
+                        module_id: decl_module.id,
+                        is_api: en.is_api,
+                        is_export: en.is_export,
+                        variants,
+                        type_args,
+                    }
+                } else {
+                    return Err(format!("unsupported named type {}", name.name));
+                }
             }
         }
         other => return Err(format!("unsupported native parameter type {other}")),
     };
+    if contains_unsafe_stop(&desc) {
+        return Err("unsupported recursive type at bounded depth".to_string());
+    }
     Ok(DescNode {
         desc,
         ty: ty.clone(),
         target_ty,
-        module_id: module.id,
+        module_id,
     })
 }
 
 fn collection_method_arity(method: &str) -> Option<&'static [usize]> {
     match method {
-        "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err" => {
-            Some(&[0])
-        }
+        "len" | "keys" | "values" | "entries" | "is_some" | "is_none" | "is_ok" | "is_err"
+        | "trim" | "trim_indent" | "lower" | "upper" | "chars" | "sort" | "reverse" | "pop"
+        | "parse_int" | "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => Some(&[0]),
         "get" | "contains" | "contains_key" | "remove" | "union" | "intersect" | "difference"
-        | "unwrap_or" => Some(&[1]),
+        | "unwrap_or" | "push" | "starts_with" | "ends_with" | "split" | "join" | "concat"
+        | "index_of" | "map" | "filter" | "any" | "all" | "sort_by" | "map_err" | "and_then" => {
+            Some(&[1])
+        }
         "insert" => Some(&[1, 2]),
+        "fold" | "slice" | "replace" => Some(&[2]),
         _ => None,
     }
 }
 
-fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
+fn coll_method_args_supported(
+    e: &Expr,
+    names: &BTreeSet<String>,
+    pkg: &Package,
+    call_depth: usize,
+) -> bool {
     match &e.kind {
         ExprKind::Call { callee, args } => {
             let method = match &callee.kind {
                 ExprKind::Field { base, name } => {
-                    if !expr_supported(base, names, pkg) {
+                    if !expr_supported_depth(base, names, pkg, call_depth) {
                         return false;
                     }
                     name.as_str()
@@ -457,7 +615,7 @@ fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package)
                         kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
                         line: callee.line,
                     };
-                    if !expr_supported(&base, names, pkg) {
+                    if !expr_supported_depth(&base, names, pkg, call_depth) {
                         return false;
                     }
                     parts.last().map(|s| s.as_str()).unwrap_or("")
@@ -467,18 +625,76 @@ fn coll_method_args_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package)
             let Some(arities) = collection_method_arity(method) else {
                 return false;
             };
-            arities.contains(&args.len()) && args.iter().all(|a| expr_supported(&a.e, names, pkg))
+            arities.contains(&args.len())
+                && args
+                    .iter()
+                    .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth))
         }
         _ => false,
     }
 }
 
-fn struct_field_order(name: &str, pkg: &Package) -> Option<Vec<String>> {
-    if name == "Entry" {
-        return Some(vec!["key".to_string(), "value".to_string()]);
+fn struct_fields_for_path(parts: &[String], pkg: &Package) -> Option<(String, Vec<String>)> {
+    let full = parts.join(".");
+    if full == "Entry" {
+        return Some((
+            "Entry".to_string(),
+            vec!["key".to_string(), "value".to_string()],
+        ));
     }
-    pkg.find_struct(name)
-        .map(|st| st.fields.iter().map(|(fname, _)| fname.clone()).collect())
+    pkg.find_struct(&full).map(|st| {
+        (
+            st.name.clone(),
+            st.fields.iter().map(|(fname, _)| fname.clone()).collect(),
+        )
+    })
+}
+
+/// Resolve an enum variant path into `(qualified identity, local enum name,
+/// variant name)`. The qualified identity matches descriptor/LVal enum names
+/// and keeps same-named enums from different modules distinct.
+fn enum_variant_for_path(parts: &[String], pkg: &Package) -> Option<(String, String, String)> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let variant = parts.last()?.clone();
+    let prefix = parts[..parts.len() - 1].join(".");
+    if prefix == "NumError"
+        && matches!(
+            variant.as_str(),
+            "DivisionByZero" | "Overflow" | "ScaleOverflow" | "NonTerminating"
+        )
+    {
+        return Some((
+            "value::NumError".to_string(),
+            "NumError".to_string(),
+            variant,
+        ));
+    }
+    if prefix == "Rounding"
+        && matches!(
+            variant.as_str(),
+            "HalfEven" | "HalfUp" | "Trunc" | "Floor" | "Ceil"
+        )
+    {
+        return Some((
+            "value::Rounding".to_string(),
+            "Rounding".to_string(),
+            variant,
+        ));
+    }
+    if prefix == "Option" && matches!(variant.as_str(), "Some" | "None") {
+        return Some(("Option".to_string(), "Option".to_string(), variant));
+    }
+    if prefix == "Result" && matches!(variant.as_str(), "Ok" | "Err") {
+        return Some(("Result".to_string(), "Result".to_string(), variant));
+    }
+    let (owner, en) = pkg.find_enum_owner(&prefix)?;
+    if en.variants.iter().any(|(v, _)| v == &variant) {
+        Some((owner.canonical_name(&en.name), en.name.clone(), variant))
+    } else {
+        None
+    }
 }
 
 fn call_args_match_fields(args: &[crate::ast::CallArg], fields: &[String]) -> bool {
@@ -536,19 +752,128 @@ fn pattern_bindings(p: &crate::ast::Pattern, out: &mut BTreeSet<String>) {
     }
 }
 
-fn match_body_expr(body: &crate::ast::MatchBody) -> Option<&Expr> {
-    match body {
-        crate::ast::MatchBody::Expr(e) => Some(e),
-        crate::ast::MatchBody::Block(stmts) => single_expr_stmt(stmts),
+fn block_expr_supported(
+    stmts: &[crate::ast::Stmt],
+    names: &BTreeSet<String>,
+    pkg: &Package,
+    call_depth: usize,
+) -> bool {
+    if stmts.is_empty() {
+        return false;
+    }
+    let mut current = names.clone();
+    for (index, stmt) in stmts.iter().enumerate() {
+        let last = index + 1 == stmts.len();
+        match stmt {
+            crate::ast::Stmt::Let { name, e, .. } => {
+                if !expr_supported_depth(e, &current, pkg, call_depth) {
+                    return false;
+                }
+                current.insert(name.clone());
+                if last {
+                    return false;
+                }
+            }
+            crate::ast::Stmt::Assign { name, e } => {
+                if !expr_supported_depth(e, &current, pkg, call_depth) {
+                    return false;
+                }
+                current.insert(name.clone());
+                if last {
+                    return false;
+                }
+            }
+            crate::ast::Stmt::Expr(e) => {
+                if !expr_supported_depth(e, &current, pkg, call_depth) {
+                    return false;
+                }
+                if !last {
+                    return false;
+                }
+            }
+            crate::ast::Stmt::If {
+                cond,
+                then_body,
+                else_body,
+            } => {
+                if !expr_supported_depth(cond, &current, pkg, call_depth) {
+                    return false;
+                }
+                let Some(else_body) = else_body else {
+                    return false;
+                };
+                if last {
+                    if !block_expr_supported(then_body, &current, pkg, call_depth)
+                        || !block_expr_supported(else_body, &current, pkg, call_depth)
+                    {
+                        return false;
+                    }
+                } else {
+                    let rest = &stmts[index + 1..];
+                    let mut then_all = then_body.clone();
+                    then_all.extend_from_slice(rest);
+                    let mut else_all = else_body.clone();
+                    else_all.extend_from_slice(rest);
+                    return block_expr_supported(&then_all, &current, pkg, call_depth)
+                        && block_expr_supported(&else_all, &current, pkg, call_depth);
+                }
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
+fn helper_body_supported(
+    owner: &Package,
+    fn_decl: &FnDecl,
+    _names: &BTreeSet<String>,
+    call_depth: usize,
+) -> bool {
+    if call_depth >= 4 {
+        return false;
+    }
+    let mut body_names = BTreeSet::new();
+    for (p, _) in &fn_decl.params {
+        body_names.insert(p.clone());
+    }
+    // Locals inside the helper are added by block_expr_supported.
+    match fn_decl.body.as_slice() {
+        [crate::ast::Stmt::Expr(e)] => expr_supported_depth(e, &body_names, owner, call_depth + 1),
+        [crate::ast::Stmt::Return(Some(e))] => {
+            expr_supported_depth(e, &body_names, owner, call_depth + 1)
+        }
+        body => block_expr_supported(body, &body_names, owner, call_depth + 1),
     }
 }
 
 fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
+    expr_supported_depth(e, names, pkg, 0)
+}
+
+fn expr_supported_depth(
+    e: &Expr,
+    names: &BTreeSet<String>,
+    pkg: &Package,
+    call_depth: usize,
+) -> bool {
     match &e.kind {
         ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
-        ExprKind::Try(inner) => expr_supported(inner, names, pkg),
+        ExprKind::Try(inner) => expr_supported_depth(inner, names, pkg, call_depth),
+        ExprKind::Lambda { params, body } => {
+            let mut inner = names.clone();
+            for p in params {
+                inner.insert(p.clone());
+            }
+            match body {
+                crate::ast::LambdaBody::Expr(e) => expr_supported_depth(e, &inner, pkg, call_depth),
+                crate::ast::LambdaBody::Block(stmts) => {
+                    block_expr_supported(stmts, &inner, pkg, call_depth)
+                }
+            }
+        }
         ExprKind::Match { scrutinee, arms } => {
-            expr_supported(scrutinee, names, pkg)
+            expr_supported_depth(scrutinee, names, pkg, call_depth)
                 && arms.iter().all(|arm| {
                     if !pattern_supported(&arm.pattern) {
                         return false;
@@ -557,11 +882,16 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                     pattern_bindings(&arm.pattern, &mut arm_names);
                     arm.guard
                         .as_ref()
-                        .map(|g| expr_supported(g, &arm_names, pkg))
+                        .map(|g| expr_supported_depth(g, &arm_names, pkg, call_depth))
                         .unwrap_or(true)
-                        && match_body_expr(&arm.body)
-                            .map(|b| expr_supported(b, &arm_names, pkg))
-                            .unwrap_or(false)
+                        && match &arm.body {
+                            crate::ast::MatchBody::Expr(b) => {
+                                expr_supported_depth(b, &arm_names, pkg, call_depth)
+                            }
+                            crate::ast::MatchBody::Block(stmts) => {
+                                block_expr_supported(stmts, &arm_names, pkg, call_depth)
+                            }
+                        }
                 })
         }
         ExprKind::Path(parts) => {
@@ -577,40 +907,35 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                         return const_expr_value(v, pkg).is_some();
                     }
                 }
+                return false;
             }
-            if parts.len() == 2 {
-                let ty = parts[0].as_str();
-                let variant = parts[1].as_str();
-                if ty == "NumError" {
-                    return matches!(
-                        variant,
-                        "DivisionByZero" | "Overflow" | "ScaleOverflow" | "NonTerminating"
-                    );
+            if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+                if matches!(enum_name.as_str(), "NumError" | "Rounding") {
+                    return true;
                 }
-                if ty == "Rounding" {
-                    return matches!(variant, "HalfEven" | "HalfUp" | "Trunc" | "Floor" | "Ceil");
-                }
-                if let Some(en) = pkg.find_enum(ty) {
+                if let Some((_, en)) = pkg.find_enum_owner(&enum_identity) {
                     return en
                         .variants
                         .iter()
-                        .any(|(v, p)| v == variant && p.is_empty());
+                        .any(|(v, p)| v == &variant && p.is_empty());
                 }
             }
             false
         }
-        ExprKind::Un { op, e } => matches!(op.as_str(), "-" | "!") && expr_supported(e, names, pkg),
+        ExprKind::Un { op, e } => {
+            matches!(op.as_str(), "-" | "!") && expr_supported_depth(e, names, pkg, call_depth)
+        }
         ExprKind::Bin { op, l, r } => {
             matches!(
                 op.as_str(),
                 "+" | "-" | "*" | "/" | "%" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||"
-            ) && expr_supported(l, names, pkg)
-                && expr_supported(r, names, pkg)
+            ) && expr_supported_depth(l, names, pkg, call_depth)
+                && expr_supported_depth(r, names, pkg, call_depth)
         }
         ExprKind::Call { callee, args } => {
             if let ExprKind::Field { base: _, name } = &callee.kind {
                 if collection_method_arity(name).is_some() {
-                    return coll_method_args_supported(e, names, pkg);
+                    return coll_method_args_supported(e, names, pkg, call_depth);
                 }
                 return false;
             }
@@ -623,79 +948,90 @@ fn expr_supported(e: &Expr, names: &BTreeSet<String>, pkg: &Package) -> bool {
                     return true;
                 }
                 if parts.len() == 2 && parts[0] == "map" && parts[1] == "from" && args.len() == 1 {
-                    return expr_supported(&args[0].e, names, pkg);
+                    return expr_supported_depth(&args[0].e, names, pkg, call_depth);
                 }
                 if parts.len() >= 2
                     && (names.contains(&parts[0]) || pkg.find_binding(&parts[0]).is_some())
                     && collection_method_arity(parts.last().map(|s| s.as_str()).unwrap_or(""))
                         .is_some()
                 {
-                    return coll_method_args_supported(e, names, pkg);
+                    return coll_method_args_supported(e, names, pkg, call_depth);
                 }
-                if parts.len() == 1 {
-                    if let Some(fields) = struct_field_order(&parts[0], pkg) {
-                        return call_args_match_fields(args, &fields)
-                            && args.iter().all(|a| expr_supported(&a.e, names, pkg));
-                    }
+                // `Some`/`Ok`/`Err` constructors.
+                if parts.len() == 1
+                    && matches!(
+                        parts.last().map(|s| s.as_str()),
+                        Some("Some" | "Ok" | "Err")
+                    )
+                    && args.len() == 1
+                {
+                    return args
+                        .iter()
+                        .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth));
                 }
-                if args.iter().all(|a| expr_supported(&a.e, names, pkg)) {
-                    if let Some(last) = parts.last() {
-                        if parts.len() == 1
-                            && matches!(last.as_str(), "Some" | "Ok" | "Err")
-                            && args.len() == 1
+                // Struct constructors (including cross-module qualified paths).
+                if let Some((_, fields)) = struct_fields_for_path(parts, pkg) {
+                    return call_args_match_fields(args, &fields)
+                        && args
+                            .iter()
+                            .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth));
+                }
+                // User enum variant constructors.
+                if let Some((enum_identity, _enum_name, variant)) =
+                    enum_variant_for_path(parts, pkg)
+                {
+                    if let Some((_, en)) = pkg.find_enum_owner(&enum_identity) {
+                        if en
+                            .variants
+                            .iter()
+                            .any(|(v, p)| v == &variant && p.len() == args.len())
                         {
-                            return true;
+                            return args
+                                .iter()
+                                .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth));
                         }
                     }
-                    if parts.len() == 2 {
-                        let ty = parts[0].as_str();
-                        let variant = parts[1].as_str();
-                        if let Some(en) = pkg.find_enum(ty) {
-                            return en
-                                .variants
-                                .iter()
-                                .any(|(v, p)| v == variant && p.len() == args.len());
-                        }
+                }
+                // Pure helper/spec procedure calls are inlined in contracts.
+                let full = parts.join(".");
+                if let Some((owner, fn_decl)) = pkg.find_fn_owner(&full) {
+                    if fn_decl.params.len() == args.len()
+                        && args
+                            .iter()
+                            .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth))
+                        && helper_body_supported(owner, fn_decl, names, call_depth)
+                    {
+                        return true;
                     }
                 }
             }
             false
         }
-        ExprKind::Field { base, .. } => expr_supported(base, names, pkg),
+        ExprKind::Field { base, .. } => expr_supported_depth(base, names, pkg, call_depth),
         ExprKind::Index { base, index } => {
-            expr_supported(base, names, pkg) && expr_supported(index, names, pkg)
+            expr_supported_depth(base, names, pkg, call_depth)
+                && expr_supported_depth(index, names, pkg, call_depth)
         }
-        ExprKind::List(items) => items.iter().all(|item| expr_supported(item, names, pkg)),
-        ExprKind::Map(entries) | ExprKind::Dict(entries) => entries
+        ExprKind::List(items) => items
             .iter()
-            .all(|(k, v)| expr_supported(k, names, pkg) && expr_supported(v, names, pkg)),
+            .all(|item| expr_supported_depth(item, names, pkg, call_depth)),
+        ExprKind::Map(entries) | ExprKind::Dict(entries) => entries.iter().all(|(k, v)| {
+            expr_supported_depth(k, names, pkg, call_depth)
+                && expr_supported_depth(v, names, pkg, call_depth)
+        }),
         ExprKind::If {
             cond,
             then_body,
             else_body,
         } => {
-            let then_expr = single_expr_stmt(then_body);
-            let else_expr = else_body.as_deref().and_then(single_expr_stmt);
-            match (then_expr, else_expr) {
-                (Some(t), Some(f)) => {
-                    expr_supported(cond, names, pkg)
-                        && expr_supported(t, names, pkg)
-                        && expr_supported(f, names, pkg)
-                }
-                _ => false,
-            }
+            expr_supported_depth(cond, names, pkg, call_depth)
+                && block_expr_supported(then_body, names, pkg, call_depth)
+                && else_body
+                    .as_deref()
+                    .map(|f| block_expr_supported(f, names, pkg, call_depth))
+                    .unwrap_or(false)
         }
         _ => false,
-    }
-}
-
-fn single_expr_stmt(body: &[crate::ast::Stmt]) -> Option<&Expr> {
-    if body.len() != 1 {
-        return None;
-    }
-    match &body[0] {
-        crate::ast::Stmt::Expr(e) => Some(e),
-        _ => None,
     }
 }
 
@@ -962,21 +1298,50 @@ pub fn target_native_key(target: &str, ty: &lt_hir::Ty) -> bool {
 /// type descriptor used by a harness, contracts (including enums only named in
 /// requires/ensures), and the built-in enums.
 pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<String>)> {
-    fn add_enum(name: &str, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
-        if let Some(en) = pkg.find_enum(name) {
-            if !out.iter().any(|(n, _)| n == &en.name) {
-                out.push((
-                    en.name.clone(),
-                    en.variants.iter().map(|(v, _)| v.clone()).collect(),
-                ));
-            }
+    fn add_enum(
+        identity: &str,
+        local_name: &str,
+        pkg: &Package,
+        out: &mut Vec<(String, Vec<String>)>,
+    ) {
+        if out.iter().any(|(n, _)| n == identity) {
+            return;
         }
+        let tags: Vec<String> = match local_name {
+            "Option" => vec!["None".to_string(), "Some".to_string()],
+            "Result" => vec!["Ok".to_string(), "Err".to_string()],
+            "NumError" => [
+                "DivisionByZero",
+                "Overflow",
+                "ScaleOverflow",
+                "NonTerminating",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            "Rounding" => ["HalfEven", "HalfUp", "Trunc", "Floor", "Ceil"]
+                .into_iter()
+                .map(String::from)
+                .collect(),
+            _ => match pkg
+                .find_enum_owner(identity)
+                .or_else(|| pkg.find_enum_owner(local_name))
+            {
+                Some((_, en)) => en.variants.iter().map(|(v, _)| v.clone()).collect(),
+                None => return,
+            },
+        };
+        out.push((identity.to_string(), tags));
     }
     fn walk_expr(e: &Expr, pkg: &Package, out: &mut Vec<(String, Vec<String>)>) {
         match &e.kind {
             ExprKind::Path(parts) => {
                 if parts.len() >= 2 {
-                    add_enum(&parts[0], pkg, out);
+                    if let Some((identity, local_name, _variant)) =
+                        enum_variant_for_path(parts, pkg)
+                    {
+                        add_enum(&identity, &local_name, pkg, out);
+                    }
                 }
             }
             ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
@@ -1104,10 +1469,14 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
                     walk(f, out);
                 }
             }
-            Desc::Enum { name, variants, .. } => {
+            Desc::Enum {
+                qualified_name,
+                variants,
+                ..
+            } => {
                 let tags: Vec<String> = variants.iter().map(|(v, _)| v.clone()).collect();
-                if !out.iter().any(|(n, _)| n == name) {
-                    out.push((name.clone(), tags));
+                if !out.iter().any(|(n, _)| n == qualified_name) {
+                    out.push((qualified_name.clone(), tags));
                 }
                 for (_, ps) in variants {
                     for p in ps {
@@ -1115,7 +1484,7 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
                     }
                 }
             }
-            Desc::Num { .. } | Desc::Bool | Desc::Str | Desc::Unit => {}
+            Desc::Num { .. } | Desc::Bool | Desc::Str | Desc::Unit | Desc::Stop => {}
         }
     }
     let mut out: Vec<(String, Vec<String>)> = Vec::new();
@@ -1140,7 +1509,7 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
         ("Option", vec!["None", "Some"]),
         ("Result", vec!["Ok", "Err"]),
         (
-            "NumError",
+            "value::NumError",
             vec![
                 "DivisionByZero",
                 "Overflow",
@@ -1149,7 +1518,7 @@ pub fn enum_order_table(spec: &HarnessSpec, pkg: &Package) -> Vec<(String, Vec<S
             ],
         ),
         (
-            "Rounding",
+            "value::Rounding",
             vec!["HalfEven", "HalfUp", "Trunc", "Floor", "Ceil"],
         ),
     ] {
@@ -1230,9 +1599,7 @@ pub fn build_harness_spec(
         let mut supported = true;
         let mut params = Vec::new();
         for (idx, (pname, pty)) in fn_decl.params.iter().enumerate() {
-            let mut stack = Vec::new();
-            let node = match desc_from_ty(target, ir, module, &ir_fn.params[idx].ty, 0, &mut stack)
-            {
+            let node = match desc_from_ty(target, ir, module, &ir_fn.params[idx].ty, 0) {
                 Ok(n) => n,
                 Err(_) => {
                     supported = false;
@@ -1256,8 +1623,7 @@ pub fn build_harness_spec(
                 refine_pred,
             });
         }
-        let mut stack = Vec::new();
-        let ret_node = match desc_from_ty(target, ir, module, &ir_fn.ret, 0, &mut stack) {
+        let ret_node = match desc_from_ty(target, ir, module, &ir_fn.ret, 0) {
             Ok(n) => n,
             Err(_) => {
                 supported = false;
@@ -1348,6 +1714,29 @@ pub fn build_harness_spec(
             target_import: import,
         });
     }
+    let mut used_modules: BTreeSet<usize> = BTreeSet::new();
+    for proc in &procs {
+        used_modules.insert(proc.module_id);
+        for p in &proc.params {
+            collect_desc_modules(&p.node, &mut used_modules);
+        }
+        collect_desc_modules(&proc.ret_node, &mut used_modules);
+    }
+    let mut module_imports = Vec::new();
+    for id in used_modules {
+        let Some(m) = module_by_id(ir, id) else {
+            continue;
+        };
+        let path = match target {
+            "ts" => Some(format!("./src/{}.ts", m.name)),
+            "py" => Some(format!("gen.{}", m.name.replace('/', "."))),
+            "go" => Some(format!("linguatungga/gen/{}", m.name)),
+            _ => None,
+        };
+        if let Some(path) = path {
+            module_imports.push((id, path));
+        }
+    }
     HarnessSpec {
         target: target.to_string(),
         file: file.to_string(),
@@ -1356,6 +1745,73 @@ pub fn build_harness_spec(
         procs,
         supported_ids,
         skipped_ids,
+        module_imports,
+    }
+}
+
+fn collect_target_string_modules(text: &str, out: &mut BTreeSet<usize>) {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'm' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
+            let start = i + 1;
+            let mut end = start;
+            while end < bytes.len() && bytes[end].is_ascii_digit() {
+                end += 1;
+            }
+            if end < bytes.len() && bytes[end] == b'.' {
+                if let Ok(id) = text[start..end].parse::<usize>() {
+                    out.insert(id);
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+fn collect_desc_modules(node: &DescNode, out: &mut BTreeSet<usize>) {
+    collect_target_string_modules(&node.target_ty, out);
+    match &node.desc {
+        Desc::Struct {
+            module_id,
+            fields,
+            type_args,
+            ..
+        } => {
+            out.insert(*module_id);
+            for arg in type_args {
+                collect_target_string_modules(arg, out);
+            }
+            for (_, f) in fields {
+                collect_desc_modules(f, out);
+            }
+        }
+        Desc::Enum {
+            module_id,
+            variants,
+            type_args,
+            ..
+        } => {
+            out.insert(*module_id);
+            for arg in type_args {
+                collect_target_string_modules(arg, out);
+            }
+            for (_, ps) in variants {
+                for p in ps {
+                    collect_desc_modules(p, out);
+                }
+            }
+        }
+        Desc::Option(inner) | Desc::List(inner) | Desc::Dict(inner) | Desc::Set(inner) => {
+            collect_desc_modules(inner, out)
+        }
+        Desc::Result(ok, err) | Desc::Map(ok, err) => {
+            collect_desc_modules(ok, out);
+            collect_desc_modules(err, out);
+        }
+        Desc::Num { .. } | Desc::Bool | Desc::Str | Desc::Unit | Desc::Stop => {}
     }
 }
 
@@ -1403,6 +1859,12 @@ pub trait Syntax {
     fn struct_lit(&self, name: &str, fields: &[(String, String)]) -> String;
     fn let_expr(&self, name: &str, value: &str, body: &str) -> String;
     fn clause_eval(&self, code: &str) -> String;
+    fn lambda_expr(&self, id: usize, body: &str, captures: &[String]) -> String;
+    fn lambda_arg_ref(&self, index: usize) -> String;
+    fn lambda_env_ref(&self, index: usize) -> String;
+    fn capture_ref(&self, value: &str) -> String {
+        value.to_string()
+    }
     fn and_bool(&self, l: &str, r: &str) -> String {
         format!("({} && {})", l, r)
     }
@@ -1515,6 +1977,74 @@ fn render_expr(
     render_expr_inner(syntax, e, bindings, pkg, &mut fresh)
 }
 
+fn render_block_stmts(
+    syntax: &dyn Syntax,
+    stmts: &[crate::ast::Stmt],
+    bindings: &BTreeMap<String, String>,
+    pkg: &Package,
+    fresh: &mut usize,
+) -> Result<String, String> {
+    use crate::ast::Stmt;
+    let Some((first, rest)) = stmts.split_first() else {
+        return Err("empty block in contract".to_string());
+    };
+    match first {
+        Stmt::Let { name, e, .. } => {
+            let code = render_expr_inner(syntax, e, bindings, pkg, fresh)?;
+            if rest.is_empty() {
+                return Err("block does not end in a value".to_string());
+            }
+            let temp = format!("__ltv_v{}", *fresh);
+            *fresh += 1;
+            let mut inner = bindings.clone();
+            inner.insert(name.clone(), temp.clone());
+            let body = render_block_stmts(syntax, rest, &inner, pkg, fresh)?;
+            Ok(syntax.let_expr(&temp, &code, &body))
+        }
+        Stmt::Assign { name, e } => {
+            let code = render_expr_inner(syntax, e, bindings, pkg, fresh)?;
+            if rest.is_empty() {
+                return Err("block does not end in a value".to_string());
+            }
+            let mut inner = bindings.clone();
+            inner.insert(name.clone(), code);
+            render_block_stmts(syntax, rest, &inner, pkg, fresh)
+        }
+        Stmt::Expr(e) => {
+            if !rest.is_empty() {
+                return Err("unsupported statement after block value".to_string());
+            }
+            render_expr_inner(syntax, e, bindings, pkg, fresh)
+        }
+        Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        } => {
+            let c = render_expr_inner(syntax, cond, bindings, pkg, fresh)?;
+            let Some(else_body) = else_body else {
+                return Err("if block requires else branch".to_string());
+            };
+            let te = if rest.is_empty() {
+                render_block_stmts(syntax, then_body, bindings, pkg, fresh)?
+            } else {
+                let mut then_all = then_body.clone();
+                then_all.extend_from_slice(rest);
+                render_block_stmts(syntax, &then_all, bindings, pkg, fresh)?
+            };
+            let fe = if rest.is_empty() {
+                render_block_stmts(syntax, else_body, bindings, pkg, fresh)?
+            } else {
+                let mut else_all = else_body.clone();
+                else_all.extend_from_slice(rest);
+                render_block_stmts(syntax, &else_all, bindings, pkg, fresh)?
+            };
+            Ok(syntax.if_expr(&format!("ltvTruth({})", c), &te, &fe))
+        }
+        _ => Err("unsupported statement in contract block".to_string()),
+    }
+}
+
 fn render_expr_inner(
     syntax: &dyn Syntax,
     e: &Expr,
@@ -1529,6 +2059,30 @@ fn render_expr_inner(
         ExprKind::Try(inner) => {
             let code = render_expr_inner(syntax, inner, bindings, pkg, fresh)?;
             Ok(format!("ltvTry({})", code))
+        }
+        ExprKind::Lambda { params, body } => {
+            let id = *fresh;
+            *fresh += 1;
+            let captures: Vec<String> = bindings
+                .values()
+                .map(|value| syntax.capture_ref(value))
+                .collect();
+            let mut inner = BTreeMap::new();
+            for (i, (name, _)) in bindings.iter().enumerate() {
+                inner.insert(name.clone(), syntax.lambda_env_ref(i));
+            }
+            for (i, p) in params.iter().enumerate() {
+                inner.insert(p.clone(), syntax.lambda_arg_ref(i));
+            }
+            let body_code = match body {
+                crate::ast::LambdaBody::Expr(e) => {
+                    render_expr_inner(syntax, e, &inner, pkg, fresh)?
+                }
+                crate::ast::LambdaBody::Block(stmts) => {
+                    render_block_stmts(syntax, stmts, &inner, pkg, fresh)?
+                }
+            };
+            Ok(syntax.lambda_expr(id, &body_code, &captures))
         }
         ExprKind::Match { scrutinee, arms } => {
             let temp = format!("__ltv_m{}", *fresh);
@@ -1547,12 +2101,14 @@ fn render_expr_inner(
                     let g = render_expr_inner(syntax, guard, &arm_bindings, pkg, fresh)?;
                     cond = syntax.and_bool(&cond, &format!("ltvTruth({})", g));
                 }
-                let body_expr = match &arm.body {
-                    crate::ast::MatchBody::Expr(e) => e,
-                    crate::ast::MatchBody::Block(body) => single_expr_stmt(body)
-                        .ok_or_else(|| "unsupported match arm block in contract".to_string())?,
+                let body = match &arm.body {
+                    crate::ast::MatchBody::Expr(e) => {
+                        render_expr_inner(syntax, e, &arm_bindings, pkg, fresh)?
+                    }
+                    crate::ast::MatchBody::Block(body) => {
+                        render_block_stmts(syntax, body, &arm_bindings, pkg, fresh)?
+                    }
                 };
-                let body = render_expr_inner(syntax, body_expr, &arm_bindings, pkg, fresh)?;
                 chain = syntax.if_expr(&cond, &body, &chain);
             }
             Ok(syntax.let_expr(&temp, &scrutinee_code, &chain))
@@ -1585,13 +2141,11 @@ fn render_expr_inner(
                     }
                 }
             }
-            if parts.len() == 2 {
-                let name = parts[0].as_str();
-                let variant = parts[1].as_str();
-                if name == "Option" && variant == "None" {
+            if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg) {
+                if enum_name == "Option" && variant == "None" {
                     return Ok("ltvNone()".to_string());
                 }
-                return Ok(syntax.variant_lit(name, variant, &[]));
+                return Ok(syntax.variant_lit(&enum_identity, &variant, &[]));
             }
             Err(format!("unsupported path in contract: {:?}", parts))
         }
@@ -1703,68 +2257,107 @@ fn render_expr_inner(
                     let b = render_expr_inner(syntax, &base, bindings, pkg, fresh)?;
                     return Ok(format!("ltvLen({})", b));
                 }
-                if parts.len() == 1 {
-                    if let Some(order) = struct_field_order(&parts[0], pkg) {
-                        let mut by_name = BTreeMap::new();
-                        let mut positional = Vec::new();
-                        for arg in args {
-                            let code = render_expr_inner(syntax, &arg.e, bindings, pkg, fresh)?;
-                            match &arg.name {
-                                Some(name) => {
-                                    if !order.iter().any(|f| f == name)
-                                        || by_name.insert(name.clone(), code).is_some()
-                                    {
-                                        return Err("invalid struct constructor fields".to_string());
-                                    }
+                // Struct constructor.
+                if let Some((resolved_name, order)) = struct_fields_for_path(parts, pkg) {
+                    let mut by_name = BTreeMap::new();
+                    let mut positional = Vec::new();
+                    for arg in args {
+                        let code = render_expr_inner(syntax, &arg.e, bindings, pkg, fresh)?;
+                        match &arg.name {
+                            Some(name) => {
+                                if !order.iter().any(|f| f == name)
+                                    || by_name.insert(name.clone(), code).is_some()
+                                {
+                                    return Err("invalid struct constructor fields".to_string());
                                 }
-                                None => positional.push(code),
                             }
+                            None => positional.push(code),
                         }
-                        if !positional.is_empty() {
-                            if !by_name.is_empty() || positional.len() != order.len() {
-                                return Err("invalid struct constructor arguments".to_string());
-                            }
-                            for (i, code) in positional.into_iter().enumerate() {
-                                by_name.insert(order[i].clone(), code);
-                            }
-                        }
-                        let mut fields = Vec::new();
-                        for fname in &order {
-                            let code = by_name
-                                .get(fname)
-                                .cloned()
-                                .ok_or_else(|| "missing struct field".to_string())?;
-                            fields.push((fname.clone(), code));
-                        }
-                        return Ok(syntax.struct_lit(&parts[0], &fields));
                     }
+                    if !positional.is_empty() {
+                        if !by_name.is_empty() || positional.len() != order.len() {
+                            return Err("invalid struct constructor arguments".to_string());
+                        }
+                        for (i, code) in positional.into_iter().enumerate() {
+                            by_name.insert(order[i].clone(), code);
+                        }
+                    }
+                    let mut fields = Vec::new();
+                    for fname in &order {
+                        let code = by_name
+                            .get(fname)
+                            .cloned()
+                            .ok_or_else(|| "missing struct field".to_string())?;
+                        fields.push((fname.clone(), code));
+                    }
+                    return Ok(syntax.struct_lit(&resolved_name, &fields));
                 }
                 let rendered: Vec<String> = args
                     .iter()
                     .map(|arg| render_expr_inner(syntax, &arg.e, bindings, pkg, fresh))
                     .collect::<Result<_, _>>()?;
-                if parts.len() == 1 {
-                    if args.len() == 1 {
-                        match parts[0].as_str() {
-                            "Some" => return Ok(format!("ltvSome({})", rendered[0])),
-                            "Ok" => return Ok(format!("ltvOk({})", rendered[0])),
-                            "Err" => return Ok(format!("ltvErr({})", rendered[0])),
-                            _ => {}
-                        }
+                if parts.len() == 1 && args.len() == 1 {
+                    match parts[0].as_str() {
+                        "Some" => return Ok(format!("ltvSome({})", rendered[0])),
+                        "Ok" => return Ok(format!("ltvOk({})", rendered[0])),
+                        "Err" => return Ok(format!("ltvErr({})", rendered[0])),
+                        _ => {}
                     }
-                } else if parts.len() == 2 {
-                    let ename = parts[0].as_str();
-                    let variant = parts[1].as_str();
-                    if ename == "Option" && variant == "Some" && rendered.len() == 1 {
+                }
+                if let Some((enum_identity, enum_name, variant)) = enum_variant_for_path(parts, pkg)
+                {
+                    if enum_name == "Option" && variant == "Some" && rendered.len() == 1 {
                         return Ok(format!("ltvSome({})", rendered[0]));
                     }
-                    if ename == "Result" && variant == "Ok" && rendered.len() == 1 {
+                    if enum_name == "Result" && variant == "Ok" && rendered.len() == 1 {
                         return Ok(format!("ltvOk({})", rendered[0]));
                     }
-                    if ename == "Result" && variant == "Err" && rendered.len() == 1 {
+                    if enum_name == "Result" && variant == "Err" && rendered.len() == 1 {
                         return Ok(format!("ltvErr({})", rendered[0]));
                     }
-                    return Ok(syntax.variant_lit(ename, variant, &rendered));
+                    return Ok(syntax.variant_lit(&enum_identity, &variant, &rendered));
+                }
+                // Inline pure user/spec helper procedure bodies.
+                let full = parts.join(".");
+                if let Some((owner, fn_decl)) = pkg.find_fn_owner(&full) {
+                    if fn_decl.params.len() == args.len() {
+                        let mut helper_bindings = BTreeMap::new();
+                        for ((pname, _), (arg, code)) in
+                            fn_decl.params.iter().zip(args.iter().zip(rendered.iter()))
+                        {
+                            let _ = arg;
+                            helper_bindings.insert(pname.clone(), code.clone());
+                        }
+                        match fn_decl.body.as_slice() {
+                            [crate::ast::Stmt::Expr(body)] => {
+                                return render_expr_inner(
+                                    syntax,
+                                    body,
+                                    &helper_bindings,
+                                    owner,
+                                    fresh,
+                                );
+                            }
+                            [crate::ast::Stmt::Return(Some(body))] => {
+                                return render_expr_inner(
+                                    syntax,
+                                    body,
+                                    &helper_bindings,
+                                    owner,
+                                    fresh,
+                                );
+                            }
+                            body => {
+                                return render_block_stmts(
+                                    syntax,
+                                    body,
+                                    &helper_bindings,
+                                    owner,
+                                    fresh,
+                                );
+                            }
+                        }
+                    }
                 }
             }
             Err("unsupported call in contract".to_string())
@@ -1805,14 +2398,11 @@ fn render_expr_inner(
             else_body,
         } => {
             let c = render_expr_inner(syntax, cond, bindings, pkg, fresh)?;
-            let t = single_expr_stmt(then_body)
-                .ok_or_else(|| "unsupported if branch in contract".to_string())?;
-            let f = else_body
+            let te = render_block_stmts(syntax, then_body, bindings, pkg, fresh)?;
+            let else_body = else_body
                 .as_deref()
-                .and_then(single_expr_stmt)
                 .ok_or_else(|| "unsupported if branch in contract".to_string())?;
-            let te = render_expr_inner(syntax, t, bindings, pkg, fresh)?;
-            let fe = render_expr_inner(syntax, f, bindings, pkg, fresh)?;
+            let fe = render_block_stmts(syntax, else_body, bindings, pkg, fresh)?;
             Ok(syntax.if_expr(&format!("ltvTruth({})", c), &te, &fe))
         }
         _ => Err("unsupported expression in contract".to_string()),
@@ -1979,16 +2569,37 @@ fn go_package_name(module_name: &str) -> String {
     out
 }
 
+fn collect_named_type_modules(ty: &lt_hir::Ty, out: &mut BTreeSet<usize>) {
+    match ty {
+        lt_hir::Ty::Named(name, args) => {
+            out.insert(name.module);
+            for arg in args {
+                collect_named_type_modules(arg, out);
+            }
+        }
+        lt_hir::Ty::List(inner)
+        | lt_hir::Ty::Set(inner)
+        | lt_hir::Ty::Option(inner)
+        | lt_hir::Ty::Dict(inner)
+        | lt_hir::Ty::Array(inner, _) => collect_named_type_modules(inner, out),
+        lt_hir::Ty::Map(key, value) | lt_hir::Ty::Result(key, value) => {
+            collect_named_type_modules(key, out);
+            collect_named_type_modules(value, out);
+        }
+        lt_hir::Ty::Fn(params, ret) | lt_hir::Ty::FnPtr(params, ret) => {
+            for param in params {
+                collect_named_type_modules(param, out);
+            }
+            collect_named_type_modules(ret, out);
+        }
+        _ => {}
+    }
+}
+
 fn write_go_bridges(out_dir: &Path, ir: &IrProgram) -> Result<(), String> {
     for module in &ir.modules {
-        let mut out = String::new();
-        out.push_str("// Generated by lt-verify: exported wrappers for native Tier 1 harnesses.\n");
-        out.push_str(&format!("package {}\n\n", go_package_name(&module.name)));
-        if module.functions.is_empty() {
-            continue;
-        }
-        out.push_str("import lt \"linguatungga/lt\"\n\n");
-        out.push_str("var _ = lt.Boundary[any]\n\n");
+        let mut body = String::new();
+        let mut deps: BTreeSet<usize> = BTreeSet::new();
         for (index, function) in module.functions.iter().enumerate() {
             if !function.generics.is_empty() {
                 continue;
@@ -1998,12 +2609,14 @@ fn write_go_bridges(out_dir: &Path, ir: &IrProgram) -> Result<(), String> {
                 .iter()
                 .enumerate()
                 .map(|(i, p)| {
+                    collect_named_type_modules(&p.ty, &mut deps);
                     format!(
                         "p{i} {}",
                         lt_emit_go::native_contract_type(ir, module, &p.ty)
                     )
                 })
                 .collect();
+            collect_named_type_modules(&function.ret, &mut deps);
             let ret_ty = lt_emit_go::native_contract_type(ir, module, &function.ret);
             let is_unit = matches!(function.ret, lt_hir::Ty::Unit);
             let target = if function.is_api {
@@ -2036,14 +2649,39 @@ fn write_go_bridges(out_dir: &Path, ir: &IrProgram) -> Result<(), String> {
                     ret_ty
                 )
             };
-            out.push_str(&sig);
+            body.push_str(&sig);
             if is_unit {
-                out.push_str(&format!("\n\t{}({})\n", target, args.join(", ")));
+                body.push_str(&format!("\n\t{}({})\n", target, args.join(", ")));
             } else {
-                out.push_str(&format!("\n\treturn {}({})\n", target, args.join(", ")));
+                body.push_str(&format!("\n\treturn {}({})\n", target, args.join(", ")));
             }
-            out.push_str("}\n\n");
+            body.push_str("}\n\n");
         }
+        let mut out = String::new();
+        out.push_str("// Generated by lt-verify: exported wrappers for native Tier 1 harnesses.\n");
+        out.push_str(&format!("package {}\n\n", go_package_name(&module.name)));
+        if module.functions.is_empty() {
+            let path = out_dir
+                .join("gen")
+                .join(&module.name)
+                .join("verify_bridge.go");
+            write_file(&path, &out)?;
+            continue;
+        }
+        let dep_imports: Vec<(usize, String)> = deps
+            .into_iter()
+            .filter(|id| *id != module.id && body.contains(&format!("m{id}.")))
+            .filter_map(|id| {
+                module_by_id(ir, id).map(|m| (id, format!("linguatungga/gen/{}", m.name)))
+            })
+            .collect();
+        out.push_str("import (\n\tlt \"linguatungga/lt\"\n");
+        for (id, path) in &dep_imports {
+            out.push_str(&format!("\tm{id} \"{path}\"\n"));
+        }
+        out.push_str(")\n\nvar _ = lt.Boundary[any]\n");
+        out.push('\n');
+        out.push_str(&body);
         let path = out_dir
             .join("gen")
             .join(&module.name)
@@ -2117,6 +2755,20 @@ pub fn write_compiled_package(target: &str, ir: &IrProgram, out_dir: &Path) -> R
         }
     }
     if target == "go" {
+        // The generated harness's shared LVal JSON/128-bit helpers reference
+        // lt.U128/lt.I128 even when the input package itself uses no fixed
+        // numeric domain, so make sure those runtime files are staged.
+        for (name, source) in [
+            ("fixed.go", lt_emit_go::RUNTIME_FIXED),
+            ("num_error.go", lt_emit_go::RUNTIME_NUM_ERROR),
+            ("option.go", lt_emit_go::RUNTIME_OPTION),
+            ("result.go", lt_emit_go::RUNTIME_RESULT),
+        ] {
+            let path = out_dir.join("lt").join(name);
+            if !path.exists() {
+                write_file(&path, source)?;
+            }
+        }
         write_go_bridges(out_dir, ir)?;
     }
     Ok(())
@@ -2532,11 +3184,166 @@ pub fn target_filename(target: &str, base: &str, single: bool) -> String {
     }
 }
 
+pub struct HarnessLock {
+    path: PathBuf,
+}
+impl Drop for HarnessLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+static LOCK_RECLAIM_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn default_harness_lock_path() -> PathBuf {
+    std::env::temp_dir().join("lt-verify-rust-harness.lock")
+}
+
+fn default_harness_lock_timeout() -> std::time::Duration {
+    std::env::var("LT_VERIFY_HARNESS_LOCK_TIMEOUT_MS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_millis)
+        .unwrap_or_else(|| std::time::Duration::from_secs(180))
+}
+
+fn lock_owner_pid(path: &Path) -> Option<u32> {
+    let text = fs::read_to_string(path.join("owner")).ok()?;
+    text.lines().next()?.trim().parse::<u32>().ok()
+}
+
+fn process_is_alive(pid: u32) -> Option<bool> {
+    if pid == std::process::id() {
+        return Some(true);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let proc_root = Path::new("/proc");
+        if proc_root.exists() {
+            let proc_dir = proc_root.join(pid.to_string());
+            if !proc_dir.exists() {
+                return Some(false);
+            }
+            if let Ok(stat) = fs::read_to_string(proc_dir.join("stat")) {
+                if let Some(idx) = stat.rfind(')') {
+                    let rest = stat[idx + 1..].trim_start();
+                    if rest.starts_with('Z') || rest.starts_with('X') {
+                        return Some(false);
+                    }
+                }
+            }
+            return Some(true);
+        }
+    }
+    None
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    if let Some(pid) = lock_owner_pid(path) {
+        match process_is_alive(pid) {
+            Some(alive) => return !alive,
+            None => {
+                // Cannot probe process liveness here; fall back to age.
+                let owner = path.join("owner");
+                return fs::metadata(&owner)
+                    .or_else(|_| fs::metadata(path))
+                    .ok()
+                    .and_then(|m| m.modified().ok())
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age > std::time::Duration::from_secs(300));
+            }
+        }
+    }
+    // Owner file may still be being written by a live winner; only reclaim a
+    // corrupt/empty lock directory after a generous grace period.
+    fs::metadata(path)
+        .ok()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|age| age > std::time::Duration::from_secs(30))
+}
+
+fn try_reclaim_stale_lock(path: &Path) -> bool {
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path.file_name().and_then(|s| s.to_str()).unwrap_or("lock");
+    let seq = LOCK_RECLAIM_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let stale = parent.join(format!(".{}.stale-{}-{}", name, std::process::id(), seq));
+    if fs::rename(path, &stale).is_err() {
+        return false;
+    }
+    let _ = fs::remove_dir_all(&stale);
+    true
+}
+
+pub fn acquire_harness_lock_at(
+    path: &Path,
+    timeout: std::time::Duration,
+) -> Result<HarnessLock, String> {
+    let start = std::time::Instant::now();
+    loop {
+        match fs::create_dir(path) {
+            Ok(()) => {
+                if let Err(e) = fs::write(path.join("owner"), format!("{}\n", std::process::id())) {
+                    let _ = fs::remove_dir_all(path);
+                    return Err(format!(
+                        "failed to write harness lock owner {}: {e}",
+                        path.display()
+                    ));
+                }
+                return Ok(HarnessLock {
+                    path: path.to_path_buf(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if lock_is_stale(path) && try_reclaim_stale_lock(path) {
+                    continue;
+                }
+                if start.elapsed() >= timeout {
+                    return Err(format!(
+                        "timed out after {:?} waiting for harness lock {}",
+                        timeout,
+                        path.display()
+                    ));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => {
+                return Err(format!(
+                    "failed to create harness lock {}: {e}",
+                    path.display()
+                ))
+            }
+        }
+    }
+}
+
+pub fn acquire_harness_lock() -> Result<HarnessLock, String> {
+    acquire_harness_lock_at(&default_harness_lock_path(), default_harness_lock_timeout())
+}
+
 pub fn run_harness(
     target: &str,
     workspace: &Path,
     harness_path: &Path,
     harness_filename: &str,
+) -> RunnerOutcome {
+    run_harness_with_lock(
+        target,
+        workspace,
+        harness_path,
+        harness_filename,
+        &default_harness_lock_path(),
+        default_harness_lock_timeout(),
+    )
+}
+
+fn run_harness_with_lock(
+    target: &str,
+    workspace: &Path,
+    harness_path: &Path,
+    harness_filename: &str,
+    lock_path: &Path,
+    lock_timeout: std::time::Duration,
 ) -> RunnerOutcome {
     match target {
         "ts" => {
@@ -2623,12 +3430,26 @@ pub fn run_harness(
             }
         }
         "rs" => {
+            let _lock = match acquire_harness_lock_at(lock_path, lock_timeout) {
+                Ok(lock) => lock,
+                Err(err) => {
+                    return RunnerOutcome {
+                        output: String::new(),
+                        unavailable: false,
+                        error: Some(err),
+                    };
+                }
+            };
             let stem = Path::new(harness_filename)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .unwrap_or("verify_test");
             let mut cmd = std::process::Command::new("cargo");
-            cmd.arg("test")
+            cmd.env("CARGO_BUILD_JOBS", "1")
+                .env("CARGO_INCREMENTAL", "0")
+                .env("CARGO_PROFILE_TEST_DEBUG", "0")
+                .env("CARGO_PROFILE_DEV_DEBUG", "0")
+                .arg("test")
                 .arg("--manifest-path")
                 .arg(workspace.join("Cargo.toml"))
                 .arg("--test")
@@ -2649,5 +3470,102 @@ pub fn run_harness(
             unavailable: false,
             error: Some(format!("unknown target {}", other)),
         },
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
+
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_lock_path(tag: &str) -> PathBuf {
+        let n = SEQ.fetch_add(1, Ordering::SeqCst);
+        std::env::temp_dir().join(format!(
+            "lt-verify-harness-lock-{}-{}-{}",
+            tag,
+            std::process::id(),
+            n
+        ))
+    }
+
+    #[test]
+    fn stale_lock_with_dead_owner_is_reclaimed() {
+        let path = temp_lock_path("stale");
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        // No live process owns this PID on Linux (/proc/<max> is absent).
+        let owner_path = path.join("owner");
+        fs::write(&owner_path, "4294967295\n").unwrap();
+        #[cfg(not(target_os = "linux"))]
+        {
+            // Non-Linux liveness falls back to owner-file age; age it past the
+            // stale threshold so the reclaim path is exercised portably.
+            let file = fs::OpenOptions::new()
+                .write(true)
+                .open(&owner_path)
+                .unwrap();
+            let old = std::time::SystemTime::now() - std::time::Duration::from_secs(601);
+            let _ = file.set_modified(old);
+        }
+        let start = Instant::now();
+        let lock = acquire_harness_lock_at(&path, Duration::from_secs(5))
+            .expect("stale lock must be reclaimed");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "stale reclaim took too long: {:?}",
+            start.elapsed()
+        );
+        assert!(path.join("owner").exists());
+        drop(lock);
+        assert!(!path.exists(), "lock directory must be removed on drop");
+    }
+
+    #[test]
+    fn live_lock_times_out_instead_of_unlocking() {
+        let path = temp_lock_path("timeout");
+        let _ = fs::remove_dir_all(&path);
+        let first = acquire_harness_lock_at(&path, Duration::from_secs(1)).unwrap();
+        let start = Instant::now();
+        let err = acquire_harness_lock_at(&path, Duration::from_millis(120))
+            .err()
+            .expect("second acquisition must time out");
+        assert!(err.contains("timed out"), "unexpected error: {err}");
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "timeout was not bounded: {:?}",
+            start.elapsed()
+        );
+        drop(first);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn run_harness_lock_timeout_returns_error_not_unlocked_run() {
+        let path = temp_lock_path("run_harness");
+        let _ = fs::remove_dir_all(&path);
+        let _held = acquire_harness_lock_at(&path, Duration::from_secs(1)).unwrap();
+        let workspace = std::env::temp_dir();
+        let harness = workspace.join("missing_harness.rs");
+        let outcome = run_harness_with_lock(
+            "rs",
+            &workspace,
+            &harness,
+            "missing_harness.rs",
+            &path,
+            Duration::from_millis(80),
+        );
+        assert!(
+            outcome
+                .error
+                .as_deref()
+                .is_some_and(|e| e.contains("timed out")),
+            "expected lock timeout error, got error={:?} output={:?}",
+            outcome.error,
+            outcome.output
+        );
+        assert!(outcome.output.is_empty());
     }
 }

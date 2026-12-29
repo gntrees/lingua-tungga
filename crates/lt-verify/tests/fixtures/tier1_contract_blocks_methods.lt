@@ -1,0 +1,89 @@
+contract_methods :: package {
+  export api sample :: (xs: List<I64>, s: Utf8) -> I64
+    requires xs.len() <= 5
+    requires s.len() <= 5
+    ensures true
+  { 0 }
+
+  helper :: (x: I64) -> I64
+    ensures out == x
+  { x }
+
+  add_spec :: spec (x: I64) -> I64
+    requires x >= -100
+    ensures out == x
+  {
+    y :: x
+    y
+  }
+
+  export api blocks :: (x: I64) -> I64
+    requires x >= -100
+    ensures out == (if x >= 0 {
+      y :: x
+      y
+    } else {
+      x
+    })
+  {
+    if x >= 0 { x } else { x }
+  }
+
+  export api match_block :: (o: Option<I64>) -> I64
+    requires (match o {
+      Some(v) => v >= -100
+      None => true
+    })
+    ensures out == (match o {
+      Some(v) => {
+        doubled :: v
+        doubled
+      }
+      None => 0
+    })
+  {
+    match o {
+      Some(v) => v
+      None => 0
+    }
+  }
+
+  export api helpers :: (x: I64) -> I64
+    requires x >= -100
+    ensures out == add_spec(x)
+    ensures out == helper(x)
+  { x }
+
+  export api text_methods :: (s: Utf8) -> Bool
+    requires s.len() <= 5
+    ensures s.trim().lower() == s.trim().lower()
+    ensures s.chars().len() == s.len()
+    ensures s.starts_with("") || !s.starts_with("")
+    ensures ("a,b".split(",").len() == 2)
+    ensures ("  hi  ".trim() == "hi")
+    ensures ("abc".slice(1, 3) == "bc")
+    ensures ("a".replace("a", "b") == "b")
+    ensures ("42".parse_int() == Some(42))
+    ensures ("ABC".lower() == "abc")
+    ensures ("abc".upper() == "ABC")
+  { true }
+
+  export api list_methods :: (xs: List<I64>) -> Bool
+    requires xs.len() <= 5
+    ensures xs.map((v) => v).len() == xs.len()
+    ensures xs.filter((v) => v >= -1000).len() == xs.len()
+    ensures xs.fold(true, (acc, v) => acc && v == v)
+    ensures xs.any((v) => v == v) || xs.len() == 0
+    ensures xs.all((v) => v == v)
+    ensures xs.reverse().len() == xs.len()
+    ensures ([1, 2].concat([3]).len() == 3)
+    ensures (["a", "b"].join("-") == "a-b")
+    ensures ([3, 1].sort().len() == 2)
+    ensures (["aa", "b"].sort_by((s) => s.len()).len() == 2)
+  { true }
+
+  export api bad_methods :: (xs: List<I64>) -> I64
+    requires xs.len() >= 1
+    ensures xs.map((v) => v).len() == 99
+  { 0 }
+}

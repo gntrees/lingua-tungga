@@ -36,6 +36,19 @@ impl Syntax for PySyntax {
     fn clause_eval(&self, code: &str) -> String {
         format!("ltvClause(lambda: ({code}))")
     }
+    fn lambda_expr(&self, _id: usize, body: &str, captures: &[String]) -> String {
+        format!(
+            "ltvClosure(lambda args, env: ({}), [{}])",
+            body,
+            captures.join(", ")
+        )
+    }
+    fn lambda_arg_ref(&self, index: usize) -> String {
+        format!("ltvArg(args, {index})")
+    }
+    fn lambda_env_ref(&self, index: usize) -> String {
+        format!("ltvEnv(env, {index})")
+    }
     fn and_bool(&self, l: &str, r: &str) -> String {
         format!("(({}) and ({}))", l, r)
     }
@@ -72,6 +85,23 @@ def ltvStruct(name, fields):
 
 def ltvVariant(name, tag, payload):
     return ("variant", name, tag, list(payload))
+
+def ltvClosure(fn, env):
+    return ("closure", fn, list(env))
+
+def ltvArg(args, index):
+    return args[index]
+
+def ltvEnv(env, index):
+    return env[index]
+
+def ltvEnumShort(name):
+    return name.rsplit("::", 1)[-1]
+
+def ltvCall(f, args):
+    if f[0] != "closure":
+        raise ValueError("expected closure")
+    return f[1](args, f[2])
 
 def ltvSome(v):
     return ltvVariant("Option", "Some", [v])
@@ -285,6 +315,8 @@ def ltvEqRaw(a, b):
     if kind == "struct":
         return a[1] == b[1] and len(a[2]) == len(b[2]) and all(
             an == bn and ltvEqRaw(av, bv) for (an, av), (bn, bv) in zip(a[2], b[2]))
+    if kind == "closure":
+        return a is b
     return a[1] == b[1] and a[2] == b[2] and len(a[3]) == len(b[3]) and all(
         ltvEqRaw(x, y) for x, y in zip(a[3], b[3]))
 
@@ -295,7 +327,7 @@ def ltvNe(a, b):
     return ltvNot(ltvEq(a, b))
 
 def ltvRank(v):
-    order = {"int": 0, "bool": 1, "str": 2, "unit": 3, "list": 4, "map": 5, "dict": 6, "set": 7, "struct": 8, "variant": 9}
+    order = {"int": 0, "bool": 1, "str": 2, "unit": 3, "list": 4, "map": 5, "dict": 6, "set": 7, "struct": 8, "variant": 9, "closure": 10}
     return order[v[0]]
 
 def ltvCmpSeq(xs, ys):
@@ -344,6 +376,8 @@ def ltvCmp(a, b):
         if step != 0:
             return step
         return ltvCmpSeq([v for _, v in a[2]], [v for _, v in b[2]])
+    if kind == "closure":
+        return 0
     step = ltvStrCmp(a[1], b[1])
     if step != 0:
         return step
@@ -475,6 +509,118 @@ def ltvMethod(base, name, arg_list):
             return base[3][0] if base[2] == "Some" else args[0]
         if base[1] == "Result":
             return base[3][0] if base[2] == "Ok" else args[0]
+    if name == "push" and len(args) == 1 and base[0] == "list":
+        return ltvList(list(base[1]) + [args[0]])
+    if name == "pop" and len(args) == 0 and base[0] == "list":
+        return ltvSome(base[1][-1]) if base[1] else ltvNone()
+    if name == "reverse" and len(args) == 0 and base[0] == "list":
+        return ltvList(list(reversed(base[1])))
+    if name == "concat" and len(args) == 1 and base[0] == "list" and args[0][0] == "list":
+        return ltvList(list(base[1]) + list(args[0][1]))
+    if name == "index_of" and len(args) == 1 and base[0] == "list":
+        for i, item in enumerate(base[1]):
+            if ltvEqRaw(item, args[0]):
+                return ltvSome(ltvIntS(str(i)))
+        return ltvNone()
+    if name == "join" and len(args) == 1 and base[0] == "list" and args[0][0] == "str":
+        return ltvStr(args[0][1].join(ltvStrVal(item) for item in base[1]))
+    if name == "map" and len(args) == 1:
+        f = args[0]
+        if base[0] == "list":
+            return ltvList([ltvCall(f, [item]) for item in base[1]])
+        if base[0] == "variant" and base[1] == "Option":
+            return ltvSome(ltvCall(f, [base[3][0]])) if base[2] == "Some" else ltvNone()
+        if base[0] == "variant" and base[1] == "Result":
+            return ltvOk(ltvCall(f, [base[3][0]])) if base[2] == "Ok" else base
+    if name == "filter" and len(args) == 1 and base[0] == "list":
+        return ltvList([item for item in base[1] if ltvTruth(ltvCall(args[0], [item]))])
+    if name == "fold" and len(args) == 2 and base[0] == "list":
+        acc = args[0]
+        for item in base[1]:
+            acc = ltvCall(args[1], [acc, item])
+        return acc
+    if name in ("any", "all") and len(args) == 1 and base[0] == "list":
+        result = name == "all"
+        for item in base[1]:
+            ok = ltvTruth(ltvCall(args[0], [item]))
+            if name == "any" and ok:
+                result = True
+                break
+            if name == "all" and not ok:
+                result = False
+                break
+        return ltvBool(result)
+    if name == "sort" and len(args) == 0 and base[0] == "list":
+        return ltvList(sorted(base[1], key=cmp_to_key(ltvCmp)))
+    if name == "sort_by" and len(args) == 1 and base[0] == "list":
+        keyed = [(ltvCall(args[0], [item]), item) for item in base[1]]
+        keyed.sort(key=cmp_to_key(lambda x, y: ltvCmp(x[0], y[0])))
+        return ltvList([item for _, item in keyed])
+    if name == "enumerate" and len(args) == 0 and base[0] == "list":
+        return ltvList([ltvStruct("Pair", [("first", ltvIntS(str(i))), ("second", item)]) for i, item in enumerate(base[1])])
+    if name == "zip" and len(args) == 1 and base[0] == "list" and args[0][0] == "list":
+        return ltvList([ltvStruct("Pair", [("first", a), ("second", b)]) for a, b in zip(base[1], args[0][1])])
+    if name == "and_then" and len(args) == 1 and base[0] == "variant":
+        if base[1] == "Option":
+            return ltvCall(args[0], [base[3][0]]) if base[2] == "Some" else ltvNone()
+        if base[1] == "Result":
+            return ltvCall(args[0], [base[3][0]]) if base[2] == "Ok" else base
+    if name == "map_err" and len(args) == 1 and base[0] == "variant" and base[1] == "Result":
+        return ltvErr(ltvCall(args[0], [base[3][0]])) if base[2] == "Err" else base
+    if base[0] == "str":
+        text = base[1]
+        if name == "trim" and len(args) == 0:
+            return ltvStr(text.strip())
+        if name == "trim_indent" and len(args) == 0:
+            lines = text.split("\n")
+            if lines and lines[0] == "":
+                lines.pop(0)
+            while lines and lines[-1].strip() == "":
+                lines.pop()
+            indents = [len(line) - len(line.lstrip()) for line in lines if line.strip() != ""]
+            cut = min(indents) if indents else 0
+            return ltvStr("\n".join(line[cut:] for line in lines))
+        if name == "lower" and len(args) == 0:
+            return ltvStr(text.lower())
+        if name == "upper" and len(args) == 0:
+            return ltvStr(text.upper())
+        if name == "chars" and len(args) == 0:
+            return ltvList([ltvStr(ch) for ch in text])
+        if name == "split" and len(args) == 1 and args[0][0] == "str":
+            if args[0][1] == "":
+                return ltvList([ltvStr(ch) for ch in text])
+            return ltvList([ltvStr(part) for part in text.split(args[0][1])])
+        if name in ("starts_with", "ends_with") and len(args) == 1 and args[0][0] == "str":
+            ok = text.startswith(args[0][1]) if name == "starts_with" else text.endswith(args[0][1])
+            return ltvBool(ok)
+        if name == "replace" and len(args) == 2 and args[0][0] == "str" and args[1][0] == "str":
+            return ltvStr(text if args[0][1] == "" else text.replace(args[0][1], args[1][1]))
+        if name == "slice" and len(args) == 2:
+            chars = list(text)
+            start = ltvNum(args[0])
+            end = ltvNum(args[1])
+            if start < 0:
+                start += len(chars)
+            if end < 0:
+                end += len(chars)
+            start = max(0, min(len(chars), start))
+            end = max(0, min(len(chars), end))
+            if start > end:
+                start = end
+            return ltvStr("".join(chars[start:end]))
+        if name == "parse_int" and len(args) == 0:
+            trimmed = text.strip()
+            digits = trimmed[1:] if trimmed[:1] in ("+", "-") else trimmed
+            if not digits or not all("0" <= ch <= "9" for ch in digits):
+                return ltvNone()
+            value = int(trimmed)
+            if value < -9223372036854775808 or value > 9223372036854775807:
+                return ltvNone()
+            return ltvSome(("int", value))
+        if name in ("to_ascii", "to_utf8", "to_utf16", "to_utf32") and len(args) == 0:
+            if name == "to_ascii" and any(ord(ch) > 0x7F for ch in text):
+                return ltvNone()
+            return ltvSome(ltvStr(text))
     raise ValueError("unsupported method " + name)
 
 class LtvRng:
@@ -496,6 +642,8 @@ def ltvPick(rng, xs):
 
 def ltvGen(rng, d):
     kind = d[0]
+    if kind == "stop":
+        raise ValueError("recursive descriptor cutoff sampled directly")
     if kind == "num":
         _, edges, special, unsigned, lo, hi = d
         if rng.next() < 0.55:
@@ -517,18 +665,30 @@ def ltvGen(rng, d):
     if kind == "unit":
         return ("unit",)
     if kind == "option":
+        if d[1][0] == "stop":
+            return ltvNone()
         if rng.next() < 0.25:
             return ltvNone()
         return ltvSome(ltvGen(rng, d[1]))
     if kind == "result":
+        if d[1][0] == "stop":
+            if d[2][0] == "stop":
+                raise ValueError("recursive descriptor cutoff sampled directly")
+            return ltvErr(ltvGen(rng, d[2]))
+        if d[2][0] == "stop":
+            return ltvOk(ltvGen(rng, d[1]))
         is_ok = rng.next() < 0.6
         return ltvOk(ltvGen(rng, d[1])) if is_ok else ltvErr(ltvGen(rng, d[2]))
     if kind == "list":
+        if d[1][0] == "stop":
+            return ltvList([])
         n = 0
         if rng.next() >= 0.25:
             n = int(math.floor(rng.next() * 3)) + 1
         return ltvList([ltvGen(rng, d[1]) for _ in range(n)])
     if kind == "map":
+        if d[1][0] == "stop" or d[2][0] == "stop":
+            return ltvMapOf([])
         n = 0
         if rng.next() >= 0.25:
             n = int(math.floor(rng.next() * 3)) + 1
@@ -539,6 +699,8 @@ def ltvGen(rng, d):
             entries.append((key, value))
         return ltvMapOf(entries)
     if kind == "dict":
+        if d[1][0] == "stop":
+            return ltvDictOf([])
         n = 0
         if rng.next() >= 0.25:
             n = int(math.floor(rng.next() * 3)) + 1
@@ -548,13 +710,15 @@ def ltvGen(rng, d):
             entries.append((ltvStr("k" + str(i)), value))
         return ltvDictOf(entries)
     if kind == "set":
+        if d[1][0] == "stop":
+            return ltvSetOf([])
         n = 0
         if rng.next() >= 0.25:
             n = int(math.floor(rng.next() * 3)) + 1
         return ltvSetOf([ltvGen(rng, d[1]) for _ in range(n)])
     if kind == "struct":
         return ltvStruct(d[1], [(fname, ltvGen(rng, fd)) for fname, fd in d[2]])
-    if d[1] == "NumError" and len(d[2]) == 4:
+    if ltvEnumShort(d[1]) == "NumError" and len(d[2]) == 4:
         tag = "Overflow" if rng.next() < 0.5 else "DivisionByZero"
         return ltvVariant(d[1], tag, [])
     idx = ltvPickIndex(rng, len(d[2]))
@@ -563,6 +727,8 @@ def ltvGen(rng, d):
 
 def ltvShrinkDesc(v, d):
     kind = d[0]
+    if kind == "stop":
+        return []
     if kind == "num":
         _, _, special, unsigned, lo, hi = d
         n = ltvNum(v)
@@ -702,6 +868,8 @@ def ltvShrinkValue(v, d):
 
 def ltvJsonVal(v, d):
     kind = d[0]
+    if kind == "stop":
+        raise ValueError("recursive descriptor cutoff in JSON")
     if kind == "num":
         return json.dumps(str(ltvNum(v)))
     if kind == "bool":
@@ -734,7 +902,7 @@ def ltvJsonVal(v, d):
         pairs.sort(key=lambda item: item[0])
         return "{" + ",".join(json.dumps(fname) + ":" + val for fname, val in pairs) + "}"
     if len(v[3]) == 0:
-        return json.dumps(d[1] + "." + v[2])
+        return json.dumps(ltvEnumShort(d[1]) + "." + v[2])
     pdescs = None
     for tag, descs in d[2]:
         if tag == v[2]:
@@ -808,7 +976,11 @@ fn py_desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!("(\"struct\", {}, [{}])", double_quote(name), fields)
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -821,26 +993,14 @@ fn py_desc_lit(n: &DescNode) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("(\"enum\", {}, [{}])", double_quote(name), variants)
+            format!(
+                "(\"enum\", {}, [{}])",
+                double_quote(qualified_name),
+                variants
+            )
         }
-    }
-}
 
-fn slug_of(module_name: &str) -> String {
-    module_name
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '_' })
-        .collect()
-}
-
-fn py_named_target(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
-    if is_api || !is_export {
-        name.to_string()
-    } else {
-        format!("_lt_{}_{}", slug_of(module_name), name)
+        Desc::Stop => "(\"stop\",)".to_string(),
     }
 }
 
@@ -882,7 +1042,7 @@ fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
         .expect("interned child")
 }
 
-fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+fn py_to_body(nodes: &[DescNode], id: usize, _alias: &str, prefix: &str) -> String {
     let node = &nodes[id];
     let v = "v";
     match &node.desc {
@@ -936,14 +1096,8 @@ fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
             let eid = child_id(nodes, err);
             format!("if {v}[0] != \"variant\":\n        raise ValueError(\"expected result\")\n    if {v}[2] == \"Ok\":\n        return ltvrt.Ok({prefix}{oid}({v}[3][0]))\n    return ltvrt.Err({prefix}{eid}({v}[3][0]))")
         }
-        Desc::Struct {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            fields,
-        } => {
-            let target = py_named_target(name, module_name, *is_api, *is_export);
+        Desc::Struct { fields, .. } => {
+            let target = node.target_ty.clone();
             let args: Vec<String> = fields
                 .iter()
                 .enumerate()
@@ -953,25 +1107,16 @@ fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 })
                 .collect();
             format!(
-                "if {v}[0] != \"struct\":\n        raise ValueError(\"expected struct\")\n    return {alias}.{target}({})",
+                "if {v}[0] != \"struct\":\n        raise ValueError(\"expected struct\")\n    return {target}({})",
                 args.join(", ")
             )
         }
-        Desc::Enum {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            variants,
-        } => {
+        Desc::Enum { name, variants, .. } => {
             let builtin_enum = name == "NumError" || name == "Rounding";
             let target = if builtin_enum {
                 format!("ltvrt.{}", name)
             } else {
-                format!(
-                    "{alias}.{}",
-                    py_named_target(name, module_name, *is_api, *is_export)
-                )
+                node.target_ty.clone()
             };
             let mut arms = String::new();
             for (vname, payload) in variants {
@@ -1001,6 +1146,7 @@ fn py_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 "if {v}[0] != \"variant\":\n        raise ValueError(\"expected variant\")\n{arms}    raise ValueError(\"unknown variant \" + {v}[2])"
             )
         }
+        Desc::Stop => "raise ValueError(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1068,7 +1214,11 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (idx, (vname, payload)) in variants.iter().enumerate() {
                 let lead = if idx == 0 { "" } else { "    " };
@@ -1076,7 +1226,7 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     arms.push_str(&format!(
                         "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [])\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1091,7 +1241,7 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     arms.push_str(&format!(
                         "{lead}if {x}.tag == {}:\n        return ltvVariant({}, {}, [{}])\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));
@@ -1099,6 +1249,7 @@ fn py_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             }
             format!("{arms}    raise ValueError(\"unknown variant \" + {x}.tag)")
         }
+        Desc::Stop => "raise ValueError(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1305,16 +1456,9 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         "#!/usr/bin/env python3\n# Generated by lt-verify (Tier 1 native property tests).\n# target: py\n# deterministic-seed: SHA-256(file|procedure|idx) low 32 bits LE -> mulberry32\n# seeds: {} attempts\n# source: {}\n",
         spec.attempts, spec.file
     );
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
     let mut imports = String::new();
-    let mut next_alias = 0usize;
-    for proc in &spec.procs {
-        if !aliases.contains_key(&proc.target_import) {
-            let alias = format!("mod{}", next_alias);
-            next_alias += 1;
-            aliases.insert(proc.target_import.clone(), alias.clone());
-            imports.push_str(&format!("import {} as {}\n", proc.target_import, alias));
-        }
+    for (id, path) in &spec.module_imports {
+        imports.push_str(&format!("import {} as m{}\n", path, id));
     }
     let mut body = String::new();
     body.push_str(&header);
@@ -1339,10 +1483,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
             .join(", ")
     ));
     for (idx, proc) in spec.procs.iter().enumerate() {
-        let alias = aliases
-            .get(&proc.target_import)
-            .cloned()
-            .unwrap_or_else(|| "mod0".to_string());
+        let alias = format!("m{}", proc.module_id);
         body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &alias)?);
     }
     body.push_str("def ltvDumpCandidates(n):\n");

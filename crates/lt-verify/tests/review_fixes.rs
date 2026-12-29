@@ -1151,3 +1151,84 @@ fn contract_block_returns_are_unsupported_with_and_without_try() {
         "Ok value must satisfy r? > 0"
     );
 }
+
+#[test]
+fn runtime_trim_indent_reference_edge_cases() {
+    let src = r#"trim_ref :: package {
+  export tab :: () -> Utf8
+    ensures true
+  { "\ta\n\tb".trim_indent() }
+
+  export spaces_leading :: () -> Utf8
+    ensures true
+  { "  \n  a".trim_indent() }
+
+  export whitespace_remainder :: () -> Utf8
+    ensures true
+  { "   \n  a".trim_indent() }
+
+  export trailing_spaces :: () -> Utf8
+    ensures true
+  { "a\nb  ".trim_indent() }
+
+  export unicode_indent :: () -> Utf8
+    ensures true
+  { "\u{3000}a\n\u{3000}  b".trim_indent() }
+
+  export blank_edges :: () -> Utf8
+    ensures true
+  { "\n    a\n      b\n".trim_indent() }
+}"#;
+    assert_eq!(
+        canonical(&call(src, "tab", vec![]).unwrap()),
+        canonical(&Val::Str("a\nb".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "spaces_leading", vec![]).unwrap()),
+        canonical(&Val::Str("\na".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "whitespace_remainder", vec![]).unwrap()),
+        canonical(&Val::Str(" \na".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "trailing_spaces", vec![]).unwrap()),
+        canonical(&Val::Str("a\nb  ".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "unicode_indent", vec![]).unwrap()),
+        canonical(&Val::Str("a\n  b".to_string()))
+    );
+    assert_eq!(
+        canonical(&call(src, "blank_edges", vec![]).unwrap()),
+        canonical(&Val::Str("a\n  b".to_string()))
+    );
+}
+
+#[test]
+fn recursive_helper_in_method_lambda_argument_is_bounded() {
+    let src = r#"recursive_method :: package {
+  helper :: (n: I64) -> List<I64>
+    ensures true
+  { [n].filter((v) => helper(v).len() >= 0) }
+
+  export api probe :: (x: I64) -> Bool
+    requires true
+    ensures helper(x).len() >= 0
+    ensures [x].filter((v) => helper(v).len() >= 0).len() >= 0
+  { true }
+}"#;
+    let pkg = parse_program(src).expect("strict recursive-method package");
+    let ir = pkg.ir_program.as_ref().expect("compiler IR attached");
+    for target in ["ts", "py", "go", "c", "rs"] {
+        let spec = lt_verify::harness::build_harness_spec(target, &pkg, "inline.lt", ir, 10, 1);
+        assert!(
+            spec.skipped_ids
+                .iter()
+                .any(|id| id.contains("recursive_method.probe")),
+            "{target} must reject unbounded recursive helper method argument: supported={:?} skipped={:?}",
+            spec.supported_ids,
+            spec.skipped_ids
+        );
+    }
+}

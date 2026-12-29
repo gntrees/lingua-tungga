@@ -101,9 +101,27 @@ impl Syntax for CSyntax {
             "({{ volatile bool _ltvOk = false; jmp_buf _ltvJb; jmp_buf *_ltvPrev = ltvPropJmp; ltvPropJmp = &_ltvJb; if (setjmp(_ltvJb) == 0) {{ _ltvOk = ltvTruth({code}); }} ltvPropJmp = _ltvPrev; (bool)_ltvOk; }})"
         )
     }
+    fn lambda_expr(&self, id: usize, body: &str, captures: &[String]) -> String {
+        let init = if captures.is_empty() {
+            "ltvUnit()".to_string()
+        } else {
+            captures.join(", ")
+        };
+        format!(
+            "({{ LVal __ltv_fn_{id}(const LVal *args, int argc, const LVal *env) {{ (void)args; (void)argc; (void)env; return {body}; }} const LVal __ltv_cap_{id}[] = {{ {init} }}; ltvClosure(__ltv_fn_{id}, __ltv_cap_{id}, {n}); }})",
+            n = captures.len()
+        )
+    }
+    fn lambda_arg_ref(&self, index: usize) -> String {
+        format!("ltvArg(args, {index})")
+    }
+    fn lambda_env_ref(&self, index: usize) -> String {
+        format!("ltvEnv(env, {index})")
+    }
 }
 
 const LIB: &str = r#"
+#include <errno.h>
 typedef __int128 ltv_i128;
 typedef unsigned __int128 ltv_u128;
 
@@ -222,6 +240,9 @@ struct LVal {
     LValFields fields;
     char *tag;
     LValList payload;
+    LVal (*fn)(const LVal *args, int argc, const LVal *env);
+    LVal *env;
+    int envc;
 };
 
 #define LTV_K_INT 0
@@ -234,6 +255,7 @@ struct LVal {
 #define LTV_K_MAP 7
 #define LTV_K_DICT 8
 #define LTV_K_SET 9
+#define LTV_K_CLOSURE 10
 
 static char *ltvDupN(const char *s, size_t len) {
     char *out = (char *)malloc(len + 1);
@@ -289,6 +311,13 @@ static LVal ltvIntS(const char *s) { return ltvIntV(ltvIntParse(s)); }
 static LVal ltvBool(bool b) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_BOOL; v.b = b; return v;
 }
+static const char *ltvEnumShort(const char *name) {
+    const char *out = name;
+    for (const char *p = name; p && *p; p++) {
+        if (p[0] == ':' && p[1] == ':') { out = p + 2; p++; }
+    }
+    return out;
+}
 static LVal ltvStrLen(const char *s, size_t len) {
     LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_STR; v.s = ltvDupN(s, len); v.slen = len; return v;
 }
@@ -322,6 +351,22 @@ static LVal ltvSome(LVal x) { LVal v = ltvVariant("Option", "Some"); ltvListAdd(
 static LVal ltvNone(void) { return ltvVariant("Option", "None"); }
 static LVal ltvOk(LVal x) { LVal v = ltvVariant("Result", "Ok"); ltvListAdd(&v.payload, x); return v; }
 static LVal ltvErr(LVal x) { LVal v = ltvVariant("Result", "Err"); ltvListAdd(&v.payload, x); return v; }
+typedef LVal (*LtvClosureFn)(const LVal *args, int argc, const LVal *env);
+static LVal ltvClosure(LtvClosureFn fn, const LVal *env, int envc) {
+    LVal v; memset(&v, 0, sizeof(v)); v.k = LTV_K_CLOSURE; v.fn = fn; v.envc = envc;
+    if (envc > 0) {
+        v.env = (LVal *)malloc(sizeof(LVal) * (size_t)envc);
+        if (v.env == NULL) { fprintf(stderr, "out of memory\n"); exit(2); }
+        memcpy(v.env, env, sizeof(LVal) * (size_t)envc);
+    }
+    return v;
+}
+static LVal ltvArg(const LVal *args, int index) { return args[index]; }
+static LVal ltvEnv(const LVal *env, int index) { return env[index]; }
+static LVal ltvCall(LVal f, LVal args) {
+    if (f.k != LTV_K_CLOSURE) { fprintf(stderr, "expected closure\n"); exit(2); }
+    return f.fn(args.items.items, args.items.len, f.env);
+}
 static bool ltvEqRaw(const LVal *a, const LVal *b);
 static int64_t ltvCmp(LVal a, LVal b);
 static LVal ltvMapNew(void) {
@@ -605,6 +650,7 @@ static bool ltvEqRaw(const LVal *a, const LVal *b) {
                 if (!found) return false;
             }
             return true;
+        case LTV_K_CLOSURE: return a == b;
         case LTV_K_STRUCT:
             if (strcmp(a->name, b->name) != 0 || a->fields.len != b->fields.len) return false;
             for (int i = 0; i < a->fields.len; i++)
@@ -633,6 +679,7 @@ static int ltvRank(const LVal *v) {
         case LTV_K_DICT: return 6;
         case LTV_K_SET: return 7;
         case LTV_K_STRUCT: return 8;
+        case LTV_K_CLOSURE: return 10;
         default: return 9;
     }
 }
@@ -703,6 +750,7 @@ static int64_t ltvCmp(LVal a, LVal b) {
         case LTV_K_MAP: return ltvCmpPairs(&a, &b);
         case LTV_K_DICT: return ltvCmpDict(&a, &b);
         case LTV_K_SET: return ltvCmpSeq(&a.items, &b.items);
+        case LTV_K_CLOSURE: return 0;
         case LTV_K_STRUCT: {
             int64_t c = ltvStrCmp(a.name, b.name);
             if (c != 0) return c;
@@ -727,6 +775,64 @@ static int64_t ltvCmp(LVal a, LVal b) {
             return ltvCmpSeq(&a.payload, &b.payload);
         }
     }
+}
+typedef struct { char *data; size_t len; size_t cap; } LtvBuf;
+static void ltvBufInit(LtvBuf *b) { b->cap = 64; b->len = 0; b->data = (char *)malloc(b->cap); b->data[0] = '\0'; }
+static void ltvBufGrow(LtvBuf *b, size_t need) {
+    while (b->len + need + 1 > b->cap) {
+        b->cap *= 2;
+        b->data = (char *)realloc(b->data, b->cap);
+    }
+}
+static void ltvBufAppendN(LtvBuf *b, const char *s, size_t n) {
+    ltvBufGrow(b, n);
+    memcpy(b->data + b->len, s, n);
+    b->len += n;
+    b->data[b->len] = '\0';
+}
+static void ltvBufAppend(LtvBuf *b, const char *s) { ltvBufAppendN(b, s, strlen(s)); }
+static bool ltvRustIsWhitespace(uint32_t cp) {
+    return (cp >= 0x09 && cp <= 0x0D) || cp == 0x20 || cp == 0x85 || cp == 0xA0 ||
+           cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 ||
+           cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
+}
+static size_t ltvUtf8CharAt(const char *s, size_t len, size_t pos, uint32_t *out) {
+    unsigned char lead = (unsigned char)s[pos];
+    if (lead < 0x80) { *out = lead; return 1; }
+    size_t n;
+    uint32_t cp;
+    if ((lead >> 5) == 6) { n = 2; cp = (uint32_t)(lead & 0x1F); }
+    else if ((lead >> 4) == 14) { n = 3; cp = (uint32_t)(lead & 0x0F); }
+    else if ((lead >> 3) == 30) { n = 4; cp = (uint32_t)(lead & 0x07); }
+    else { *out = lead; return 1; }
+    if (pos + n > len) { *out = lead; return 1; }
+    for (size_t i = 1; i < n; i++) {
+        unsigned char c = (unsigned char)s[pos + i];
+        if ((c & 0xC0) != 0x80) { *out = lead; return 1; }
+        cp = (cp << 6) | (uint32_t)(c & 0x3F);
+    }
+    *out = cp;
+    return n;
+}
+static bool ltvLineBlank(const char *s, size_t start, size_t end) {
+    size_t pos = start;
+    while (pos < end) {
+        uint32_t cp;
+        pos += ltvUtf8CharAt(s, end, pos, &cp);
+        if (!ltvRustIsWhitespace(cp)) return false;
+    }
+    return true;
+}
+static size_t ltvLineIndentChars(const char *s, size_t start, size_t end) {
+    size_t lead = 0, pos = start;
+    while (pos < end) {
+        uint32_t cp;
+        size_t step = ltvUtf8CharAt(s, end, pos, &cp);
+        if (!ltvRustIsWhitespace(cp)) break;
+        pos += step;
+        lead++;
+    }
+    return lead;
 }
 static LVal ltvMethod(LVal base, const char *name, LVal argList) {
     if (argList.k != LTV_K_LIST) { fprintf(stderr, "expected method args\n"); exit(2); }
@@ -878,6 +984,352 @@ static LVal ltvMethod(LVal base, const char *name, LVal argList) {
         }
         return args[0];
     }
+    if (strcmp(name, "push") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) ltvListAdd(&out.items, base.items.items[i]);
+        ltvListAdd(&out.items, args[0]);
+        return out;
+    }
+    if (strcmp(name, "pop") == 0 && base.k == LTV_K_LIST && nargs == 0) {
+        if (base.items.len == 0) return ltvNone();
+        return ltvSome(base.items.items[base.items.len - 1]);
+    }
+    if (strcmp(name, "reverse") == 0 && base.k == LTV_K_LIST && nargs == 0) {
+        LVal out = ltvList();
+        for (int i = base.items.len - 1; i >= 0; i--) ltvListAdd(&out.items, base.items.items[i]);
+        return out;
+    }
+    if (strcmp(name, "concat") == 0 && base.k == LTV_K_LIST && nargs == 1 && args[0].k == LTV_K_LIST) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) ltvListAdd(&out.items, base.items.items[i]);
+        for (int i = 0; i < args[0].items.len; i++) ltvListAdd(&out.items, args[0].items.items[i]);
+        return out;
+    }
+    if (strcmp(name, "index_of") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        for (int i = 0; i < base.items.len; i++)
+            if (ltvEqRaw(&base.items.items[i], &args[0])) return ltvSome(ltvIntN((ltv_i128)i));
+        return ltvNone();
+    }
+    if (strcmp(name, "join") == 0 && base.k == LTV_K_LIST && nargs == 1 && args[0].k == LTV_K_STR) {
+        LtvBuf b; ltvBufInit(&b);
+        for (int i = 0; i < base.items.len; i++) {
+            const char *part = ltvStrVal(&base.items.items[i]);
+            if (i > 0) ltvBufAppendN(&b, args[0].s, args[0].slen);
+            ltvBufAppendN(&b, part, base.items.items[i].slen);
+        }
+        LVal out = ltvStrLen(b.data, b.len); free(b.data); return out;
+    }
+    if (strcmp(name, "map") == 0 && nargs == 1) {
+        if (base.k == LTV_K_LIST) {
+            LVal out = ltvList();
+            for (int i = 0; i < base.items.len; i++) {
+                LVal pair[1] = {base.items.items[i]};
+                LVal a = args[0]; ltvListAdd(&out.items, ltvCall(a, ltvListN(pair, 1)));
+            }
+            return out;
+        }
+        if (base.k == LTV_K_VARIANT && strcmp(base.name, "Option") == 0) {
+            if (strcmp(base.tag, "Some") == 0) {
+                LVal single[1] = {base.payload.items[0]};
+                LVal a = args[0]; return ltvSome(ltvCall(a, ltvListN(single, 1)));
+            }
+            return ltvNone();
+        }
+        if (base.k == LTV_K_VARIANT && strcmp(base.name, "Result") == 0) {
+            if (strcmp(base.tag, "Ok") == 0) {
+                LVal single[1] = {base.payload.items[0]};
+                LVal a = args[0]; return ltvOk(ltvCall(a, ltvListN(single, 1)));
+            }
+            return base;
+        }
+    }
+    if (strcmp(name, "filter") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) {
+            LVal single[1] = {base.items.items[i]};
+            LVal a = args[0]; LVal r = ltvCall(a, ltvListN(single, 1));
+            if (ltvTruth(r)) ltvListAdd(&out.items, base.items.items[i]);
+        }
+        return out;
+    }
+    if (strcmp(name, "fold") == 0 && base.k == LTV_K_LIST && nargs == 2) {
+        LVal acc = args[0];
+        for (int i = 0; i < base.items.len; i++) {
+            LVal pair[2] = {acc, base.items.items[i]};
+            LVal a = args[1];
+            acc = ltvCall(a, ltvListN(pair, 2));
+        }
+        return acc;
+    }
+    if ((strcmp(name, "any") == 0 || strcmp(name, "all") == 0) && base.k == LTV_K_LIST && nargs == 1) {
+        bool result = strcmp(name, "all") == 0;
+        for (int i = 0; i < base.items.len; i++) {
+            LVal single[1] = {base.items.items[i]};
+            LVal a = args[0]; bool ok = ltvTruth(ltvCall(a, ltvListN(single, 1)));
+            if (strcmp(name, "any") == 0 && ok) { result = true; break; }
+            if (strcmp(name, "all") == 0 && !ok) { result = false; break; }
+        }
+        return ltvBool(result);
+    }
+    if (strcmp(name, "sort") == 0 && base.k == LTV_K_LIST && nargs == 0) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) ltvListAdd(&out.items, base.items.items[i]);
+        for (int i = 1; i < out.items.len; i++) {
+            LVal key = out.items.items[i]; int j = i - 1;
+            while (j >= 0 && ltvCmp(out.items.items[j], key) > 0) {
+                out.items.items[j + 1] = out.items.items[j]; j--;
+            }
+            out.items.items[j + 1] = key;
+        }
+        return out;
+    }
+    if (strcmp(name, "sort_by") == 0 && base.k == LTV_K_LIST && nargs == 1) {
+        LVal out = ltvList();
+        LVal keys = ltvList();
+        for (int i = 0; i < base.items.len; i++) {
+            LVal single[1] = {base.items.items[i]};
+            LVal a = args[0];
+            ltvListAdd(&out.items, base.items.items[i]);
+            ltvListAdd(&keys.items, ltvCall(a, ltvListN(single, 1)));
+        }
+        for (int i = 1; i < out.items.len; i++) {
+            LVal key = out.items.items[i]; LVal kval = keys.items.items[i]; int j = i - 1;
+            while (j >= 0 && ltvCmp(keys.items.items[j], kval) > 0) {
+                out.items.items[j + 1] = out.items.items[j];
+                keys.items.items[j + 1] = keys.items.items[j]; j--;
+            }
+            out.items.items[j + 1] = key; keys.items.items[j + 1] = kval;
+        }
+        return out;
+    }
+    if (strcmp(name, "enumerate") == 0 && base.k == LTV_K_LIST && nargs == 0) {
+        LVal out = ltvList();
+        for (int i = 0; i < base.items.len; i++) {
+            LVal pair = ltvStruct("Pair");
+            ltvFieldsAdd(&pair.fields, "first", ltvIntN((ltv_i128)i));
+            ltvFieldsAdd(&pair.fields, "second", base.items.items[i]);
+            ltvListAdd(&out.items, pair);
+        }
+        return out;
+    }
+    if (strcmp(name, "zip") == 0 && base.k == LTV_K_LIST && nargs == 1 && args[0].k == LTV_K_LIST) {
+        LVal out = ltvList();
+        int n = base.items.len < args[0].items.len ? base.items.len : args[0].items.len;
+        for (int i = 0; i < n; i++) {
+            LVal pair = ltvStruct("Pair");
+            ltvFieldsAdd(&pair.fields, "first", base.items.items[i]);
+            ltvFieldsAdd(&pair.fields, "second", args[0].items.items[i]);
+            ltvListAdd(&out.items, pair);
+        }
+        return out;
+    }
+    if (strcmp(name, "and_then") == 0 && nargs == 1 && base.k == LTV_K_VARIANT) {
+        if (strcmp(base.name, "Option") == 0) {
+            if (strcmp(base.tag, "Some") == 0) {
+                LVal single[1] = {base.payload.items[0]};
+                LVal a = args[0]; return ltvCall(a, ltvListN(single, 1));
+            }
+            return ltvNone();
+        }
+        if (strcmp(base.name, "Result") == 0) {
+            if (strcmp(base.tag, "Ok") == 0) {
+                LVal single[1] = {base.payload.items[0]};
+                LVal a = args[0]; return ltvCall(a, ltvListN(single, 1));
+            }
+            return base;
+        }
+    }
+    if (strcmp(name, "map_err") == 0 && nargs == 1 && base.k == LTV_K_VARIANT && strcmp(base.name, "Result") == 0) {
+        if (strcmp(base.tag, "Err") == 0) {
+            LVal single[1] = {base.payload.items[0]};
+            LVal a = args[0]; return ltvErr(ltvCall(a, ltvListN(single, 1)));
+        }
+        return base;
+    }
+    if (base.k == LTV_K_STR) {
+        const char *text = base.s; size_t text_len = base.slen;
+        if (strcmp(name, "trim") == 0 && nargs == 0) {
+            size_t a = 0, b = text_len;
+            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r' || text[a] == '\f' || text[a] == '\v')) a++;
+            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r' || text[b-1] == '\f' || text[b-1] == '\v')) b--;
+            return ltvStrLen(text + a, b - a);
+        }
+        if (strcmp(name, "trim_indent") == 0 && nargs == 0) {
+            size_t start = 0;
+            size_t first_end = 0;
+            while (first_end < text_len && text[first_end] != '\n') first_end++;
+            if (first_end == 0) {
+                start = (0 < text_len) ? 1 : 0;
+            }
+            bool has_content = false;
+            size_t last_end = start;
+            size_t pos = start;
+            while (pos <= text_len) {
+                size_t end = pos;
+                while (end < text_len && text[end] != '\n') end++;
+                if (!ltvLineBlank(text, pos, end)) {
+                    has_content = true;
+                    last_end = end;
+                }
+                if (end == text_len) break;
+                pos = end + 1;
+            }
+            if (!has_content) return ltvStrLen("", 0);
+            int cut = -1;
+            pos = start;
+            while (pos <= last_end) {
+                size_t end = pos;
+                while (end < last_end && text[end] != '\n') end++;
+                if (!ltvLineBlank(text, pos, end)) {
+                    size_t n = ltvLineIndentChars(text, pos, end);
+                    if (cut < 0 || (int)n < cut) cut = (int)n;
+                }
+                if (end >= last_end) break;
+                pos = end + 1;
+            }
+            if (cut < 0) cut = 0;
+            LtvBuf b; ltvBufInit(&b);
+            bool first = true;
+            pos = start;
+            while (pos <= last_end) {
+                size_t end = pos;
+                while (end < last_end && text[end] != '\n') end++;
+                size_t skipped = pos;
+                int remaining = cut;
+                while (remaining > 0 && skipped < end) {
+                    uint32_t cp;
+                    skipped += ltvUtf8CharAt(text, end, skipped, &cp);
+                    remaining--;
+                }
+                if (!first) ltvBufAppend(&b, "\n");
+                first = false;
+                ltvBufAppendN(&b, text + skipped, end - skipped);
+                if (end >= last_end) break;
+                pos = end + 1;
+            }
+            LVal out = ltvStrLen(b.data, b.len); free(b.data); return out;
+        }
+        if (strcmp(name, "lower") == 0 && nargs == 0) {
+            char *copy = ltvDupN(text, text_len);
+            for (size_t i = 0; i < text_len; i++) if (copy[i] >= 'A' && copy[i] <= 'Z') copy[i] = (char)(copy[i] - 'A' + 'a');
+            LVal out = ltvStrLen(copy, text_len); free(copy); return out;
+        }
+        if (strcmp(name, "upper") == 0 && nargs == 0) {
+            char *copy = ltvDupN(text, text_len);
+            for (size_t i = 0; i < text_len; i++) if (copy[i] >= 'a' && copy[i] <= 'z') copy[i] = (char)(copy[i] - 'a' + 'A');
+            LVal out = ltvStrLen(copy, text_len); free(copy); return out;
+        }
+        if (strcmp(name, "chars") == 0 && nargs == 0) {
+            LVal out = ltvList(); size_t pos = 0;
+            while (pos < text_len) {
+                unsigned char lead = (unsigned char)text[pos];
+                size_t n = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : 4;
+                if (pos + n > text_len) n = text_len - pos;
+                ltvListAdd(&out.items, ltvStrLen(text + pos, n));
+                pos += n;
+            }
+            return out;
+        }
+        if (strcmp(name, "split") == 0 && nargs == 1 && args[0].k == LTV_K_STR) {
+            LVal out = ltvList();
+            if (args[0].slen == 0) {
+                size_t pos = 0;
+                while (pos < text_len) {
+                    unsigned char lead = (unsigned char)text[pos];
+                    size_t n = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : 4;
+                    if (pos + n > text_len) n = text_len - pos;
+                    ltvListAdd(&out.items, ltvStrLen(text + pos, n));
+                    pos += n;
+                }
+                return out;
+            }
+            size_t start = 0, i = 0;
+            while (i + args[0].slen <= text_len) {
+                if (memcmp(text + i, args[0].s, args[0].slen) == 0) {
+                    ltvListAdd(&out.items, ltvStrLen(text + start, i - start));
+                    i += args[0].slen; start = i;
+                } else i++;
+            }
+            ltvListAdd(&out.items, ltvStrLen(text + start, text_len - start));
+            return out;
+        }
+        if ((strcmp(name, "starts_with") == 0 || strcmp(name, "ends_with") == 0) && nargs == 1 && args[0].k == LTV_K_STR) {
+            if (args[0].slen > text_len) return ltvBool(false);
+            if (strcmp(name, "starts_with") == 0) return ltvBool(memcmp(text, args[0].s, args[0].slen) == 0);
+            return ltvBool(memcmp(text + text_len - args[0].slen, args[0].s, args[0].slen) == 0);
+        }
+        if (strcmp(name, "replace") == 0 && nargs == 2 && args[0].k == LTV_K_STR && args[1].k == LTV_K_STR) {
+            if (args[0].slen == 0) return ltvStrLen(text, text_len);
+            LtvBuf b; ltvBufInit(&b);
+            size_t start = 0, i = 0;
+            while (i + args[0].slen <= text_len) {
+                if (memcmp(text + i, args[0].s, args[0].slen) == 0) {
+                    ltvBufAppendN(&b, text + start, i - start);
+                    ltvBufAppendN(&b, args[1].s, args[1].slen);
+                    i += args[0].slen; start = i;
+                } else i++;
+            }
+            ltvBufAppendN(&b, text + start, text_len - start);
+            LVal out = ltvStrLen(b.data, b.len); free(b.data); return out;
+        }
+        if (strcmp(name, "slice") == 0 && nargs == 2) {
+            LtvInt raw_start = ltvNum(args[0]); LtvInt raw_end = ltvNum(args[1]);
+            size_t count = 0;
+            for (size_t pos = 0; pos < text_len; ) {
+                unsigned char lead = (unsigned char)text[pos];
+                size_t n = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : 4;
+                if (pos + n > text_len) n = text_len - pos;
+                pos += n; count++;
+            }
+            ltv_i128 s = raw_start.neg ? -(ltv_i128)raw_start.mag : (ltv_i128)raw_start.mag;
+            ltv_i128 e = raw_end.neg ? -(ltv_i128)raw_end.mag : (ltv_i128)raw_end.mag;
+            if (s < 0) s += (ltv_i128)count;
+            if (e < 0) e += (ltv_i128)count;
+            if (s < 0) s = 0; if (s > (ltv_i128)count) s = (ltv_i128)count;
+            if (e < 0) e = 0; if (e > (ltv_i128)count) e = (ltv_i128)count;
+            if (s > e) s = e;
+            size_t byte_start = text_len, byte_end = text_len, ci = 0, pos = 0;
+            while (pos <= text_len) {
+                if ((ltv_i128)ci == s) byte_start = pos;
+                if ((ltv_i128)ci == e) { byte_end = pos; break; }
+                if (pos == text_len) break;
+                unsigned char lead = (unsigned char)text[pos];
+                size_t n = lead < 0x80 ? 1 : (lead >> 5) == 6 ? 2 : (lead >> 4) == 14 ? 3 : 4;
+                if (pos + n > text_len) n = text_len - pos;
+                pos += n; ci++;
+            }
+            if (byte_start > byte_end) byte_start = byte_end;
+            return ltvStrLen(text + byte_start, byte_end - byte_start);
+        }
+        if (strcmp(name, "parse_int") == 0 && nargs == 0) {
+            size_t a = 0, b = text_len;
+            while (a < b && (text[a] == ' ' || text[a] == '\t' || text[a] == '\n' || text[a] == '\r')) a++;
+            while (b > a && (text[b-1] == ' ' || text[b-1] == '\t' || text[b-1] == '\n' || text[b-1] == '\r')) b--;
+            size_t len = b - a;
+            size_t i = 0;
+            if (len > 0 && (text[a] == '+' || text[a] == '-')) i = 1;
+            bool ok = i < len;
+            for (; ok && i < len; i++) {
+                unsigned char c = (unsigned char)text[a + i];
+                if (c < '0' || c > '9') ok = false;
+            }
+            if (!ok) return ltvNone();
+            char *trimmed = ltvDupN(text + a, len);
+            LVal out = ltvNone();
+            errno = 0; char *end = NULL;
+            long long n = strtoll(trimmed, &end, 10);
+            if (errno == 0 && end != NULL && (size_t)(end - trimmed) == len && *end == '\0') {
+                out = ltvSome(ltvIntN((ltv_i128)n));
+            }
+            free(trimmed); return out;
+        }
+        if ((strcmp(name, "to_ascii") == 0 || strcmp(name, "to_utf8") == 0 || strcmp(name, "to_utf16") == 0 || strcmp(name, "to_utf32") == 0) && nargs == 0) {
+            if (strcmp(name, "to_ascii") == 0) {
+                for (size_t i = 0; i < text_len; i++) if ((unsigned char)text[i] > 0x7F) return ltvNone();
+            }
+            return ltvSome(ltvStrLen(text, text_len));
+        }
+    }
     fprintf(stderr, "unsupported method %s\n", name); exit(2);
 }
 static bool ltvPatNullary(LVal v, const char *name) {
@@ -948,7 +1400,7 @@ typedef struct LtvDesc LtvDesc;
 typedef struct { const char *name; const LtvDesc *desc; } LtvFieldDesc;
 typedef struct { const char *name; const LtvDesc *const *payload; int payload_count; } LtvVariantDesc;
 struct LtvDesc {
-    int kind; /* 0 num, 1 bool, 2 str, 3 unit, 4 option, 5 result, 6 list, 7 struct, 8 enum */
+    int kind; /* 0 num, 1 bool, 2 str, 3 unit, 4 option, 5 result, 6 list, 7 struct, 8 enum, 9 map, 10 dict, 11 set, 12 stop */
     ltv_i128 edges[16];
     int edge_count;
     bool special;
@@ -974,6 +1426,7 @@ static int ltvPickIndex(LtvRng *r, int n) {
 }
 static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
     switch (d->kind) {
+        case 12: fprintf(stderr, "recursive descriptor cutoff sampled directly\n"); exit(2);
         case 0: {
             if (ltvNext(r) < 0.55) {
                 LVal edges[16];
@@ -997,12 +1450,19 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
         }
         case 3: return ltvUnit();
         case 4:
+            if (d->item->kind == 12) return ltvNone();
             if (ltvNext(r) < 0.25) return ltvNone();
             return ltvSome(ltvGen(r, d->item));
         case 5:
+            if (d->ok->kind == 12) {
+                if (d->err->kind == 12) { fprintf(stderr, "recursive descriptor cutoff sampled directly\n"); exit(2); }
+                return ltvErr(ltvGen(r, d->err));
+            }
+            if (d->err->kind == 12) return ltvOk(ltvGen(r, d->ok));
             if (ltvNext(r) < 0.6) return ltvOk(ltvGen(r, d->ok));
             return ltvErr(ltvGen(r, d->err));
         case 6: {
+            if (d->item->kind == 12) return ltvList();
             int n = 0;
             if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
             LVal out = ltvList();
@@ -1010,6 +1470,7 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
             return out;
         }
         case 9: {
+            if (d->key->kind == 12 || d->value->kind == 12) return ltvMapNew();
             int n = 0;
             if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
             LVal out = ltvMapNew();
@@ -1021,6 +1482,7 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
             return out;
         }
         case 10: {
+            if (d->value->kind == 12) return ltvDictNew();
             int n = 0;
             if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
             LVal out = ltvDictNew();
@@ -1033,6 +1495,7 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
             return out;
         }
         case 11: {
+            if (d->item->kind == 12) return ltvSetNew();
             int n = 0;
             if (ltvNext(r) >= 0.25) n = (int)(ltvNext(r) * 3.0) + 1;
             LVal out = ltvSetNew();
@@ -1049,7 +1512,7 @@ static LVal ltvGen(LtvRng *r, const LtvDesc *d) {
             return out;
         }
         case 8: {
-            if (strcmp(d->name, "NumError") == 0 && d->variant_count == 4) {
+            if (strcmp(ltvEnumShort(d->name), "NumError") == 0 && d->variant_count == 4) {
                 const char *tag = ltvNext(r) < 0.5 ? "Overflow" : "DivisionByZero";
                 return ltvVariant(d->name, tag);
             }
@@ -1100,6 +1563,7 @@ static void ltvShrinkNum(LVal v, const LtvDesc *d, LValList *out) {
 static LValList ltvShrinkValue(LVal v, const LtvDesc *d) {
     LValList out; memset(&out, 0, sizeof(out));
     switch (d->kind) {
+        case 12: break;
         case 0: ltvShrinkNum(v, d, &out); break;
         case 1:
             if (v.k == LTV_K_BOOL && v.b) ltvListAdd(&out, ltvBool(false));
@@ -1254,21 +1718,6 @@ static LValList ltvShrinkValue(LVal v, const LtvDesc *d) {
     return out;
 }
 
-typedef struct { char *data; size_t len; size_t cap; } LtvBuf;
-static void ltvBufInit(LtvBuf *b) { b->cap = 64; b->len = 0; b->data = (char *)malloc(b->cap); b->data[0] = '\0'; }
-static void ltvBufGrow(LtvBuf *b, size_t need) {
-    while (b->len + need + 1 > b->cap) {
-        b->cap *= 2;
-        b->data = (char *)realloc(b->data, b->cap);
-    }
-}
-static void ltvBufAppendN(LtvBuf *b, const char *s, size_t n) {
-    ltvBufGrow(b, n);
-    memcpy(b->data + b->len, s, n);
-    b->len += n;
-    b->data[b->len] = '\0';
-}
-static void ltvBufAppend(LtvBuf *b, const char *s) { ltvBufAppendN(b, s, strlen(s)); }
 static void ltvBufQuoteN(LtvBuf *b, const char *s, size_t len) {
     ltvBufAppend(b, "\"");
     for (size_t i = 0; i < len; i++) {
@@ -1294,6 +1743,7 @@ static void ltvBufQuote(LtvBuf *b, const char *s) {
 }
 static void ltvJsonAppend(LtvBuf *b, const LVal *v, const LtvDesc *d) {
     switch (d->kind) {
+        case 12: fprintf(stderr, "recursive descriptor cutoff in JSON\n"); exit(2);
         case 0: {
             char num[64];
             ltvIntFormat(v->n, num, sizeof(num));
@@ -1384,7 +1834,7 @@ static void ltvJsonAppend(LtvBuf *b, const LVal *v, const LtvDesc *d) {
         default:
             if (v->payload.len == 0) {
                 char namebuf[256];
-                snprintf(namebuf, sizeof(namebuf), "%s.%s", d->name, v->tag);
+                snprintf(namebuf, sizeof(namebuf), "%s.%s", ltvEnumShort(d->name), v->tag);
                 ltvBufQuote(b, namebuf);
             } else {
                 ltvBufAppend(b, "{");
@@ -1520,7 +1970,11 @@ fn c_desc_lit(n: &DescNode) -> String {
                 fields.len()
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variant_lits: Vec<String> = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -1543,24 +1997,18 @@ fn c_desc_lit(n: &DescNode) -> String {
             };
             format!(
                 "(LtvDesc){{ .kind = 8, .name = {}, .variants = {}, .variant_count = {} }}",
-                double_quote(name),
+                double_quote(qualified_name),
                 arr,
                 variants.len()
             )
         }
+
+        Desc::Stop => "(LtvDesc){ .kind = 12 }".to_string(),
     }
 }
 
 fn c_desc_ptr(n: &DescNode) -> String {
     format!("&{}", c_desc_lit(n))
-}
-
-fn package_last(module_name: &str) -> &str {
-    module_name.rsplit('/').next().unwrap_or(module_name)
-}
-
-fn c_struct_name(name: &str, module_name: &str, is_api: bool) -> String {
-    lt_emit_c::named_base(package_last(module_name), name, is_api)
 }
 
 fn collect_nodes(node: &DescNode, nodes: &mut Vec<DescNode>) -> usize {
@@ -1677,14 +2125,8 @@ fn c_to_body(nodes: &[DescNode], id: usize, idx: usize, prefix: &str) -> String 
                 "if ({v}->k != LTV_K_VARIANT) {{ fprintf(stderr, \"expected result\\n\"); exit(2); }}\n    {ty} out = {{0}};\n    if (strcmp({v}->tag, \"Ok\") == 0) {{\n        out.tag = 0;\n        out.ok = {prefix}{oid}(&{v}->payload.items[0]);\n    }} else {{\n        out.tag = 1;\n        out.err = {prefix}{eid}(&{v}->payload.items[0]);\n    }}\n    return out;"
             )
         }
-        Desc::Struct {
-            name,
-            module_name,
-            is_api,
-            fields,
-            ..
-        } => {
-            let ty = c_struct_name(name, module_name, *is_api);
+        Desc::Struct { fields, .. } => {
+            let ty = node.target_ty.clone();
             let mut stmts = String::new();
             for (i, (fname, fdesc)) in fields.iter().enumerate() {
                 let cid = child_id(nodes, fdesc);
@@ -1735,6 +2177,7 @@ fn c_to_body(nodes: &[DescNode], id: usize, idx: usize, prefix: &str) -> String 
                 "if ({v}->k != LTV_K_VARIANT) {{ fprintf(stderr, \"expected variant\\n\"); exit(2); }}\n{arms}    fprintf(stderr, \"unknown variant %s\\n\", {v}->tag); exit(2);"
             )
         }
+        Desc::Stop => "fprintf(stderr, \"recursive descriptor cutoff\\n\"); exit(2);".to_string(),
     }
 }
 
@@ -1819,14 +2262,18 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             body.push_str("    return out;");
             body
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut body = String::from("switch (x.tag) {\n");
             for (idx, (vname, payload)) in variants.iter().enumerate() {
                 if payload.is_empty() {
                     body.push_str(&format!(
                         "        case {}: return ltvVariant({}, {});\n",
                         idx,
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1834,7 +2281,7 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
                     body.push_str(&format!(
                         "        case {}: {{\n            LVal out = ltvVariant({}, {});\n",
                         idx,
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                     for (i, p) in payload.iter().enumerate() {
@@ -1854,6 +2301,7 @@ fn c_from_body(nodes: &[DescNode], id: usize, prefix: &str) -> String {
             body.push_str("    }\n    fprintf(stderr, \"unknown variant tag\\n\"); exit(2);");
             body
         }
+        Desc::Stop => "fprintf(stderr, \"recursive descriptor cutoff\\n\"); exit(2);".to_string(),
     }
 }
 

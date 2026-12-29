@@ -63,6 +63,21 @@ impl Syntax for RsSyntax {
     fn clause_eval(&self, code: &str) -> String {
         format!("ltvClause(|| {{ {code} }})")
     }
+    fn lambda_expr(&self, id: usize, body: &str, captures: &[String]) -> String {
+        format!(
+            "{{ fn __ltv_lam_{id}(args: &[LVal], env: &[LVal]) -> LVal {{ {body} }} ltvClosure(__ltv_lam_{id}, vec![{}]) }}",
+            captures.join(", ")
+        )
+    }
+    fn lambda_arg_ref(&self, index: usize) -> String {
+        format!("ltvArg(args, {index})")
+    }
+    fn lambda_env_ref(&self, index: usize) -> String {
+        format!("ltvEnv(env, {index})")
+    }
+    fn capture_ref(&self, value: &str) -> String {
+        format!("{}.clone()", value)
+    }
 }
 
 const LIB: &str = r#"
@@ -175,6 +190,7 @@ enum LVal {
     Set(Vec<LVal>),
     Struct { name: String, fields: Vec<(String, LVal)> },
     Variant { name: String, tag: String, payload: Vec<LVal> },
+    Closure { fnp: fn(&[LVal], &[LVal]) -> LVal, env: Vec<LVal> },
 }
 
 fn ltvIntN(n: i128) -> LVal { LVal::Int(LtvInt::from_i128(n)) }
@@ -193,6 +209,18 @@ fn ltvStruct(name: &str, fields: Vec<(&str, LVal)>) -> LVal {
 fn ltvVariant(name: &str, tag: &str, payload: Vec<LVal>) -> LVal {
     LVal::Variant { name: name.to_string(), tag: tag.to_string(), payload }
 }
+fn ltvClosure(fnp: fn(&[LVal], &[LVal]) -> LVal, env: Vec<LVal>) -> LVal {
+    LVal::Closure { fnp, env }
+}
+fn ltvCall(closure: &LVal, args: &[LVal]) -> LVal {
+    match closure {
+        LVal::Closure { fnp, env } => fnp(args, env),
+        _ => panic!("expected closure"),
+    }
+}
+fn ltvArg(args: &[LVal], index: usize) -> LVal { args[index].clone() }
+fn ltvEnv(env: &[LVal], index: usize) -> LVal { env[index].clone() }
+fn ltvEnumShort(name: &str) -> &str { name.rsplit("::").next().unwrap_or(name) }
 fn ltvSome(v: LVal) -> LVal { ltvVariant("Option", "Some", vec![v]) }
 fn ltvNone() -> LVal { ltvVariant("Option", "None", Vec::new()) }
 fn ltvOk(v: LVal) -> LVal { ltvVariant("Result", "Ok", vec![v]) }
@@ -460,6 +488,7 @@ fn ltvRank(v: &LVal) -> i32 {
         LVal::Set(_) => 7,
         LVal::Struct { .. } => 8,
         LVal::Variant { .. } => 9,
+        LVal::Closure { .. } => 10,
     }
 }
 fn ltvCmpSeq(xs: &[LVal], ys: &[LVal]) -> i128 {
@@ -605,7 +634,206 @@ fn ltvMethod(base: LVal, name: &str, arg_list: LVal) -> LVal {
             }
             _ => panic!("unwrap_or expects Option or Result"),
         },
-        _ => panic!("unsupported method {}", name),
+        "push" => match base {
+            LVal::List(mut items) if args.len() == 1 => { items.push(args[0].clone()); ltvList(items) }
+            _ => panic!("push expects List"),
+        },
+        "pop" => match base {
+            LVal::List(mut items) if args.is_empty() => items.pop().map(ltvSome).unwrap_or_else(ltvNone),
+            _ => panic!("pop expects List"),
+        },
+        "reverse" => match base {
+            LVal::List(mut items) if args.is_empty() => { items.reverse(); ltvList(items) }
+            _ => panic!("reverse expects List"),
+        },
+        "concat" => match base {
+            LVal::List(mut items) if args.len() == 1 => {
+                match &args[0] {
+                    LVal::List(right) => { items.extend(right.iter().cloned()); ltvList(items) }
+                    _ => panic!("concat expects List"),
+                }
+            }
+            _ => panic!("concat expects List"),
+        },
+        "index_of" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                items.iter().position(|item| ltvEqRaw(item, &args[0]))
+                    .map(|i| ltvSome(ltvIntN(i as i128))).unwrap_or_else(ltvNone)
+            }
+            _ => panic!("index_of expects List"),
+        },
+        "join" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                let sep = match &args[0] { LVal::Str(s) => s.clone(), _ => panic!("join expects Utf8") };
+                let parts: Vec<String> = items.into_iter().map(|item| ltvStrVal(item)).collect();
+                ltvStr(parts.join(&sep))
+            }
+            _ => panic!("join expects List"),
+        },
+        "map" => if args.len() == 1 {
+            match base {
+                LVal::List(items) => ltvList(items.into_iter().map(|item| ltvCall(&args[0], &[item])).collect()),
+                LVal::Variant { name, tag, payload } if name == "Option" => {
+                    if tag == "Some" { ltvSome(ltvCall(&args[0], &[payload[0].clone()])) } else { ltvNone() }
+                }
+                LVal::Variant { name, tag, payload } if name == "Result" => {
+                    if tag == "Ok" { ltvOk(ltvCall(&args[0], &[payload[0].clone()])) }
+                    else { LVal::Variant { name, tag, payload } }
+                }
+                _ => panic!("map expects List, Option, or Result"),
+            }
+        } else { panic!("map expects 1 argument") },
+        "filter" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                let mut out = Vec::new();
+                for item in items {
+                    if ltvTruth(ltvCall(&args[0], &[item.clone()])) { out.push(item); }
+                }
+                ltvList(out)
+            }
+            _ => panic!("filter expects List"),
+        },
+        "fold" => match base {
+            LVal::List(items) if args.len() == 2 => {
+                let mut acc = args[0].clone();
+                for item in items { acc = ltvCall(&args[1], &[acc, item]); }
+                acc
+            }
+            _ => panic!("fold expects List"),
+        },
+        "any" | "all" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                let mut result = name == "all";
+                for item in items {
+                    let ok = ltvTruth(ltvCall(&args[0], &[item]));
+                    if name == "any" && ok { result = true; break; }
+                    if name == "all" && !ok { result = false; break; }
+                }
+                ltvBool(result)
+            }
+            _ => panic!("any/all expects List"),
+        },
+        "sort" => match base {
+            LVal::List(mut items) if args.is_empty() => {
+                items.sort_by(|a, b| ltvCmp(a.clone(), b.clone()).cmp(&0));
+                ltvList(items)
+            }
+            _ => panic!("sort expects List"),
+        },
+        "sort_by" => match base {
+            LVal::List(items) if args.len() == 1 => {
+                let mut keyed: Vec<(LVal, LVal)> = items.into_iter()
+                    .map(|item| (ltvCall(&args[0], &[item.clone()]), item)).collect();
+                keyed.sort_by(|a, b| ltvCmp(a.0.clone(), b.0.clone()).cmp(&0));
+                ltvList(keyed.into_iter().map(|(_, item)| item).collect())
+            }
+            _ => panic!("sort_by expects List"),
+        },
+        "enumerate" => match base {
+            LVal::List(items) if args.is_empty() => ltvList(items.into_iter().enumerate()
+                .map(|(i, item)| ltvStruct("Pair", vec![("first", ltvIntN(i as i128)), ("second", item)]))
+                .collect()),
+            _ => panic!("enumerate expects List"),
+        },
+        "zip" => match base {
+            LVal::List(left) if args.len() == 1 => match &args[0] {
+                LVal::List(right) => ltvList(left.into_iter().zip(right.iter().cloned())
+                    .map(|(a, b)| ltvStruct("Pair", vec![("first", a), ("second", b)])).collect()),
+                _ => panic!("zip expects List"),
+            },
+            _ => panic!("zip expects List"),
+        },
+        "and_then" => if args.len() == 1 {
+            match base {
+                LVal::Variant { name, tag, payload } if name == "Option" => {
+                    if tag == "Some" { ltvCall(&args[0], &[payload[0].clone()]) } else { ltvNone() }
+                }
+                LVal::Variant { name, tag, payload } if name == "Result" => {
+                    if tag == "Ok" { ltvCall(&args[0], &[payload[0].clone()]) }
+                    else { LVal::Variant { name, tag, payload } }
+                }
+                _ => panic!("and_then expects Option or Result"),
+            }
+        } else { panic!("and_then expects 1 argument") },
+        "map_err" => match base {
+            LVal::Variant { name, tag, payload } if name == "Result" && args.len() == 1 => {
+                if tag == "Err" { ltvErr(ltvCall(&args[0], &[payload[0].clone()])) }
+                else { LVal::Variant { name, tag, payload } }
+            }
+            _ => panic!("map_err expects Result"),
+        },
+        _ => {
+            if let LVal::Str(text) = &base {
+                match name {
+                    "trim" => return ltvStr(text.trim().to_string()),
+                    "trim_indent" => {
+                        let mut lines: Vec<&str> = text.split('\n').collect();
+                        if lines.first().is_some_and(|line| line.is_empty()) {
+                            lines.remove(0);
+                        }
+                        while lines.last().is_some_and(|line| line.trim().is_empty()) {
+                            lines.pop();
+                        }
+                        let cut = lines.iter().filter(|line| !line.trim().is_empty())
+                            .map(|line| line.chars().count().saturating_sub(line.trim_start().chars().count()))
+                            .min().unwrap_or(0);
+                        let out: Vec<String> = lines.into_iter()
+                            .map(|line| line.chars().skip(cut).collect())
+                            .collect();
+                        return ltvStr(out.join("\n"));
+                    }
+                    "lower" => return ltvStr(text.to_lowercase()),
+                    "upper" => return ltvStr(text.to_uppercase()),
+                    "chars" => return ltvList(text.chars().map(|c| ltvStr(c.to_string())).collect()),
+                    "split" if args.len() == 1 => {
+                        let sep = match &args[0] { LVal::Str(s) => s.clone(), _ => panic!("split expects Utf8") };
+                        let parts: Vec<LVal> = if sep.is_empty() {
+                            text.chars().map(|c| ltvStr(c.to_string())).collect()
+                        } else {
+                            text.split(&sep).map(ltvStr).collect()
+                        };
+                        return ltvList(parts);
+                    }
+                    "starts_with" | "ends_with" if args.len() == 1 => {
+                        let needle = match &args[0] { LVal::Str(s) => s.clone(), _ => panic!("expects Utf8") };
+                        return ltvBool(if name == "starts_with" { text.starts_with(&needle) } else { text.ends_with(&needle) });
+                    }
+                    "replace" if args.len() == 2 => {
+                        let (from, to) = match (&args[0], &args[1]) {
+                            (LVal::Str(a), LVal::Str(b)) => (a.clone(), b.clone()),
+                            _ => panic!("replace expects Utf8"),
+                        };
+                        return ltvStr(if from.is_empty() { text.clone() } else { text.replace(&from, &to) });
+                    }
+                    "slice" if args.len() == 2 => {
+                        let chars: Vec<char> = text.chars().collect();
+                        let mut start = ltvNum(args[0].clone()).as_i128();
+                        let mut end = ltvNum(args[1].clone()).as_i128();
+                        let len = chars.len() as i128;
+                        if start < 0 { start += len; }
+                        if end < 0 { end += len; }
+                        start = start.clamp(0, len);
+                        end = end.clamp(0, len);
+                        if start > end { start = end; }
+                        return ltvStr(chars[start as usize..end as usize].iter().collect::<String>());
+                    }
+                    "parse_int" if args.is_empty() => {
+                        return match text.trim().parse::<i64>() {
+                            Ok(n) => ltvSome(ltvIntN(n as i128)),
+                            Err(_) => ltvNone(),
+                        };
+                    }
+                    "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" if args.is_empty() => {
+                        if name == "to_ascii" && text.chars().any(|c| (c as u32) > 0x7f) {
+                            return ltvNone();
+                        }
+                        return ltvSome(ltvStr(text.clone()));
+                    }
+                    _ => {}
+                }
+            }
+            panic!("unsupported method {}", name)
+        }
     }
 }
 fn ltvLt(a: LVal, b: LVal) -> LVal { ltvBool(ltvCmp(a, b) < 0) }
@@ -646,6 +874,7 @@ enum LtvDesc {
     Set(Box<LtvDesc>),
     Struct { name: String, fields: Vec<(String, LtvDesc)> },
     Enum { name: String, variants: Vec<(String, Vec<LtvDesc>)> },
+    Stop,
 }
 
 fn ltvPick<T: Clone>(rng: &mut LtvRng, xs: &[T]) -> T {
@@ -655,6 +884,7 @@ fn ltvPick<T: Clone>(rng: &mut LtvRng, xs: &[T]) -> T {
 }
 fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
     match d {
+        LtvDesc::Stop => panic!("recursive descriptor cutoff sampled directly"),
         LtvDesc::Num { edges, special, unsigned, min, max } => {
             if rng.next() < 0.55 {
                 let edge = ltvPick(rng, edges);
@@ -676,6 +906,9 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
         }
         LtvDesc::Unit => ltvUnit(),
         LtvDesc::Option(inner) => {
+            if matches!(**inner, LtvDesc::Stop) {
+                return ltvNone();
+            }
             if rng.next() < 0.25 {
                 ltvNone()
             } else {
@@ -683,6 +916,15 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             }
         }
         LtvDesc::Result(ok, err) => {
+            if matches!(**ok, LtvDesc::Stop) {
+                if matches!(**err, LtvDesc::Stop) {
+                    panic!("recursive descriptor cutoff sampled directly");
+                }
+                return ltvErr(ltvGen(rng, err));
+            }
+            if matches!(**err, LtvDesc::Stop) {
+                return ltvOk(ltvGen(rng, ok));
+            }
             if rng.next() < 0.6 {
                 ltvOk(ltvGen(rng, ok))
             } else {
@@ -690,12 +932,18 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             }
         }
         LtvDesc::List(inner) => {
+            if matches!(**inner, LtvDesc::Stop) {
+                return ltvList(Vec::new());
+            }
             let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
             let mut items = Vec::with_capacity(n);
             for _ in 0..n { items.push(ltvGen(rng, inner)); }
             ltvList(items)
         }
         LtvDesc::Map(key, value) => {
+            if matches!(**key, LtvDesc::Stop) || matches!(**value, LtvDesc::Stop) {
+                return ltvMapOf(Vec::new());
+            }
             let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
             let mut entries = Vec::new();
             for _ in 0..n {
@@ -706,6 +954,9 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             ltvMapOf(entries)
         }
         LtvDesc::Dict(value) => {
+            if matches!(**value, LtvDesc::Stop) {
+                return ltvDictOf(Vec::new());
+            }
             let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
             let mut entries = Vec::new();
             for i in 0..n {
@@ -715,6 +966,9 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             ltvDictOf(entries)
         }
         LtvDesc::Set(inner) => {
+            if matches!(**inner, LtvDesc::Stop) {
+                return ltvSetOf(Vec::new());
+            }
             let n = if rng.next() < 0.25 { 0 } else { (rng.next() * 3.0).floor() as usize + 1 };
             let mut items = Vec::with_capacity(n);
             for _ in 0..n { items.push(ltvGen(rng, inner)); }
@@ -728,7 +982,7 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
             LVal::Struct { name: name.clone(), fields: out }
         }
         LtvDesc::Enum { name, variants } => {
-            if name == "NumError" && variants.len() == 4 {
+            if ltvEnumShort(name) == "NumError" && variants.len() == 4 {
                 let tag = if rng.next() < 0.5 { "Overflow" } else { "DivisionByZero" };
                 return ltvVariant(name, tag, Vec::new());
             }
@@ -742,6 +996,7 @@ fn ltvGen(rng: &mut LtvRng, d: &LtvDesc) -> LVal {
 fn ltvShrinkDesc(v: &LVal, d: &LtvDesc) -> Vec<LVal> {
     let mut out: Vec<LVal> = Vec::new();
     match d {
+        LtvDesc::Stop => {}
         LtvDesc::Num { special, unsigned, min, max, .. } => {
             let n = ltvNum(v.clone());
             let mut add = |x: LtvInt| {
@@ -933,6 +1188,7 @@ fn ltvJsonQuote(s: &str) -> String {
 }
 fn ltvJsonVal(v: &LVal, d: &LtvDesc) -> String {
     match d {
+        LtvDesc::Stop => panic!("recursive descriptor cutoff in JSON"),
         LtvDesc::Num { .. } => ltvJsonQuote(&ltvNum(v.clone()).to_dec()),
         LtvDesc::Bool => if ltvTruth(v.clone()) { "true".to_string() } else { "false".to_string() },
         LtvDesc::Str => ltvJsonQuote(&ltvStrVal(v.clone())),
@@ -989,7 +1245,7 @@ fn ltvJsonVal(v: &LVal, d: &LtvDesc) -> String {
         LtvDesc::Enum { name, variants } => {
             if let LVal::Variant { tag, payload, .. } = v {
                 if payload.is_empty() {
-                    ltvJsonQuote(&format!("{}.{}", name, tag))
+                    ltvJsonQuote(&format!("{}.{}", ltvEnumShort(name), tag))
                 } else {
                     let pdescs = variants.iter().find(|(t, _)| t == tag).map(|(_, p)| p).expect("variant");
                     let mut parts = Vec::new();
@@ -1097,7 +1353,11 @@ fn rs_desc_lit(n: &DescNode) -> String {
                 fields
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -1112,10 +1372,12 @@ fn rs_desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!(
                 "LtvDesc::Enum {{ name: {}.to_string(), variants: vec![{}] }}",
-                double_quote(name),
+                double_quote(qualified_name),
                 variants
             )
         }
+
+        Desc::Stop => "LtvDesc::Stop".to_string(),
     }
 }
 
@@ -1134,6 +1396,40 @@ fn rs_type_path(root: &str, module_name: &str, ty_name: &str) -> String {
         package_ident(module_name),
         rust_ident(ty_name)
     )
+}
+
+fn rs_target_ty(node: &DescNode, root: &str) -> String {
+    node.target_ty.replace("crate::", &format!("{root}::"))
+}
+
+fn rs_expr_path(node: &DescNode, root: &str) -> String {
+    let base = match &node.desc {
+        Desc::Struct {
+            name, module_name, ..
+        } => rs_type_path(root, module_name, name),
+        Desc::Enum {
+            name, module_name, ..
+        } => {
+            if name == "NumError" || name == "Rounding" {
+                format!("{}::lt::{}", root, name)
+            } else {
+                rs_type_path(root, module_name, name)
+            }
+        }
+        _ => rs_target_ty(node, root),
+    };
+    let args: Vec<String> = match &node.desc {
+        Desc::Struct { type_args, .. } | Desc::Enum { type_args, .. } => type_args
+            .iter()
+            .map(|arg| arg.replace("crate::", &format!("{root}::")))
+            .collect(),
+        _ => Vec::new(),
+    };
+    if args.is_empty() {
+        base
+    } else {
+        format!("{}::<{}>", base, args.join(", "))
+    }
 }
 
 fn rs_ty(node: &DescNode, root: &str) -> String {
@@ -1159,18 +1455,15 @@ fn rs_ty(node: &DescNode, root: &str) -> String {
         Desc::Set(inner) => format!("std::collections::BTreeSet<{}>", rs_ty(inner, root)),
         Desc::Option(inner) => format!("Option<{}>", rs_ty(inner, root)),
         Desc::Result(ok, err) => format!("Result<{}, {}>", rs_ty(ok, root), rs_ty(err, root)),
-        Desc::Struct {
-            name, module_name, ..
-        } => rs_type_path(root, module_name, name),
-        Desc::Enum {
-            name, module_name, ..
-        } => {
+        Desc::Struct { .. } => rs_target_ty(node, root),
+        Desc::Enum { name, .. } => {
             if name == "NumError" || name == "Rounding" {
                 format!("{}::lt::{}", root, name)
             } else {
-                rs_type_path(root, module_name, name)
+                rs_target_ty(node, root)
             }
         }
+        Desc::Stop => rs_target_ty(node, root),
     }
 }
 
@@ -1273,8 +1566,8 @@ fn rs_to_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> String
                 "match {v} {{ LVal::Variant {{ tag, payload, .. }} => if tag == \"Ok\" {{ Ok({prefix}{oid}(&payload[0])) }} else {{ Err({prefix}{eid}(&payload[0])) }}, _ => panic!(\"expected result\") }}"
             )
         }
-        Desc::Struct { name, module_name, fields, .. } => {
-            let path = rs_type_path(root, module_name, name);
+        Desc::Struct { fields, .. } => {
+            let path = rs_expr_path(node, root);
             let parts: Vec<String> = fields
                 .iter()
                 .enumerate()
@@ -1288,11 +1581,11 @@ fn rs_to_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> String
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, module_name, variants, .. } => {
+        Desc::Enum { name, variants, .. } => {
             let path = if name == "NumError" || name == "Rounding" {
                 format!("{}::lt::{}", root, name)
             } else {
-                rs_type_path(root, module_name, name)
+                rs_expr_path(node, root)
             };
             let mut arms = String::new();
             for (vname, payload) in variants {
@@ -1320,6 +1613,7 @@ fn rs_to_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> String
                 "match {v} {{ LVal::Variant {{ tag, payload, .. }} => match tag.as_str() {{ {arms} _ => panic!(\"unknown variant\"), }}, _ => panic!(\"expected variant\") }}"
             )
         }
+        Desc::Stop => "panic!(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1394,7 +1688,12 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            name,
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (vname, payload) in variants {
                 let enum_path = if name == "NumError" || name == "Rounding" {
@@ -1406,7 +1705,7 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                     arms.push_str(&format!(
                         "{}::{vname} => ltvVariant({}, {}, Vec::new()),\n",
                         enum_path,
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1424,7 +1723,7 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
                         "{}::{vname}({}) => ltvVariant({}, {}, vec![{}]),\n",
                         enum_path,
                         binders.join(", "),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));
@@ -1432,6 +1731,7 @@ fn rs_from_body(nodes: &[DescNode], id: usize, root: &str, prefix: &str) -> Stri
             }
             format!("match {x} {{ {arms} }}")
         }
+        Desc::Stop => "panic!(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1669,7 +1969,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     );
     let mut body = String::new();
     body.push_str(&header);
-    body.push_str("#![allow(dead_code, unused_variables, unused_mut, unused_assignments, unused_parens, non_snake_case, non_camel_case_types, unreachable_patterns, unused_imports, clippy::all)]\n");
+    body.push_str("#![allow(dead_code, unused_variables, unused_mut, unused_assignments, unused_parens, non_snake_case, non_camel_case_types, unreachable_patterns, unused_imports, unpredictable_function_pointer_comparisons, clippy::all)]\n");
     body.push_str(LIB);
     body.push_str("fn ltv_enum_order(name: &str, tag: &str) -> i32 {\n    match (name, tag) {\n");
     for (name, tags) in enum_order_table(spec, pkg) {

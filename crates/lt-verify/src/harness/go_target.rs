@@ -50,6 +50,19 @@ impl Syntax for GoSyntax {
     fn clause_eval(&self, code: &str) -> String {
         format!("ltvClause(func() LVal {{ return {code} }})")
     }
+    fn lambda_expr(&self, _id: usize, body: &str, captures: &[String]) -> String {
+        format!(
+            "ltvClosure(func(args []LVal, env []LVal) LVal {{ return {} }}, []LVal{{{}}})",
+            body,
+            captures.join(", ")
+        )
+    }
+    fn lambda_arg_ref(&self, index: usize) -> String {
+        format!("ltvArg(args, {index})")
+    }
+    fn lambda_env_ref(&self, index: usize) -> String {
+        format!("ltvEnv(env, {index})")
+    }
 }
 
 const LIB: &str = r#"
@@ -64,6 +77,8 @@ type LVal struct {
 	Fields []LtvPair
 	Tag string
 	Payload []LVal
+	Fn func(args []LVal, env []LVal) LVal
+	Env []LVal
 }
 
 type LtvEntry struct {
@@ -82,6 +97,7 @@ const (
 	ltvKMap = 7
 	ltvKDict = 8
 	ltvKSet = 9
+	ltvKClosure = 10
 )
 
 type LtvPair struct {
@@ -108,6 +124,16 @@ func ltvList(items []LVal) LVal { return LVal{K: ltvKList, Items: items} }
 func ltvStruct(name string, fields []LtvPair) LVal { return LVal{K: ltvKStruct, Name: name, Fields: fields} }
 func ltvVariant(name, tag string, payload []LVal) LVal {
 	return LVal{K: ltvKVariant, Name: name, Tag: tag, Payload: payload}
+}
+func ltvClosure(fn func(args []LVal, env []LVal) LVal, env []LVal) LVal {
+	return LVal{K: ltvKClosure, Fn: fn, Env: env}
+}
+func ltvCall(fn LVal, args []LVal) LVal { return fn.Fn(args, fn.Env) }
+func ltvArg(args []LVal, index int) LVal { return args[index] }
+func ltvEnv(env []LVal, index int) LVal { return env[index] }
+func ltvEnumShort(name string) string {
+	if i := strings.LastIndex(name, "::"); i >= 0 { return name[i+2:] }
+	return name
 }
 func ltvSome(v LVal) LVal { return ltvVariant("Option", "Some", []LVal{v}) }
 func ltvNone() LVal { return ltvVariant("Option", "None", nil) }
@@ -713,6 +739,223 @@ func ltvMethod(base LVal, name string, argList LVal) LVal {
 			return args[0]
 		}
 		panic("unwrap_or expects Option or Result")
+	case "push":
+		if base.K == ltvKList && len(args) == 1 {
+			next := append([]LVal{}, base.Items...)
+			next = append(next, args[0])
+			return ltvList(next)
+		}
+	case "pop":
+		if base.K == ltvKList && len(args) == 0 {
+			if len(base.Items) == 0 { return ltvNone() }
+			return ltvSome(base.Items[len(base.Items)-1])
+		}
+	case "reverse":
+		if base.K == ltvKList && len(args) == 0 {
+			next := append([]LVal{}, base.Items...)
+			for i, j := 0, len(next)-1; i < j; i, j = i+1, j-1 { next[i], next[j] = next[j], next[i] }
+			return ltvList(next)
+		}
+	case "concat":
+		if base.K == ltvKList && len(args) == 1 && args[0].K == ltvKList {
+			next := append([]LVal{}, base.Items...)
+			next = append(next, args[0].Items...)
+			return ltvList(next)
+		}
+	case "index_of":
+		if base.K == ltvKList && len(args) == 1 {
+			for i := range base.Items {
+				if ltvEqRaw(base.Items[i], args[0]) { return ltvSome(ltvInt64(int64(i))) }
+			}
+			return ltvNone()
+		}
+	case "join":
+		if base.K == ltvKList && len(args) == 1 && args[0].K == ltvKStr {
+			parts := make([]string, 0, len(base.Items))
+			for i := range base.Items {
+				if base.Items[i].K != ltvKStr { panic("join expects List<Utf8>") }
+				parts = append(parts, base.Items[i].S)
+			}
+			return ltvStr(strings.Join(parts, args[0].S))
+		}
+	case "map":
+		if len(args) == 1 {
+			if base.K == ltvKList {
+				out := make([]LVal, 0, len(base.Items))
+				for i := range base.Items { out = append(out, ltvCall(args[0], []LVal{base.Items[i]})) }
+				return ltvList(out)
+			}
+			if base.K == ltvKVariant && base.Name == "Option" {
+				if base.Tag == "Some" { return ltvSome(ltvCall(args[0], []LVal{base.Payload[0]})) }
+				return ltvNone()
+			}
+			if base.K == ltvKVariant && base.Name == "Result" {
+				if base.Tag == "Ok" { return ltvOk(ltvCall(args[0], []LVal{base.Payload[0]})) }
+				return base
+			}
+		}
+	case "filter":
+		if base.K == ltvKList && len(args) == 1 {
+			out := []LVal{}
+			for i := range base.Items {
+				if ltvTruth(ltvCall(args[0], []LVal{base.Items[i]})) { out = append(out, base.Items[i]) }
+			}
+			return ltvList(out)
+		}
+	case "fold":
+		if base.K == ltvKList && len(args) == 2 {
+			acc := args[0]
+			for i := range base.Items { acc = ltvCall(args[1], []LVal{acc, base.Items[i]}) }
+			return acc
+		}
+	case "any", "all":
+		if base.K == ltvKList && len(args) == 1 {
+			result := name == "all"
+			for i := range base.Items {
+				ok := ltvTruth(ltvCall(args[0], []LVal{base.Items[i]}))
+				if name == "any" && ok { result = true; break }
+				if name == "all" && !ok { result = false; break }
+			}
+			return ltvBool(result)
+		}
+	case "sort":
+		if base.K == ltvKList && len(args) == 0 {
+			next := append([]LVal{}, base.Items...)
+			sort.SliceStable(next, func(i, j int) bool { return ltvCmp(next[i], next[j]) < 0 })
+			return ltvList(next)
+		}
+	case "sort_by":
+		if base.K == ltvKList && len(args) == 1 {
+			keyed := make([]LtvEntry, 0, len(base.Items))
+			for i := range base.Items {
+				keyed = append(keyed, LtvEntry{Key: ltvCall(args[0], []LVal{base.Items[i]}), Val: base.Items[i]})
+			}
+			sort.SliceStable(keyed, func(i, j int) bool { return ltvCmp(keyed[i].Key, keyed[j].Key) < 0 })
+			out := make([]LVal, 0, len(keyed))
+			for _, entry := range keyed { out = append(out, entry.Val) }
+			return ltvList(out)
+		}
+	case "enumerate":
+		if base.K == ltvKList && len(args) == 0 {
+			out := make([]LVal, 0, len(base.Items))
+			for i := range base.Items {
+				out = append(out, ltvStruct("Pair", []LtvPair{ltvPair("first", ltvInt64(int64(i))), ltvPair("second", base.Items[i])}))
+			}
+			return ltvList(out)
+		}
+	case "zip":
+		if base.K == ltvKList && len(args) == 1 && args[0].K == ltvKList {
+			n := len(base.Items)
+			if len(args[0].Items) < n { n = len(args[0].Items) }
+			out := make([]LVal, 0, n)
+			for i := 0; i < n; i++ {
+				out = append(out, ltvStruct("Pair", []LtvPair{ltvPair("first", base.Items[i]), ltvPair("second", args[0].Items[i])}))
+			}
+			return ltvList(out)
+		}
+	case "and_then":
+		if len(args) == 1 && base.K == ltvKVariant {
+			if base.Name == "Option" {
+				if base.Tag == "Some" { return ltvCall(args[0], []LVal{base.Payload[0]}) }
+				return ltvNone()
+			}
+			if base.Name == "Result" {
+				if base.Tag == "Ok" { return ltvCall(args[0], []LVal{base.Payload[0]}) }
+				return base
+			}
+		}
+	case "map_err":
+		if len(args) == 1 && base.K == ltvKVariant && base.Name == "Result" {
+			if base.Tag == "Err" { return ltvErr(ltvCall(args[0], []LVal{base.Payload[0]})) }
+			return base
+		}
+	}
+	if base.K == ltvKStr {
+		text := base.S
+		switch name {
+		case "trim":
+			if len(args) == 0 { return ltvStr(strings.TrimSpace(text)) }
+		case "trim_indent":
+			if len(args) == 0 {
+				lines := strings.Split(text, "\n")
+				if len(lines) > 0 && lines[0] == "" { lines = lines[1:] }
+				for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" { lines = lines[:len(lines)-1] }
+				cut := -1
+				for _, line := range lines {
+					if strings.TrimSpace(line) == "" { continue }
+					left := []rune(strings.TrimLeftFunc(line, unicode.IsSpace))
+					n := len([]rune(line)) - len(left)
+					if cut < 0 || n < cut { cut = n }
+				}
+				if cut < 0 { cut = 0 }
+				out := make([]string, 0, len(lines))
+				for _, line := range lines {
+					runes := []rune(line)
+					if cut < len(runes) { out = append(out, string(runes[cut:])) } else { out = append(out, "") }
+				}
+				return ltvStr(strings.Join(out, "\n"))
+			}
+		case "lower":
+			if len(args) == 0 { return ltvStr(strings.ToLower(text)) }
+		case "upper":
+			if len(args) == 0 { return ltvStr(strings.ToUpper(text)) }
+		case "chars":
+			if len(args) == 0 {
+				runes := []rune(text)
+				out := make([]LVal, 0, len(runes))
+				for _, ch := range runes { out = append(out, ltvStr(string(ch))) }
+				return ltvList(out)
+			}
+		case "split":
+			if len(args) == 1 && args[0].K == ltvKStr {
+				parts := []string{}
+				if args[0].S == "" {
+					for _, ch := range text { parts = append(parts, string(ch)) }
+				} else {
+					parts = strings.Split(text, args[0].S)
+				}
+				out := make([]LVal, 0, len(parts))
+				for _, part := range parts { out = append(out, ltvStr(part)) }
+				return ltvList(out)
+			}
+		case "starts_with", "ends_with":
+			if len(args) == 1 && args[0].K == ltvKStr {
+				if name == "starts_with" { return ltvBool(strings.HasPrefix(text, args[0].S)) }
+				return ltvBool(strings.HasSuffix(text, args[0].S))
+			}
+		case "replace":
+			if len(args) == 2 && args[0].K == ltvKStr && args[1].K == ltvKStr {
+				if args[0].S == "" { return ltvStr(text) }
+				return ltvStr(strings.ReplaceAll(text, args[0].S, args[1].S))
+			}
+		case "slice":
+			if len(args) == 2 {
+				runes := []rune(text)
+				start := int(ltvNum(args[0]).Int64())
+				end := int(ltvNum(args[1]).Int64())
+				if start < 0 { start += len(runes) }
+				if end < 0 { end += len(runes) }
+				if start < 0 { start = 0 }
+				if start > len(runes) { start = len(runes) }
+				if end < 0 { end = 0 }
+				if end > len(runes) { end = len(runes) }
+				if start > end { start = end }
+				return ltvStr(string(runes[start:end]))
+			}
+		case "parse_int":
+			if len(args) == 0 {
+				n, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+				if err != nil { return ltvNone() }
+				return ltvSome(ltvInt64(n))
+			}
+		case "to_ascii", "to_utf8", "to_utf16", "to_utf32":
+			if len(args) == 0 {
+				if name == "to_ascii" {
+					for _, ch := range text { if ch > 0x7F { return ltvNone() } }
+				}
+				return ltvSome(ltvStr(text))
+			}
+		}
 	}
 	panic("unsupported method " + name)
 }
@@ -853,6 +1096,8 @@ func ltvPickStr(rng *LtvRng, xs []string) string {
 
 func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 	switch d.Kind {
+	case "stop":
+		panic("recursive descriptor cutoff sampled directly")
 	case "num":
 		if rng.Next() < 0.55 {
 			return ltvIntN(ltvPickInt(rng, d.Edges))
@@ -878,16 +1123,31 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 	case "unit":
 		return ltvUnit()
 	case "option":
+		if d.Item.Kind == "stop" {
+			return ltvNone()
+		}
 		if rng.Next() < 0.25 {
 			return ltvNone()
 		}
 		return ltvSome(ltvGen(rng, d.Item))
 	case "result":
+		if d.Ok.Kind == "stop" {
+			if d.Err.Kind == "stop" {
+				panic("recursive descriptor cutoff sampled directly")
+			}
+			return ltvErr(ltvGen(rng, d.Err))
+		}
+		if d.Err.Kind == "stop" {
+			return ltvOk(ltvGen(rng, d.Ok))
+		}
 		if rng.Next() < 0.6 {
 			return ltvOk(ltvGen(rng, d.Ok))
 		}
 		return ltvErr(ltvGen(rng, d.Err))
 	case "list":
+		if d.Item.Kind == "stop" {
+			return ltvList(nil)
+		}
 		n := 0
 		if rng.Next() >= 0.25 {
 			n = int(rng.Next()*3.0) + 1
@@ -898,6 +1158,9 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 		}
 		return ltvList(items)
 	case "map":
+		if d.Key.Kind == "stop" || d.Value.Kind == "stop" {
+			return ltvMapOf(nil)
+		}
 		n := 0
 		if rng.Next() >= 0.25 {
 			n = int(rng.Next()*3.0) + 1
@@ -910,6 +1173,9 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 		}
 		return ltvMapOf(entries)
 	case "dict":
+		if d.Value.Kind == "stop" {
+			return ltvDictOf(nil)
+		}
 		n := 0
 		if rng.Next() >= 0.25 {
 			n = int(rng.Next()*3.0) + 1
@@ -921,6 +1187,9 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 		}
 		return ltvDictOf(entries)
 	case "set":
+		if d.Item.Kind == "stop" {
+			return ltvSetOf(nil)
+		}
 		n := 0
 		if rng.Next() >= 0.25 {
 			n = int(rng.Next()*3.0) + 1
@@ -937,7 +1206,7 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 		}
 		return ltvStruct(d.Name, fields)
 	case "enum":
-		if d.Name == "NumError" && len(d.Variants) == 4 {
+		if ltvEnumShort(d.Name) == "NumError" && len(d.Variants) == 4 {
 			tag := "DivisionByZero"
 			if rng.Next() < 0.5 {
 				tag = "Overflow"
@@ -957,6 +1226,8 @@ func ltvGen(rng *LtvRng, d *LtvDesc) LVal {
 func ltvShrinkDesc(v LVal, d *LtvDesc) []LVal {
 	out := []LVal{}
 	switch d.Kind {
+	case "stop":
+		return out
 	case "num":
 		n := ltvNum(v)
 		one := big.NewInt(1)
@@ -1135,6 +1406,9 @@ func ltvShrinkDesc(v LVal, d *LtvDesc) []LVal {
 func ltvShrinkValue(v LVal, d *LtvDesc) []LVal { return ltvShrinkDesc(v, d) }
 
 func ltvJsonVal(v LVal, d *LtvDesc) string {
+	if d.Kind == "stop" {
+		panic("recursive descriptor cutoff in JSON")
+	}
 	switch d.Kind {
 	case "num":
 		return strconv.Quote(ltvNum(v).String())
@@ -1201,7 +1475,7 @@ func ltvJsonVal(v LVal, d *LtvDesc) string {
 		return "{" + strings.Join(parts, ",") + "}"
 	default:
 		if len(v.Payload) == 0 {
-			return strconv.Quote(d.Name + "." + v.Tag)
+			return strconv.Quote(ltvEnumShort(d.Name) + "." + v.Tag)
 		}
 		var pdescs []*LtvDesc
 		for _, vd := range d.Variants {
@@ -1316,7 +1590,11 @@ fn go_desc_lit(n: &DescNode) -> String {
                 .join(", ");
             format!("&LtvDesc{{Kind: \"struct\", Name: {}, Fields: []LtvFieldDesc{{{}}}}}", double_quote(name), fields)
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let variants = variants
                 .iter()
                 .map(|(vname, payload)| {
@@ -1325,49 +1603,18 @@ fn go_desc_lit(n: &DescNode) -> String {
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("&LtvDesc{{Kind: \"enum\", Name: {}, Variants: []LtvVariantDesc{{{}}}}}", double_quote(name), variants)
+            format!("&LtvDesc{{Kind: \"enum\", Name: {}, Variants: []LtvVariantDesc{{{}}}}}", double_quote(qualified_name), variants)
         }
-    }
-}
 
-fn go_export_name(name: &str) -> String {
-    let mut out = String::new();
-    let mut upper = true;
-    for ch in name.chars() {
-        if ch == '_' {
-            upper = true;
-        } else if upper {
-            out.extend(ch.to_uppercase());
-            upper = false;
-        } else {
-            out.push(ch);
-        }
+        Desc::Stop => "&LtvDesc{Kind: \"stop\"}".to_string(),
     }
-    if out.is_empty() {
-        out.push('X');
-    }
-    out
 }
 
 fn package_last(module_name: &str) -> &str {
     module_name.rsplit('/').next().unwrap_or(module_name)
 }
 
-fn go_struct_name(name: &str, module_name: &str, is_api: bool, is_export: bool) -> String {
-    if is_api {
-        go_export_name(name)
-    } else if is_export {
-        format!(
-            "Lt_{}{}",
-            go_export_name(package_last(module_name)),
-            go_export_name(name)
-        )
-    } else {
-        name.to_string()
-    }
-}
-
-fn go_ty(node: &DescNode, alias: &str) -> String {
+fn go_ty(node: &DescNode) -> String {
     match &node.desc {
         Desc::Num { .. } => match &node.ty {
             lt_hir::Ty::Fixed(ft) => match ft.name() {
@@ -1392,19 +1639,19 @@ fn go_ty(node: &DescNode, alias: &str) -> String {
             _ => "string".to_string(),
         },
         Desc::Unit => "struct{}".to_string(),
-        Desc::List(inner) => format!("[]{}", go_ty(inner, alias)),
+        Desc::List(inner) => format!("[]{}", go_ty(inner)),
         Desc::Map(key, value) => {
-            let key_ty = go_ty(key, alias);
-            let value_ty = go_ty(value, alias);
+            let key_ty = go_ty(key);
+            let value_ty = go_ty(value);
             if target_native_key("go", &key.ty) {
                 format!("map[{key_ty}]{value_ty}")
             } else {
                 format!("lt.Map[{key_ty}, {value_ty}]")
             }
         }
-        Desc::Dict(value) => format!("lt.Dict[{}]", go_ty(value, alias)),
+        Desc::Dict(value) => format!("lt.Dict[{}]", go_ty(value)),
         Desc::Set(inner) => {
-            let inner_ty = go_ty(inner, alias);
+            let inner_ty = go_ty(inner);
             if target_native_key("go", &inner.ty) {
                 format!("map[{inner_ty}]struct{{}}")
             } else {
@@ -1412,21 +1659,9 @@ fn go_ty(node: &DescNode, alias: &str) -> String {
             }
         }
         Desc::Option(_) | Desc::Result(_, _) => "lt.Variant".to_string(),
-        Desc::Struct {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            ..
-        } => {
-            let target = go_struct_name(name, module_name, *is_api, *is_export);
-            if target.starts_with(|c: char| c.is_uppercase()) {
-                format!("{alias}.{target}")
-            } else {
-                target
-            }
-        }
+        Desc::Struct { .. } => node.target_ty.clone(),
         Desc::Enum { .. } => "lt.Variant".to_string(),
+        Desc::Stop => node.target_ty.clone(),
     }
 }
 
@@ -1468,14 +1703,14 @@ fn child_id(nodes: &[DescNode], child: &DescNode) -> usize {
         .expect("interned child")
 }
 
-fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+fn go_to_body(nodes: &[DescNode], id: usize, _alias: &str, prefix: &str) -> String {
     let node = &nodes[id];
     let v = "v";
     match &node.desc {
         Desc::Num { .. } => match &node.ty {
             lt_hir::Ty::Fixed(ft) if ft.bits() <= 64 => {
                 let signed = ft.signed();
-                let target = go_ty(node, alias);
+                let target = go_ty(node);
                 if signed {
                     format!("return {}(ltvNum({}).Int64())", target, v)
                 } else {
@@ -1490,7 +1725,7 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
         },
         Desc::Bool => format!("return ltvTruth({})", v),
         Desc::Str => {
-            let ty = go_ty(node, alias);
+            let ty = go_ty(node);
             if ty == "lt.Utf8" || ty == "lt.Ascii" {
                 format!("return {}(ltvStrVal({}))", ty, v)
             } else {
@@ -1500,7 +1735,7 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
         Desc::Unit => "return struct{}{}".to_string(),
         Desc::List(inner) => {
             let cid = child_id(nodes, inner);
-            let child_ty = go_ty(inner, alias);
+            let child_ty = go_ty(inner);
             format!(
                 "if {v}.K != ltvKList {{ panic(\"expected list\") }}\n\tout := make([]{child_ty}, 0, len({v}.Items))\n\tfor _, item := range {v}.Items {{\n\t\tout = append(out, {prefix}{cid}(item))\n\t}}\n\treturn out"
             )
@@ -1508,8 +1743,8 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
         Desc::Map(key, value) => {
             let kid = child_id(nodes, key);
             let vid = child_id(nodes, value);
-            let key_ty = go_ty(key, alias);
-            let value_ty = go_ty(value, alias);
+            let key_ty = go_ty(key);
+            let value_ty = go_ty(value);
             if target_native_key("go", &key.ty) {
                 format!(
                     "if {v}.K != ltvKMap {{ panic(\"expected map\") }}\n\tout := make(map[{key_ty}]{value_ty}, len({v}.Entries))\n\tfor _, entry := range {v}.Entries {{\n\t\tout[{prefix}{kid}(entry.Key)] = {prefix}{vid}(entry.Val)\n\t}}\n\treturn out"
@@ -1522,14 +1757,14 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
         }
         Desc::Dict(value) => {
             let vid = child_id(nodes, value);
-            let value_ty = go_ty(value, alias);
+            let value_ty = go_ty(value);
             format!(
                 "if {v}.K != ltvKDict {{ panic(\"expected dict\") }}\n\tentries := make([]lt.DictEntry[{value_ty}], 0, len({v}.Entries))\n\tfor _, entry := range {v}.Entries {{\n\t\tentries = append(entries, lt.DictEntry[{value_ty}]{{Key: lt.Utf8(ltvStrVal(entry.Key)), Value: {prefix}{vid}(entry.Val)}})\n\t}}\n\treturn lt.NewDict(entries)"
             )
         }
         Desc::Set(inner) => {
             let iid = child_id(nodes, inner);
-            let inner_ty = go_ty(inner, alias);
+            let inner_ty = go_ty(inner);
             if target_native_key("go", &inner.ty) {
                 format!(
                     "if {v}.K != ltvKSet {{ panic(\"expected set\") }}\n\tout := make(map[{inner_ty}]struct{{}}, len({v}.Items))\n\tfor _, item := range {v}.Items {{\n\t\tout[{prefix}{iid}(item)] = struct{{}}{{}}\n\t}}\n\treturn out"
@@ -1553,19 +1788,8 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 "if {v}.K != ltvKVariant {{ panic(\"expected result\") }}\n\tif {v}.Tag == \"Ok\" {{\n\t\treturn lt.Ok({prefix}{oid}({v}.Payload[0]))\n\t}}\n\treturn lt.Err({prefix}{eid}({v}.Payload[0]))"
             )
         }
-        Desc::Struct {
-            name,
-            module_name,
-            is_api,
-            is_export,
-            fields,
-        } => {
-            let target = go_struct_name(name, module_name, *is_api, *is_export);
-            let qual = if target.starts_with(|c: char| c.is_uppercase()) {
-                format!("{alias}.{target}")
-            } else {
-                target
-            };
+        Desc::Struct { fields, .. } => {
+            let target = node.target_ty.clone();
             let parts: Vec<String> = fields
                 .iter()
                 .enumerate()
@@ -1578,7 +1802,7 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 })
                 .collect();
             format!(
-                "if {v}.K != ltvKStruct {{ panic(\"expected struct\") }}\n\treturn {qual}{{ {} }}",
+                "if {v}.K != ltvKStruct {{ panic(\"expected struct\") }}\n\treturn {target}{{ {} }}",
                 parts.join(", ")
             )
         }
@@ -1622,10 +1846,11 @@ fn go_to_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Strin
                 "if {v}.K != ltvKVariant {{ panic(\"expected variant\") }}\n{arms}\tpanic(\"unknown variant \" + {v}.Tag)"
             )
         }
+        Desc::Stop => "panic(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
-fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> String {
+fn go_from_body(nodes: &[DescNode], id: usize, _alias: &str, prefix: &str) -> String {
     let node = &nodes[id];
     let x = "x";
     match &node.desc {
@@ -1690,7 +1915,7 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
         }
         Desc::Option(inner) => {
             let cid = child_id(nodes, inner);
-            let cty = go_ty(inner, alias);
+            let cty = go_ty(inner);
             format!(
                 "if {x}.Tag == \"some\" {{\n\t\treturn ltvSome({prefix}{cid}({x}.Values[0].({cty})))\n\t}}\n\treturn ltvNone()"
             )
@@ -1698,8 +1923,8 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
         Desc::Result(ok, err) => {
             let oid = child_id(nodes, ok);
             let eid = child_id(nodes, err);
-            let oty = go_ty(ok, alias);
-            let ety = go_ty(err, alias);
+            let oty = go_ty(ok);
+            let ety = go_ty(err);
             format!(
                 "if {x}.Tag == \"ok\" {{\n\t\treturn ltvOk({prefix}{oid}({x}.Values[0].({oty})))\n\t}}\n\treturn ltvErr({prefix}{eid}({x}.Values[0].({ety})))"
             )
@@ -1722,14 +1947,18 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
                 parts.join(", ")
             )
         }
-        Desc::Enum { name, variants, .. } => {
+        Desc::Enum {
+            qualified_name,
+            variants,
+            ..
+        } => {
             let mut arms = String::new();
             for (vname, payload) in variants {
                 if payload.is_empty() {
                     arms.push_str(&format!(
                         "\tif {x}.Tag == {} {{\n\t\treturn ltvVariant({}, {}, nil)\n\t}}\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname)
                     ));
                 } else {
@@ -1738,14 +1967,14 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
                         .enumerate()
                         .map(|(i, p)| {
                             let cid = child_id(nodes, p);
-                            let cty = go_ty(p, alias);
+                            let cty = go_ty(p);
                             format!("{prefix}{cid}({x}.Values[{i}].({cty}))")
                         })
                         .collect();
                     arms.push_str(&format!(
                         "\tif {x}.Tag == {} {{\n\t\treturn ltvVariant({}, {}, []LVal{{{}}})\n\t}}\n",
                         double_quote(vname),
-                        double_quote(name),
+                        double_quote(qualified_name),
                         double_quote(vname),
                         args.join(", ")
                     ));
@@ -1753,6 +1982,7 @@ fn go_from_body(nodes: &[DescNode], id: usize, alias: &str, prefix: &str) -> Str
             }
             format!("{arms}\tpanic(\"unknown variant \" + {x}.Tag)")
         }
+        Desc::Stop => "panic(\"recursive descriptor cutoff\")".to_string(),
     }
 }
 
@@ -1780,12 +2010,12 @@ fn render_proc(
     for nid in 0..nodes.len() {
         out.push_str(&format!(
             "func ltvTo_{idx}_{nid}(v LVal) {} {{\n\t{}\n}}\n",
-            go_ty(&nodes[nid], alias),
+            go_ty(&nodes[nid]),
             go_to_body(&nodes, nid, alias, &format!("ltvTo_{idx}_"))
         ));
         out.push_str(&format!(
             "func ltvFrom_{idx}_{nid}(x {}) LVal {{\n\t{}\n}}\n",
-            go_ty(&nodes[nid], alias),
+            go_ty(&nodes[nid]),
             go_from_body(&nodes, nid, alias, &format!("ltvFrom_{idx}_"))
         ));
     }
@@ -1979,19 +2209,15 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         "// Generated by lt-verify (Tier 1 native property tests).\n// target: go\n// deterministic-seed: SHA-256(file|procedure|idx) low 32 bits LE -> mulberry32\n// seeds: {} attempts\n// source: {}\n",
         spec.attempts, spec.file
     );
-    let mut aliases: BTreeMap<String, String> = BTreeMap::new();
+    let mut procs = String::new();
+    for (idx, proc) in spec.procs.iter().enumerate() {
+        let alias = format!("m{}", proc.module_id);
+        procs.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &alias)?);
+    }
     let mut imports = String::new();
-    let mut next_alias = 0usize;
-    for proc in &spec.procs {
-        if !aliases.contains_key(&proc.target_import) {
-            let alias = format!("pkg{}", next_alias);
-            next_alias += 1;
-            aliases.insert(proc.target_import.clone(), alias.clone());
-            imports.push_str(&format!(
-                "\t{} {}\n",
-                alias,
-                double_quote(&proc.target_import)
-            ));
+    for (id, path) in &spec.module_imports {
+        if procs.contains(&format!("m{}.", id)) {
+            imports.push_str(&format!("\tm{} {}\n", id, double_quote(path)));
         }
     }
     let mut body = String::new();
@@ -1999,7 +2225,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
     body.push_str("package verifytests\n\n");
     body.push_str("import (\n");
     body.push_str(
-        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n",
+        "\t\"fmt\"\n\t\"math/big\"\n\t\"os\"\n\t\"sort\"\n\t\"strconv\"\n\t\"strings\"\n\t\"testing\"\n\t\"unicode\"\n",
     );
     body.push_str("\tlt \"linguatungga/lt\"\n");
     body.push_str(&imports);
@@ -2019,13 +2245,7 @@ pub fn render(spec: &HarnessSpec, pkg: &Package) -> Result<String, String> {
         ));
     }
     body.push_str("}\nfunc ltvEnumOrder(name, tag string) int {\n\tfor _, entry := range ltvEnumOrders {\n\t\tif entry.Name == name {\n\t\t\tfor i, variant := range entry.Variants {\n\t\t\t\tif variant == tag { return i }\n\t\t\t}\n\t\t}\n\t}\n\treturn -1\n}\n");
-    for (idx, proc) in spec.procs.iter().enumerate() {
-        let alias = aliases
-            .get(&proc.target_import)
-            .cloned()
-            .unwrap_or_else(|| "pkg0".to_string());
-        body.push_str(&render_proc(&syntax, spec, proc, pkg, idx, &alias)?);
-    }
+    body.push_str(&procs);
     body.push_str("func ltvDumpCandidates(n int) bool {\n");
     if let Some(first) = spec.procs.first() {
         body.push_str(&format!("\trng := ltvNewRng({})\n", first.seed));
