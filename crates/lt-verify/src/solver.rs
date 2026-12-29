@@ -26,6 +26,15 @@ impl Unknown {
     }
 }
 
+fn unknown_reason(raw: &str) -> String {
+    let prefixed = if raw.trim().starts_with("unknown:") {
+        raw.to_string()
+    } else {
+        format!("unknown: {}", raw)
+    };
+    crate::obligation::reason::normalize_solver_reason(&prefixed)
+}
+
 type UR<T> = Result<T, Unknown>;
 
 // ---------- exact fractions ----------
@@ -264,9 +273,24 @@ fn mk_cmp(op: &str, l: &Lin, r: &Lin) -> UR<F> {
 
 #[derive(Debug, Clone)]
 enum SV {
-    Num { lin: Lin, ty: Option<IntType> },
+    Num {
+        lin: Lin,
+        ty: Option<IntType>,
+    },
     Bool(F),
-    Struct { fields: BTreeMap<String, SV> },
+    Struct {
+        fields: BTreeMap<String, SV>,
+    },
+    Enum {
+        ty: String,
+        variant: String,
+        payload: Vec<SV>,
+    },
+    Option {
+        some: F,
+        val: Box<SV>,
+    },
+    Unit,
 }
 
 fn sv_bool(f: F) -> SV {
@@ -277,6 +301,24 @@ fn sv_num(lin: Lin) -> SV {
 }
 fn sv_num_typed(lin: Lin, ty: Option<IntType>) -> SV {
     SV::Num { lin, ty }
+}
+fn sv_some(v: SV) -> SV {
+    SV::Option {
+        some: f_const(true),
+        val: Box::new(v),
+    }
+}
+fn sv_none() -> SV {
+    SV::Option {
+        some: f_const(false),
+        val: Box::new(SV::Unit),
+    }
+}
+fn sv_iff(a: &F, b: &F) -> F {
+    f_or(vec![
+        f_and(vec![a.clone(), b.clone()]),
+        f_and(vec![f_not(a.clone()), f_not(b.clone())]),
+    ])
 }
 
 #[derive(Clone)]
@@ -301,6 +343,7 @@ impl EvalMode {
 struct Outcome {
     conds: Vec<F>,
     env: BTreeMap<String, SV>,
+    types: BTreeMap<String, TypeExpr>,
     last: Option<SV>,
     done: bool,
     ret: Option<SV>,
@@ -322,8 +365,10 @@ struct SymCtx<'a> {
     inlining: i32,
     loop_count: i32,
     overflow_counts: HashMap<usize, usize>,
+    construct_counts: HashMap<usize, usize>,
     vcs: Vec<VC>,
     ret_fixed: Option<IntType>,
+    ret_type: Option<TypeExpr>,
 }
 
 impl<'a> SymCtx<'a> {
@@ -335,8 +380,10 @@ impl<'a> SymCtx<'a> {
             inlining: 50,
             loop_count: 0,
             overflow_counts: HashMap::new(),
+            construct_counts: HashMap::new(),
             vcs: Vec::new(),
             ret_fixed: None,
+            ret_type: None,
         }
     }
 }
@@ -431,8 +478,291 @@ fn emit_unknown_vc(ctx: &mut SymCtx, mode: &EvalMode, line: usize, reason: &str)
         conds: mode.conds.clone(),
         post: f_const(true),
         id_suffix: Some(suffix),
-        unknown_reason: Some(format!("unknown: {}", reason)),
+        unknown_reason: Some(unknown_reason(reason)),
     });
+}
+
+fn push_construct_vc(
+    ctx: &mut SymCtx,
+    conds: &[F],
+    line: usize,
+    post: F,
+    unknown_reason: Option<String>,
+) {
+    let count = ctx.construct_counts.entry(line).or_insert(0);
+    *count += 1;
+    let suffix = if *count == 1 {
+        format!("#constructs[{}]", line)
+    } else {
+        format!("#constructs[{}].{}", line, *count)
+    };
+    ctx.vcs.push(VC {
+        kind: "constructs".to_string(),
+        conds: conds.to_vec(),
+        post,
+        id_suffix: Some(suffix),
+        unknown_reason,
+    });
+}
+
+fn map_predicate_unknown(mut e: Unknown) -> Unknown {
+    let code = crate::obligation::reason::code(&e.reason);
+    if code == "unsupported_spec_expr" {
+        e.reason = crate::obligation::reason::UNSUPPORTED_PREDICATE.to_string();
+    }
+    e
+}
+
+fn eval_predicate_bool(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx) -> UR<F> {
+    eval_spec_bool(e, env, ctx).map_err(map_predicate_unknown)
+}
+
+fn eval_refine_predicate<'a>(
+    owner: &'a Package,
+    decl: &RefineDecl,
+    value: SV,
+    ctx: &mut SymCtx<'a>,
+) -> UR<F> {
+    let mut env = BTreeMap::new();
+    env.insert("self".to_string(), value);
+    let previous = ctx.pkg;
+    ctx.pkg = owner;
+    let res = eval_predicate_bool(&decl.predicate, &env, ctx);
+    ctx.pkg = previous;
+    res
+}
+
+fn eval_struct_invariant<'a>(
+    owner: &'a Package,
+    decl: &StructDecl,
+    fields: &BTreeMap<String, SV>,
+    self_val: SV,
+    ctx: &mut SymCtx<'a>,
+) -> UR<F> {
+    let inv = decl
+        .invariant
+        .as_ref()
+        .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+    let mut env = fields.clone();
+    env.insert("self".to_string(), self_val);
+    let previous = ctx.pkg;
+    ctx.pkg = owner;
+    let res = eval_predicate_bool(inv, &env, ctx);
+    ctx.pkg = previous;
+    res
+}
+
+fn eval_enum_invariant<'a>(
+    owner: &'a Package,
+    decl: &EnumDecl,
+    self_val: SV,
+    ctx: &mut SymCtx<'a>,
+) -> UR<F> {
+    let inv = decl
+        .invariant
+        .as_ref()
+        .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+    let mut env = BTreeMap::new();
+    env.insert("self".to_string(), self_val);
+    let previous = ctx.pkg;
+    ctx.pkg = owner;
+    let res = eval_predicate_bool(inv, &env, ctx);
+    ctx.pkg = previous;
+    res
+}
+
+fn type_construct_predicates(
+    ctx: &mut SymCtx,
+    ty: &TypeExpr,
+    value: &SV,
+    skip_refine: bool,
+) -> UR<Vec<F>> {
+    let pkg = ctx.pkg;
+    if !skip_refine {
+        if let Some((owner, decl)) = pkg.find_refine_owner(&ty.name) {
+            let decl = decl.clone();
+            return Ok(vec![eval_refine_predicate(
+                owner,
+                &decl,
+                value.clone(),
+                ctx,
+            )?]);
+        }
+    }
+    if let Some((owner, decl)) = pkg.find_struct_owner(&ty.name) {
+        if decl.invariant.is_some() {
+            let decl = decl.clone();
+            let SV::Struct { fields } = value else {
+                return Err(Unknown::new("unsupported-construct"));
+            };
+            return Ok(vec![eval_struct_invariant(
+                owner,
+                &decl,
+                fields,
+                value.clone(),
+                ctx,
+            )?]);
+        }
+    }
+    if let Some((owner, decl)) = pkg.find_enum_owner(&ty.name) {
+        if decl.invariant.is_some() {
+            let decl = decl.clone();
+            return Ok(vec![eval_enum_invariant(owner, &decl, value.clone(), ctx)?]);
+        }
+    }
+    Ok(Vec::new())
+}
+
+fn emit_type_construction(
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+    line: usize,
+    ty: &TypeExpr,
+    value: &SV,
+    skip_refine: bool,
+) -> UR<()> {
+    if !mode.checked {
+        return Ok(());
+    }
+    match type_construct_predicates(ctx, ty, value, skip_refine) {
+        Ok(preds) => {
+            let base_conds = mode.conds.clone();
+            for pred in &preds {
+                push_construct_vc(ctx, &base_conds, line, pred.clone(), None);
+            }
+            for pred in preds {
+                mode.conds.push(pred);
+            }
+        }
+        Err(e) => {
+            let reason = unknown_reason(&e.reason);
+            push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
+        }
+    }
+    Ok(())
+}
+
+fn emit_struct_constructor_constraints<'a>(
+    ctx: &mut SymCtx<'a>,
+    mode: &mut EvalMode,
+    line: usize,
+    owner: &'a Package,
+    decl: &StructDecl,
+    fields: &BTreeMap<String, SV>,
+    self_val: &SV,
+) -> UR<()> {
+    if !mode.checked {
+        return Ok(());
+    }
+    let previous = ctx.pkg;
+    ctx.pkg = owner;
+    for (fname, fty) in &decl.fields {
+        if let Some(fval) = fields.get(fname) {
+            emit_type_construction(ctx, mode, line, fty, fval, false)?;
+        }
+    }
+    if decl.invariant.is_some() {
+        match eval_struct_invariant(owner, decl, fields, self_val.clone(), ctx) {
+            Ok(pred) => {
+                push_construct_vc(ctx, &mode.conds.clone(), line, pred.clone(), None);
+                mode.conds.push(pred);
+            }
+            Err(e) => {
+                let reason = unknown_reason(&e.reason);
+                push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
+            }
+        }
+    }
+    ctx.pkg = previous;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_enum_constructor_constraints<'a>(
+    ctx: &mut SymCtx<'a>,
+    mode: &mut EvalMode,
+    line: usize,
+    owner: &'a Package,
+    decl: &EnumDecl,
+    variant: &str,
+    payload: &[SV],
+    self_val: &SV,
+) -> UR<()> {
+    if !mode.checked {
+        return Ok(());
+    }
+    let previous = ctx.pkg;
+    ctx.pkg = owner;
+    if let Some((_, ptypes)) = decl.variants.iter().find(|(name, _)| name == variant) {
+        for (arg, pty) in payload.iter().zip(ptypes.iter()) {
+            emit_type_construction(ctx, mode, line, pty, arg, false)?;
+        }
+    }
+    if decl.invariant.is_some() {
+        match eval_enum_invariant(owner, decl, self_val.clone(), ctx) {
+            Ok(pred) => {
+                push_construct_vc(ctx, &mode.conds.clone(), line, pred.clone(), None);
+                mode.conds.push(pred);
+            }
+            Err(e) => {
+                let reason = unknown_reason(&e.reason);
+                push_construct_vc(ctx, &mode.conds.clone(), line, f_const(true), Some(reason));
+            }
+        }
+    }
+    ctx.pkg = previous;
+    Ok(())
+}
+
+enum CheckCtor<'a> {
+    Refine(&'a Package, &'a RefineDecl),
+    Struct(&'a Package, &'a StructDecl),
+    Enum(&'a Package, &'a EnumDecl),
+}
+
+fn search_check_ctor<'a>(pkg: &'a Package, last: &str) -> Option<CheckCtor<'a>> {
+    let suffix = last.strip_prefix("check_")?;
+    let suffix_snake = crate::runtime::snake(suffix);
+    for r in &pkg.refines {
+        if crate::runtime::snake(&r.name) == suffix_snake || r.name == suffix {
+            return Some(CheckCtor::Refine(pkg, r));
+        }
+    }
+    for s in &pkg.structs {
+        if s.invariant.is_some()
+            && (crate::runtime::snake(&s.name) == suffix_snake || s.name == suffix)
+        {
+            return Some(CheckCtor::Struct(pkg, s));
+        }
+    }
+    for e in &pkg.enums {
+        if e.invariant.is_some()
+            && (crate::runtime::snake(&e.name) == suffix_snake || e.name == suffix)
+        {
+            return Some(CheckCtor::Enum(pkg, e));
+        }
+    }
+    None
+}
+
+fn resolve_check_ctor<'a>(pkg: &'a Package, name: &str) -> Option<CheckCtor<'a>> {
+    let last = name.rsplit(['.', ':']).next().unwrap_or(name);
+    if let Some((binding, _)) = name.split_once('.') {
+        if let Some((_, dep)) = pkg.imports.iter().find(|(b, _)| b == binding) {
+            if let Some(c) = search_check_ctor(dep, last) {
+                return Some(c);
+            }
+        }
+    }
+    if let Some(c) = search_check_ctor(pkg, last) {
+        return Some(c);
+    }
+    for (_, dep) in &pkg.imports {
+        if let Some(c) = search_check_ctor(dep, last) {
+            return Some(c);
+        }
+    }
+    None
 }
 
 fn emit_range_safety(
@@ -662,6 +992,130 @@ fn is_unimplemented_builtin_call(parts: &[String]) -> bool {
     )
 }
 
+fn resolve_enum_path_value(ctx: &SymCtx, parts: &[String]) -> Option<SV> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let variant = parts.last()?.clone();
+    let type_name = parts[..parts.len() - 1].join(".");
+    if type_name == "Option" || type_name == "Result" {
+        if type_name == "Option" {
+            return match variant.as_str() {
+                "None" => Some(sv_none()),
+                "Some" => Some(SV::Enum {
+                    ty: "Option".to_string(),
+                    variant,
+                    payload: Vec::new(),
+                }),
+                _ => None,
+            };
+        }
+        return Some(SV::Enum {
+            ty: "Result".to_string(),
+            variant,
+            payload: Vec::new(),
+        });
+    }
+    let (owner, decl) = ctx.pkg.find_enum_owner(&type_name)?;
+    if !decl.variants.iter().any(|(v, _)| *v == variant) {
+        return None;
+    }
+    Some(SV::Enum {
+        ty: owner.canonical_name(&decl.name),
+        variant,
+        payload: Vec::new(),
+    })
+}
+
+fn resolve_user_enum_variant<'a>(
+    pkg: &'a Package,
+    parts: &[String],
+) -> Option<(&'a Package, &'a EnumDecl, String)> {
+    if parts.len() < 2 {
+        return None;
+    }
+    let variant = parts.last()?.clone();
+    let type_name = parts[..parts.len() - 1].join(".");
+    let (owner, decl) = pkg.find_enum_owner(&type_name)?;
+    if !decl.variants.iter().any(|(v, _)| *v == variant) {
+        return None;
+    }
+    Some((owner, decl, variant))
+}
+
+fn eval_sv_eq(a: &SV, b: &SV) -> UR<F> {
+    match (a, b) {
+        (SV::Num { lin: la, .. }, SV::Num { lin: lb, .. }) => mk_cmp("==", la, lb),
+        (SV::Bool(fa), SV::Bool(fb)) => Ok(sv_iff(fa, fb)),
+        (
+            SV::Enum {
+                ty: ta,
+                variant: va,
+                payload: pa,
+            },
+            SV::Enum {
+                ty: tb,
+                variant: vb,
+                payload: pb,
+            },
+        ) => {
+            if ta != tb || va != vb || pa.len() != pb.len() {
+                return Ok(f_const(false));
+            }
+            let mut parts = Vec::new();
+            for (x, y) in pa.iter().zip(pb.iter()) {
+                parts.push(eval_sv_eq(x, y)?);
+            }
+            Ok(f_and(parts))
+        }
+        (SV::Option { some: sa, val: va }, SV::Option { some: sb, val: vb }) => {
+            let sa_false = matches!(sa, F::Const(false));
+            let sb_false = matches!(sb, F::Const(false));
+            if sa_false {
+                return Ok(f_not(sb.clone()));
+            }
+            if sb_false {
+                return Ok(f_not(sa.clone()));
+            }
+            let both_none = f_and(vec![f_not(sa.clone()), f_not(sb.clone())]);
+            let both_some = f_and(vec![sa.clone(), sb.clone(), eval_sv_eq(va, vb)?]);
+            Ok(f_or(vec![both_none, both_some]))
+        }
+        (SV::Unit, SV::Unit) => Ok(f_const(true)),
+        _ => Err(Unknown::new("comparison_on_non_num")),
+    }
+}
+
+fn eval_method_sym(
+    base: SV,
+    method: &str,
+    args: &[CallArg],
+    env: &BTreeMap<String, SV>,
+    ctx: &mut SymCtx,
+    mode: &mut EvalMode,
+) -> UR<SV> {
+    for a in args {
+        eval_sym(&a.e, env, ctx, mode)?;
+    }
+    match method {
+        "is_some" => match base {
+            SV::Option { some, .. } => Ok(sv_bool(some)),
+            SV::Enum { ty, variant, .. } if ty == "Option" => {
+                Ok(sv_bool(f_const(variant == "Some")))
+            }
+            _ => Err(Unknown::new("unsupported-construct")),
+        },
+        "is_none" => match base {
+            SV::Option { some, .. } => Ok(sv_bool(f_not(some))),
+            SV::Enum { ty, variant, .. } if ty == "Option" => {
+                Ok(sv_bool(f_const(variant == "None")))
+            }
+            _ => Err(Unknown::new("unsupported-construct")),
+        },
+        _ => Err(Unknown::owned(format!("unknown_fn:{}", method))),
+    }
+}
+
 fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<SV> {
     let line = e.line;
     match &e.kind {
@@ -681,9 +1135,12 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                     return Ok(v.clone());
                 }
                 if parts[0] == "None" {
-                    return Err(Unknown::new("unsupported_spec_expr"));
+                    return Ok(sv_none());
                 }
                 if let Some(v) = eval_binding_sym(&parts[0], ctx, mode)? {
+                    return Ok(v);
+                }
+                if let Some(v) = resolve_enum_path_value(ctx, parts) {
                     return Ok(v);
                 }
                 return Err(Unknown::owned(format!("unbound:{}", parts[0])));
@@ -697,6 +1154,28 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 if let Some(v) = eval_binding_sym(&prefix, ctx, mode)? {
                     return project_sv_fields(v, &parts[cut..]);
                 }
+            }
+            if let Some((owner, decl, variant)) = resolve_user_enum_variant(ctx.pkg, parts) {
+                let decl = decl.clone();
+                let self_val = SV::Enum {
+                    ty: owner.canonical_name(&decl.name),
+                    variant: variant.clone(),
+                    payload: Vec::new(),
+                };
+                emit_enum_constructor_constraints(
+                    ctx,
+                    mode,
+                    e.line,
+                    owner,
+                    &decl,
+                    &variant,
+                    &[],
+                    &self_val,
+                )?;
+                return Ok(self_val);
+            }
+            if let Some(v) = resolve_enum_path_value(ctx, parts) {
+                return Ok(v);
             }
             Err(Unknown::owned(format!("unbound:{}", parts[0])))
         }
@@ -762,6 +1241,10 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             let lv = eval_sym(l, env, ctx, mode)?;
             let rv = eval_sym(r, env, ctx, mode)?;
             if matches!(op.as_str(), "==" | "!=" | "<" | "<=" | ">" | ">=") {
+                if matches!(op.as_str(), "==" | "!=") {
+                    let eq = eval_sv_eq(&lv, &rv)?;
+                    return Ok(sv_bool(if op == "!=" { f_not(eq) } else { eq }));
+                }
                 return match (lv, rv) {
                     (SV::Num { lin: ll, .. }, SV::Num { lin: rr, .. }) => {
                         Ok(sv_bool(mk_cmp(op, &ll, &rr)?))
@@ -829,28 +1312,172 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             }
         }
         ExprKind::Call { callee, args } => {
+            if let ExprKind::Field { base, name } = &callee.kind {
+                let base_val = eval_sym(base, env, ctx, mode)?;
+                return eval_method_sym(base_val, name, args, env, ctx, mode);
+            }
             let parts = match &callee.kind {
                 ExprKind::Path(p) => p,
                 _ => return Err(Unknown::new("unsupported_spec_expr")),
             };
             let name = parts.join(".");
-            if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
-                for a in args {
-                    eval_sym(&a.e, env, ctx, mode)?;
-                }
-                return Err(Unknown::new("unsupported_spec_expr"));
+            if parts.len() >= 2
+                && (env.contains_key(&parts[0]) || ctx.pkg.find_binding_owner(&parts[0]).is_some())
+            {
+                let base_expr = Expr {
+                    kind: ExprKind::Path(parts[..parts.len() - 1].to_vec()),
+                    line: e.line,
+                };
+                let base_val = eval_sym(&base_expr, env, ctx, mode)?;
+                return eval_method_sym(base_val, parts.last().unwrap(), args, env, ctx, mode);
             }
-            if ctx.pkg.find_struct_owner(&name).is_some() {
-                let mut fields = BTreeMap::new();
+            if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
+                if args.len() != 1 {
+                    return Err(Unknown::new("arity"));
+                }
+                let v = eval_sym(&args[0].e, env, ctx, mode)?;
+                if name == "Some" {
+                    return Ok(sv_some(v));
+                }
+                return Ok(SV::Enum {
+                    ty: "Result".to_string(),
+                    variant: name,
+                    payload: vec![v],
+                });
+            }
+            if parts.len() >= 2 {
+                let variant = parts.last().unwrap().clone();
+                let type_name = parts[..parts.len() - 1].join(".");
+                if type_name == "Option" {
+                    if args.len() != 1 {
+                        return Err(Unknown::new("arity"));
+                    }
+                    let v = eval_sym(&args[0].e, env, ctx, mode)?;
+                    return Ok(match variant.as_str() {
+                        "Some" => sv_some(v),
+                        "None" => sv_none(),
+                        _ => return Err(Unknown::new("unsupported-construct")),
+                    });
+                }
+                if type_name == "Result" {
+                    let mut payload = Vec::new();
+                    for a in args {
+                        payload.push(eval_sym(&a.e, env, ctx, mode)?);
+                    }
+                    return Ok(SV::Enum {
+                        ty: "Result".to_string(),
+                        variant,
+                        payload,
+                    });
+                }
+                if let Some((owner, ed)) = ctx.pkg.find_enum_owner(&type_name) {
+                    let ed = ed.clone();
+                    if !ed.variants.iter().any(|(v, _)| *v == variant) {
+                        return Err(Unknown::owned(format!("unknown_variant:{}", variant)));
+                    }
+                    let mut payload = Vec::with_capacity(args.len());
+                    for a in args {
+                        payload.push(eval_sym(&a.e, env, ctx, mode)?);
+                    }
+                    let self_val = SV::Enum {
+                        ty: owner.canonical_name(&ed.name),
+                        variant: variant.clone(),
+                        payload: payload.clone(),
+                    };
+                    emit_enum_constructor_constraints(
+                        ctx, mode, e.line, owner, &ed, &variant, &payload, &self_val,
+                    )?;
+                    return Ok(self_val);
+                }
+            }
+            if let Some(ctor) = resolve_check_ctor(ctx.pkg, &name) {
+                let mut eval_args = Vec::with_capacity(args.len());
                 for a in args {
-                    match &a.name {
-                        Some(fname) => {
-                            fields.insert(fname.clone(), eval_sym(&a.e, env, ctx, mode)?);
+                    eval_args.push(eval_sym(&a.e, env, ctx, mode)?);
+                }
+                return match ctor {
+                    CheckCtor::Refine(owner, decl) => {
+                        if eval_args.len() != 1 {
+                            return Err(Unknown::new("arity"));
                         }
-                        None => return Err(Unknown::new("positional_struct")),
+                        let arg = eval_args[0].clone();
+                        let pred = eval_refine_predicate(owner, decl, arg.clone(), ctx)?;
+                        Ok(SV::Option {
+                            some: pred,
+                            val: Box::new(arg),
+                        })
+                    }
+                    CheckCtor::Struct(owner, decl) => {
+                        let mut fields = BTreeMap::new();
+                        if args.iter().all(|a| a.name.is_none()) {
+                            if eval_args.len() != decl.fields.len() {
+                                return Err(Unknown::new("arity"));
+                            }
+                            for ((fname, _), v) in decl.fields.iter().zip(eval_args) {
+                                fields.insert(fname.clone(), v);
+                            }
+                        } else {
+                            for (a, v) in args.iter().zip(eval_args) {
+                                match &a.name {
+                                    Some(fname) => {
+                                        fields.insert(fname.clone(), v);
+                                    }
+                                    None => return Err(Unknown::new("arity")),
+                                }
+                            }
+                        }
+                        let sv = SV::Struct {
+                            fields: fields.clone(),
+                        };
+                        let pred = eval_struct_invariant(owner, decl, &fields, sv.clone(), ctx)?;
+                        Ok(SV::Option {
+                            some: pred,
+                            val: Box::new(sv),
+                        })
+                    }
+                    CheckCtor::Enum(owner, decl) => {
+                        if eval_args.len() != 1 {
+                            return Err(Unknown::new("arity"));
+                        }
+                        let arg = eval_args[0].clone();
+                        let pred = eval_enum_invariant(owner, decl, arg.clone(), ctx)?;
+                        Ok(SV::Option {
+                            some: pred,
+                            val: Box::new(arg),
+                        })
+                    }
+                };
+            }
+            if let Some((owner, sd)) = ctx.pkg.find_struct_owner(&name) {
+                let sd = sd.clone();
+                let mut fields = BTreeMap::new();
+                let has_named = args.iter().any(|a| a.name.is_some());
+                if has_named {
+                    for a in args {
+                        match &a.name {
+                            Some(fname) => {
+                                fields.insert(fname.clone(), eval_sym(&a.e, env, ctx, mode)?);
+                            }
+                            None => {
+                                return Err(Unknown::new("positional_struct"));
+                            }
+                        }
+                    }
+                } else {
+                    if args.len() != sd.fields.len() {
+                        return Err(Unknown::new("arity"));
+                    }
+                    for ((fname, _), a) in sd.fields.iter().zip(args.iter()) {
+                        fields.insert(fname.clone(), eval_sym(&a.e, env, ctx, mode)?);
                     }
                 }
-                return Ok(SV::Struct { fields });
+                let self_val = SV::Struct {
+                    fields: fields.clone(),
+                };
+                emit_struct_constructor_constraints(
+                    ctx, mode, e.line, owner, &sd, &fields, &self_val,
+                )?;
+                return Ok(self_val);
             }
             let (owner, fn_decl) = match ctx.pkg.find_fn_owner(&name) {
                 Some((owner, f)) => (owner, f.clone()),
@@ -865,15 +1492,31 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             for a in args {
                 eval_args.push(eval_sym(&a.e, env, ctx, mode)?);
             }
-            inline_call(owner, &fn_decl, eval_args, ctx, mode)
+            for (arg, (_, pty)) in eval_args.iter().zip(fn_decl.params.iter()) {
+                emit_type_construction(ctx, mode, e.line, pty, arg, false)?;
+            }
+            let result = inline_call(owner, &fn_decl, eval_args, ctx, mode, e.line)?;
+            if let Some(ret_ty) = &fn_decl.ret {
+                emit_type_construction(ctx, mode, e.line, ret_ty, &result, false)?;
+            }
+            Ok(result)
         }
         ExprKind::Unsupported { .. }
         | ExprKind::Index { .. }
         | ExprKind::Try(_)
         | ExprKind::Match { .. } => Err(Unknown::new("unsupported-construct")),
+        ExprKind::Field { base, name } => {
+            let b = eval_sym(base, env, ctx, mode)?;
+            match b {
+                SV::Struct { fields } => fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| Unknown::owned(format!("unknown_field:{}", name))),
+                _ => Err(Unknown::new("non_struct_field")),
+            }
+        }
         ExprKind::Map(_)
         | ExprKind::Dict(_)
-        | ExprKind::Field { .. }
         | ExprKind::List(_)
         | ExprKind::Record(_)
         | ExprKind::Lambda { .. }
@@ -928,6 +1571,7 @@ fn inline_call<'a>(
     args: Vec<SV>,
     ctx: &mut SymCtx<'a>,
     mode: &mut EvalMode,
+    _call_line: usize,
 ) -> UR<SV> {
     let stack_id = format!("{}::{}", owner.key, fn_decl.name);
     if ctx.stack.iter().any(|s| s == &stack_id) {
@@ -944,6 +1588,7 @@ fn inline_call<'a>(
             return Err(Unknown::new("arity"));
         }
         let mut fenv = BTreeMap::new();
+        let mut ftypes = BTreeMap::new();
         for (i, (pname, pty)) in fn_decl.params.iter().enumerate() {
             let mut arg = args[i].clone();
             if mode.checked {
@@ -955,6 +1600,7 @@ fn inline_call<'a>(
                 }
             }
             fenv.insert(pname.clone(), arg);
+            ftypes.insert(pname.clone(), pty.clone());
         }
         let mut pre = mode.conds.clone();
         for c in &fn_decl.clauses {
@@ -963,14 +1609,17 @@ fn inline_call<'a>(
             }
         }
         let old_ret = ctx.ret_fixed;
+        let old_ret_ty = ctx.ret_type.clone();
         ctx.ret_fixed = fn_decl
             .ret
             .as_ref()
             .and_then(|t| fixed_int_type(t, ctx.pkg));
+        ctx.ret_type = fn_decl.ret.clone();
         ctx.stack.push(stack_id);
-        let outs_res = exec_block(&fn_decl.body, pre, fenv, ctx, mode.checked);
+        let outs_res = exec_block(&fn_decl.body, pre, fenv, ftypes, ctx, mode.checked);
         ctx.stack.pop();
         ctx.ret_fixed = old_ret;
+        ctx.ret_type = old_ret_ty;
         let outs = outs_res?;
         if outs.len() != 1 {
             return Err(Unknown::new("inlining"));
@@ -1002,30 +1651,279 @@ fn inline_call<'a>(
     result
 }
 
-fn finish_outcomes(outs: &[Outcome]) -> Vec<(Vec<F>, SV)> {
+fn finish_outcomes(outs: &[Outcome]) -> Vec<(Vec<F>, SV, bool)> {
     let mut res = Vec::new();
     for o in outs {
         if o.done {
             if let Some(v) = &o.ret {
-                res.push((o.conds.clone(), v.clone()));
+                res.push((o.conds.clone(), v.clone(), true));
             }
         } else if let Some(v) = &o.last {
-            res.push((o.conds.clone(), v.clone()));
+            res.push((o.conds.clone(), v.clone(), false));
         }
     }
     res
+}
+
+fn enum_variant_known(ctx: &SymCtx, ty: &str, name: &str) -> bool {
+    if ty == "Option" {
+        return name == "Some" || name == "None";
+    }
+    if ty == "Result" {
+        return name == "Ok" || name == "Err";
+    }
+    if let Some(decl) = ctx.pkg.find_enum(ty) {
+        return decl.variants.iter().any(|(v, _)| v == name);
+    }
+    false
+}
+
+fn match_pattern_sym(
+    pattern: &Pattern,
+    value: &SV,
+    env: &mut BTreeMap<String, SV>,
+    ctx: &SymCtx,
+) -> UR<F> {
+    match pattern {
+        Pattern::Wildcard => Ok(f_const(true)),
+        Pattern::NoneLit => match value {
+            SV::Option { some, .. } => Ok(f_not(some.clone())),
+            SV::Enum { ty, variant, .. } if ty == "Option" => Ok(f_const(variant == "None")),
+            _ => Err(Unknown::new("unsupported-construct")),
+        },
+        Pattern::Or(_) => Err(Unknown::new("unsupported-construct")),
+        Pattern::Struct { fields, .. } => match value {
+            SV::Struct { fields: actual } => {
+                let mut parts = Vec::new();
+                for (fname, fpat) in fields {
+                    let fval = actual
+                        .get(fname)
+                        .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+                    parts.push(match_pattern_sym(fpat, fval, env, ctx)?);
+                }
+                Ok(f_and(parts))
+            }
+            _ => Err(Unknown::new("unsupported-construct")),
+        },
+        Pattern::Variant { path, args } => {
+            if path.is_empty() {
+                return Err(Unknown::new("unsupported-construct"));
+            }
+            let name = path.last().unwrap().as_str();
+            match value {
+                SV::Option { some, val } => {
+                    if name == "Some" {
+                        let mut conds = vec![some.clone()];
+                        if args.len() > 1 {
+                            return Err(Unknown::new("unsupported-construct"));
+                        }
+                        if let Some(inner) = args.first() {
+                            conds.push(match_pattern_sym(inner, val, env, ctx)?);
+                        }
+                        Ok(f_and(conds))
+                    } else if name == "None" {
+                        if !args.is_empty() {
+                            return Err(Unknown::new("unsupported-construct"));
+                        }
+                        Ok(f_not(some.clone()))
+                    } else if path.len() == 1 && args.is_empty() {
+                        env.insert(name.to_string(), value.clone());
+                        Ok(f_const(true))
+                    } else {
+                        Ok(f_const(false))
+                    }
+                }
+                SV::Enum {
+                    ty,
+                    variant,
+                    payload,
+                } => {
+                    let known = enum_variant_known(ctx, ty, name);
+                    if path.len() == 1 && args.is_empty() && !known {
+                        env.insert(name.to_string(), value.clone());
+                        return Ok(f_const(true));
+                    }
+                    if ty == "Option" {
+                        return Ok(f_const(variant == name));
+                    }
+                    if variant != name || payload.len() != args.len() {
+                        return Ok(f_const(false));
+                    }
+                    let mut conds = Vec::new();
+                    for (p, v) in args.iter().zip(payload.iter()) {
+                        conds.push(match_pattern_sym(p, v, env, ctx)?);
+                    }
+                    Ok(f_and(conds))
+                }
+                _ => {
+                    if path.len() == 1 && args.is_empty() {
+                        env.insert(name.to_string(), value.clone());
+                        Ok(f_const(true))
+                    } else {
+                        Err(Unknown::new("unsupported-construct"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn eval_match_outcomes(
+    scrutinee: &Expr,
+    arms: &[MatchArm],
+    base: Outcome,
+    ctx: &mut SymCtx,
+    checked: bool,
+) -> UR<Vec<Outcome>> {
+    let mut smode = EvalMode::with_checked(checked, base.conds.clone());
+    let scrut = eval_sym(scrutinee, &base.env, ctx, &mut smode)?;
+    let base_conds = smode.conds;
+    match scrut {
+        SV::Option { .. } | SV::Enum { .. } | SV::Struct { .. } => {}
+        _ => return Err(Unknown::new("unsupported-construct")),
+    }
+    let mut prior: Vec<F> = Vec::new();
+    let mut out: Vec<Outcome> = Vec::new();
+    for arm in arms {
+        let mut b_env = base.env.clone();
+        let b_types = base.types.clone();
+        let mut arm_conds = base_conds.clone();
+        for p in &prior {
+            arm_conds.push(f_not(p.clone()));
+        }
+        let pat_cond = match_pattern_sym(&arm.pattern, &scrut, &mut b_env, ctx)?;
+        arm_conds.push(pat_cond.clone());
+        let mut taken_cond = pat_cond;
+        if let Some(guard) = &arm.guard {
+            let mut gmode = EvalMode::with_checked(checked, arm_conds.clone());
+            let gf = eval_bool(guard, &b_env, ctx, &mut gmode)?;
+            arm_conds = gmode.conds;
+            arm_conds.push(gf.clone());
+            taken_cond = f_and(vec![taken_cond, gf]);
+        }
+        match &arm.body {
+            MatchBody::Expr(e) => {
+                let mut emode = EvalMode::with_checked(checked, arm_conds);
+                let v = eval_sym(e, &b_env, ctx, &mut emode)?;
+                out.push(Outcome {
+                    conds: emode.conds,
+                    env: b_env,
+                    types: b_types,
+                    last: Some(v),
+                    done: false,
+                    ret: None,
+                });
+            }
+            MatchBody::Block(stmts) => {
+                let mut branches = exec_block(stmts, arm_conds, b_env, b_types, ctx, checked)?;
+                out.append(&mut branches);
+            }
+        }
+        prior.push(taken_cond);
+    }
+    Ok(out)
+}
+
+fn finish_let_value(
+    o: Outcome,
+    name: &str,
+    ty: &Option<TypeExpr>,
+    line: usize,
+    mut v: SV,
+    ctx: &mut SymCtx,
+    checked: bool,
+) -> UR<Outcome> {
+    let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+    if let Some(t) = ty {
+        if let SV::Num { lin, .. } = &v {
+            if let Some(ft) = fixed_int_type(t, ctx.pkg) {
+                if checked {
+                    emit_range_safety(ctx, &mut mode, line, ft, lin)?;
+                }
+            }
+        }
+        v = apply_sv_type(v, t, ctx.pkg);
+        emit_type_construction(ctx, &mut mode, line, t, &v, false)?;
+    }
+    let mut o = o;
+    o.conds = mode.conds;
+    if let Some(t) = ty {
+        o.types.insert(name.to_string(), t.clone());
+    }
+    o.env.insert(name.to_string(), v.clone());
+    o.last = Some(v);
+    Ok(o)
+}
+
+fn finish_assign_value(
+    o: Outcome,
+    name: &str,
+    line: usize,
+    mut v: SV,
+    ctx: &mut SymCtx,
+    checked: bool,
+) -> UR<Outcome> {
+    let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+    let declared_ty = o.types.get(name).cloned();
+    if checked {
+        if let Some(SV::Num { ty: Some(ft), .. }) = o.env.get(name) {
+            if let SV::Num { lin, .. } = &v {
+                let ft = *ft;
+                emit_range_safety(ctx, &mut mode, line, ft, lin)?;
+                v = sv_num_typed(lin.clone(), Some(ft));
+            }
+        }
+    }
+    if let Some(t) = &declared_ty {
+        v = apply_sv_type(v, t, ctx.pkg);
+        emit_type_construction(ctx, &mut mode, line, t, &v, false)?;
+    }
+    let mut o = o;
+    o.conds = mode.conds;
+    o.env.insert(name.to_string(), v.clone());
+    o.last = Some(v);
+    Ok(o)
+}
+
+fn finish_return_value(
+    o: Outcome,
+    line: usize,
+    mut v: SV,
+    ctx: &mut SymCtx,
+    checked: bool,
+) -> UR<Outcome> {
+    let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+    if checked {
+        if let Some(ft) = ctx.ret_fixed {
+            if let SV::Num { lin, .. } = &v {
+                emit_range_safety(ctx, &mut mode, line, ft, lin)?;
+                v = sv_num_typed(lin.clone(), Some(ft));
+            }
+        }
+    }
+    if let Some(ret_ty) = ctx.ret_type.clone() {
+        emit_type_construction(ctx, &mut mode, line, &ret_ty, &v, true)?;
+    }
+    let mut o = o;
+    o.conds = mode.conds;
+    o.done = true;
+    o.ret = Some(v.clone());
+    o.last = Some(v);
+    Ok(o)
 }
 
 fn exec_block(
     stmts: &[Stmt],
     conds: Vec<F>,
     env: BTreeMap<String, SV>,
+    types: BTreeMap<String, TypeExpr>,
     ctx: &mut SymCtx,
     checked: bool,
 ) -> UR<Vec<Outcome>> {
     let mut outs = vec![Outcome {
         conds,
         env,
+        types,
         last: None,
         done: false,
         ret: None,
@@ -1050,44 +1948,55 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             Err(Unknown::new("unsupported-construct"))
         }
         Stmt::Let { name, ty, e, .. } => {
-            let line_conds = o.conds.clone();
-            let mut mode = EvalMode::with_checked(checked, line_conds);
-            let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
-            if let Some(t) = ty {
-                if let SV::Num { lin, .. } = &v {
-                    if let Some(ft) = fixed_int_type(t, ctx.pkg) {
-                        if checked {
-                            emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
-                        }
+            if let ExprKind::Match { scrutinee, arms } = &e.kind {
+                let branches = eval_match_outcomes(scrutinee, arms, o, ctx, checked)?;
+                let mut out = Vec::new();
+                for b in branches {
+                    if b.done {
+                        out.push(b);
+                        continue;
                     }
+                    let v = b
+                        .last
+                        .clone()
+                        .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+                    out.push(finish_let_value(b, name, ty, e.line, v, ctx, checked)?);
                 }
-                v = apply_sv_type(v, t, ctx.pkg);
+                return Ok(out);
             }
+            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+            let v = eval_sym(e, &o.env, ctx, &mut mode)?;
             let mut o = o;
             o.conds = mode.conds;
-            o.env.insert(name.clone(), v.clone());
-            o.last = Some(v);
-            Ok(vec![o])
+            finish_let_value(o, name, ty, e.line, v, ctx, checked).map(|x| vec![x])
         }
         Stmt::Assign { name, e } => {
-            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
-            let mut v = eval_sym(e, &o.env, ctx, &mut mode)?;
-            if checked {
-                if let Some(SV::Num { ty: Some(ft), .. }) = o.env.get(name) {
-                    if let SV::Num { lin, .. } = &v {
-                        let ft = *ft;
-                        emit_range_safety(ctx, &mut mode, e.line, ft, lin)?;
-                        v = sv_num_typed(lin.clone(), Some(ft));
+            if let ExprKind::Match { scrutinee, arms } = &e.kind {
+                let branches = eval_match_outcomes(scrutinee, arms, o, ctx, checked)?;
+                let mut out = Vec::new();
+                for b in branches {
+                    if b.done {
+                        out.push(b);
+                        continue;
                     }
+                    let v = b
+                        .last
+                        .clone()
+                        .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+                    out.push(finish_assign_value(b, name, e.line, v, ctx, checked)?);
                 }
+                return Ok(out);
             }
+            let mut mode = EvalMode::with_checked(checked, o.conds.clone());
+            let v = eval_sym(e, &o.env, ctx, &mut mode)?;
             let mut o = o;
             o.conds = mode.conds;
-            o.env.insert(name.clone(), v.clone());
-            o.last = Some(v);
-            Ok(vec![o])
+            finish_assign_value(o, name, e.line, v, ctx, checked).map(|x| vec![x])
         }
         Stmt::Expr(e) => {
+            if let ExprKind::Match { scrutinee, arms } = &e.kind {
+                return eval_match_outcomes(scrutinee, arms, o, ctx, checked);
+            }
             let mut mode = EvalMode::with_checked(checked, o.conds.clone());
             let v = eval_sym(e, &o.env, ctx, &mut mode)?;
             let mut o = o;
@@ -1105,26 +2014,33 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             Ok(vec![o])
         }
         Stmt::Return(e) => {
+            if let Some(expr) = e {
+                if let ExprKind::Match { scrutinee, arms } = &expr.kind {
+                    let branches = eval_match_outcomes(scrutinee, arms, o, ctx, checked)?;
+                    let mut out = Vec::new();
+                    for b in branches {
+                        if b.done {
+                            out.push(b);
+                            continue;
+                        }
+                        let v = b
+                            .last
+                            .clone()
+                            .ok_or_else(|| Unknown::new("unsupported-construct"))?;
+                        out.push(finish_return_value(b, expr.line, v, ctx, checked)?);
+                    }
+                    return Ok(out);
+                }
+            }
             let mut mode = EvalMode::with_checked(checked, o.conds.clone());
-            let mut v = match e {
+            let v = match e {
                 Some(expr) => eval_sym(expr, &o.env, ctx, &mut mode)?,
                 None => sv_num(lin_num_i128(0)),
             };
-            if checked {
-                if let Some(ft) = ctx.ret_fixed {
-                    if let SV::Num { lin, .. } = &v {
-                        let line = e.as_ref().map(|x| x.line).unwrap_or(0);
-                        emit_range_safety(ctx, &mut mode, line, ft, lin)?;
-                        v = sv_num_typed(lin.clone(), Some(ft));
-                    }
-                }
-            }
+            let line = e.as_ref().map(|x| x.line).unwrap_or(0);
             let mut o = o;
             o.conds = mode.conds;
-            o.done = true;
-            o.ret = Some(v.clone());
-            o.last = Some(v);
-            Ok(vec![o])
+            finish_return_value(o, line, v, ctx, checked).map(|x| vec![x])
         }
         Stmt::If {
             cond,
@@ -1136,12 +2052,26 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             let base_conds = cmode.conds;
             let mut then_conds = base_conds.clone();
             then_conds.push(cond_f.clone());
-            let then_outs = exec_block(then_body, then_conds, o.env.clone(), ctx, checked)?;
+            let then_outs = exec_block(
+                then_body,
+                then_conds,
+                o.env.clone(),
+                o.types.clone(),
+                ctx,
+                checked,
+            )?;
             let else_outs = match else_body {
                 Some(els) => {
                     let mut else_conds = base_conds.clone();
                     else_conds.push(f_not(cond_f));
-                    exec_block(els, else_conds, o.env.clone(), ctx, checked)?
+                    exec_block(
+                        els,
+                        else_conds,
+                        o.env.clone(),
+                        o.types.clone(),
+                        ctx,
+                        checked,
+                    )?
                 }
                 None => {
                     let mut else_conds = base_conds.clone();
@@ -1149,6 +2079,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
                     vec![Outcome {
                         conds: else_conds,
                         env: o.env.clone(),
+                        types: o.types.clone(),
                         last: None,
                         done: false,
                         ret: None,
@@ -1203,7 +2134,14 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             let mut body_conds = o.conds.clone();
             body_conds.push(inv_h.clone());
             body_conds.push(cond_h.clone());
-            let body_outs = exec_block(body, body_conds, env_h.clone(), ctx, checked)?;
+            let body_outs = exec_block(
+                body,
+                body_conds,
+                env_h.clone(),
+                o.types.clone(),
+                ctx,
+                checked,
+            )?;
             let mut return_outs: Vec<Outcome> = Vec::new();
             for bo in body_outs {
                 let inv_after = eval_spec_bool(inv_expr, &bo.env, ctx)?;
@@ -1224,6 +2162,7 @@ fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Ou
             let exit = Outcome {
                 conds: exit_conds.clone(),
                 env: env_h,
+                types: o.types.clone(),
                 last: None,
                 done: false,
                 ret: None,
@@ -1793,6 +2732,138 @@ pub fn is_syntactically_true(e: &Expr) -> bool {
     matches!(e.kind, ExprKind::Bool(true))
 }
 
+fn predicate_expr_supported(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Num(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Path(_) => true,
+        ExprKind::Un { op, e } => matches!(op.as_str(), "!" | "-") && predicate_expr_supported(e),
+        ExprKind::Bin { op, l, r } => {
+            matches!(
+                op.as_str(),
+                "+" | "-" | "*" | "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||"
+            ) && predicate_expr_supported(l)
+                && predicate_expr_supported(r)
+        }
+        _ => false,
+    }
+}
+
+/// Collect A4/A9 declaration-support obligations for `pkg` and every imported
+/// dependency, deduplicating packages through `seen`.
+pub fn collect_declaration_support_obligations(
+    pkg: &Package,
+    file: &str,
+    seen: &mut BTreeSet<String>,
+    out: &mut Vec<Obligation>,
+) {
+    let key = if pkg.key.is_empty() {
+        format!("name:{}", pkg.name)
+    } else {
+        pkg.key.clone()
+    };
+    if !seen.insert(key) {
+        return;
+    }
+    let decl_file = if file.is_empty() {
+        pkg.source_file.as_str()
+    } else {
+        file
+    };
+    for refine in &pkg.refines {
+        if !(refine.api || refine.exported) {
+            continue;
+        }
+        let qual = format!("{}.{}", pkg.name, refine.name);
+        let reason_code = if refine.generic {
+            Some("unsupported-generic")
+        } else if refine.predicate_unsupported.is_some()
+            || !predicate_expr_supported(&refine.predicate)
+        {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#refine", qual),
+                &qual,
+                "refine",
+                Some(decl_file),
+                Some(refine.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for sd in &pkg.structs {
+        if !(sd.api || sd.exported) {
+            continue;
+        }
+        let Some(inv) = &sd.invariant else {
+            continue;
+        };
+        let qual = format!("{}.{}", pkg.name, sd.name);
+        let reason_code = if sd.generic {
+            Some("unsupported-generic")
+        } else if sd.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#invariant", qual),
+                &qual,
+                "invariant",
+                Some(decl_file),
+                Some(sd.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for ed in &pkg.enums {
+        if !(ed.api || ed.exported) {
+            continue;
+        }
+        let Some(inv) = &ed.invariant else {
+            continue;
+        };
+        let qual = format!("{}.{}", pkg.name, ed.name);
+        let reason_code = if ed.generic {
+            Some("unsupported-generic")
+        } else if ed.predicate_unsupported.is_some() || !predicate_expr_supported(inv) {
+            Some("unsupported-predicate")
+        } else {
+            None
+        };
+        if let Some(code) = reason_code {
+            let mut ob = Obligation::base(
+                &format!("{}#invariant", qual),
+                &qual,
+                "invariant",
+                Some(decl_file),
+                Some(ed.line),
+                Status::Failed,
+            );
+            ob.trivially_satisfied = false;
+            ob.reason = Some(code.to_string());
+            out.push(ob);
+        }
+    }
+    for (_, dep) in &pkg.imports {
+        let dep_file = if dep.source_file.is_empty() {
+            decl_file
+        } else {
+            dep.source_file.as_str()
+        };
+        collect_declaration_support_obligations(dep, dep_file, seen, out);
+    }
+}
+
 pub fn is_refined_type_name(ty: &TypeExpr, pkg: &Package) -> bool {
     if ty.name == "Option" || ty.name == "Result" || !ty.args.is_empty() {
         return false;
@@ -1931,7 +3002,7 @@ impl<'a> Verifier<'a> {
                     env_ref.insert("self".to_string(), self_val);
                     let previous_pkg = ctx0.pkg;
                     ctx0.pkg = ref_owner;
-                    let f_res = eval_spec_bool(&ref_decl.predicate, &env_ref, &mut ctx0);
+                    let f_res = eval_predicate_bool(&ref_decl.predicate, &env_ref, &mut ctx0);
                     ctx0.pkg = previous_pkg;
                     param_pre.push(f_res?);
                 }
@@ -1942,7 +3013,7 @@ impl<'a> Verifier<'a> {
             Ok(())
         })();
         if let Err(e) = pre_setup {
-            let reason = format!("unknown: {}", e.reason);
+            let reason = unknown_reason(&e.reason);
             for (idx, _) in requires.iter().enumerate() {
                 let mut ob = Obligation::base(
                     &format!("{}#requires[{}]", qual, idx),
@@ -2036,7 +3107,7 @@ impl<'a> Verifier<'a> {
                         mark(Status::Unknown),
                     );
                     ob.assumptions = assumption_list.clone();
-                    ob.reason = Some(format!("unknown: {}", e.reason));
+                    ob.reason = Some(unknown_reason(&e.reason));
                     obs.push(ob);
                 }
             }
@@ -2046,11 +3117,13 @@ impl<'a> Verifier<'a> {
         // execution error so overflow side-condition VCs collected before the
         // error are still reported.
         let mut ctx = self.sym_ctx();
-        let body_run: UR<Vec<(Vec<F>, SV)>> = (|| {
+        let body_run: UR<Vec<(Vec<F>, SV, bool)>> = (|| {
             let mut env: BTreeMap<String, SV> = BTreeMap::new();
+            let mut types: BTreeMap<String, TypeExpr> = BTreeMap::new();
             for (pname, pty) in &fn_decl.params {
                 let ft = fixed_int_type(pty, self.pkg);
                 env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
+                types.insert(pname.clone(), pty.clone());
             }
             let mut pre: Vec<F> = Vec::new();
             pre.extend(param_pre.clone());
@@ -2062,12 +3135,13 @@ impl<'a> Verifier<'a> {
                 .ret
                 .as_ref()
                 .and_then(|t| fixed_int_type(t, self.pkg));
-            let outs = exec_block(&fn_decl.body, pre, env, &mut ctx, true)?;
+            ctx.ret_type = fn_decl.ret.clone();
+            let outs = exec_block(&fn_decl.body, pre, env, types, &mut ctx, true)?;
             Ok(finish_outcomes(&outs))
         })();
         let (outcomes, body_error) = match body_run {
             Ok(outs) => (outs, None),
-            Err(e) => (Vec::new(), Some(format!("unknown: {}", e.reason))),
+            Err(e) => (Vec::new(), Some(unknown_reason(&e.reason))),
         };
 
         for (idx, c) in ensures.iter().enumerate() {
@@ -2091,7 +3165,7 @@ impl<'a> Verifier<'a> {
                 obs.push(ob);
                 continue;
             }
-            for (out_conds, out_val) in &outcomes {
+            for (out_conds, out_val, _out_done) in &outcomes {
                 let eval_post: UR<VcResult> = (|| {
                     let mut env: BTreeMap<String, SV> = BTreeMap::new();
                     for (pname, pty) in &fn_decl.params {
@@ -2117,7 +3191,7 @@ impl<'a> Verifier<'a> {
                     }
                     Err(e) => {
                         if any_unknown.is_none() {
-                            any_unknown = Some(format!("unknown: {}", e.reason));
+                            any_unknown = Some(unknown_reason(&e.reason));
                         }
                     }
                 }
@@ -2246,7 +3320,7 @@ impl<'a> Verifier<'a> {
                     let mut all_valid = true;
                     let mut failed: Option<BTreeMap<String, String>> = None;
                     let mut unknown: Option<String> = None;
-                    for (out_conds, out_val) in &outcomes {
+                    for (out_conds, out_val, _out_done) in &outcomes {
                         let eval_post: UR<VcResult> = (|| {
                             let mut env: BTreeMap<String, SV> = BTreeMap::new();
                             for (pname, pty) in &fn_decl.params {
@@ -2256,7 +3330,7 @@ impl<'a> Verifier<'a> {
                             env.insert("self".to_string(), out_val.clone());
                             let previous_pkg = ctx.pkg;
                             ctx.pkg = ref_owner;
-                            let post_res = eval_spec_bool(&ref_decl.predicate, &env, &mut ctx);
+                            let post_res = eval_predicate_bool(&ref_decl.predicate, &env, &mut ctx);
                             ctx.pkg = previous_pkg;
                             let post = post_res?;
                             Ok(check_vc_with(&self.backend, out_conds, post))
@@ -2276,7 +3350,7 @@ impl<'a> Verifier<'a> {
                             }
                             Err(e) => {
                                 if unknown.is_none() {
-                                    unknown = Some(format!("unknown: {}", e.reason));
+                                    unknown = Some(unknown_reason(&e.reason));
                                 }
                             }
                         }
@@ -2313,11 +3387,167 @@ impl<'a> Verifier<'a> {
             }
         }
 
+        // Tier 4: fallthrough construction obligations for invariant-bearing
+        // struct/enum return types. Explicit `return` statements emit their
+        // own `#constructs[line]` obligations during symbolic execution.
+        if let Some(ret) = &fn_decl.ret {
+            if !is_refined_type_name(ret, self.pkg) {
+                enum RetInv<'p> {
+                    Struct(&'p Package, StructDecl),
+                    Enum(&'p Package, EnumDecl),
+                }
+                let target = if let Some((owner, sd)) = self.pkg.find_struct_owner(&ret.name) {
+                    if sd.invariant.is_some() {
+                        Some(RetInv::Struct(owner, sd.clone()))
+                    } else {
+                        None
+                    }
+                } else if let Some((owner, ed)) = self.pkg.find_enum_owner(&ret.name) {
+                    if ed.invariant.is_some() {
+                        Some(RetInv::Enum(owner, ed.clone()))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                if let Some(target) = target {
+                    let id = format!("{}#constructs[{}]", qual, fn_decl.line);
+                    let fallthrough: Vec<&(Vec<F>, SV, bool)> =
+                        outcomes.iter().filter(|(_, _, done)| !*done).collect();
+                    if let Some(reason) = &body_error {
+                        let mut ob = Obligation::base(
+                            &id,
+                            &qual,
+                            "constructs",
+                            Some(&self.file),
+                            Some(fn_decl.line),
+                            mark(Status::Unknown),
+                        );
+                        ob.trivially_satisfied = false;
+                        ob.assumptions = assumption_list.clone();
+                        ob.reason = Some(reason.clone());
+                        obs.push(ob);
+                    } else if outcomes.is_empty() {
+                        let mut ob = Obligation::base(
+                            &id,
+                            &qual,
+                            "constructs",
+                            Some(&self.file),
+                            Some(fn_decl.line),
+                            mark(Status::Unknown),
+                        );
+                        ob.trivially_satisfied = false;
+                        ob.assumptions = assumption_list.clone();
+                        ob.reason = Some("no_return_path".to_string());
+                        obs.push(ob);
+                    } else if !fallthrough.is_empty() {
+                        let mut all_valid = true;
+                        let mut failed: Option<BTreeMap<String, String>> = None;
+                        let mut unknown: Option<String> = None;
+                        for (out_conds, out_val, _) in fallthrough {
+                            let eval_post: UR<VcResult> = (|| {
+                                let mut env: BTreeMap<String, SV> = BTreeMap::new();
+                                for (pname, pty) in &fn_decl.params {
+                                    let ft = fixed_int_type(pty, self.pkg);
+                                    env.insert(pname.clone(), sv_num_typed(lin_var(pname), ft));
+                                }
+                                let previous_pkg = ctx.pkg;
+                                let post = match &target {
+                                    RetInv::Struct(owner, sd) => {
+                                        ctx.pkg = owner;
+                                        let SV::Struct { fields } = out_val else {
+                                            ctx.pkg = previous_pkg;
+                                            return Err(Unknown::new("unsupported-construct"));
+                                        };
+                                        let mut senv = fields.clone();
+                                        senv.insert("self".to_string(), out_val.clone());
+                                        let inv = sd.invariant.as_ref().unwrap();
+                                        let res = eval_predicate_bool(inv, &senv, &mut ctx);
+                                        ctx.pkg = previous_pkg;
+                                        res?
+                                    }
+                                    RetInv::Enum(owner, ed) => {
+                                        ctx.pkg = owner;
+                                        env.insert("self".to_string(), out_val.clone());
+                                        let inv = ed.invariant.as_ref().unwrap();
+                                        let res = eval_predicate_bool(inv, &env, &mut ctx);
+                                        ctx.pkg = previous_pkg;
+                                        res?
+                                    }
+                                };
+                                Ok(check_vc_with(&self.backend, out_conds, post))
+                            })();
+                            match eval_post {
+                                Ok(VcResult::Valid) => {}
+                                Ok(VcResult::Invalid(ce)) => {
+                                    all_valid = false;
+                                    if failed.is_none() {
+                                        failed = Some(ce);
+                                    }
+                                }
+                                Ok(VcResult::Unknown(reason)) => {
+                                    if unknown.is_none() {
+                                        unknown = Some(reason);
+                                    }
+                                }
+                                Err(e) => {
+                                    if unknown.is_none() {
+                                        unknown = Some(unknown_reason(&e.reason));
+                                    }
+                                }
+                            }
+                        }
+                        let status = if failed.is_some() {
+                            mark(Status::Failed)
+                        } else if unknown.is_some() || !all_valid {
+                            mark(Status::Unknown)
+                        } else {
+                            mark(Status::Proven)
+                        };
+                        let mut ob = Obligation::base(
+                            &id,
+                            &qual,
+                            "constructs",
+                            Some(&self.file),
+                            Some(fn_decl.line),
+                            status,
+                        );
+                        ob.trivially_satisfied = false;
+                        if let Some(ce) = &failed {
+                            ob.counterexample = cex_from_map(ce);
+                        }
+                        ob.assumptions = assumption_list.clone();
+                        ob.reason = if failed.is_some() {
+                            None
+                        } else if unknown.is_some() || !all_valid {
+                            Some(unknown.unwrap_or_else(|| "solver-incomplete".to_string()))
+                        } else {
+                            None
+                        };
+                        obs.push(ob);
+                    }
+                }
+            }
+        }
+
         obs
     }
 
     pub fn verify_all_smts(&self) -> Vec<Obligation> {
+        let mut seen = BTreeSet::new();
+        self.verify_all_smts_with_seen(&mut seen)
+    }
+
+    pub(crate) fn verify_all_smts_with_seen(
+        &self,
+        decl_seen: &mut BTreeSet<String>,
+    ) -> Vec<Obligation> {
         let mut out: Vec<Obligation> = Vec::new();
+        // A4/A9: public refined/invariant declarations with unsupported or
+        // generic predicates are visible failed obligations with structured
+        // reasons (error-level for api/export), including imported packages.
+        collect_declaration_support_obligations(self.pkg, &self.file, decl_seen, &mut out);
         // Refined/invariant parameter rejection on api boundary.
         for fn_decl in &self.pkg.functions {
             if !fn_decl.api {
@@ -2337,7 +3567,7 @@ impl<'a> Verifier<'a> {
                     );
                     ob.trivially_satisfied = false;
                     ob.assumptions = Vec::new();
-                    ob.reason = Some("refined_param_rejected".to_string());
+                    ob.reason = Some(crate::obligation::reason::REFINED_PARAM_REJECTED.to_string());
                     out.push(ob);
                 }
             }

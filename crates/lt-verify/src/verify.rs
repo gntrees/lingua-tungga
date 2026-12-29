@@ -8,11 +8,11 @@ use crate::frontend;
 use crate::hash::sha256_hex;
 use crate::json::Json;
 use crate::model::verify_model;
-use crate::obligation::{Ce, Obligation, Status};
+use crate::obligation::{reason, Ce, Obligation, Status};
 use crate::property::{tier1_options, verify_contracts};
 use crate::runtime::{value_to_json, Runtime};
 use crate::solver::Verifier;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Levels {
@@ -172,6 +172,18 @@ pub fn parse_files(files: &[String]) -> Result<Vec<ParsedFile>, String> {
         .collect())
 }
 
+fn parse_files_for_verify(files: &[String]) -> Result<Vec<ParsedFile>, String> {
+    let loaded = frontend::parse_files_for_verify(files)?;
+    Ok(loaded
+        .into_iter()
+        .map(|f| ParsedFile {
+            file: f.file,
+            pkg: f.pkg,
+            text: f.text,
+        })
+        .collect())
+}
+
 pub struct VerifyRun {
     pub receipt: Receipt,
     pub errors: usize,
@@ -184,13 +196,22 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
     } else {
         None
     };
-    let parsed = parse_files(&opts.files)?;
+    let parsed = parse_files_for_verify(&opts.files)?;
     let mut all_obs: Vec<Obligation> = Vec::new();
+    let mut decl_seen: BTreeSet<String> = BTreeSet::new();
     let mut witnesses: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
     let primary_target = opts.targets.first().map(String::as_str).unwrap_or("ts");
     let t1opts = tier1_options(opts.seeds, opts.fuzz, primary_target);
 
     for pf in &parsed {
+        // A4/A9 declaration-support failures are receipt obligations on every
+        // level (including default/contracts/model), across imports.
+        crate::solver::collect_declaration_support_obligations(
+            &pf.pkg,
+            &pf.file,
+            &mut decl_seen,
+            &mut all_obs,
+        );
         let mut rt = Runtime::new(&pf.pkg);
         if opts.levels.contracts {
             let r = verify_contracts(&pf.pkg, &mut rt, &pf.file, &t1opts);
@@ -211,7 +232,24 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
         if opts.levels.smt {
             let backend = solver_backend.clone().unwrap_or(SolverBackend::Builtin);
             let v = Verifier::with_backend(&pf.pkg, &pf.file, backend);
-            all_obs.extend(v.verify_all_smts());
+            all_obs.extend(v.verify_all_smts_with_seen(&mut decl_seen));
+        }
+    }
+
+    // A9: enforce the structured reason/status contract before counting and
+    // writing the receipt.
+    for o in &mut all_obs {
+        if let Some(raw) = o.reason.take() {
+            let normalized = reason::normalize_solver_reason(&raw);
+            if let Some(allowed) = reason::allowed_status(&normalized) {
+                if o.status != allowed {
+                    o.status = allowed;
+                    if allowed == Status::Unknown {
+                        o.counterexample = Ce::Absent;
+                    }
+                }
+            }
+            o.reason = Some(normalized);
         }
     }
 
@@ -275,6 +313,30 @@ enum Severity {
     Ok,
 }
 
+fn find_package<'a>(
+    pkg: &'a Package,
+    name: &str,
+    seen: &mut BTreeSet<String>,
+) -> Option<&'a Package> {
+    if pkg.name == name {
+        return Some(pkg);
+    }
+    let key = if pkg.key.is_empty() {
+        format!("name:{}", pkg.name)
+    } else {
+        pkg.key.clone()
+    };
+    if !seen.insert(key) {
+        return None;
+    }
+    for (_, dep) in &pkg.imports {
+        if let Some(found) = find_package(dep, name, seen) {
+            return Some(found);
+        }
+    }
+    None
+}
+
 fn severity(o: &Obligation, parsed: &[ParsedFile], opts: &CliOptions) -> Severity {
     let mut is_public = false;
     if o.kind == "model" {
@@ -283,12 +345,35 @@ fn severity(o: &Obligation, parsed: &[ParsedFile], opts: &CliOptions) -> Severit
         let mut it = o.procedure.split('.');
         let pkg_name = it.next().unwrap_or("");
         let proc_name = it.next().unwrap_or("");
-        if let Some(p) = parsed.iter().find(|x| x.pkg.name == pkg_name) {
-            if let Some(f) = p.pkg.find_fn(proc_name) {
+        let mut seen = BTreeSet::new();
+        let found = parsed
+            .iter()
+            .find_map(|x| find_package(&x.pkg, pkg_name, &mut seen));
+        if let Some(p) = found {
+            if let Some(f) = p.find_fn(proc_name) {
                 is_public = f.api || f.exported;
             }
+            if o.reason
+                .as_deref()
+                .map(reason::is_error_level_reason)
+                .unwrap_or(false)
+            {
+                if let Some(d) = p.find_refine(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+                if let Some(d) = p.find_struct(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+                if let Some(d) = p.find_enum(proc_name) {
+                    is_public = is_public || d.api || d.exported;
+                }
+            }
         }
-        if o.kind == "refine" && o.reason.as_deref() == Some("refined_param_rejected") {
+        if o.reason
+            .as_deref()
+            .map(|r| reason::code(r) == reason::REFINED_PARAM_REJECTED)
+            .unwrap_or(false)
+        {
             is_public = true;
         }
     }
@@ -316,8 +401,8 @@ fn severity(o: &Obligation, parsed: &[ParsedFile], opts: &CliOptions) -> Severit
 pub fn format_human(r: &Receipt) -> String {
     let mut lines: Vec<String> = Vec::new();
     for o in &r.obligations {
-        let extra = if let Some(reason) = &o.reason {
-            format!(" ({})", reason)
+        let extra = if let Some(raw) = &o.reason {
+            format!(" ({})", reason::normalize(raw))
         } else if o.trivially_satisfied {
             " (vacuous contract)".to_string()
         } else {
