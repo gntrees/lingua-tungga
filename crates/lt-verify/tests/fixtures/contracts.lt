@@ -28,7 +28,7 @@ contracts :: package {
   {
     i := n
     while i > 0 invariant i >= 0 decreases i {
-      i = i - 1
+      return 0
     }
     0
   }

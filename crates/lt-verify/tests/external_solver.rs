@@ -90,7 +90,7 @@ const INVALID_SRC: &str = r#"ext_demo :: package {
   export api bad :: (invalid_marker: I64) -> I64
     ensures out >= invalid_marker
   {
-    if invalid_marker > 0 { invalid_marker - 1 } else { invalid_marker }
+    if invalid_marker > 0 { 0 } else { invalid_marker }
   }
 }
 "#;

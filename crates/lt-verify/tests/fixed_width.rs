@@ -1,7 +1,7 @@
+use lt_verify::frontend::parse_program_lenient as parse_program;
 use lt_verify::int::*;
 use lt_verify::json::Json;
 use lt_verify::obligation::{Ce, Obligation, Status};
-use lt_verify::parser::parse_program;
 use lt_verify::runtime::{canonical, err, fixed, int, new_ctx, num_error, ok, Runtime, Val};
 use lt_verify::solver::Verifier;
 

@@ -31,11 +31,13 @@ Tiers 1–4 of `engineering/formal-verification-design.md`:
   parameter rejection (`refined_param_rejected`) for refined/invariant-bearing
   types transitively.
 
-The crate is standalone: its `Cargo.toml` includes an empty `[workspace]` table
-so it builds inside the repo before being wired into the root workspace. It has
-no external crate dependencies and needs no `z3` binary for default levels or
-`--solver builtin` (which implements the spike's linear solver). External z3 is
-opt-in for Tier 3/4 via `--level smt` / `--level all` and `--solver`.
+`lt-verify` consumes real `.lt` files through the workspace front-end:
+`lt-syntax` parses and `lt-hir` resolves imports and type-checks, then
+`src/frontend.rs` lowers the typed declarations into the verifier's internal
+AST. The crate has no third-party crate dependencies and needs no `z3` binary
+for default levels or `--solver builtin` (which implements the spike's linear
+solver). External z3 is opt-in for Tier 3/4 via `--level smt` / `--level all`
+and `--solver`.
 
 ## CLI
 
@@ -167,12 +169,19 @@ only when the corresponding executable is available.
 
 ## Deliberate limits (same as the spike)
 
-- LT-shaped subset, not full LT: one package per file, no imports/generics/
-  handles/match/`?`/JSX/templates; legacy untyped values are unbounded `i128`
-  and fixed-width values are modeled as described above. Symbolic checked
-  side conditions cover fixed-width `+ - * / %` and unary `-`; bitwise/shift
-  operators, explicit `int.*` calls inside specs, and 128-bit extreme
-  symbolic bounds are not modeled (`unknown`).
+- Real `.lt` parsing/type-checking goes through `lt-syntax`/`lt-hir`
+  (including package-qualified imports resolved from provided files). The
+  verifier models structs/enums, Option/Result constructors, fixed-width ints,
+  `Utf8`, List/Map literals and common methods (`.len`, `.get`, `.insert`,
+  `.map`, `.filter`, …), lambdas, and if/while/let/assign/return. Unsupported
+  constructs (`match`, `?`, Decimal/JsonNumber, bitwise/shift, handles, JSX,
+  templates, generics, destructuring/for/break/continue, etc.) are lowered to
+  explicit unsupported nodes and reported as
+  `unknown: unsupported-construct` instead of failing to parse.
+- The symbolic solver remains the linear fragment: symbolic list/map/lambda/
+  Option/Result expressions become `unknown` (not `proven`), bitwise/shift
+  operators and explicit `int.*` calls inside specs are not modeled, and
+  128-bit extreme symbolic bounds degrade to `unknown`.
 - `spec_sha256` hashes the whole file with `//` comments and whitespace collapsed
   (conservative, matching the spike).
 - Symbolic narrowing of `check_<type>` calls is not modeled (only parameter

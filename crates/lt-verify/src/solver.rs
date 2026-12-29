@@ -330,13 +330,9 @@ struct SymCtx<'a> {
 impl<'a> SymCtx<'a> {
     fn new(pkg: &'a Package) -> Self {
         let mut fns = HashMap::new();
-        for f in &pkg.functions {
-            fns.insert(f.name.clone(), f);
-        }
+        collect_fns(pkg, "", &mut fns, true);
         let mut structs = HashMap::new();
-        for s in &pkg.structs {
-            structs.insert(s.name.clone(), s);
-        }
+        collect_structs(pkg, "", &mut structs, true);
         SymCtx {
             pkg,
             fns,
@@ -347,6 +343,60 @@ impl<'a> SymCtx<'a> {
             overflow_counts: HashMap::new(),
             vcs: Vec::new(),
             ret_fixed: None,
+        }
+    }
+}
+
+fn collect_fns<'a>(
+    pkg: &'a Package,
+    prefix: &str,
+    out: &mut HashMap<String, &'a FnDecl>,
+    include_unqualified_imports: bool,
+) {
+    for f in &pkg.functions {
+        let key = if prefix.is_empty() {
+            f.name.clone()
+        } else {
+            format!("{}.{}", prefix, f.name)
+        };
+        out.entry(key).or_insert(f);
+    }
+    for (binding, dep) in &pkg.imports {
+        let child = if prefix.is_empty() {
+            binding.clone()
+        } else {
+            format!("{}.{}", prefix, binding)
+        };
+        collect_fns(dep, &child, out, false);
+        if include_unqualified_imports {
+            collect_fns(dep, "", out, true);
+        }
+    }
+}
+
+fn collect_structs<'a>(
+    pkg: &'a Package,
+    prefix: &str,
+    out: &mut HashMap<String, &'a StructDecl>,
+    include_unqualified_imports: bool,
+) {
+    for s in &pkg.structs {
+        let key = if prefix.is_empty() {
+            s.name.clone()
+        } else {
+            format!("{}.{}", prefix, s.name)
+        };
+        out.entry(key).or_insert(s);
+    }
+    for (binding, dep) in &pkg.imports {
+        let child = if prefix.is_empty() {
+            binding.clone()
+        } else {
+            format!("{}.{}", prefix, binding)
+        };
+        collect_structs(dep, &child, out, false);
+        if include_unqualified_imports {
+            collect_structs(dep, "", out, true);
         }
     }
 }
@@ -631,6 +681,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             if parts.len() == 1 {
                 match env.get(&parts[0]) {
                     Some(v) => Ok(v.clone()),
+                    None if parts[0] == "None" => Err(Unknown::new("unsupported_spec_expr")),
                     None => Err(Unknown::owned(format!("unbound:{}", parts[0]))),
                 }
             } else {
@@ -781,13 +832,16 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         ExprKind::Call { callee, args } => {
             let parts = match &callee.kind {
                 ExprKind::Path(p) => p,
-                _ => return Err(Unknown::new("call_of_non_path")),
+                _ => return Err(Unknown::new("unsupported_spec_expr")),
             };
-            if parts.len() != 1 {
-                return Err(Unknown::new("qualified_call"));
+            let name = parts.join(".");
+            if parts.len() == 1 && matches!(name.as_str(), "Some" | "Ok" | "Err") {
+                for a in args {
+                    eval_sym(&a.e, env, ctx, mode)?;
+                }
+                return Err(Unknown::new("unsupported_spec_expr"));
             }
-            let name = &parts[0];
-            if ctx.structs.contains_key(name) {
+            if ctx.structs.contains_key(&name) {
                 let mut fields = BTreeMap::new();
                 for a in args {
                     match &a.name {
@@ -799,7 +853,7 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                 }
                 return Ok(SV::Struct { fields });
             }
-            let fn_decl = match ctx.fns.get(name) {
+            let fn_decl = match ctx.fns.get(&name) {
                 Some(f) => (*f).clone(),
                 None => return Err(Unknown::owned(format!("unknown_fn:{}", name))),
             };
@@ -809,9 +863,13 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             }
             inline_call(&fn_decl, eval_args, ctx, mode)
         }
-        ExprKind::List(_) | ExprKind::Record(_) | ExprKind::Lambda { .. } | ExprKind::If { .. } => {
-            Err(Unknown::new("unsupported_spec_expr"))
-        }
+        ExprKind::Unsupported { .. } => Err(Unknown::new("unsupported-construct")),
+        ExprKind::Map(_)
+        | ExprKind::Field { .. }
+        | ExprKind::List(_)
+        | ExprKind::Record(_)
+        | ExprKind::Lambda { .. }
+        | ExprKind::If { .. } => Err(Unknown::new("unsupported_spec_expr")),
     }
 }
 

@@ -11,6 +11,7 @@ fn has_fn(v: &Val) -> bool {
     match v {
         Val::Fn(_) => true,
         Val::List(items) => items.iter().any(has_fn),
+        Val::Map(entries) => entries.values().any(|(k, v)| has_fn(k) || has_fn(v)),
         Val::Struct { fields, .. } => fields.values().any(has_fn),
         Val::Variant { payload, .. } => payload.iter().any(has_fn),
         _ => false,
@@ -235,8 +236,11 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             let fuel = msg.contains("fuel exhausted")
                 || msg.contains("step limit")
                 || msg.contains("depth exceeded");
+            let unsupported = msg.starts_with(crate::runtime::UNSUPPORTED_CONSTRUCT);
             ob.status = Status::Unknown;
-            ob.reason = Some(if fuel {
+            ob.reason = Some(if unsupported {
+                "unknown: unsupported-construct".to_string()
+            } else if fuel {
                 "unknown: fuel".to_string()
             } else {
                 "model_error".to_string()

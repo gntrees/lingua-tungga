@@ -1,6 +1,12 @@
 models :: package {
-  Door :: enum { Shut, Open }
-  Action :: enum { Inner, Outer }
+  Door :: enum {
+    Shut
+    Open
+  }
+  Action :: enum {
+    Inner
+    Outer
+  }
 
   AirlockState :: struct {
     inner: Door
@@ -30,7 +36,7 @@ models :: package {
     actions: (s) => [Action.Inner, Action.Outer]
     step: (s, a) => if a == Action.Inner { Some(step_inner(s)) } else { Some(step_outer(s)) }
     check: (s) => !(s.inner == Door.Open && s.outer == Door.Open)
-    limits: { max_states: 100 }
+    limits: Limits(max_states: 100)
   }
 
   safe_airlock :: verify.model {
@@ -40,7 +46,7 @@ models :: package {
     actions: (s) => [Action.Inner]
     step: (s, a) => Some(step_inner(s))
     check: (s) => !(s.inner == Door.Open && s.outer == Door.Open)
-    limits: { max_states: 100 }
+    limits: Limits(max_states: 100)
   }
 
   pure_model :: verify.model {
@@ -50,6 +56,6 @@ models :: package {
     actions: (s) => [Action.Inner]
     step: (s, a) => if s == Door.Shut { Some(Door.Open) } else { None }
     check: (s) => s == Door.Open || s == Door.Shut
-    limits: { max_states: 100 }
+    limits: Limits(max_states: 100)
   }
 }

@@ -4,16 +4,15 @@
 use crate::ast::Package;
 pub use crate::emit::emit_tests;
 use crate::external::{resolve_backend, SolverBackend};
+use crate::frontend;
 use crate::hash::{sha256_hex, spec_hash};
 use crate::json::Json;
 use crate::model::verify_model;
 use crate::obligation::{Ce, Obligation, Status};
-use crate::parser::parse_program;
 use crate::property::{tier1_options, verify_contracts};
 use crate::runtime::{value_to_json, Runtime};
 use crate::solver::Verifier;
 use std::collections::BTreeMap;
-use std::fs;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Levels {
@@ -162,18 +161,15 @@ pub struct ParsedFile {
 }
 
 pub fn parse_files(files: &[String]) -> Result<Vec<ParsedFile>, String> {
-    let mut out = Vec::new();
-    for file in files {
-        let text =
-            fs::read_to_string(file).map_err(|e| format!("cannot read '{}': {}", file, e))?;
-        let pkg = parse_program(&text).map_err(|e| format!("{}: {}", file, e))?;
-        out.push(ParsedFile {
-            file: file.clone(),
-            pkg,
-            text,
-        });
-    }
-    Ok(out)
+    let loaded = frontend::parse_files(files)?;
+    Ok(loaded
+        .into_iter()
+        .map(|f| ParsedFile {
+            file: f.file,
+            pkg: f.pkg,
+            text: f.text,
+        })
+        .collect())
 }
 
 pub struct VerifyRun {

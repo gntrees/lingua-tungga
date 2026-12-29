@@ -55,7 +55,17 @@ pub enum ExprKind {
         args: Vec<CallArg>,
     },
     List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
     Record(Vec<(String, Expr)>),
+    Field {
+        base: Box<Expr>,
+        name: String,
+    },
+    /// A real-LT construct that the verifier cannot model yet. Evaluating or
+    /// encoding it produces a visible `unknown: unsupported-construct` result.
+    Unsupported {
+        what: String,
+    },
     Lambda {
         params: Vec<String>,
         body: LambdaBody,
@@ -182,19 +192,121 @@ pub struct Package {
     pub enums: Vec<EnumDecl>,
     pub refines: Vec<RefineDecl>,
     pub models: Vec<ModelDecl>,
+    /// Resolved package imports (`import binding`) as (local binding, package).
+    pub imports: Vec<(String, std::rc::Rc<Package>)>,
 }
 
 impl Package {
+    fn find_dotted_fn(&self, name: &str) -> Option<&FnDecl> {
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
+                if let Some(found) = pkg.find_fn(rest) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        None
+    }
+
+    fn find_dotted_struct(&self, name: &str) -> Option<&StructDecl> {
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
+                if let Some(found) = pkg.find_struct(rest) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        None
+    }
+
+    fn find_dotted_enum(&self, name: &str) -> Option<&EnumDecl> {
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
+                if let Some(found) = pkg.find_enum(rest) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        None
+    }
+
+    fn find_dotted_refine(&self, name: &str) -> Option<&RefineDecl> {
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, pkg)) = self.imports.iter().find(|(b, _)| b == binding) {
+                if let Some(found) = pkg.find_refine(rest) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        None
+    }
+
     pub fn find_fn(&self, name: &str) -> Option<&FnDecl> {
-        self.functions.iter().find(|f| f.name == name)
+        if let Some(f) = self.functions.iter().find(|f| f.name == name) {
+            return Some(f);
+        }
+        if let Some(f) = self.find_dotted_fn(name) {
+            return Some(f);
+        }
+        if !name.contains('.') {
+            for (_, pkg) in &self.imports {
+                if let Some(f) = pkg.find_fn(name) {
+                    return Some(f);
+                }
+            }
+        }
+        None
     }
     pub fn find_struct(&self, name: &str) -> Option<&StructDecl> {
-        self.structs.iter().find(|s| s.name == name)
+        if let Some(s) = self.structs.iter().find(|s| s.name == name) {
+            return Some(s);
+        }
+        if let Some(s) = self.find_dotted_struct(name) {
+            return Some(s);
+        }
+        if !name.contains('.') {
+            for (_, pkg) in &self.imports {
+                if let Some(s) = pkg.find_struct(name) {
+                    return Some(s);
+                }
+            }
+        }
+        None
     }
     pub fn find_enum(&self, name: &str) -> Option<&EnumDecl> {
-        self.enums.iter().find(|e| e.name == name)
+        if let Some(e) = self.enums.iter().find(|e| e.name == name) {
+            return Some(e);
+        }
+        if let Some(e) = self.find_dotted_enum(name) {
+            return Some(e);
+        }
+        if !name.contains('.') {
+            for (_, pkg) in &self.imports {
+                if let Some(e) = pkg.find_enum(name) {
+                    return Some(e);
+                }
+            }
+        }
+        None
     }
     pub fn find_refine(&self, name: &str) -> Option<&RefineDecl> {
-        self.refines.iter().find(|r| r.name == name)
+        if let Some(r) = self.refines.iter().find(|r| r.name == name) {
+            return Some(r);
+        }
+        if let Some(r) = self.find_dotted_refine(name) {
+            return Some(r);
+        }
+        if !name.contains('.') {
+            for (_, pkg) in &self.imports {
+                if let Some(r) = pkg.find_refine(name) {
+                    return Some(r);
+                }
+            }
+        }
+        None
     }
 }

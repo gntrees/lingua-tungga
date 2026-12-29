@@ -367,6 +367,7 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
 struct RunResult {
     ok: bool,
     requires_ok: bool,
+    unsupported: Option<String>,
     #[allow(dead_code)]
     error: Option<String>,
 }
@@ -395,6 +396,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                     return Ok(RunResult {
                         ok: true,
                         requires_ok: false,
+                        unsupported: None,
                         error: None,
                     });
                 }
@@ -406,6 +408,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                     return Ok(RunResult {
                         ok: true,
                         requires_ok: false,
+                        unsupported: None,
                         error: None,
                     });
                 }
@@ -414,9 +417,15 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         let out = match rt.call_fn(&fn_decl.name, args.to_vec(), &mut ctx) {
             Ok(v) => v,
             Err(e) => {
+                let unsupported = if e.starts_with(UNSUPPORTED_CONSTRUCT) {
+                    Some(e.clone())
+                } else {
+                    None
+                };
                 return Ok(RunResult {
-                    ok: false,
+                    ok: unsupported.is_some(),
                     requires_ok: true,
+                    unsupported,
                     error: Some(e),
                 });
             }
@@ -431,6 +440,7 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
                 return Ok(RunResult {
                     ok: false,
                     requires_ok: true,
+                    unsupported: None,
                     error: None,
                 });
             }
@@ -438,16 +448,25 @@ fn run_case(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val]) -> RunResult {
         Ok(RunResult {
             ok: true,
             requires_ok: true,
+            unsupported: None,
             error: None,
         })
     })();
     match inner {
         Ok(r) => r,
-        Err(e) => RunResult {
-            ok: false,
-            requires_ok: true,
-            error: Some(e),
-        },
+        Err(e) => {
+            let unsupported = if e.starts_with(UNSUPPORTED_CONSTRUCT) {
+                Some(e.clone())
+            } else {
+                None
+            };
+            RunResult {
+                ok: unsupported.is_some(),
+                requires_ok: true,
+                unsupported,
+                error: Some(e),
+            }
+        }
     }
 }
 
@@ -560,6 +579,7 @@ pub fn verify_contracts(
         let mut accepted = 0u64;
         let mut attempts_done = 0u64;
         let mut failed = false;
+        let mut unsupported = false;
         let mut shrunk: Option<Vec<Val>> = None;
         let mut first_accepted: Option<Vec<Val>> = None;
         for _ in 0..opts.attempts {
@@ -570,6 +590,10 @@ pub fn verify_contracts(
                 .map(|(_, ty)| gen_value(ty, &mut rng, pkg, 0))
                 .collect();
             let r = run_case(rt, fn_decl, &args);
+            if r.unsupported.is_some() {
+                unsupported = true;
+                break;
+            }
             if !r.requires_ok {
                 continue;
             }
@@ -584,7 +608,9 @@ pub fn verify_contracts(
                 break;
             }
         }
-        let status = if failed && shrunk.is_some() {
+        let status = if unsupported {
+            Status::Unknown
+        } else if failed && shrunk.is_some() {
             Status::Failed
         } else if accepted == 0 {
             Status::Failed
@@ -593,7 +619,9 @@ pub fn verify_contracts(
         } else {
             Status::Tested
         };
-        let reason: Option<String> = if !(failed && shrunk.is_some()) && accepted == 0 {
+        let reason: Option<String> = if unsupported {
+            Some("unknown: unsupported-construct".to_string())
+        } else if !(failed && shrunk.is_some()) && accepted == 0 {
             Some("no_accepted_samples".to_string())
         } else if !(failed && shrunk.is_some()) && accepted < opts.min_accepted {
             Some("under-sampled".to_string())
@@ -608,14 +636,18 @@ pub fn verify_contracts(
             Json::Obj(fields)
         });
 
-        let req_status = if accepted == 0 {
+        let req_status = if unsupported {
+            Status::Unknown
+        } else if accepted == 0 {
             Status::Failed
         } else if accepted < opts.min_accepted {
             Status::Unknown
         } else {
             Status::Tested
         };
-        let req_reason: Option<String> = if accepted == 0 {
+        let req_reason: Option<String> = if unsupported {
+            Some("unknown: unsupported-construct".to_string())
+        } else if accepted == 0 {
             Some("no_accepted_samples".to_string())
         } else if accepted < opts.min_accepted {
             Some("under-sampled".to_string())

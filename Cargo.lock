@@ -572,6 +572,10 @@ version = "0.17.3"
 [[package]]
 name = "lt-verify"
 version = "0.17.3"
+dependencies = [
+ "lt-hir",
+ "lt-syntax",
+]
 
 [[package]]
 name = "lt-wasm"

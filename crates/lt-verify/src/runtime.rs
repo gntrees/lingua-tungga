@@ -5,6 +5,10 @@ pub use crate::int::*;
 use crate::json::{quote, Json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+/// Marker used in interpreter errors for constructs outside the verifier
+/// fragment; callers translate it to `unknown: unsupported-construct`.
+pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
+
 #[derive(Debug, Clone)]
 pub enum Val {
     Int(i128),
@@ -16,6 +20,8 @@ pub enum Val {
     Str(String),
     Unit,
     List(Vec<Val>),
+    /// Ordered map keyed by the canonical representation of its keys.
+    Map(BTreeMap<String, (Val, Val)>),
     Struct {
         ty: String,
         fields: BTreeMap<String, Val>,
@@ -100,6 +106,13 @@ pub fn pretty(v: &Val) -> String {
             let parts: Vec<String> = items.iter().map(pretty).collect();
             format!("[{}]", parts.join(", "))
         }
+        Val::Map(entries) => {
+            let parts: Vec<String> = entries
+                .values()
+                .map(|(k, v)| format!("{}: {}", pretty(k), pretty(v)))
+                .collect();
+            format!("[{}]", parts.join(", "))
+        }
         Val::Struct { ty, fields } => {
             let parts: Vec<String> = fields
                 .iter()
@@ -134,6 +147,13 @@ pub fn canonical(v: &Val) -> String {
             let parts: Vec<String> = items.iter().map(canonical).collect();
             format!("[{}]", parts.join(","))
         }
+        Val::Map(entries) => {
+            let parts: Vec<String> = entries
+                .values()
+                .map(|(k, v)| format!("{}:{}", canonical(k), canonical(v)))
+                .collect();
+            format!("map{{{}}}", parts.join(","))
+        }
         Val::Struct { ty, fields } => {
             let parts: Vec<String> = fields
                 .iter()
@@ -165,6 +185,12 @@ pub fn value_to_json(v: &Val) -> Json {
         Val::Str(s) => Json::Str(s.clone()),
         Val::Unit => Json::Null,
         Val::List(items) => Json::Arr(items.iter().map(value_to_json).collect()),
+        Val::Map(entries) => Json::Arr(
+            entries
+                .values()
+                .map(|(k, v)| Json::Arr(vec![value_to_json(k), value_to_json(v)]))
+                .collect(),
+        ),
         Val::Struct { fields, .. } => Json::Obj(
             fields
                 .iter()
@@ -590,6 +616,15 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             }
             Ok(Val::List(out))
         }
+        ExprKind::Map(entries) => {
+            let mut out = BTreeMap::new();
+            for (k, v) in entries {
+                let k = eval_expr(k, env, rt, ctx)?;
+                let v = eval_expr(v, env, rt, ctx)?;
+                out.insert(canonical(&k), (k, v));
+            }
+            Ok(Val::Map(out))
+        }
         ExprKind::Record(fields) => {
             let mut map = BTreeMap::new();
             for (k, x) in fields {
@@ -600,6 +635,24 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                 fields: map,
             })
         }
+        ExprKind::Field { base, name } => {
+            let v = eval_expr(base, env, rt, ctx)?;
+            match v {
+                Val::Struct { ty, fields } => fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
+                Val::Map(entries) => {
+                    let key = canonical(&Val::Str(name.clone()));
+                    entries
+                        .get(&key)
+                        .map(|(_, v)| v.clone())
+                        .ok_or_else(|| format!("no map entry for '{}'", name))
+                }
+                other => Err(format!("cannot access .{} on {}", name, val_kind(&other))),
+            }
+        }
+        ExprKind::Unsupported { what } => Err(format!("{}: {}", UNSUPPORTED_CONSTRUCT, what)),
         ExprKind::Path(parts) => eval_path(parts, env, rt, ctx),
         ExprKind::Lambda { params, body } => Ok(Val::Fn(FnVal {
             params: params.clone(),
@@ -661,7 +714,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
     }
 }
 
-fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> EvalResult<Val> {
+fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, _ctx: &mut CallCtx) -> EvalResult<Val> {
     if parts.len() == 1 {
         let name = &parts[0];
         if let Some(local) = env.get(name) {
@@ -694,6 +747,7 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
                         Val::Str(_) => "str",
                         Val::Unit => "unit",
                         Val::List(_) => "list",
+                        Val::Map(_) => "map",
                         Val::Fn(_) => "fn",
                         Val::Variant { .. } => "variant",
                         Val::Struct { .. } => "struct",
@@ -711,8 +765,31 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
             payload: Vec::new(),
         });
     }
-    let _ = (rt, ctx);
+    if parts.len() >= 3 {
+        let ty = parts[..parts.len() - 1].join(".");
+        if rt.pkg.find_enum(&ty).is_some() || ty == "Option" || ty == "Result" {
+            return Ok(Val::Variant {
+                ty,
+                variant: parts[parts.len() - 1].clone(),
+                payload: Vec::new(),
+            });
+        }
+    }
     Err(format!("unknown path '{}'", parts.join(".")))
+}
+
+fn val_kind(v: &Val) -> &'static str {
+    match v {
+        Val::Int(_) | Val::Fixed { .. } => "int",
+        Val::Bool(_) => "bool",
+        Val::Str(_) => "str",
+        Val::Unit => "unit",
+        Val::List(_) => "list",
+        Val::Map(_) => "map",
+        Val::Struct { .. } => "struct",
+        Val::Variant { .. } => "variant",
+        Val::Fn(_) => "fn",
+    }
 }
 
 fn eval_call(
@@ -728,39 +805,27 @@ fn eval_call(
             args.push(eval_expr(&a.e, env, rt, ctx)?);
         }
     }
+    if let ExprKind::Field { base, name } = &callee.kind {
+        let base_val = eval_expr(base, env, rt, ctx)?;
+        return call_method(base_val, name, &args, rt, ctx);
+    }
     if let ExprKind::Path(parts) = &callee.kind {
-        // receiver method: base.final(...)
-        if parts.len() == 2 && env.has(&parts[0]) {
-            let base = env.get(&parts[0]).unwrap();
-            let method = &parts[1];
-            if method == "len" && args.is_empty() {
-                return match base {
-                    Val::List(items) => Ok(int(items.len() as i64)),
-                    Val::Str(s) => Ok(int(s.chars().count() as i64)),
-                    _ => Err("len() expects List or Utf8".to_string()),
-                };
-            }
-            return Err(format!("unknown method '{}'", method));
-        }
-        // qualified method chain: s.field.len()
-        if parts.len() > 2 && env.has(&parts[0]) {
+        // Receiver method: base.len(...) or base.field.method(...).
+        if parts.len() >= 2 && env.has(&parts[0]) {
             let mut cur = env.get(&parts[0]).unwrap();
             for part in &parts[1..parts.len() - 1] {
-                match cur {
-                    Val::Struct { fields, .. } => match fields.get(part) {
-                        Some(v) => cur = v.clone(),
-                        None => return Err("bad receiver chain".to_string()),
-                    },
-                    _ => return Err("bad receiver chain".to_string()),
-                }
+                cur = match cur {
+                    Val::Struct { fields, .. } => fields
+                        .get(part)
+                        .cloned()
+                        .ok_or_else(|| format!("bad receiver chain at .{}", part))?,
+                    other => {
+                        return Err(format!("cannot access .{} on {}", part, val_kind(&other)))
+                    }
+                };
             }
-            let method = &parts[parts.len() - 1];
-            if method == "len" && args.is_empty() {
-                if let Val::List(items) = cur {
-                    return Ok(int(items.len() as i64));
-                }
-            }
-            return Err(format!("unknown method '{}'", method));
+            let method = parts.last().unwrap().as_str();
+            return call_method(cur, method, &args, rt, ctx);
         }
         let name = parts.join(".");
         if name == "Some" || name == "Ok" || name == "Err" {
@@ -779,39 +844,66 @@ fn eval_call(
         if let Some(op) = name.strip_prefix("int.") {
             return eval_int_builtin(op, &args);
         }
-        if parts.len() == 2 {
-            let ty = &parts[0];
-            let variant = &parts[1];
-            if rt.pkg.find_enum(ty).is_some() || ty == "Option" || ty == "Result" {
+        if parts.len() >= 2
+            && !env.has(&parts[0])
+            && matches!(
+                parts[0].as_str(),
+                "list" | "map" | "dict" | "option" | "result" | "utf8"
+            )
+        {
+            let owner = parts[0].as_str();
+            let method = parts[1..].join(".");
+            if let Some(v) = builtin_module_call(owner, &method, &args, rt, ctx)? {
+                return Ok(v);
+            }
+        }
+        if parts.len() >= 2 {
+            let variant = parts[parts.len() - 1].clone();
+            let ty = parts[..parts.len() - 1].join(".");
+            if rt.pkg.find_enum(&ty).is_some() || ty == "Option" || ty == "Result" {
                 return Ok(Val::Variant {
-                    ty: ty.clone(),
-                    variant: variant.clone(),
+                    ty,
+                    variant,
                     payload: args,
                 });
             }
         }
-        if parts.len() == 1 {
-            let nm = parts[0].clone();
-            if let Some(struct_decl) = rt.pkg.find_struct(&nm).cloned() {
-                let mut fields = BTreeMap::new();
+        if let Some(struct_decl) = rt.pkg.find_struct(&name).cloned() {
+            let mut fields = BTreeMap::new();
+            let has_named = call_args.iter().any(|a| a.name.is_some());
+            if has_named {
                 for a in call_args {
                     match &a.name {
                         Some(key) => {
                             fields.insert(key.clone(), eval_expr(&a.e, env, rt, ctx)?);
                         }
                         None => {
-                            return Err(format!("struct {} needs named args", nm));
+                            return Err(format!("struct {} mixes named and positional args", name))
                         }
                     }
                 }
-                for (fname, _) in &struct_decl.fields {
-                    if !fields.contains_key(fname) {
-                        return Err(format!("missing field '{}' in {}", fname, nm));
-                    }
+            } else {
+                if args.len() != struct_decl.fields.len() {
+                    return Err(format!(
+                        "struct {} expects {} fields, got {}",
+                        name,
+                        struct_decl.fields.len(),
+                        args.len()
+                    ));
                 }
-                return Ok(Val::Struct { ty: nm, fields });
+                for ((fname, _), value) in struct_decl.fields.iter().zip(args.iter()) {
+                    fields.insert(fname.clone(), value.clone());
+                }
             }
-            if nm == "abs" {
+            for (fname, _) in &struct_decl.fields {
+                if !fields.contains_key(fname) {
+                    return Err(format!("missing field '{}' in {}", fname, name));
+                }
+            }
+            return Ok(Val::Struct { ty: name, fields });
+        }
+        if parts.len() == 1 && (name == "abs" || name == "min" || name == "max") {
+            if name == "abs" {
                 if args.len() != 1 {
                     return Err("abs expects Int".to_string());
                 }
@@ -823,94 +915,437 @@ fn eval_call(
                 }
                 return Err("abs expects Int".to_string());
             }
-            if nm == "min" || nm == "max" {
-                if args.len() != 2 {
-                    return Err(format!("{} expects two Ints", nm));
-                }
-                match (numeric_i128(&args[0]), numeric_i128(&args[1])) {
-                    (Some(a), Some(b)) => {
-                        return Ok(int128(if nm == "min" { a.min(b) } else { a.max(b) }))
-                    }
-                    _ => return Err(format!("{} expects two Ints", nm)),
-                }
+            if args.len() != 2 {
+                return Err(format!("{} expects two Ints", name));
             }
-            // Generated check_<type> refinement constructor
-            let ref_match = rt
-                .pkg
-                .refines
-                .iter()
-                .find(|r| format!("check_{}", snake(&r.name)) == nm)
-                .map(|r| r.name.clone());
-            if let Some(ref_name) = ref_match {
-                return rt.check_refined(&ref_name, args, ctx);
+            match (numeric_i128(&args[0]), numeric_i128(&args[1])) {
+                (Some(a), Some(b)) => {
+                    return Ok(int128(if name == "min" { a.min(b) } else { a.max(b) }))
+                }
+                _ => return Err(format!("{} expects two Ints", name)),
             }
-            // Generated check_<type> constructor for invariant enums
-            let enum_match = rt
-                .pkg
-                .enums
-                .iter()
-                .find(|e| format!("check_{}", snake(&e.name)) == nm)
-                .cloned();
-            if let Some(en) = enum_match {
-                if args.len() != 1 {
-                    return Err(format!("check_{} arity mismatch", snake(&en.name)));
-                }
-                if en.invariant.is_none() {
-                    return Ok(some(args[0].clone()));
-                }
-                let inv = en.invariant.clone().unwrap();
-                let mut env2 = Env::new();
-                env2.declare("self", args[0].clone(), false);
-                let r = eval_expr(&inv, &env2, rt, ctx)?;
-                return match r {
-                    Val::Bool(true) => Ok(some(args[0].clone())),
-                    Val::Bool(false) => Ok(none()),
-                    _ => Err("enum invariant is not Bool".to_string()),
-                };
-            }
-            // Generated check_<type> constructor for invariant structs
-            let struct_match = rt
-                .pkg
-                .structs
-                .iter()
-                .find(|s| format!("check_{}", snake(&s.name)) == nm)
-                .cloned();
-            if let Some(sd) = struct_match {
-                let mut fields = BTreeMap::new();
-                for (i, (fname, _)) in sd.fields.iter().enumerate() {
-                    if i >= args.len() {
-                        return Err(format!("check_{} arity mismatch", snake(&sd.name)));
-                    }
-                    fields.insert(fname.clone(), args[i].clone());
-                }
-                let sv = Val::Struct {
-                    ty: sd.name.clone(),
-                    fields: fields.clone(),
-                };
-                let inv = match &sd.invariant {
-                    Some(inv) => inv.clone(),
-                    None => return Ok(some(sv)),
-                };
-                let mut env2 = Env::new();
-                for (k, v) in &fields {
-                    env2.declare(k, v.clone(), false);
-                }
-                env2.declare("self", sv.clone(), false);
-                let r = eval_expr(&inv, &env2, rt, ctx)?;
-                return match r {
-                    Val::Bool(true) => Ok(some(sv)),
-                    Val::Bool(false) => Ok(none()),
-                    _ => Err("struct invariant is not Bool".to_string()),
-                };
-            }
-            return rt.call_fn(&nm, args, ctx);
         }
+        // Generated check_<type> refinement constructor
+        let ref_match = rt
+            .pkg
+            .refines
+            .iter()
+            .find(|r| format!("check_{}", snake(&r.name)) == name)
+            .map(|r| r.name.clone());
+        if let Some(ref_name) = ref_match {
+            return rt.check_refined(&ref_name, args, ctx);
+        }
+        // Generated check_<type> constructor for invariant enums
+        let enum_match = rt
+            .pkg
+            .enums
+            .iter()
+            .find(|e| format!("check_{}", snake(&e.name)) == name)
+            .cloned();
+        if let Some(en) = enum_match {
+            if args.len() != 1 {
+                return Err(format!("check_{} arity mismatch", snake(&en.name)));
+            }
+            if en.invariant.is_none() {
+                return Ok(some(args[0].clone()));
+            }
+            let inv = en.invariant.clone().unwrap();
+            let mut env2 = Env::new();
+            env2.declare("self", args[0].clone(), false);
+            let r = eval_expr(&inv, &env2, rt, ctx)?;
+            return match r {
+                Val::Bool(true) => Ok(some(args[0].clone())),
+                Val::Bool(false) => Ok(none()),
+                _ => Err("enum invariant is not Bool".to_string()),
+            };
+        }
+        // Generated check_<type> constructor for invariant structs
+        let struct_match = rt
+            .pkg
+            .structs
+            .iter()
+            .find(|s| format!("check_{}", snake(&s.name)) == name)
+            .cloned();
+        if let Some(sd) = struct_match {
+            let mut fields = BTreeMap::new();
+            for (i, (fname, _)) in sd.fields.iter().enumerate() {
+                if i >= args.len() {
+                    return Err(format!("check_{} arity mismatch", snake(&sd.name)));
+                }
+                fields.insert(fname.clone(), args[i].clone());
+            }
+            let sv = Val::Struct {
+                ty: sd.name.clone(),
+                fields: fields.clone(),
+            };
+            let inv = match &sd.invariant {
+                Some(inv) => inv.clone(),
+                None => return Ok(some(sv)),
+            };
+            let mut env2 = Env::new();
+            for (k, v) in &fields {
+                env2.declare(k, v.clone(), false);
+            }
+            env2.declare("self", sv.clone(), false);
+            let r = eval_expr(&inv, &env2, rt, ctx)?;
+            return match r {
+                Val::Bool(true) => Ok(some(sv)),
+                Val::Bool(false) => Ok(none()),
+                _ => Err("struct invariant is not Bool".to_string()),
+            };
+        }
+        if rt.pkg.find_fn(&name).is_some() {
+            return rt.call_fn(&name, args, ctx);
+        }
+        return Err(format!("unknown function '{}'", name));
     }
     let fn_val = eval_expr(callee, env, rt, ctx)?;
     match fn_val {
         Val::Fn(f) => call_lambda(&f, args, rt, ctx),
         _ => Err("callee is not callable".to_string()),
     }
+}
+
+fn expect_arg(args: &[Val], n: usize, what: &str) -> EvalResult<()> {
+    if args.len() != n {
+        Err(format!("{} expects {} arg(s), got {}", what, n, args.len()))
+    } else {
+        Ok(())
+    }
+}
+
+fn map_lookup(map: &BTreeMap<String, (Val, Val)>, key: &Val) -> Option<Val> {
+    map.get(&canonical(key)).map(|(_, v)| v.clone())
+}
+
+fn call_method(
+    base: Val,
+    method: &str,
+    args: &[Val],
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match method {
+        "len" => {
+            expect_arg(args, 0, "len")?;
+            match base {
+                Val::List(items) => Ok(int(items.len() as i64)),
+                Val::Map(entries) => Ok(int(entries.len() as i64)),
+                Val::Str(s) => Ok(int(s.chars().count() as i64)),
+                _ => Err("len() expects List, Map, or Utf8".to_string()),
+            }
+        }
+        "get" => {
+            expect_arg(args, 1, "get")?;
+            match base {
+                Val::List(items) => {
+                    let idx = numeric_i128(&args[0]).unwrap_or(-1);
+                    if idx >= 0 && (idx as usize) < items.len() {
+                        Ok(some(items[idx as usize].clone()))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                Val::Map(entries) => Ok(map_lookup(&entries, &args[0])
+                    .map(some)
+                    .unwrap_or_else(none)),
+                Val::Str(s) => {
+                    let idx = numeric_i128(&args[0]).unwrap_or(-1);
+                    let ch = if idx >= 0 {
+                        s.chars().nth(idx as usize)
+                    } else {
+                        None
+                    };
+                    Ok(ch.map(|c| some(int(c as i64))).unwrap_or_else(none))
+                }
+                _ => Err("get() expects List, Map, or Utf8".to_string()),
+            }
+        }
+        "index_of" => {
+            expect_arg(args, 1, "index_of")?;
+            match base {
+                Val::List(items) => {
+                    let found = items
+                        .iter()
+                        .position(|v| val_eq(v, &args[0]))
+                        .map(|i| some(int(i as i64)))
+                        .unwrap_or_else(none);
+                    Ok(found)
+                }
+                _ => Err("index_of() expects List".to_string()),
+            }
+        }
+        "contains" => {
+            expect_arg(args, 1, "contains")?;
+            match base {
+                Val::List(items) => Ok(bool_(items.iter().any(|v| val_eq(v, &args[0])))),
+                Val::Map(entries) => Ok(bool_(map_lookup(&entries, &args[0]).is_some())),
+                _ => Err("contains() expects List or Map".to_string()),
+            }
+        }
+        "contains_key" => {
+            expect_arg(args, 1, "contains_key")?;
+            match base {
+                Val::Map(entries) => Ok(bool_(map_lookup(&entries, &args[0]).is_some())),
+                _ => Err("contains_key() expects Map".to_string()),
+            }
+        }
+        "push" => {
+            expect_arg(args, 1, "push")?;
+            match base {
+                Val::List(mut items) => {
+                    items.push(args[0].clone());
+                    Ok(Val::List(items))
+                }
+                _ => Err("push() expects List".to_string()),
+            }
+        }
+        "pop" => {
+            expect_arg(args, 0, "pop")?;
+            match base {
+                Val::List(mut items) => {
+                    let tail = items.pop();
+                    match tail {
+                        Some(v) => Ok(some(v)),
+                        None => Ok(none()),
+                    }
+                }
+                _ => Err("pop() expects List".to_string()),
+            }
+        }
+        "insert" => {
+            expect_arg(args, 2, "insert")?;
+            match base {
+                Val::Map(mut entries) => {
+                    entries.insert(canonical(&args[0]), (args[0].clone(), args[1].clone()));
+                    Ok(Val::Map(entries))
+                }
+                _ => Err("insert() expects Map/Dict".to_string()),
+            }
+        }
+        "remove" => {
+            expect_arg(args, 1, "remove")?;
+            match base {
+                Val::Map(mut entries) => {
+                    entries.remove(&canonical(&args[0]));
+                    Ok(Val::Map(entries))
+                }
+                _ => Err("remove() expects Map/Dict".to_string()),
+            }
+        }
+        "keys" => {
+            expect_arg(args, 0, "keys")?;
+            match base {
+                Val::Map(entries) => Ok(Val::List(
+                    entries.values().map(|(k, _)| k.clone()).collect(),
+                )),
+                _ => Err("keys() expects Map".to_string()),
+            }
+        }
+        "values" => {
+            expect_arg(args, 0, "values")?;
+            match base {
+                Val::Map(entries) => Ok(Val::List(
+                    entries.values().map(|(_, v)| v.clone()).collect(),
+                )),
+                _ => Err("values() expects Map".to_string()),
+            }
+        }
+        "entries" => {
+            expect_arg(args, 0, "entries")?;
+            match base {
+                Val::Map(entries) => {
+                    let mut out = Vec::new();
+                    for (k, v) in entries.values() {
+                        let mut fields = BTreeMap::new();
+                        fields.insert("first".to_string(), k.clone());
+                        fields.insert("second".to_string(), v.clone());
+                        out.push(Val::Struct {
+                            ty: "Pair".to_string(),
+                            fields,
+                        });
+                    }
+                    Ok(Val::List(out))
+                }
+                _ => Err("entries() expects Map".to_string()),
+            }
+        }
+        "reverse" => {
+            expect_arg(args, 0, "reverse")?;
+            match base {
+                Val::List(mut items) => {
+                    items.reverse();
+                    Ok(Val::List(items))
+                }
+                _ => Err("reverse() expects List".to_string()),
+            }
+        }
+        "map" => {
+            expect_arg(args, 1, "map")?;
+            let f = match &args[0] {
+                Val::Fn(f) => f.clone(),
+                _ => return Err("map() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut out = Vec::with_capacity(items.len());
+                    for item in items {
+                        out.push(call_lambda(&f, vec![item], rt, ctx)?);
+                    }
+                    Ok(Val::List(out))
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(some(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload: _,
+                } if ty == "Option" && variant == "None" => Ok(none()),
+                _ => Err("map() expects List or Option".to_string()),
+            }
+        }
+        "filter" => {
+            expect_arg(args, 1, "filter")?;
+            let f = match &args[0] {
+                Val::Fn(f) => f.clone(),
+                _ => return Err("filter() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut out = Vec::new();
+                    for item in items {
+                        match call_lambda(&f, vec![item.clone()], rt, ctx)? {
+                            Val::Bool(true) => out.push(item),
+                            Val::Bool(false) => {}
+                            _ => return Err("filter() predicate must return Bool".to_string()),
+                        }
+                    }
+                    Ok(Val::List(out))
+                }
+                _ => Err("filter() expects List".to_string()),
+            }
+        }
+        "fold" => {
+            expect_arg(args, 2, "fold")?;
+            let f = match &args[1] {
+                Val::Fn(f) => f.clone(),
+                _ => return Err("fold() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut acc = args[0].clone();
+                    for item in items {
+                        acc = call_lambda(&f, vec![acc, item], rt, ctx)?;
+                    }
+                    Ok(acc)
+                }
+                _ => Err("fold() expects List".to_string()),
+            }
+        }
+        "is_some" => Ok(bool_(matches!(
+            &base,
+            Val::Variant { ty, variant, .. } if ty == "Option" && variant == "Some"
+        ))),
+        "is_none" => Ok(bool_(matches!(
+            &base,
+            Val::Variant { ty, variant, .. } if ty == "Option" && variant == "None"
+        ))),
+        "is_ok" => Ok(bool_(matches!(
+            &base,
+            Val::Variant { ty, variant, .. } if ty == "Result" && variant == "Ok"
+        ))),
+        "is_err" => Ok(bool_(matches!(
+            &base,
+            Val::Variant { ty, variant, .. } if ty == "Result" && variant == "Err"
+        ))),
+        "unwrap_or" => {
+            expect_arg(args, 1, "unwrap_or")?;
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant { ty, .. } if ty == "Option" || ty == "Result" => Ok(args[0].clone()),
+                _ => Err("unwrap_or() expects Option/Result".to_string()),
+            }
+        }
+        "map_err" => {
+            expect_arg(args, 1, "map_err")?;
+            let f = match &args[0] {
+                Val::Fn(f) => f.clone(),
+                _ => return Err("map_err() expects a function".to_string()),
+            };
+            match base {
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    Ok(err(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                }
+                other @ Val::Variant { .. } => Ok(other),
+                _ => Err("map_err() expects Result".to_string()),
+            }
+        }
+        _ => Err(format!("unknown method '{}'", method)),
+    }
+}
+
+fn builtin_module_call(
+    owner: &str,
+    method: &str,
+    args: &[Val],
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Option<Val>> {
+    let val = match (owner, method) {
+        ("map", "empty") => {
+            expect_arg(args, 0, "map.empty")?;
+            Val::Map(BTreeMap::new())
+        }
+        ("list", _) => {
+            if args.is_empty() {
+                return Err(format!("list.{} expects a list argument", method));
+            }
+            return call_method(args[0].clone(), method, &args[1..], rt, ctx).map(Some);
+        }
+        ("map" | "dict", _) => {
+            if args.is_empty() {
+                return Err(format!("{}.{} expects a map argument", owner, method));
+            }
+            return call_method(args[0].clone(), method, &args[1..], rt, ctx).map(Some);
+        }
+        ("option" | "result", _) => {
+            if args.is_empty() {
+                return Err(format!(
+                    "{}.{} expects an option/result argument",
+                    owner, method
+                ));
+            }
+            return call_method(args[0].clone(), method, &args[1..], rt, ctx).map(Some);
+        }
+        ("utf8", "len") => {
+            expect_arg(args, 1, "utf8.len")?;
+            return call_method(args[0].clone(), "len", &[], rt, ctx).map(Some);
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(val))
 }
 
 pub fn call_lambda(
