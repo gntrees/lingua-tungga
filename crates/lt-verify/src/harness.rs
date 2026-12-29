@@ -830,7 +830,7 @@ fn helper_body_supported(
     _names: &BTreeSet<String>,
     call_depth: usize,
 ) -> bool {
-    if call_depth >= 4 {
+    if call_depth >= 4 || fn_decl.generic {
         return false;
     }
     let mut body_names = BTreeSet::new();
@@ -995,7 +995,8 @@ fn expr_supported_depth(
                 // Pure helper/spec procedure calls are inlined in contracts.
                 let full = parts.join(".");
                 if let Some((owner, fn_decl)) = pkg.find_fn_owner(&full) {
-                    if fn_decl.params.len() == args.len()
+                    if !fn_decl.generic
+                        && fn_decl.params.len() == args.len()
                         && args
                             .iter()
                             .all(|a| expr_supported_depth(&a.e, names, pkg, call_depth))
@@ -1574,6 +1575,13 @@ pub fn build_harness_spec(
             )
             .collect();
 
+        // D11: never stage native Tier 1 tests for generic contracts (or
+        // contracts that invoke generic procedures); they are `unknown: generic`
+        // obligations only.
+        if pkg.has_generic_contract_context(fn_decl) {
+            skipped_ids.extend(all_ids);
+            continue;
+        }
         let mut names = BTreeSet::new();
         for (p, _) in &fn_decl.params {
             names.insert(p.clone());
@@ -2320,7 +2328,7 @@ fn render_expr_inner(
                 // Inline pure user/spec helper procedure bodies.
                 let full = parts.join(".");
                 if let Some((owner, fn_decl)) = pkg.find_fn_owner(&full) {
-                    if fn_decl.params.len() == args.len() {
+                    if !fn_decl.generic && fn_decl.params.len() == args.len() {
                         let mut helper_bindings = BTreeMap::new();
                         for ((pname, _), (arg, code)) in
                             fn_decl.params.iter().zip(args.iter().zip(rendered.iter()))

@@ -707,6 +707,7 @@ impl<'a> LowerCtx<'a> {
                         api: decl.is_api,
                         exported: decl.is_export,
                         ghost: decl.ghost,
+                        generic: !decl.generics.is_empty(),
                         params,
                         ret,
                         clauses,

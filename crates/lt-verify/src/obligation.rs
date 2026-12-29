@@ -12,6 +12,9 @@ pub mod reason {
     pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
     pub const RUNNER_ERROR: &str = "runner-error";
     pub const RUNNER_UNAVAILABLE: &str = "runner-unavailable";
+    /// D11: generic procedure contracts are reported as `unknown: generic`.
+    pub const GENERIC: &str = "generic";
+    pub const UNKNOWN_GENERIC: &str = "unknown: generic";
 
     /// Existing solver-style unknown reasons retain their documented
     /// `unknown:` prefix in the receipt.
@@ -35,6 +38,9 @@ pub mod reason {
     /// stored reason did not have one.
     pub fn normalize(raw: &str) -> String {
         let core = code(raw);
+        if core == GENERIC {
+            return UNKNOWN_GENERIC.to_string();
+        }
         let had_prefix = raw.trim().starts_with("unknown:");
         if had_prefix && !core.is_empty() {
             format!("unknown: {}", core)
@@ -48,10 +54,13 @@ pub mod reason {
         let core = code(raw);
         let mapped = match core {
             "unsupported_spec_expr" | "unsupported-spec-expr" => UNSUPPORTED_CONSTRUCT,
+            GENERIC => GENERIC,
             other => other,
         };
         let had_prefix = raw.trim().starts_with("unknown:");
-        if had_prefix && !mapped.is_empty() {
+        if mapped == GENERIC {
+            UNKNOWN_GENERIC.to_string()
+        } else if had_prefix && !mapped.is_empty() {
             format!("unknown: {}", mapped)
         } else {
             mapped.to_string()
@@ -64,7 +73,9 @@ pub mod reason {
             UNSUPPORTED_PREDICATE | UNSUPPORTED_GENERIC | REFINED_PARAM_REJECTED => {
                 Some(Status::Failed)
             }
-            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE => Some(Status::Unknown),
+            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE | GENERIC => {
+                Some(Status::Unknown)
+            }
             _ => None,
         }
     }
@@ -79,7 +90,7 @@ pub mod reason {
     pub fn is_unknown_reason(raw: &str) -> bool {
         matches!(
             code(raw),
-            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE
+            UNSUPPORTED_CONSTRUCT | RUNNER_ERROR | RUNNER_UNAVAILABLE | GENERIC
         )
     }
 }
