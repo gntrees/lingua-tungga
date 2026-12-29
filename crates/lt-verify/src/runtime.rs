@@ -343,22 +343,27 @@ fn cmp_pairs_with_ir(
     xs.len().cmp(&ys.len())
 }
 
-pub fn map_insert(entries: &mut Vec<(Val, Val)>, key: Val, value: Val) {
-    match entries.binary_search_by(|(k, _)| val_cmp(k, &key)) {
+pub fn map_insert(
+    entries: &mut Vec<(Val, Val)>,
+    key: Val,
+    value: Val,
+    ir: Option<&lt_ir::IrProgram>,
+) {
+    match entries.binary_search_by(|(k, _)| val_cmp_with_ir(k, &key, ir)) {
         Ok(index) => entries[index].1 = value,
         Err(index) => entries.insert(index, (key, value)),
     }
 }
 
-pub fn map_get(entries: &[(Val, Val)], key: &Val) -> Option<Val> {
+pub fn map_get(entries: &[(Val, Val)], key: &Val, ir: Option<&lt_ir::IrProgram>) -> Option<Val> {
     entries
-        .binary_search_by(|(k, _)| val_cmp(k, key))
+        .binary_search_by(|(k, _)| val_cmp_with_ir(k, key, ir))
         .ok()
         .map(|index| entries[index].1.clone())
 }
 
-fn map_remove(entries: &mut Vec<(Val, Val)>, key: &Val) {
-    if let Ok(index) = entries.binary_search_by(|(k, _)| val_cmp(k, key)) {
+fn map_remove(entries: &mut Vec<(Val, Val)>, key: &Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Ok(index) = entries.binary_search_by(|(k, _)| val_cmp_with_ir(k, key, ir)) {
         entries.remove(index);
     }
 }
@@ -384,14 +389,14 @@ fn dict_remove(entries: &mut Vec<(Val, Val)>, key: &Val) {
     }
 }
 
-pub fn set_insert(items: &mut Vec<Val>, value: Val) {
-    if let Err(index) = items.binary_search_by(|x| val_cmp(x, &value)) {
+pub fn set_insert(items: &mut Vec<Val>, value: Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Err(index) = items.binary_search_by(|x| val_cmp_with_ir(x, &value, ir)) {
         items.insert(index, value);
     }
 }
 
-fn set_remove(items: &mut Vec<Val>, value: &Val) {
-    if let Ok(index) = items.binary_search_by(|x| val_cmp(x, value)) {
+fn set_remove(items: &mut Vec<Val>, value: &Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Ok(index) = items.binary_search_by(|x| val_cmp_with_ir(x, value, ir)) {
         items.remove(index);
     }
 }
@@ -1052,7 +1057,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             for (k, v) in entries {
                 let k = eval_expr(k, env, rt, ctx)?;
                 let v = eval_expr(v, env, rt, ctx)?;
-                map_insert(&mut out, k, v);
+                map_insert(&mut out, k, v, rt.ir);
             }
             Ok(Val::Map(out))
         }
@@ -1082,7 +1087,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
-                Val::Map(entries) => map_get(&entries, &Val::Str(name.clone()))
+                Val::Map(entries) => map_get(&entries, &Val::Str(name.clone()), rt.ir)
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
                 Val::Dict(entries) => dict_get(&entries, &Val::Str(name.clone()))
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
@@ -1101,7 +1106,9 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                         Ok(none())
                     }
                 }
-                Val::Map(entries) => Ok(map_get(&entries, &idx_val).map(some).unwrap_or_else(none)),
+                Val::Map(entries) => Ok(map_get(&entries, &idx_val, rt.ir)
+                    .map(some)
+                    .unwrap_or_else(none)),
                 Val::Dict(entries) => {
                     Ok(dict_get(&entries, &idx_val).map(some).unwrap_or_else(none))
                 }
@@ -1359,14 +1366,18 @@ fn match_pattern(
     }
 }
 
-fn project_fields(mut cur: Val, parts: &[String]) -> EvalResult<Val> {
+fn project_fields(
+    mut cur: Val,
+    parts: &[String],
+    ir: Option<&lt_ir::IrProgram>,
+) -> EvalResult<Val> {
     for part in parts {
         cur = match cur {
             Val::Struct { ty, fields } => match fields.get(part) {
                 Some(v) => v.clone(),
                 None => return Err(format!("no field '{}' on {}", part, ty)),
             },
-            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()))
+            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()), ir)
                 .ok_or_else(|| format!("no map entry for '{}'", part))?,
             Val::Dict(entries) => dict_get(&entries, &Val::Str(part.clone()))
                 .ok_or_else(|| format!("no map entry for '{}'", part))?,
@@ -1400,14 +1411,14 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
         return Err(format!("unknown identifier '{}'", name));
     }
     if let Some(first) = env.get(&parts[0]) {
-        return project_fields(first, &parts[1..]);
+        return project_fields(first, &parts[1..], rt.ir);
     }
     // Resolve the longest package-binding prefix and project remaining fields.
     // If any prefix is a binding, never reinterpret the path as an enum value.
     for cut in (1..=parts.len()).rev() {
         let prefix = parts[..cut].join(".");
         if let Some(v) = rt.eval_binding(&prefix, ctx)? {
-            return project_fields(v, &parts[cut..]);
+            return project_fields(v, &parts[cut..], rt.ir);
         }
     }
     if parts.len() == 2 {
@@ -1921,7 +1932,9 @@ pub(crate) fn call_method(
                         Ok(none())
                     }
                 }
-                Val::Map(entries) => Ok(map_get(&entries, &args[0]).map(some).unwrap_or_else(none)),
+                Val::Map(entries) => Ok(map_get(&entries, &args[0], rt.ir)
+                    .map(some)
+                    .unwrap_or_else(none)),
                 Val::Dict(entries) => {
                     Ok(dict_get(&entries, &args[0]).map(some).unwrap_or_else(none))
                 }
@@ -1955,7 +1968,7 @@ pub(crate) fn call_method(
             expect_arg(args, 1, "contains")?;
             match base {
                 Val::List(items) => Ok(bool_(items.iter().any(|v| val_eq(v, &args[0])))),
-                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0]).is_some())),
+                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0], rt.ir).is_some())),
                 Val::Dict(entries) => Ok(bool_(dict_get(&entries, &args[0]).is_some())),
                 Val::Set(items) => Ok(bool_(items.iter().any(|v| val_eq(v, &args[0])))),
                 Val::Str(s) => match &args[0] {
@@ -1968,7 +1981,7 @@ pub(crate) fn call_method(
         "contains_key" => {
             expect_arg(args, 1, "contains_key")?;
             match base {
-                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0]).is_some())),
+                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0], rt.ir).is_some())),
                 Val::Dict(entries) => Ok(bool_(dict_get(&entries, &args[0]).is_some())),
                 _ => Err("contains_key() expects Map or Dict".to_string()),
             }
@@ -1999,7 +2012,7 @@ pub(crate) fn call_method(
         "insert" => match base {
             Val::Map(mut entries) => {
                 expect_arg(args, 2, "insert")?;
-                map_insert(&mut entries, args[0].clone(), args[1].clone());
+                map_insert(&mut entries, args[0].clone(), args[1].clone(), rt.ir);
                 Ok(Val::Map(entries))
             }
             Val::Dict(mut entries) => {
@@ -2009,7 +2022,7 @@ pub(crate) fn call_method(
             }
             Val::Set(mut items) => {
                 expect_arg(args, 1, "insert")?;
-                set_insert(&mut items, args[0].clone());
+                set_insert(&mut items, args[0].clone(), rt.ir);
                 Ok(Val::Set(items))
             }
             _ => Err("insert() expects Map, Dict, or Set".to_string()),
@@ -2017,7 +2030,7 @@ pub(crate) fn call_method(
         "remove" => match base {
             Val::Map(mut entries) => {
                 expect_arg(args, 1, "remove")?;
-                map_remove(&mut entries, &args[0]);
+                map_remove(&mut entries, &args[0], rt.ir);
                 Ok(Val::Map(entries))
             }
             Val::Dict(mut entries) => {
@@ -2027,7 +2040,7 @@ pub(crate) fn call_method(
             }
             Val::Set(mut items) => {
                 expect_arg(args, 1, "remove")?;
-                set_remove(&mut items, &args[0]);
+                set_remove(&mut items, &args[0], rt.ir);
                 Ok(Val::Set(items))
             }
             _ => Err("remove() expects Map, Dict, or Set".to_string()),
@@ -2078,7 +2091,7 @@ pub(crate) fn call_method(
                         "union" => {
                             out = left;
                             for item in right {
-                                set_insert(&mut out, item.clone());
+                                set_insert(&mut out, item.clone(), rt.ir);
                             }
                         }
                         "intersect" => {

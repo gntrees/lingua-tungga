@@ -457,7 +457,7 @@ fn eval_predicate(pred: &IrPredicate, env: &Env, ir: &IrProgram) -> EvalResult<V
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
-                Val::Map(entries) => map_get(&entries, &str_(name))
+                Val::Map(entries) => map_get(&entries, &str_(name), Some(ir))
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
                 Val::Dict(entries) => dict_get(&entries, &str_(name))
                     .ok_or_else(|| format!("no dict entry for '{}'", name)),
@@ -1069,7 +1069,7 @@ fn eval_ir_expr(
                     .or_else(|| fields.get("second"))
                     .cloned()
                     .ok_or_else(|| "map.from entry has no value field".to_string())?;
-                map_insert(&mut out, key, value);
+                map_insert(&mut out, key, value, Some(ir));
             }
             Ok(Val::Map(out))
         }
@@ -1096,7 +1096,7 @@ fn eval_ir_expr(
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
-                Val::Map(entries) => map_get(&entries, &str_(name))
+                Val::Map(entries) => map_get(&entries, &str_(name), Some(ir))
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
                 Val::Dict(entries) => dict_get(&entries, &str_(name))
                     .ok_or_else(|| format!("no map entry for '{}'", name)),

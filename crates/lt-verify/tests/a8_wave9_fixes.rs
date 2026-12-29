@@ -499,3 +499,210 @@ fn string_and_list_stdlib_methods_execute_in_ir_interpreter() {
         ]))
     );
 }
+
+const COLLECTION_ORDER_SRC: &str = r#"wave9_coll_order :: package {
+  export Grade :: enum {
+    Low
+    Mid
+    High
+  }
+  export PairOrder :: struct {
+    z: I64
+    a: I64
+  }
+
+  export enum_map_keys :: () -> List<Grade> {
+    m: Map<Grade, Utf8> := map.empty()
+    m = m.insert(Grade.High, "high")
+    m = m.insert(Grade.Low, "low")
+    m = m.insert(Grade.Mid, "mid")
+    m.keys()
+  }
+  export enum_map_get_remove :: () -> Option<Utf8> {
+    m: Map<Grade, Utf8> := map.empty()
+    m = m.insert(Grade.High, "high")
+    m = m.insert(Grade.Low, "low")
+    m = m.insert(Grade.Mid, "mid")
+    m = m.remove(Grade.Low)
+    m.get(Grade.High)
+  }
+  export enum_map_remove_keys :: () -> List<Grade> {
+    m: Map<Grade, Utf8> := map.empty()
+    m = m.insert(Grade.High, "high")
+    m = m.insert(Grade.Low, "low")
+    m = m.insert(Grade.Mid, "mid")
+    m = m.remove(Grade.Low)
+    m.keys()
+  }
+  export enum_map_from_keys :: () -> List<Grade> {
+    m: Map<Grade, Utf8> := map.from([
+      Entry(key: Grade.High, value: "high"),
+      Entry(key: Grade.Low, value: "low"),
+      Entry(key: Grade.Mid, value: "mid")
+    ])
+    m.keys()
+  }
+  export enum_set_items :: () -> List<Grade> {
+    s: Set<Grade> := set.empty()
+    s = s.insert(Grade.High)
+    s = s.insert(Grade.Low)
+    s = s.insert(Grade.Mid)
+    out: List<Grade> := []
+    for item in s {
+      out = out.push(item)
+    }
+    out
+  }
+  export enum_set_union_items :: () -> List<Grade> {
+    left: Set<Grade> := set.empty().insert(Grade.High)
+    right: Set<Grade> := set.empty().insert(Grade.Low)
+    joined := left.union(right)
+    out: List<Grade> := []
+    for item in joined {
+      out = out.push(item)
+    }
+    out
+  }
+  export enum_set_remove_items :: () -> List<Grade> {
+    s: Set<Grade> := set.empty().insert(Grade.High).insert(Grade.Low).insert(Grade.Mid)
+    removed := s.remove(Grade.Low)
+    out: List<Grade> := []
+    for item in removed {
+      out = out.push(item)
+    }
+    out
+  }
+  export enum_sort :: () -> List<Grade> {
+    [Grade.High, Grade.Low, Grade.Mid].sort()
+  }
+
+  export struct_map_keys :: () -> List<PairOrder> {
+    m: Map<PairOrder, Utf8> := map.empty()
+    m = m.insert(PairOrder(z: 2, a: 0), "two")
+    m = m.insert(PairOrder(z: 1, a: 9), "one")
+    m.keys()
+  }
+  export struct_map_get :: () -> Option<Utf8> {
+    m: Map<PairOrder, Utf8> := map.empty()
+    m = m.insert(PairOrder(z: 2, a: 0), "two")
+    m = m.insert(PairOrder(z: 1, a: 9), "one")
+    m.get(PairOrder(z: 1, a: 9))
+  }
+  export struct_map_remove_keys :: () -> List<PairOrder> {
+    m: Map<PairOrder, Utf8> := map.empty()
+    m = m.insert(PairOrder(z: 2, a: 0), "two")
+    m = m.insert(PairOrder(z: 1, a: 9), "one")
+    m = m.remove(PairOrder(z: 1, a: 9))
+    m.keys()
+  }
+  export struct_map_from_keys :: () -> List<PairOrder> {
+    m: Map<PairOrder, Utf8> := map.from([
+      Entry(key: PairOrder(z: 2, a: 0), value: "two"),
+      Entry(key: PairOrder(z: 1, a: 9), value: "one")
+    ])
+    m.keys()
+  }
+  export struct_set_items :: () -> List<PairOrder> {
+    s: Set<PairOrder> := set.empty()
+    s = s.insert(PairOrder(z: 2, a: 0))
+    s = s.insert(PairOrder(z: 1, a: 9))
+    out: List<PairOrder> := []
+    for item in s {
+      out = out.push(item)
+    }
+    out
+  }
+  export struct_sort :: () -> List<PairOrder> {
+    [PairOrder(z: 2, a: 0), PairOrder(z: 1, a: 9)].sort()
+  }
+}"#;
+
+fn pair_order(pkg: &lt_verify::ast::Package, z: i64, a: i64) -> Val {
+    let tag = pkg.struct_tag("PairOrder").expect("PairOrder tag");
+    let mut fields = BTreeMap::new();
+    fields.insert("z".to_string(), int(z));
+    fields.insert("a".to_string(), int(a));
+    Val::Struct { ty: tag, fields }
+}
+
+#[test]
+fn runtime_map_and_set_ordering_uses_declaration_order() {
+    let pkg = parse_program(COLLECTION_ORDER_SRC).expect("strict parse");
+    assert!(pkg.ir_program.is_some(), "compiler IR must be attached");
+    let grade_tag = pkg.enum_tag("Grade").expect("Grade tag");
+    let grade = |variant: &str| Val::Variant {
+        ty: grade_tag.clone(),
+        variant: variant.to_string(),
+        payload: vec![],
+    };
+    let lows_mids_highs = canonical(&Val::List(vec![grade("Low"), grade("Mid"), grade("High")]));
+    let mid_high = canonical(&Val::List(vec![grade("Mid"), grade("High")]));
+    let low_high = canonical(&Val::List(vec![grade("Low"), grade("High")]));
+
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_map_keys", vec![])),
+        lows_mids_highs
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_map_get_remove", vec![])),
+        canonical(&some(Val::Str("high".to_string())))
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_map_remove_keys", vec![])),
+        mid_high
+    );
+    // map.from sorts keys by declaration order, not variant name.
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_map_from_keys", vec![])),
+        lows_mids_highs
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_set_items", vec![])),
+        lows_mids_highs
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_set_union_items", vec![])),
+        low_high
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_set_remove_items", vec![])),
+        mid_high
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "enum_sort", vec![])),
+        lows_mids_highs
+    );
+
+    let one = pair_order(&pkg, 1, 9);
+    let two = pair_order(&pkg, 2, 0);
+    let z_first = canonical(&Val::List(vec![one.clone(), two.clone()]));
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "struct_map_keys", vec![])),
+        z_first
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "struct_map_get", vec![])),
+        canonical(&some(Val::Str("one".to_string())))
+    );
+    assert_eq!(
+        canonical(&call(
+            COLLECTION_ORDER_SRC,
+            "struct_map_remove_keys",
+            vec![]
+        )),
+        canonical(&Val::List(vec![two.clone()]))
+    );
+    // map.from with struct keys compares declaration field z before a.
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "struct_map_from_keys", vec![])),
+        z_first
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "struct_set_items", vec![])),
+        z_first
+    );
+    assert_eq!(
+        canonical(&call(COLLECTION_ORDER_SRC, "struct_sort", vec![])),
+        z_first
+    );
+}
