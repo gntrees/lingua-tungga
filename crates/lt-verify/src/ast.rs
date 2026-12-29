@@ -528,20 +528,21 @@ impl Package {
         fn_decl
             .clauses
             .iter()
-            .any(|c| self.expr_references_generic_procedure_inner(&c.e, &mut seen, 0))
+            .any(|c| self.expr_walk(self, &c.e, &mut seen, 0))
             || fn_decl
                 .decreases
                 .as_ref()
-                .is_some_and(|e| self.expr_references_generic_procedure_inner(e, &mut seen, 0))
+                .is_some_and(|e| self.expr_walk(self, e, &mut seen, 0))
     }
 
     pub fn expr_references_generic_procedure(&self, e: &Expr) -> bool {
         let mut seen = BTreeSet::new();
-        self.expr_references_generic_procedure_inner(e, &mut seen, 0)
+        self.expr_walk(self, e, &mut seen, 0)
     }
 
-    fn expr_references_generic_procedure_inner(
+    fn expr_walk(
         &self,
+        pkg: &Package,
         e: &Expr,
         seen: &mut BTreeSet<String>,
         depth: usize,
@@ -556,26 +557,32 @@ impl Package {
             | ExprKind::Path(_)
             | ExprKind::Unsupported { .. } => false,
             ExprKind::Un { e, .. } | ExprKind::Try(e) | ExprKind::Field { base: e, .. } => {
-                self.expr_references_generic_procedure_inner(e, seen, depth + 1)
+                self.expr_walk(pkg, e, seen, depth + 1)
             }
             ExprKind::Bin { l, r, .. } => {
-                self.expr_references_generic_procedure_inner(l, seen, depth + 1)
-                    || self.expr_references_generic_procedure_inner(r, seen, depth + 1)
+                self.expr_walk(pkg, l, seen, depth + 1) || self.expr_walk(pkg, r, seen, depth + 1)
             }
             ExprKind::Call { callee, args } => {
                 if let ExprKind::Path(parts) = &callee.kind {
                     let name = parts.join(".");
-                    if let Some((owner, fn_decl)) = self.find_fn_owner(&name) {
+                    if let Some((owner, fn_decl)) = pkg.find_fn_owner(&name) {
                         if fn_decl.generic {
                             return true;
                         }
                         let key = format!("{}::{}", owner.key, fn_decl.name);
                         if seen.insert(key.clone()) {
-                            let body_has_generic = fn_decl.body.iter().any(|stmt| {
-                                self.stmt_references_generic_procedure(stmt, seen, depth + 1)
-                            }) || fn_decl.clauses.iter().any(|c| {
-                                self.expr_references_generic_procedure_inner(&c.e, seen, depth + 1)
-                            });
+                            let body_has_generic = fn_decl
+                                .body
+                                .iter()
+                                .any(|stmt| self.stmt_walk(owner, stmt, seen, depth + 1))
+                                || fn_decl
+                                    .clauses
+                                    .iter()
+                                    .any(|c| self.expr_walk(owner, &c.e, seen, depth + 1))
+                                || fn_decl
+                                    .decreases
+                                    .as_ref()
+                                    .is_some_and(|e| self.expr_walk(owner, e, seen, depth + 1));
                             seen.remove(&key);
                             if body_has_generic {
                                 return true;
@@ -583,67 +590,63 @@ impl Package {
                         }
                     }
                 }
-                self.expr_references_generic_procedure_inner(callee, seen, depth + 1)
-                    || args.iter().any(|a| {
-                        self.expr_references_generic_procedure_inner(&a.e, seen, depth + 1)
-                    })
+                self.expr_walk(pkg, callee, seen, depth + 1)
+                    || args
+                        .iter()
+                        .any(|a| self.expr_walk(pkg, &a.e, seen, depth + 1))
             }
             ExprKind::Index { base, index } => {
-                self.expr_references_generic_procedure_inner(base, seen, depth + 1)
-                    || self.expr_references_generic_procedure_inner(index, seen, depth + 1)
+                self.expr_walk(pkg, base, seen, depth + 1)
+                    || self.expr_walk(pkg, index, seen, depth + 1)
             }
             ExprKind::Match { scrutinee, arms } => {
-                self.expr_references_generic_procedure_inner(scrutinee, seen, depth + 1)
+                self.expr_walk(pkg, scrutinee, seen, depth + 1)
                     || arms.iter().any(|arm| {
-                        arm.guard.as_ref().is_some_and(|g| {
-                            self.expr_references_generic_procedure_inner(g, seen, depth + 1)
-                        }) || match &arm.body {
-                            MatchBody::Expr(e) => {
-                                self.expr_references_generic_procedure_inner(e, seen, depth + 1)
+                        arm.guard
+                            .as_ref()
+                            .is_some_and(|g| self.expr_walk(pkg, g, seen, depth + 1))
+                            || match &arm.body {
+                                MatchBody::Expr(e) => self.expr_walk(pkg, e, seen, depth + 1),
+                                MatchBody::Block(stmts) => stmts
+                                    .iter()
+                                    .any(|s| self.stmt_walk(pkg, s, seen, depth + 1)),
                             }
-                            MatchBody::Block(stmts) => stmts.iter().any(|s| {
-                                self.stmt_references_generic_procedure(s, seen, depth + 1)
-                            }),
-                        }
                     })
             }
             ExprKind::List(items) => items
                 .iter()
-                .any(|item| self.expr_references_generic_procedure_inner(item, seen, depth + 1)),
+                .any(|item| self.expr_walk(pkg, item, seen, depth + 1)),
             ExprKind::Map(entries) | ExprKind::Dict(entries) => entries.iter().any(|(k, v)| {
-                self.expr_references_generic_procedure_inner(k, seen, depth + 1)
-                    || self.expr_references_generic_procedure_inner(v, seen, depth + 1)
+                self.expr_walk(pkg, k, seen, depth + 1) || self.expr_walk(pkg, v, seen, depth + 1)
             }),
             ExprKind::Record(fields) => fields
                 .iter()
-                .any(|(_, v)| self.expr_references_generic_procedure_inner(v, seen, depth + 1)),
+                .any(|(_, v)| self.expr_walk(pkg, v, seen, depth + 1)),
             ExprKind::Lambda { body, .. } => match body {
-                LambdaBody::Expr(e) => {
-                    self.expr_references_generic_procedure_inner(e, seen, depth + 1)
-                }
+                LambdaBody::Expr(e) => self.expr_walk(pkg, e, seen, depth + 1),
                 LambdaBody::Block(stmts) => stmts
                     .iter()
-                    .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1)),
+                    .any(|s| self.stmt_walk(pkg, s, seen, depth + 1)),
             },
             ExprKind::If {
                 cond,
                 then_body,
                 else_body,
             } => {
-                self.expr_references_generic_procedure_inner(cond, seen, depth + 1)
+                self.expr_walk(pkg, cond, seen, depth + 1)
                     || then_body
                         .iter()
-                        .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1))
+                        .any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
                     || else_body.as_ref().is_some_and(|body| {
-                        body.iter()
-                            .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1))
+                        body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
                     })
             }
         }
     }
 
-    fn stmt_references_generic_procedure(
+    fn stmt_walk(
         &self,
+        pkg: &Package,
         stmt: &Stmt,
         seen: &mut BTreeSet<String>,
         depth: usize,
@@ -656,10 +659,8 @@ impl Package {
             | Stmt::LetDestructure { e, .. }
             | Stmt::Assign { e, .. }
             | Stmt::Expr(e)
-            | Stmt::Assume(e) => self.expr_references_generic_procedure_inner(e, seen, depth + 1),
-            Stmt::Return(Some(e)) => {
-                self.expr_references_generic_procedure_inner(e, seen, depth + 1)
-            }
+            | Stmt::Assume(e) => self.expr_walk(pkg, e, seen, depth + 1),
+            Stmt::Return(Some(e)) => self.expr_walk(pkg, e, seen, depth + 1),
             Stmt::Return(None) | Stmt::Break | Stmt::Continue => false,
             Stmt::For {
                 iter,
@@ -675,29 +676,26 @@ impl Package {
                 body,
                 ..
             } => {
-                self.expr_references_generic_procedure_inner(iter, seen, depth + 1)
-                    || invariant.as_ref().is_some_and(|e| {
-                        self.expr_references_generic_procedure_inner(e, seen, depth + 1)
-                    })
-                    || decreases.as_ref().is_some_and(|e| {
-                        self.expr_references_generic_procedure_inner(e, seen, depth + 1)
-                    })
-                    || body
-                        .iter()
-                        .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1))
+                self.expr_walk(pkg, iter, seen, depth + 1)
+                    || invariant
+                        .as_ref()
+                        .is_some_and(|e| self.expr_walk(pkg, e, seen, depth + 1))
+                    || decreases
+                        .as_ref()
+                        .is_some_and(|e| self.expr_walk(pkg, e, seen, depth + 1))
+                    || body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
             }
             Stmt::If {
                 cond,
                 then_body,
                 else_body,
             } => {
-                self.expr_references_generic_procedure_inner(cond, seen, depth + 1)
+                self.expr_walk(pkg, cond, seen, depth + 1)
                     || then_body
                         .iter()
-                        .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1))
+                        .any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
                     || else_body.as_ref().is_some_and(|body| {
-                        body.iter()
-                            .any(|s| self.stmt_references_generic_procedure(s, seen, depth + 1))
+                        body.iter().any(|s| self.stmt_walk(pkg, s, seen, depth + 1))
                     })
             }
         }

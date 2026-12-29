@@ -246,3 +246,27 @@ fn emit_tests_skips_generic_procedures_cleanly_and_keeps_generic_free_ones() {
         );
     }
 }
+
+#[test]
+fn helper_decreases_calling_generic_procedure_is_conservatively_generic() {
+    let src = r#"decr_demo :: package {
+  gen<T> :: (x: T) -> I64 { 0 }
+  helper :: (x: I64) -> I64
+    decreases gen(x)
+  { x }
+  export api f :: (x: I64) -> I64
+    requires helper(x) == x
+    ensures out == x
+  { x }
+}
+"#;
+    let p = parse_program(src).expect("parse decr fixture");
+    assert!(p.has_generic_contract_context(p.find_fn("f").unwrap()));
+    let obs = lt_verify::solver::Verifier::new(&p, "inline.lt").verify_all_smts();
+    let requires = obs
+        .iter()
+        .find(|o| o.id == "decr_demo.f#requires[0]")
+        .unwrap();
+    assert_eq!(requires.status, Status::Unknown);
+    assert_eq!(requires.reason.as_deref(), Some("unknown: generic"));
+}
