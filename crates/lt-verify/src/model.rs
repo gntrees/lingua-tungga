@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 fn has_fn(v: &Val) -> bool {
     match v {
-        Val::Fn(_) => true,
+        Val::Fn(_) | Val::IrFn(_) => true,
         Val::List(items) => items.iter().any(has_fn),
         Val::Map(entries) | Val::Dict(entries) => {
             entries.iter().any(|(k, v)| has_fn(k) || has_fn(v))
@@ -47,7 +47,15 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
     let result: Result<ModelOutcome, String> = (|| {
         let env = Env::new();
         let mut ctx = new_ctx(200000);
-        let init_val = eval_expr(&model.init, &env, rt, &mut ctx)?;
+        // Compiled IR is authoritative: evaluate the synthetic model callback
+        // functions lowered from `verify.model` into `IrProgram`. Lenient or
+        // non-lowering fragments fall back to the AST expression evaluator.
+        let use_ir = rt.ir.is_some();
+        let init_val = if use_ir {
+            crate::ir_interp::call_model_callback(rt, &model.name, "init", vec![], &mut ctx)?
+        } else {
+            eval_expr(&model.init, &env, rt, &mut ctx)?
+        };
         let init_items = match init_val {
             Val::List(items) => items,
             _ => {
@@ -59,8 +67,13 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                 })
             }
         };
-        let actions_fn = match eval_expr(&model.actions, &env, rt, &mut ctx)? {
-            Val::Fn(f) => f,
+        let actions_val = if use_ir {
+            crate::ir_interp::call_model_callback(rt, &model.name, "actions", vec![], &mut ctx)?
+        } else {
+            eval_expr(&model.actions, &env, rt, &mut ctx)?
+        };
+        let actions_fn = match actions_val {
+            v @ (Val::Fn(_) | Val::IrFn(_)) => v,
             _ => {
                 return Ok(ModelOutcome {
                     status: Status::Unknown,
@@ -70,8 +83,13 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                 })
             }
         };
-        let step_fn = match eval_expr(&model.step, &env, rt, &mut ctx)? {
-            Val::Fn(f) => f,
+        let step_val = if use_ir {
+            crate::ir_interp::call_model_callback(rt, &model.name, "step", vec![], &mut ctx)?
+        } else {
+            eval_expr(&model.step, &env, rt, &mut ctx)?
+        };
+        let step_fn = match step_val {
+            v @ (Val::Fn(_) | Val::IrFn(_)) => v,
             _ => {
                 return Ok(ModelOutcome {
                     status: Status::Unknown,
@@ -81,8 +99,13 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                 })
             }
         };
-        let check_fn = match eval_expr(&model.check, &env, rt, &mut ctx)? {
-            Val::Fn(f) => f,
+        let check_val = if use_ir {
+            crate::ir_interp::call_model_callback(rt, &model.name, "check", vec![], &mut ctx)?
+        } else {
+            eval_expr(&model.check, &env, rt, &mut ctx)?
+        };
+        let check_fn = match check_val {
+            v @ (Val::Fn(_) | Val::IrFn(_)) => v,
             _ => {
                 return Ok(ModelOutcome {
                     status: Status::Unknown,
@@ -116,7 +139,7 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             let node = queue[head].clone();
             head += 1;
             let mut cctx = new_ctx(50000);
-            let chk = call_lambda(&check_fn, vec![node.state.clone()], rt, &mut cctx)?;
+            let chk = call_callable(&check_fn, vec![node.state.clone()], rt, &mut cctx)?;
             match chk {
                 Val::Bool(true) => {}
                 Val::Bool(false) => {
@@ -137,7 +160,7 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
                 _ => return Err("model check must return Bool".to_string()),
             }
             let mut actx = new_ctx(50000);
-            let acts = call_lambda(&actions_fn, vec![node.state.clone()], rt, &mut actx)?;
+            let acts = call_callable(&actions_fn, vec![node.state.clone()], rt, &mut actx)?;
             let act_items = match acts {
                 Val::List(items) => items,
                 _ => return Err("model actions must return List".to_string()),
@@ -153,7 +176,7 @@ pub fn verify_model(pkg: &Package, rt: &mut Runtime, model: &ModelDecl, file: &s
             for a in act_items {
                 let mut sctx = new_ctx(50000);
                 let nxt =
-                    call_lambda(&step_fn, vec![node.state.clone(), a.clone()], rt, &mut sctx)?;
+                    call_callable(&step_fn, vec![node.state.clone(), a.clone()], rt, &mut sctx)?;
                 let next_state = match nxt {
                     Val::Variant {
                         ty,

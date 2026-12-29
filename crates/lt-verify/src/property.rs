@@ -225,7 +225,7 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Resu
         for _ in 0..n {
             let k = gen_value(&key_ty, rng, pkg, depth + 1)?;
             let v = gen_value(&value_ty, rng, pkg, depth + 1)?;
-            map_insert(&mut entries, k, v);
+            map_insert(&mut entries, k, v, pkg.ir_program.as_deref());
         }
         return Ok(Val::Map(entries));
     }
@@ -262,7 +262,7 @@ fn gen_value(ty0: &TypeExpr, rng: &mut Rng, pkg: &Package, depth: usize) -> Resu
         let mut items: Vec<Val> = Vec::new();
         for _ in 0..n {
             let item = gen_value(&inner, rng, pkg, depth + 1)?;
-            set_insert(&mut items, item);
+            set_insert(&mut items, item, pkg.ir_program.as_deref());
         }
         return Ok(Val::Set(items));
     }
@@ -418,9 +418,19 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
                     let mut next = Vec::new();
                     for (j, (k, val)) in entries.iter().enumerate() {
                         if j == i {
-                            map_insert(&mut next, sk.clone(), val.clone());
+                            map_insert(
+                                &mut next,
+                                sk.clone(),
+                                val.clone(),
+                                pkg.ir_program.as_deref(),
+                            );
                         } else {
-                            map_insert(&mut next, k.clone(), val.clone());
+                            map_insert(
+                                &mut next,
+                                k.clone(),
+                                val.clone(),
+                                pkg.ir_program.as_deref(),
+                            );
                         }
                     }
                     out.push(Val::Map(next));
@@ -430,7 +440,7 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
                     next[i].1 = sv;
                     let mut sorted = Vec::new();
                     for (k, val) in next {
-                        map_insert(&mut sorted, k, val);
+                        map_insert(&mut sorted, k, val, pkg.ir_program.as_deref());
                     }
                     out.push(Val::Map(sorted));
                 }
@@ -485,9 +495,9 @@ fn simple_shrink(v: &Val, ty0: &TypeExpr, pkg: &Package) -> Vec<Val> {
                     let mut next: Vec<Val> = Vec::new();
                     for (j, item) in items.iter().enumerate() {
                         if j == i {
-                            set_insert(&mut next, s.clone());
+                            set_insert(&mut next, s.clone(), pkg.ir_program.as_deref());
                         } else {
-                            set_insert(&mut next, item.clone());
+                            set_insert(&mut next, item.clone(), pkg.ir_program.as_deref());
                         }
                     }
                     out.push(Val::Set(next));

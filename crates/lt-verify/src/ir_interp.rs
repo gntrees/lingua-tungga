@@ -1,0 +1,1854 @@
+//! Single executable interpreter over the compiler IR (`lt-ir`).
+//!
+//! Tier 1 property execution, Tier 2 model callbacks and generated runtime
+//! `check_<type>` constructors execute `IrModule` functions over `IrExpr` /
+//! `IrStmt`. Fixed-width arithmetic follows the compiler's D2 semantics:
+//! checked add/sub/mul/div/rem/neg returning `Ok`/`Err(NumError)`, truncating
+//! division, dividend-signed remainder, `MIN / -1 == Err(Overflow)` and
+//! `MIN % -1 == Ok(0)`.
+//!
+//! Contract/spec clauses, ghost `spec` helpers and packages whose compiler IR
+//! could not be lowered remain on the AST evaluator in `runtime.rs`; this
+//! module is authoritative for every compiled procedure call when an IR is
+//! attached.
+
+use crate::int::{
+    checked_add, checked_div, checked_mul, checked_neg, checked_rem, checked_sub, IntValue,
+    NumError,
+};
+use crate::runtime::*;
+use lt_hir::{FixedInt, Ty};
+use lt_ir::*;
+use std::collections::BTreeMap;
+
+pub const IR_MODEL_PREFIX: &str = "__lt_verify_model_";
+
+pub fn model_fn_name(model: &str, part: &str) -> String {
+    format!("{IR_MODEL_PREFIX}{model}__{part}")
+}
+
+fn unsupported(what: impl AsRef<str>) -> String {
+    format!("{}: {}", UNSUPPORTED_CONSTRUCT, what.as_ref())
+}
+
+fn int_type_of(kind: FixedInt) -> IntType {
+    match kind {
+        FixedInt::U8 => IntType::U8,
+        FixedInt::U16 => IntType::U16,
+        FixedInt::U32 => IntType::U32,
+        FixedInt::U64 => IntType::U64,
+        FixedInt::U128 => IntType::U128,
+        FixedInt::I8 => IntType::I8,
+        FixedInt::I16 => IntType::I16,
+        FixedInt::I32 => IntType::I32,
+        FixedInt::I64 => IntType::I64,
+        FixedInt::I128 => IntType::I128,
+    }
+}
+
+fn try_convert_signed(n: i128, target: IntType) -> Option<IntValue> {
+    if target.is_signed() {
+        target.contains_i128(n).then_some(IntValue::Signed(n))
+    } else if n >= 0 && target.contains_u128(n as u128) {
+        Some(IntValue::Unsigned(n as u128))
+    } else {
+        None
+    }
+}
+
+fn try_convert_unsigned(u: u128, target: IntType) -> Option<IntValue> {
+    if target.is_signed() {
+        let n = i128::try_from(u).ok()?;
+        target.contains_i128(n).then_some(IntValue::Signed(n))
+    } else {
+        target.contains_u128(u).then_some(IntValue::Unsigned(u))
+    }
+}
+
+fn fixed_value(kind: FixedInt, bits: u128) -> Val {
+    let ty = int_type_of(kind);
+    if kind.signed() {
+        fixed(ty, IntValue::Signed(kind.to_i128(bits)))
+    } else {
+        fixed(ty, IntValue::Unsigned(bits & kind.mask()))
+    }
+}
+
+fn module_key(ir: &IrProgram, module: usize) -> String {
+    let Some(m) = ir.modules.get(module) else {
+        return format!("module#{module}");
+    };
+    let name = m.name.clone();
+    let count = ir.modules.iter().filter(|x| x.name == name).count();
+    if count > 1 {
+        format!("{}#{}", m.name, module)
+    } else {
+        m.name.clone()
+    }
+}
+
+pub(crate) fn named_tag(ir: &IrProgram, module: usize, name: &str) -> String {
+    if module == usize::MAX {
+        return name.to_string();
+    }
+    if let Some(m) = ir.modules.get(module) {
+        if m.name == "value" {
+            return name.to_string();
+        }
+    }
+    format!("{}::{}", module_key(ir, module), name)
+}
+
+fn coerce_fixed(v: Val, target: IntType) -> EvalResult<Val> {
+    match v {
+        Val::Int(n) => {
+            if target.is_signed() {
+                if target.contains_i128(n) {
+                    Ok(fixed(target, IntValue::Signed(n)))
+                } else {
+                    Err(format!("value {} out of range for {}", n, target.name()))
+                }
+            } else if n >= 0 && target.contains_u128(n as u128) {
+                Ok(fixed(target, IntValue::Unsigned(n as u128)))
+            } else {
+                Err(format!("value {} out of range for {}", n, target.name()))
+            }
+        }
+        Val::Fixed { ty: vt, value } => {
+            if vt == target {
+                Ok(fixed(target, value))
+            } else {
+                match value.as_i128() {
+                    Some(n) if target.is_signed() && target.contains_i128(n) => {
+                        Ok(fixed(target, IntValue::Signed(n)))
+                    }
+                    _ => match value.as_u128() {
+                        Some(u) if !target.is_signed() && target.contains_u128(u) => {
+                            Ok(fixed(target, IntValue::Unsigned(u)))
+                        }
+                        _ => Err(format!("value out of range for {}", target.name())),
+                    },
+                }
+            }
+        }
+        other => Ok(other),
+    }
+}
+
+fn coerce_hir(ty: &Ty, v: Val) -> EvalResult<Val> {
+    match ty {
+        Ty::Fixed(kind) => coerce_fixed(v, int_type_of(*kind)),
+        _ => Ok(v),
+    }
+}
+
+fn fixed_operand(v: &Val, target: IntType) -> EvalResult<IntValue> {
+    match v {
+        Val::Fixed { ty, value } if *ty == target => Ok(*value),
+        Val::Fixed { value, .. } => {
+            if target.is_signed() {
+                value
+                    .as_i128()
+                    .filter(|n| target.contains_i128(*n))
+                    .map(IntValue::Signed)
+                    .ok_or_else(|| format!("value out of range for {}", target.name()))
+            } else {
+                value
+                    .as_u128()
+                    .filter(|u| target.contains_u128(*u))
+                    .map(IntValue::Unsigned)
+                    .ok_or_else(|| format!("value out of range for {}", target.name()))
+            }
+        }
+        Val::Int(n) => {
+            if target.is_signed() {
+                if target.contains_i128(*n) {
+                    Ok(IntValue::Signed(*n))
+                } else {
+                    Err(format!("value {} out of range for {}", n, target.name()))
+                }
+            } else if *n >= 0 && target.contains_u128(*n as u128) {
+                Ok(IntValue::Unsigned(*n as u128))
+            } else {
+                Err(format!("value {} out of range for {}", n, target.name()))
+            }
+        }
+        _ => Err("expected fixed-width integer".to_string()),
+    }
+}
+
+fn wrap_arith_result(ty: &Ty, result: Result<Val, NumError>) -> EvalResult<Val> {
+    if matches!(ty, Ty::Result(_, _)) {
+        match result {
+            Ok(v) => Ok(ok(v)),
+            Err(e) => Ok(err(num_error(e))),
+        }
+    } else {
+        match result {
+            Ok(v) => Ok(v),
+            Err(e) => Err(format!("NumError.{}", e.as_str())),
+        }
+    }
+}
+
+fn eval_fixed_bin(
+    op: BinOp,
+    kind: FixedInt,
+    receiver: Val,
+    args: &[Val],
+    ty: &Ty,
+) -> EvalResult<Val> {
+    if args.len() != 1 {
+        return Err(format!("fixed {:?} expects 1 argument", op));
+    }
+    let target = int_type_of(kind);
+    let a = fixed_operand(&receiver, target)?;
+    let b = fixed_operand(&args[0], target)?;
+    let r = match op {
+        BinOp::Add => checked_add(target, a, b),
+        BinOp::Sub => checked_sub(target, a, b),
+        BinOp::Mul => checked_mul(target, a, b),
+        BinOp::Div => checked_div(target, a, b),
+        BinOp::Rem => checked_rem(target, a, b),
+        _ => return Err(format!("unsupported fixed operator {:?}", op)),
+    };
+    wrap_arith_result(ty, r.map(|v| fixed(target, v)))
+}
+
+fn eval_fixed_neg(kind: FixedInt, receiver: Val, ty: &Ty) -> EvalResult<Val> {
+    let target = int_type_of(kind);
+    let a = fixed_operand(&receiver, target)?;
+    wrap_arith_result(ty, checked_neg(target, a).map(|v| fixed(target, v)))
+}
+
+fn eval_int_bin(op: BinOp, a: Val, b: Val, ty: &Ty) -> EvalResult<Val> {
+    let x = match a {
+        Val::Int(v) => v,
+        other => match numeric_i128_local(&other) {
+            Some(v) => v,
+            None => return Err(format!("{:?} expects Ints", op)),
+        },
+    };
+    let y = match b {
+        Val::Int(v) => v,
+        other => match numeric_i128_local(&other) {
+            Some(v) => v,
+            None => return Err(format!("{:?} expects Ints", op)),
+        },
+    };
+    let result = match op {
+        BinOp::Add => x.checked_add(y).ok_or(NumError::Overflow),
+        BinOp::Sub => x.checked_sub(y).ok_or(NumError::Overflow),
+        BinOp::Mul => x.checked_mul(y).ok_or(NumError::Overflow),
+        BinOp::Div => {
+            if y == 0 {
+                Err(NumError::DivisionByZero)
+            } else if x == i128::MIN && y == -1 {
+                Err(NumError::Overflow)
+            } else {
+                Ok(x / y)
+            }
+        }
+        BinOp::Rem => {
+            if y == 0 {
+                Err(NumError::DivisionByZero)
+            } else if y == -1 {
+                Ok(0)
+            } else {
+                Ok(x % y)
+            }
+        }
+        _ => return Err(format!("unsupported operator {:?}", op)),
+    };
+    wrap_arith_result(ty, result.map(int128))
+}
+
+fn numeric_i128_local(v: &Val) -> Option<i128> {
+    match v {
+        Val::Int(n) => Some(*n),
+        Val::Fixed { value, .. } => value.as_i128(),
+        _ => None,
+    }
+}
+
+fn unwrap_result_operand(v: Val) -> Result<Val, Val> {
+    match v {
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } if ty == "Result" && variant == "Err" => Err(Val::Variant {
+            ty,
+            variant,
+            payload,
+        }),
+        Val::Variant {
+            ty,
+            variant,
+            payload,
+        } if ty == "Result" && variant == "Ok" && payload.len() == 1 => Ok(payload[0].clone()),
+        other => Ok(other),
+    }
+}
+
+fn normalize_option_result_variant(value_ty: &str, pattern: &str) -> String {
+    if value_ty == "Option" || value_ty == "Result" {
+        match pattern.to_ascii_lowercase().as_str() {
+            "some" => "Some".to_string(),
+            "none" => "None".to_string(),
+            "ok" => "Ok".to_string(),
+            "err" => "Err".to_string(),
+            _ => pattern.to_string(),
+        }
+    } else {
+        pattern.to_string()
+    }
+}
+
+fn match_pattern(pattern: &IrPattern, value: &Val, bindings: &mut Vec<(String, Val)>) -> bool {
+    match pattern {
+        IrPattern::Wildcard => true,
+        IrPattern::Binding { name, .. } => {
+            bindings.push((name.clone(), value.clone()));
+            true
+        }
+        IrPattern::Struct { fields, .. } => {
+            let Val::Struct { fields: actual, .. } = value else {
+                return false;
+            };
+            for (fname, _, fpat) in fields {
+                let Some(fval) = actual.get(fname) else {
+                    return false;
+                };
+                if !match_pattern(fpat, fval, bindings) {
+                    return false;
+                }
+            }
+            true
+        }
+        IrPattern::Variant { variant, args, .. } => {
+            let Val::Variant {
+                ty,
+                variant: actual_variant,
+                payload,
+            } = value
+            else {
+                return false;
+            };
+            let expected = normalize_option_result_variant(ty, variant);
+            if *actual_variant != expected || payload.len() != args.len() {
+                return false;
+            }
+            for (pat, val) in args.iter().zip(payload.iter()) {
+                if !match_pattern(pat, val, bindings) {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+fn display_value(v: &Val) -> String {
+    match v {
+        Val::Str(s) => s.clone(),
+        Val::Bool(b) => b.to_string(),
+        Val::Int(n) => n.to_string(),
+        Val::Fixed { value, .. } => value.to_string_radix10(),
+        _ => pretty(v),
+    }
+}
+
+fn eval_expect(name: &str, args: &[Val]) -> EvalResult<Val> {
+    match name {
+        "eq" | "equal" => {
+            if args.len() != 2 {
+                return Err(format!("expect.eq expects 2 arguments, got {}", args.len()));
+            }
+            if val_eq(&args[0], &args[1]) {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: {} == {}",
+                    pretty(&args[0]),
+                    pretty(&args[1])
+                ))
+            }
+        }
+        "not_equal" => {
+            if args.len() != 2 {
+                return Err(format!(
+                    "expect.not_equal expects 2 arguments, got {}",
+                    args.len()
+                ));
+            }
+            if !val_eq(&args[0], &args[1]) {
+                Ok(unit())
+            } else {
+                Err(format!(
+                    "expectation failed: {} != {}",
+                    pretty(&args[0]),
+                    pretty(&args[1])
+                ))
+            }
+        }
+        "true" | "false" => {
+            if args.len() != 1 {
+                return Err(format!(
+                    "expect.{} expects 1 argument, got {}",
+                    name,
+                    args.len()
+                ));
+            }
+            let expected = name == "true";
+            match &args[0] {
+                Val::Bool(actual) if *actual == expected => Ok(unit()),
+                Val::Bool(actual) => Err(format!(
+                    "expectation failed: expect.{} got {}",
+                    name, actual
+                )),
+                other => Err(format!(
+                    "expect.{} expects Bool, got {}",
+                    name,
+                    val_kind_local(other)
+                )),
+            }
+        }
+        other => Err(unsupported(format!("expect.{}", other))),
+    }
+}
+
+fn eval_predicate_int_literal(raw: &str, ty: &Ty, negated: bool) -> EvalResult<Val> {
+    let text = if negated {
+        let trimmed = raw.strip_prefix('-').unwrap_or(raw);
+        format!("-{trimmed}")
+    } else {
+        raw.to_string()
+    };
+    let lit = IntLit::parse_decimal(&text)
+        .ok_or_else(|| format!("invalid predicate integer literal `{text}`"))?;
+    if let Ty::Fixed(kind) = ty {
+        let target = int_type_of(*kind);
+        let value = lit
+            .to_typed_value(target)
+            .ok_or_else(|| format!("literal out of range for {}", target.name()))?;
+        Ok(fixed(target, value))
+    } else if let Some(n) = lit.to_i128() {
+        Ok(int128(n))
+    } else if let Some(u) = lit.to_u128() {
+        Ok(fixed(IntType::U128, IntValue::Unsigned(u)))
+    } else {
+        Err("predicate integer out of range".to_string())
+    }
+}
+
+fn eval_predicate(pred: &IrPredicate, env: &Env, ir: &IrProgram) -> EvalResult<Val> {
+    match pred {
+        IrPredicate::Bool(b) => Ok(bool_(*b)),
+        IrPredicate::Int { raw, ty } => eval_predicate_int_literal(raw, ty, false),
+        IrPredicate::Str { value, .. } => Ok(str_(value)),
+        IrPredicate::Var { name, .. } => env
+            .get(name)
+            .ok_or_else(|| format!("unknown predicate variable `{name}`")),
+        IrPredicate::Field { base, name, .. } => {
+            let b = eval_predicate(base, env, ir)?;
+            match b {
+                Val::Struct { ty, fields } => fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
+                Val::Map(entries) => map_get(&entries, &str_(name), Some(ir))
+                    .ok_or_else(|| format!("no map entry for '{}'", name)),
+                Val::Dict(entries) => dict_get(&entries, &str_(name))
+                    .ok_or_else(|| format!("no dict entry for '{}'", name)),
+                other => Err(format!(
+                    "cannot access .{} on {}",
+                    name,
+                    val_kind_local(&other)
+                )),
+            }
+        }
+        IrPredicate::Variant {
+            module: owner,
+            enum_name,
+            variant,
+            ..
+        } => Ok(Val::Variant {
+            ty: named_tag(ir, *owner, enum_name),
+            variant: variant.clone(),
+            payload: Vec::new(),
+        }),
+        IrPredicate::Unary { op, value, .. } => {
+            // Lowering represents a negated numeric literal as `Neg(Int(raw))`.
+            // Parse the combined `-raw` first so signed minimum literals
+            // (`-128` for I8, i64/i128 minima) range-check as the negative
+            // value instead of overflowing the positive literal.
+            if matches!(op, UnOp::Neg) {
+                if let IrPredicate::Int { raw, ty } = value.as_ref() {
+                    return eval_predicate_int_literal(raw, ty, true);
+                }
+            }
+            let v = eval_predicate(value, env, ir)?;
+            match op {
+                UnOp::Not => match v {
+                    Val::Bool(b) => Ok(bool_(!b)),
+                    _ => Err("! expects Bool".to_string()),
+                },
+                UnOp::Neg => match numeric_i128_local(&v) {
+                    Some(n) => n
+                        .checked_neg()
+                        .map(int128)
+                        .ok_or_else(|| "NumError.Overflow".to_string()),
+                    None => Err("unary - expects Int".to_string()),
+                },
+            }
+        }
+        IrPredicate::Binary { op, lhs, rhs, .. } => {
+            if matches!(op, BinOp::And) {
+                let l = eval_predicate(lhs, env, ir)?;
+                return match l {
+                    Val::Bool(false) => Ok(bool_(false)),
+                    Val::Bool(true) => match eval_predicate(rhs, env, ir)? {
+                        Val::Bool(b) => Ok(bool_(b)),
+                        _ => Err("&& expects Bool".to_string()),
+                    },
+                    _ => Err("&& expects Bool".to_string()),
+                };
+            }
+            if matches!(op, BinOp::Or) {
+                let l = eval_predicate(lhs, env, ir)?;
+                return match l {
+                    Val::Bool(true) => Ok(bool_(true)),
+                    Val::Bool(false) => match eval_predicate(rhs, env, ir)? {
+                        Val::Bool(b) => Ok(bool_(b)),
+                        _ => Err("|| expects Bool".to_string()),
+                    },
+                    _ => Err("|| expects Bool".to_string()),
+                };
+            }
+            let l = eval_predicate(lhs, env, ir)?;
+            let r = eval_predicate(rhs, env, ir)?;
+            match op {
+                BinOp::Eq => Ok(bool_(val_eq(&l, &r))),
+                BinOp::Ne => Ok(bool_(!val_eq(&l, &r))),
+                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                    let ord = match numeric_cmp(&l, &r) {
+                        Some(ord) => ord,
+                        None => match (&l, &r) {
+                            (Val::Str(a), Val::Str(b)) => a.cmp(b),
+                            _ => return Err("comparison expects Int".to_string()),
+                        },
+                    };
+                    Ok(bool_(match op {
+                        BinOp::Lt => ord.is_lt(),
+                        BinOp::Le => ord.is_le(),
+                        BinOp::Gt => ord.is_gt(),
+                        BinOp::Ge => ord.is_ge(),
+                        _ => unreachable!(),
+                    }))
+                }
+                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                    let (Some(a), Some(b)) = (numeric_i128_local(&l), numeric_i128_local(&r))
+                    else {
+                        return Err("arithmetic expects Int".to_string());
+                    };
+                    let out = match op {
+                        BinOp::Add => a.checked_add(b),
+                        BinOp::Sub => a.checked_sub(b),
+                        BinOp::Mul => a.checked_mul(b),
+                        BinOp::Div => {
+                            if b == 0 {
+                                None
+                            } else {
+                                a.checked_div(b)
+                            }
+                        }
+                        BinOp::Rem => {
+                            if b == 0 {
+                                None
+                            } else {
+                                a.checked_rem(b)
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    out.map(int128)
+                        .ok_or_else(|| "NumError.Overflow".to_string())
+                }
+                _ => Err(format!("unsupported predicate binary op {:?}", op)),
+            }
+        }
+        IrPredicate::Unsupported { reason } => Err(unsupported(reason)),
+    }
+}
+
+fn val_kind_local(v: &Val) -> &'static str {
+    match v {
+        Val::Int(_) | Val::Fixed { .. } => "int",
+        Val::Bool(_) => "bool",
+        Val::Str(_) => "str",
+        Val::Unit => "unit",
+        Val::List(_) => "list",
+        Val::Map(_) => "map",
+        Val::Dict(_) => "dict",
+        Val::Set(_) => "set",
+        Val::Struct { .. } => "struct",
+        Val::Variant { .. } => "variant",
+        Val::Fn(_) | Val::IrFn(_) => "fn",
+    }
+}
+
+fn eval_ir_binding(
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    name: &str,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let Some(module_decl) = ir.modules.get(module) else {
+        return Err(format!("unknown IR module {}", module));
+    };
+    let Some(binding) = module_decl.bindings.iter().find(|b| b.name == name) else {
+        return Err(format!("unknown binding '{}'", name));
+    };
+    let cache_key = format!("ir:{}::{}", module_key(ir, module), name);
+    if let Some(v) = rt.binding_cache.get(&cache_key) {
+        return Ok(v.clone());
+    }
+    if rt.binding_stack.iter().any(|k| k == &cache_key) {
+        return Err(format!("binding cycle at '{}'", name));
+    }
+    let binding = binding.clone();
+    rt.binding_stack.push(cache_key.clone());
+    let mut env = Env::new();
+    let result = eval_ir_expr(&binding.value, &mut env, rt, ir, module, ctx)
+        .and_then(|v| coerce_hir(&binding.ty, v));
+    rt.binding_stack.pop();
+    let value = result?;
+    rt.binding_cache.insert(cache_key, value.clone());
+    Ok(value)
+}
+
+fn try_generated_check(
+    ir: &IrProgram,
+    module: usize,
+    name: &str,
+    args: &[Val],
+) -> EvalResult<Option<Val>> {
+    let Some(m) = ir.modules.get(module) else {
+        return Ok(None);
+    };
+    if let Some(r) = m
+        .refines
+        .iter()
+        .find(|r| runtime_check_name(&r.name) == name)
+    {
+        if args.len() != 1 {
+            return Err(format!("{} takes 1 arg, got {}", name, args.len()));
+        }
+        let mut env = Env::new();
+        env.declare("self", args[0].clone(), false);
+        let v = eval_predicate(&r.predicate, &env, ir)?;
+        return match v {
+            Val::Bool(true) => Ok(Some(some(args[0].clone()))),
+            Val::Bool(false) => Ok(Some(none())),
+            _ => Err("refinement predicate is not Bool".to_string()),
+        };
+    }
+    if let Some(s) = m
+        .structs
+        .iter()
+        .find(|s| runtime_check_name(&s.name) == name)
+    {
+        if args.len() != s.fields.len() {
+            return Err(format!(
+                "{} expects {} args, got {}",
+                name,
+                s.fields.len(),
+                args.len()
+            ));
+        }
+        let mut fields = BTreeMap::new();
+        for (field, val) in s.fields.iter().zip(args.iter()) {
+            fields.insert(field.name.clone(), val.clone());
+        }
+        let sv = Val::Struct {
+            ty: named_tag(ir, module, &s.name),
+            fields: fields.clone(),
+        };
+        let Some(invariant) = &s.invariant else {
+            return Ok(Some(some(sv)));
+        };
+        let mut env = Env::new();
+        for (k, v) in &fields {
+            env.declare(k, v.clone(), false);
+        }
+        env.declare("self", sv.clone(), false);
+        return match eval_predicate(invariant, &env, ir)? {
+            Val::Bool(true) => Ok(Some(some(sv))),
+            Val::Bool(false) => Ok(Some(none())),
+            _ => Err("struct invariant is not Bool".to_string()),
+        };
+    }
+    if let Some(e) = m.enums.iter().find(|e| runtime_check_name(&e.name) == name) {
+        if args.len() != 1 {
+            return Err(format!("{} takes 1 arg, got {}", name, args.len()));
+        }
+        let Some(invariant) = &e.invariant else {
+            return Ok(Some(some(args[0].clone())));
+        };
+        let mut env = Env::new();
+        env.declare("self", args[0].clone(), false);
+        return match eval_predicate(invariant, &env, ir)? {
+            Val::Bool(true) => Ok(Some(some(args[0].clone()))),
+            Val::Bool(false) => Ok(Some(none())),
+            _ => Err("enum invariant is not Bool".to_string()),
+        };
+    }
+    Ok(None)
+}
+
+pub(crate) fn call_ir_fn(
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    name: &str,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    if let Some(v) = try_generated_check(ir, module, name, &args)? {
+        return Ok(v);
+    }
+    let Some(m) = ir.modules.get(module) else {
+        return Err(format!("unknown IR module {}", module));
+    };
+    let Some(function) = m.functions.iter().find(|f| f.name == name) else {
+        return Err(format!("unknown function '{}'", name));
+    };
+    if function.is_native || m.is_native {
+        return Err(unsupported(format!("native procedure `{}`", name)));
+    }
+    if rt.collecting && !name.starts_with(IR_MODEL_PREFIX) {
+        rt.called.insert(format!("{}.{}", m.name, function.name));
+    }
+    let key = format!("{}::{}", module, name);
+    if ctx.stack.iter().any(|s| s == &key) && ctx.depth > 64 {
+        return Err(format!("recursion depth exceeded in '{}'", name));
+    }
+    ctx.depth += 1;
+    if ctx.depth > 128 {
+        ctx.depth -= 1;
+        return Err("call depth exceeded".to_string());
+    }
+    if function.params.len() != args.len() {
+        ctx.depth -= 1;
+        return Err(format!(
+            "'{}' expects {} args, got {}",
+            name,
+            function.params.len(),
+            args.len()
+        ));
+    }
+    let mut env = Env::new();
+    for (param, arg) in function.params.iter().zip(args) {
+        let v = match coerce_hir(&param.ty, arg) {
+            Ok(v) => v,
+            Err(e) => {
+                ctx.depth -= 1;
+                return Err(e);
+            }
+        };
+        env.declare(&param.name, v, false);
+    }
+    ctx.stack.push(key);
+    let result = eval_ir_stmts(&function.body.stmts, &mut env, rt, ir, module, ctx);
+    ctx.stack.pop();
+    ctx.depth -= 1;
+    let value = match result {
+        Ok(v) => Ok(v),
+        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Break) | Some(Flow::Continue) => {
+                Err("break/continue outside loop".to_string())
+            }
+            None => Err("internal control-flow error".to_string()),
+        },
+        Err(e) => Err(e),
+    }?;
+    coerce_hir(&function.ret, value)
+}
+
+pub(crate) fn call_model_callback(
+    rt: &mut Runtime,
+    model: &str,
+    part: &str,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let ir = rt.ir.ok_or_else(|| "model IR unavailable".to_string())?;
+    let module = rt.pkg.module_id;
+    let name = model_fn_name(model, part);
+    call_ir_fn(rt, ir, module, &name, args, ctx)
+}
+
+pub(crate) fn call_ir_fn_val(
+    f: &IrFnVal,
+    args: Vec<Val>,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let ir = rt
+        .ir
+        .ok_or_else(|| "IR function value without program".to_string())?;
+    if let Some(name) = &f.fn_name {
+        return call_ir_fn(rt, ir, f.module, name, args, ctx);
+    }
+    let Some(body) = &f.body else {
+        return Err("closure has no body".to_string());
+    };
+    if f.params.len() != args.len() {
+        return Err(format!(
+            "lambda expects {} args, got {}",
+            f.params.len(),
+            args.len()
+        ));
+    }
+    ctx.depth += 1;
+    if ctx.depth > 128 {
+        ctx.depth -= 1;
+        return Err("call depth exceeded".to_string());
+    }
+    let mut env = Env::from_parent(&f.env);
+    env.push();
+    for (param, arg) in f.params.iter().zip(args) {
+        let v = match coerce_hir(&param.ty, arg) {
+            Ok(v) => v,
+            Err(e) => {
+                ctx.depth -= 1;
+                return Err(e);
+            }
+        };
+        env.declare(&param.name, v, false);
+    }
+    let result = match body {
+        IrLambdaBody::Expr(expr) => eval_ir_expr(expr, &mut env, rt, ir, f.module, ctx),
+        IrLambdaBody::Block(block) => eval_ir_stmts(&block.stmts, &mut env, rt, ir, f.module, ctx),
+    };
+    ctx.depth -= 1;
+    let value = match result {
+        Ok(v) => Ok(v),
+        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+            Some(Flow::Return(v)) => Ok(v),
+            Some(Flow::Break) | Some(Flow::Continue) => {
+                Err("break/continue outside loop".to_string())
+            }
+            None => Err("internal control-flow error".to_string()),
+        },
+        Err(e) => Err(e),
+    }?;
+    coerce_hir(&f.ret, value)
+}
+
+fn eval_ir_block(
+    block: &IrBlock,
+    env: &mut Env,
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    env.push();
+    let result = eval_ir_stmts(&block.stmts, env, rt, ir, module, ctx);
+    env.pop();
+    result
+}
+
+fn eval_ir_stmts(
+    stmts: &[IrStmt],
+    env: &mut Env,
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    let mut last = unit();
+    for stmt in stmts {
+        ctx.fuel -= 1;
+        if ctx.fuel <= 0 {
+            return Err("fuel exhausted".to_string());
+        }
+        match stmt {
+            IrStmt::Let {
+                name,
+                ty,
+                mutable,
+                value,
+            } => {
+                let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+                let v = coerce_hir(ty, v)?;
+                env.declare(name, v.clone(), *mutable);
+                last = v;
+            }
+            IrStmt::Assign { name, value } => {
+                let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+                env.assign(name, v.clone())?;
+                last = v;
+            }
+            IrStmt::Return(value) => {
+                let v = match value {
+                    Some(expr) => eval_ir_expr(expr, env, rt, ir, module, ctx)?,
+                    None => unit(),
+                };
+                ctx.flow = Some(Flow::Return(v));
+                return flow_error();
+            }
+            IrStmt::Break => {
+                ctx.flow = Some(Flow::Break);
+                return flow_error();
+            }
+            IrStmt::Continue => {
+                ctx.flow = Some(Flow::Continue);
+                return flow_error();
+            }
+            IrStmt::For {
+                var,
+                ty,
+                iter,
+                body,
+            } => {
+                let iter_val = eval_ir_expr(iter, env, rt, ir, module, ctx)?;
+                let items: Vec<Val> = match iter_val {
+                    Val::List(items) | Val::Set(items) => items,
+                    Val::Map(entries) | Val::Dict(entries) => {
+                        entries.into_iter().map(|(k, _)| k).collect()
+                    }
+                    _ => return Err("for expects a List, Set, Map, or Dict".to_string()),
+                };
+                let mut steps = 0i64;
+                for item in items {
+                    steps += 1;
+                    if steps > 100000 {
+                        return Err("loop step limit exceeded".to_string());
+                    }
+                    env.push();
+                    let bound = coerce_hir(ty, item)?;
+                    env.declare(var, bound, false);
+                    let r = eval_ir_stmts(&body.stmts, env, rt, ir, module, ctx);
+                    env.pop();
+                    match r {
+                        Ok(_) => {}
+                        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+                            Some(Flow::Return(v)) => {
+                                ctx.flow = Some(Flow::Return(v));
+                                return flow_error();
+                            }
+                            Some(Flow::Break) => break,
+                            Some(Flow::Continue) => continue,
+                            None => return Err("internal control-flow error".to_string()),
+                        },
+                        Err(e) => return Err(e),
+                    }
+                }
+                last = unit();
+            }
+            IrStmt::While { cond, body } => {
+                let mut steps = 0i64;
+                loop {
+                    let c = eval_ir_expr(cond, env, rt, ir, module, ctx)?;
+                    let b = match c {
+                        Val::Bool(b) => b,
+                        _ => return Err("while condition is not Bool".to_string()),
+                    };
+                    if !b {
+                        break;
+                    }
+                    steps += 1;
+                    if steps > 100000 {
+                        return Err("loop step limit exceeded".to_string());
+                    }
+                    env.push();
+                    let r = eval_ir_stmts(&body.stmts, env, rt, ir, module, ctx);
+                    env.pop();
+                    match r {
+                        Ok(_) => {}
+                        Err(e) if is_flow_error(&e) => match ctx.flow.take() {
+                            Some(Flow::Return(v)) => {
+                                ctx.flow = Some(Flow::Return(v));
+                                return flow_error();
+                            }
+                            Some(Flow::Break) => break,
+                            Some(Flow::Continue) => continue,
+                            None => return Err("internal control-flow error".to_string()),
+                        },
+                        Err(e) => return Err(e),
+                    }
+                }
+                last = unit();
+            }
+            IrStmt::Expr(expr) => {
+                last = eval_ir_expr(expr, env, rt, ir, module, ctx)?;
+            }
+        }
+    }
+    Ok(last)
+}
+
+fn eval_ir_expr(
+    expr: &IrExpr,
+    env: &mut Env,
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match expr {
+        IrExpr::Int(v) => Ok(int128(*v as i128)),
+        IrExpr::FixedInt { ty, bits } => Ok(fixed_value(*ty, *bits)),
+        IrExpr::Decimal(_) | IrExpr::DecimalFixed { .. } => Err(unsupported("decimal")),
+        IrExpr::Str { value, .. } => Ok(str_(value)),
+        IrExpr::Bool(b) => Ok(bool_(*b)),
+        IrExpr::List { items, .. } => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(eval_ir_expr(item, env, rt, ir, module, ctx)?);
+            }
+            Ok(Val::List(out))
+        }
+        IrExpr::DictLit { entries, .. } => {
+            let mut out: Vec<(Val, Val)> = Vec::new();
+            for (k, v) in entries {
+                let key = eval_ir_expr(k, env, rt, ir, module, ctx)?;
+                let value = eval_ir_expr(v, env, rt, ir, module, ctx)?;
+                dict_insert(&mut out, key, value);
+            }
+            Ok(Val::Dict(out))
+        }
+        IrExpr::OrdCmp { left, right, .. } => {
+            let l = eval_ir_expr(left, env, rt, ir, module, ctx)?;
+            let r = eval_ir_expr(right, env, rt, ir, module, ctx)?;
+            let variant = match val_cmp_with_ir(&l, &r, Some(ir)) {
+                std::cmp::Ordering::Less => "Less",
+                std::cmp::Ordering::Equal => "Equal",
+                std::cmp::Ordering::Greater => "Greater",
+            };
+            Ok(Val::Variant {
+                ty: "Ordering".to_string(),
+                variant: variant.to_string(),
+                payload: Vec::new(),
+            })
+        }
+        IrExpr::CallValue { callee, args, .. } => {
+            let callee_val = eval_ir_expr(callee, env, rt, ir, module, ctx)?;
+            let mut vals = Vec::with_capacity(args.len());
+            for arg in args {
+                vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
+            }
+            match callee_val {
+                Val::IrFn(f) => call_ir_fn_val(&f, vals, rt, ctx),
+                Val::Fn(f) => call_lambda(&f, vals, rt, ctx),
+                _ => Err("callee is not callable".to_string()),
+            }
+        }
+        IrExpr::MapFrom { entries, .. } => {
+            let entries_val = eval_ir_expr(entries, env, rt, ir, module, ctx)?;
+            let Val::List(items) = entries_val else {
+                return Err("map.from expects a list of entries".to_string());
+            };
+            let mut out: Vec<(Val, Val)> = Vec::new();
+            for item in items {
+                let Val::Struct { fields, .. } = item else {
+                    return Err("map.from expects entry structs".to_string());
+                };
+                let key = fields
+                    .get("key")
+                    .or_else(|| fields.get("first"))
+                    .cloned()
+                    .ok_or_else(|| "map.from entry has no key field".to_string())?;
+                let value = fields
+                    .get("value")
+                    .or_else(|| fields.get("second"))
+                    .cloned()
+                    .ok_or_else(|| "map.from entry has no value field".to_string())?;
+                map_insert(&mut out, key, value, Some(ir));
+            }
+            Ok(Val::Map(out))
+        }
+        IrExpr::Json { .. } => Err(unsupported("json")),
+        IrExpr::EmptyCollection { ty } => match ty {
+            Ty::Map(_, _) => Ok(Val::Map(Vec::new())),
+            Ty::Dict(_) => Ok(Val::Dict(Vec::new())),
+            Ty::Set(_) => Ok(Val::Set(Vec::new())),
+            Ty::List(_) => Ok(Val::List(Vec::new())),
+            other => Err(unsupported(format!("{} empty collection", other))),
+        },
+        IrExpr::Var(name) => env
+            .get(name)
+            .ok_or_else(|| format!("unknown identifier '{}'", name)),
+        IrExpr::BindingRef {
+            module: owner,
+            name,
+            ..
+        } => eval_ir_binding(rt, ir, *owner, name, ctx),
+        IrExpr::Field { base, name, .. } => {
+            let v = eval_ir_expr(base, env, rt, ir, module, ctx)?;
+            match v {
+                Val::Struct { ty, fields } => fields
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
+                Val::Map(entries) => map_get(&entries, &str_(name), Some(ir))
+                    .ok_or_else(|| format!("no map entry for '{}'", name)),
+                Val::Dict(entries) => dict_get(&entries, &str_(name))
+                    .ok_or_else(|| format!("no map entry for '{}'", name)),
+                other => Err(format!(
+                    "cannot access .{} on {}",
+                    name,
+                    val_kind_local(&other)
+                )),
+            }
+        }
+        IrExpr::Upcast { value, field, .. } => {
+            let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+            match v {
+                Val::Struct { ty, fields } => fields
+                    .get(field)
+                    .cloned()
+                    .ok_or_else(|| format!("no field '{}' on {}", field, ty)),
+                other => Err(format!(
+                    "cannot upcast {} via .{}",
+                    val_kind_local(&other),
+                    field
+                )),
+            }
+        }
+        IrExpr::WrapFnPtr { value, .. } => eval_ir_expr(value, env, rt, ir, module, ctx),
+        IrExpr::StructNew {
+            module: owner,
+            strukt,
+            args,
+            ..
+        } => {
+            let mut fields = BTreeMap::new();
+            for (name, expr) in args {
+                let v = eval_ir_expr(expr, env, rt, ir, module, ctx)?;
+                fields.insert(name.clone(), v);
+            }
+            Ok(Val::Struct {
+                ty: named_tag(ir, *owner, strukt),
+                fields,
+            })
+        }
+        IrExpr::NewVariant {
+            target,
+            variant,
+            args,
+            ..
+        } => {
+            let mut payload = Vec::with_capacity(args.len());
+            for arg in args {
+                payload.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
+            }
+            match target {
+                VariantRef::Option => {
+                    match normalize_option_result_variant("Option", variant).as_str() {
+                        "Some" => Ok(some(
+                            payload
+                                .into_iter()
+                                .next()
+                                .ok_or_else(|| "Some expects a payload".to_string())?,
+                        )),
+                        "None" => Ok(none()),
+                        _ => Err(format!("unknown Option variant '{}'", variant)),
+                    }
+                }
+                VariantRef::Result => {
+                    match normalize_option_result_variant("Result", variant).as_str() {
+                        "Ok" => Ok(ok(payload
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| "Ok expects a payload".to_string())?)),
+                        "Err" => Ok(err(payload
+                            .into_iter()
+                            .next()
+                            .ok_or_else(|| "Err expects a payload".to_string())?)),
+                        _ => Err(format!("unknown Result variant '{}'", variant)),
+                    }
+                }
+                VariantRef::Enum {
+                    module: owner,
+                    name,
+                } => Ok(Val::Variant {
+                    ty: named_tag(ir, *owner, name),
+                    variant: variant.clone(),
+                    payload,
+                }),
+            }
+        }
+        IrExpr::FnCall {
+            module: owner,
+            name,
+            args,
+            impl_name,
+            ..
+        } => {
+            if impl_name.is_some() {
+                return Err(unsupported(format!("native call `{}`", name)));
+            }
+            let mut vals = Vec::with_capacity(args.len());
+            for arg in args {
+                vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
+            }
+            call_ir_fn(rt, ir, *owner, name, vals, ctx)
+        }
+        IrExpr::FnRef {
+            module: owner,
+            name,
+            ty,
+        } => {
+            let params = ir
+                .modules
+                .get(*owner)
+                .and_then(|m| m.functions.iter().find(|f| f.name == *name))
+                .map(|f| f.params.clone())
+                .unwrap_or_default();
+            let ret = match ty {
+                Ty::Fn(_, ret) => (**ret).clone(),
+                _ => Ty::Unit,
+            };
+            Ok(Val::IrFn(Box::new(IrFnVal {
+                module: *owner,
+                params,
+                ret,
+                body: None,
+                fn_name: Some(name.clone()),
+                env: Env::new(),
+            })))
+        }
+        IrExpr::Builtin {
+            kind,
+            receiver,
+            recv_ty: _,
+            args,
+            ty,
+        } => {
+            let receiver_val = eval_ir_expr(receiver, env, rt, ir, module, ctx)?;
+            let mut arg_vals = Vec::with_capacity(args.len());
+            for arg in args {
+                arg_vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
+            }
+            eval_builtin(rt, kind, receiver_val, arg_vals, ty, ctx)
+        }
+        IrExpr::Expect { name, args, .. } => {
+            let mut vals = Vec::with_capacity(args.len());
+            for arg in args {
+                vals.push(eval_ir_expr(arg, env, rt, ir, module, ctx)?);
+            }
+            eval_expect(name, &vals)
+        }
+        IrExpr::Print { value } => {
+            eval_ir_expr(value, env, rt, ir, module, ctx)?;
+            Ok(unit())
+        }
+        IrExpr::ToStr { value, .. } => {
+            let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+            Ok(str_(&display_value(&v)))
+        }
+        IrExpr::Template { parts, exprs, .. } => {
+            let mut out = String::new();
+            for (index, part) in parts.iter().enumerate() {
+                out.push_str(part);
+                if let Some(expr) = exprs.get(index) {
+                    let v = eval_ir_expr(expr, env, rt, ir, module, ctx)?;
+                    out.push_str(&display_value(&v));
+                }
+            }
+            Ok(str_(&out))
+        }
+        IrExpr::Try { value, .. } => {
+            let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+            match v {
+                Val::Variant {
+                    ref ty,
+                    ref variant,
+                    ref payload,
+                } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Option" && variant == "None" => {
+                    ctx.flow = Some(Flow::Return(Val::Variant {
+                        ty,
+                        variant,
+                        payload,
+                    }));
+                    flow_error()
+                }
+                Val::Variant {
+                    ref ty,
+                    ref variant,
+                    ref payload,
+                } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
+                    Ok(payload[0].clone())
+                }
+                Val::Variant {
+                    ty,
+                    variant,
+                    payload,
+                } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
+                    ctx.flow = Some(Flow::Return(Val::Variant {
+                        ty,
+                        variant,
+                        payload,
+                    }));
+                    flow_error()
+                }
+                _ => Err("`?` expects Option or Result".to_string()),
+            }
+        }
+        IrExpr::If {
+            cond,
+            then_block,
+            else_branch,
+            ..
+        } => {
+            let c = eval_ir_expr(cond, env, rt, ir, module, ctx)?;
+            match c {
+                Val::Bool(true) => eval_ir_block(then_block, env, rt, ir, module, ctx),
+                Val::Bool(false) => match else_branch {
+                    Some(IrElse::Block(block)) => eval_ir_block(block, env, rt, ir, module, ctx),
+                    Some(IrElse::If(nested)) => eval_ir_expr(nested, env, rt, ir, module, ctx),
+                    None => Ok(unit()),
+                },
+                _ => Err("if condition is not Bool".to_string()),
+            }
+        }
+        IrExpr::Match {
+            scrutinee, arms, ..
+        } => {
+            let value = eval_ir_expr(scrutinee, env, rt, ir, module, ctx)?;
+            let mut matched = false;
+            let mut result = Ok(unit());
+            for arm in arms {
+                let mut bindings = Vec::new();
+                if !match_pattern(&arm.pattern, &value, &mut bindings) {
+                    continue;
+                }
+                env.push();
+                for (name, v) in &bindings {
+                    env.declare(name, v.clone(), false);
+                }
+                if let Some(guard) = &arm.guard {
+                    match eval_ir_expr(guard, env, rt, ir, module, ctx) {
+                        Ok(Val::Bool(true)) => {}
+                        Ok(Val::Bool(false)) => {
+                            env.pop();
+                            continue;
+                        }
+                        Ok(_) => {
+                            env.pop();
+                            return Err("match guard is not Bool".to_string());
+                        }
+                        Err(e) => {
+                            env.pop();
+                            return Err(e);
+                        }
+                    }
+                }
+                matched = true;
+                result = eval_ir_stmts(&arm.body.stmts, env, rt, ir, module, ctx);
+                env.pop();
+                break;
+            }
+            if matched {
+                result
+            } else {
+                Err("non-exhaustive match at runtime".to_string())
+            }
+        }
+        IrExpr::Bin { op, lhs, rhs, ty } => {
+            eval_ir_bin(*op, lhs, rhs, ty, env, rt, ir, module, ctx)
+        }
+        IrExpr::Un { op, value, ty } => {
+            let v = eval_ir_expr(value, env, rt, ir, module, ctx)?;
+            match op {
+                UnOp::Not => match v {
+                    Val::Bool(b) => Ok(bool_(!b)),
+                    _ => Err("! expects Bool".to_string()),
+                },
+                UnOp::Neg => match v {
+                    Val::Int(n) => match n.checked_neg() {
+                        Some(v) => Ok(int128(v)),
+                        None => Err("NumError.Overflow".to_string()),
+                    },
+                    Val::Fixed { ty: fty, value } => {
+                        let result = checked_neg(fty, value).map(|v| fixed(fty, v));
+                        if matches!(ty, Ty::Result(_, _)) {
+                            wrap_arith_result(ty, result)
+                        } else {
+                            result.map_err(|e| format!("NumError.{}", e.as_str()))
+                        }
+                    }
+                    _ => Err("unary - expects Int".to_string()),
+                },
+            }
+        }
+        IrExpr::Lambda { params, ret, body } => Ok(Val::IrFn(Box::new(IrFnVal {
+            module,
+            params: params.clone(),
+            ret: ret.clone(),
+            body: Some(body.clone()),
+            fn_name: None,
+            env: Env::from_parent(env),
+        }))),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_ir_bin(
+    op: BinOp,
+    lhs: &IrExpr,
+    rhs: &IrExpr,
+    ty: &Ty,
+    env: &mut Env,
+    rt: &mut Runtime,
+    ir: &IrProgram,
+    module: usize,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    if matches!(op, BinOp::And) {
+        let l = eval_ir_expr(lhs, env, rt, ir, module, ctx)?;
+        return match l {
+            Val::Bool(false) => Ok(bool_(false)),
+            Val::Bool(true) => match eval_ir_expr(rhs, env, rt, ir, module, ctx)? {
+                Val::Bool(b) => Ok(bool_(b)),
+                _ => Err("&& expects Bool".to_string()),
+            },
+            _ => Err("&& expects Bool".to_string()),
+        };
+    }
+    if matches!(op, BinOp::Or) {
+        let l = eval_ir_expr(lhs, env, rt, ir, module, ctx)?;
+        return match l {
+            Val::Bool(true) => Ok(bool_(true)),
+            Val::Bool(false) => match eval_ir_expr(rhs, env, rt, ir, module, ctx)? {
+                Val::Bool(b) => Ok(bool_(b)),
+                _ => Err("|| expects Bool".to_string()),
+            },
+            _ => Err("|| expects Bool".to_string()),
+        };
+    }
+    let lv = eval_ir_expr(lhs, env, rt, ir, module, ctx)?;
+    let rv = eval_ir_expr(rhs, env, rt, ir, module, ctx)?;
+    match op {
+        BinOp::Eq => Ok(bool_(val_eq(&lv, &rv))),
+        BinOp::Ne => Ok(bool_(!val_eq(&lv, &rv))),
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            let ord = match numeric_cmp(&lv, &rv) {
+                Some(ord) => ord,
+                None => match (&lv, &rv) {
+                    (Val::Str(a), Val::Str(b)) => a.cmp(b),
+                    _ => return Err("comparison expects Int".to_string()),
+                },
+            };
+            Ok(bool_(match op {
+                BinOp::Lt => ord.is_lt(),
+                BinOp::Le => ord.is_le(),
+                BinOp::Gt => ord.is_gt(),
+                BinOp::Ge => ord.is_ge(),
+                _ => unreachable!(),
+            }))
+        }
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            if let (Val::Str(a), Val::Str(b), BinOp::Add) = (&lv, &rv, op) {
+                return Ok(Val::Str(format!("{}{}", a, b)));
+            }
+            let lv = match unwrap_result_operand(lv) {
+                Ok(v) => v,
+                Err(e) => return Ok(e),
+            };
+            let rv = match unwrap_result_operand(rv) {
+                Ok(v) => v,
+                Err(e) => return Ok(e),
+            };
+            if matches!(lv, Val::Int(_)) && matches!(rv, Val::Int(_)) {
+                return eval_int_bin(op, lv, rv, ty);
+            }
+            let target = match &lv {
+                Val::Fixed { ty, .. } => Some(*ty),
+                _ => match &rv {
+                    Val::Fixed { ty, .. } => Some(*ty),
+                    _ => None,
+                },
+            };
+            let Some(target) = target else {
+                return Err(format!("{:?} expects Ints", op));
+            };
+            let a = fixed_operand(&lv, target)?;
+            let b = fixed_operand(&rv, target)?;
+            let result = match op {
+                BinOp::Add => checked_add(target, a, b),
+                BinOp::Sub => checked_sub(target, a, b),
+                BinOp::Mul => checked_mul(target, a, b),
+                BinOp::Div => checked_div(target, a, b),
+                BinOp::Rem => checked_rem(target, a, b),
+                _ => unreachable!(),
+            };
+            wrap_arith_result(ty, result.map(|v| fixed(target, v)))
+        }
+        _ => Err(format!("unsupported operator {:?}", op)),
+    }
+}
+
+fn eval_builtin(
+    rt: &mut Runtime,
+    kind: &Builtin,
+    receiver: Val,
+    args: Vec<Val>,
+    ty: &Ty,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match kind {
+        Builtin::FixedAdd(k) => eval_fixed_bin(BinOp::Add, *k, receiver, &args, ty),
+        Builtin::FixedSub(k) => eval_fixed_bin(BinOp::Sub, *k, receiver, &args, ty),
+        Builtin::FixedMul(k) => eval_fixed_bin(BinOp::Mul, *k, receiver, &args, ty),
+        Builtin::FixedDiv(k) => eval_fixed_bin(BinOp::Div, *k, receiver, &args, ty),
+        Builtin::FixedRem(k) => eval_fixed_bin(BinOp::Rem, *k, receiver, &args, ty),
+        Builtin::FixedNeg(k) => eval_fixed_neg(*k, receiver, ty),
+        Builtin::IntAdd | Builtin::IntSub | Builtin::IntMul | Builtin::IntDiv | Builtin::IntRem => {
+            let op = match kind {
+                Builtin::IntAdd => BinOp::Add,
+                Builtin::IntSub => BinOp::Sub,
+                Builtin::IntMul => BinOp::Mul,
+                Builtin::IntDiv => BinOp::Div,
+                Builtin::IntRem => BinOp::Rem,
+                _ => unreachable!(),
+            };
+            if args.len() != 1 {
+                return Err(format!("int {:?} expects one argument", op));
+            }
+            eval_int_bin(op, receiver, args[0].clone(), ty)
+        }
+        Builtin::IntNeg => {
+            let result = match numeric_i128_local(&receiver) {
+                Some(n) => n.checked_neg().ok_or(NumError::Overflow),
+                None => return Err("int.neg expects Int".to_string()),
+            };
+            wrap_arith_result(ty, result.map(int128))
+        }
+        Builtin::FixedTo { from: _, to } => {
+            // Wrapping conversion is defined on the target width: a signed
+            // negative source sign-extends (`(n as u128)`), an unsigned source
+            // zero-extends, and the low `to.bits()` bits become the target
+            // pattern.
+            let mask = to.mask();
+            let bits = match receiver {
+                Val::Fixed { value, .. } => match value {
+                    IntValue::Signed(n) => (n as u128) & mask,
+                    IntValue::Unsigned(u) => u & mask,
+                },
+                Val::Int(n) => (n as u128) & mask,
+                other => {
+                    return Err(format!(
+                        "fixed cast expects int, got {}",
+                        val_kind_local(&other)
+                    ))
+                }
+            };
+            Ok(fixed_value(*to, bits))
+        }
+        Builtin::FixedTryTo { from: _, to } => {
+            let target = int_type_of(*to);
+            let converted = match &receiver {
+                Val::Fixed { value, .. } => match value {
+                    IntValue::Signed(n) => try_convert_signed(*n, target),
+                    IntValue::Unsigned(u) => try_convert_unsigned(*u, target),
+                },
+                Val::Int(n) => try_convert_signed(*n, target),
+                _ => return Err("fixed try cast expects int".to_string()),
+            };
+            Ok(match converted {
+                Some(value) => some(fixed(target, value)),
+                None => none(),
+            })
+        }
+        Builtin::FixedBitAnd(k)
+        | Builtin::FixedBitOr(k)
+        | Builtin::FixedBitXor(k)
+        | Builtin::FixedShl(k)
+        | Builtin::FixedShr(k) => {
+            let target = int_type_of(*k);
+            let a = fixed_operand(&receiver, target)?;
+            if args.len() != 1 {
+                return Err("bitwise operator expects one argument".to_string());
+            }
+            let bits = match a {
+                IntValue::Signed(n) => (n as u128) & k.mask(),
+                IntValue::Unsigned(u) => u & k.mask(),
+            };
+            let result_bits = match kind {
+                Builtin::FixedBitAnd(_) => {
+                    let b = fixed_operand(&args[0], target)?;
+                    let bb = match b {
+                        IntValue::Signed(n) => (n as u128) & k.mask(),
+                        IntValue::Unsigned(u) => u & k.mask(),
+                    };
+                    bits & bb
+                }
+                Builtin::FixedBitOr(_) => {
+                    let b = fixed_operand(&args[0], target)?;
+                    let bb = match b {
+                        IntValue::Signed(n) => (n as u128) & k.mask(),
+                        IntValue::Unsigned(u) => u & k.mask(),
+                    };
+                    bits | bb
+                }
+                Builtin::FixedBitXor(_) => {
+                    let b = fixed_operand(&args[0], target)?;
+                    let bb = match b {
+                        IntValue::Signed(n) => (n as u128) & k.mask(),
+                        IntValue::Unsigned(u) => u & k.mask(),
+                    };
+                    bits ^ bb
+                }
+                Builtin::FixedShl(_) => {
+                    let count =
+                        numeric_i128_local(&args[0]).unwrap_or(0) as u128 % target.bits() as u128;
+                    (bits << count) & k.mask()
+                }
+                Builtin::FixedShr(_) => {
+                    let count =
+                        numeric_i128_local(&args[0]).unwrap_or(0) as u128 % target.bits() as u128;
+                    if k.signed() {
+                        let signed = k.to_i128(bits);
+                        ((signed >> count) as u128) & k.mask()
+                    } else {
+                        (bits >> count) & k.mask()
+                    }
+                }
+                _ => unreachable!(),
+            };
+            Ok(fixed_value(*k, result_bits))
+        }
+        Builtin::FixedBitNot(k) => {
+            let target = int_type_of(*k);
+            let a = fixed_operand(&receiver, target)?;
+            let bits = match a {
+                IntValue::Signed(n) => (n as u128) & k.mask(),
+                IntValue::Unsigned(u) => u & k.mask(),
+            };
+            Ok(fixed_value(*k, (!bits) & k.mask()))
+        }
+        Builtin::TextConvert { from, to } => match receiver {
+            Val::Str(s) => {
+                let non_ascii = |text: &str| text.chars().any(|ch| ch as u32 > 0x7F);
+                let invalid = (matches!(from, lt_hir::TextType::Ascii) && non_ascii(&s))
+                    || (matches!(to, lt_hir::TextType::Ascii) && non_ascii(&s));
+                if invalid {
+                    Ok(none())
+                } else {
+                    Ok(some(str_(&s)))
+                }
+            }
+            other => Err(format!(
+                "text conversion expects Utf8, got {}",
+                val_kind_local(&other)
+            )),
+        },
+        Builtin::LegacyStrToUtf8 | Builtin::Utf8ToLegacyStr => Ok(receiver),
+        _ => eval_builtin_method(rt, kind, receiver, args, ctx),
+    }
+}
+
+fn eval_builtin_method(
+    rt: &mut Runtime,
+    kind: &Builtin,
+    receiver: Val,
+    args: Vec<Val>,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    use Builtin::*;
+    let call_method_named =
+        |rt: &mut Runtime, receiver: Val, name: &str, args: &[Val], ctx: &mut CallCtx| {
+            call_method(receiver, name, args, rt, ctx)
+        };
+    match kind {
+        TextIndex => {
+            let idx = args.first().and_then(numeric_i128_local).unwrap_or(-1);
+            match receiver {
+                Val::Str(s) => {
+                    if idx >= 0 {
+                        let ch = s.chars().nth(idx as usize);
+                        Ok(ch.map(|c| some(str_(&c.to_string()))).unwrap_or_else(none))
+                    } else {
+                        Ok(none())
+                    }
+                }
+                _ => Err("indexing expects List, Map, Dict, or Utf8".to_string()),
+            }
+        }
+        TextLen | StrLen => call_method_named(rt, receiver, "len", &args, ctx),
+        TextGet => call_method_named(rt, receiver, "get", &args, ctx),
+        TextChars | StrChars => call_method_named(rt, receiver, "chars", &args, ctx),
+        TextSlice | StrSlice => call_method_named(rt, receiver, "slice", &args, ctx),
+        StrTrim => call_method_named(rt, receiver, "trim", &args, ctx),
+        StrTrimIndent => call_method_named(rt, receiver, "trim_indent", &args, ctx),
+        StrLower => call_method_named(rt, receiver, "lower", &args, ctx),
+        StrUpper => call_method_named(rt, receiver, "upper", &args, ctx),
+        StrSplit => call_method_named(rt, receiver, "split", &args, ctx),
+        StrStartsWith => call_method_named(rt, receiver, "starts_with", &args, ctx),
+        StrEndsWith => call_method_named(rt, receiver, "ends_with", &args, ctx),
+        StrContains => call_method_named(rt, receiver, "contains", &args, ctx),
+        StrReplace => call_method_named(rt, receiver, "replace", &args, ctx),
+        StrParseInt => call_method_named(rt, receiver, "parse_int", &args, ctx),
+        StrParseDecimal => call_method_named(rt, receiver, "parse_decimal", &args, ctx),
+        StrChar => call_method_named(rt, receiver, "get", &args, ctx),
+        ListLen => call_method_named(rt, receiver, "len", &args, ctx),
+        ListGet => call_method_named(rt, receiver, "get", &args, ctx),
+        ListPush | ListPushMut => call_method_named(rt, receiver, "push", &args, ctx),
+        ListPop => call_method_named(rt, receiver, "pop", &args, ctx),
+        ListMap => call_method_named(rt, receiver, "map", &args, ctx),
+        ListFilter => call_method_named(rt, receiver, "filter", &args, ctx),
+        ListFold => call_method_named(rt, receiver, "fold", &args, ctx),
+        ListAny => call_method_named(rt, receiver, "any", &args, ctx),
+        ListAll => call_method_named(rt, receiver, "all", &args, ctx),
+        ListSort => call_method_named(rt, receiver, "sort", &args, ctx),
+        ListSortBy => call_method_named(rt, receiver, "sort_by", &args, ctx),
+        ListEnumerate => call_method_named(rt, receiver, "enumerate", &args, ctx),
+        ListZip => call_method_named(rt, receiver, "zip", &args, ctx),
+        ListReverse => call_method_named(rt, receiver, "reverse", &args, ctx),
+        ListConcat => call_method_named(rt, receiver, "concat", &args, ctx),
+        ListContains => call_method_named(rt, receiver, "contains", &args, ctx),
+        ListIndexOf => call_method_named(rt, receiver, "index_of", &args, ctx),
+        ListJoin => call_method_named(rt, receiver, "join", &args, ctx),
+        MapLen | DictLen | SetLen => call_method_named(rt, receiver, "len", &args, ctx),
+        MapGet | DictGet => call_method_named(rt, receiver, "get", &args, ctx),
+        MapInsert | MapInsertMut | DictInsert | DictInsertMut | SetInsert => {
+            call_method_named(rt, receiver, "insert", &args, ctx)
+        }
+        MapRemove | MapRemoveMut | DictRemove | DictRemoveMut | SetRemove => {
+            call_method_named(rt, receiver, "remove", &args, ctx)
+        }
+        MapKeys | DictKeys => call_method_named(rt, receiver, "keys", &args, ctx),
+        MapValues | DictValues => call_method_named(rt, receiver, "values", &args, ctx),
+        MapEntries | DictEntries => call_method_named(rt, receiver, "entries", &args, ctx),
+        MapContainsKey | DictContainsKey | SetContains => {
+            call_contains_or_key(rt, receiver, &args, ctx)
+        }
+        SetItems => match receiver {
+            Val::Set(items) => Ok(Val::List(items)),
+            other => Err(format!(
+                "set.items expects Set, got {}",
+                val_kind_local(&other)
+            )),
+        },
+        SetUnion => call_method_named(rt, receiver, "union", &args, ctx),
+        SetIntersect => call_method_named(rt, receiver, "intersect", &args, ctx),
+        SetDifference => call_method_named(rt, receiver, "difference", &args, ctx),
+        OptionIsSome => call_method_named(rt, receiver, "is_some", &args, ctx),
+        OptionIsNone => call_method_named(rt, receiver, "is_none", &args, ctx),
+        OptionUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),
+        OptionMap => call_method_named(rt, receiver, "map", &args, ctx),
+        OptionAndThen => call_method_named(rt, receiver, "and_then", &args, ctx),
+        ResultIsOk => call_method_named(rt, receiver, "is_ok", &args, ctx),
+        ResultIsErr => call_method_named(rt, receiver, "is_err", &args, ctx),
+        ResultUnwrapOr => call_method_named(rt, receiver, "unwrap_or", &args, ctx),
+        ResultMap => call_method_named(rt, receiver, "map", &args, ctx),
+        ResultMapErr => call_method_named(rt, receiver, "map_err", &args, ctx),
+        ResultAndThen => call_method_named(rt, receiver, "and_then", &args, ctx),
+        other => Err(unsupported(format!("builtin {:?}", other))),
+    }
+}
+
+// Compatibility helper: `contains_key` is used for maps/dicts while `contains`
+// is used for sets. Route by value kind so reuse of `call_method` stays exact.
+fn call_contains_or_key(
+    rt: &mut Runtime,
+    receiver: Val,
+    args: &[Val],
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match receiver {
+        Val::Set(_) => call_method(receiver, "contains", args, rt, ctx),
+        _ => call_method(receiver, "contains_key", args, rt, ctx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frontend::parse_program;
+
+    const EXPECT_SRC: &str = r#"wave9_expect :: package {
+  add8 :: (a: U8, b: U8) -> Result<U8, NumError> { int.add(a, b) }
+  pass_eq :: test { expect.eq(add8(1, 2), 3) }
+  fail_eq :: test { expect.eq(1, 2) }
+  fail_eq_from_err :: test { expect.eq(add8(255, 1), 2) }
+  pass_not_equal :: test { expect.not_equal(1, 2) }
+  fail_not_equal :: test { expect.not_equal(1, 1) }
+  pass_true :: test { expect.true(true) }
+  fail_true :: test { expect.true(false) }
+  pass_false :: test { expect.false(false) }
+  fail_false :: test { expect.false(true) }
+}"#;
+
+    fn run_test(pkg: &crate::ast::Package, title: &str) -> EvalResult<Val> {
+        let ir = pkg.ir_program.clone().expect("IR attached");
+        let module = ir
+            .modules
+            .iter()
+            .position(|module| module.name == "wave9_expect")
+            .expect("root module");
+        let test = ir.modules[module]
+            .tests
+            .iter()
+            .find(|test| test.title == title)
+            .unwrap_or_else(|| panic!("missing test {title}"));
+        let mut rt = Runtime::new(pkg);
+        let mut ctx = new_ctx(100_000);
+        let mut env = Env::new();
+        eval_ir_stmts(&test.body.stmts, &mut env, &mut rt, &ir, module, &mut ctx)
+    }
+
+    #[test]
+    fn expect_assertions_pass_and_fail_with_diagnostics() {
+        let pkg = parse_program(EXPECT_SRC).expect("strict parse");
+        for passing in ["pass_eq", "pass_not_equal", "pass_true", "pass_false"] {
+            let out = run_test(&pkg, passing);
+            assert!(out.is_ok(), "{passing} should pass: {out:?}");
+            assert_eq!(canonical(&out.unwrap()), canonical(&unit()));
+        }
+        for failing in [
+            "fail_eq",
+            "fail_eq_from_err",
+            "fail_not_equal",
+            "fail_true",
+            "fail_false",
+        ] {
+            let err = run_test(&pkg, failing).expect_err(failing);
+            assert!(
+                err.contains("expectation failed"),
+                "{failing} should report an expectation failure, got `{err}`"
+            );
+            assert!(
+                !err.contains(UNSUPPORTED_CONSTRUCT),
+                "{failing} must not be reported as unsupported: `{err}`"
+            );
+        }
+    }
+
+    #[test]
+    fn expect_aliases_and_unknown_names() {
+        assert!(eval_expect("equal", &[int128(4), int128(4)]).is_ok());
+        assert!(eval_expect("equal", &[int128(4), int128(5)]).is_err());
+        assert!(eval_expect("true", &[bool_(true)]).is_ok());
+        assert!(eval_expect("false", &[bool_(false)]).is_ok());
+        let err = eval_expect("bogus", &[]).expect_err("unknown expect name");
+        assert!(
+            err.contains(UNSUPPORTED_CONSTRUCT),
+            "unknown expect names must be unsupported-construct: `{err}`"
+        );
+    }
+}

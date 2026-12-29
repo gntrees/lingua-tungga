@@ -8,6 +8,7 @@
 
 use crate::ast::*;
 use crate::int::IntLit;
+use crate::ir_interp::IR_MODEL_PREFIX;
 use lt_hir::{check_entries, FsLoader, MapLoader, Program, TypeTable};
 use lt_syntax::ast as sast;
 use lt_syntax::span::line_col_at;
@@ -81,6 +82,7 @@ fn package_error(message: impl Into<String>) -> String {
 fn convert_program(
     program: &Program,
     types: &TypeTable,
+    ir: Option<Rc<lt_ir::IrProgram>>,
 ) -> Result<HashMap<usize, Rc<Package>>, String> {
     let mut counts: HashMap<String, usize> = HashMap::new();
     for module in &program.modules {
@@ -98,7 +100,7 @@ fn convert_program(
     let mut memo: HashMap<usize, Rc<Package>> = HashMap::new();
     for id in 0..program.modules.len() {
         let mut stack = Vec::new();
-        convert_module(program, types, &keys, id, &mut memo, &mut stack)?;
+        convert_module(program, types, &keys, &ir, id, &mut memo, &mut stack)?;
     }
     Ok(memo)
 }
@@ -107,6 +109,7 @@ fn convert_module(
     program: &Program,
     types: &TypeTable,
     keys: &HashMap<usize, String>,
+    ir: &Option<Rc<lt_ir::IrProgram>>,
     id: usize,
     memo: &mut HashMap<usize, Rc<Package>>,
     stack: &mut Vec<usize>,
@@ -125,7 +128,7 @@ fn convert_module(
     let mut imports: Vec<(String, Rc<Package>)> = Vec::new();
     let mut imported_bindings: Vec<(String, Rc<Package>, String)> = Vec::new();
     for imp in &module.imports {
-        let dep = convert_module(program, types, keys, imp.module, memo, stack)?;
+        let dep = convert_module(program, types, keys, ir, imp.module, memo, stack)?;
         for item in &imp.items {
             imported_bindings.push((item.binding.clone(), dep.clone(), item.name.clone()));
         }
@@ -138,6 +141,7 @@ fn convert_module(
         keys,
         module_id: id,
         src: &module.source,
+        ir: ir.clone(),
     };
     let pkg = ctx.convert_package(&module.ast, imports, imported_bindings)?;
     let pkg = Rc::new(pkg);
@@ -159,6 +163,7 @@ struct LowerCtx<'a> {
     keys: &'a HashMap<usize, String>,
     module_id: usize,
     src: &'a str,
+    ir: Option<Rc<lt_ir::IrProgram>>,
 }
 
 impl<'a> LowerCtx<'a> {
@@ -461,6 +466,8 @@ impl<'a> LowerCtx<'a> {
             bindings: Vec::new(),
             imported_bindings,
             imports,
+            module_id: self.module_id,
+            ir_program: self.ir.clone(),
         };
         for item in &pkg_decl.items {
             match item {
@@ -636,6 +643,7 @@ impl<'a> LowerCtx<'a> {
                         line: line_of(self.src, decl.span.start),
                     });
                 }
+                sast::PackageItem::Fn(decl) if decl.name.starts_with(IR_MODEL_PREFIX) => {}
                 sast::PackageItem::Fn(decl) => {
                     let mut unsupported_sig = !decl.generics.is_empty();
                     let mut unsupported_details = Vec::new();
@@ -1111,6 +1119,161 @@ pub(crate) fn parse_files_for_verify(files: &[String]) -> Result<Vec<FrontendFil
     parse_files_impl(files, true)
 }
 
+fn is_predicate_support_message(message: &str) -> bool {
+    message.contains("(unsupported-predicate)") || message.contains("(unsupported-generic)")
+}
+
+fn lower_verify_ir(program: &Program, types: &TypeTable) -> Option<Rc<lt_ir::IrProgram>> {
+    let names: Vec<String> = program.modules.iter().map(|m| m.name.clone()).collect();
+    let (ir, diagnostics) = lt_ir::lower_program(program, types, names);
+    if diagnostics
+        .iter()
+        .any(|(_, d)| !is_predicate_support_message(&d.message))
+    {
+        return None;
+    }
+    Some(Rc::new(ir))
+}
+
+fn simple_ast_type(name: &str, span: lt_syntax::Span) -> sast::Type {
+    sast::Type {
+        path: vec![name.to_string()],
+        args: Vec::new(),
+        is_fn: false,
+        decimal_args: Vec::new(),
+        array_dims: Vec::new(),
+        optional: false,
+        ret: None,
+        span,
+    }
+}
+
+fn generic_ast_type(name: &str, args: Vec<sast::Type>, span: lt_syntax::Span) -> sast::Type {
+    sast::Type {
+        path: vec![name.to_string()],
+        args,
+        is_fn: false,
+        decimal_args: Vec::new(),
+        array_dims: Vec::new(),
+        optional: false,
+        ret: None,
+        span,
+    }
+}
+
+fn fn_ast_type(params: Vec<sast::Type>, ret: sast::Type, span: lt_syntax::Span) -> sast::Type {
+    sast::Type {
+        path: vec!["fn".to_string()],
+        args: params,
+        is_fn: true,
+        decimal_args: Vec::new(),
+        array_dims: Vec::new(),
+        optional: false,
+        ret: Some(Box::new(ret)),
+        span,
+    }
+}
+
+/// Add one synthetic zero-argument function per `verify.model` callback to the
+/// checked HIR program before lowering, so the compiler IR contains the model
+/// `init`/`actions`/`step`/`check` expressions and Tier 2 executes them through
+/// the same IR interpreter as ordinary procedures. The synthetic AST items are
+/// filtered out of the verifier `Package` and never become obligations.
+fn add_ir_model_functions(program: &mut Program) {
+    for module in &mut program.modules {
+        if module.models.is_empty() {
+            continue;
+        }
+        let models = module.models.clone();
+        let mut new_items: Vec<sast::PackageItem> = Vec::new();
+        let mut new_fns: Vec<lt_hir::FnInfo> = Vec::new();
+        for model in &models {
+            let Some(sast::PackageItem::VerifyModel(decl)) = module.ast.items.get(model.ast_index)
+            else {
+                continue;
+            };
+            let decl = decl.clone();
+            let span = decl.span;
+            let state = model.state.clone();
+            let action = model.action.clone();
+            let state_ast = decl.state.clone();
+            let action_ast = decl.action.clone();
+            let parts: [(&str, sast::Expr, lt_hir::Ty, sast::Type); 4] = [
+                (
+                    "init",
+                    decl.init.clone(),
+                    lt_hir::Ty::list(state.clone()),
+                    generic_ast_type("List", vec![state_ast.clone()], span),
+                ),
+                (
+                    "actions",
+                    decl.actions.clone(),
+                    lt_hir::Ty::function(vec![state.clone()], lt_hir::Ty::list(action.clone())),
+                    fn_ast_type(
+                        vec![state_ast.clone()],
+                        generic_ast_type("List", vec![action_ast.clone()], span),
+                        span,
+                    ),
+                ),
+                (
+                    "step",
+                    decl.step.clone(),
+                    lt_hir::Ty::function(
+                        vec![state.clone(), action.clone()],
+                        lt_hir::Ty::option(state.clone()),
+                    ),
+                    fn_ast_type(
+                        vec![state_ast.clone(), action_ast.clone()],
+                        generic_ast_type("Option", vec![state_ast.clone()], span),
+                        span,
+                    ),
+                ),
+                (
+                    "check",
+                    decl.check.clone(),
+                    lt_hir::Ty::function(vec![state.clone()], lt_hir::Ty::Bool),
+                    fn_ast_type(vec![state_ast.clone()], simple_ast_type("Bool", span), span),
+                ),
+            ];
+            for (part, expr, ret_ty, ret_ast) in parts {
+                let name = format!("{IR_MODEL_PREFIX}{}__{part}", model.name);
+                let ast_index = module.ast.items.len() + new_items.len();
+                let fn_decl = sast::FnDecl {
+                    is_export: false,
+                    is_api: false,
+                    boundary: None,
+                    name: name.clone(),
+                    generics: Vec::new(),
+                    params: Vec::new(),
+                    ret: Some(ret_ast),
+                    ghost: false,
+                    clauses: Vec::new(),
+                    decreases: None,
+                    body: Some(sast::Block {
+                        stmts: vec![sast::Stmt::Expr(expr)],
+                        span,
+                    }),
+                    span,
+                };
+                new_items.push(sast::PackageItem::Fn(fn_decl));
+                new_fns.push(lt_hir::FnInfo {
+                    name,
+                    is_export: false,
+                    is_api: false,
+                    boundary: None,
+                    generics: Vec::new(),
+                    params: Vec::new(),
+                    ret: ret_ty,
+                    span,
+                    ast_index,
+                });
+            }
+        }
+        module.ast.items.extend(new_items);
+        module.functions.extend(new_fns);
+    }
+}
+
 fn parse_files_impl(
     files: &[String],
     tolerate_predicate_support: bool,
@@ -1136,7 +1299,10 @@ fn parse_files_impl(
     if !remaining.is_empty() {
         return Err(format_diagnostics(&remaining, &sources));
     }
-    let packages = convert_program(&out.program, &out.types)?;
+    let mut out = out;
+    add_ir_model_functions(&mut out.program);
+    let ir = lower_verify_ir(&out.program, &out.types);
+    let packages = convert_program(&out.program, &out.types, ir)?;
     let mut result = Vec::new();
     for file in files {
         let normalized = lt_hir::normalize(PathBuf::from(file));
@@ -1196,7 +1362,10 @@ fn load_source(src: &str, strict: bool) -> Result<Package, String> {
             return Err(messages.join("\n"));
         }
     }
-    let packages = convert_program(&out.program, &out.types)?;
+    let mut out = out;
+    add_ir_model_functions(&mut out.program);
+    let ir = lower_verify_ir(&out.program, &out.types);
+    let packages = convert_program(&out.program, &out.types, ir)?;
     let normalized = lt_hir::normalize(PathBuf::from("inline.lt"));
     for (id, module) in out.program.modules.iter().enumerate() {
         if module.path == normalized && module.path != Path::new(lt_hir::PRELUDE_PATH) {

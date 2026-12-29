@@ -1,4 +1,10 @@
-// Values and deterministic interpreter ported from spikes/verify/src/runtime.ts.
+// Values, D2 spec evaluator, and fallback AST runtime.
+//
+// Executable calls for packages with a lowered compiler IR are handled by
+// `crate::ir_interp` (the single interpreter over `lt-ir`); this module keeps
+// the value/spec helpers and the AST evaluator used for contract/spec
+// expressions, ghost `spec` helpers, and lenient/non-lowering fallback
+// fragments. See `README.md` (A8) and `ir_interp.rs` for the exact boundary.
 
 use crate::ast::*;
 pub use crate::int::*;
@@ -13,20 +19,20 @@ pub const UNSUPPORTED_CONSTRUCT: &str = "unsupported-construct";
 /// flow (`return`, `break`, `continue`) escaping an expression. The actual
 /// control payload lives in `CallCtx::flow` until a function/lambda/loop
 /// boundary consumes it.
-const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
+pub(crate) const FLOW_SENTINEL: &str = "\u{0}lt-verify-flow";
 
 #[derive(Debug, Clone)]
-enum Flow {
+pub(crate) enum Flow {
     Return(Val),
     Break,
     Continue,
 }
 
-fn flow_error<T>() -> EvalResult<T> {
+pub(crate) fn flow_error<T>() -> EvalResult<T> {
     Err(FLOW_SENTINEL.to_string())
 }
 
-fn is_flow_error(e: &str) -> bool {
+pub(crate) fn is_flow_error(e: &str) -> bool {
     e == FLOW_SENTINEL
 }
 
@@ -57,12 +63,24 @@ pub enum Val {
         payload: Vec<Val>,
     },
     Fn(FnVal),
+    /// A closure or function reference compiled to the compiler IR.
+    IrFn(Box<IrFnVal>),
 }
 
 #[derive(Debug, Clone)]
 pub struct FnVal {
     pub params: Vec<String>,
     pub body: LambdaBody,
+    pub env: Env,
+}
+
+#[derive(Debug, Clone)]
+pub struct IrFnVal {
+    pub module: usize,
+    pub params: Vec<lt_ir::IrParam>,
+    pub ret: lt_hir::Ty,
+    pub body: Option<lt_ir::IrLambdaBody>,
+    pub fn_name: Option<String>,
     pub env: Env,
 }
 
@@ -135,15 +153,60 @@ fn numeric_parts(v: &Val) -> Option<(bool, u128)> {
     }
 }
 
-pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
+/// Compare two numeric values (legacy `Int` or fixed-width, signed or
+/// unsigned) by mathematical value, without narrowing `U128` through `i128`.
+pub(crate) fn numeric_cmp(a: &Val, b: &Val) -> Option<std::cmp::Ordering> {
     use std::cmp::Ordering;
-    if let (Some((an, am)), Some((bn, bm))) = (numeric_parts(a), numeric_parts(b)) {
-        return match (an, bn) {
-            (true, false) => Ordering::Less,
-            (false, true) => Ordering::Greater,
-            (false, false) => am.cmp(&bm),
-            (true, true) => bm.cmp(&am),
-        };
+    let (an, am) = numeric_parts(a)?;
+    let (bn, bm) = numeric_parts(b)?;
+    Some(match (an, bn) {
+        (true, false) => Ordering::Less,
+        (false, true) => Ordering::Greater,
+        (false, false) => am.cmp(&bm),
+        (true, true) => bm.cmp(&am),
+    })
+}
+
+pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
+    val_cmp_with_ir(a, b, None)
+}
+
+fn find_ir_enum_variants<'a>(
+    ir: &'a lt_ir::IrProgram,
+    tag: &str,
+) -> Option<&'a [lt_ir::IrVariant]> {
+    for (module, decl) in ir.modules.iter().enumerate() {
+        for decl_enum in &decl.enums {
+            if crate::ir_interp::named_tag(ir, module, &decl_enum.name) == tag {
+                return Some(&decl_enum.variants);
+            }
+        }
+    }
+    None
+}
+
+fn find_ir_struct_fields<'a>(ir: &'a lt_ir::IrProgram, tag: &str) -> Option<&'a [lt_ir::IrField]> {
+    for (module, decl) in ir.modules.iter().enumerate() {
+        for decl_struct in &decl.structs {
+            if crate::ir_interp::named_tag(ir, module, &decl_struct.name) == tag {
+                return Some(&decl_struct.fields);
+            }
+        }
+    }
+    None
+}
+
+/// Type-directed ordering. When a compiler IR is available, enum variants and
+/// struct fields compare in declaration order (`LT` derived `Ord`); otherwise
+/// the legacy name/alphabetical order is retained for the AST fallback.
+pub(crate) fn val_cmp_with_ir(
+    a: &Val,
+    b: &Val,
+    ir: Option<&lt_ir::IrProgram>,
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if let Some(ord) = numeric_cmp(a, b) {
+        return ord;
     }
     let rank = |v: &Val| -> u8 {
         match v {
@@ -157,7 +220,7 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
             Val::Set(_) => 7,
             Val::Struct { .. } => 8,
             Val::Variant { .. } => 9,
-            Val::Fn(_) => 10,
+            Val::Fn(_) | Val::IrFn(_) => 10,
         }
     };
     let ra = rank(a);
@@ -169,28 +232,47 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
         (Val::Bool(x), Val::Bool(y)) => x.cmp(y),
         (Val::Str(x), Val::Str(y)) => x.cmp(y),
         (Val::Unit, Val::Unit) => Ordering::Equal,
-        (Val::List(xs), Val::List(ys)) => cmp_seq(xs.iter(), ys.iter()),
-        (Val::Map(xs), Val::Map(ys)) => cmp_pairs(xs, ys),
-        (Val::Dict(xs), Val::Dict(ys)) => cmp_pairs(xs, ys),
-        (Val::Set(xs), Val::Set(ys)) => cmp_seq(xs.iter(), ys.iter()),
+        (Val::List(xs), Val::List(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
+        (Val::Map(xs), Val::Map(ys)) | (Val::Dict(xs), Val::Dict(ys)) => {
+            cmp_pairs_with_ir(xs, ys, ir)
+        }
+        (Val::Set(xs), Val::Set(ys)) => cmp_seq_with_ir(xs.iter(), ys.iter(), ir),
         (Val::Struct { ty: at, fields: af }, Val::Struct { ty: bt, fields: bf }) => {
-            at.cmp(bt).then_with(|| {
-                let mut ai = af.iter();
-                let mut bi = bf.iter();
-                loop {
-                    match (ai.next(), bi.next()) {
-                        (None, None) => break Ordering::Equal,
-                        (None, Some(_)) => break Ordering::Less,
-                        (Some(_), None) => break Ordering::Greater,
-                        (Some((ak, av)), Some((bk, bv))) => {
-                            let c = ak.cmp(bk).then_with(|| val_cmp(av, bv));
+            let type_cmp = at.cmp(bt);
+            if type_cmp != Ordering::Equal {
+                return type_cmp;
+            }
+            if let Some(fields) = ir.and_then(|ir| find_ir_struct_fields(ir, at)) {
+                for field in fields {
+                    match (af.get(&field.name), bf.get(&field.name)) {
+                        (Some(av), Some(bv)) => {
+                            let c = val_cmp_with_ir(av, bv, ir);
                             if c != Ordering::Equal {
-                                break c;
+                                return c;
                             }
+                        }
+                        (None, Some(_)) => return Ordering::Less,
+                        (Some(_), None) => return Ordering::Greater,
+                        (None, None) => {}
+                    }
+                }
+                return Ordering::Equal;
+            }
+            let mut ai = af.iter();
+            let mut bi = bf.iter();
+            loop {
+                match (ai.next(), bi.next()) {
+                    (None, None) => break Ordering::Equal,
+                    (None, Some(_)) => break Ordering::Less,
+                    (Some(_), None) => break Ordering::Greater,
+                    (Some((ak, av)), Some((bk, bv))) => {
+                        let c = ak.cmp(bk).then_with(|| val_cmp_with_ir(av, bv, ir));
+                        if c != Ordering::Equal {
+                            break c;
                         }
                     }
                 }
-            })
+            }
         }
         (
             Val::Variant {
@@ -203,17 +285,32 @@ pub fn val_cmp(a: &Val, b: &Val) -> std::cmp::Ordering {
                 variant: bv,
                 payload: bp,
             },
-        ) => at
-            .cmp(bt)
-            .then_with(|| av.cmp(bv))
-            .then_with(|| cmp_seq(ap.iter(), bp.iter())),
+        ) => {
+            let type_cmp = at.cmp(bt);
+            if type_cmp != Ordering::Equal {
+                return type_cmp;
+            }
+            let variant_cmp = match ir.and_then(|ir| find_ir_enum_variants(ir, at)) {
+                Some(variants) => {
+                    let ai = variants.iter().position(|variant| variant.name == *av);
+                    let bi = variants.iter().position(|variant| variant.name == *bv);
+                    match (ai, bi) {
+                        (Some(ai), Some(bi)) => ai.cmp(&bi),
+                        _ => av.cmp(bv),
+                    }
+                }
+                None => av.cmp(bv),
+            };
+            variant_cmp.then_with(|| cmp_seq_with_ir(ap.iter(), bp.iter(), ir))
+        }
         _ => canonical(a).cmp(&canonical(b)),
     }
 }
 
-fn cmp_seq<'a>(
+fn cmp_seq_with_ir<'a>(
     mut xs: impl Iterator<Item = &'a Val>,
     mut ys: impl Iterator<Item = &'a Val>,
+    ir: Option<&lt_ir::IrProgram>,
 ) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     loop {
@@ -222,7 +319,7 @@ fn cmp_seq<'a>(
             (None, Some(_)) => break Ordering::Less,
             (Some(_), None) => break Ordering::Greater,
             (Some(x), Some(y)) => {
-                let c = val_cmp(x, y);
+                let c = val_cmp_with_ir(x, y, ir);
                 if c != Ordering::Equal {
                     break c;
                 }
@@ -231,10 +328,14 @@ fn cmp_seq<'a>(
     }
 }
 
-fn cmp_pairs(xs: &[(Val, Val)], ys: &[(Val, Val)]) -> std::cmp::Ordering {
+fn cmp_pairs_with_ir(
+    xs: &[(Val, Val)],
+    ys: &[(Val, Val)],
+    ir: Option<&lt_ir::IrProgram>,
+) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     for (x, y) in xs.iter().zip(ys.iter()) {
-        let c = val_cmp(&x.0, &y.0).then_with(|| val_cmp(&x.1, &y.1));
+        let c = val_cmp_with_ir(&x.0, &y.0, ir).then_with(|| val_cmp_with_ir(&x.1, &y.1, ir));
         if c != Ordering::Equal {
             return c;
         }
@@ -242,22 +343,27 @@ fn cmp_pairs(xs: &[(Val, Val)], ys: &[(Val, Val)]) -> std::cmp::Ordering {
     xs.len().cmp(&ys.len())
 }
 
-pub fn map_insert(entries: &mut Vec<(Val, Val)>, key: Val, value: Val) {
-    match entries.binary_search_by(|(k, _)| val_cmp(k, &key)) {
+pub fn map_insert(
+    entries: &mut Vec<(Val, Val)>,
+    key: Val,
+    value: Val,
+    ir: Option<&lt_ir::IrProgram>,
+) {
+    match entries.binary_search_by(|(k, _)| val_cmp_with_ir(k, &key, ir)) {
         Ok(index) => entries[index].1 = value,
         Err(index) => entries.insert(index, (key, value)),
     }
 }
 
-pub fn map_get(entries: &[(Val, Val)], key: &Val) -> Option<Val> {
+pub fn map_get(entries: &[(Val, Val)], key: &Val, ir: Option<&lt_ir::IrProgram>) -> Option<Val> {
     entries
-        .binary_search_by(|(k, _)| val_cmp(k, key))
+        .binary_search_by(|(k, _)| val_cmp_with_ir(k, key, ir))
         .ok()
         .map(|index| entries[index].1.clone())
 }
 
-fn map_remove(entries: &mut Vec<(Val, Val)>, key: &Val) {
-    if let Ok(index) = entries.binary_search_by(|(k, _)| val_cmp(k, key)) {
+fn map_remove(entries: &mut Vec<(Val, Val)>, key: &Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Ok(index) = entries.binary_search_by(|(k, _)| val_cmp_with_ir(k, key, ir)) {
         entries.remove(index);
     }
 }
@@ -283,14 +389,14 @@ fn dict_remove(entries: &mut Vec<(Val, Val)>, key: &Val) {
     }
 }
 
-pub fn set_insert(items: &mut Vec<Val>, value: Val) {
-    if let Err(index) = items.binary_search_by(|x| val_cmp(x, &value)) {
+pub fn set_insert(items: &mut Vec<Val>, value: Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Err(index) = items.binary_search_by(|x| val_cmp_with_ir(x, &value, ir)) {
         items.insert(index, value);
     }
 }
 
-fn set_remove(items: &mut Vec<Val>, value: &Val) {
-    if let Ok(index) = items.binary_search_by(|x| val_cmp(x, value)) {
+fn set_remove(items: &mut Vec<Val>, value: &Val, ir: Option<&lt_ir::IrProgram>) {
+    if let Ok(index) = items.binary_search_by(|x| val_cmp_with_ir(x, value, ir)) {
         items.remove(index);
     }
 }
@@ -337,7 +443,7 @@ pub fn pretty(v: &Val) -> String {
                 format!("{}.{}({})", shown_ty, variant, parts.join(", "))
             }
         }
-        Val::Fn(_) => "<fn>".to_string(),
+        Val::Fn(_) | Val::IrFn(_) => "<fn>".to_string(),
     }
 }
 
@@ -395,7 +501,7 @@ pub fn canonical(v: &Val) -> String {
             let parts: Vec<String> = payload.iter().map(canonical).collect();
             format!("{}.{}({})", ty, variant, parts.join(","))
         }
-        Val::Fn(_) => "<fn>".to_string(),
+        Val::Fn(_) | Val::IrFn(_) => "<fn>".to_string(),
     }
 }
 
@@ -449,7 +555,7 @@ pub fn value_to_json(v: &Val) -> Json {
                 Json::Arr(payload.iter().map(value_to_json).collect()),
             )])
         }
-        Val::Fn(_) => Json::Str("<fn>".to_string()),
+        Val::Fn(_) | Val::IrFn(_) => Json::Str("<fn>".to_string()),
     }
 }
 
@@ -527,7 +633,7 @@ pub struct CallCtx {
     pub fuel: i64,
     pub depth: i64,
     pub stack: Vec<String>,
-    flow: Option<Flow>,
+    pub(crate) flow: Option<Flow>,
 }
 
 pub fn new_ctx(fuel: i64) -> CallCtx {
@@ -731,8 +837,12 @@ pub struct Runtime<'a> {
     /// True while evaluating contract/spec expressions: integer arithmetic is
     /// mathematical and ignores runtime fixed-width overflow checks.
     pub spec_mode: bool,
-    binding_cache: HashMap<String, Val>,
-    binding_stack: Vec<String>,
+    pub(crate) binding_cache: HashMap<String, Val>,
+    pub(crate) binding_stack: Vec<String>,
+    /// Compiler IR attached to the package by the frontend, when lowering
+    /// succeeded. Executable calls delegate to the IR interpreter; spec
+    /// expressions and unsupported/lenient fragments remain on the AST path.
+    pub(crate) ir: Option<&'a lt_ir::IrProgram>,
 }
 
 impl<'a> Runtime<'a> {
@@ -744,6 +854,7 @@ impl<'a> Runtime<'a> {
             spec_mode: false,
             binding_cache: HashMap::new(),
             binding_stack: Vec::new(),
+            ir: pkg.ir_program.as_deref(),
         }
     }
 
@@ -791,7 +902,28 @@ impl<'a> Runtime<'a> {
         }
     }
 
+    /// Call a package procedure. Compiled procedures delegate to the single
+    /// interpreter over the compiler IR; contract/spec expressions (`spec_mode`)
+    /// and packages without a lowered IR (lenient/unsupported sources, ghost
+    /// `spec` helpers) use the AST evaluator carrying the D2 spec semantics.
     pub fn call_fn(&mut self, name: &str, args: Vec<Val>, ctx: &mut CallCtx) -> EvalResult<Val> {
+        if !self.spec_mode {
+            if let Some(ir) = self.ir {
+                if let Some((owner, fn_decl)) = self.pkg.find_fn_owner(name) {
+                    if !fn_decl.ghost {
+                        let module_id = owner.module_id;
+                        let fn_name = fn_decl.name.clone();
+                        return crate::ir_interp::call_ir_fn(
+                            self, ir, module_id, &fn_name, args, ctx,
+                        );
+                    }
+                }
+            }
+        }
+        self.call_fn_ast(name, args, ctx)
+    }
+
+    fn call_fn_ast(&mut self, name: &str, args: Vec<Val>, ctx: &mut CallCtx) -> EvalResult<Val> {
         let pkg_ref: &'a Package = self.pkg;
         let (owner, fn_ref) = pkg_ref
             .find_fn_owner(name)
@@ -925,7 +1057,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
             for (k, v) in entries {
                 let k = eval_expr(k, env, rt, ctx)?;
                 let v = eval_expr(v, env, rt, ctx)?;
-                map_insert(&mut out, k, v);
+                map_insert(&mut out, k, v, rt.ir);
             }
             Ok(Val::Map(out))
         }
@@ -955,7 +1087,7 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("no field '{}' on {}", name, ty)),
-                Val::Map(entries) => map_get(&entries, &Val::Str(name.clone()))
+                Val::Map(entries) => map_get(&entries, &Val::Str(name.clone()), rt.ir)
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
                 Val::Dict(entries) => dict_get(&entries, &Val::Str(name.clone()))
                     .ok_or_else(|| format!("no map entry for '{}'", name)),
@@ -974,7 +1106,9 @@ pub fn eval_expr(e: &Expr, env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -> Ev
                         Ok(none())
                     }
                 }
-                Val::Map(entries) => Ok(map_get(&entries, &idx_val).map(some).unwrap_or_else(none)),
+                Val::Map(entries) => Ok(map_get(&entries, &idx_val, rt.ir)
+                    .map(some)
+                    .unwrap_or_else(none)),
                 Val::Dict(entries) => {
                     Ok(dict_get(&entries, &idx_val).map(some).unwrap_or_else(none))
                 }
@@ -1232,14 +1366,18 @@ fn match_pattern(
     }
 }
 
-fn project_fields(mut cur: Val, parts: &[String]) -> EvalResult<Val> {
+fn project_fields(
+    mut cur: Val,
+    parts: &[String],
+    ir: Option<&lt_ir::IrProgram>,
+) -> EvalResult<Val> {
     for part in parts {
         cur = match cur {
             Val::Struct { ty, fields } => match fields.get(part) {
                 Some(v) => v.clone(),
                 None => return Err(format!("no field '{}' on {}", part, ty)),
             },
-            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()))
+            Val::Map(entries) => map_get(&entries, &Val::Str(part.clone()), ir)
                 .ok_or_else(|| format!("no map entry for '{}'", part))?,
             Val::Dict(entries) => dict_get(&entries, &Val::Str(part.clone()))
                 .ok_or_else(|| format!("no map entry for '{}'", part))?,
@@ -1273,14 +1411,14 @@ fn eval_path(parts: &[String], env: &Env, rt: &mut Runtime, ctx: &mut CallCtx) -
         return Err(format!("unknown identifier '{}'", name));
     }
     if let Some(first) = env.get(&parts[0]) {
-        return project_fields(first, &parts[1..]);
+        return project_fields(first, &parts[1..], rt.ir);
     }
     // Resolve the longest package-binding prefix and project remaining fields.
     // If any prefix is a binding, never reinterpret the path as an enum value.
     for cut in (1..=parts.len()).rev() {
         let prefix = parts[..cut].join(".");
         if let Some(v) = rt.eval_binding(&prefix, ctx)? {
-            return project_fields(v, &parts[cut..]);
+            return project_fields(v, &parts[cut..], rt.ir);
         }
     }
     if parts.len() == 2 {
@@ -1320,7 +1458,7 @@ fn val_kind(v: &Val) -> &'static str {
         Val::Set(_) => "set",
         Val::Struct { .. } => "struct",
         Val::Variant { .. } => "variant",
-        Val::Fn(_) => "fn",
+        Val::Fn(_) | Val::IrFn(_) => "fn",
     }
 }
 
@@ -1558,7 +1696,7 @@ fn eval_call(
     }
     let fn_val = eval_expr(callee, env, rt, ctx)?;
     match fn_val {
-        Val::Fn(f) => call_lambda(&f, args, rt, ctx),
+        Val::Fn(_) | Val::IrFn(_) => call_callable(&fn_val, args, rt, ctx),
         _ => Err("callee is not callable".to_string()),
     }
 }
@@ -1664,6 +1802,9 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
                 | "any"
                 | "all"
                 | "sort"
+                | "sort_by"
+                | "enumerate"
+                | "zip"
                 | "concat"
                 | "join"
                 | "reverse"
@@ -1686,7 +1827,27 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
             method,
             "len" | "insert" | "remove" | "contains" | "union" | "intersect" | "difference"
         ),
-        Val::Str(_) => matches!(method, "len" | "get" | "contains"),
+        Val::Str(_) => matches!(
+            method,
+            "len"
+                | "get"
+                | "contains"
+                | "trim"
+                | "trim_indent"
+                | "lower"
+                | "upper"
+                | "chars"
+                | "split"
+                | "starts_with"
+                | "ends_with"
+                | "replace"
+                | "slice"
+                | "parse_int"
+                | "to_ascii"
+                | "to_utf8"
+                | "to_utf16"
+                | "to_utf32"
+        ),
         Val::Variant { ty, .. } if ty == "Option" => {
             matches!(
                 method,
@@ -1701,7 +1862,42 @@ fn is_implemented_builtin_method(base: &Val, method: &str) -> bool {
     }
 }
 
-fn call_method(
+fn pair_value(first: Val, second: Val) -> Val {
+    let mut fields = BTreeMap::new();
+    fields.insert("first".to_string(), first);
+    fields.insert("second".to_string(), second);
+    Val::Struct {
+        ty: "Pair".to_string(),
+        fields,
+    }
+}
+
+fn trim_indent_text(value: &str) -> String {
+    let mut lines: Vec<&str> = value.split('\n').collect();
+    if lines.first().is_some_and(|line| line.is_empty()) {
+        lines.remove(0);
+    }
+    while lines.last().is_some_and(|line| line.trim().is_empty()) {
+        lines.pop();
+    }
+    let indent = lines
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            line.chars()
+                .count()
+                .saturating_sub(line.trim_start().chars().count())
+        })
+        .min()
+        .unwrap_or(0);
+    let out: Vec<String> = lines
+        .iter()
+        .map(|line| line.chars().skip(indent).collect())
+        .collect();
+    out.join("\n")
+}
+
+pub(crate) fn call_method(
     base: Val,
     method: &str,
     args: &[Val],
@@ -1736,7 +1932,9 @@ fn call_method(
                         Ok(none())
                     }
                 }
-                Val::Map(entries) => Ok(map_get(&entries, &args[0]).map(some).unwrap_or_else(none)),
+                Val::Map(entries) => Ok(map_get(&entries, &args[0], rt.ir)
+                    .map(some)
+                    .unwrap_or_else(none)),
                 Val::Dict(entries) => {
                     Ok(dict_get(&entries, &args[0]).map(some).unwrap_or_else(none))
                 }
@@ -1770,7 +1968,7 @@ fn call_method(
             expect_arg(args, 1, "contains")?;
             match base {
                 Val::List(items) => Ok(bool_(items.iter().any(|v| val_eq(v, &args[0])))),
-                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0]).is_some())),
+                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0], rt.ir).is_some())),
                 Val::Dict(entries) => Ok(bool_(dict_get(&entries, &args[0]).is_some())),
                 Val::Set(items) => Ok(bool_(items.iter().any(|v| val_eq(v, &args[0])))),
                 Val::Str(s) => match &args[0] {
@@ -1783,7 +1981,7 @@ fn call_method(
         "contains_key" => {
             expect_arg(args, 1, "contains_key")?;
             match base {
-                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0]).is_some())),
+                Val::Map(entries) => Ok(bool_(map_get(&entries, &args[0], rt.ir).is_some())),
                 Val::Dict(entries) => Ok(bool_(dict_get(&entries, &args[0]).is_some())),
                 _ => Err("contains_key() expects Map or Dict".to_string()),
             }
@@ -1814,7 +2012,7 @@ fn call_method(
         "insert" => match base {
             Val::Map(mut entries) => {
                 expect_arg(args, 2, "insert")?;
-                map_insert(&mut entries, args[0].clone(), args[1].clone());
+                map_insert(&mut entries, args[0].clone(), args[1].clone(), rt.ir);
                 Ok(Val::Map(entries))
             }
             Val::Dict(mut entries) => {
@@ -1824,7 +2022,7 @@ fn call_method(
             }
             Val::Set(mut items) => {
                 expect_arg(args, 1, "insert")?;
-                set_insert(&mut items, args[0].clone());
+                set_insert(&mut items, args[0].clone(), rt.ir);
                 Ok(Val::Set(items))
             }
             _ => Err("insert() expects Map, Dict, or Set".to_string()),
@@ -1832,7 +2030,7 @@ fn call_method(
         "remove" => match base {
             Val::Map(mut entries) => {
                 expect_arg(args, 1, "remove")?;
-                map_remove(&mut entries, &args[0]);
+                map_remove(&mut entries, &args[0], rt.ir);
                 Ok(Val::Map(entries))
             }
             Val::Dict(mut entries) => {
@@ -1842,7 +2040,7 @@ fn call_method(
             }
             Val::Set(mut items) => {
                 expect_arg(args, 1, "remove")?;
-                set_remove(&mut items, &args[0]);
+                set_remove(&mut items, &args[0], rt.ir);
                 Ok(Val::Set(items))
             }
             _ => Err("remove() expects Map, Dict, or Set".to_string()),
@@ -1893,7 +2091,7 @@ fn call_method(
                         "union" => {
                             out = left;
                             for item in right {
-                                set_insert(&mut out, item.clone());
+                                set_insert(&mut out, item.clone(), rt.ir);
                             }
                         }
                         "intersect" => {
@@ -1931,23 +2129,209 @@ fn call_method(
             expect_arg(args, 0, "sort")?;
             match base {
                 Val::List(mut items) => {
-                    items.sort_by(val_cmp);
+                    let ir = rt.ir;
+                    items.sort_by(|a, b| val_cmp_with_ir(a, b, ir));
                     Ok(Val::List(items))
                 }
                 _ => Err("sort() expects List".to_string()),
             }
         }
+        "sort_by" => {
+            expect_arg(args, 1, "sort_by")?;
+            let f = match &args[0] {
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
+                _ => return Err("sort_by() expects a function".to_string()),
+            };
+            match base {
+                Val::List(items) => {
+                    let mut keyed = Vec::with_capacity(items.len());
+                    for item in items {
+                        let key = call_callable(&f, vec![item.clone()], rt, ctx)?;
+                        keyed.push((key, item));
+                    }
+                    let ir = rt.ir;
+                    keyed.sort_by(|a, b| val_cmp_with_ir(&a.0, &b.0, ir));
+                    Ok(Val::List(keyed.into_iter().map(|(_, item)| item).collect()))
+                }
+                _ => Err("sort_by() expects List".to_string()),
+            }
+        }
+        "enumerate" => {
+            expect_arg(args, 0, "enumerate")?;
+            match base {
+                Val::List(items) => {
+                    let out = items
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, item)| {
+                            pair_value(fixed(IntType::U64, IntValue::Unsigned(index as u128)), item)
+                        })
+                        .collect();
+                    Ok(Val::List(out))
+                }
+                _ => Err("enumerate() expects List".to_string()),
+            }
+        }
+        "zip" => {
+            expect_arg(args, 1, "zip")?;
+            match (base, &args[0]) {
+                (Val::List(left), Val::List(right)) => {
+                    let out = left
+                        .into_iter()
+                        .zip(right.iter().cloned())
+                        .map(|(a, b)| pair_value(a, b))
+                        .collect();
+                    Ok(Val::List(out))
+                }
+                _ => Err("zip() expects List".to_string()),
+            }
+        }
+        "trim" => {
+            expect_arg(args, 0, "trim")?;
+            match base {
+                Val::Str(s) => Ok(str_(s.trim())),
+                _ => Err("trim() expects Utf8".to_string()),
+            }
+        }
+        "trim_indent" => {
+            expect_arg(args, 0, "trim_indent")?;
+            match base {
+                Val::Str(s) => Ok(str_(&trim_indent_text(&s))),
+                _ => Err("trim_indent() expects Utf8".to_string()),
+            }
+        }
+        "lower" => {
+            expect_arg(args, 0, "lower")?;
+            match base {
+                Val::Str(s) => Ok(str_(&s.to_lowercase())),
+                _ => Err("lower() expects Utf8".to_string()),
+            }
+        }
+        "upper" => {
+            expect_arg(args, 0, "upper")?;
+            match base {
+                Val::Str(s) => Ok(str_(&s.to_uppercase())),
+                _ => Err("upper() expects Utf8".to_string()),
+            }
+        }
+        "chars" => {
+            expect_arg(args, 0, "chars")?;
+            match base {
+                Val::Str(s) => Ok(Val::List(
+                    s.chars().map(|ch| str_(&ch.to_string())).collect(),
+                )),
+                _ => Err("chars() expects Utf8".to_string()),
+            }
+        }
+        "slice" => {
+            expect_arg(args, 2, "slice")?;
+            match base {
+                Val::Str(s) => {
+                    let start = numeric_i128(&args[0])
+                        .ok_or_else(|| "slice() start expects Int".to_string())?;
+                    let end = numeric_i128(&args[1])
+                        .ok_or_else(|| "slice() end expects Int".to_string())?;
+                    let chars: Vec<char> = s.chars().collect();
+                    let len = chars.len() as i128;
+                    let mut from = if start < 0 { start + len } else { start };
+                    let mut to = if end < 0 { end + len } else { end };
+                    from = from.clamp(0, len);
+                    to = to.clamp(0, len);
+                    if from > to {
+                        from = to;
+                    }
+                    let out: String = chars[from as usize..to as usize].iter().collect();
+                    Ok(str_(&out))
+                }
+                _ => Err("slice() expects Utf8".to_string()),
+            }
+        }
+        "split" => {
+            expect_arg(args, 1, "split")?;
+            let sep = match &args[0] {
+                Val::Str(s) => s.clone(),
+                _ => return Err("split() expects a Utf8 separator".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    if sep.is_empty() {
+                        Ok(Val::List(
+                            s.chars().map(|ch| str_(&ch.to_string())).collect(),
+                        ))
+                    } else {
+                        Ok(Val::List(s.split(&sep).map(str_).collect()))
+                    }
+                }
+                _ => Err("split() expects Utf8".to_string()),
+            }
+        }
+        "starts_with" | "ends_with" => {
+            expect_arg(args, 1, method)?;
+            let needle = match &args[0] {
+                Val::Str(s) => s.as_str(),
+                _ => return Err(format!("{}() expects Utf8", method)),
+            };
+            match base {
+                Val::Str(s) => Ok(bool_(if method == "starts_with" {
+                    s.starts_with(needle)
+                } else {
+                    s.ends_with(needle)
+                })),
+                _ => Err(format!("{}() expects Utf8", method)),
+            }
+        }
+        "replace" => {
+            expect_arg(args, 2, "replace")?;
+            let (from, to) = match (&args[0], &args[1]) {
+                (Val::Str(a), Val::Str(b)) => (a.clone(), b.clone()),
+                _ => return Err("replace() expects Utf8 arguments".to_string()),
+            };
+            match base {
+                Val::Str(s) => {
+                    let out = if from.is_empty() {
+                        s
+                    } else {
+                        s.replace(&from, &to)
+                    };
+                    Ok(str_(&out))
+                }
+                _ => Err("replace() expects Utf8".to_string()),
+            }
+        }
+        "parse_int" => {
+            expect_arg(args, 0, "parse_int")?;
+            match base {
+                Val::Str(s) => match s.trim().parse::<i64>() {
+                    Ok(n) => Ok(some(fixed(IntType::I64, IntValue::Signed(n as i128)))),
+                    Err(_) => Ok(none()),
+                },
+                _ => Err("parse_int() expects Utf8".to_string()),
+            }
+        }
+        "to_ascii" | "to_utf8" | "to_utf16" | "to_utf32" => {
+            expect_arg(args, 0, method)?;
+            match base {
+                Val::Str(s) => {
+                    if method == "to_ascii" && s.chars().any(|ch| ch as u32 > 0x7F) {
+                        Ok(none())
+                    } else {
+                        Ok(some(str_(&s)))
+                    }
+                }
+                _ => Err(format!("{}() expects Utf8", method)),
+            }
+        }
         "map" => {
             expect_arg(args, 1, "map")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("map() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut out = Vec::with_capacity(items.len());
                     for item in items {
-                        out.push(call_lambda(&f, vec![item], rt, ctx)?);
+                        out.push(call_callable(&f, vec![item], rt, ctx)?);
                     }
                     Ok(Val::List(out))
                 }
@@ -1956,7 +2340,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
-                    Ok(some(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(some(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 Val::Variant {
                     ty,
@@ -1968,7 +2352,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
-                    Ok(ok(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(ok(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 Val::Variant {
                     ty,
@@ -1985,14 +2369,14 @@ fn call_method(
         "filter" => {
             expect_arg(args, 1, "filter")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("filter() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut out = Vec::new();
                     for item in items {
-                        match call_lambda(&f, vec![item.clone()], rt, ctx)? {
+                        match call_callable(&f, vec![item.clone()], rt, ctx)? {
                             Val::Bool(true) => out.push(item),
                             Val::Bool(false) => {}
                             _ => return Err("filter() predicate must return Bool".to_string()),
@@ -2006,14 +2390,14 @@ fn call_method(
         "fold" => {
             expect_arg(args, 2, "fold")?;
             let f = match &args[1] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[1].clone(),
                 _ => return Err("fold() expects a function".to_string()),
             };
             match base {
                 Val::List(items) => {
                     let mut acc = args[0].clone();
                     for item in items {
-                        acc = call_lambda(&f, vec![acc, item], rt, ctx)?;
+                        acc = call_callable(&f, vec![acc, item], rt, ctx)?;
                     }
                     Ok(acc)
                 }
@@ -2023,14 +2407,14 @@ fn call_method(
         "any" | "all" => {
             expect_arg(args, 1, method)?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err(format!("{}() expects a function", method)),
             };
             match base {
                 Val::List(items) => {
                     let mut result = method == "all";
                     for item in items {
-                        match call_lambda(&f, vec![item], rt, ctx)? {
+                        match call_callable(&f, vec![item], rt, ctx)? {
                             Val::Bool(true) => {
                                 if method == "any" {
                                     result = true;
@@ -2121,7 +2505,7 @@ fn call_method(
         "and_then" => {
             expect_arg(args, 1, "and_then")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("and_then() expects a function".to_string()),
             };
             match base {
@@ -2130,7 +2514,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Option" && variant == "Some" && payload.len() == 1 => {
-                    call_lambda(&f, vec![payload[0].clone()], rt, ctx)
+                    call_callable(&f, vec![payload[0].clone()], rt, ctx)
                 }
                 Val::Variant {
                     ty,
@@ -2142,7 +2526,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Ok" && payload.len() == 1 => {
-                    call_lambda(&f, vec![payload[0].clone()], rt, ctx)
+                    call_callable(&f, vec![payload[0].clone()], rt, ctx)
                 }
                 Val::Variant {
                     ty,
@@ -2159,7 +2543,7 @@ fn call_method(
         "map_err" => {
             expect_arg(args, 1, "map_err")?;
             let f = match &args[0] {
-                Val::Fn(f) => f.clone(),
+                Val::Fn(_) | Val::IrFn(_) => args[0].clone(),
                 _ => return Err("map_err() expects a function".to_string()),
             };
             match base {
@@ -2168,7 +2552,7 @@ fn call_method(
                     variant,
                     payload,
                 } if ty == "Result" && variant == "Err" && payload.len() == 1 => {
-                    Ok(err(call_lambda(&f, vec![payload[0].clone()], rt, ctx)?))
+                    Ok(err(call_callable(&f, vec![payload[0].clone()], rt, ctx)?))
                 }
                 other @ Val::Variant { .. } => Ok(other),
                 _ => Err("map_err() expects Result".to_string()),
@@ -2240,6 +2624,20 @@ fn builtin_module_call(
         _ => return Ok(None),
     };
     Ok(Some(val))
+}
+
+/// Call either an AST lambda (spec/fallback path) or a compiled IR closure.
+pub fn call_callable(
+    f: &Val,
+    args: Vec<Val>,
+    rt: &mut Runtime,
+    ctx: &mut CallCtx,
+) -> EvalResult<Val> {
+    match f {
+        Val::Fn(f) => call_lambda(f, args, rt, ctx),
+        Val::IrFn(f) => crate::ir_interp::call_ir_fn_val(f, args, rt, ctx),
+        _ => Err("callee is not callable".to_string()),
+    }
 }
 
 pub fn call_lambda(
@@ -2375,18 +2773,27 @@ fn eval_bin(
     match op {
         "==" => Ok(bool_(val_eq(&lv, &rv))),
         "!=" => Ok(bool_(!val_eq(&lv, &rv))),
-        "<" | "<=" | ">" | ">=" => match (numeric_i128(&lv), numeric_i128(&rv)) {
-            (Some(a), Some(b)) => {
-                let ok = match op {
-                    "<" => a < b,
-                    "<=" => a <= b,
-                    ">" => a > b,
-                    ">=" => a >= b,
-                    _ => false,
-                };
-                Ok(bool_(ok))
-            }
-            _ => Err("comparison expects Int".to_string()),
+        "<" | "<=" | ">" | ">=" => match numeric_cmp(&lv, &rv) {
+            Some(ord) => Ok(bool_(match op {
+                "<" => ord.is_lt(),
+                "<=" => ord.is_le(),
+                ">" => ord.is_gt(),
+                ">=" => ord.is_ge(),
+                _ => false,
+            })),
+            None => match (&lv, &rv) {
+                (Val::Str(a), Val::Str(b)) => {
+                    let ord = a.cmp(b);
+                    Ok(bool_(match op {
+                        "<" => ord.is_lt(),
+                        "<=" => ord.is_le(),
+                        ">" => ord.is_gt(),
+                        ">=" => ord.is_ge(),
+                        _ => false,
+                    }))
+                }
+                _ => Err("comparison expects Int".to_string()),
+            },
         },
         "+" | "-" | "*" | "/" | "%" => {
             if let (Val::Str(a), Val::Str(b), "+") = (&lv, &rv, op) {

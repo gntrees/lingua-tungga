@@ -275,6 +275,12 @@ pub struct Package {
     pub imported_bindings: Vec<(String, std::rc::Rc<Package>, String)>,
     /// Resolved package imports (`import binding`) as (local binding, package).
     pub imports: Vec<(String, std::rc::Rc<Package>)>,
+    /// HIR module id for this package (matches `IrModule::id`).
+    pub module_id: usize,
+    /// Compiler IR lowered from the same checked program, when lowering
+    /// succeeded. The executable verifier runtime delegates compiled calls to
+    /// the single interpreter over this IR (A8).
+    pub ir_program: Option<std::rc::Rc<lt_ir::IrProgram>>,
 }
 
 impl Package {
