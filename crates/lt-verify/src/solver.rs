@@ -318,6 +318,7 @@ struct VC {
 struct SymCtx<'a> {
     pkg: &'a Package,
     stack: Vec<String>,
+    binding_stack: Vec<String>,
     inlining: i32,
     loop_count: i32,
     overflow_counts: HashMap<usize, usize>,
@@ -330,6 +331,7 @@ impl<'a> SymCtx<'a> {
         SymCtx {
             pkg,
             stack: Vec::new(),
+            binding_stack: Vec::new(),
             inlining: 50,
             loop_count: 0,
             overflow_counts: HashMap::new(),
@@ -583,6 +585,7 @@ fn collect_modified(stmts: &[Stmt], out: &mut BTreeSet<String>) {
                     collect_modified(els, out);
                 }
             }
+            Stmt::For { body, .. } => collect_modified(body, out),
             Stmt::While { body, .. } => collect_modified(body, out),
             _ => {}
         }
@@ -674,16 +677,19 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         ExprKind::Str(_) => Err(Unknown::new("unsupported: string")),
         ExprKind::Path(parts) => {
             if parts.len() == 1 {
-                match env.get(&parts[0]) {
-                    Some(v) => Ok(v.clone()),
-                    None if parts[0] == "None" => Err(Unknown::new("unsupported_spec_expr")),
-                    None => Err(Unknown::owned(format!("unbound:{}", parts[0]))),
+                if let Some(v) = env.get(&parts[0]) {
+                    return Ok(v.clone());
                 }
-            } else {
-                let mut cur = match env.get(&parts[0]) {
-                    Some(v) => v.clone(),
-                    None => return Err(Unknown::owned(format!("unbound:{}", parts[0]))),
-                };
+                if parts[0] == "None" {
+                    return Err(Unknown::new("unsupported_spec_expr"));
+                }
+                if let Some(v) = eval_binding_sym(&parts[0], ctx, mode)? {
+                    return Ok(v);
+                }
+                return Err(Unknown::owned(format!("unbound:{}", parts[0])));
+            }
+            if let Some(first) = env.get(&parts[0]) {
+                let mut cur = first.clone();
                 for part in &parts[1..] {
                     cur = match cur {
                         SV::Struct { ref fields, .. } => match fields.get(part) {
@@ -693,8 +699,12 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
                         _ => return Err(Unknown::new("non_struct_field")),
                     };
                 }
-                Ok(cur)
+                return Ok(cur);
             }
+            if let Some(v) = eval_binding_sym(&parts.join("."), ctx, mode)? {
+                return Ok(v);
+            }
+            Err(Unknown::owned(format!("unbound:{}", parts[0])))
         }
         ExprKind::Un { op, e: inner } => {
             let v = eval_sym(inner, env, ctx, mode)?;
@@ -863,7 +873,10 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
             }
             inline_call(owner, &fn_decl, eval_args, ctx, mode)
         }
-        ExprKind::Unsupported { .. } => Err(Unknown::new("unsupported-construct")),
+        ExprKind::Unsupported { .. }
+        | ExprKind::Index { .. }
+        | ExprKind::Try(_)
+        | ExprKind::Match { .. } => Err(Unknown::new("unsupported-construct")),
         ExprKind::Map(_)
         | ExprKind::Dict(_)
         | ExprKind::Field { .. }
@@ -872,6 +885,34 @@ fn eval_sym(e: &Expr, env: &BTreeMap<String, SV>, ctx: &mut SymCtx, mode: &mut E
         | ExprKind::Lambda { .. }
         | ExprKind::If { .. } => Err(Unknown::new("unsupported_spec_expr")),
     }
+}
+
+fn eval_binding_sym(name: &str, ctx: &mut SymCtx, mode: &mut EvalMode) -> UR<Option<SV>> {
+    let Some((owner, decl)) = ctx.pkg.find_binding_owner(name) else {
+        return Ok(None);
+    };
+    let decl = decl.clone();
+    let key = format!("{}::{}", owner.key, decl.name);
+    if ctx.binding_stack.iter().any(|k| k == &key) {
+        return Err(Unknown::new("unsupported-construct"));
+    }
+    let Some(value) = decl.value.as_ref() else {
+        return Err(Unknown::new("unsupported-construct"));
+    };
+    ctx.binding_stack.push(key);
+    let previous_pkg = ctx.pkg;
+    ctx.pkg = owner;
+    let result = (|| -> UR<SV> {
+        let empty = BTreeMap::new();
+        let mut v = eval_sym(value, &empty, ctx, mode)?;
+        if let Some(ty) = &decl.ty {
+            v = apply_sv_type(v, ty, ctx.pkg);
+        }
+        Ok(v)
+    })();
+    ctx.pkg = previous_pkg;
+    ctx.binding_stack.pop();
+    result.map(Some)
 }
 
 fn inline_call<'a>(
@@ -998,6 +1039,9 @@ fn exec_block(
 
 fn exec_stmt(s: &Stmt, o: Outcome, ctx: &mut SymCtx, checked: bool) -> UR<Vec<Outcome>> {
     match s {
+        Stmt::LetDestructure { .. } | Stmt::For { .. } | Stmt::Break | Stmt::Continue => {
+            Err(Unknown::new("unsupported-construct"))
+        }
         Stmt::Let { name, ty, e, .. } => {
             let line_conds = o.conds.clone();
             let mut mode = EvalMode::with_checked(checked, line_conds);

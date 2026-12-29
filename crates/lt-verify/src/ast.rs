@@ -54,6 +54,15 @@ pub enum ExprKind {
         callee: Box<Expr>,
         args: Vec<CallArg>,
     },
+    Index {
+        base: Box<Expr>,
+        index: Box<Expr>,
+    },
+    Try(Box<Expr>),
+    Match {
+        scrutinee: Box<Expr>,
+        arms: Vec<MatchArm>,
+    },
     List(Vec<Expr>),
     Map(Vec<(Expr, Expr)>),
     Dict(Vec<(Expr, Expr)>),
@@ -79,6 +88,35 @@ pub enum ExprKind {
 }
 
 #[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub pattern: Pattern,
+    pub guard: Option<Expr>,
+    pub body: MatchBody,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum MatchBody {
+    Expr(Expr),
+    Block(Vec<Stmt>),
+}
+
+#[derive(Debug, Clone)]
+pub enum Pattern {
+    Wildcard,
+    NoneLit,
+    Struct {
+        path: Vec<String>,
+        fields: Vec<(String, Pattern)>,
+    },
+    Or(Vec<Pattern>),
+    Variant {
+        path: Vec<String>,
+        args: Vec<Pattern>,
+    },
+}
+
+#[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         name: String,
@@ -86,11 +124,26 @@ pub enum Stmt {
         mutable: bool,
         e: Expr,
     },
+    LetDestructure {
+        mutable: bool,
+        fields: Vec<(String, Option<String>)>,
+        e: Expr,
+    },
     Assign {
         name: String,
         e: Expr,
     },
     Return(Option<Expr>),
+    Break,
+    Continue,
+    For {
+        var: String,
+        iter: Expr,
+        invariant: Option<Expr>,
+        decreases: Option<Expr>,
+        body: Vec<Stmt>,
+        line: usize,
+    },
     If {
         cond: Expr,
         then_body: Vec<Stmt>,
@@ -172,6 +225,15 @@ pub struct RefineDecl {
 }
 
 #[derive(Debug, Clone)]
+pub struct BindingDecl {
+    pub name: String,
+    pub exported: bool,
+    pub ty: Option<TypeExpr>,
+    pub value: Option<Expr>,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone)]
 pub struct ModelDecl {
     pub name: String,
     pub state: TypeExpr,
@@ -195,6 +257,10 @@ pub struct Package {
     pub enums: Vec<EnumDecl>,
     pub refines: Vec<RefineDecl>,
     pub models: Vec<ModelDecl>,
+    pub bindings: Vec<BindingDecl>,
+    /// Destructured import items (`local :: source` / `{ Item }`) that may
+    /// name ordinary package bindings in the imported package.
+    pub imported_bindings: Vec<(String, std::rc::Rc<Package>, String)>,
     /// Resolved package imports (`import binding`) as (local binding, package).
     pub imports: Vec<(String, std::rc::Rc<Package>)>,
 }
@@ -348,6 +414,51 @@ impl Package {
             }
         }
         None
+    }
+
+    fn resolve_binding_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a BindingDecl)> {
+        if let Some((prefix, rest)) = name.split_once("::") {
+            if prefix == self.key {
+                if let Some(b) = self.bindings.iter().find(|b| b.name == rest) {
+                    return Some((self, b));
+                }
+            }
+            for (_, dep) in &self.imports {
+                if let Some(found) = dep.resolve_binding_owner(name) {
+                    return Some(found);
+                }
+            }
+            return None;
+        }
+        if let Some((binding, rest)) = name.split_once('.') {
+            if let Some((_, dep)) = self.imports.iter().find(|(b, _)| b == binding) {
+                return dep.resolve_binding_owner(rest);
+            }
+            return None;
+        }
+        if let Some(b) = self.bindings.iter().find(|b| b.name == name) {
+            return Some((self, b));
+        }
+        for (local, dep, original) in &self.imported_bindings {
+            if local == name {
+                if let Some(found) = dep.resolve_binding_owner(original) {
+                    return Some(found);
+                }
+            }
+        }
+        for (_, dep) in &self.imports {
+            if let Some(found) = dep.resolve_binding_owner(name) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    pub fn find_binding(&self, name: &str) -> Option<&BindingDecl> {
+        self.resolve_binding_owner(name).map(|(_, b)| b)
+    }
+    pub fn find_binding_owner<'a>(&'a self, name: &str) -> Option<(&'a Package, &'a BindingDecl)> {
+        self.resolve_binding_owner(name)
     }
 
     pub fn find_fn(&self, name: &str) -> Option<&FnDecl> {

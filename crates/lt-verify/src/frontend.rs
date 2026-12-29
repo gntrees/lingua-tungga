@@ -101,8 +101,12 @@ fn convert_module(
     stack.push(id);
     let module = &program.modules[id];
     let mut imports: Vec<(String, Rc<Package>)> = Vec::new();
+    let mut imported_bindings: Vec<(String, Rc<Package>, String)> = Vec::new();
     for imp in &module.imports {
         let dep = convert_module(program, keys, imp.module, memo, stack)?;
+        for item in &imp.items {
+            imported_bindings.push((item.binding.clone(), dep.clone(), item.name.clone()));
+        }
         imports.push((imp.binding.clone(), dep));
     }
     stack.pop();
@@ -112,7 +116,7 @@ fn convert_module(
         module_id: id,
         src: &module.source,
     };
-    let pkg = ctx.convert_package(&module.ast, imports)?;
+    let pkg = ctx.convert_package(&module.ast, imports, imported_bindings)?;
     let pkg = Rc::new(pkg);
     memo.insert(id, pkg.clone());
     Ok(pkg)
@@ -386,6 +390,7 @@ impl<'a> LowerCtx<'a> {
         &self,
         pkg_decl: &sast::PackageDecl,
         imports: Vec<(String, Rc<Package>)>,
+        imported_bindings: Vec<(String, Rc<Package>, String)>,
     ) -> Result<Package, String> {
         let mut pkg = Package {
             name: pkg_decl.name.clone(),
@@ -395,6 +400,8 @@ impl<'a> LowerCtx<'a> {
             enums: Vec::new(),
             refines: Vec::new(),
             models: Vec::new(),
+            bindings: Vec::new(),
+            imported_bindings,
             imports,
         };
         for item in &pkg_decl.items {
@@ -438,10 +445,28 @@ impl<'a> LowerCtx<'a> {
                     // have no user-visible declaration body; references through
                     // handle values become unsupported expressions.
                 }
-                sast::PackageItem::Binding(_) => {
-                    // Package-level bindings are not part of the verifier's
-                    // package declaration subset yet; expressions that reference
-                    // them fail visibly as unknown at runtime/solver time.
+                sast::PackageItem::Binding(decl) => {
+                    let (ty, bad_ty) = match &decl.ty {
+                        Some(ty) => {
+                            let (converted, bad) = self.convert_type(ty);
+                            (Some(converted), bad)
+                        }
+                        None => (None, false),
+                    };
+                    let value = match &decl.value {
+                        Some(_) if bad_ty => {
+                            Some(unsupported(self.src, decl.span, "unsupported-type"))
+                        }
+                        Some(value) => Some(self.convert_expr(value)),
+                        None => None,
+                    };
+                    pkg.bindings.push(BindingDecl {
+                        name: decl.name.clone(),
+                        exported: decl.is_export,
+                        ty,
+                        value,
+                        line: line_of(self.src, decl.span.start),
+                    });
                 }
                 sast::PackageItem::Test(_) => {}
                 sast::PackageItem::Refine(decl) => {
@@ -566,8 +591,9 @@ impl<'a> LowerCtx<'a> {
                     .map(|(k, v)| (self.convert_expr(k), self.convert_expr(v)))
                     .collect(),
             ),
-            sast::Expr::Index { .. } => ExprKind::Unsupported {
-                what: "index".to_string(),
+            sast::Expr::Index { base, index, .. } => ExprKind::Index {
+                base: Box::new(self.convert_expr(base)),
+                index: Box::new(self.convert_expr(index)),
             },
             sast::Expr::Call { callee, args, .. } => {
                 let converted_callee = if let Some(parts) = flatten_path(callee) {
@@ -613,9 +639,7 @@ impl<'a> LowerCtx<'a> {
                     }
                 }
             }
-            sast::Expr::Try { .. } => ExprKind::Unsupported {
-                what: "try".to_string(),
-            },
+            sast::Expr::Try { value, .. } => ExprKind::Try(Box::new(self.convert_expr(value))),
             sast::Expr::Template { .. } => ExprKind::Unsupported {
                 what: "template".to_string(),
             },
@@ -652,8 +676,22 @@ impl<'a> LowerCtx<'a> {
                     else_body,
                 }
             }
-            sast::Expr::Match { .. } => ExprKind::Unsupported {
-                what: "match".to_string(),
+            sast::Expr::Match {
+                scrutinee, arms, ..
+            } => ExprKind::Match {
+                scrutinee: Box::new(self.convert_expr(scrutinee)),
+                arms: arms
+                    .iter()
+                    .map(|arm| MatchArm {
+                        pattern: self.convert_pattern(&arm.pattern),
+                        guard: arm.guard.as_ref().map(|g| self.convert_expr(g)),
+                        body: match &arm.body {
+                            sast::MatchBody::Expr(e) => MatchBody::Expr(self.convert_expr(e)),
+                            sast::MatchBody::Block(b) => MatchBody::Block(self.convert_block(b)),
+                        },
+                        line: line_of(self.src, arm.span.start),
+                    })
+                    .collect(),
             },
             sast::Expr::Binary { op, lhs, rhs, .. } => match convert_binop(*op) {
                 Some(op) => ExprKind::Bin {
@@ -700,6 +738,27 @@ impl<'a> LowerCtx<'a> {
             },
         };
         Expr { kind, line }
+    }
+
+    fn convert_pattern(&self, pattern: &sast::Pattern) -> Pattern {
+        match pattern {
+            sast::Pattern::Wildcard { .. } => Pattern::Wildcard,
+            sast::Pattern::NoneLit { .. } => Pattern::NoneLit,
+            sast::Pattern::Struct { path, fields, .. } => Pattern::Struct {
+                path: path.clone(),
+                fields: fields
+                    .iter()
+                    .map(|(name, inner)| (name.clone(), self.convert_pattern(inner)))
+                    .collect(),
+            },
+            sast::Pattern::Or { patterns, .. } => {
+                Pattern::Or(patterns.iter().map(|p| self.convert_pattern(p)).collect())
+            }
+            sast::Pattern::Variant { path, args, .. } => Pattern::Variant {
+                path: path.clone(),
+                args: args.iter().map(|p| self.convert_pattern(p)).collect(),
+            },
+        }
     }
 
     fn convert_if_stmt(&self, expr: &sast::Expr) -> Stmt {
@@ -754,9 +813,16 @@ impl<'a> LowerCtx<'a> {
                     e: self.convert_expr(value),
                 }
             }
-            sast::Stmt::LetDestructure { span, .. } => {
-                unsupported_stmt(self.src, *span, "destructure")
-            }
+            sast::Stmt::LetDestructure {
+                mutable,
+                fields,
+                value,
+                ..
+            } => Stmt::LetDestructure {
+                mutable: *mutable,
+                fields: fields.clone(),
+                e: self.convert_expr(value),
+            },
             sast::Stmt::Assign { name, value, .. } => Stmt::Assign {
                 name: name.clone(),
                 e: self.convert_expr(value),
@@ -764,9 +830,23 @@ impl<'a> LowerCtx<'a> {
             sast::Stmt::Return { value, .. } => {
                 Stmt::Return(value.as_ref().map(|e| self.convert_expr(e)))
             }
-            sast::Stmt::Break { span } => unsupported_stmt(self.src, *span, "break"),
-            sast::Stmt::Continue { span } => unsupported_stmt(self.src, *span, "continue"),
-            sast::Stmt::For { span, .. } => unsupported_stmt(self.src, *span, "for"),
+            sast::Stmt::Break { .. } => Stmt::Break,
+            sast::Stmt::Continue { .. } => Stmt::Continue,
+            sast::Stmt::For {
+                var,
+                iter,
+                invariant,
+                decreases,
+                body,
+                span,
+            } => Stmt::For {
+                var: var.clone(),
+                iter: self.convert_expr(iter),
+                invariant: invariant.as_ref().map(|e| self.convert_expr(e)),
+                decreases: decreases.as_ref().map(|e| self.convert_expr(e)),
+                body: self.convert_block(body),
+                line: line_of(self.src, span.start),
+            },
             sast::Stmt::While {
                 cond,
                 invariant,
@@ -963,4 +1043,10 @@ pub fn parse_program_lenient(src: &str) -> Result<Package, String> {
 /// Parse a single package from a source string, without an enclosing file.
 pub fn parse_source(src: &str) -> Result<Package, String> {
     parse_program(src)
+}
+
+/// Canonical ghost-only spec hash for a parsed package (A3). Exposed for
+/// receipts and tests; ordinary implementation edits do not change this hash.
+pub fn spec_sha256(pkg: &Package) -> String {
+    crate::hash::ghost_spec_hash(pkg)
 }

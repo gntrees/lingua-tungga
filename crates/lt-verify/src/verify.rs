@@ -5,7 +5,7 @@ use crate::ast::Package;
 pub use crate::emit::emit_tests;
 use crate::external::{resolve_backend, SolverBackend};
 use crate::frontend;
-use crate::hash::{sha256_hex, spec_hash};
+use crate::hash::sha256_hex;
 use crate::json::Json;
 use crate::model::verify_model;
 use crate::obligation::{Ce, Obligation, Status};
@@ -232,7 +232,7 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
             .map(|pf| SourceInfo {
                 path: pf.file.clone(),
                 sha256: sha256_hex(pf.text.as_bytes()),
-                spec_sha256: spec_hash(&pf.text),
+                spec_sha256: frontend::spec_sha256(&pf.pkg),
             })
             .collect(),
         target_semantics: "lt-core-v5-spike".to_string(),
