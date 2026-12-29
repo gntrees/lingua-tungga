@@ -573,7 +573,13 @@ version = "0.17.3"
 name = "lt-verify"
 version = "0.17.3"
 dependencies = [
+ "lt-emit-c",
+ "lt-emit-go",
+ "lt-emit-py",
+ "lt-emit-rs",
+ "lt-emit-ts",
  "lt-hir",
+ "lt-ir",
  "lt-syntax",
 ]
 

@@ -5,14 +5,16 @@ use crate::ast::Package;
 pub use crate::emit::emit_tests;
 use crate::external::{resolve_backend, SolverBackend};
 use crate::frontend;
+use crate::harness::{self, HarnessResult};
 use crate::hash::sha256_hex;
 use crate::json::Json;
 use crate::model::verify_model;
 use crate::obligation::{reason, Ce, Obligation, Status};
-use crate::property::{tier1_options, verify_contracts};
+use crate::property::{tier1_options, verify_contracts, Tier1Options};
 use crate::runtime::{value_to_json, Runtime};
 use crate::solver::Verifier;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Levels {
@@ -172,7 +174,7 @@ pub fn parse_files(files: &[String]) -> Result<Vec<ParsedFile>, String> {
         .collect())
 }
 
-fn parse_files_for_verify(files: &[String]) -> Result<Vec<ParsedFile>, String> {
+pub(crate) fn parse_files_for_verify(files: &[String]) -> Result<Vec<ParsedFile>, String> {
     let loaded = frontend::parse_files_for_verify(files)?;
     Ok(loaded
         .into_iter()
@@ -190,6 +192,277 @@ pub struct VerifyRun {
     pub warnings: usize,
 }
 
+static HARNESS_COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+fn harness_temp_dir(tag: &str) -> Result<std::path::PathBuf, String> {
+    let n = HARNESS_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let dir = std::env::temp_dir().join(format!(
+        "lt-verify-harness-{}-{}-{}",
+        tag,
+        std::process::id(),
+        n
+    ));
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("cannot create harness dir '{}': {}", dir.display(), e))?;
+    Ok(dir)
+}
+
+fn parse_status(raw: &str) -> Option<Status> {
+    match raw {
+        "proven" => Some(Status::Proven),
+        "tested" => Some(Status::Tested),
+        "failed" => Some(Status::Failed),
+        "unknown" => Some(Status::Unknown),
+        "assumed" => Some(Status::Assumed),
+        _ => None,
+    }
+}
+
+fn status_rank(s: Status) -> u8 {
+    match s {
+        Status::Proven => 0,
+        Status::Tested => 1,
+        Status::Assumed => 2,
+        Status::Unknown => 3,
+        Status::Failed => 4,
+    }
+}
+
+fn synthetic_result(obligation_id: &str, target: &str, reason: &str) -> HarnessResult {
+    HarnessResult {
+        obligation_id: obligation_id.to_string(),
+        target: target.to_string(),
+        status: "unknown".to_string(),
+        seed: 0,
+        attempts: 0,
+        accepted: 0,
+        min_accepted: 0,
+        shrunk_input: None,
+        witness_input: None,
+        reason: Some(reason.to_string()),
+    }
+}
+
+fn target_entry_from_result(r: &HarnessResult) -> Json {
+    let mut fields = vec![
+        ("target".to_string(), Json::Str(r.target.clone())),
+        ("seed".to_string(), Json::Num(r.seed)),
+        ("attempts".to_string(), Json::Num(r.attempts)),
+        ("accepted".to_string(), Json::Num(r.accepted)),
+        ("min_accepted".to_string(), Json::Num(r.min_accepted)),
+        ("status".to_string(), Json::Str(r.status.clone())),
+    ];
+    if let Some(sh) = &r.shrunk_input {
+        fields.push(("shrunk_input".to_string(), sh.clone()));
+    }
+    Json::Obj(fields)
+}
+
+fn retarget_entry(entry: &Json, target: &str) -> Json {
+    match entry {
+        Json::Obj(fields) => Json::Obj(
+            fields
+                .iter()
+                .map(|(k, v)| {
+                    if k == "target" {
+                        (k.clone(), Json::Str(target.to_string()))
+                    } else {
+                        (k.clone(), v.clone())
+                    }
+                })
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn run_native_target(
+    target: &str,
+    pf: &ParsedFile,
+    ir: &lt_ir::IrProgram,
+    t1opts: &Tier1Options,
+) -> BTreeMap<String, HarnessResult> {
+    let mut out = BTreeMap::new();
+    let spec = harness::build_harness_spec(
+        target,
+        &pf.pkg,
+        &pf.file,
+        ir,
+        t1opts.attempts,
+        t1opts.min_accepted,
+    );
+    if spec.supported_ids.is_empty() {
+        return out;
+    }
+    let rendered = match harness::render_harness(&spec, &pf.pkg) {
+        Ok(r) => r,
+        Err(_) => {
+            for id in &spec.supported_ids {
+                out.insert(
+                    id.clone(),
+                    synthetic_result(id, target, "unknown: runner-error"),
+                );
+            }
+            return out;
+        }
+    };
+    let single = true;
+    let base = std::path::Path::new(&pf.file)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("input.lt")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect::<String>();
+    let filename = harness::target_filename(target, &base, single);
+    let dir = match harness_temp_dir(&format!("{}-{}", target, spec.supported_ids.len())) {
+        Ok(d) => d,
+        Err(_) => {
+            for id in &spec.supported_ids {
+                out.insert(
+                    id.clone(),
+                    synthetic_result(id, target, "unknown: runner-error"),
+                );
+            }
+            return out;
+        }
+    };
+    let result = (|| -> Result<Vec<HarnessResult>, ()> {
+        harness::write_compiled_package(target, ir, &dir).map_err(|_| ())?;
+        std::fs::write(dir.join(&filename), rendered.content).map_err(|_| ())?;
+        if target == "rs" {
+            harness::add_rust_test_entries(&dir, std::slice::from_ref(&filename))
+                .map_err(|_| ())?;
+        }
+        let harness_path = dir.join(&filename);
+        let outcome = harness::run_harness(target, &dir, &harness_path, &filename);
+        if outcome.unavailable {
+            let mut res = Vec::new();
+            for id in &spec.supported_ids {
+                res.push(synthetic_result(id, target, "unknown: runner-unavailable"));
+            }
+            return Ok(res);
+        }
+        if outcome.error.is_some() {
+            let mut res = Vec::new();
+            for id in &spec.supported_ids {
+                res.push(synthetic_result(id, target, "unknown: runner-error"));
+            }
+            return Ok(res);
+        }
+        let parsed = outcome.results();
+        let mut by_id: BTreeMap<String, HarnessResult> = BTreeMap::new();
+        for r in parsed {
+            if r.target == target {
+                by_id.entry(r.obligation_id.clone()).or_insert(r);
+            }
+        }
+        let mut res = Vec::new();
+        for id in &spec.supported_ids {
+            if let Some(r) = by_id.get(id) {
+                res.push(r.clone());
+            } else {
+                res.push(synthetic_result(id, target, "unknown: runner-error"));
+            }
+        }
+        Ok(res)
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    match result {
+        Ok(results) => {
+            for r in results {
+                out.insert(r.obligation_id.clone(), r);
+            }
+        }
+        Err(()) => {
+            for id in &spec.supported_ids {
+                out.insert(
+                    id.clone(),
+                    synthetic_result(id, target, "unknown: runner-error"),
+                );
+            }
+        }
+    }
+    out
+}
+
+fn apply_native_results(
+    baseline: Vec<Obligation>,
+    targets: &[String],
+    native: &BTreeMap<String, BTreeMap<String, HarnessResult>>,
+    witnesses: &mut BTreeMap<String, BTreeMap<String, Json>>,
+) -> Vec<Obligation> {
+    let mut result = Vec::new();
+    for mut ob in baseline {
+        let baseline_entry = ob.targets.as_ref().and_then(|ts| ts.first()).cloned();
+        let mut entries = Vec::new();
+        let mut best: Option<(Status, Option<String>, Option<Json>)> = None;
+        for target in targets {
+            if let Some(r) = native.get(target).and_then(|m| m.get(&ob.id)) {
+                let st = parse_status(&r.status).unwrap_or(Status::Unknown);
+                entries.push(target_entry_from_result(r));
+                let cand = (st, r.reason.clone(), r.shrunk_input.clone());
+                if best
+                    .as_ref()
+                    .map(|(s, _, _)| status_rank(st) > status_rank(*s))
+                    .unwrap_or(true)
+                {
+                    best = Some(cand);
+                }
+                if let Some(Json::Obj(fields)) = &r.witness_input {
+                    let mut map = BTreeMap::new();
+                    for (k, v) in fields {
+                        map.insert(k.clone(), v.clone());
+                    }
+                    witnesses.insert(ob.procedure.clone(), map);
+                }
+            } else {
+                if let Some(entry) = &baseline_entry {
+                    entries.push(retarget_entry(entry, target));
+                }
+                let cand_status = ob.status;
+                let cand_reason = ob.reason.clone();
+                let cand_shrunk = baseline_entry.as_ref().and_then(|e| match e {
+                    Json::Obj(fields) => fields
+                        .iter()
+                        .find(|(k, _)| k == "shrunk_input")
+                        .map(|(_, v)| v.clone()),
+                    _ => None,
+                });
+                if best
+                    .as_ref()
+                    .map(|(s, _, _)| status_rank(cand_status) > status_rank(*s))
+                    .unwrap_or(true)
+                {
+                    best = Some((cand_status, cand_reason, cand_shrunk));
+                }
+            }
+        }
+        if !entries.is_empty() {
+            ob.targets = Some(entries);
+        }
+        if let Some((st, reason, shrunk)) = best {
+            ob.status = st;
+            ob.reason = reason;
+            if ob.kind == "ensures" && st == Status::Failed {
+                if let Some(sh) = shrunk {
+                    ob.counterexample = Ce::Value(sh);
+                }
+            } else if st != Status::Failed {
+                ob.counterexample = Ce::Absent;
+            }
+        }
+        result.push(ob);
+    }
+    result
+}
+
 pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
     let solver_backend: Option<SolverBackend> = if opts.levels.smt {
         Some(resolve_backend(opts.solver.as_deref())?)
@@ -202,6 +475,16 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
     let mut witnesses: BTreeMap<String, BTreeMap<String, Json>> = BTreeMap::new();
     let primary_target = opts.targets.first().map(String::as_str).unwrap_or("ts");
     let t1opts = tier1_options(opts.seeds, opts.fuzz, primary_target);
+    let selected_targets: Vec<String> = if opts.targets.is_empty() {
+        vec!["ts".to_string()]
+    } else {
+        opts.targets.clone()
+    };
+    let ir_opt = if opts.levels.contracts {
+        harness::compile_ir(&opts.files).ok()
+    } else {
+        None
+    };
 
     for pf in &parsed {
         // A4/A9 declaration-support failures are receipt obligations on every
@@ -215,13 +498,27 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
         let mut rt = Runtime::new(&pf.pkg);
         if opts.levels.contracts {
             let r = verify_contracts(&pf.pkg, &mut rt, &pf.file, &t1opts);
-            all_obs.extend(r.obligations);
-            for (proc_name, args) in r.witnesses {
-                let mut j = BTreeMap::new();
-                for (k, v) in args {
-                    j.insert(k, value_to_json(&v));
+            let mut native: BTreeMap<String, BTreeMap<String, HarnessResult>> = BTreeMap::new();
+            if let Some(ir) = &ir_opt {
+                for target in &selected_targets {
+                    let target_opts = tier1_options(opts.seeds, opts.fuzz, target);
+                    native.insert(
+                        target.clone(),
+                        run_native_target(target, pf, ir, &target_opts),
+                    );
                 }
-                witnesses.insert(proc_name, j);
+            }
+            let merged =
+                apply_native_results(r.obligations, &selected_targets, &native, &mut witnesses);
+            all_obs.extend(merged);
+            for (proc_name, args) in r.witnesses {
+                witnesses.entry(proc_name).or_insert_with(|| {
+                    let mut j = BTreeMap::new();
+                    for (k, v) in args {
+                        j.insert(k, value_to_json(&v));
+                    }
+                    j
+                });
             }
         }
         if opts.levels.model {
@@ -275,7 +572,7 @@ pub fn run_verify(opts: &CliOptions) -> Result<VerifyRun, String> {
             .collect(),
         target_semantics: "lt-core-v5-spike".to_string(),
         targets: if opts.levels.contracts {
-            vec![primary_target.to_string()]
+            selected_targets.clone()
         } else {
             Vec::new()
         },

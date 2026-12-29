@@ -17,6 +17,7 @@ pub mod cli;
 pub mod emit;
 pub mod external;
 pub mod frontend;
+pub mod harness;
 pub mod hash;
 pub mod int;
 pub mod json;

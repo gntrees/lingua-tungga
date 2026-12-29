@@ -692,6 +692,31 @@ fn shrink(rt: &mut Runtime, fn_decl: &FnDecl, args: &[Val], pkg: &Package) -> Ve
     best
 }
 
+/// Generate the first `n` raw candidate argument vectors for a procedure with
+/// the shared mulberry32 sampler. Used by Tier 1 harness conformance tests.
+pub fn candidate_sequence(
+    pkg: &Package,
+    fn_name: &str,
+    file: &str,
+    n: usize,
+) -> Result<Vec<Vec<Val>>, String> {
+    let fn_decl = pkg
+        .find_fn(fn_name)
+        .ok_or_else(|| format!("missing procedure {}", fn_name))?;
+    let qual = format!("{}.{}", pkg.name, fn_decl.name);
+    let seed = seed_for(file, &qual, 0);
+    let mut rng = Rng::new(seed);
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let mut args = Vec::with_capacity(fn_decl.params.len());
+        for (_, ty) in &fn_decl.params {
+            args.push(gen_value(ty, &mut rng, pkg, 0)?);
+        }
+        out.push(args);
+    }
+    Ok(out)
+}
+
 pub struct Tier1Outcome {
     pub obligations: Vec<Obligation>,
     pub witnesses: BTreeMap<String, BTreeMap<String, Val>>,
