@@ -4,6 +4,14 @@
 
 ### Added
 
+- **Native Map/Dict/Set Tier 1 harness coverage.** All five target harnesses
+  now sample/shrink/compare/format/order Map, Dict, and Set (Map/Set by LT
+  declaration-order Ord, Dict insertion order) and support collection contract
+  expressions (.len/index/get/contains/keys/values/entries/insert/remove/set
+  ops/dict literals/Option predicates); native staging replaces Rust fallback
+  for these procedures with golden cross-target candidate sequences and
+  fixture `tier1_collections.lt`.
+
 - **Composite coverage in native Tier 1 harnesses.** All five target
   harnesses now sample, shrink, compare, format JSON, and call compiled LT
   functions for 128-bit ints, `Option`/`Result`, `List`, and concrete user
