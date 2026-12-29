@@ -958,7 +958,7 @@ export api Color :: enum {
   Green
 } invariant self == Color.Red || self == Color.Green
 
-export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
 
 }
 "#;
@@ -998,7 +998,7 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
         "{module}"
     );
     assert!(
-        module.contains("def _lt_check_demo_check_fallback(n: int) -> _lt.Opt[int]:"),
+        module.contains("def _check_fallback(n: int) -> _lt.Opt[int]:"),
         "{module}"
     );
     assert!(
@@ -1006,7 +1006,7 @@ fn emits_runtime_check_constructors_for_refines_and_invariants() {
         "{module}"
     );
     let fallback = module
-        .split("def _lt_check_demo_check_fallback")
+        .split("def _check_fallback")
         .nth(1)
         .expect("fallback check");
     let fallback = fallback.split("\n\ndef ").next().expect("fallback body");

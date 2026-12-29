@@ -168,7 +168,7 @@ fn lowers_refine_and_invariant_metadata_for_runtime_checks() {
         r#"
 p :: package {
   export Month :: refine U8 where self >= 1 && self <= 12
-  export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+  Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
   export api Range :: struct {
     lo: I64
     hi: I64
@@ -191,6 +191,8 @@ p :: package {
             ..
         }
     ));
+    assert!(!module.refines[1].is_export);
+    assert!(!module.refines[1].is_api);
     assert!(matches!(
         module.refines[1].predicate,
         IrPredicate::Unsupported { .. }

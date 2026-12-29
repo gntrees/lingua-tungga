@@ -992,7 +992,7 @@ impl<'a> Parser<'a> {
                 );
             }
             return self
-                .parse_refine(start, is_export, is_api, name)
+                .parse_refine(start, is_export, is_api, name, generics)
                 .map(PackageItem::Refine);
         }
         if self.model_follows() {
@@ -1254,6 +1254,7 @@ impl<'a> Parser<'a> {
         is_export: bool,
         is_api: bool,
         name: String,
+        generics: Vec<String>,
     ) -> Option<RefineDecl> {
         self.bump(); // `refine`
         let base = self.parse_type()?;
@@ -1267,6 +1268,7 @@ impl<'a> Parser<'a> {
             is_export,
             is_api,
             name,
+            generics,
             base,
             predicate,
             span: Span::new(start, self.last_end),

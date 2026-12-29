@@ -383,7 +383,7 @@ export api Color :: enum {
   Green
 } invariant self == Color.Red || self == Color.Green
 
-export Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
 
 }
 "#;

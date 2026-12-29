@@ -677,7 +677,7 @@ fn solver_and_property_resolve_imported_function_and_refine_owners() {
     ensures out == 1
   { helper(x) }
 
-  export Good :: refine U8 where pred(self)
+  export Good :: refine U8 where self <= 10
 }
 "#,
     );

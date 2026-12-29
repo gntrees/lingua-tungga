@@ -996,6 +996,7 @@ impl Formatter<'_> {
             out.push_str("api ");
         }
         out.push_str(&decl.name);
+        out.push_str(&generics_text(&decl.generics));
         out.push_str(" :: refine ");
         out.push_str(&type_text(&decl.base));
         out.push_str(" where ");

@@ -628,3 +628,122 @@ check_month :: (n: U8) -> Option<U8> {
         "declared more than once",
     );
 }
+
+#[test]
+fn public_unsupported_predicates_are_visible_errors() {
+    let (out, source) = assert_has(
+        "bad_public_refine_pred",
+        r#"
+export api Bad :: refine U8 where if self > 0 { self <= 12 } else { false }
+"#,
+        "unsupported-predicate",
+    );
+    let diagnostic = &out.diagnostics[0].diagnostic;
+    let text = &source[diagnostic.span.start..diagnostic.span.end];
+    assert!(text.starts_with("export api Bad :: refine"), "{text}");
+
+    assert_has(
+        "bad_public_struct_invariant",
+        r#"
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant if lo <= hi { true } else { false }
+"#,
+        "unsupported-predicate",
+    );
+    assert_has(
+        "bad_public_enum_invariant",
+        r#"
+export api Color :: enum {
+  Red
+} invariant if self == Color.Red { true } else { false }
+"#,
+        "unsupported-predicate",
+    );
+}
+
+#[test]
+fn private_unsupported_predicate_does_not_fail_check() {
+    assert_ok(
+        "private_bad_refine",
+        r#"
+Fallback :: refine U8 where if self > 0 { self <= 12 } else { false }
+"#,
+    );
+}
+
+#[test]
+fn generic_public_refine_and_invariants_are_rejected() {
+    assert_has(
+        "generic_api_refine",
+        "export api Months<T> :: refine U8 where self >= 1 && self <= 12",
+        "unsupported-generic",
+    );
+    assert_has(
+        "generic_api_struct_invariant",
+        r#"
+export api Box<T> :: struct {
+  value: T
+} invariant true
+"#,
+        "unsupported-generic",
+    );
+    assert_has(
+        "generic_api_enum_invariant",
+        r#"
+export api Maybe<T> :: enum {
+  Nil
+  Just(T)
+} invariant true
+"#,
+        "unsupported-generic",
+    );
+}
+
+#[test]
+fn supported_public_predicates_remain_accepted() {
+    assert_ok(
+        "supported_public_predicates",
+        r#"
+export Small :: refine U8 where self >= 1 && self <= 12
+export Wide :: refine U128 where self > 0
+export Blob :: refine Bytes where true
+export api Range :: struct {
+  lo: I64
+  hi: I64
+} invariant lo <= hi
+export api Color :: enum {
+  Red
+  Green
+} invariant self == Color.Red || self == Color.Green
+"#,
+    );
+}
+
+#[test]
+fn public_128_bit_arithmetic_and_negation_are_unsupported() {
+    assert_has(
+        "wide_arithmetic",
+        "export Wide :: refine U128 where self + 1 > 0",
+        "unsupported-predicate",
+    );
+    assert_has(
+        "wide_negation",
+        "export Signed :: refine I128 where -self > 0",
+        "unsupported-predicate",
+    );
+    assert_has(
+        "wide_invariant_arithmetic",
+        r#"
+export api Big :: struct {
+  n: U128
+} invariant self.n + 1 > 0
+"#,
+        "unsupported-predicate",
+    );
+    assert_ok(
+        "private_wide_arithmetic",
+        "Wide :: refine U128 where if self > 0 { true } else { false }",
+    );
+}

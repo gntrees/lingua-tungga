@@ -1714,6 +1714,19 @@ impl<'a> Lowerer<'a> {
                 .map(|generic| Ty::Generic(generic.clone()))
                 .collect(),
         );
+        if info.is_api || info.is_export {
+            if let Some(expr) = decl.invariant.as_ref() {
+                self.report_public_predicate_issue(
+                    decl.span,
+                    "invariant struct",
+                    &decl.name,
+                    &decl.generics,
+                    expr,
+                    self_ty.clone(),
+                    &fields,
+                );
+            }
+        }
         let ctx = PredicateContext {
             self_ty,
             fields: &fields,
@@ -1740,6 +1753,17 @@ impl<'a> Lowerer<'a> {
     }
 
     fn lower_refine(&mut self, decl: &ast::RefineDecl, info: &RefineInfo) -> IrRefine {
+        if info.is_api || info.is_export {
+            self.report_public_predicate_issue(
+                decl.span,
+                "refined type",
+                &decl.name,
+                &decl.generics,
+                &decl.predicate,
+                info.base.clone(),
+                &[],
+            );
+        }
         let ctx = PredicateContext {
             self_ty: info.base.clone(),
             fields: &[],
@@ -1751,6 +1775,43 @@ impl<'a> Lowerer<'a> {
             is_api: info.is_api,
             base: info.base.clone(),
             predicate,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_public_predicate_issue(
+        &mut self,
+        span: Span,
+        kind: &str,
+        name: &str,
+        generics: &[String],
+        expr: &ast::Expr,
+        self_ty: Ty,
+        fields: &[(String, Ty)],
+    ) {
+        if !generics.is_empty() {
+            self.diag(
+                span,
+                format!(
+                    "generic {kind} `{name}` is not supported for `api`/`export` (unsupported-generic)"
+                ),
+            );
+            return;
+        }
+        let ctx = lt_hir::predicate::PredicateSupportContext {
+            program: self.program,
+            types: self.types,
+            module: self.module,
+            self_ty,
+            fields,
+        };
+        if let Some(reason) = lt_hir::predicate::unsupported_predicate_reason(&ctx, expr) {
+            self.diag(
+                span,
+                format!(
+                    "{kind} `{name}` has a predicate outside the translatable subset (unsupported-predicate): {reason}"
+                ),
+            );
         }
     }
 
@@ -2063,6 +2124,19 @@ impl<'a> Lowerer<'a> {
                 .map(|generic| Ty::Generic(generic.clone()))
                 .collect(),
         );
+        if info.is_api || info.is_export {
+            if let Some(expr) = decl.invariant.as_ref() {
+                self.report_public_predicate_issue(
+                    decl.span,
+                    "invariant enum",
+                    &decl.name,
+                    &decl.generics,
+                    expr,
+                    self_ty.clone(),
+                    &[],
+                );
+            }
+        }
         let ctx = PredicateContext {
             self_ty,
             fields: &[],

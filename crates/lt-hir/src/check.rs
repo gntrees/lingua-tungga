@@ -33,6 +33,7 @@ pub fn check_program(
     check_bindings(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_bodies(&mut program, &mut diagnostics, &mut types, &mut refs);
     check_spec_items(&program, &mut diagnostics, &mut types, &mut refs);
+    crate::predicate::check_predicate_support(&program, &types, &mut diagnostics);
     check_ghost_rules(&program, &mut diagnostics);
     (program, diagnostics, types, refs)
 }

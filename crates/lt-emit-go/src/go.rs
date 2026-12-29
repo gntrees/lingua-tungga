@@ -1806,6 +1806,12 @@ impl<'a> Emitter<'a> {
                 ));
             }
             Err(reason) => {
+                if refine.is_api || refine.is_export {
+                    panic!(
+                        "unsupported predicate for public refinement `{}`: {reason}",
+                        refine.name
+                    );
+                }
                 out.push_str(&format!(
                     "\t// Unsupported refine predicate for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
                     refine.name,
@@ -1889,6 +1895,12 @@ impl<'a> Emitter<'a> {
                 ));
             }
             Err(reason) => {
+                if strukt.is_api || strukt.is_export {
+                    panic!(
+                        "unsupported predicate for public invariant struct `{}`: {reason}",
+                        strukt.name
+                    );
+                }
                 out.push_str(&format!(
                     "\t// Unsupported struct invariant for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
                     strukt.name,
@@ -1942,6 +1954,12 @@ impl<'a> Emitter<'a> {
                 ));
             }
             Err(reason) => {
+                if enumeration.is_api || enumeration.is_export {
+                    panic!(
+                        "unsupported predicate for public invariant enum `{}`: {reason}",
+                        enumeration.name
+                    );
+                }
                 out.push_str(&format!(
                     "\t// Unsupported enum invariant for `{}`: {}; refusing to construct.\n\treturn lt.None()\n",
                     enumeration.name,
